@@ -38,5 +38,5 @@ twigo-cache.workspace = true
 twigo-ipc.workspace = true
 
 [[test]]
-name = "view_live"
+name = "live"
 required-features = ["live"]

@@ -4,11 +4,10 @@
 //! stops, each window holds what a fresh list sorts there: the top, the rows
 //! where the changed counts give way to the pods it left at 0, and the end.
 //!
-//! A test binary of its own: it creates the `bench/bench` Deployment of
-//! `bench/pods.sh` at 5,000 pods, so it refuses a cluster that has the
-//! namespace `bench` already, and however it ends it deletes the namespace
-//! and waits until it is gone, since the live tests after it share the
-//! cluster.
+//! It creates the `bench/bench` Deployment of `bench/pods.sh` at 5,000 pods,
+//! so it refuses a cluster that has the namespace `bench` already, and however
+//! it ends it deletes the namespace and waits until it is gone, since the live
+//! tests after it share the cluster.
 
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;

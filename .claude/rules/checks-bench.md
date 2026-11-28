@@ -11,7 +11,7 @@ paths:
 
 ## Commands
 
-- `bench/harness/tests/view_live.rs` creates `bench/bench` at 5,000 pods, runs `twigo-bench churn` for 20 s and deletes the namespace `bench`, so it refuses a cluster that has it already, such as one the bench harness scaled.
+- `bench/harness/tests/live/view.rs` creates `bench/bench` at 5,000 pods, runs `twigo-bench churn` for 20 s and deletes the namespace `bench`, so it refuses a cluster that has it already, such as one the bench harness scaled.
 - The IPC bench: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/ipc/run.sh frames` or `bench/ipc/run.sh cost 3` on macOS, and `bench/ipc/linux.sh frames` for WebKitGTK in Docker.
   Each run opens a window and exits by itself.
 - The bench harness ([bench](../../docs/bench.md)): `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/harness.sh` on macOS with the screen unlocked, `kubectl` on `PATH` and local port 8080 free (the app opens a port-forward on it); it creates and deletes its cluster, or takes the kubeconfig of one that `bench/pods.sh` scaled to 5000, and makes and deletes the namespace `bench-sessions` in it, deleting one an earlier run left first.

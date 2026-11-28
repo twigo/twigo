@@ -57,11 +57,11 @@ twigo-kube = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
 
+[[test]]
+name = "live"
+required-features = ["live"]
+
 # It restarts the API server, which fails whatever else runs against the cluster meanwhile.
 [[test]]
 name = "restart_live"
-required-features = ["live"]
-
-[[test]]
-name = "table_live"
 required-features = ["live"]
