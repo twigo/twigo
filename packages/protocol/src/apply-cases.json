@@ -670,6 +670,38 @@
         }
       },
       "error": "apply.masked-value"
+    },
+    {
+      "name": "a name that is no string names no object",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": 5,
+          "namespace": "payments"
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.no-object"
+    },
+    {
+      "name": "a namespace that is no string names no namespace",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "web",
+          "namespace": 5
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.no-namespace"
     }
   ]
 }

@@ -629,10 +629,11 @@ export class MockBus {
           `the cluster serves no ${object.kind ?? ""} in ${object.apiVersion ?? ""}`,
         );
       }
-      if ((object.metadata?.name ?? "") === "") {
+      const text = (value: unknown) => (typeof value === "string" ? value : "");
+      if (text(object.metadata?.name) === "") {
         throw new IpcError("apply.no-object", "the manifest names no object");
       }
-      if ((object.metadata?.namespace ?? "") === "" && served.namespaced) {
+      if (text(object.metadata?.namespace) === "" && served.namespaced) {
         throw new IpcError(
           "apply.no-namespace",
           `the manifest names no namespace for ${kind} ${name}: add metadata.namespace`,
