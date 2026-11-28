@@ -1898,6 +1898,38 @@ async fn a_socket_that_waits_for_a_place_longer_than_the_wait_is_closed_and_says
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_socket_that_finds_every_session_taken_leaves_a_forward_that_works_ready() {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    let budgets = Budgets {
+        sessions: 1,
+        ..Budgets::default()
+    };
+    let mut forward = start(&fake, pod_target("web-1"), false, budgets);
+    forward.ready().await;
+    let mut first = forward.client();
+    let mut pod = forward.next().await;
+
+    let mut second = forward.client();
+    let mut left = Vec::new();
+    within(
+        "the waiting client is closed",
+        second.read_to_end(&mut left),
+    )
+    .await
+    .unwrap();
+    let status = forward
+        .until("it says why", |status| status.failure.is_some())
+        .await;
+    assert_eq!(status.failure.unwrap().code, ErrorCode::SessionBusy);
+
+    tokio::time::sleep(PLACE_WAIT * 4).await;
+    assert_eq!(forward.status.borrow().state, ForwardState::Ready);
+    pod.io.write_all(b"alive").await.unwrap();
+    assert_eq!(read_exactly(&mut first, 5).await, b"alive");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_forward_takes_no_more_sockets_than_its_bound_until_one_leaves() {
     let fake = Fake::default();
     fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));

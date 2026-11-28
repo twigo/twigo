@@ -1594,7 +1594,7 @@ Extensions add commands, not prefixes.
       `Restored` is a forward that listens and has not been proven since a start of the app or since a refusal was lifted; its first connection or its space connecting makes it ask, and nothing else does.
       It stays `Restored` while its first connection's proof is under way and if that connection leaves before the proof ends, and its space connecting meanwhile makes that proof the space's.
       `Stopped` is one that does not listen and is kept.
-      A connection that the pod's side refuses sets the forward's `failure` and changes nothing else; one that cannot reach a pod (none within 20 s, an upgrade that failed but for a `404` with another pod left, clients replaced or a network that moved) also makes the forward `Reconnecting` with the reason.
+      A connection that the pod's side refuses, or that waited 15 s for its place, sets the forward's `failure` and changes nothing else; one that cannot reach a pod (none within 20 s, an upgrade that failed but for a `404` with another pod left, clients replaced or a network that moved) also makes the forward `Reconnecting` with the reason.
       The `failure` holds until a connection opened after it carries bytes from the pod, or the forward is ready again after not being so, so one refused connection does not show for the whole life of a forward that stays ready.
   - **Watching.**
     A forward is used while it has an open connection, as its status counts them, or a proof that a person, the space's connecting or a sign-in asked for, and it reads its target through the hub only then.

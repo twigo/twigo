@@ -891,7 +891,9 @@ impl Supervisor {
                     Fault::Fatal(error) => self.fail(error),
                     // That pod is avoided: the proof chooses again.
                     Fault::Left { .. } => {}
-                    Fault::Port(refused) => self.unreachable(refused.into(), true),
+                    Fault::Port(error) | Fault::Busy(error) => {
+                        self.unreachable(error.into(), true);
+                    }
                     Fault::NoPod(error) => self.unreachable(error.into(), true),
                     Fault::Transient(cause) => self.unreachable(cause, true),
                     Fault::Lost => self.pause(),
@@ -1028,7 +1030,7 @@ impl Supervisor {
     fn ended(&mut self, fault: Fault) {
         match fault {
             Fault::Fatal(error) => self.fail(error),
-            Fault::Port(_) | Fault::Left { alone: false, .. } => {}
+            Fault::Port(_) | Fault::Busy(_) | Fault::Left { alone: false, .. } => {}
             Fault::NoPod(why) | Fault::Left { error: why, .. } => self.reconnecting(why),
             Fault::Transient(cause) if cause.is_gone() => self.fail(cause),
             Fault::Transient(cause) => self.reconnecting(cause.into_error()),

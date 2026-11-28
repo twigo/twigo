@@ -38,6 +38,8 @@ pub(super) enum Fault {
     Transient(Cause),
     /// The pod's side refused the port, in its own words.
     Port(IpcError),
+    /// Every session of the context stayed in use for the wait.
+    Busy(IpcError),
     /// No pod was a candidate within the wait, and why.
     NoPod(IpcError),
     /// The upgrade to a pod behind a Service or a workload answered 404, as
@@ -51,7 +53,10 @@ impl Fault {
     /// What the forward's `failure` says of it.
     pub(super) fn failure(&self) -> Option<&IpcError> {
         match self {
-            Fault::Port(error) | Fault::NoPod(error) | Fault::Left { error, .. } => Some(error),
+            Fault::Port(error)
+            | Fault::Busy(error)
+            | Fault::NoPod(error)
+            | Fault::Left { error, .. } => Some(error),
             Fault::Transient(cause) => Some(cause.error()),
             Fault::Fatal(_) | Fault::Lost => None,
         }
@@ -70,13 +75,10 @@ fn port(text: String) -> Fault {
 }
 
 fn busy() -> Over {
-    Over::Fault(Fault::Transient(
-        IpcError::new(
-            ErrorCode::SessionBusy,
-            "every session of this context stayed in use",
-        )
-        .into(),
-    ))
+    Over::Fault(Fault::Busy(IpcError::new(
+        ErrorCode::SessionBusy,
+        "every session of this context stayed in use",
+    )))
 }
 
 fn fault(error: IpcError) -> Fault {
