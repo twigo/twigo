@@ -14,9 +14,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use k8s_openapi::api::authentication::v1::TokenRequest;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, ServiceAccount};
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
+use kube::Api;
 use kube::api::{ApiResource, DeleteParams, DynamicObject, Patch, PatchParams, PostParams};
 use kube::config::Kubeconfig;
-use kube::{Api, Config};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use twigo_core::{Core, Started};
@@ -38,18 +38,13 @@ struct Cluster {
 
 impl Cluster {
     async fn connect() -> Self {
-        let path: PathBuf = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-            .expect("TWIGO_TEST_KUBECONFIG")
-            .into();
-        let kubeconfig = Kubeconfig::read_from(&path).unwrap();
-        let context = kubeconfig.current_context.clone().unwrap_or_default();
-        assert!(
-            context.starts_with("kind-") || context.starts_with("kwok-"),
-            "refusing context {context:?}: only kind and kwok clusters"
-        );
-        let config = Config::from_custom_kubeconfig(kubeconfig.clone(), &Default::default())
-            .await
-            .unwrap();
+        let twigo_kube::testing::Cluster {
+            path,
+            kubeconfig,
+            context,
+            config,
+            ..
+        } = twigo_kube::testing::cluster().await;
         let admin = kube::Client::try_from(config).unwrap();
         Cluster {
             path,

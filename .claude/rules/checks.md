@@ -28,7 +28,7 @@
   With a `HOME` of its own the app also keeps its state and window position apart, since Tauri finds the app-data directory through `HOME`.
 - Kubernetes clients come only from `twigo_kube::client::Clients`: `api` speaks HTTP/2, `sessions` HTTP/1.1 for exec, attach and port-forward.
   `api` counts its streams, 24 watches at most by default, so a test or tool that opens more raises `Options::budgets`, or its watches wait.
-  Never `~/.kube/config` or the current context (clippy refuses `Config::infer()` and the other calls that read them, `clippy.toml`): tests and examples read `TWIGO_TEST_KUBECONFIG` and refuse contexts other than `kind-*` and `kwok-*`.
+  Never `~/.kube/config` or the current context (clippy refuses `Config::infer()` and the other calls that read them, `clippy.toml`): tests and examples take their cluster from `twigo_kube::testing::cluster()` (or `kind()` where they need a kubelet), which reads `TWIGO_TEST_KUBECONFIG` and refuses contexts other than `kind-*` and `kwok-*`.
 - `Clients::new` takes the gate of the context it is for, so no client goes around the policy: the app's comes from `Policy::gate`, and tests and tools that own their clusters pass `Gate::unrestricted()`, which exists only under `twigo-policy`'s `test-util` feature.
 - Tauri runs a plain `#[tauri::command] fn` on the main thread, outside its tokio runtime, where `tokio::spawn` panics; tests that call the core inside `#[tokio::test]` never see it.
   A core method that spawns is `async`, so its handler has to be too, as `command_execute` is.

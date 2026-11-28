@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace};
+use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 use kube::config::Kubeconfig;
-use kube::{Api, Config};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use twigo_core::{Core, ShellFrame, Started};
@@ -51,15 +51,12 @@ impl Live {
             found.is_ok_and(|output| output.status.success()),
             "these tests run kubectl, which must be on PATH"
         );
-        let test: PathBuf = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-            .expect("TWIGO_TEST_KUBECONFIG")
-            .into();
-        let read = Kubeconfig::read_from(&test).unwrap();
-        let context = read.current_context.clone().unwrap_or_default();
-        assert!(
-            context.starts_with("kind-"),
-            "refusing context {context:?}: only kind clusters"
-        );
+        let twigo_kube::testing::Cluster {
+            path: test,
+            kubeconfig: read,
+            context,
+            ..
+        } = twigo_kube::testing::kind().await;
         let server = read.clusters[0]
             .cluster
             .as_ref()
@@ -273,14 +270,7 @@ echo "Added new context $name to $f"
     }
 
     async fn admin(&self) -> kube::Client {
-        let path: PathBuf = std::env::var_os("TWIGO_TEST_KUBECONFIG").unwrap().into();
-        let config = Config::from_custom_kubeconfig(
-            Kubeconfig::read_from(path).unwrap(),
-            &Default::default(),
-        )
-        .await
-        .unwrap();
-        kube::Client::try_from(config).unwrap()
+        kube::Client::try_from(twigo_kube::testing::kind().await.config).unwrap()
     }
 }
 

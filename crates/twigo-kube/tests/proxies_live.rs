@@ -10,23 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use futures::future::join_all;
 use http::{Request, Version};
 use kube::Config;
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use twigo_kube::client::{Clients, Gate, Options, ProxyEnv, proxy_for};
 
 async fn config() -> Config {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: these tests run only against kind and kwok clusters"
-    );
-    Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap()
+    twigo_kube::testing::cluster().await.config
 }
 
 struct Listening {

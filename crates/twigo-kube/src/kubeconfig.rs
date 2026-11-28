@@ -205,7 +205,9 @@ fn absolute(file: PathBuf) -> PathBuf {
     std::path::absolute(&file).unwrap_or(file)
 }
 
-fn is_test_context(name: &str) -> bool {
+/// Whether a context is kind's or kwok's, the only ones that tests, tools and
+/// debug builds reach.
+pub(crate) fn is_test_context(name: &str) -> bool {
     name.starts_with("kind-") || name.starts_with("kwok-")
 }
 

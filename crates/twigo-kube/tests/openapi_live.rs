@@ -2,34 +2,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use http::Request;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
+use kube::Client;
 use kube::api::{
     Api, ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams,
 };
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::GroupVersionKind;
-use kube::{Client, Config};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-use twigo_kube::client::{Clients, Gate, Options};
 use twigo_kube::openapi::{Cache, Document, Error};
 
 static SERVER_COUNTERS: Mutex<()> = Mutex::const_new(());
 
 async fn client() -> Client {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: these tests create custom resources, so they run only against kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    Clients::new(&config, Gate::unrestricted(), Options::default())
-        .unwrap()
-        .api
+    twigo_kube::testing::cluster().await.clients().api
 }
 
 #[derive(Debug, Clone, Copy)]

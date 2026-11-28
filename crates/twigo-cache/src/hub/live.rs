@@ -9,7 +9,7 @@ use k8s_openapi::api::authentication::v1::TokenRequest;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Pod, ServiceAccount};
 use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding, Role, RoleBinding};
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
-use kube::config::{AuthInfo, KubeConfigOptions, Kubeconfig};
+use kube::config::AuthInfo;
 use kube::{Api, Config};
 use serde_json::json;
 use twigo_ipc::{Part, PartState, Parts};
@@ -39,20 +39,10 @@ pub(crate) struct Live {
 }
 
 pub(crate) async fn live() -> Live {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: these tests create namespaces and RBAC, so they run only against kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    let admin = Clients::new(&config, Gate::unrestricted(), Options::default())
-        .unwrap()
-        .api;
+    let twigo_kube::testing::Cluster {
+        context, config, ..
+    } = twigo_kube::testing::cluster().await;
+    let admin = twigo_kube::testing::clients(&config).api;
     Live {
         config,
         context,

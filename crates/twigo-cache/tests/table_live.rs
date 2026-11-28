@@ -10,14 +10,12 @@ use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomRe
 use kube::api::{
     ApiResource, DeleteParams, DynamicObject, GroupVersionKind, Patch, PatchParams, PostParams,
 };
-use kube::config::{KubeConfigOptions, Kubeconfig};
-use kube::{Api, Client, Config};
+use kube::{Api, Client};
 use serde_json::json;
 use twigo_cache::decode::{Decode, Event};
 use twigo_cache::encoding;
 use twigo_cache::request::{self, Collection, WatchFrom};
 use twigo_cache::table::{Cell, ColumnKind, Row, TableDecoder};
-use twigo_kube::client::{Clients, Gate, Options};
 
 const RECEIVED: jiff::Timestamp = jiff::Timestamp::UNIX_EPOCH;
 
@@ -34,20 +32,7 @@ const POD_COLUMNS: [&str; 9] = [
 ];
 
 async fn client() -> Client {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: these tests create CRDs and namespaces, so they run only against kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    Clients::new(&config, Gate::unrestricted(), Options::default())
-        .unwrap()
-        .api
+    twigo_kube::testing::cluster().await.clients().api
 }
 
 async fn minor_version(client: &Client) -> u32 {

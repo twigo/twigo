@@ -26,9 +26,9 @@ use k8s_openapi::ByteString;
 use k8s_openapi::api::authentication::v1::TokenRequest;
 use k8s_openapi::api::core::v1::{Namespace, Secret, ServiceAccount};
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
+use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 use kube::config::{AuthInfo, Kubeconfig, NamedAuthInfo};
-use kube::{Api, Config};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use twigo_core::{Core, Started};
@@ -67,18 +67,13 @@ impl Cluster {
             found.is_ok_and(|output| output.status.success()),
             "these tests run helm, which must be on PATH"
         );
-        let path: PathBuf = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-            .expect("TWIGO_TEST_KUBECONFIG")
-            .into();
-        let kubeconfig = Kubeconfig::read_from(&path).unwrap();
-        let context = kubeconfig.current_context.clone().unwrap_or_default();
-        assert!(
-            context.starts_with("kind-"),
-            "refusing context {context:?}: only kind clusters"
-        );
-        let config = Config::from_custom_kubeconfig(kubeconfig.clone(), &Default::default())
-            .await
-            .unwrap();
+        let twigo_kube::testing::Cluster {
+            path,
+            kubeconfig,
+            context,
+            config,
+            ..
+        } = twigo_kube::testing::kind().await;
         let admin = kube::Client::try_from(config).unwrap();
         let dir = tempfile::tempdir().unwrap();
         std::fs::copy(&path, dir.path().join("kubeconfig")).unwrap();

@@ -7,45 +7,27 @@ use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Pod};
 use kube::api::{
     AttachParams, DeleteParams, ListParams, LogParams, PostParams, WatchEvent, WatchParams,
 };
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::runtime::{conditions, wait};
-use kube::{Api, Client, Config};
+use kube::{Api, Client};
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
-use twigo_kube::client::{Clients, Gate, Options, Slots};
+use twigo_kube::client::{Clients, Slots};
 
 struct Cluster {
     clients: Clients,
-    kind: bool,
 }
 
 async fn cluster() -> Cluster {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    let kind = context.starts_with("kind-");
-    assert!(
-        kind || context.starts_with("kwok-"),
-        "refusing context {context:?}: these tests create namespaces and pods, so they run only against kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
     Cluster {
-        clients: Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap(),
-        kind,
+        clients: twigo_kube::testing::cluster().await.clients(),
     }
 }
 
 async fn kind_cluster() -> Cluster {
-    let cluster = cluster().await;
-    assert!(
-        cluster.kind,
-        "this test needs a kubelet, so it runs only against kind"
-    );
-    cluster
+    Cluster {
+        clients: twigo_kube::testing::kind().await.clients(),
+    }
 }
 
 async fn namespace(client: &Client, prefix: &str) -> String {

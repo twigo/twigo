@@ -67,6 +67,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }
 tokio-rustls.workspace = true
 twigo-cache.workspace = true
+twigo-kube = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
 twigo-policy = { workspace = true, features = ["test-util"] }

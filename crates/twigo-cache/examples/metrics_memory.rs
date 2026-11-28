@@ -18,13 +18,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use kube::Config;
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use tokio::sync::watch;
 use twigo_cache::discovery::Followers;
 use twigo_cache::hub::{Connect, Hub};
 use twigo_cache::metrics::{INTERVAL, Kind, Poller, Scope};
-use twigo_kube::client::{Clients, Gate, Options};
 use twigo_kube::discovery::Cache;
 
 struct Counting;
@@ -157,19 +154,10 @@ const POLLS: usize = 4;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: only kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    let clients =
-        Arc::new(Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap());
+    let twigo_kube::testing::Cluster {
+        context, config, ..
+    } = twigo_kube::testing::cluster().await;
+    let clients = Arc::new(twigo_kube::testing::clients(&config));
     clients.api.apiserver_version().await.unwrap();
     let connect: Connect = {
         let clients = Arc::clone(&clients);

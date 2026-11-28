@@ -15,9 +15,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod};
+use kube::Api;
 use kube::api::{DeleteParams, PostParams};
-use kube::config::Kubeconfig;
-use kube::{Api, Config};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -61,18 +60,14 @@ impl Cluster {
             found.is_ok_and(|output| output.status.success()),
             "these tests run kubectl, which must be on PATH"
         );
-        let path: PathBuf = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-            .expect("TWIGO_TEST_KUBECONFIG")
-            .into();
-        let kubeconfig = Kubeconfig::read_from(&path).unwrap();
-        let context = kubeconfig.current_context.clone().unwrap_or_default();
-        let name = context.strip_prefix("kind-").unwrap_or_else(|| {
-            panic!("refusing context {context:?}: only kind clusters, whose node runs real pods")
-        });
-        let node = format!("{name}-control-plane");
-        let config = Config::from_custom_kubeconfig(kubeconfig, &Default::default())
-            .await
-            .unwrap();
+        let cluster = twigo_kube::testing::kind().await;
+        let node = cluster.control_plane();
+        let twigo_kube::testing::Cluster {
+            path,
+            context,
+            config,
+            ..
+        } = cluster;
         let admin = kube::Client::try_from(config).unwrap();
         let image = Api::<Node>::all(admin.clone())
             .get(&node)

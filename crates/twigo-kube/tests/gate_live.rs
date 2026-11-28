@@ -11,11 +11,10 @@ use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Pod};
 use k8s_openapi::api::flowcontrol::v1::FlowSchema;
 use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding};
 use kube::api::{DeleteParams, ListParams, PatchParams, PostParams, WatchParams};
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::{Api, Client, Config};
 use serde_json::json;
 use twigo_ipc::{BlockReason, ErrorKind, Mode, RequestClass};
-use twigo_kube::client::{Actor, Clients, Gate, Options, Server};
+use twigo_kube::client::{Actor, Clients, Options, Server};
 use twigo_kube::errors;
 use twigo_policy::Policy;
 
@@ -27,20 +26,8 @@ struct Cluster {
 
 impl Cluster {
     async fn new(prefix: &str) -> Self {
-        let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-            .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-        let kubeconfig = Kubeconfig::read_from(path).unwrap();
-        let context = kubeconfig.current_context.clone().unwrap_or_default();
-        assert!(
-            context.starts_with("kind-") || context.starts_with("kwok-"),
-            "refusing context {context:?}: these tests write, so they run only against kind and kwok clusters"
-        );
-        let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-            .await
-            .unwrap();
-        let admin = Clients::new(&config, Gate::unrestricted(), Options::default())
-            .unwrap()
-            .api;
+        let cluster = twigo_kube::testing::cluster().await;
+        let admin = cluster.clients().api;
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -53,7 +40,7 @@ impl Cluster {
             .await
             .unwrap();
         Self {
-            config,
+            config: cluster.config,
             admin,
             namespace,
         }

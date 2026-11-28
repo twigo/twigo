@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use kube::config::Kubeconfig;
 use tokio::sync::{mpsc, watch};
 use twigo_core::{Core, Started};
 use twigo_env::{ShellEnv, Status};
@@ -22,18 +21,8 @@ use twigo_ipc::{
 
 const WAIT: Duration = Duration::from_secs(180);
 
-fn cluster() -> (PathBuf, String) {
-    let path: PathBuf = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG")
-        .into();
-    let context = Kubeconfig::read_from(&path)
-        .unwrap()
-        .current_context
-        .unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: only kind and kwok clusters"
-    );
+async fn cluster() -> (PathBuf, String) {
+    let twigo_kube::testing::Cluster { path, context, .. } = twigo_kube::testing::cluster().await;
     (path, context)
 }
 
@@ -161,7 +150,7 @@ fn used(cell: &Cell) -> Option<i64> {
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn a_pod_list_gets_the_cpu_and_memory_of_a_running_pod() {
-    let (path, context) = cluster();
+    let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
     let (core, space) = core(dir.path(), &path, &context);
     let mut list = List::pods(&core, &space, None).await;
@@ -241,7 +230,7 @@ fn has_metric_columns(batch: &ListBatch) -> bool {
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_batch_even_after_nothing_follows_the_space()
  {
-    let (path, context) = cluster();
+    let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
     let (core, space) = core(dir.path(), &path, &context);
     let mut resources = Some(core.follow_resources(&space).await.unwrap());
@@ -284,7 +273,7 @@ async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_bat
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn a_list_sorted_by_memory_descending_holds_its_values_in_order() {
-    let (path, context) = cluster();
+    let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
     let (core, space) = core(dir.path(), &path, &context);
     let sort = Sort {
@@ -323,7 +312,7 @@ async fn a_list_sorted_by_memory_descending_holds_its_values_in_order() {
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn a_list_sorted_by_memory_opened_after_the_resources_came_has_its_order_in_its_first_rows() {
-    let (path, context) = cluster();
+    let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
     let (core, space) = core(dir.path(), &path, &context);
     let mut resources = core.follow_resources(&space).await.unwrap();
@@ -412,7 +401,7 @@ async fn usage_of(
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn an_open_pod_and_node_answer_what_they_use() {
-    let (path, context) = cluster();
+    let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
     let (core, space) = core(dir.path(), &path, &context);
     let node = format!(

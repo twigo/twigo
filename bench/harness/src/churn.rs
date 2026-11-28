@@ -11,9 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use k8s_openapi::api::core::v1::{ContainerState, ContainerStateTerminated, Pod};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::Timestamp;
+use kube::Api;
 use kube::api::{ListParams, Patch, PatchParams};
-use kube::config::{KubeConfigOptions, Kubeconfig};
-use kube::{Api, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -68,10 +67,6 @@ pub struct Summary {
     pub errors: usize,
     pub changes_per_second: f64,
     pub latency_ms: Option<Spread>,
-}
-
-pub fn allowed_context(context: &str) -> bool {
-    context.starts_with("kind-") || context.starts_with("kwok-")
 }
 
 /// A JSON patch that sets the first container's restart count, once that container is `app`,
@@ -129,31 +124,19 @@ async fn pods(api: &Api<Pod>) -> Result<Vec<(Arc<str>, i32)>, kube::Error> {
 }
 
 pub async fn run(options: Options) -> Result<Summary, String> {
-    let kubeconfig = Kubeconfig::read_from(&options.kubeconfig).map_err(|e| e.to_string())?;
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    if !allowed_context(&context) {
-        return Err(format!(
-            "refusing context {context:?}: only kind and kwok clusters"
-        ));
-    }
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .map_err(|e| e.to_string())?;
+    let cluster = twigo_kube::testing::Cluster::at(&options.kubeconfig).await?;
     // Its patches in flight, not the UI's budget.
     let budgets = Budgets {
         requests: IN_FLIGHT,
         ..Budgets::default()
     };
-    let client = Clients::new(
-        &config,
-        Gate::unrestricted(),
-        client::Options {
-            budgets,
-            ..client::Options::default()
-        },
-    )
-    .map_err(|e| e.to_string())?
-    .api;
+    let budgeted = client::Options {
+        budgets,
+        ..client::Options::default()
+    };
+    let client = Clients::new(&cluster.config, Gate::unrestricted(), budgeted)
+        .map_err(|e| e.to_string())?
+        .api;
     let api: Api<Pod> = Api::namespaced(client, NAMESPACE);
 
     let pods = pods(&api).await.map_err(|e| e.to_string())?;
@@ -305,15 +288,6 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-
-    #[test]
-    fn only_kind_and_kwok_contexts() {
-        assert!(allowed_context("kind-twigo-bench"));
-        assert!(allowed_context("kwok-bench"));
-        assert!(!allowed_context("prod-eu"));
-        assert!(!allowed_context("my-kind-cluster"));
-        assert!(!allowed_context(""));
-    }
 
     #[test]
     fn the_patch_tests_the_container_and_sets_its_restarts() {

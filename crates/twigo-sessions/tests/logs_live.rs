@@ -14,9 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use k8s_openapi::api::apps::v1::{Deployment, StatefulSet};
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{Namespace, Node, Pod, ServiceAccount};
+use kube::Api;
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
-use kube::config::{KubeConfigOptions, Kubeconfig};
-use kube::{Api, Config};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use twigo_cache::hub::{Connect, Hub};
@@ -24,7 +23,7 @@ use twigo_ipc::{
     Containers, Gvr, LevelFilter, LogBatch, LogEntry, LogPod, LogSource, LogTarget, LogView,
     LogWindow, OpenLogs, Since, StreamState, ViewState,
 };
-use twigo_kube::client::{Clients, Gate, Options};
+use twigo_kube::client::Clients;
 use twigo_sessions::logs::Session;
 
 const WITHIN: Duration = Duration::from_secs(120);
@@ -45,19 +44,12 @@ struct Live {
 }
 
 async fn live(prefix: &str) -> Live {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    let cluster = context.strip_prefix("kind-").unwrap_or_else(|| {
-        panic!("refusing context {context:?}: these tests need a kubelet, so they run only against kind clusters")
-    });
-    let node = format!("{cluster}-control-plane");
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    let clients =
-        Arc::new(Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap());
+    let cluster = twigo_kube::testing::kind().await;
+    let node = cluster.control_plane();
+    let twigo_kube::testing::Cluster {
+        context, config, ..
+    } = cluster;
+    let clients = Arc::new(twigo_kube::testing::clients(&config));
     let connect: Connect = {
         let clients = Arc::clone(&clients);
         Arc::new(move |_context| {

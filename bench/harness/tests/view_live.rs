@@ -19,9 +19,8 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use k8s_openapi::api::core::v1::Namespace;
+use kube::Api;
 use kube::api::DeleteParams;
-use kube::config::{KubeConfigOptions, Kubeconfig};
-use kube::{Api, Config};
 use tokio::sync::mpsc;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::hub::{Connect, Delta, Hub, Query, Resource, RowFormat};
@@ -30,7 +29,7 @@ use twigo_cache::view::{QueryView, Shape, Spec};
 use twigo_ipc::{
     Cell, Gvr, ListBatch, ListQuery, Parts, Row, RowId, SetView, Sort, SubscriptionId, ViewState,
 };
-use twigo_kube::client::{Clients, Gate, Options};
+use twigo_kube::client::Clients;
 
 const PODS: u32 = 5_000;
 const NAMESPACE: &str = "bench";
@@ -226,25 +225,19 @@ async fn delete_namespace(namespaces: &Api<Namespace>) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn windows_under_churn_end_as_a_fresh_list_sorts_them() {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(&path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: only kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    let clients =
-        Arc::new(Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap());
+    let twigo_kube::testing::Cluster {
+        path,
+        context,
+        config,
+        ..
+    } = twigo_kube::testing::cluster().await;
+    let clients = Arc::new(twigo_kube::testing::clients(&config));
     let namespaces = Api::<Namespace>::all(clients.api.clone());
     assert!(
         namespaces.get_opt(NAMESPACE).await.unwrap().is_none(),
         "the cluster has the namespace {NAMESPACE} already, which this test deletes"
     );
-    let outcome = AssertUnwindSafe(under_churn(&path, &context, &clients))
+    let outcome = AssertUnwindSafe(under_churn(path.as_os_str(), &context, &clients))
         .catch_unwind()
         .await;
     delete_namespace(&namespaces).await;

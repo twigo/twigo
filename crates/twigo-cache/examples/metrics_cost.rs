@@ -14,13 +14,11 @@ use futures::stream;
 use http::Request;
 use http::header::{ACCEPT, ACCEPT_ENCODING};
 use http_body_util::BodyExt;
-use kube::Config;
 use kube::client::Body;
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use serde_json::Value;
 use twigo_cache::encoding;
 use twigo_cache::metrics::IN_FLIGHT;
-use twigo_kube::client::{Clients, Gate, Options};
+use twigo_kube::client::Clients;
 
 const API: &str = "/apis/metrics.k8s.io/v1beta1";
 
@@ -63,18 +61,7 @@ async fn main() {
     let runs: usize = std::env::args()
         .nth(1)
         .map_or(15, |runs| runs.parse().expect("a number of runs"));
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: only kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    let clients = Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap();
+    let clients = twigo_kube::testing::cluster().await.clients();
 
     let (_, all) = list(&clients, &format!("{API}/pods")).await;
     let all: Value = serde_json::from_slice(&all).unwrap();

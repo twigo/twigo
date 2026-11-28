@@ -17,9 +17,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Service, ServiceAccount};
+use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 use kube::config::Kubeconfig;
-use kube::{Api, Config};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -76,18 +76,14 @@ struct Cluster {
 
 impl Cluster {
     async fn connect(prefix: &str) -> Self {
-        let path: PathBuf = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-            .expect("TWIGO_TEST_KUBECONFIG")
-            .into();
-        let kubeconfig = Kubeconfig::read_from(&path).unwrap();
-        let context = kubeconfig.current_context.clone().unwrap_or_default();
-        let name = context.strip_prefix("kind-").unwrap_or_else(|| {
-            panic!("refusing context {context:?}: only kind clusters, whose node runs real pods")
-        });
-        let node = format!("{name}-control-plane");
-        let config = Config::from_custom_kubeconfig(kubeconfig, &Default::default())
-            .await
-            .unwrap();
+        let cluster = twigo_kube::testing::kind().await;
+        let node = cluster.control_plane();
+        let twigo_kube::testing::Cluster {
+            path,
+            context,
+            config,
+            ..
+        } = cluster;
         let admin = kube::Client::try_from(config).unwrap();
         let image = Api::<Node>::all(admin.clone())
             .get(&node)

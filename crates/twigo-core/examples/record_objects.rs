@@ -15,15 +15,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use kube::Api;
 use kube::api::{ApiResource, DynamicObject, Patch, PatchParams};
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::GroupVersionKind;
-use kube::{Api, Config};
 use serde_json::{Value, json};
 use twigo_cache::hub::{Connect, Hub, Resource, Subscription};
 use twigo_cache::object::Object;
 use twigo_cache::request::Selectors;
-use twigo_kube::client::{Clients, Gate, Options};
 
 const NAMESPACE: &str = "overview";
 /// A shell without coreutils, from kind's local path provisioner.
@@ -32,22 +30,13 @@ const PAUSE: &str = "registry.k8s.io/pause:3.10";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-"),
-        "refusing context {context:?}: only kind clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
+    let twigo_kube::testing::Cluster {
+        context, config, ..
+    } = twigo_kube::testing::kind().await;
     let admin = kube::Client::try_from(config.clone()).unwrap();
     let node = create(&admin).await;
 
-    let clients =
-        Arc::new(Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap());
+    let clients = Arc::new(twigo_kube::testing::clients(&config));
     let connect: Connect = Arc::new(move |_context| {
         let clients = Arc::clone(&clients);
         Box::pin(async move { Ok(clients) })
