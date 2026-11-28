@@ -2,12 +2,11 @@
 //! print around it is left out: `<marker>NAME=value\0…<marker>`, the
 //! entries as `env -0` prints them.
 
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-pub(crate) type Vars = BTreeMap<OsString, OsString>;
+use crate::Vars;
 
 pub(crate) fn write(
     marker: &[u8],
