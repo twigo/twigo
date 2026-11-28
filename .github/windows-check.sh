@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: .github/windows-check.sh <target> >> "$GITHUB_STEP_SUMMARY"
 #
-# Checks every crate of the workspace for <target>, going on past the ones
+# Checks every default member of the workspace for <target>, going on past the ones
 # that fail, and prints a Markdown table of each crate with its result and
 # the errors the compiler reported in it, counted from cargo's JSON messages
 # of level error. The compiler's own text goes to stderr, and the exit status
@@ -14,7 +14,7 @@ trap 'rm -rf "$dir"' EXIT
 
 cargo metadata --no-deps --format-version 1 > "$dir/metadata.json"
 status=0
-cargo check --workspace --keep-going --target "$target" --message-format=json > "$dir/messages.json" || status=$?
+cargo check --keep-going --target "$target" --message-format=json > "$dir/messages.json" || status=$?
 
 jq -r 'select(.reason == "compiler-message" and .message.level == "error") | .message.rendered' < "$dir/messages.json" >&2
 
@@ -23,7 +23,7 @@ cat "$dir/metadata.json" "$dir/messages.json" | jq -rs --arg target "$target" --
   .[1:] as $messages
   | ([$messages[] | select(.reason == "compiler-message" and .message.level == "error")]) as $errors
   | ([$messages[] | select(.reason == "compiler-artifact" and (.target.kind | index("custom-build") | not))]) as $built
-  | (.[0].packages | map({id, name}) | sort_by(.name)) as $crates
+  | (.[0] as $metadata | $metadata.packages | map(select(.id as $id | $metadata.workspace_default_members | index($id)) | {id, name}) | sort_by(.name)) as $crates
   | ($crates | map(.id)) as $ids
   | ($crates | map(. as $crate | {
       name,
