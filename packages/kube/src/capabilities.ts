@@ -19,7 +19,7 @@ export const MARKED_DELETE = "marked.capability.delete";
 const DELETE = `${OWN}delete`;
 /** Beside a list's own entry, the entry of its marked rows. */
 const MARKED = "#marked";
-/** How long the cursor rests on a row before its reviews are asked, so that a held key asks about the row it stops on. */
+/** A move of the cursor more than this long after the list's last ask is asked about at once; a quicker one waits this long with no other, so that a held key asks about its first row and the row it stops on. */
 export const CURSOR_REST_MS = 200;
 
 /** And the entry of the row the pointer rests on, one row at a time. */
@@ -52,6 +52,8 @@ export class Capabilities {
       readonly answers: Readonly<Record<string, boolean>>;
       /** The ask whose answers these are, so only its own re-asks go on. */
       readonly ask: object;
+      /** When it was asked, which the next ask's rest counts from. */
+      readonly at: number;
     }
   >();
   /** Per list, the last answers for each object and each namespace it asked about. */
@@ -82,9 +84,11 @@ export class Capabilities {
    * a rebuild of the clients and of Rust's answers, lists anew. The keys of
    * the list's own resource name the object, as a rule that lists
    * `resourceNames` needs; the others are for their resource as a whole.
-   * With `rest`, the review goes out once that many ms pass with no other ask
-   * for the list, so a cursor that moves over rows asks for the row it stops
-   * on, while the answers of the row it left are gone at once.
+   * With `rest`, an ask that comes within that many ms of the list's last
+   * goes out once that many ms pass with no other, so a cursor that moves
+   * over rows asks for the row it moves to first and the row it stops on,
+   * and one that moves after a rest asks at once; the answers of the row it
+   * left are gone at once either way.
    */
   ask(
     uri: string,
@@ -202,7 +206,8 @@ export class Capabilities {
     const list = this.#lists.get(entry);
     if (list?.asked === asked && list.basis === basis) return;
     const ask = {};
-    this.#lists.set(entry, { asked, basis, answers: {}, ask });
+    const at = performance.now();
+    this.#lists.set(entry, { asked, basis, answers: {}, ask, at });
     if (list && Object.keys(list.answers).length > 0) this.changes.emit();
     const current = () => this.#lists.get(entry)?.ask === ask;
     const asking = queries.filter(({ checks }) => checks.length > 0);
@@ -226,7 +231,7 @@ export class Capabilities {
               answers[key] = (answers[key] ?? true) && yes;
             });
           });
-          this.#lists.set(entry, { asked, basis, answers, ask });
+          this.#lists.set(entry, { asked, basis, answers, ask, at });
           const known =
             learns === undefined ? undefined : this.#known.get(learns);
           const [object] = objects;
@@ -279,7 +284,7 @@ export class Capabilities {
         },
       );
     };
-    if (rest > 0) {
+    if (rest > 0 && list !== undefined && at - list.at <= rest) {
       setTimeout(() => {
         if (current()) send();
       }, rest);

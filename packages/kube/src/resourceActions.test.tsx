@@ -298,7 +298,7 @@ test("⌘⌫ with marked rows deletes those rows", async () => {
 
 const KEY_REPEAT_MS = 90;
 
-test("a cursor that runs down the rows asks about the row it stops on, and about each row that it rests on", async () => {
+test("a cursor that runs down the rows asks about the row it moves to first and the row it stops on, and about each row that it rests on", async () => {
   const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
   const invoke = vi.spyOn(workbench.backend, "invoke");
   const main = await selectFirst();
@@ -322,17 +322,47 @@ test("a cursor that runs down the rows asks about the row it stops on, and about
   const stopped = screen
     .getAllByRole("row")
     .find((row) => row.getAttribute("aria-selected") === "true");
-  const [once, ...more] = asked();
+  const [first, last, ...more] = asked();
   expect(more).toEqual([]);
-  expect(new Set(once).size).toBe(1);
-  expect(stopped?.textContent).toContain(once?.[0]);
+  expect(new Set(first).size).toBe(1);
+  expect(new Set(last).size).toBe(1);
+  expect(first?.[0]).not.toBe(last?.[0]);
+  expect(stopped?.textContent).toContain(last?.[0]);
 
   for (let press = 0; press < 2; press++) {
     fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
     await act(() => vi.advanceTimersByTimeAsync(CURSOR_REST_MS));
     await settle(2);
   }
-  expect(asked()).toHaveLength(3);
+  expect(asked()).toHaveLength(4);
+});
+
+test("a move after the cursor rested asks at once, so a delete the cluster refuses is disabled before ⌘⌫ can send it", async () => {
+  const workbench = await openInStaging(
+    "viewer",
+    "k8s-list://staging/apps/v1/deployments",
+  );
+  const run = vi
+    .spyOn(workbench.operations, "run")
+    .mockResolvedValue({ state: "done" });
+  const main = await selectFirst();
+  const deletable = () =>
+    workbench.commands.enabled(
+      "k8s.resource.delete",
+      workbench.keys.lookup(main),
+    );
+  expect(deletable()).toBe(false);
+  fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
+  await settle(1);
+  const enabled = deletable();
+  fireEvent.keyDown(main, {
+    code: "Backspace",
+    key: "Backspace",
+    metaKey: true,
+  });
+  await settle(2);
+  expect(enabled).toBe(false);
+  expect(run).not.toHaveBeenCalled();
 });
 
 test("a list asks for its capability keys again when the catalog lists the contexts anew", async () => {

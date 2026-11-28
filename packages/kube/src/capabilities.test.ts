@@ -571,7 +571,7 @@ test("a review that fails lifts, for the hover, what the object's answers told o
   }
 });
 
-test("a cursor that moves over rows asks once, for the row it stops on, and each row reads yes until its answer", async () => {
+test("a cursor asks at once about a row it moves to after a rest, then once about the row it stops on, and each row reads yes until its answer", async () => {
   vi.useFakeTimers();
   try {
     const invoke = vi.fn(
@@ -598,8 +598,8 @@ test("a cursor that moves over rows asks once, for the row it stops on, and each
       );
     };
     move("a");
-    await vi.advanceTimersByTimeAsync(CURSOR_REST_MS);
     expect(invoke).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
     expect(allowed()).toBe(false);
 
     for (const name of ["b", "c", "d"]) {
@@ -615,10 +615,13 @@ test("a cursor that moves over rows asks once, for the row it stops on, and each
     });
     expect(allowed()).toBe(true);
 
+    await vi.advanceTimersByTimeAsync(CURSOR_REST_MS);
     move("a");
+    expect(invoke).toHaveBeenCalledTimes(3);
+    move("b");
     capabilities.closed("pods");
     await vi.advanceTimersByTimeAsync(CURSOR_REST_MS * 2);
-    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledTimes(3);
   } finally {
     vi.useRealTimers();
   }

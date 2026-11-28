@@ -19,7 +19,6 @@ import type {
 } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/mock";
 import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
-import { CURSOR_REST_MS } from "./capabilities";
 import { Details } from "./Details";
 import type { Selected } from "./selection";
 import { createServices } from "./services";
@@ -659,7 +658,6 @@ describe("in a narrow editor", () => {
     await settle(1);
 
     fireEvent.click(rows()[0] ?? document.body);
-    await act(() => vi.advanceTimersByTimeAsync(CURSOR_REST_MS));
     await settle(2);
     expect(shown().className).toContain("absolute");
     const before = reviews();
