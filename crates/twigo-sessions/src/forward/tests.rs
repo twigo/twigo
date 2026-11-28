@@ -939,6 +939,50 @@ async fn a_cronjob_that_makes_a_job_keeps_its_pods_for_a_reader_that_drains_as_w
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_cronjob_that_makes_a_job_with_every_watch_taken_lets_its_old_pods_go_for_the_new_ones() {
+    let fake = Fake::default();
+    cronjob(&fake);
+    let (hub, clients) = fake.hub(Budgets {
+        watches: 3,
+        ..Budgets::default()
+    });
+    let target = crate::pods::Target::new(
+        crate::pods::Reach::Through("batch", "jobs"),
+        gvr_resource("cronjobs"),
+        NAMESPACE.to_owned(),
+        "nightly".to_owned(),
+    );
+    let mut subscriptions = crate::pods::Subscriptions::new(&hub, "kind-test", target)
+        .await
+        .unwrap();
+    within("the pods are listed", async {
+        while subscriptions.pods().is_none() {
+            subscriptions.changed().await;
+        }
+    })
+    .await;
+    let usage = *clients.usage().borrow();
+    assert_eq!((usage.watches.held, usage.watches.queued), (3, 0));
+
+    a_third_job(&fake);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            subscriptions.changed().await;
+            if selectors(&fake, "pods").len() == 2
+                && hub.subscribers("pods") == 1
+                && subscriptions.pods().is_some()
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the new selector is asked, and the old one let go, within a second");
+    assert_eq!(selectors(&fake, "pods"), BOTH_SELECTORS);
+    assert_eq!(subscriptions.state(), ViewState::Ready);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_cronjob_with_no_job_has_no_pods_to_ask_for() {
     let fake = Fake::default();
     cronjob(&fake);

@@ -84,7 +84,8 @@ pub(crate) struct Subscriptions {
     /// The namespace's pods the target's selector picks, for a workload.
     pods: Option<Following>,
     /// What a changed selector picks, which takes the place of `pods` once
-    /// it has listed: the old pods answer until then.
+    /// it has listed or waits for a stream slot: the old pods answer until
+    /// then.
     next: Option<Following>,
 }
 
@@ -216,9 +217,13 @@ impl Subscriptions {
     }
 
     /// Lets the pods of a new selector take the place of the old ones once
-    /// they have listed.
+    /// they have listed, or at once while they wait for a stream slot, which
+    /// the old ones' watch is what holds.
     fn promote(&mut self) {
-        if matches!(&self.next, Some(Following::Selector { pods, .. }) if pods.listed()) {
+        if matches!(
+            &self.next,
+            Some(Following::Selector { pods, .. }) if pods.listed() || pods.state() == ViewState::Queued
+        ) {
             self.pods = self.next.take();
         }
     }
