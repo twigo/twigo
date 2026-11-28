@@ -823,10 +823,13 @@ async fn read_line(
     loop {
         buffer.clear();
         let read = (&mut *lines)
-            .take(LINE as u64)
+            .take(LINE as u64 + 1)
             .read_until(b'\n', buffer)
             .await?;
-        let whole = read < LINE || buffer.ends_with(b"\n");
+        let whole = read <= LINE || buffer.ends_with(b"\n");
+        if !whole {
+            buffer.truncate(LINE);
+        }
         if !std::mem::replace(cut, !whole) {
             return Ok(read);
         }
@@ -1826,6 +1829,40 @@ mod tests {
             })
             .await;
         assert_eq!(followed.entries()[1], "next");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_line_longer_than_the_bound_is_cut() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-a"), None);
+        let followed = Followed::new(&fake, web(running(), json!({})), false);
+        followed.until("it follows", |_| fake.follows() == 1).await;
+        let at_the_bound = (T0, 0);
+        let one_past = (T0 + SECOND, 1);
+        for (at, over) in [at_the_bound, one_past] {
+            let stamp = stamp(at);
+            fake.append("web-1", "web", "web-a", stamp.as_bytes());
+            fake.append(
+                "web-1",
+                "web",
+                "web-a",
+                &vec![b'x'; LINE - stamp.len() + over],
+            );
+            fake.append("web-1", "web", "web-a", b"\n");
+        }
+        fake.write("web-1", "web", "web-a", T0 + 2 * SECOND, "next");
+        followed
+            .until("three lines", |followed| followed.entries().len() == 3)
+            .await;
+        let kept = |at| "x".repeat(LINE - stamp(at).len());
+        assert_eq!(
+            followed.entries(),
+            [
+                kept(T0),
+                format!("{}{}", kept(T0 + SECOND), marker()),
+                "next".to_owned()
+            ]
+        );
     }
 
     #[tokio::test(start_paused = true)]
