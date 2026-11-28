@@ -1,14 +1,6 @@
-globalThis.ResizeObserver = class {
-  observe() {
-    return undefined;
-  }
-  unobserve() {
-    return undefined;
-  }
-  disconnect() {
-    return undefined;
-  }
-};
+import { ResizeObserver } from "@twigo/ui/testing";
+
+globalThis.ResizeObserver = ResizeObserver;
 
 Element.prototype.scrollIntoView = () => undefined;
 
