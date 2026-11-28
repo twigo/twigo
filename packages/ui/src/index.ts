@@ -53,6 +53,7 @@ export {
   DataGrid,
   GUTTERS_WIDTH,
   GridSkeleton,
+  REST_MS,
   ROW_HEIGHT,
   type DataGridProps,
 } from "./grid/DataGrid";

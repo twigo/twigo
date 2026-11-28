@@ -79,6 +79,9 @@ export class Capabilities {
    * a rebuild of the clients and of Rust's answers, lists anew. The keys of
    * the list's own resource name the object, as a rule that lists
    * `resourceNames` needs; the others are for their resource as a whole.
+   * With `rest`, the review goes out once that many ms pass with no other ask
+   * for the list, so a cursor that moves over rows asks for the row it stops
+   * on, while the answers of the row it left are gone at once.
    */
   ask(
     uri: string,
@@ -87,8 +90,9 @@ export class Capabilities {
     object: Asked,
     keys: readonly string[],
     basis: unknown,
+    rest = 0,
   ): void {
-    this.#ask(uri, space, resource, [object], keys, basis, uri);
+    this.#ask(uri, space, resource, [object], keys, basis, uri, rest);
   }
 
   /**
@@ -166,6 +170,7 @@ export class Capabilities {
     keys: readonly string[],
     basis: unknown,
     learns?: string,
+    rest = 0,
   ): void {
     // A release is no object of the cluster's API: no review names its verbs.
     if (isHelmList(resource)) return;
@@ -271,7 +276,13 @@ export class Capabilities {
         },
       );
     };
-    send();
+    if (rest > 0) {
+      setTimeout(() => {
+        if (current()) send();
+      }, rest);
+    } else {
+      send();
+    }
   }
 
   closed(uri: string): void {

@@ -7,7 +7,13 @@ import {
 } from "react";
 import { CircleAlert } from "lucide-react";
 import { isHelmList, type Resource } from "@twigo/protocol";
-import { ActionBar, EmptyState, GridSkeleton, useWidth } from "@twigo/ui";
+import {
+  ActionBar,
+  EmptyState,
+  GridSkeleton,
+  REST_MS,
+  useWidth,
+} from "@twigo/ui";
 import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
 import { Details } from "../Details";
 import { ReleaseDetails } from "../helm/ReleaseEditor";
@@ -124,6 +130,7 @@ function Loaded({
       JSON.parse(object) as Asked,
       JSON.parse(capabilityKeys) as string[],
       contexts,
+      REST_MS,
     );
   }, [
     capabilities,

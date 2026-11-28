@@ -8,7 +8,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AccessQuery, ResourceRef } from "@twigo/protocol";
 import { createMockBackend, protect } from "@twigo/protocol/mock";
-import { notify } from "@twigo/ui";
+import { notify, REST_MS } from "@twigo/ui";
 import type { Lookup, Workbench } from "@twigo/workbench";
 import { tabsIn, toastWords } from "@twigo/workbench/testing";
 import {
@@ -294,6 +294,41 @@ test("⌘⌫ with marked rows deletes those rows", async () => {
   });
   await settle(2);
   expect(workbench.keys.lookup(main)("listMarked")).toBe(false);
+});
+
+test("a cursor that runs down the rows asks about the row it stops on, and about each row that it rests on", async () => {
+  const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
+  const invoke = vi.spyOn(workbench.backend, "invoke");
+  const main = await selectFirst();
+  invoke.mockClear();
+  const asked = () =>
+    invoke.mock.calls.flatMap(([command, request]) =>
+      command === "access_review"
+        ? [
+            (request as AccessQuery).checks.flatMap(({ name }) =>
+              name === null ? [] : [name],
+            ),
+          ]
+        : [],
+    );
+  for (let press = 0; press < 4; press++) {
+    fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
+    await act(() => vi.advanceTimersByTimeAsync(REST_MS / 3));
+  }
+  await settle(2);
+  const stopped = screen
+    .getAllByRole("row")
+    .find((row) => row.getAttribute("aria-selected") === "true");
+  const [once, ...more] = asked();
+  expect(more).toEqual([]);
+  expect(new Set(once).size).toBe(1);
+  expect(stopped?.textContent).toContain(once?.[0]);
+
+  for (let press = 0; press < 2; press++) {
+    fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
+    await settle(2);
+  }
+  expect(asked()).toHaveLength(3);
 });
 
 test("a list asks for its capability keys again when the catalog lists the contexts anew", async () => {
