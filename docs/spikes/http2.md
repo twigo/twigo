@@ -11,7 +11,7 @@ The new limit to plan for is the server's 100 streams per connection.
 
 - Clients: `crates/twigo-kube/src/client.rs`.
 - Measurement: `crates/twigo-kube/examples/http2.rs`.
-- Tests: `crates/twigo-kube/tests/clients_live.rs` and `streams_live.rs`, run per release by `bench/test-matrix.sh` and `.github/workflows/kubernetes.yml`.
+- Tests: `crates/twigo-kube/tests/live/clients.rs` and `streams_live.rs`, run per release by `bench/test-matrix.sh` and `.github/workflows/kubernetes.yml`.
 
 ## The clients
 

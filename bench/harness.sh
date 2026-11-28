@@ -87,7 +87,7 @@ k() { kubectl --kubeconfig "$kubeconfig" "$@"; }
 
 # The pod the app opens a shell in runs on kind's node, from the image the node holds, so that
 # nothing is pulled: it has bash and no other command, so it sleeps by reading a coprocess that
-# never writes (crates/twigo-sessions/tests/logs_live.rs). The forward reaches CoreDNS's health
+# never writes (crates/twigo-sessions/tests/live/logs.rs). The forward reaches CoreDNS's health
 # port, which answers over HTTP.
 node=$(k get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[0].metadata.name}')
 image=$(k get node "$node" -o jsonpath='{.status.images[*].names[*]}' |

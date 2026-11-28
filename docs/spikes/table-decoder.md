@@ -4,7 +4,7 @@ M0 step 2, 2026-10-31.
 The question: what do Table lists and watches really send, and what does a decoded row cost?
 
 - Decoder: `crates/twigo-cache/src/table.rs`, requests in `table/request.rs`.
-- Tests: `tests/table_fixtures.rs` on recorded responses and synthetic fallbacks; `tests/table_live.rs` against kind, run per release by `bench/test-matrix.sh` and `.github/workflows/kubernetes.yml`.
+- Tests: `tests/cache/table_fixtures.rs` on recorded responses and synthetic fallbacks; `tests/table_live.rs` against kind, run per release by `bench/test-matrix.sh` and `.github/workflows/kubernetes.yml`.
 - Memory: `examples/table_memory.rs`.
 - Clusters: `bench/cluster.sh` (kind with kwok and its fake nodes, an explicit kubeconfig) and `bench/pods.sh` (N pods on the fake nodes).
 

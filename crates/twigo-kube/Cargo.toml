@@ -71,3 +71,7 @@ twigo-kube = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
 twigo-policy = { workspace = true, features = ["test-util"] }
+
+# `lsof` counts the connections of the whole process.
+[[test]]
+name = "streams_live"

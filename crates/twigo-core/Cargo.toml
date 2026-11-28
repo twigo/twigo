@@ -73,3 +73,13 @@ serde-saphyr.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "process", "rt", "rt-multi-thread", "test-util", "time"] }
 tower.workspace = true
+
+# Its last test counts the API server's port-forward requests, which a forward of another test would
+# change.
+[[test]]
+name = "forward_live"
+
+# It binds the port a forward has just closed, which on macOS a child that another test spawns
+# meanwhile still holds.
+[[test]]
+name = "forward_release"

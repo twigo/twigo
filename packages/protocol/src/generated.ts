@@ -1,4 +1,4 @@
-// Generated from crates/twigo-ipc: TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test typescript
+// Generated from crates/twigo-ipc: TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript
 
 /**
  * One thing RBAC may allow: `patch` on `deployments/scale` of `apps`.

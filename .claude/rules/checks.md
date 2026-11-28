@@ -4,7 +4,7 @@
 
 - Rust, one crate: `cargo test -p twigo-cache`, `cargo clippy -p twigo-cache --all-targets -- -D warnings`, `cargo fmt --all --check`.
 - Rust, as CI runs it: `cargo clippy --all-targets -- -D warnings`, `cargo test --tests`, `cargo test --doc`; never `--workspace`, which builds the IPC bench's apps ([workspace](workspace.md)).
-- One Rust test: `cargo test -p twigo-cache --test table_fixtures <name>`.
+- One Rust test: `cargo test -p twigo-cache --test cache table_fixtures::<name>`.
 - Frontend: `pnpm -r typecheck`, `pnpm -r lint`, `pnpm -r test`, `pnpm format:check`; one package: `pnpm --filter @twigo/workbench test`.
 - The app: `TWIGO_KUBECONFIG=<kind kubeconfig> pnpm tauri dev`; the CI build is `pnpm tauri build --debug --no-bundle`.
 - A panic in the app: build with `--features inject` (`pnpm tauri dev --features inject`, or `cargo build -p twigo --features inject`) and start it with `TWIGO_PANIC=<name>`, the name of a duty or an item (ARCHITECTURE 2.1), such as `unlock expiry`: it panics each time it runs, so a duty starts again three times and the fourth panic shows the dialog, a sheet on Twigo's window.
@@ -32,6 +32,7 @@
 - `Clients::new` takes the gate of the context it is for, so no client goes around the policy: the app's comes from `Policy::gate`, and tests and tools that own their clusters pass `Gate::unrestricted()`, which exists only under `twigo-policy`'s `test-util` feature.
 - Tauri runs a plain `#[tauri::command] fn` on the main thread, outside its tokio runtime, where `tokio::spawn` panics; tests that call the core inside `#[tokio::test]` never see it.
   A core method that spawns is `async`, so its handler has to be too, as `command_execute` is.
+- A crate's integration tests are modules of one binary, `tests/<name>/main.rs`, and its cluster tests are modules of the `live` binary; one that needs a process of its own is a target of its own, with the reason in the crate's manifest.
 - A test that counts connections with `lsof` gets a test binary of its own, because `lsof` counts the whole process.
   `crates/twigo-core/tests/forward_release.rs` has one for the same kind of reason: it binds the port a forward has just closed, and on macOS a child that another test spawns at that moment holds a copy of the closed listener until its program starts, so nothing in it spawns.
 - Files under `crates/*/tests/fixtures` are recorded server responses: never reformat or edit them by hand.

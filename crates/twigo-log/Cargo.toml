@@ -29,3 +29,14 @@ tempfile.workspace = true
 # kube-client turns it on in the app: an event then also becomes a `log` record while no subscriber is set.
 tracing = { workspace = true, features = ["log"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+# Each of the three sets the process's panic hook or log, or runs itself again by its name for a
+# child.
+[[test]]
+name = "hook"
+
+[[test]]
+name = "hook_before_log"
+
+[[test]]
+name = "process"

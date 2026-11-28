@@ -8,6 +8,6 @@ paths:
 # IPC types
 
 - Wire types live only in `crates/twigo-ipc`; `packages/protocol/src/generated.ts` is rendered from them, never edited ([decision](../../docs/decisions/ipc-codegen.md)).
-- After changing a type or a command, run `TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test typescript` and commit the module with the change.
+- After changing a type or a command, run `TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript` and commit the module with the change.
 - A new command is a `Command` impl in `crates/twigo-ipc/src/command.rs`, listed in `typescript()`, and a handler in the mock backend.
 - The mock backend stands in for the core until a development transport replaces it: a rule it copies from Rust is held by a case file in `packages/protocol/src` that Rust and the mock both run, and nothing new goes into the mock without one ([decision](../../docs/decisions/command-bus.md)).
