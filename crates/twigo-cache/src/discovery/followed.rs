@@ -8,13 +8,16 @@ use std::sync::{Arc, Mutex, Weak};
 
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use twigo_ipc::Discovered;
+use twigo_ipc::{Discovered, IpcError};
 use twigo_kube::discovery::Cache;
 use twigo_kube::kubeconfig::Fingerprint;
 
 use super::{Follower, Retry};
 use crate::hub::Hub;
 use crate::metrics::Api;
+
+/// The seam of a context's follower, as `TWIGO_PANIC` names it.
+const ITEM: &str = "discovery follower";
 
 /// The follower of each context, started when something first asks for it and
 /// held by the watches of the context's resources and the readers of its metrics:
@@ -55,7 +58,8 @@ impl Followers {
     /// confirmed under the same fingerprint, so a list opened again has the metric columns in
     /// the batch that brings its own, and its first answer corrects it.
     /// Askers that find none at once each build one, and the first to finish keeps its own:
-    /// the others' are dropped before they run.
+    /// the others' are dropped before they run. A follower that panicked counts as none, so
+    /// the next asker starts another, as the hub starts a failed upstream again.
     pub async fn get(
         &self,
         context: &str,
@@ -68,7 +72,7 @@ impl Followers {
                 .entry(context.to_owned())
                 .or_default(),
         );
-        if let Some(followed) = slot.followed.lock().expect("followed lock").upgrade() {
+        if let Some(followed) = live(&slot.followed.lock().expect("followed lock")) {
             return followed;
         }
         let entry = entry.await;
@@ -83,13 +87,19 @@ impl Followers {
         )
         .await;
         let mut held = slot.followed.lock().expect("followed lock");
-        if let Some(followed) = held.upgrade() {
+        if let Some(followed) = live(&held) {
             return followed;
         }
         let followed = Arc::new(Followed::start(follower, kept, Arc::clone(&slot)));
         *held = Arc::downgrade(&followed);
         followed
     }
+}
+
+/// The follower `held` names, unless it is gone or ended.
+fn live(held: &Weak<Followed>) -> Option<Arc<Followed>> {
+    held.upgrade()
+        .filter(|followed| !followed.resources.is_closed())
 }
 
 pub struct Followed {
@@ -100,39 +110,18 @@ pub struct Followed {
 }
 
 impl Followed {
-    fn start(mut follower: Follower, kept: Option<Kept>, slot: Arc<Slot>) -> Self {
+    fn start(follower: Follower, kept: Option<Kept>, slot: Arc<Slot>) -> Self {
         let retry = follower.retry();
         let (found, resources) = watch::channel(None);
         let (served, api) = watch::channel(kept.map_or(Api::Absent, |kept| kept.api));
         let task = tokio::spawn(async move {
-            // Until the cluster answers, the kept state stands for as long as the context's
-            // fingerprint is the one it was kept for: neither the cluster's name, which comes
-            // first, nor a failure to reach it says the cluster no longer serves it.
-            let mut trusted = kept.map(|kept| kept.fingerprint);
-            loop {
-                let discovered = follower.next().await;
-                if matches!(discovered, Discovered::Ready { .. })
-                    || follower.fingerprint() != trusted
-                {
-                    trusted = None;
-                }
-                if trusted.is_none() {
-                    let reached = follower.api();
-                    // First, so whoever hears the resources reads what they serve.
-                    served.send_if_modified(|served| std::mem::replace(served, reached) != reached);
-                    if matches!(discovered, Discovered::Ready { .. }) {
-                        *slot.kept.lock().expect("kept lock") =
-                            follower.fingerprint().map(|fingerprint| Kept {
-                                fingerprint,
-                                api: reached,
-                            });
-                    }
-                }
-                found.send_if_modified(|found| {
-                    let changed = found.as_ref() != Some(&discovered);
-                    *found = Some(discovered);
-                    changed
-                });
+            if twigo_panic::contain(ITEM, follow(follower, kept, &slot, &served, &found))
+                .await
+                .is_err()
+            {
+                found.send_replace(Some(Discovered::Failed {
+                    error: IpcError::panicked("following this context's resources"),
+                }));
             }
         });
         Self {
@@ -159,6 +148,42 @@ impl Followed {
     }
 }
 
+async fn follow(
+    mut follower: Follower,
+    kept: Option<Kept>,
+    slot: &Slot,
+    served: &watch::Sender<Api>,
+    found: &watch::Sender<Option<Discovered>>,
+) {
+    // Until the cluster answers, the kept state stands for as long as the context's
+    // fingerprint is the one it was kept for: neither the cluster's name, which comes
+    // first, nor a failure to reach it says the cluster no longer serves it.
+    let mut trusted = kept.map(|kept| kept.fingerprint);
+    loop {
+        let discovered = follower.next().await;
+        if matches!(discovered, Discovered::Ready { .. }) || follower.fingerprint() != trusted {
+            trusted = None;
+        }
+        if trusted.is_none() {
+            let reached = follower.api();
+            // First, so whoever hears the resources reads what they serve.
+            served.send_if_modified(|served| std::mem::replace(served, reached) != reached);
+            if matches!(discovered, Discovered::Ready { .. }) {
+                *slot.kept.lock().expect("kept lock") =
+                    follower.fingerprint().map(|fingerprint| Kept {
+                        fingerprint,
+                        api: reached,
+                    });
+            }
+        }
+        found.send_if_modified(|found| {
+            let changed = found.as_ref() != Some(&discovered);
+            *found = Some(discovered);
+            changed
+        });
+    }
+}
+
 impl Drop for Followed {
     fn drop(&mut self) {
         self.task.abort();
@@ -173,25 +198,17 @@ pub struct Resources {
 
 impl Resources {
     /// What the follower knows when first asked, once it knows anything, then each change;
-    /// changes that come in between are one.
-    pub async fn next(&mut self) -> Discovered {
+    /// changes that come in between are one. None once the follower has ended, as one that
+    /// panicked does after its failure.
+    pub async fn next(&mut self) -> Option<Discovered> {
         if !self.started {
             self.started = true;
-            return self
-                .receiver
-                .wait_for(Option::is_some)
-                .await
-                .expect("the follower lives as long as its handles")
-                .clone()
-                .expect("waited for a value");
+            return self.receiver.wait_for(Option::is_some).await.ok()?.clone();
         }
         loop {
-            self.receiver
-                .changed()
-                .await
-                .expect("the follower lives as long as its handles");
+            self.receiver.changed().await.ok()?;
             if let Some(found) = self.receiver.borrow_and_update().clone() {
-                return found;
+                return Some(found);
             }
         }
     }

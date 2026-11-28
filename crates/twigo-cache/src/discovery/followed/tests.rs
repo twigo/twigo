@@ -67,7 +67,7 @@ fn index_requests(fake: &Fake) -> (usize, usize) {
 async fn ready(resources: &mut Resources) -> Discovered {
     let answered = async {
         loop {
-            match resources.next().await {
+            match resources.next().await.expect("a follower that runs") {
                 Discovered::Pending { .. } => {}
                 answer => return answer,
             }
@@ -203,7 +203,7 @@ async fn a_watch_that_comes_later_hears_what_is_known_at_once_and_asks_nothing()
     let started = Instant::now();
     let mut later = followed.follow();
     let heard = timeout(Duration::from_secs(1), later.next()).await.unwrap();
-    assert!(matches!(heard, Discovered::Ready { .. }));
+    assert!(matches!(heard, Some(Discovered::Ready { .. })));
     assert_eq!(started.elapsed(), Duration::ZERO);
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(requests(&fake), asked, "following again fetches nothing");
@@ -395,7 +395,10 @@ async fn a_follower_started_again_begins_from_what_its_predecessor_confirmed_and
         "its first state is the last one confirmed"
     );
     let mut resources = second.follow();
-    assert!(matches!(resources.next().await, Discovered::Pending { .. }));
+    assert!(matches!(
+        resources.next().await,
+        Some(Discovered::Pending { .. })
+    ));
     sleep(Duration::from_secs(600)).await;
     assert!(
         second.api().borrow().columns(Kind::Pods),
@@ -503,4 +506,31 @@ async fn following_again_makes_a_follower_that_a_failed_credential_stopped_fetch
         "and then the cluster answers"
     );
     assert!(followed.api().borrow().columns(Kind::Pods));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_follower_that_panicked_ends_its_readers_and_the_next_asker_gets_one_that_runs() {
+    let fake = fake();
+    let cache = tempfile::tempdir().unwrap();
+    let (followers, _clients) = followers(&fake, cache.path());
+    twigo_panic::inject::arm(ITEM, 1);
+    let ended = get(&followers).await;
+    let poller = Poller::new(followers.hub.clone());
+    let _metrics = poller.context("kind-test", &ended);
+    let mut webview = ended.follow();
+    let Some(Discovered::Failed { error }) = webview.next().await else {
+        panic!("the follower's end");
+    };
+    assert_eq!(error.code, twigo_ipc::ErrorCode::InternalPanic);
+    assert!(webview.next().await.is_none(), "and nothing after it");
+
+    let next = get(&followers).await;
+    assert!(
+        !Arc::ptr_eq(&ended, &next),
+        "a new follower, while the metrics still hold the one that ended"
+    );
+    assert!(matches!(
+        ready(&mut next.follow()).await,
+        Discovered::Ready { .. }
+    ));
 }

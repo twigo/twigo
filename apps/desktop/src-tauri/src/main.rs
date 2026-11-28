@@ -382,7 +382,9 @@ fn resources_watch(
                 return;
             }
         };
-        while send(resources.next().await) {}
+        while let Some(next) = resources.next().await
+            && send(next)
+        {}
     });
     app.resources.replace(&webview, follower);
 }

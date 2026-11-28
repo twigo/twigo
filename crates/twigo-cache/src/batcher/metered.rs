@@ -97,7 +97,8 @@ fn opening(poller: &Poller, followers: &Arc<Followers>) -> Opening {
 async fn discovered(followers: &Followers) -> Arc<Followed> {
     let followed = followers.get("kind-test", async { entry() }).await;
     let mut resources = followed.follow();
-    let waited = async { while !matches!(resources.next().await, Discovered::Ready { .. }) {} };
+    let waited =
+        async { while !matches!(resources.next().await, Some(Discovered::Ready { .. })) {} };
     timeout_at(Instant::now() + Duration::from_secs(600), waited)
         .await
         .expect("discovery within ten minutes");

@@ -711,6 +711,23 @@ async fn an_open_release_that_panics_ends_with_a_batch_that_says_so() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_release_whose_discovery_follower_panicked_goes_on() {
+    twigo_panic::inject::arm("discovery follower", 1);
+    let fake = Fake::default();
+    revision(&fake, 1, "deployed");
+    let cache = tempfile::tempdir().unwrap();
+    let mut rig = Rig::discovering(fake, OVERVIEW, cache.path()).await;
+    rig.until("the overview", |shown| shown.overview.is_some())
+        .await;
+    rig.drain_for(Duration::from_secs(5)).await;
+
+    revision(&rig.fake, 2, "deployed");
+    rig.until("revision 2", |shown| shown.revision == Some(2))
+        .await;
+    assert_eq!(rig.watched.shown.status, Some(ViewState::Ready));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_decode_that_panics_marks_the_revision_and_the_editor_goes_on() {
     twigo_panic::inject::arm(DECODE, 1);
     let fake = Fake::default();
