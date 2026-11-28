@@ -1,5 +1,5 @@
 {
-  "about": "What a preview of an edit refuses before it asks the cluster anything, as Rust's apply (crates/twigo-core/src/actions/apply.rs, its checked_target, which preview calls) and the mock's (src/mock/bus.ts) both decide it: a new manifest of a kind the cluster does not serve, one that names no object or no namespace, and a Secret's value, or the `release` of a ConfigMap Helm keeps a release in, that is a mask `<N bytes>` it was not opened with. A case is the `opened` and `edited` of an ApplyRequest, against the resources the mock records in src/mock/resources.json, and the code of the refusal, null when none of these refuses it.",
+  "about": "What a preview of an edit refuses before it asks the cluster anything, as Rust's apply (crates/twigo-core/src/actions/apply.rs, its checked_target, which preview calls) and the mock's (src/mock/bus.ts) both decide it: a new manifest of a kind the cluster does not serve, one that names no object, no namespace, or a name or namespace that can be no segment of a request's path, and a Secret's value, or the `release` of a ConfigMap Helm keeps a release in, that is a mask `<N bytes>` it was not opened with. A case is the `opened` and `edited` of an ApplyRequest, against the resources the mock records in src/mock/resources.json, and the code of the refusal, null when none of these refuses it.",
   "cases": [
     {
       "name": "a manifest of a kind the cluster serves, named, in a namespace",
@@ -160,6 +160,118 @@
         }
       },
       "error": "apply.no-namespace"
+    },
+    {
+      "name": "a namespaced kind with a null namespace",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "web",
+          "namespace": null
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.no-namespace"
+    },
+    {
+      "name": "a namespaced kind with a null namespace is refused before its mask",
+      "opened": null,
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "new",
+          "namespace": null
+        },
+        "data": {
+          "t": "<5 bytes>"
+        }
+      },
+      "error": "apply.no-namespace"
+    },
+    {
+      "name": "a name with a slash can be no name in a path",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "a/b",
+          "namespace": "payments"
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.invalid-name"
+    },
+    {
+      "name": "a name that is two dots can be no name in a path",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "..",
+          "namespace": "payments"
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.invalid-name"
+    },
+    {
+      "name": "a name with a percent sign can be no name in a path",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "a%2Fb",
+          "namespace": "payments"
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.invalid-name"
+    },
+    {
+      "name": "a namespace with a slash can be no name in a path",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "web",
+          "namespace": "pay/ments"
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.invalid-name"
+    },
+    {
+      "name": "a name with a slash is refused before its mask",
+      "opened": null,
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "a/b",
+          "namespace": "payments"
+        },
+        "data": {
+          "t": "<5 bytes>"
+        }
+      },
+      "error": "apply.invalid-name"
     },
     {
       "name": "a Secret's mask that it was opened with is kept",

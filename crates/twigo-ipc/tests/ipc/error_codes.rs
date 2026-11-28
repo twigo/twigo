@@ -160,6 +160,7 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (ApplyKindNotServed, "apply.kind-not-served", NotFound),
     (ApplyNoObject, "apply.no-object", InvalidInput),
     (ApplyNoNamespace, "apply.no-namespace", InvalidInput),
+    (ApplyInvalidName, "apply.invalid-name", InvalidInput),
     (
         ApplyIntegerTooLarge,
         "apply.integer-too-large",

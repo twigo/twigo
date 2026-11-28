@@ -288,6 +288,16 @@ function holdsHelmRelease(object: unknown): boolean {
   );
 }
 
+/** `fit` in Rust: a name that can be no segment of a request's path. */
+function refuseUnfit(what: string, name: string | undefined): void {
+  if (name === "." || name === ".." || /[/%]/.test(name ?? "")) {
+    throw new IpcError(
+      "apply.invalid-name",
+      `the manifest's ${what} ${JSON.stringify(name)} can be no name in a request's path`,
+    );
+  }
+}
+
 /**
  * `refuse_masks` in Rust: a value of a Secret, or the `release` of a ConfigMap
  * that holds a Helm release, that reads as a mask it was not opened with would
@@ -571,8 +581,9 @@ export class MockBus {
    * nothing to send; an edit locked to a version the object has moved from is
    * stale, Keep mine's lock included. An edit that names another object than
    * the one it edits, a namespaced kind with no namespace, a new manifest of a
-   * kind the cluster does not serve or with no name, and a Secret's value that
-   * is a mask it was not opened with, are refused as Rust refuses them, and any
+   * kind the cluster does not serve, with no name, or with a name or namespace
+   * that can be no segment of a path, and a Secret's value that is a mask it
+   * was not opened with, are refused as Rust refuses them, and any
    * preview of an object, a refused one too, ends the plans of older ones.
    */
   applyPreview(request: ApplyRequest): ApplyPreviewed {
@@ -627,6 +638,9 @@ export class MockBus {
           `the manifest names no namespace for ${kind} ${name}: add metadata.namespace`,
         );
       }
+      refuseUnfit("name", object.metadata?.name);
+      if (served.namespaced)
+        refuseUnfit("namespace", object.metadata?.namespace);
     }
     const resourceOf = opened?.target.gvr ?? served?.gvr;
     refuseMasks(

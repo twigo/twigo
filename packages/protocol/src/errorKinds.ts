@@ -99,6 +99,7 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "apply.kind-not-served": "notFound",
   "apply.no-object": "invalidInput",
   "apply.no-namespace": "invalidInput",
+  "apply.invalid-name": "invalidInput",
   "apply.integer-too-large": "invalidInput",
   "apply.other-version": "conflict",
   "undo.nothing": "notFound",

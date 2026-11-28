@@ -48,7 +48,7 @@ use kube::api::{DeleteParams, Patch, PatchParams, Preconditions, PropagationPoli
 use kube::client::Body;
 use kube::core::{GroupVersionKind, Request, Status};
 use serde_json::{Value, json};
-use twigo_cache::hub::Resource;
+use twigo_cache::hub::{Resource, is_segment};
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
     ErrorCode, ErrorKind, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
@@ -335,6 +335,10 @@ fn manifest_target(
             format!("the manifest names no namespace for {kind} {name}: add metadata.namespace"),
         ));
     }
+    fit("name", &name)?;
+    if let Some(namespace) = namespace.as_deref().filter(|_| resource.namespaced) {
+        fit("namespace", namespace)?;
+    }
     let target = Target::in_context(
         context,
         Resource {
@@ -347,6 +351,16 @@ fn manifest_target(
         name,
     )?;
     Ok((target, has_status(resource)))
+}
+
+fn fit(what: &str, name: &str) -> Result<(), IpcError> {
+    if is_segment(name) {
+        return Ok(());
+    }
+    Err(IpcError::new(
+        ErrorCode::ApplyInvalidName,
+        format!("the manifest's {what} {name:?} can be no name in a request's path"),
+    ))
 }
 
 /// The target of an edit, and whether its resource has a status subresource, once the checks of
