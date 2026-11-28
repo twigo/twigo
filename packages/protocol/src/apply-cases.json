@@ -128,7 +128,23 @@
           "replicas": 1
         }
       },
-      "error": "internal.request"
+      "error": "apply.no-namespace"
+    },
+    {
+      "name": "a namespaced kind with an empty namespace",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "web",
+          "namespace": ""
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.no-namespace"
     },
     {
       "name": "a namespaced kind with no namespace is refused before its mask",
@@ -143,7 +159,7 @@
           "t": "<5 bytes>"
         }
       },
-      "error": "internal.request"
+      "error": "apply.no-namespace"
     },
     {
       "name": "a Secret's mask that it was opened with is kept",

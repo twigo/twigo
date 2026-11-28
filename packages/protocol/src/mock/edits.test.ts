@@ -681,5 +681,5 @@ test("a refused edit ends the plans of older previews of its object, and a names
       .catch((error: unknown) => error),
   );
   expect(unnamespaced).toBeInstanceOf(IpcError);
-  expect((unnamespaced as IpcError).message).toBe("fresh names no namespace");
+  expect((unnamespaced as IpcError).code).toBe("apply.no-namespace");
 });

@@ -325,7 +325,16 @@ fn manifest_target(
         .filter(|name| !name.is_empty())
         .ok_or_else(|| IpcError::new(ErrorCode::ApplyNoObject, "the manifest names no object"))?
         .to_owned();
-    let namespace = edited["metadata"]["namespace"].as_str().map(str::to_owned);
+    let namespace = edited["metadata"]["namespace"]
+        .as_str()
+        .filter(|namespace| !namespace.is_empty())
+        .map(str::to_owned);
+    if resource.namespaced && namespace.is_none() {
+        return Err(IpcError::new(
+            ErrorCode::ApplyNoNamespace,
+            format!("the manifest names no namespace for {kind} {name}: add metadata.namespace"),
+        ));
+    }
     let target = Target::in_context(
         context,
         Resource {

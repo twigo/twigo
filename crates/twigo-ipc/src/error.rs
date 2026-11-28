@@ -275,6 +275,7 @@ error_codes! {
     ApplyWrongTarget = "apply.wrong-target", InvalidInput;
     ApplyKindNotServed = "apply.kind-not-served", NotFound;
     ApplyNoObject = "apply.no-object", InvalidInput;
+    ApplyNoNamespace = "apply.no-namespace", InvalidInput;
     ApplyIntegerTooLarge = "apply.integer-too-large", InvalidInput;
     ApplyOtherVersion = "apply.other-version", Conflict;
     UndoNothing = "undo.nothing", NotFound;

@@ -621,8 +621,11 @@ export class MockBus {
       if ((object.metadata?.name ?? "") === "") {
         throw new IpcError("apply.no-object", "the manifest names no object");
       }
-      if (object.metadata?.namespace === undefined && served.namespaced) {
-        throw new IpcError("internal.request", `${name} names no namespace`);
+      if ((object.metadata?.namespace ?? "") === "" && served.namespaced) {
+        throw new IpcError(
+          "apply.no-namespace",
+          `the manifest names no namespace for ${kind} ${name}: add metadata.namespace`,
+        );
       }
     }
     const resourceOf = opened?.target.gvr ?? served?.gvr;
