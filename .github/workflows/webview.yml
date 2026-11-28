@@ -5,6 +5,7 @@ on:
     paths: &paths
       - Cargo.toml
       - Cargo.lock
+      - clippy.toml
       - rust-toolchain.toml
       - bench/ipc/**
       - .github/workflows/webview.yml

@@ -20,7 +20,7 @@ The extension runtime that needs them comes last (7.2, D14), but 6.7 and 7.3 say
 ## Why
 
 - For the default members `cargo tree -e features -i tauri` shows the features that `-p twigo` shows; with `--workspace` it also shows `isolation` and `uuid` (cargo 1.99.1, tauri 2.12.7, 2026-11-28).
-- Deleting the apps and `webview.yml` until tier 2 returns would go against the mitigations of 6.7 and of 7.3's risk table, and the probe is cheap to keep: it runs only when `bench/ipc` or the Cargo files change.
+- Deleting the apps and `webview.yml` until tier 2 returns would go against the mitigations of 6.7 and of 7.3's risk table, and the probe is cheap to keep: it runs when `bench/ipc`, the Cargo files or `clippy.toml` change, and weekly.
 - One list in the manifest cannot drift from the commands that read it.
 
 ## Consequences
