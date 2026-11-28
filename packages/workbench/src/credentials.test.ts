@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend, ContextAuth, PluginStatus } from "@twigo/protocol";
-import { createMockBackend, type MockScenario } from "@twigo/protocol/mock";
+import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
 import { testWorkbench } from "./testing";
 
 beforeEach(() => {

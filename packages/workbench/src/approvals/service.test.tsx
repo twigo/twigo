@@ -16,7 +16,7 @@ import {
   type Plan,
   type PlanRequest,
 } from "@twigo/protocol";
-import { createMockBackend, type MockScenario } from "@twigo/protocol/mock";
+import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { ConfirmHost } from "../operations/ConfirmHost";
 import { carriesCode, inWorkbench, testWorkbench } from "../testing";

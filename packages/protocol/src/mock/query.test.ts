@@ -70,7 +70,10 @@ for (const list of CASES.lists) {
       const columns = queryColumns(server, query);
       if ("refused" in wanted) {
         expect(() => compileQuery(query, columns)).toThrow(
-          expect.objectContaining({ kind: wanted.refused }),
+          expect.objectContaining({
+            kind: wanted.refused,
+            ...("code" in wanted && { code: wanted.code }),
+          }),
         );
         return;
       }

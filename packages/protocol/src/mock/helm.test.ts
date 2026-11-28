@@ -8,9 +8,10 @@ import type {
   ReleaseListQuery,
   ReleaseParts,
 } from "../generated";
+import { acknowledging } from "./acknowledging";
 import { ENDS_MS } from "./edits";
 import { revealWords } from "./helm";
-import { createMockBackend, type MockScenario } from "./index";
+import { createMockBackend, type MockScenario } from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -173,13 +174,15 @@ async function open(
   backend = createMockBackend(),
 ) {
   const batches: ReleaseBatch[] = [];
+  const web = acknowledging(backend, "helm_release_ack", batches);
   const id = await settle(
     backend.subscribe(
       "helm_release_open",
       { release: { space: "prod-eu", namespace, name }, revision, parts },
-      (batch) => batches.push(batch),
+      web.take,
     ),
   );
+  web.opened(id);
   const set = async (next: number | null, now: ReleaseParts) => {
     const done = backend.invoke("helm_release_set_view", {
       id,
@@ -191,6 +194,41 @@ async function open(
   };
   return { backend, batches, id, set };
 }
+
+test("an open release sends no batch while one is unacknowledged, and the next holds only what was asked meanwhile", async () => {
+  const backend = createMockBackend();
+  const batches: ReleaseBatch[] = [];
+  const id = await settle(
+    backend.subscribe(
+      "helm_release_open",
+      {
+        release: { space: "prod-eu", namespace: "payments", name: "alpha" },
+        revision: null,
+        parts: { ...NOTHING, overview: true },
+      },
+      (batch) => batches.push(batch),
+    ),
+  );
+  const view = (parts: ReleaseParts) =>
+    backend.invoke("helm_release_set_view", { id, revision: null, parts });
+  const call = async (promise: Promise<unknown>) => {
+    await vi.advanceTimersByTimeAsync(10);
+    await promise;
+  };
+  expect(batches).toHaveLength(1);
+  await call(view({ ...NOTHING, overview: true, values: true }));
+  await call(view({ ...NOTHING, overview: true, values: true, history: true }));
+  expect(batches).toHaveLength(1);
+
+  await call(backend.invoke("helm_release_ack", { id, seq: 99 }));
+  expect(batches).toHaveLength(1);
+
+  await call(backend.invoke("helm_release_ack", { id, seq: 1 }));
+  expect(batches).toHaveLength(2);
+  expect(batches[1]).toMatchObject({ overview: null });
+  expect(batches[1]?.values).not.toBeNull();
+  expect(batches[1]?.history).not.toBeNull();
+});
 
 const ALL: ReleaseParts = {
   overview: true,

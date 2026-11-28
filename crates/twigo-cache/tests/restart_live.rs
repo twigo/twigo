@@ -8,14 +8,12 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use k8s_openapi::api::core::v1::{Namespace, Pod, ServiceAccount};
+use kube::Api;
 use kube::api::{DeleteParams, PostParams};
-use kube::config::{KubeConfigOptions, Kubeconfig};
-use kube::{Api, Config};
 use serde_json::json;
 use twigo_cache::hub::{Connect, Hub, Query, Resource, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_ipc::ViewState;
-use twigo_kube::client::{Clients, Gate, Options};
 
 fn docker(node: &str, args: &[&str]) -> String {
     let output = Command::new("docker")
@@ -64,19 +62,12 @@ async fn delete_namespace(admin: &kube::Client, name: &str) {
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn an_api_server_restart_leaves_the_rows_after_a_stale_spell() {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    let cluster = context.strip_prefix("kind-").unwrap_or_else(|| {
-        panic!("refusing context {context:?}: this test restarts the API server of a kind cluster")
-    });
-    let node = format!("{cluster}-control-plane");
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    let clients =
-        Arc::new(Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap());
+    let cluster = twigo_kube::testing::kind().await;
+    let node = cluster.control_plane();
+    let twigo_kube::testing::Cluster {
+        context, config, ..
+    } = cluster;
+    let clients = Arc::new(twigo_kube::testing::clients(&config));
     let admin = clients.api.clone();
 
     let ns = namespace(&admin, "restart").await;

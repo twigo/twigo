@@ -11,9 +11,10 @@ import {
   createMockBackend,
   READY_AFTER_MS,
   type MockScenario,
-} from "@twigo/protocol/mock";
+} from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
-import { mountKube, settle, withScreenSize } from "../../test/workbench";
+import { mountKube, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { pfUri } from "../uri";
 
 withScreenSize(1400);

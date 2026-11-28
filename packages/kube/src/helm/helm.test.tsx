@@ -8,13 +8,9 @@ import {
 import { GitCompare, History } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend, Column, ListBatch } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
-import {
-  mountKube,
-  openList,
-  settle,
-  withScreenSize,
-} from "../../test/workbench";
+import { createMockBackend } from "@twigo/protocol/testing";
+import { mountKube, openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { diffUri, helmUri } from "../uri";
 import { helmCommand } from "./commands";
 import { isQuiet, statusTone } from "./status";

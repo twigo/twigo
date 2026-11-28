@@ -91,6 +91,7 @@ import {
 import { MockObject } from "./objects";
 import { MockParts, pinOf, type PartsView } from "./parts";
 import { printedColumns } from "./printed";
+import { may } from "./review";
 import {
   isShellScenario,
   joins,
@@ -110,6 +111,7 @@ import {
   type TerminalScenario,
 } from "./terminal";
 import { recordedSchema } from "./schemas";
+import { Timers } from "./timers";
 import {
   FORBIDDEN,
   NAMESPACES,
@@ -354,6 +356,15 @@ function unreadProtection(
       };
 }
 
+/** The mock backend, which whoever made it disposes of when done with it. */
+export interface MockBackend extends Backend {
+  /**
+   * Clears every timer and subscription it holds; a call made after it, or
+   * pending then, is never answered.
+   */
+  dispose(): void;
+}
+
 /**
  * Runs the UI in a plain browser on fixtures (ARCHITECTURE 2.3): spaces,
  * pods, their nodes, Deployments and events behind a query view with the
@@ -368,7 +379,7 @@ export function createMockBackend(
   scenario: MockScenario = "live",
   layout: MockLayout = "us",
   changesPerSecond?: number,
-): Backend {
+): MockBackend {
   const now = Date.now();
   const pinsAuth = isAuthScenario(scenario);
   const lists: ListScenario =
@@ -437,7 +448,9 @@ export function createMockBackend(
   const appState = new Map<string, string>();
   const spaceState = new Map<string, Map<string, string>>();
   let nextId = 1;
+  const timers = new Timers();
   let churn: ReturnType<typeof setInterval> | undefined;
+  let stopResources: () => void = () => undefined;
 
   const cluster = (context: string) => {
     let found = clusters.get(context);
@@ -595,7 +608,7 @@ export function createMockBackend(
         metadata.name,
       );
       if (scenario === "applyLate") {
-        setTimeout(() => {
+        timers.later(() => {
           edits.put(key, edited);
         }, APPLIED_LAG_MS);
       } else {
@@ -667,11 +680,8 @@ export function createMockBackend(
     command_plan: (request) => bus.plan(request),
     apply_preview: (request) => bus.applyPreview(request),
     command_cancel: (id) => bus.cancel(id),
-    access_review: ({ checks }) =>
-      checks.map(
-        ({ verb }) =>
-          scenario !== "viewer" || ["get", "list", "watch"].includes(verb),
-      ),
+    access_review: ({ namespace, checks }) =>
+      checks.map((check) => may(scenario, namespace, check)),
     space_open: (name) => {
       if (!access.has(name)) {
         throw new IpcError(
@@ -745,7 +755,7 @@ export function createMockBackend(
     shell_environment_retry: () => {
       if (environment.state !== "failed") return null;
       setEnvironment({ state: "resolving" });
-      setTimeout(() => {
+      timers.later(() => {
         setEnvironment(resolved);
       }, RETRY_MS);
       return null;
@@ -798,8 +808,8 @@ export function createMockBackend(
       release(id).release.setView({ revision, parts });
       return null;
     },
-    helm_release_ack: ({ id }) => {
-      release(id);
+    helm_release_ack: ({ id, seq }) => {
+      release(id).release.ack(seq);
       return null;
     },
     helm_release_close: (id) => {
@@ -815,8 +825,8 @@ export function createMockBackend(
       object(id).setParts(parts);
       return null;
     },
-    object_ack: ({ id }) => {
-      object(id);
+    object_ack: ({ id, seq }) => {
+      object(id).ack(seq);
       return null;
     },
     object_values: ({ id, keys }) => object(id).values(keys),
@@ -897,7 +907,7 @@ export function createMockBackend(
       subscription(id).close();
       subscriptions.delete(id);
       if (subscriptions.size === 0) {
-        clearInterval(churn);
+        timers.cancel(churn);
         churn = undefined;
       }
       return null;
@@ -905,7 +915,7 @@ export function createMockBackend(
   };
 
   const demoChurn = () =>
-    setInterval(() => {
+    timers.every(() => {
       for (const [context, target] of clusters) {
         const focus = [...subscriptions.values()].flatMap((sub) =>
           sub.windowIds(context),
@@ -918,7 +928,7 @@ export function createMockBackend(
   const steadyChurn = (rate: number) => {
     const started = Date.now();
     let applied = 0;
-    return setInterval(() => {
+    return timers.every(() => {
       const due = Math.floor(((Date.now() - started) * rate) / 1000) - applied;
       if (due <= 0) return;
       applied += due;
@@ -1187,10 +1197,10 @@ export function createMockBackend(
     contexts_watch: (_request, onMessage) => access.watch(onMessage),
     problems_watch: (_request, onMessage) => {
       if (scenario === "problemsCleared") {
-        setTimeout(() => {
+        timers.later(() => {
           onMessage([AUDIT_OFF]);
         }, SAVE_WORKS_MS);
-        setTimeout(() => {
+        timers.later(() => {
           onMessage(UNSAVED);
         }, 2 * SAVE_WORKS_MS);
         return UNSAVED;
@@ -1221,7 +1231,8 @@ export function createMockBackend(
         });
       };
       send();
-      metrics.watch(send);
+      stopResources();
+      stopResources = metrics.watch(send);
       return null;
     },
     context_auth_watch: (context, onMessage) => auth.watch(context, onMessage),
@@ -1232,16 +1243,58 @@ export function createMockBackend(
     },
   };
 
+  let disposed = false;
+  const stays = <T>() => new Promise<T>(() => undefined);
+
   return {
     invoke<C extends PlainCommand>(command: C, request: RequestOf<C>) {
-      return settle(() => plain[command](request));
+      return disposed
+        ? stays<ResponseOf<C>>()
+        : settle(timers, () => plain[command](request));
     },
     subscribe<C extends SubscriptionCommand>(
       command: C,
       request: RequestOf<C>,
       onMessage: (message: MessageOf<C>) => void,
     ) {
-      return settle(() => streams[command](request, onMessage));
+      return disposed
+        ? stays<ResponseOf<C>>()
+        : settle(timers, () => streams[command](request, onMessage));
+    },
+    dispose() {
+      disposed = true;
+      timers.clear();
+      churn = undefined;
+      stopResources();
+      for (const each of subscriptions.values()) each.close();
+      for (const each of objects.values()) each.close();
+      for (const { release: each } of releases.values()) each.close();
+      for (const each of logs.values()) each.close();
+      for (const { shell: each } of shells.values()) each?.close();
+      for (const { terminal: each } of terminals.values()) each?.close();
+      for (const each of [
+        subscriptions,
+        objects,
+        releases,
+        logs,
+        shells,
+        terminals,
+        environmentWatchers,
+      ]) {
+        each.clear();
+      }
+      for (const each of [
+        access,
+        approvals,
+        auth,
+        bus,
+        edits,
+        forwards,
+        metrics,
+        offers,
+      ]) {
+        each.dispose();
+      }
     },
   };
 }
@@ -1263,9 +1316,9 @@ function openableLink(url: string): boolean {
 }
 
 /** Answers asynchronously, as IPC does. */
-function settle<T>(run: () => T): Promise<T> {
+function settle<T>(timers: Timers, run: () => T): Promise<T> {
   return new Promise((resolve, reject) => {
-    setTimeout(() => {
+    timers.later(() => {
       try {
         resolve(run());
       } catch (error) {

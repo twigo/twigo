@@ -6,7 +6,8 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { openList, settle, withScreenSize } from "../../test/workbench";
+import { openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { OBJECT_TABS } from "./tabs";
 
 vi.mock("../edit/YamlEditor", () => ({ default: () => <div /> }));

@@ -435,11 +435,7 @@ contexts: [{ name: kind-c, context: { cluster: c } }]
 ",
         )
         .unwrap();
-        let core = crate::Core::new(
-            dir.path(),
-            &dir.path().join("cache"),
-            &dir.path().join("policy.json"),
-        );
+        let core = crate::testing::TestCore::new(dir.path()).core();
         let (_status, followed) = tokio::sync::watch::channel(twigo_env::Status::Resolving);
         let _duties = core.start_for_tests(followed, Some(kubeconfig));
         core.catalog.contexts().await;

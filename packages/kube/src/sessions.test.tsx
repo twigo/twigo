@@ -12,10 +12,11 @@ import {
   createMockBackend,
   protect,
   type MockScenario,
-} from "@twigo/protocol/mock";
+} from "@twigo/protocol/testing";
 import { WorkbenchView } from "@twigo/workbench";
 import { tabsIn, testWorkbench } from "@twigo/workbench/testing";
-import { bareTabPaths, settle, withScreenSize } from "../test/workbench";
+import { bareTabPaths, settle } from "../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { withTerminalLayout } from "../test/terminal";
 import { createExecTabs, registerExec } from "./exec/register";
 import { registerLogs } from "./logs/register";

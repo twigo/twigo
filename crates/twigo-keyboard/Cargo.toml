@@ -42,6 +42,14 @@ wayland-client.workspace = true
 wayland-protocols-misc.workspace = true
 x11rb.workspace = true
 
+# Without the test harness, since TIS must run on the main thread.
 [[test]]
 name = "layouts"
 harness = false
+
+# Each runs in a CI step of its own, on the display server that step starts.
+[[test]]
+name = "x11"
+
+[[test]]
+name = "wayland"

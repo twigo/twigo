@@ -8,7 +8,7 @@ import type {
   PlanRequest,
 } from "../generated";
 import { Cluster, deploymentOf } from "./cluster";
-import { createMockBackend, protect } from "./index";
+import { createMockBackend, protect } from "./testing";
 import { POD_COUNT } from "./fixtures";
 
 beforeEach(() => {
@@ -707,6 +707,38 @@ test("a viewer may read and nothing else", async () => {
       }),
     ),
   ).toEqual([true, true, true]);
+});
+
+test("a person whose roles reach some namespaces may do anything there and nothing elsewhere, of a namespaced resource", async () => {
+  const review = async (
+    scenario: "rbacNamespaces" | "rbacTypedNamespaces",
+    namespace: string | null,
+    verb: string,
+    resource: string,
+  ) => {
+    const [answer] = await answered(
+      createMockBackend(scenario).invoke("access_review", {
+        space: "prod-eu",
+        namespace,
+        checks: [{ verb, group: "", resource, subresource: null, name: null }],
+      }),
+    );
+    return answer;
+  };
+  expect([
+    await review("rbacNamespaces", "default", "delete", "pods"),
+    await review("rbacNamespaces", "payments", "delete", "pods"),
+    await review("rbacNamespaces", "payments", "list", "pods"),
+    await review("rbacNamespaces", null, "list", "pods"),
+    await review("rbacNamespaces", null, "list", "namespaces"),
+    await review("rbacNamespaces", null, "delete", "namespaces"),
+    await review("rbacNamespaces", null, "list", "nodes"),
+  ]).toEqual([true, false, false, false, true, false, false]);
+  expect([
+    await review("rbacTypedNamespaces", "payments", "delete", "pods"),
+    await review("rbacTypedNamespaces", "kube-system", "delete", "pods"),
+    await review("rbacTypedNamespaces", null, "list", "namespaces"),
+  ]).toEqual([true, false, false]);
 });
 
 test("only a Job's latest start completes it, and one that completed is neither suspended nor resumed", async () => {

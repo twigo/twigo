@@ -1,0 +1,115 @@
+{
+  "about": "The port a forward starts on when none is chosen, as Rust's declared ports (crates/twigo-core/src/forward/ports.rs) and the mock's (src/mock/forward.ts) both rank them: a name that says http or web anywhere in it, in any case, comes first, one that says metric, health or debug comes last and wins over http, an unnamed port is ranked with the other names, and of equals the first in the spec's order is taken. A port is its number and its name, null for none.",
+  "defaultPort": [
+    {
+      "name": "http-metrics ranks as metrics, so pg beside it is taken",
+      "ports": [
+        { "port": 9090, "name": "http-metrics" },
+        { "port": 5432, "name": "pg" }
+      ],
+      "default": 5432
+    },
+    {
+      "name": "web comes before pg and metrics",
+      "ports": [
+        { "port": 9090, "name": "metrics" },
+        { "port": 5432, "name": "pg" },
+        { "port": 80, "name": "web" }
+      ],
+      "default": 80
+    },
+    {
+      "name": "health ranks last",
+      "ports": [
+        { "port": 9090, "name": "health" },
+        { "port": 5432, "name": "pg" }
+      ],
+      "default": 5432
+    },
+    {
+      "name": "debug ranks last, an unnamed port before it",
+      "ports": [
+        { "port": 9090, "name": "debug" },
+        { "port": 1, "name": null }
+      ],
+      "default": 1
+    },
+    {
+      "name": "of equals the first in the spec's order",
+      "ports": [
+        { "port": 8080, "name": "one" },
+        { "port": 8081, "name": "two" }
+      ],
+      "default": 8080
+    },
+    {
+      "name": "an unnamed port ranks with the named ones, after the first of them",
+      "ports": [
+        { "port": 9090, "name": "grpc" },
+        { "port": 8080, "name": null }
+      ],
+      "default": 9090
+    },
+    {
+      "name": "an unnamed port first is the first of equals",
+      "ports": [
+        { "port": 8080, "name": null },
+        { "port": 9090, "name": "grpc" }
+      ],
+      "default": 8080
+    },
+    {
+      "name": "web inside a name counts",
+      "ports": [
+        { "port": 8080, "name": null },
+        { "port": 9090, "name": "web-admin" }
+      ],
+      "default": 9090
+    },
+    {
+      "name": "http inside a name counts",
+      "ports": [
+        { "port": 9000, "name": "grpc" },
+        { "port": 8080, "name": "my-http" }
+      ],
+      "default": 8080
+    },
+    {
+      "name": "webhook says web",
+      "ports": [
+        { "port": 9000, "name": "grpc" },
+        { "port": 8443, "name": "webhook" }
+      ],
+      "default": 8443
+    },
+    {
+      "name": "https says http",
+      "ports": [
+        { "port": 9000, "name": "grpc" },
+        { "port": 8443, "name": "https" }
+      ],
+      "default": 8443
+    },
+    {
+      "name": "a name in capitals is read in lower case",
+      "ports": [
+        { "port": 9000, "name": "PG" },
+        { "port": 8080, "name": "HTTP" }
+      ],
+      "default": 8080
+    },
+    {
+      "name": "a name that says health beside http still ranks last",
+      "ports": [
+        { "port": 8080, "name": "http-health" },
+        { "port": 5432, "name": "pg" }
+      ],
+      "default": 5432
+    },
+    {
+      "name": "a lone port is the default",
+      "ports": [{ "port": 9090, "name": "metrics" }],
+      "default": 9090
+    }
+  ]
+}

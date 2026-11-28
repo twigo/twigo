@@ -617,12 +617,14 @@ async fn the_cluster_comes_before_discovery_asks_it() {
     assert_eq!(
         follower.next().await,
         Discovered::Pending {
-            cluster: "https://fake.invalid".to_owned()
+            cluster: "https://fake.invalid/ trusting the system's roots".to_owned()
         }
     );
     assert_eq!(asked(&fake, "/apis"), 0);
     match follower.next().await {
-        Discovered::Ready { cluster, .. } => assert_eq!(cluster, "https://fake.invalid"),
+        Discovered::Ready { cluster, .. } => {
+            assert_eq!(cluster, "https://fake.invalid/ trusting the system's roots");
+        }
         other => panic!("expected the resources, got {other:?}"),
     }
 }

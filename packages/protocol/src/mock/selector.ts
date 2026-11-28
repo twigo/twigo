@@ -73,7 +73,39 @@ function asValue(token: Token): Token {
 }
 
 function describe(token: Token): string {
-  return "text" in token ? token.text : token.kind;
+  if (token.kind === "end") return "the end";
+  return `'${"text" in token ? token.text : token.kind}'`;
+}
+
+const ESCAPES: Readonly<Record<string, string>> = {
+  "\0": "\\0",
+  "\t": "\\t",
+  "\r": "\\r",
+  "\n": "\\n",
+  "\\": "\\\\",
+  '"': '\\"',
+};
+const NOT_PRINTED =
+  /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{Grapheme_Extend}\u115f\u1160\u3164\uffa0]/u;
+const PRINTED = new Set([" ", "\uff9e", "\uff9f"]);
+
+/**
+ * A text in quotes as Rust's `{:?}` prints a `str`: `\0`, `\t`, `\r`, `\n`, `\\`
+ * and `"` escaped, and any other control, invisible or combining character
+ * as `\u{hex}`, so that a person can see which one it is. Rust's tables
+ * differ from the Unicode properties in `NOT_PRINTED` and `PRINTED` for six
+ * code points (Rust 1.99, Unicode 17).
+ */
+function quote(text: string): string {
+  let quoted = "";
+  for (const char of text) {
+    quoted +=
+      ESCAPES[char] ??
+      (!PRINTED.has(char) && NOT_PRINTED.test(char)
+        ? `\\u{${char.codePointAt(0)?.toString(16)}}`
+        : char);
+  }
+  return `"${quoted}"`;
 }
 
 const NAME_PART = /^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$/;
@@ -94,12 +126,12 @@ function checkKey(key: string): void {
           .split(".")
           .every((label) => SUBDOMAIN_LABEL.test(label)) &&
         namePart(key.slice(slash + 1));
-  if (!valid) throw invalid(`${JSON.stringify(key)} is no label key`);
+  if (!valid) throw invalid(`${quote(key)} is no label key`);
 }
 
 function checkValue(value: string): void {
   if (value !== "" && !namePart(value)) {
-    throw invalid(`${JSON.stringify(value)} is no label value`);
+    throw invalid(`${quote(value)} is no label value`);
   }
 }
 
@@ -116,9 +148,7 @@ function int64(value: string): bigint | undefined {
 function integer(value: string): bigint {
   const number = int64(value);
   if (number === undefined) {
-    throw invalid(
-      `${JSON.stringify(value)} is no integer, which > and < compare`,
-    );
+    throw invalid(`${quote(value)} is no integer, which > and < compare`);
   }
   return number;
 }

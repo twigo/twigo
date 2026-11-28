@@ -11,7 +11,7 @@ import {
   type ObjectSnapshot,
   type ShownUsage,
 } from "@twigo/protocol";
-import { withScreenSize } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { ObjectViews } from "./ObjectViews";
 import { OBJECT_TABS } from "./tabs";
 import { PageStates } from "./pageStates";

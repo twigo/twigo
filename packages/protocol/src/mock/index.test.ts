@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type {
   Context,
+  ContextAuth,
   Field,
   KeyboardLayout,
   ListBatch,
@@ -24,7 +25,7 @@ import {
   type Pod,
 } from "./cluster";
 import { POD_COUNT } from "./fixtures";
-import { createMockBackend, protect, type MockScenario } from "./index";
+import { createMockBackend, protect, type MockScenario } from "./testing";
 import { deployments, KINDS, uid } from "./kinds";
 import { finishedInit, MockObject } from "./objects";
 import { natural } from "./query";
@@ -1903,6 +1904,29 @@ test("a request for an idle plugin's credential starts its run, and only https a
   await expect(
     backend.invoke("url_open", "http://localhost:1@example.com/"),
   ).rejects.toThrow("only https links");
+});
+
+test("a second context_auth_watch replaces the first, as Rust keeps one follower of a webview", async () => {
+  const backend = createMockBackend();
+  const first: ContextAuth[] = [];
+  const second: ContextAuth[] = [];
+  const watch = async (context: string, into: ContextAuth[]) => {
+    const pending = backend.subscribe("context_auth_watch", context, (auth) =>
+      into.push(auth),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await pending;
+  };
+  await watch("prod-eu", first);
+  await watch("staging", second);
+  for (const context of ["prod-eu", "staging"]) {
+    const signed = backend.invoke("context_sign_in", context);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await signed;
+  }
+  expect(first).toEqual([]);
+  expect(second.map((auth) => auth.state)).toContain("plugin");
+  expect(second.length).toBeGreaterThan(0);
 });
 
 test("the webview's errors reach the console, which stands for the diagnostics log", async () => {

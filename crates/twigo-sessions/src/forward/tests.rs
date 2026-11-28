@@ -38,6 +38,10 @@ async fn stays<T>(time: Duration, future: impl Future<Output = T>) -> bool {
     tokio::time::timeout(time, future).await.is_err()
 }
 
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(1)).await;
+}
+
 fn pod_json(name: &str, ready: bool, ports: &[(&str, u16)]) -> Value {
     let ports: Vec<Value> = ports
         .iter()
@@ -96,7 +100,7 @@ fn service_json(name: &str, spec: &Value) -> Value {
 
 fn gvr_resource(resource: &str) -> twigo_cache::hub::Resource {
     twigo_cache::hub::Resource {
-        group: String::new(),
+        group: super::fake::group(resource).to_owned(),
         version: "v1".to_owned(),
         resource: resource.to_owned(),
         namespaced: true,
@@ -757,17 +761,10 @@ fn cronjob(fake: &Fake) {
         job["metadata"]["ownerReferences"][0]["kind"] = json!("CronJob");
         fake.put("jobs", job);
     }
-    fake.put(
-        "pods",
-        owned(
-            pod_json("nightly-1-x", true, &[("http", 8080)]),
-            "nightly-1",
-        ),
-    );
-    fake.put(
-        "pods",
-        owned(pod_json("other-1-x", true, &[("http", 8080)]), "other-1"),
-    );
+    for (pod, job) in [("nightly-1-x", "nightly-1"), ("other-1-x", "other-1")] {
+        let pod = owned(pod_json(pod, true, &[("http", 8080)]), job);
+        fake.put("pods", labelled(pod, JOB_UID, "uid-nightly-1"));
+    }
 }
 
 async fn listed_cronjob(fake: &Fake) -> (Hub, crate::pods::Subscriptions) {
@@ -811,13 +808,11 @@ fn a_third_job(fake: &Fake) {
     );
     job["metadata"]["ownerReferences"][0]["kind"] = json!("CronJob");
     fake.put("jobs", job);
-    fake.put(
-        "pods",
-        owned(
-            pod_json("nightly-3-x", true, &[("http", 8080)]),
-            "nightly-3",
-        ),
+    let pod = owned(
+        pod_json("nightly-3-x", true, &[("http", 8080)]),
+        "nightly-3",
     );
+    fake.put("pods", labelled(pod, JOB_UID, "uid-nightly-3"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1094,6 +1089,13 @@ async fn a_service_with_nothing_to_forward_to_says_why() {
     );
 }
 
+const JOB_UID: &str = "batch.kubernetes.io/controller-uid";
+
+fn labelled(mut pod: Value, key: &str, value: &str) -> Value {
+    pod["metadata"]["labels"][key] = json!(value);
+    pod
+}
+
 fn owned(mut pod: Value, owner: &str) -> Value {
     pod["metadata"]["ownerReferences"] = json!([{
         "apiVersion": "apps/v1",
@@ -1143,28 +1145,55 @@ async fn a_workload_s_ready_pods_come_through_its_replica_sets_with_their_own_na
     deployment(&fake);
     fake.put(
         "pods",
-        owned(pod_json("api-1-x", true, &[("metrics", 9100)]), "api-1"),
+        labelled(
+            owned(pod_json("api-1-x", true, &[("metrics", 9100)]), "api-1"),
+            "app",
+            "api",
+        ),
     );
     fake.put(
         "pods",
-        owned(pod_json("api-1-y", true, &[("metrics", 9101)]), "api-1"),
+        labelled(
+            owned(pod_json("api-1-y", true, &[("metrics", 9101)]), "api-1"),
+            "app",
+            "api",
+        ),
     );
     fake.put(
         "pods",
-        owned(pod_json("api-1-z", false, &[("metrics", 9100)]), "api-1"),
+        labelled(
+            owned(pod_json("api-1-z", false, &[("metrics", 9100)]), "api-1"),
+            "app",
+            "api",
+        ),
     );
-    let mut going = owned(pod_json("api-1-w", true, &[("metrics", 9100)]), "api-1");
+    let mut going = labelled(
+        owned(pod_json("api-1-w", true, &[("metrics", 9100)]), "api-1"),
+        "app",
+        "api",
+    );
     going["metadata"]["deletionTimestamp"] = json!("2026-11-11T10:00:00Z");
     fake.put("pods", going);
     fake.put(
         "pods",
-        owned(pod_json("api-1-v", true, &[("http", 8080)]), "api-1"),
+        labelled(
+            owned(pod_json("api-1-v", true, &[("http", 8080)]), "api-1"),
+            "app",
+            "api",
+        ),
     );
     fake.put(
         "pods",
-        owned(pod_json("other-1-x", true, &[("metrics", 9100)]), "other-1"),
+        labelled(
+            owned(pod_json("other-1-x", true, &[("metrics", 9100)]), "other-1"),
+            "app",
+            "api",
+        ),
     );
-    fake.put("pods", pod_json("loose", true, &[("metrics", 9100)]));
+    fake.put(
+        "pods",
+        labelled(pod_json("loose", true, &[("metrics", 9100)]), "app", "api"),
+    );
 
     let named = config("apps", "deployments", "api", 9100, Some("metrics"));
     assert_eq!(
@@ -2333,6 +2362,7 @@ async fn a_pod_made_again_and_not_running_yet_makes_a_forward_wait_and_the_conne
     forward.ready().await;
     gone_and_idle(&mut forward, &fake).await;
     fake.put("pods", not_running("web-1"));
+    settle().await;
 
     let mut client = forward.client();
     client.write_all(b"hello").await.unwrap();
@@ -2358,6 +2388,7 @@ async fn a_pod_made_again_that_refuses_makes_a_forward_wait_and_not_fail_for_goo
     gone_and_idle(&mut forward, &fake).await;
     fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
     forward.pods.refuse("web-1", 500);
+    settle().await;
 
     let mut client = forward.client();
     forward.state("the forward waits", is_reconnecting).await;
@@ -3923,6 +3954,7 @@ async fn a_connection_s_wait_for_a_pod_counts_from_its_start_whatever_its_tries(
     let mut forward = start(&fake, service_target(), false, budgets);
     forward.ready().await;
     behind_web(&fake, &[("web-a", false)]);
+    settle().await;
     let began = Instant::now();
     let mut client = forward.client();
     client.write_all(b"hello").await.unwrap();

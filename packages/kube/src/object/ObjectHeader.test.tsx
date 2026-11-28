@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Gvr } from "@twigo/protocol";
-import { withScreenSize } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { ObjectHeader } from "./ObjectHeader";
 
 const size = withScreenSize(1000);

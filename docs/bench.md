@@ -136,7 +136,7 @@ How each is opened, as a person opens it, through the app's own commands and its
   The driver sets it as the chip's choices do, with `workbench.action.setContextEnvironment` and Staging, which runs at once for a context nobody marked.
   Staging keeps the mode `guarded`, so the shell asks in a dialog and the terminal goes through the policy proxy; Development would give the terminal the person's own credentials, and Production refuses a shell.
 - **The shell.**
-  `k8s.shell.open` on the pod `shell` of the namespace `bench-sessions`, which the harness makes on kind's node from the image the node holds, `docker.io/kindest/local-path-helper` with `imagePullPolicy: Never`, so nothing is pulled; the live tests run their pods the same way (`crates/twigo-sessions/tests/logs_live.rs`).
+  `k8s.shell.open` on the pod `shell` of the namespace `bench-sessions`, which the harness makes on kind's node from the image the node holds, `docker.io/kindest/local-path-helper` with `imagePullPolicy: Never`, so nothing is pulled; the live tests run their pods the same way (`crates/twigo-sessions/tests/live/logs.rs`).
   It sleeps by reading a coprocess that never writes, so the shell in it is idle.
   The command plans `shell`, whose friction in `guarded` is a dialog, and the driver answers it through the dialog's own callback, `operations.asking.confirm`, with the context's name typed where the friction asks for it; a shell that opens with no dialog fails the sessions' part, since its context is then not guarded.
 - **The port-forward.**
@@ -222,7 +222,7 @@ Limits:
 
 `twigo-bench churn [--kubeconfig PATH] [--rate 100] [--seconds S] [--bare] --log FILE` restarts random pods of `bench/bench` through the status subresource: a JSON patch that tests that the first container is `app`, replaces its `restartCount` and sets its `lastState` to a crash that finished as the patch is sent.
 The API server prints a restart count with how long ago it was only when the container's `lastState.terminated` is set (`3 (5s ago)`, [printers.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/printers/internalversion/printers.go#L1066-L1070)), so without the crash the Restarts cells would print a bare count and the list would draw no age.
-`--bare` leaves the crash out, for `bench/harness/tests/view_live.rs`: it compares the list's windows with a fresh list cell by cell, and a fresh list prints every age anew and orders equal counts by moments the two lists date up to a second apart.
+`--bare` leaves the crash out, for `bench/harness/tests/live/view.rs`: it compares the list's windows with a fresh list cell by cell, and a fresh list prints every age anew and orders equal counts by moments the two lists date up to a second apart.
 It paces patches on a fixed interval and skips the ticks it misses, so after a stall it resumes at its rate instead of sending the backlog at once, with at most 64 in flight and never two for one pod, until `--seconds` pass or SIGINT.
 At that bound, or once every pod has a patch in flight, it waits for an answer, still watching for the deadline and SIGINT; the API client has no read timeout, so a patch unanswered after 10 s is logged as an error.
 On stop it logs the answers of the patches still in flight.

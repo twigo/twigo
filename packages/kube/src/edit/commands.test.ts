@@ -504,7 +504,10 @@ test("a manifest applied to another context stays, and a toast says what was mad
 });
 
 test("the toast of a manifest says it updated an object that existed, and names a kind the context does not serve instead of opening it", async () => {
-  const { workbench, edits, open } = await setupEdit("live", "staging");
+  const { workbench, edits, discovery, open } = await setupEdit(
+    "live",
+    "staging",
+  );
   const manifest = "untitled://staging/manifest-5";
   edits.copies.write(manifest, "staging", MANIFEST);
   vi.spyOn(workbench.quickAccess, "pick").mockResolvedValue({
@@ -530,20 +533,21 @@ test("the toast of a manifest says it updated an object that existed, and names 
   expect(said()).toBe("Updated ConfigMap default/fresh in dev");
   expect(edits.copies.get(manifest)?.text).toBe(MANIFEST);
 
-  const widget =
-    "apiVersion: example.com/v1\nkind: Widget\nmetadata:\n  name: w\n  namespace: default\n";
-  edits.copies.write(manifest, "staging", widget);
+  const lease =
+    "apiVersion: coordination.k8s.io/v1\nkind: Lease\nmetadata:\n  name: w\n  namespace: default\n";
+  edits.copies.write(manifest, "staging", lease);
   await execute("k8s.edit.apply");
   await execute("k8s.edit.confirm");
   const [message, options] =
     toast.mock.calls[toast.mock.calls.length - 1] ?? [];
-  expect(message).toBe("Created Widget default/w in dev");
+  expect(message).toBe("Created Lease default/w in dev");
   const warning = vi.spyOn(notify, "warning");
+  vi.spyOn(discovery, "resources").mockResolvedValue([]);
   open.mockClear();
   options?.action?.run();
   await vi.waitFor(() => {
     expect(warning).toHaveBeenCalledWith(
-      "dev does not serve Widget",
+      "dev does not serve Lease",
       expect.anything(),
     );
   });

@@ -9,6 +9,7 @@ import type {
 } from "../generated";
 import { containerNames, hash, type Node, type Pod } from "./cluster";
 import type { MockRow } from "./kinds";
+import { Timers } from "./timers";
 
 /**
  * What the context says of the Metrics API: `metricsNone` serves none, so
@@ -141,6 +142,7 @@ export class MockMetrics {
   readonly #scenario: MetricsScenario | undefined;
   readonly #clock: () => number;
   readonly #watchers = new Set<() => void>();
+  readonly #timers = new Timers();
   #served: boolean;
 
   constructor(
@@ -151,7 +153,7 @@ export class MockMetrics {
     this.#clock = clock;
     this.#served = scenario !== "metricsNone";
     if (scenario === "metricsRemoved") {
-      setTimeout(() => {
+      this.#timers.later(() => {
         this.#served = false;
         for (const watcher of this.#watchers) watcher();
       }, REMOVED_MS);
@@ -160,6 +162,12 @@ export class MockMetrics {
 
   get served(): boolean {
     return this.#served;
+  }
+
+  dispose(): void {
+    this.#timers.clear();
+    this.#watchers.clear();
+    this.board.clear();
   }
 
   get stale(): boolean {
@@ -398,9 +406,15 @@ export class MetricsBoard {
     }
   >();
   readonly #refused = new Map<string, MetricsState>();
+  readonly #timers = new Timers();
 
   /** `outcome` is what a request of any scope ends in, null where the context serves none. */
   constructor(private readonly outcome: () => MetricsState | null) {}
+
+  clear(): void {
+    this.#timers.clear();
+    this.#scopes.clear();
+  }
 
   answered(scope: string): boolean {
     return this.#scopes.get(scope)?.answered === true;
@@ -415,7 +429,7 @@ export class MetricsBoard {
     for (const [scope, entry] of this.#scopes) {
       if (wanted.has(scope) || !entry.readers.delete(reader)) continue;
       if (entry.readers.size === 0) {
-        clearTimeout(entry.timer);
+        this.#timers.cancel(entry.timer);
         this.#scopes.delete(scope);
       }
     }
@@ -429,7 +443,7 @@ export class MetricsBoard {
       const entry = {
         readers,
         answered: false,
-        timer: setTimeout(() => {
+        timer: this.#timers.later(() => {
           entry.answered = true;
           this.#remember(scope);
           for (const each of readers) each.answer();

@@ -15,7 +15,6 @@ use futures::future::join_all;
 use http::Request;
 use k8s_openapi::api::apps::v1::Deployment;
 use kube::api::{Patch, PatchParams};
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::{Api, Client, Config};
 use serde_json::json;
 use tokio::task::JoinHandle;
@@ -260,17 +259,7 @@ async fn phase(name: &str, config: &Config, namespace: &str, port: u16) {
 #[tokio::main]
 async fn main() {
     let namespace = std::env::args().nth(1).unwrap_or_else(|| "bench".into());
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: only kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
+    let twigo_kube::testing::Cluster { config, .. } = twigo_kube::testing::cluster().await;
     let port = config.cluster_url.port_u16().expect("an explicit API port");
     let collection = format!("/api/v1/namespaces/{namespace}/pods");
 
@@ -279,9 +268,7 @@ async fn main() {
         WINDOW.as_secs()
     );
     println!();
-    let api = Clients::new(&config, Gate::unrestricted(), Options::default())
-        .unwrap()
-        .api;
+    let api = twigo_kube::testing::clients(&config).api;
     let version = resource_version(&api, &collection).await;
     let watches = Watches::open(&api, &collection, &version, 10).await;
     tokio::time::sleep(IDLE).await;

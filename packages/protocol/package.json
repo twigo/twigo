@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./mock": "./src/mock/index.ts"
+    "./mock": "./src/mock/index.ts",
+    "./testing": "./src/mock/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

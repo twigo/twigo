@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { IpcError } from "../error";
+import { SHELL_HIGH_WATER, SHELL_LOW_WATER } from "../shell";
 import type {
   KubeconfigOffer,
   KubeconfigOfferEvent,
@@ -12,7 +13,7 @@ import {
   OFFER_AFTER_MS,
   protect,
   type MockScenario,
-} from "./index";
+} from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -100,6 +101,36 @@ async function opened(
     },
   };
 }
+
+test("a terminal's output stops at 256 KiB unacknowledged and goes on once the webview is below 64 KiB", async () => {
+  const terminal = await opened("dev");
+  await terminal.type(`echo ${"x".repeat(140 * 1024)}\r`);
+  await vi.advanceTimersByTimeAsync(100);
+  const bytes = () =>
+    terminal.messages
+      .filter((message): message is ArrayBuffer => "byteLength" in message)
+      .reduce((sum, frame) => sum + frame.byteLength, 0);
+  const prompt = "you@mac ~ % ";
+  expect(bytes()).toBeGreaterThanOrEqual(SHELL_HIGH_WATER);
+  expect(terminal.text().endsWith(prompt)).toBe(false);
+  const stopped = terminal.messages.length;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(terminal.messages).toHaveLength(stopped);
+
+  const ack = async (count: number) => {
+    await answered(
+      terminal.backend.invoke("shell_ack", {
+        id: terminal.session.id,
+        bytes: count,
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(100);
+  };
+  await ack(bytes() - SHELL_LOW_WATER);
+  expect(terminal.text().endsWith(prompt)).toBe(false);
+  await ack(1);
+  expect(terminal.text().endsWith(prompt)).toBe(true);
+});
 
 const last = <T>(items: readonly T[]): T | undefined => items[items.length - 1];
 

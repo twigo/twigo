@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "./mock";
+import { createMockBackend } from "./mock/testing";
 import { ReleaseView } from "./release";
 
 beforeEach(() => {

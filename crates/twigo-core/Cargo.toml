@@ -10,8 +10,12 @@ publish.workspace = true
 
 [features]
 # `Core::set_terminal_program` and `set_terminal_zdotdir`, for the tests that run a shell of
-# their own, and `Core::start_for_tests`, whose supervisor fails a test on a panic nobody armed.
-test-util = ["twigo-panic/inject"]
+# their own, `Core::start_for_tests`, whose supervisor fails a test on a panic nobody armed, and
+# `testing`, whose cores reach a test's server over twigo-kube's in-memory pipe.
+test-util = ["dep:tower", "twigo-kube/test-util", "twigo-panic/inject"]
+# The tests that need a Kubernetes cluster, which `TWIGO_TEST_KUBECONFIG` names: without the feature
+# their targets are not built.
+live = []
 
 [lints]
 workspace = true
@@ -44,6 +48,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls.workspace = true
 tokio-util.workspace = true
+tower = { workspace = true, optional = true }
 tracing.workspace = true
 twigo-cache.workspace = true
 twigo-describe.workspace = true
@@ -71,3 +76,18 @@ serde-saphyr.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "process", "rt", "rt-multi-thread", "test-util", "time"] }
 tower.workspace = true
+
+[[test]]
+name = "live"
+required-features = ["live"]
+
+# Its last test counts the API server's port-forward requests, which a forward of another test would
+# change.
+[[test]]
+name = "forward_live"
+required-features = ["live"]
+
+# It binds the port a forward has just closed, which on macOS a child that another test spawns
+# meanwhile still holds.
+[[test]]
+name = "forward_release"

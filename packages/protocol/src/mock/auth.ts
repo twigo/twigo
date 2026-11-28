@@ -5,6 +5,7 @@ import type {
   ExecReview,
   PluginStatus,
 } from "../generated";
+import { Timers } from "./timers";
 
 /** Pins the credentials of `prod-eu`, the space that opens first. */
 export type AuthScenario =
@@ -130,8 +131,11 @@ const inAnHour = () => new Date(Date.now() + 3_600_000).toISOString();
 export class MockAuth {
   readonly #entries = new Map<string, Entry>();
   readonly #trusted = new Set<string>();
-  readonly #watchers = new Map<string, Set<(auth: ContextAuth) => void>>();
+  /** The one follower, which a later watch replaces, as Rust keeps one per webview. */
+  #follower:
+    { context: string; onMessage: (auth: ContextAuth) => void } | undefined;
   #reviewed: boolean;
+  readonly #timers = new Timers();
 
   constructor(scenario: AuthScenario | undefined) {
     const plugins: Record<string, ExecPlugin> = {
@@ -182,13 +186,13 @@ export class MockAuth {
   }
 
   watch(context: string, onMessage: (auth: ContextAuth) => void): ContextAuth {
-    let watchers = this.#watchers.get(context);
-    if (!watchers) {
-      watchers = new Set();
-      this.#watchers.set(context, watchers);
-    }
-    watchers.add(onMessage);
+    this.#follower = { context, onMessage };
     return this.#auth(context);
+  }
+
+  dispose(): void {
+    this.#timers.clear();
+    this.#follower = undefined;
   }
 
   signIn(context: string): null {
@@ -198,7 +202,7 @@ export class MockAuth {
     entry.status = { state: "running", since, output: "" };
     this.#emit(context);
     const signsIn = entry.plugin.signsIn;
-    entry.timer = setTimeout(
+    entry.timer = this.#timers.later(
       () => {
         entry.status = {
           state: "running",
@@ -206,7 +210,7 @@ export class MockAuth {
           output: OUTPUT[entry.plugin.digest] ?? "",
         };
         this.#emit(context);
-        entry.timer = setTimeout(
+        entry.timer = this.#timers.later(
           () => {
             entry.status = entry.fails ?? {
               state: "ready",
@@ -225,7 +229,7 @@ export class MockAuth {
   cancel(context: string): null {
     const entry = this.#trustedEntry(context);
     if (entry.status.state !== "running") return null;
-    clearTimeout(entry.timer);
+    this.#timers.cancel(entry.timer);
     entry.status = {
       state: "failed",
       error: wire(
@@ -277,7 +281,7 @@ export class MockAuth {
   trust(digests: readonly string[]): null {
     for (const digest of digests) this.#trusted.add(digest);
     this.#reviewed = true;
-    for (const context of this.#watchers.keys()) this.#emit(context);
+    if (this.#follower) this.#emit(this.#follower.context);
     return null;
   }
 
@@ -313,7 +317,8 @@ export class MockAuth {
   }
 
   #emit(context: string): void {
-    const auth = this.#auth(context);
-    for (const watcher of this.#watchers.get(context) ?? []) watcher(auth);
+    if (this.#follower?.context === context) {
+      this.#follower.onMessage(this.#auth(context));
+    }
   }
 }

@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { act, fireEvent } from "@testing-library/react";
 import type { Backend } from "@twigo/protocol";
-import { createMockBackend, type MockScenario } from "@twigo/protocol/mock";
+import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
 import type { Area } from "./editors/registry";
 import type { Platform } from "./keybindings/chord";
 import type { ErrorMessage } from "./ErrorMessage";

@@ -17,7 +17,7 @@ import type {
   Overview,
   RequestOf,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
 import { Details } from "./Details";
 import type { Selected } from "./selection";
@@ -27,8 +27,8 @@ import {
   narrowHeaderCopies,
   openList,
   settle,
-  withScreenSize,
 } from "../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { NO_HEADER, ROLLOUT_STUCK } from "../test/object";
 
 vi.mock("./edit/YamlEditor", () => ({ default: () => <div /> }));

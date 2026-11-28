@@ -7,23 +7,24 @@
 //! own and delete it, and take one lock, since the last one counts the API
 //! server's `pods/portforward` requests.
 //!
-//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --test forward_live -- --ignored
+//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test forward_live -- --ignored
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Service, ServiceAccount};
+use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 use kube::config::Kubeconfig;
-use kube::{Api, Config};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
+use twigo_core::testing::TestCore;
 use twigo_core::{Core, Started};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
@@ -31,6 +32,7 @@ use twigo_ipc::{
     Gvr, Mode, ResumeForward, StartForward,
 };
 use twigo_kube::client::{Actor, ProxyEnv};
+use twigo_kube::testing::unique;
 
 const WAIT: Duration = Duration::from_secs(90);
 /// Longer than the data path waits for a pod (20 s) and then for an upgrade
@@ -42,15 +44,6 @@ const COREDNS: &str = "registry.k8s.io/coredns/coredns:";
 const COREFILE: &str = ".:5353 {\n    health :8080\n    whoami\n}\n";
 
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn unique() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .subsec_nanos();
-    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
-}
 
 async fn eventually<F, Done>(what: &str, mut check: F)
 where
@@ -76,18 +69,14 @@ struct Cluster {
 
 impl Cluster {
     async fn connect(prefix: &str) -> Self {
-        let path: PathBuf = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-            .expect("TWIGO_TEST_KUBECONFIG")
-            .into();
-        let kubeconfig = Kubeconfig::read_from(&path).unwrap();
-        let context = kubeconfig.current_context.clone().unwrap_or_default();
-        let name = context.strip_prefix("kind-").unwrap_or_else(|| {
-            panic!("refusing context {context:?}: only kind clusters, whose node runs real pods")
-        });
-        let node = format!("{name}-control-plane");
-        let config = Config::from_custom_kubeconfig(kubeconfig, &Default::default())
-            .await
-            .unwrap();
+        let cluster = twigo_kube::testing::kind().await;
+        let node = cluster.control_plane();
+        let twigo_kube::testing::Cluster {
+            path,
+            context,
+            config,
+            ..
+        } = cluster;
         let admin = kube::Client::try_from(config).unwrap();
         let image = Api::<Node>::all(admin.clone())
             .get(&node)
@@ -338,7 +327,7 @@ async fn core(dir: &Path, cluster: &Cluster) -> Started {
 }
 
 fn running(dir: &Path) -> Started {
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
+    let core = TestCore::new(dir).core();
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));

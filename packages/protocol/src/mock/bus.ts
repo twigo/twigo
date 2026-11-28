@@ -23,10 +23,11 @@ import type {
   ShellTarget,
 } from "../generated";
 import type { Change, MockAccess } from "./access";
-import { side } from "./edits";
+import { isMask, side } from "./edits";
 import { lowering, weigh, words, type Step } from "./protectionPlan";
 import { revealWords, type MockRelease } from "./helm";
 import { counted } from "./sections";
+import { Timers } from "./timers";
 import {
   cordoned,
   deploymentOf,
@@ -50,13 +51,14 @@ const RESUMED =
   "Its schedule starts jobs again, and the latest run it missed while suspended starts at once, unless its starting deadline has passed.";
 
 /** What a command risks, as `twigo_policy::friction::Risk` says. */
-type Risk =
+export type Risk =
   | { readonly kind: "reversible" }
   | { readonly kind: "replaced" }
   | { readonly kind: "lasting" }
   | { readonly kind: "wide"; readonly name: string }
   | { readonly kind: "reveal" }
   | { readonly kind: "reviewed" }
+  | { readonly kind: "shell" }
   | { readonly kind: "unlock" }
   | {
       /** A lasting change of the context's protection, as it is first, then under each set of the locks that can go taken away. */
@@ -65,7 +67,7 @@ type Risk =
     };
 
 /** `twigo_policy::friction::friction`. */
-function frictionOf(
+export function frictionOf(
   risk: Risk,
   context: string,
   access: ContextAccess,
@@ -74,7 +76,11 @@ function frictionOf(
   if (risk.kind === "protection") {
     return lowering(context, access, risk.steps);
   }
-  if (risk.kind === "reveal" || risk.kind === "reviewed") {
+  if (
+    risk.kind === "reveal" ||
+    risk.kind === "reviewed" ||
+    risk.kind === "shell"
+  ) {
     return access.mode === "read-write"
       ? { kind: "atOnce" }
       : { kind: "confirm" };
@@ -102,7 +108,7 @@ const RANK: Readonly<Record<Friction["kind"], number>> = {
 };
 
 /** `twigo_policy::friction::covers`. */
-function covers(planned: Friction, now: Friction): boolean {
+export function covers(planned: Friction, now: Friction): boolean {
   const same =
     planned.kind === now.kind &&
     (planned.kind !== "typed" ||
@@ -265,6 +271,58 @@ const CONFLICTS = [
   { path: ".spec.replicas", manager: "kube-controller-manager" },
   { path: ".metadata.labels.team", manager: "kubectl-client-side-apply" },
 ] as const;
+
+type Document = Readonly<Record<string, unknown>>;
+
+/** Whether the object is a ConfigMap that Helm's ConfigMap driver keeps a release in, as `holds_helm_release` says. */
+function holdsHelmRelease(object: unknown): boolean {
+  const { apiVersion, kind, metadata } = (object ?? {}) as {
+    apiVersion?: unknown;
+    kind?: unknown;
+    metadata?: { labels?: Document };
+  };
+  return (
+    apiVersion === "v1" &&
+    kind === "ConfigMap" &&
+    metadata?.labels?.owner === "helm"
+  );
+}
+
+/** `fit` in Rust: a name that can be no segment of a request's path. */
+function refuseUnfit(what: string, name: string | undefined): void {
+  if (name === "." || name === ".." || /[/%]/.test(name ?? "")) {
+    throw new IpcError(
+      "apply.invalid-name",
+      `the manifest's ${what} ${JSON.stringify(name)} can be no name in a request's path`,
+    );
+  }
+}
+
+/**
+ * `refuse_masks` in Rust: a value of a Secret, or the `release` of a ConfigMap
+ * that holds a Helm release, that reads as a mask it was not opened with would
+ * be written as the mask.
+ */
+function refuseMasks(secret: boolean, base: unknown, edited: unknown): void {
+  const release = holdsHelmRelease(edited) || holdsHelmRelease(base);
+  if (!secret && !release) return;
+  for (const field of ["data", "stringData"]) {
+    const values = (edited as Document)[field];
+    if (typeof values !== "object" || values === null) continue;
+    for (const [key, value] of Object.entries(values)) {
+      if (release && (field !== "data" || key !== "release")) continue;
+      const opened = (
+        (base as Document | undefined)?.[field] as Document | undefined
+      )?.[key];
+      if (typeof value === "string" && isMask(value) && opened !== value) {
+        throw new IpcError(
+          "apply.masked-value",
+          `${key} still holds a masked value, so Twigo would write the mask: give it a value`,
+        );
+      }
+    }
+  }
+}
 
 /** The mock's stand-ins for Rust's kubectl lines: not run, as the mock sends nothing. */
 function applyKubectl({ step, named, removals }: Previewed): string {
@@ -500,8 +558,13 @@ export class MockBus {
   #jobs = 0;
   readonly #previews = new Map<number, Previewed>();
   #previewId = 0;
+  readonly #timers = new Timers();
 
   constructor(private readonly host: BusHost) {}
+
+  dispose(): void {
+    this.#timers.clear();
+  }
 
   /**
    * `apply_preview` over the mock: it merges nothing. An edit's annotation
@@ -517,9 +580,11 @@ export class MockBus {
    * fields, so the edit is ready, and giving up every one of them leaves
    * nothing to send; an edit locked to a version the object has moved from is
    * stale, Keep mine's lock included. An edit that names another object than
-   * the one it edits, or a namespaced kind with no namespace, is refused as
-   * Rust refuses it, and any preview of an object, a refused one too, ends
-   * the plans of older ones.
+   * the one it edits, a namespaced kind with no namespace, a new manifest of a
+   * kind the cluster does not serve, with no name, or with a name or namespace
+   * that can be no segment of a path, and a Secret's value that is a mask it
+   * was not opened with, are refused as Rust refuses them, and any
+   * preview of an object, a refused one too, ends the plans of older ones.
    */
   applyPreview(request: ApplyRequest): ApplyPreviewed {
     const { space, opened, edited } = request;
@@ -557,6 +622,33 @@ export class MockBus {
       object.apiVersion ?? "",
       object.kind ?? "",
     );
+    if (opened === null) {
+      if (served === undefined) {
+        throw new IpcError(
+          "apply.kind-not-served",
+          `the cluster serves no ${object.kind ?? ""} in ${object.apiVersion ?? ""}`,
+        );
+      }
+      const text = (value: unknown) => (typeof value === "string" ? value : "");
+      if (text(object.metadata?.name) === "") {
+        throw new IpcError("apply.no-object", "the manifest names no object");
+      }
+      if (text(object.metadata?.namespace) === "" && served.namespaced) {
+        throw new IpcError(
+          "apply.no-namespace",
+          `the manifest names no namespace for ${kind} ${name}: add metadata.namespace`,
+        );
+      }
+      refuseUnfit("name", object.metadata?.name);
+      if (served.namespaced)
+        refuseUnfit("namespace", object.metadata?.namespace);
+    }
+    const resourceOf = opened?.target.gvr ?? served?.gvr;
+    refuseMasks(
+      resourceOf?.group === "" && resourceOf.resource === "secrets",
+      opened?.base,
+      edited,
+    );
     const status = served?.subresources.includes("status") ?? false;
     const same =
       opened !== null &&
@@ -587,11 +679,6 @@ export class MockBus {
           object.metadata?.namespace,
           opened.target.namespace,
         );
-    } else if (
-      object.metadata?.namespace === undefined &&
-      served?.namespaced === true
-    ) {
-      throw new IpcError("internal.request", `${name} names no namespace`);
     }
     const what = `${kind.toLowerCase()} ${name}`;
     const group = opened?.target.gvr.group ?? "";
@@ -889,7 +976,7 @@ export class MockBus {
       if (event.state !== "running") end(undefined);
       onMessage(event);
     };
-    setTimeout(() => {
+    this.#timers.later(() => {
       try {
         planned.run(tell, () => !ended);
       } catch (error) {
@@ -1197,7 +1284,7 @@ export class MockBus {
             ? `Waiting for ${String(going.length)} of ${counted(going.length, kind.words)} to go`
             : `Waiting for ${what} to go`,
         });
-        setTimeout(() => {
+        this.#timers.later(() => {
           for (const { remove } of going) remove();
           this.host.changed();
           tell({ state: "done", text, undoUntil: null });
@@ -1452,7 +1539,7 @@ export class MockBus {
           state: "running",
           text: `Evicting ${total} from node ${name}`,
         });
-        setTimeout(() => {
+        this.#timers.later(() => {
           if (!live()) return;
           cluster.drain(name, Date.now());
           this.host.changed();
@@ -1666,7 +1753,7 @@ export class MockBus {
   #runs(cluster: Cluster, job: Job): void {
     const start = (this.#started.get(job) ?? 0) + 1;
     this.#started.set(job, start);
-    setTimeout(() => {
+    this.#timers.later(() => {
       if (
         this.#started.get(job) !== start ||
         !cluster.jobs.includes(job) ||
@@ -1771,7 +1858,7 @@ export class MockBus {
           : `kubectl --context ${context} exec -it ${pod} -n ${namespace} -c ${container} -- sh -c 'export TERM=xterm-256color; command -v bash >/dev/null && exec bash || exec sh'`,
         doing: `${attach ? "Attaching to" : "Opening a shell in"} ${pod}`,
       },
-      risk: { kind: "reviewed" },
+      risk: { kind: "shell" },
       write,
       run: (tell) => {
         tell({

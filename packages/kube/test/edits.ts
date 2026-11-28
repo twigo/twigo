@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { ApplyRequest, Backend } from "@twigo/protocol";
-import { createMockBackend, type MockScenario } from "@twigo/protocol/mock";
+import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
 import { testWorkbench } from "@twigo/workbench/testing";
 import { Discovery } from "../src/discovery";
 import { registerEdits } from "../src/edit/commands";

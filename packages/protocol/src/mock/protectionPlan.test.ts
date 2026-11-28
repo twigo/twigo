@@ -4,16 +4,12 @@ import { MockAccess, type Change, type Kubeconfigs } from "./access";
 import { KUBECONFIG_READ_ONLY, KUBECONFIG_TYPES } from "./fixtures";
 import { lowering, weigh, words } from "./protectionPlan";
 
-const TYPED = { kind: "typed", text: "kind-a" };
 const AT_ONCE = { kind: "atOnce" };
 
-const chosen = (
-  mode: Mode,
-  environment: Environment | null = null,
-): ContextAccess => ({
+const chosen = (mode: Mode): ContextAccess => ({
   mode,
   source: { kind: "user", overrides: null },
-  environment,
+  environment: null,
   unlockedUntil: null,
 });
 
@@ -24,48 +20,11 @@ const UNMARKED: ContextAccess = {
   unlockedUntil: null,
 };
 
-const UNLOCKED: ContextAccess = {
-  ...chosen("guarded", "production"),
-  unlockedUntil: 1,
-};
-
 const typedAs = (mode: Mode, environment: Environment): ContextAccess => ({
   mode,
   source: { kind: "environment", environment },
   environment,
   unlockedUntil: null,
-});
-
-test("lowering protection asks for the name, as Rust's friction table says", () => {
-  const [readWrite, guarded, readOnly] = [
-    chosen("read-write"),
-    chosen("guarded"),
-    chosen("read-only"),
-  ] as const;
-  const cases: [ContextAccess, ContextAccess, unknown][] = [
-    [readOnly, readWrite, TYPED],
-    [readOnly, guarded, TYPED],
-    [guarded, readWrite, TYPED],
-    [readWrite, readOnly, AT_ONCE],
-    [readWrite, guarded, AT_ONCE],
-    [guarded, guarded, AT_ONCE],
-    [readOnly, readOnly, AT_ONCE],
-    [UNMARKED, readWrite, AT_ONCE],
-    [UNMARKED, readOnly, AT_ONCE],
-    [readOnly, UNMARKED, TYPED],
-    [guarded, UNMARKED, TYPED],
-    [UNLOCKED, UNMARKED, TYPED],
-    [readWrite, UNMARKED, AT_ONCE],
-    [UNMARKED, UNMARKED, AT_ONCE],
-    [UNLOCKED, guarded, TYPED],
-    [UNLOCKED, readOnly, AT_ONCE],
-  ];
-  for (const [from, to, expected] of cases) {
-    expect(
-      lowering("kind-a", from, [{ from, to }]),
-      `${from.mode} to ${to.mode}`,
-    ).toEqual(expected);
-  }
 });
 
 const KUBECONFIGS: Kubeconfigs = {

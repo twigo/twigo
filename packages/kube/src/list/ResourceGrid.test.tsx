@@ -9,15 +9,15 @@ import {
 import { useCallback } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ListBatch, RequestOf, Row } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import {
   hoverIcons,
   mountKube,
   openList,
   scriptedBackend,
   settle,
-  withScreenSize,
 } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 
 const gridRenders = vi.hoisted(() => ({ count: 0, rows: [] as string[] }));
 

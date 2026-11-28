@@ -21,3 +21,7 @@ twigo-policy.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+
+# Its global allocator counts the heap of the whole process.
+[[test]]
+name = "big"

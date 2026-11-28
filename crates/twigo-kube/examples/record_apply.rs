@@ -13,10 +13,9 @@ use http::Request;
 use http_body_util::BodyExt;
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace};
+use kube::Client;
 use kube::api::{Api, Patch, PatchParams, PostParams};
 use kube::client::Body;
-use kube::config::{KubeConfigOptions, Kubeconfig};
-use kube::{Client, Config};
 use serde_json::json;
 
 const NAMESPACE: &str = "record-apply";
@@ -39,17 +38,7 @@ async fn record(client: &Client, path: &str, file: &Path) {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: only kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
+    let twigo_kube::testing::Cluster { config, .. } = twigo_kube::testing::cluster().await;
     let client = Client::try_from(config).unwrap();
 
     Api::<Namespace>::all(client.clone())

@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The tests that need a Kubernetes cluster, which `TWIGO_TEST_KUBECONFIG` names: without the feature
+# their targets are not built.
+live = []
+
 [lints]
 workspace = true
 
@@ -31,3 +36,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }
 twigo-cache.workspace = true
 twigo-ipc.workspace = true
+
+[[test]]
+name = "live"
+required-features = ["live"]

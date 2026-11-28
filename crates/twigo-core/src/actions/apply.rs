@@ -48,7 +48,7 @@ use kube::api::{DeleteParams, Patch, PatchParams, Preconditions, PropagationPoli
 use kube::client::Body;
 use kube::core::{GroupVersionKind, Request, Status};
 use serde_json::{Value, json};
-use twigo_cache::hub::Resource;
+use twigo_cache::hub::{Resource, is_segment};
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
     ErrorCode, ErrorKind, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
@@ -325,7 +325,20 @@ fn manifest_target(
         .filter(|name| !name.is_empty())
         .ok_or_else(|| IpcError::new(ErrorCode::ApplyNoObject, "the manifest names no object"))?
         .to_owned();
-    let namespace = edited["metadata"]["namespace"].as_str().map(str::to_owned);
+    let namespace = edited["metadata"]["namespace"]
+        .as_str()
+        .filter(|namespace| !namespace.is_empty())
+        .map(str::to_owned);
+    if resource.namespaced && namespace.is_none() {
+        return Err(IpcError::new(
+            ErrorCode::ApplyNoNamespace,
+            format!("the manifest names no namespace for {kind} {name}: add metadata.namespace"),
+        ));
+    }
+    fit("name", &name)?;
+    if let Some(namespace) = namespace.as_deref().filter(|_| resource.namespaced) {
+        fit("namespace", namespace)?;
+    }
     let target = Target::in_context(
         context,
         Resource {
@@ -338,6 +351,39 @@ fn manifest_target(
         name,
     )?;
     Ok((target, has_status(resource)))
+}
+
+fn fit(what: &str, name: &str) -> Result<(), IpcError> {
+    if is_segment(name) {
+        return Ok(());
+    }
+    Err(IpcError::new(
+        ErrorCode::ApplyInvalidName,
+        format!("the manifest's {what} {name:?} can be no name in a request's path"),
+    ))
+}
+
+/// The target of an edit, and whether its resource has a status subresource, once the checks of
+/// `preview` that precede its dry-run have passed, in its order: the target, `previewable`, and
+/// the masks.
+async fn checked_target(
+    context: String,
+    resources: &[Served],
+    opened: Option<(Target, &Value)>,
+    edited: &Value,
+    previewable: impl AsyncFnOnce(&Target) -> Result<(), IpcError>,
+) -> Result<(Target, bool), IpcError> {
+    let base = opened.as_ref().map(|(_, base)| *base);
+    let (target, status) = match opened {
+        Some((target, _)) => {
+            let status = served(resources, Some(&target), edited).is_some_and(has_status);
+            (target, status)
+        }
+        None => manifest_target(context, resources, edited)?,
+    };
+    previewable(&target).await?;
+    refuse_masks(target.is_secret(), base, edited)?;
+    Ok((target, status))
 }
 
 /// What `resources` serve of the object `opened` names, or else of the
@@ -635,7 +681,7 @@ pub(crate) async fn preview(
     let started = core.bus.start_preview(window, &object);
     let opened_target = opened
         .as_ref()
-        .map(|opened| Target::of(core, &space, opened.target.clone()))
+        .map(|opened| Target::in_ref(context.clone(), opened.target.clone()))
         .transpose()?;
     let clients = core
         .clients(&context)
@@ -663,18 +709,17 @@ pub(crate) async fn preview(
             .resources(),
     };
 
-    let (target, status_subresource) = match opened_target {
-        Some(target) => {
-            let status = served(&resources, Some(&target), &edited).is_some_and(has_status);
-            (target, status)
-        }
-        None => manifest_target(context.clone(), &resources, &edited)?,
-    };
-    previewable(core, &clients, &target).await?;
+    let (target, status_subresource) = checked_target(
+        context.clone(),
+        &resources,
+        opened_target.zip(opened.as_ref().map(|opened| &opened.base)),
+        &edited,
+        async |target| previewable(core, &clients, target).await,
+    )
+    .await?;
     let keep = |prepared: Prepared| core.bus.keep_preview(&ticket, started, prepared);
 
-    let secret = target.is("", &["secrets"]);
-    refuse_masks(secret, opened.as_ref().map(|opened| &opened.base), &edited)?;
+    let secret = target.is_secret();
     let group = target.resource.group.clone();
     let version = target.resource.version.clone();
     let kind = edited["kind"].as_str().unwrap_or_default().to_owned();
@@ -1849,7 +1894,7 @@ mod tests {
     use http_body_util::Full;
     use serde_json::json;
     use twigo_ipc::ResourceRef;
-    use twigo_kube::client::Budgets;
+    use twigo_kube::client::{Budgets, Pipe};
     use twigo_policy::redact::HIDDEN;
 
     use super::*;
@@ -1878,7 +1923,7 @@ mod tests {
                 Ok::<_, tower::BoxError>(response)
             }
         });
-        (Clients::over(service, Budgets::default()), seen)
+        (Clients::over(Pipe::new(service), Budgets::default()), seen)
     }
 
     fn lost_to_a_write() -> (u16, Value) {
@@ -2233,6 +2278,61 @@ mod tests {
         );
         assert_eq!(controller_owner(&owned(false)), None);
         assert_eq!(controller_owner(&json!({ "metadata": {} })), None);
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Cases {
+        cases: Vec<Refusal>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Refusal {
+        name: String,
+        opened: Option<OpenedEdit>,
+        edited: Value,
+        error: Option<ErrorCode>,
+    }
+
+    async fn checked(
+        resources: &[Served],
+        opened: Option<&OpenedEdit>,
+        edited: &Value,
+    ) -> Result<(), IpcError> {
+        let context = "kind-a".to_owned();
+        let opened = opened
+            .map(|opened| {
+                Target::in_ref(context.clone(), opened.target.clone())
+                    .map(|target| (target, &opened.base))
+            })
+            .transpose()?;
+        checked_target(context, resources, opened, edited, async |_| Ok(()))
+            .await
+            .map(drop)
+    }
+
+    #[tokio::test]
+    async fn a_preview_refuses_what_the_shared_cases_say() {
+        let resources: Vec<Served> = serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/mock/resources.json"
+        ))
+        .unwrap();
+        let cases: Cases = serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/apply-cases.json"
+        ))
+        .unwrap();
+        let mut refused = Vec::new();
+        for case in &cases.cases {
+            let error = checked(&resources, case.opened.as_ref(), &case.edited)
+                .await
+                .err();
+            refused.push((case.name.as_str(), error.map(|error| error.code)));
+        }
+        let wanted: Vec<(&str, Option<ErrorCode>)> = cases
+            .cases
+            .iter()
+            .map(|case| (case.name.as_str(), case.error))
+            .collect();
+        assert_eq!(refused, wanted);
     }
 
     #[test]

@@ -9,7 +9,7 @@ import {
   protect,
   WITHDRAWN_AFTER_MS,
   type MockScenario,
-} from "./index";
+} from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();

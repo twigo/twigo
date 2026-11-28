@@ -14,7 +14,7 @@ use kube::api::TerminalSize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, SimplexStream, WriteHalf, simplex};
 use tokio::time::advance;
 use twigo_ipc::{ErrorCode, ErrorKind, ShellEnd, ShellEvent};
-use twigo_kube::client::{Actor, Budgets, Clients};
+use twigo_kube::client::{Actor, Budgets, Clients, Pipe};
 
 use super::connect::{Connect, Connected};
 use super::{Frame, Join, Session, Spec};
@@ -28,7 +28,7 @@ fn clients(budgets: Budgets) -> Arc<Clients> {
             Bytes::new(),
         ))))
     });
-    Arc::new(Clients::over(service, budgets))
+    Arc::new(Clients::over(Pipe::new(service), budgets))
 }
 
 struct Fake(Mutex<Option<Result<Connected, kube::Error>>>);

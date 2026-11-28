@@ -7,6 +7,8 @@ mod counter;
 pub(crate) mod dial;
 mod identity;
 pub(crate) mod idp;
+#[cfg(any(test, feature = "test-util"))]
+mod pipe;
 mod proxy;
 mod retry;
 mod served;
@@ -15,9 +17,10 @@ mod user_agent;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hyper::rt::{Read, Write};
 use hyper_rustls::{FixedServerNameResolver, HttpsConnectorBuilder};
 use hyper_timeout::TimeoutConnector;
-use hyper_util::client::legacy::connect::Connect;
+use hyper_util::client::legacy::connect::{Connect, Connection};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 use kube::client::{Body, ConfigExt};
 use kube::{Client, Config};
@@ -31,6 +34,8 @@ use tower::timeout::TimeoutLayer;
 
 pub use connections::Connections;
 pub use counter::{Budgets, Class, OverBudget, Party, Permit, Proxied, Slots, Usage, Waiting};
+#[cfg(any(test, feature = "test-util"))]
+pub use pipe::{Pipe, Piped};
 pub use proxy::{Proxy, ProxyEnv, ProxyError, proxy_for};
 pub use twigo_policy::{Actor, Gate, Server};
 
@@ -195,13 +200,91 @@ impl Clients {
     /// The clients of the context `gate` is for, the UI's first. `gate` is
     /// the UI's: no client of the context goes around it.
     pub fn new(config: &Config, gate: Gate, options: Options) -> Result<Self, Error> {
-        let config = &without_plugins(config, options.provider.is_some())?;
-        let proxy = options.proxy.as_ref();
-        let counter = Counter::new(options.budgets);
-        let window = connection_window(&options.budgets);
+        let config = without_plugins(config, options.provider.is_some())?;
         let connections = Connections::default();
         let identity = Arc::new(Identity::new(connections.clone()));
         let offered = matches!(options.provider, Some(Provider::Exec(_))).then_some(&identity);
+        let proxy = options.proxy.as_ref();
+        let api = connector(&config, Alpn::Both, proxy, offered)?;
+        let sessions = connector(&config, Alpn::Http1, proxy, offered)?;
+        Self::stack(config, gate, options, connections, identity, api, sessions)
+    }
+
+    /// [`Clients::new`] over `pipe` in place of the sockets to the cluster
+    /// and the TLS on them: for the tests of what runs over the clients.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn piped<S, B>(
+        config: &Config,
+        gate: Gate,
+        options: Options,
+        pipe: Pipe<S>,
+    ) -> Result<Self, Error>
+    where
+        S: tower::Service<http::Request<Body>, Response = http::Response<B>>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Future: Send + 'static,
+        S::Error: Into<tower::BoxError>,
+        B: http_body::Body<Data = bytes::Bytes> + Send + 'static,
+        B::Error: Into<tower::BoxError>,
+    {
+        let config = without_plugins(config, options.provider.is_some())?;
+        let connections = Connections::default();
+        let identity = Arc::new(Identity::new(connections.clone()));
+        if matches!(options.provider, Some(Provider::Exec(_))) {
+            identity.provider(config.rustls_client_config()?.crypto_provider());
+        }
+        let sessions = pipe.clone().http1();
+        Self::stack(config, gate, options, connections, identity, pipe, sessions)
+    }
+
+    /// [`Clients::piped`] for the cluster `https://fake.invalid`, with the
+    /// stream counter of `budgets`, through a gate that lets everything
+    /// through.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn over<S, B>(pipe: Pipe<S>, budgets: Budgets) -> Self
+    where
+        S: tower::Service<http::Request<Body>, Response = http::Response<B>>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        S::Future: Send + 'static,
+        S::Error: Into<tower::BoxError>,
+        B: http_body::Body<Data = bytes::Bytes> + Send + 'static,
+        B::Error: Into<tower::BoxError>,
+    {
+        let config = Config::new(http::Uri::from_static("https://fake.invalid"));
+        let options = Options {
+            budgets,
+            ..Options::default()
+        };
+        Self::piped(&config, Gate::unrestricted(), options, pipe)
+            .expect("a config with no credential builds")
+    }
+
+    /// The layers over the connectors, which every path that builds clients
+    /// takes.
+    fn stack<A, S>(
+        config: Config,
+        gate: Gate,
+        options: Options,
+        connections: Connections,
+        identity: Arc<Identity>,
+        api: A,
+        sessions: S,
+    ) -> Result<Self, Error>
+    where
+        A: tower::Service<http::Uri> + Clone + Send + Sync + 'static,
+        A::Response: Connection + Read + Write + Unpin + Send,
+        A::Future: Send + 'static,
+        A::Error: Into<tower::BoxError>,
+        S: Connect + Clone + Send + Sync + 'static,
+    {
+        let counter = Counter::new(options.budgets);
+        let window = connection_window(&options.budgets);
 
         let mut builder = hyper_util::client::legacy::Client::builder(TokioExecutor::new());
         builder
@@ -215,21 +298,18 @@ impl Clients {
             .http2_keep_alive_interval(PING_INTERVAL)
             .http2_keep_alive_timeout(PING_TIMEOUT)
             .http2_keep_alive_while_idle(true);
-        let api = builder.build::<_, Body>(Tracked::new(
-            connector(config, Alpn::Both, proxy, offered)?,
-            connections.clone(),
-        ));
+        let api = builder.build::<_, Body>(Tracked::new(api, connections.clone()));
 
         // Each session upgrades its connection, which leaves the pool, so an
         // idle one would only carry a certificate the plugin has replaced.
         let sessions = hyper_util::client::legacy::Client::builder(TokioExecutor::new())
             .pool_max_idle_per_host(0)
-            .build::<_, Body>(connector(config, Alpn::Http1, proxy, offered)?);
+            .build::<_, Body>(sessions);
 
         let shared = Shared {
             config: config.clone(),
             provider: options.provider,
-            identity: Arc::clone(&identity),
+            identity,
             api,
             sessions,
             counter: counter.clone(),
@@ -239,80 +319,12 @@ impl Clients {
         Ok(Clients {
             api: ui.api,
             sessions: ui.sessions,
-            cluster: cluster(config),
+            cluster: cluster(&config),
             counter,
             connections,
             gate,
             actors: Arc::new(move |gate| shared.actor(gate)),
         })
-    }
-
-    /// Clients over `service` in place of a server, the cluster
-    /// `https://fake.invalid`, with the stream counter of `budgets` and
-    /// connections that nothing dials: for the tests of what runs over
-    /// them. Their gate lets everything through.
-    #[cfg(any(test, feature = "test-util"))]
-    pub fn over<S, B>(service: S, budgets: Budgets) -> Self
-    where
-        S: tower::Service<http::Request<Body>, Response = http::Response<B>>
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-        S::Future: Send + 'static,
-        S::Error: Into<tower::BoxError>,
-        S::Response: Send + 'static,
-        B: http_body::Body<Data = bytes::Bytes> + Send + Unpin + 'static,
-        B::Error: Into<tower::BoxError>,
-    {
-        Self::over_gated(service, budgets, Gate::unrestricted())
-    }
-
-    /// [`Clients::over`], through `gate`.
-    #[cfg(any(test, feature = "test-util"))]
-    pub fn over_gated<S, B>(service: S, budgets: Budgets, gate: Gate) -> Self
-    where
-        S: tower::Service<http::Request<Body>, Response = http::Response<B>>
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-        S::Future: Send + 'static,
-        S::Error: Into<tower::BoxError>,
-        S::Response: Send + 'static,
-        B: http_body::Body<Data = bytes::Bytes> + Send + Unpin + 'static,
-        B::Error: Into<tower::BoxError>,
-    {
-        let counter = Counter::new(budgets);
-        let actors = {
-            let counter = counter.clone();
-            move |gate: &Gate| {
-                let api = ServiceBuilder::new()
-                    .layer(gate.layer())
-                    .layer(CounterLayer(counter.clone(), party(gate.actor())))
-                    .layer(gate.recheck())
-                    .service(service.clone());
-                let sessions = ServiceBuilder::new()
-                    .layer(gate.layer())
-                    .layer(gate.recheck())
-                    .service(service.clone());
-                Ok(ActorClients {
-                    api: Client::new(api, "default"),
-                    sessions: Client::new(sessions, "default"),
-                    gate: gate.clone(),
-                })
-            }
-        };
-        let ui = actors(&gate).expect("building over a service cannot fail");
-        Clients {
-            api: ui.api,
-            sessions: ui.sessions,
-            cluster: "https://fake.invalid".to_owned(),
-            counter,
-            connections: Connections::default(),
-            gate,
-            actors: Arc::new(actors),
-        }
     }
 
     /// What the UI's gate reads of `request`, once who serves the
@@ -504,7 +516,127 @@ mod gate_tests;
 
 #[cfg(test)]
 mod tests {
+    use std::convert::Infallible;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+
+    use bytes::Bytes;
+    use http::header::USER_AGENT;
+    use http_body_util::Full;
+    use kube::config::Kubeconfig;
+    use tokio::time::Instant;
+    use twigo_env::ShellEnv;
+    use twigo_ipc::ErrorCode;
+
     use super::*;
+    use crate::credentials::{Exec, Registry, Timeouts};
+
+    #[tokio::test(start_paused = true)]
+    async fn clients_over_a_pipe_say_who_they_are_share_a_connection_and_time_a_request_out() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let service = {
+            let seen = Arc::clone(&seen);
+            tower::service_fn(move |request: http::Request<Body>| {
+                let seen = Arc::clone(&seen);
+                async move {
+                    let agent = request.headers().get(USER_AGENT).cloned();
+                    seen.lock()
+                        .unwrap()
+                        .push((request.uri().to_string(), agent));
+                    if request.uri().path() == "/hangs" {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok::<_, Infallible>(http::Response::new(Full::new(Bytes::from_static(b"{}"))))
+                }
+            })
+        };
+        let clients = Clients::over(Pipe::new(service), Budgets::default());
+        let get = |path: &str| http::Request::get(path).body(Vec::new()).unwrap();
+
+        assert_eq!(
+            clients.api.request_text(get("/version")).await.unwrap(),
+            "{}"
+        );
+        let start = Instant::now();
+        let error = tokio::time::timeout(
+            Duration::from_secs(600),
+            clients.api.request_text(get("/hangs")),
+        )
+        .await
+        .expect("the clients end it")
+        .unwrap_err();
+        assert_eq!(start.elapsed(), REQUEST_TIMEOUT);
+        assert_eq!(
+            crate::errors::request(&error).code,
+            ErrorCode::ConnectTimeout
+        );
+        assert_eq!(clients.connections().dialled(), 1);
+        let agent =
+            http::HeaderValue::from_str(&format!("twigo/{} (ui)", env!("CARGO_PKG_VERSION")))
+                .unwrap();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                ("/version".to_owned(), Some(agent.clone())),
+                ("/hangs".to_owned(), Some(agent))
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_client_certificate_a_plugin_returns_is_loaded_over_a_pipe_as_over_a_socket() {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["twigo".to_owned()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let credential = serde_json::json!({
+            "apiVersion": "client.authentication.k8s.io/v1",
+            "kind": "ExecCredential",
+            "status": {"clientCertificateData": cert.pem(), "clientKeyData": key.serialize_pem()},
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = dir.path().join("plugin");
+        std::fs::write(&plugin, format!("#!/bin/sh\nprintf '%s' '{credential}'\n")).unwrap();
+        std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let kubeconfig = Kubeconfig::from_yaml(&format!(
+            "
+users:
+- name: u
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      interactiveMode: Never
+      command: '{}'
+",
+            plugin.display()
+        ))
+        .unwrap();
+        let user = kubeconfig.auth_infos[0].auth_info.as_ref().unwrap();
+        let exec = Exec::of("u", user, &Default::default()).unwrap().unwrap();
+        let env: ShellEnv = std::env::vars_os().collect();
+        let registry = Registry::new(
+            watch::channel(Some(Arc::new(env))).1,
+            watch::channel(true).1,
+            Timeouts::default(),
+        );
+        let service = tower::service_fn(|_: http::Request<Body>| async {
+            Ok::<_, Infallible>(http::Response::new(Full::new(Bytes::from_static(b"{}"))))
+        });
+        let clients = Clients::piped(
+            &Config::new(http::Uri::from_static("https://fake.invalid")),
+            Gate::unrestricted(),
+            Options {
+                provider: Some(Provider::Exec(registry.source(exec))),
+                ..Options::default()
+            },
+            Pipe::new(service),
+        )
+        .unwrap();
+
+        let request = http::Request::get("/version").body(Vec::new()).unwrap();
+        assert_eq!(clients.api.request_text(request).await.unwrap(), "{}");
+    }
 
     #[test]
     fn the_connection_window_holds_the_stream_window_of_every_stream_of_the_api_client() {

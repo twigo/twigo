@@ -948,15 +948,18 @@ async fn all_namespaces_of_rejected_credentials_say_unauthorized_and_wait_for_a_
         }
         let list = hub.rows(query(&[])).await.unwrap();
 
+        let sent = || {
+            (
+                fake.state().requests.len(),
+                clients.connections().dialled(),
+                tries.load(Ordering::Relaxed),
+            )
+        };
         sleep(Duration::from_secs(60)).await;
-        let sent = (fake.state().requests.len(), tries.load(Ordering::Relaxed));
+        let before = sent();
         sleep(Duration::from_secs(60)).await;
         assert_eq!(list.state(), ViewState::Unauthorized, "{rejected}");
-        assert_eq!(
-            (fake.state().requests.len(), tries.load(Ordering::Relaxed)),
-            sent,
-            "{rejected}: a retry would run the plugin"
-        );
+        assert_eq!(sent(), before, "{rejected}: a retry would run the plugin");
         assert_eq!(
             hub.scopes(),
             [],

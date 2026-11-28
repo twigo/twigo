@@ -20,6 +20,8 @@ mod shell_environment;
 pub mod state;
 pub mod subscriptions;
 mod terminal;
+#[cfg(feature = "test-util")]
+pub mod testing;
 pub mod trust;
 mod usage;
 

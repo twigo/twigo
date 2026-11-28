@@ -12,7 +12,7 @@
 
 - [ ] Conventional Commit PR title (feat / fix / docs / refactor / chore / …)
 - [ ] `pnpm format:check && pnpm typecheck && pnpm lint && pnpm test` pass
-- [ ] `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` pass
+- [ ] `cargo fmt --check && cargo clippy --all-targets --features live -- -D warnings && cargo test` pass
 - [ ] Tests added or updated
 - [ ] No `any`, no silent `catch`, no throwaway hacks
 - [ ] Interactive UI is keyboard-accessible

@@ -13,6 +13,7 @@ paths:
 
 ## Gotchas
 
+- A test makes its mock backend with `createMockBackend` of `@twigo/protocol/testing`, which disposes it when the test ends, timers included; the one of `@twigo/protocol/mock` leaves them running past the test and its jsdom.
 - `packages/kube/test/k8s-yaml/read.json` and `written.json` are recorded by `node record.mjs` beside them, and `refused.json` by the test that reads them: never edit them by hand.
 - Tailwind scans `packages/` through `@source "../../../packages"` in `apps/desktop/src/index.css`.
   A glob such as `packages/*/src` there generated no utilities from the packages (Tailwind 4.3.3, 2026-10-31).

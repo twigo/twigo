@@ -7,12 +7,8 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import {
-  mountKube,
-  openList,
-  settle,
-  withScreenSize,
-} from "../../test/workbench";
+import { mountKube, openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 
 const content = vi.hoisted(() => ({ drawn: 0 }));
 

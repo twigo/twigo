@@ -12,13 +12,12 @@ use std::time::{Duration, Instant};
 
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Service, ServiceAccount};
+use kube::Api;
 use kube::api::{DeleteParams, ListParams, PostParams};
-use kube::config::{KubeConfigOptions, Kubeconfig};
-use kube::{Api, Config};
 use serde_json::json;
 use twigo_cache::hub::{Connect, Hub};
 use twigo_ipc::Gvr;
-use twigo_kube::client::{Clients, Gate, Options};
+use twigo_kube::client::Clients;
 
 use super::connect::{Connect as _, Kube};
 use super::watching::Watching;
@@ -38,19 +37,12 @@ struct Live {
 }
 
 async fn live() -> Live {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    let cluster = context.strip_prefix("kind-").unwrap_or_else(|| {
-        panic!("refusing context {context:?}: these tests need a kubelet, so they run only against kind clusters")
-    });
-    let node = format!("{cluster}-control-plane");
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    let clients =
-        Arc::new(Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap());
+    let cluster = twigo_kube::testing::kind().await;
+    let node = cluster.control_plane();
+    let twigo_kube::testing::Cluster {
+        context, config, ..
+    } = cluster;
+    let clients = Arc::new(twigo_kube::testing::clients(&config));
     let image = Api::<Node>::all(clients.api.clone())
         .get(&node)
         .await

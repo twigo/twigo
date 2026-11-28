@@ -10,7 +10,9 @@ import type {
   ShellMessage,
   TerminalKind,
 } from "../generated";
+import { SHELL_HIGH_WATER, SHELL_LOW_WATER } from "../shell";
 import { complete } from "./shell";
+import { Timers } from "./timers";
 
 /**
  * Pins what the terminals' offers do (ARCHITECTURE 4.6): `terminalOffer`
@@ -120,6 +122,10 @@ export class MockTerminal {
   #ahead = "";
   #line = "";
   #escape = "";
+  #unacked = 0;
+  /** What the shell wrote while the reader stood still, which goes on once the webview has caught up. */
+  readonly #held: ShellMessage[] = [];
+  #stopped = false;
 
   constructor(
     { id, context, kind, shell, deleteContext }: Spawned,
@@ -160,14 +166,35 @@ export class MockTerminal {
     return undefined;
   }
 
-  ack(): void {
-    return undefined;
+  /** Stops at 256 KiB unacknowledged and starts again below 64 KiB, as `Flow::reading` does. */
+  ack(bytes: number): void {
+    this.#unacked = Math.max(0, this.#unacked - bytes);
+    if (!this.#stopped || this.#unacked >= SHELL_LOW_WATER) return;
+    this.#stopped = false;
+    for (const message of this.#held.splice(0)) this.#emit(message);
   }
 
   close(): void {
+    this.#held.length = 0;
+    this.#stop();
+  }
+
+  #stop(): void {
     this.#state = "ended";
     for (const timer of this.#timers) clearTimeout(timer);
     this.#timers.clear();
+  }
+
+  #emit(message: ShellMessage): void {
+    if (this.#stopped) {
+      this.#held.push(message);
+      return;
+    }
+    if ("byteLength" in message) {
+      this.#unacked += message.byteLength;
+      this.#stopped = this.#unacked >= SHELL_HIGH_WATER;
+    }
+    this.#onMessage(message);
   }
 
   #prompt(): void {
@@ -277,19 +304,19 @@ export class MockTerminal {
 
   #write(text: string): void {
     if (this.#state === "ended") return;
-    this.#onMessage(encoder.encode(text).buffer);
+    this.#emit(encoder.encode(text).buffer);
   }
 
   #event(event: ShellEvent): void {
     if (this.#state === "ended") return;
     this.#state = event.state;
-    this.#onMessage(event);
+    this.#emit(event);
   }
 
   #end(end: ShellEnd): void {
     if (this.#state === "ended") return;
     this.#event({ state: "ended", end });
-    this.close();
+    this.#stop();
   }
 
   #later(ms: number, run: () => void): void {
@@ -352,8 +379,14 @@ export class MockOffers {
   #file = new Set<string>();
   #direct: readonly string[] = [];
   #next = 1;
+  readonly #timers = new Timers();
 
   constructor(private readonly scenario: TerminalScenario | undefined) {}
+
+  dispose(): void {
+    this.#timers.clear();
+    this.#follower = undefined;
+  }
 
   watch(onMessage: (event: KubeconfigOfferEvent) => void): KubeconfigOffer[] {
     this.#follower = onMessage;
@@ -399,7 +432,7 @@ export class MockOffers {
   }
 
   #later(): void {
-    setTimeout(() => {
+    this.#timers.later(() => {
       const draft = this.#coming.shift();
       if (draft === undefined || this.#source === undefined) return;
       const offer: KubeconfigOffer = {

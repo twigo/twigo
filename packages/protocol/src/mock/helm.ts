@@ -27,6 +27,7 @@ import { ENDS_MS } from "./edits";
 import HELM from "./helm.json";
 import REVEALED from "./helm-revealed.json";
 import type { MockKind, MockRow } from "./kinds";
+import { Timers } from "./timers";
 
 /** A revision as `twigo-helm`'s mock test wrote it from the recorded Secrets: every part null for one that cannot be read. */
 interface Revision {
@@ -335,7 +336,9 @@ export class MockRelease {
   #seq = 0;
   #closed = false;
   #ended = false;
-  #timer: ReturnType<typeof setTimeout> | undefined;
+  #unacked: number | undefined;
+  #held: ReleaseParts | undefined;
+  readonly #timers = new Timers();
 
   constructor(
     readonly ref: ReleaseRef,
@@ -348,12 +351,12 @@ export class MockRelease {
     this.#parts = parts;
     this.#onMessage = onMessage;
     this.#status = binding.status ?? { state: "ready" };
-    setTimeout(() => {
+    this.#timers.later(() => {
       this.#send(parts);
     }, 0);
     const { ends } = binding;
     if (ends) {
-      this.#timer = setTimeout(() => {
+      this.#timers.later(() => {
         this.#end(ends);
       }, ENDS_MS);
     }
@@ -409,7 +412,7 @@ export class MockRelease {
 
   close(): void {
     this.#closed = true;
-    clearTimeout(this.#timer);
+    this.#timers.clear();
   }
 
   /** The highest revision recorded below the one shown, as the core reads it from the labels; none where the one shown is not recorded. */
@@ -437,11 +440,34 @@ export class MockRelease {
     });
   }
 
+  ack(seq: number): void {
+    if (seq !== this.#unacked) return;
+    this.#unacked = undefined;
+    const held = this.#held;
+    this.#held = undefined;
+    if (held) this.#send(held);
+  }
+
+  #emit(batch: ReleaseBatch): void {
+    this.#unacked = batch.seq;
+    this.#onMessage(batch);
+  }
+
   #send(changed: ReleaseParts): void {
     if (this.#closed || this.#ended) return;
+    if (this.#unacked !== undefined) {
+      const held = this.#held;
+      this.#held = {
+        overview: (held?.overview ?? false) || changed.overview,
+        values: (held?.values ?? false) || changed.values,
+        manifest: (held?.manifest ?? false) || changed.manifest,
+        history: (held?.history ?? false) || changed.history,
+      };
+      return;
+    }
     const release = this.#release;
     if (!showsRows(this.#status)) {
-      this.#onMessage({
+      this.#emit({
         seq: ++this.#seq,
         status: this.#status,
         exists: false,
@@ -458,7 +484,7 @@ export class MockRelease {
       release && shown !== null && !revision
         ? wire("helm.revision-gone", gone(shown))
         : (revision?.problem ?? null);
-    this.#onMessage({
+    this.#emit({
       seq: ++this.#seq,
       status: this.#status,
       exists: release !== undefined,

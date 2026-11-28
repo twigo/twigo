@@ -1,6 +1,7 @@
 //! A fake API server and kubelet for the logs' tests on paused time: the
-//! pods of one namespace, listed and watched whole as raw objects, as a
-//! server without Table sends them, and the logs of each container's
+//! pods of one namespace, which the cache's fake lists and watches whole as
+//! raw objects, as a server without Table sends them, and the logs of each
+//! container's
 //! instances, which the kubelet reads as its own status says, the running
 //! instance or the previous one (`validateContainerLogStatus`, kubernetes
 //! v1.37.0), from its last `tailLines` lines, each one at or after
@@ -20,7 +21,7 @@ use serde_json::{Value, json};
 use tower::BoxError;
 use twigo_cache::hub::{Connect, Hub};
 use twigo_ipc::IpcError;
-use twigo_kube::client::{Budgets, Clients};
+use twigo_kube::client::{Budgets, Clients, Pipe};
 
 use crate::logs::view::rfc3339;
 
@@ -30,23 +31,16 @@ type Body = UnsyncBoxBody<Bytes, BoxError>;
 type Sender = mpsc::UnboundedSender<Result<Frame<Bytes>, BoxError>>;
 
 #[derive(Clone, Default)]
-pub struct Fake(Arc<Mutex<State>>);
+pub struct Fake {
+    pods: twigo_cache::fake::Fake,
+    state: Arc<Mutex<State>>,
+}
 
 #[derive(Default)]
 struct State {
-    version: u64,
-    pods: BTreeMap<String, Value>,
-    changes: Vec<(u64, &'static str, Value)>,
-    watches: Vec<Watch>,
     containers: BTreeMap<(String, String), Container>,
     /// Follows over a connection that died: open, and silent.
     stranded: Vec<Sender>,
-}
-
-struct Watch {
-    /// The name its field selector picks.
-    name: Option<String>,
-    sender: Sender,
 }
 
 /// What the kubelet holds of a container.
@@ -80,16 +74,16 @@ struct Instance {
 
 impl Fake {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap()
+        self.state.lock().unwrap()
     }
 
     pub fn hub(&self) -> (Hub, Arc<Clients>) {
         let fake = self.clone();
         let service = tower::service_fn(move |request: Request<kube::client::Body>| {
             let fake = fake.clone();
-            async move { Ok::<_, BoxError>(fake.respond(&request)) }
+            async move { fake.respond(request).await }
         });
-        let clients = Arc::new(Clients::over(service, Budgets::default()));
+        let clients = Arc::new(Clients::over(Pipe::new(service), Budgets::default()));
         let connect: Connect = {
             let clients = Arc::clone(&clients);
             Arc::new(move |_context| {
@@ -102,26 +96,14 @@ impl Fake {
 
     /// Adds or replaces a pod.
     pub fn pod(&self, mut pod: Value) {
-        let mut state = self.state();
-        state.version += 1;
         pod["kind"] = json!("Pod");
         pod["apiVersion"] = json!("v1");
         pod["metadata"]["namespace"] = json!(NAMESPACE);
-        pod["metadata"]["resourceVersion"] = json!(state.version.to_string());
-        let name = pod["metadata"]["name"].as_str().unwrap().to_owned();
-        let kind = match state.pods.insert(name, pod.clone()) {
-            Some(_) => "MODIFIED",
-            None => "ADDED",
-        };
-        state.change(kind, pod);
+        self.pods.put("", "pods", Some(NAMESPACE), pod);
     }
 
     pub fn delete(&self, name: &str) {
-        let mut state = self.state();
-        state.version += 1;
-        let mut pod = state.pods.remove(name).expect("a pod to delete");
-        pod["metadata"]["resourceVersion"] = json!(state.version.to_string());
-        state.change("DELETED", pod);
+        self.pods.delete("pods", Some(NAMESPACE), name);
     }
 
     /// Which instances of a container the kubelet reads.
@@ -182,7 +164,7 @@ impl Fake {
         let mut state = self.state();
         for instance in state.container(pod, container).instances.values_mut() {
             for (_, sender) in instance.followers.drain(..) {
-                let _ = sender.unbounded_send(Err("the connection broke".into()));
+                break_body(sender);
             }
         }
     }
@@ -229,105 +211,30 @@ impl Fake {
         self.state().container(pod, container).holds = true;
     }
 
-    fn respond(&self, request: &Request<kube::client::Body>) -> Response<Body> {
-        let uri = request.uri();
-        let query: BTreeMap<String, String> =
-            form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
-                .into_owned()
-                .collect();
-        let param = |name: &str| query.get(name).map(String::as_str);
+    async fn respond(
+        &self,
+        request: Request<kube::client::Body>,
+    ) -> Result<Response<Body>, BoxError> {
+        let uri = request.uri().clone();
         let path: Vec<&str> = uri.path().trim_matches('/').split('/').collect();
-        let mut state = self.state();
         match path[..] {
             ["api", "v1", "namespaces", NAMESPACE, "pods"] => {
-                let name = param("fieldSelector")
-                    .and_then(|selector| selector.strip_prefix("metadata.name="))
-                    .map(str::to_owned);
-                if param("watch") == Some("true") {
-                    state.watch(name, param("resourceVersion"), param("sendInitialEvents"))
-                } else {
-                    let items: Vec<&Value> = state
-                        .pods
-                        .values()
-                        .filter(|pod| picks(name.as_deref(), pod))
-                        .collect();
-                    let list = json!({
-                        "kind": "PodList",
-                        "apiVersion": "v1",
-                        "metadata": { "resourceVersion": state.version.to_string() },
-                        "items": items,
-                    });
-                    full(StatusCode::OK, list)
-                }
+                let response = self.pods.answer(request).await?;
+                Ok(response.map(|body| body.map_err(|never| match never {}).boxed_unsync()))
             }
-            ["api", "v1", "namespaces", NAMESPACE, "pods", pod, "log"] => state.log(pod, &query),
+            ["api", "v1", "namespaces", NAMESPACE, "pods", pod, "log"] => {
+                let query: BTreeMap<String, String> =
+                    form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+                        .into_owned()
+                        .collect();
+                Ok(self.state().log(pod, &query))
+            }
             _ => panic!("the fake serves no {uri}"),
         }
     }
 }
 
-fn picks(name: Option<&str>, pod: &Value) -> bool {
-    name.is_none_or(|name| pod["metadata"]["name"] == name)
-}
-
 impl State {
-    fn change(&mut self, kind: &'static str, pod: Value) {
-        self.changes.push((self.version, kind, pod.clone()));
-        let mut event = serde_json::to_vec(&json!({ "type": kind, "object": pod })).unwrap();
-        event.push(b'\n');
-        let event = Bytes::from(event);
-        self.watches.retain(|watch| {
-            !picks(watch.name.as_deref(), &pod)
-                || watch
-                    .sender
-                    .unbounded_send(Ok(Frame::data(event.clone())))
-                    .is_ok()
-        });
-    }
-
-    /// A watch of the pods `name` picks: their initial events and the
-    /// bookmark that ends them, or the changes after `from`.
-    fn watch(
-        &mut self,
-        name: Option<String>,
-        from: Option<&str>,
-        initial: Option<&str>,
-    ) -> Response<Body> {
-        let (sender, receiver) = mpsc::unbounded();
-        let send = |value: &Value| {
-            let mut line = serde_json::to_vec(value).unwrap();
-            line.push(b'\n');
-            sender
-                .unbounded_send(Ok(Frame::data(Bytes::from(line))))
-                .expect("the receiver is ours");
-        };
-        if initial == Some("true") {
-            for pod in self.pods.values().filter(|pod| picks(name.as_deref(), pod)) {
-                send(&json!({ "type": "ADDED", "object": pod }));
-            }
-            send(&json!({
-                "type": "BOOKMARK",
-                "object": {
-                    "kind": "Pod",
-                    "apiVersion": "v1",
-                    "metadata": {
-                        "resourceVersion": self.version.to_string(),
-                        "annotations": { "k8s.io/initial-events-end": "true" },
-                    },
-                },
-            }));
-        } else {
-            let from: u64 = from.and_then(|from| from.parse().ok()).expect("a version");
-            for (version, kind, pod) in &self.changes {
-                if *version > from && picks(name.as_deref(), pod) {
-                    send(&json!({ "type": kind, "object": pod }));
-                }
-            }
-        }
-        self.watches.push(Watch { name, sender });
-        Response::new(StreamBody::new(receiver).boxed_unsync())
-    }
-
     fn container(&mut self, pod: &str, container: &str) -> &mut Container {
         self.containers
             .entry((pod.to_owned(), container.to_owned()))
@@ -404,7 +311,7 @@ impl State {
         };
         if let Some(after) = breaks {
             lines.iter().take(after).for_each(send);
-            let _ = sender.unbounded_send(Err("the connection broke".into()));
+            break_body(sender);
             return body;
         }
         lines.iter().for_each(send);
@@ -417,6 +324,17 @@ impl State {
         }
         body
     }
+}
+
+/// Breaks a body once what it sent has reached the clients, as a connection
+/// that breaks does: the reset that ends it drops what h2 has not written
+/// yet (h2 0.4.20, `Send::send_reset`), and the pipe has written it all
+/// before paused time moves on.
+fn break_body(sender: Sender) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        let _ = sender.unbounded_send(Err("the connection broke".into()));
+    });
 }
 
 fn full(code: StatusCode, value: Value) -> Response<Body> {

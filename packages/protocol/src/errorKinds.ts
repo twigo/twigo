@@ -1,4 +1,4 @@
-// Generated from crates/twigo-ipc: TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test typescript
+// Generated from crates/twigo-ipc: TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript
 
 import type { ErrorCode, ErrorKind } from "./generated";
 
@@ -98,6 +98,8 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "apply.wrong-target": "invalidInput",
   "apply.kind-not-served": "notFound",
   "apply.no-object": "invalidInput",
+  "apply.no-namespace": "invalidInput",
+  "apply.invalid-name": "invalidInput",
   "apply.integer-too-large": "invalidInput",
   "apply.other-version": "conflict",
   "undo.nothing": "notFound",

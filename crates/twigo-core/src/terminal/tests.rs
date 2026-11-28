@@ -13,7 +13,8 @@ use twigo_ipc::{
 use twigo_policy::{Audit, Choices, Metadata, Policy, PolicyFile, Protection};
 
 use super::kind;
-use crate::{Core, ShellFrame, Started};
+use crate::testing::TestCore;
+use crate::{ShellFrame, Started};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -92,11 +93,7 @@ impl Setup {
         std::fs::write(home.join(".kube").join("config"), MINE).unwrap();
         std::fs::create_dir_all(dir.path().join("data").join("terminals").join("stale")).unwrap();
         let data = dir.path().join("data");
-        let core = Core::new(
-            &data,
-            &dir.path().join("cache"),
-            &dir.path().join("policy.json"),
-        );
+        let core = TestCore::new(&data).core();
         let env: ShellEnv = [
             ("HOME", home.clone().into_os_string()),
             ("PATH", "/usr/bin:/bin".into()),
@@ -561,11 +558,7 @@ async fn a_terminal_waits_for_the_login_environment_and_takes_its_kind_after() {
     let dir = tempfile::tempdir().unwrap();
     let mine = dir.path().join("config");
     std::fs::write(&mine, MINE).unwrap();
-    let core = Core::new(
-        &dir.path().join("data"),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(&dir.path().join("data")).core();
     let (status, followed) = watch::channel(Status::Resolving);
     let _duties = core.start_for_tests(followed, Some(mine));
     core.catalog.contexts().await;

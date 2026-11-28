@@ -9,6 +9,7 @@ on:
       - crates/**
       - bench/harness/**
       - bench/cluster.sh
+      - bench/live-tests.sh
       - bench/pods.sh
       - .github/workflows/kubernetes.yml
   push:
@@ -38,7 +39,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: kubernetes
-      - run: cargo test -p twigo-cache -p twigo-kube -p twigo-core -p twigo-bench -p twigo-sessions --no-run
+      - run: cargo test -p twigo-cache -p twigo-kube -p twigo-core -p twigo-bench -p twigo-sessions --features live --no-run
 
   live:
     if: github.event_name != 'push'
@@ -71,7 +72,7 @@ jobs:
         with:
           shared-key: kubernetes
           save-if: false
-      - run: cargo test -p twigo-cache -p twigo-kube -p twigo-core -p twigo-bench -p twigo-sessions --no-run
+      - run: cargo test -p twigo-cache -p twigo-kube -p twigo-core -p twigo-bench -p twigo-sessions --features live --no-run
       - name: Start a kind cluster with kwok
         env:
           TWIGO_BENCH_DIR: ${{ runner.temp }}/bench
@@ -80,4 +81,4 @@ jobs:
           echo "TWIGO_TEST_KUBECONFIG=$kubeconfig" >> "$GITHUB_ENV"
       # The tests that give a pid to another process group write ns_last_pid, which needs
       # privileges; linux.sh runs them.
-      - run: cargo test -p twigo-cache -p twigo-kube -p twigo-core -p twigo-bench -p twigo-sessions -- --ignored --skip a_terminal_closed_after_its_shell_ended_spares_whoever_has_its_pid_now --skip a_group_that_takes_the_foreground_job_s_id_within_the_grace_is_spared
+      - run: bench/live-tests.sh --skip a_terminal_closed_after_its_shell_ended_spares_whoever_has_its_pid_now --skip a_group_that_takes_the_foreground_job_s_id_within_the_grace_is_spared

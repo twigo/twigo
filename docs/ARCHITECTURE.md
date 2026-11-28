@@ -302,6 +302,11 @@ The ESLint boundary rule from legacy now enforces the whole table; above all, `w
 The workbench only learns about Kubernetes through registries.
 Contributions are data that the workbench renders, menus become `ui` actions through `workbench.actions`, and outside `ui` and the workbench's parts class names only lay things out ([decision](decisions/frontend-architecture.md)).
 
+The mock backend in `packages/protocol` stands in for the core until a development transport replaces it (decided 2026-11-28):
+
+- A rule it copies from Rust is held by a case file that Rust and the mock both run, each from the crate that owns the rule and from a test beside the mock's copy: `query-cases.json` (the query view and the text filter, 3.4), `printed-cases.json` (printed durations, 3.4), `friction-cases.json` (friction and `covers`, 6.4), `forward-cases.json` (a forward's default port, 4.6), `selector-cases.json` (a label selector's refusals, 3.4), `apply-cases.json` (what a preview refuses before it asks the cluster, 6.5) and `log-cases.json` (4.6).
+- Nothing new goes into the mock without a case file; a state machine the mock copies, such as flow control, a page's one watch and the access review, is held by a test of the mock's own.
+
 ## 3. Data flow: watchers → cache → batching → UI store
 
 ### 3.1 Pipeline
@@ -396,13 +401,13 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   - A watch, log or request over its budget waits in the counter and shows `queued`.
     The proxy's class refuses instead, with the `429` of 6.4.
   - A request the policy proxy sends carries a marker, `Proxied`, that makes the counter take a stream of the proxy's class whatever its URI, a watch or a followed log included, so it never waits among the hub's, and fail at once with `OverBudget` when they are all taken.
-  - The credential layer drops a `401`'s response before its retry, so no request holds two streams: with a budget of one, a request's retry waited for its own first try, or the proxy's refused it (`a_retry_after_a_401_goes_through_a_full_budget_of_one` in `crates/twigo-kube/tests/credentials.rs`).
+  - The credential layer drops a `401`'s response before its retry, so no request holds two streams: with a budget of one, a request's retry waited for its own first try, or the proxy's refused it (`a_retry_after_a_401_goes_through_a_full_budget_of_one` in `crates/twigo-kube/tests/kube/credentials.rs`).
   - Timeouts start when the counter admits a stream.
     A per-request timeout, a tower layer rather than a socket read timeout, backs the counter up against a server with a lower limit.
     It gives the response's headers 70 s, more than the 60 s the API server allows a request that is not long-running, so it cuts nothing the server still works on.
   - The connection's flow-control window covers every stream the counter admits.
     h2 takes a DATA frame from the connection's window when it arrives and gives it back only as the stream's body is read ([`recv.rs`](https://github.com/hyperium/h2/blob/v0.4.20/src/proto/streams/recv.rs#L465-L497), [`incoming.rs`](https://github.com/hyperium/hyper/blob/v1.12.0/src/body/incoming.rs#L185-L190)), so a body nobody reads keeps up to a stream window of the connection's, and hyper's defaults are 2 MiB a stream and 5 MiB a connection ([`client.rs`](https://github.com/hyperium/hyper/blob/v1.12.0/src/proto/h2/client.rs#L48-L49)).
-    The third unread stream freezes the others: their headers come, which no window limits, and their bodies never do, so a request waits without failing (`streams_nobody_reads_do_not_hold_up_a_request_on_the_connection` in `crates/twigo-kube/tests/clients_live.rs`, run with `crates/twigo-kube/src/client.rs` built without its two window settings and the test's loop at one to four lists: on kind 1.36.4, 2026-11-20, one or two unread lists of 3 MiB left `/version` its body and three or more kept it for more than 5 s; the test as committed, with the window below set, gets the body with sixteen unread lists).
+    The third unread stream freezes the others: their headers come, which no window limits, and their bodies never do, so a request waits without failing (`streams_nobody_reads_do_not_hold_up_a_request_on_the_connection` in `crates/twigo-kube/tests/live/clients.rs`, run with `crates/twigo-kube/src/client.rs` built without its two window settings and the test's loop at one to four lists: on kind 1.36.4, 2026-11-20, one or two unread lists of 3 MiB left `/version` its body and three or more kept it for more than 5 s; the test as committed, with the window below set, gets the body with sixteen unread lists).
     So the `api` client sets the stream window to 2 MiB, hyper's default, and the connection window to that times every stream its counter admits: watches, logs, requests and the proxy's, 100 by default, 200 MiB, capped at 2^31-1, the most a window can be.
     The context's budgets decide it, so a raised budget raises the window.
     Sessions are not counted, since each has a connection of its own on the HTTP/1.1 client.
@@ -594,7 +599,8 @@ Anything else in the query, the space, the resource, the namespaces, the selecto
   - The mock backend stamps rows and keeps their stamps by the same rule, and `packages/protocol/src/printed-cases.json` holds cases that both it and Rust run.
 - A list sends the rows of each part that has listed and is not refused, whatever the other parts are, so a view of 22 namespaces, one of them forbidden, shows the rows of the other 21, and its sort, filter, counts, groups and total are exact over them (3.7).
 - The mock backend sorts, filters and groups by the same rules, and `packages/protocol/src/query-cases.json` holds cases that both it and Rust's query view run.
-  Its regexes are the browser's, which agree with Rust's `regex` crate only where both the pattern and the text are ASCII, without carriage returns, in the syntax both have, since the crate's `\d`, `\w`, `\s` and case folding follow Unicode and its `.` matches a carriage return, and it prints numbers as JavaScript does, `1e-7` where Rust prints `0.0000001`: the shared cases keep to what both read alike.
+  Its regexes are the browser's, which agree with Rust's `regex` crate only where both the pattern and the text are ASCII, without carriage returns, in the syntax both have, since the crate's `\d`, `\w`, `\s` and case folding follow Unicode and its `.` matches a carriage return, and it prints numbers as JavaScript does, `1e-7` where Rust prints `0.0000001`: the shared cases keep to what both read alike, and the mock refuses what the crate refuses in the two families `query-cases.json` holds, a look-around and a back-reference (`\1`, `\k<name>`, `\0`), with `filter.invalid-regex`.
+  It reads a class as the crate does, hyphens and a `]` first in it as members and a class in it as part of it, so that a look-around sign in one is none; the crate's `&&`, `--` and `~~` operators in a class, a negated class in a class and `[:name:]` are still the browser's.
   It sends the pod columns once a list knows them, from its first page on, and an empty list of columns before, as Rust does.
 - Multi-context spaces (7.2): the query view merges the upstreams of several contexts and adds a Context column.
   Row identity is `context/namespace/name` already, so one-context spaces, all that M1 serves, need no change then.
@@ -1479,7 +1485,7 @@ Extensions add commands, not prefixes.
     A socket that closes without a status is `ConnectionLost` too, as is a wake from sleep or a moved route of a live api connection (3.2) while it connects or runs, and clients abandoned while it waits, connects or runs; none is read as a shell that failed.
     A network change that moves no route of a live api connection, or finds none, tells the session nothing (3.2): it ends when its socket fails, with no status, as `ConnectionLost`.
     A session ends on those and on no other retirement: its socket is on the sessions client, whose connections are not tracked, so a new certificate or a failed probe, which retire the api client's connections (3.2, 6.2), say nothing of it; `Connections::network` counts only the wakes and the moved routes of live api connections.
-    A pod deleted under a session ended it as exit 137 (`shell_live` on kind 1.37 with containerd, 2026-11-09).
+    A pod deleted under a session ended it as exit 137 (`crates/twigo-sessions/tests/live/shell.rs` on kind 1.37 with containerd, 2026-11-09).
     A context that turns read-only, by a relock or an unlock running out, ends its shells as `Relocked`, those parked or queued as well as those connecting or running; `guarded` does not.
   - **A tab and its terminal.**
     A shell is a `exec://` editor of the panel, opened by `s` on a pod, by Shell in the row of actions of its details and of an object editor's header and in its context menu, and by Attach, which joins the container's main process.
@@ -1738,7 +1744,7 @@ Extensions add commands, not prefixes.
     A namespace set on one of Twigo's contexts, or a new name for its entries, still goes through the proxy.
     The window is told the set, `direct` with the terminal's session, on the offers' channel whenever it changes, empty once none is left, and the tab says those contexts reach their clusters with the person's credentials.
     A later follower of the window gets the sets of its terminals that have any as it follows; a terminal whose tab closed sends nothing more, and a kubeconfig terminal, which has the person's credentials by design, never sends it.
-    kubectl 1.34.1 writing into a proxy terminal's file, a namespace edit of the proxy's own context included, left the proxy's entries as they were parsed (`crates/twigo-core/tests/terminal_live.rs`, kind 1.37, 2026-11-11).
+    kubectl 1.34.1 writing into a proxy terminal's file, a namespace edit of the proxy's own context included, left the proxy's entries as they were parsed (`crates/twigo-core/tests/live/terminal.rs`, kind 1.37, 2026-11-11).
 - **YAML editor and diff.**
   Monaco with monaco-yaml (yaml-language-server).
   - The schema per model URI comes from the cluster's OpenAPI (3.6), so validation, completion and hover work for CRDs too.
@@ -2640,7 +2646,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     It takes a session of the context's budget (3.2), goes on the actor's HTTP/1.1 client with an empty body, and on a `101` is spliced with `hyper::upgrade::on`, as kube's own `connect` does once it has read the answer ([`connect`](https://github.com/kube-rs/kube/blob/5.1.0/kube-client/src/client/mod.rs#L237-L277)).
     Any other answer passes through, holds the session until its body ends, and ends with what ends a splice.
     The raw upgraded stream passes through whatever the protocol: WebSocket, SPDY, or SPDY over WebSocket.
-    Either direction's end ends both, as kube-apiserver's own proxy does, and so do the process's handle dropping, its context naming another cluster, and a mode that now refuses its class whatever any approval says: a terminal's `kubectl exec` ends when its context turns `read-only` (within 3 ms of the relock in two runs of `crates/twigo-core/tests/proxy_live.rs` on kind 1.37, 2026-11-10), while `guarded` ends none.
+    Either direction's end ends both, as kube-apiserver's own proxy does, and so do the process's handle dropping, its context naming another cluster, and a mode that now refuses its class whatever any approval says: a terminal's `kubectl exec` ends when its context turns `read-only` (within 3 ms of the relock in two runs of `crates/twigo-core/tests/live/proxy.rs` on kind 1.37, 2026-11-10), while `guarded` ends none.
   - **Pre-approved tokens** for a process started by a confirmed command (a Helm release action, an action with `confirm`), for exactly the verbs and objects the command listed, come with their first callers (7.2); a request outside that set would go to the approval broker.
   - **Other processes in `guarded` contexts** (terminals, unconfirmed actions, agents): writes and exec-class requests go to the approval broker (`crates/twigo-core/src/approvals.rs`).
     - The proxy asks the gate first with no approval, only to know whether to ask; the request then meets the gate with the approval the broker attached, a `twigo_policy::Approval` request extension, which the gate reads with the attributes at the top and keeps for the recheck above the socket, so a relock still stops an approved request that waited.

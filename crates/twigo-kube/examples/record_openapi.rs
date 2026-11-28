@@ -13,12 +13,9 @@ use std::path::Path;
 use http::Request;
 use http_body_util::BodyExt;
 use kube::Client;
-use kube::Config;
 use kube::client::Body;
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::GroupVersionKind;
 use serde_json::{Map, Value};
-use twigo_kube::client::{Clients, Gate, Options};
 use twigo_kube::openapi::{Cache, Document};
 
 const DOCUMENTS: [&str; 2] = ["apis/apps/v1", "apis/kwok.x-k8s.io/v1alpha1"];
@@ -52,18 +49,7 @@ async fn get(client: &Client, path: &str) -> Vec<u8> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: only kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    let clients = Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap();
+    let clients = twigo_kube::testing::cluster().await.clients();
 
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openapi");
     std::fs::create_dir_all(&fixtures).unwrap();

@@ -16,6 +16,7 @@ import {
   KUBECONFIG_TYPES,
   MARKED,
 } from "./fixtures";
+import { Timers } from "./timers";
 
 const UNLOCK_MS = 15 * 60 * 1000;
 const POLICY_FILE = "/Library/Application Support/Twigo/policy.json";
@@ -74,6 +75,7 @@ export class MockAccess {
   /** The person's protection file that could not be read, until they start over. */
   #protectionUnreadable: UnreadProtection | undefined;
   readonly #startedOver = new Set<() => void>();
+  readonly #timers = new Timers();
 
   constructor(
     private readonly policyFile: boolean,
@@ -96,6 +98,12 @@ export class MockAccess {
   watch(onMessage: (catalog: Catalog) => void): Catalog {
     this.#watchers.add(onMessage);
     return this.#catalog();
+  }
+
+  dispose(): void {
+    this.#timers.clear();
+    this.#watchers.clear();
+    this.#startedOver.clear();
   }
 
   setMode(name: string, mode: Mode | null): void {
@@ -127,7 +135,7 @@ export class MockAccess {
     }
     this.#unlocks.set(name, Date.now() + UNLOCK_MS);
     this.#changes(name);
-    setTimeout(() => {
+    this.#timers.later(() => {
       this.#emit();
     }, UNLOCK_MS + 1);
     this.#emit();

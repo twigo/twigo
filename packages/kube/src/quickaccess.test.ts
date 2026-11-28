@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ListView, type ListQuery, type Resource } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
 import RESOURCES from "../../protocol/src/mock/resources.json";

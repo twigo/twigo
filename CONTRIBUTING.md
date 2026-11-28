@@ -24,7 +24,7 @@ pnpm typecheck      # TypeScript
 pnpm lint           # ESLint, including the package boundaries
 pnpm test           # frontend tests
 cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --features live -- -D warnings
 cargo test --tests
 cargo test --doc
 cargo deny --locked check   # cargo-deny, at the version rust.yml installs

@@ -9,9 +9,13 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# `Clients::over`, for the tests of crates that run over the clients, and through the policy's
-# feature `Gate::unrestricted`, which they and the bench harness take.
-test-util = ["twigo-policy/test-util"]
+# `Clients::over` and `Clients::piped`, for the tests of crates that run over the clients, which
+# serve them with hyper's server, and through the policy's feature `Gate::unrestricted`, which they
+# and the bench harness take.
+test-util = ["hyper/server", "twigo-policy/test-util"]
+# The tests that need a Kubernetes cluster, which `TWIGO_TEST_KUBECONFIG` names: without the feature
+# their targets are not built.
+live = []
 
 [lints]
 workspace = true
@@ -57,14 +61,25 @@ yaml-edit.workspace = true
 bytes.workspace = true
 futures.workspace = true
 http-body-util.workspace = true
+hyper = { workspace = true, features = ["server"] }
 jsonschema.workspace = true
 kube = { workspace = true, features = ["runtime", "ws"] }
 rcgen.workspace = true
 rustls = { workspace = true, features = ["ring"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }
 tokio-rustls.workspace = true
 twigo-cache.workspace = true
+twigo-kube = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
 twigo-policy = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "live"
+required-features = ["live"]
+
+# `lsof` counts the connections of the whole process.
+[[test]]
+name = "streams_live"
+required-features = ["live"]

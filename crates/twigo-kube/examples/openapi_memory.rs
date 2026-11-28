@@ -8,10 +8,7 @@
 //! TWIGO_TEST_KUBECONFIG=… cargo run --release -p twigo-kube --example openapi_memory -- apps/v1 Deployment
 #![expect(clippy::print_stdout, reason = "an example's output is its result")]
 
-use kube::Config;
-use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::GroupVersionKind;
-use twigo_kube::client::{Clients, Gate, Options};
 use twigo_kube::openapi::{Cache, Document};
 
 fn rss_kib() -> u64 {
@@ -27,18 +24,7 @@ fn rss_kib() -> u64 {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: only kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
-    let clients = Clients::new(&config, Gate::unrestricted(), Options::default()).unwrap();
+    let clients = twigo_kube::testing::cluster().await.clients();
     let mut args = std::env::args().skip(1);
     let api_version = args.next().expect("an apiVersion, such as apps/v1");
     let kind = args.next().expect("a kind, such as Deployment");

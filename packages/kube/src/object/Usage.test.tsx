@@ -15,19 +15,15 @@ import type {
   RequestOf,
   ShownUsage,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import {
   Cluster,
   containerNames,
   type Pod,
 } from "../../../protocol/src/mock/cluster";
 import { finishedInit } from "../../../protocol/src/mock/objects";
-import {
-  mountKube,
-  openList,
-  settle,
-  withScreenSize,
-} from "../../test/workbench";
+import { mountKube, openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { Overview } from "./Overview";
 import { OverviewStates } from "./overviewStates";
 import { measure, NO_HEADER, PAGE } from "../../test/object";

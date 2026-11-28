@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import type { Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { Toaster } from "@twigo/ui";
 import { nativeMenus } from "../commands/nativeMenu";
 import { inWorkbench, testWorkbench } from "../testing";

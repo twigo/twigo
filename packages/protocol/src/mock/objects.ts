@@ -44,6 +44,7 @@ import {
 import OBJECTS from "./objects.json";
 import REVEALED from "./revealed.json";
 import { containersSummary } from "./sections";
+import { Timers } from "./timers";
 
 /**
  * Objects described in Rust from kind by `twigo-describe`'s tests, keyed by
@@ -147,6 +148,7 @@ export class MockObject {
     },
   };
   #scrapes: ReturnType<typeof setTimeout> | undefined;
+  readonly #timers = new Timers();
   /** A usage was sent that the webview may still draw. */
   #offered = false;
   /** The last usage that did not wait, which stays until its scope answers again. */
@@ -155,6 +157,8 @@ export class MockObject {
   readonly #status: ViewState;
   #seq = 0;
   #ended = false;
+  #unacked: number | undefined;
+  #held: ObjectParts | undefined;
 
   constructor(
     query: ObjectQuery,
@@ -231,7 +235,7 @@ export class MockObject {
     this.#parts = parts;
     this.#status = binding?.status ?? { state: "ready" };
     this.#read();
-    setTimeout(() => {
+    this.#timers.later(() => {
       this.#send(parts);
     }, 0);
     if (binding) this.#follow(binding);
@@ -272,13 +276,13 @@ export class MockObject {
 
   /** A scrape moves the samples, so a shown usage is sent again at each, and only while it is shown. */
   #followScrapes(): void {
-    clearTimeout(this.#scrapes);
+    this.#timers.cancel(this.#scrapes);
     this.#scrapes = undefined;
     const metrics = this.#metrics;
     if (metrics?.state !== "ready" || !this.#parts.usage || !this.#answered()) {
       return;
     }
-    this.#scrapes = setTimeout(() => {
+    this.#scrapes = this.#timers.later(() => {
       this.#send({ ...NONE, usage: true });
       this.#followScrapes();
     }, metrics.untilScrape);
@@ -315,21 +319,18 @@ export class MockObject {
     if (change === undefined) return;
     let count = 0;
     const next = (wait: number) => {
-      const timer = setTimeout(() => {
+      this.#timers.later(() => {
         const current = JSON.parse(this.#manifest) as Fields;
         edits.put(key, changed(current, change, ++count));
         next(NEXT_CHANGE_MS);
       }, wait);
-      this.#stops.push(() => {
-        clearTimeout(timer);
-      });
     };
     next(FIRST_CHANGE_MS);
   }
 
   /** Ends the subscription as Rust's last batch does: the status says why, `exists` holds, and no part comes again. */
   #endIn(ends: ViewState): void {
-    const timer = setTimeout(() => {
+    this.#timers.later(() => {
       this.#ended = true;
       this.#seq += 1;
       this.#onMessage({
@@ -343,16 +344,13 @@ export class MockObject {
         usage: null,
       });
     }, ENDS_MS);
-    this.#stops.push(() => {
-      clearTimeout(timer);
-    });
   }
 
   /** Stops following and changing. */
   close(): void {
     for (const stop of this.#stops) stop();
     this.#stops.length = 0;
-    clearTimeout(this.#scrapes);
+    this.#timers.clear();
     this.#metrics?.board.want(this.#reader, new Set());
   }
 
@@ -408,8 +406,27 @@ export class MockObject {
     return { namespace: metadata.namespace ?? "", name: metadata.name };
   }
 
+  ack(seq: number): void {
+    if (seq !== this.#unacked) return;
+    this.#unacked = undefined;
+    const held = this.#held;
+    this.#held = undefined;
+    if (held) this.#send(held);
+  }
+
   #send(parts: ObjectParts): void {
     if (this.#ended) return;
+    if (this.#unacked !== undefined) {
+      const held = this.#held ?? NONE;
+      this.#held = {
+        overview: held.overview || parts.overview,
+        manifest: held.manifest || parts.manifest,
+        events: held.events || parts.events,
+        related: held.related || parts.related,
+        usage: held.usage || parts.usage,
+      };
+      return;
+    }
     const usage = parts.usage ? this.#usage() : null;
     if (
       parts.usage &&
@@ -419,6 +436,7 @@ export class MockObject {
       return;
     }
     this.#seq += 1;
+    this.#unacked = this.#seq;
     const shown = showsRows(this.#status);
     this.#onMessage({
       seq: this.#seq,

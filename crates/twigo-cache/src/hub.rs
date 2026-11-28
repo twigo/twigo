@@ -81,11 +81,15 @@ const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-/// A name that can be no path segment, as Kubernetes' own
-/// `IsValidPathSegmentName` refuses it: the API server decodes `%2F`
-/// before it routes, so escaping would not keep it in its segment.
+/// Whether a name can be a path segment, which Kubernetes' own
+/// `IsValidPathSegmentName` decides alike: the API server decodes `%2F`
+/// before it routes, so escaping would not keep a name in its segment.
+pub fn is_segment(name: &str) -> bool {
+    !(name.is_empty() || name == "." || name == ".." || name.contains(['/', '%']))
+}
+
 fn segment(name: &str) -> Result<(), IpcError> {
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '%']) {
+    if !is_segment(name) {
         return Err(IpcError::new(
             ErrorCode::InternalRequest,
             format!("{name:?} can be no name in a request's path"),

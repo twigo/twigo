@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react";
 import type { Backend, CommandName, IpcError } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { Toaster } from "@twigo/ui";
 import { inWorkbench, testWorkbench } from "../testing";
 import { ReportDialog } from "./ReportDialog";

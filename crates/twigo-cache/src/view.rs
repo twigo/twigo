@@ -8,7 +8,7 @@
 //! from the row.
 
 mod filter;
-mod labels;
+pub(crate) mod labels;
 mod sort;
 
 use std::borrow::Cow;

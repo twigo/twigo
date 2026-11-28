@@ -10,7 +10,7 @@ import type {
 import { SHELL_FRAME_BYTES, SHELL_HIGH_WATER, SHELL_LOW_WATER } from "../shell";
 import { Cluster, containerOf } from "./cluster";
 import { POD_COUNT } from "./fixtures";
-import { createMockBackend, type MockScenario } from "./index";
+import { createMockBackend, type MockScenario } from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();

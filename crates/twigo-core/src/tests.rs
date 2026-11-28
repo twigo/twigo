@@ -7,6 +7,7 @@ use tokio::sync::watch;
 use twigo_env::{Failure, Reason, ShellEnv, Status};
 
 use super::*;
+use crate::testing::TestCore;
 use twigo_ipc::{BlockReason, Environment, ErrorKind, Mode, ModeSource, Sort, ViewState};
 
 fn env(kubeconfig: &Path) -> Arc<ShellEnv> {
@@ -36,11 +37,7 @@ async fn names(core: &Core, wanted: &[&str]) {
 #[tokio::test]
 async fn a_test_s_core_fails_the_test_on_a_panic_nobody_armed() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let (_status, followed) = watch::channel(Status::Resolving);
     let started = core.start_for_tests(followed, None);
     core.reporter.panicked("state writer");
@@ -65,11 +62,7 @@ async fn the_catalog_follows_the_login_shell_and_tells_the_store() {
     )
     .unwrap();
     let state_file = dir.path().join("state.json");
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     core.state.open_space("kind-process");
     let (status, followed) = watch::channel(Status::Resolving);
     let _duties = core.start_for_tests(followed, None);
@@ -228,11 +221,7 @@ impl Plugins {
 
     async fn core(&self) -> (Started, tempfile::TempDir) {
         let data = tempfile::tempdir().unwrap();
-        let core = Core::new(
-            data.path(),
-            &data.path().join("cache"),
-            &data.path().join("policy.json"),
-        );
+        let core = TestCore::new(data.path()).core();
         let env = Arc::new(ShellEnv::from_iter(Vec::<(OsString, OsString)>::new()));
         let (_status, followed) = watch::channel(Status::Resolved(env));
         let explicit = self.kubeconfig();
@@ -478,11 +467,7 @@ fn pods(space: &str) -> ListQuery {
 #[tokio::test]
 async fn a_window_reaches_only_its_own_lists_and_a_reload_drops_them() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let space = core.state.open_space("kind-test").id;
     let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
     let id = core
@@ -570,11 +555,7 @@ fn view_of(id: SubscriptionId, view: u32, text: Option<&str>) -> SetView {
 #[tokio::test]
 async fn a_view_change_reaches_its_own_list_and_a_regex_that_does_not_parse_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let space = core.state.open_space("kind-test").id;
     let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
     let id = core
@@ -626,11 +607,7 @@ async fn a_view_change_reaches_its_own_list_and_a_regex_that_does_not_parse_is_r
 #[tokio::test]
 async fn a_list_of_an_unknown_space_or_a_bad_selector_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let refused = core.list_subscribe("main", pods("nowhere"), |_| true).await;
     assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
     let space = core.state.open_space("kind-test").id;
@@ -663,11 +640,7 @@ fn pod(space: &str) -> twigo_ipc::OpenObject {
 #[tokio::test]
 async fn a_window_reaches_only_its_own_objects_and_a_reload_closes_them() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let space = core.state.open_space("kind-test").id;
     let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
     let id = core
@@ -719,11 +692,7 @@ async fn a_window_reaches_only_its_own_objects_and_a_reload_closes_them() {
 #[tokio::test]
 async fn a_namespaced_object_without_a_namespace_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let space = core.state.open_space("kind-test").id;
     let mut nowhere = pod(&space);
     nowhere.object.namespace = None;
@@ -764,11 +733,7 @@ fn logs(space: &str, group: &str, resource: &str) -> twigo_ipc::OpenLogs {
 #[tokio::test]
 async fn a_window_reaches_only_its_own_logs_and_a_reload_closes_them() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let space = core.state.open_space("kind-test").id;
     let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
     let id = core
@@ -830,11 +795,7 @@ async fn a_window_reaches_only_its_own_logs_and_a_reload_closes_them() {
 #[tokio::test]
 async fn logs_of_a_kind_without_pods_or_an_unknown_space_are_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let refused = core
         .logs_open("main", logs("nowhere", "", "pods"), |_| true)
         .await;
@@ -853,11 +814,7 @@ async fn logs_of_a_kind_without_pods_or_an_unknown_space_are_refused() {
 /// A running core over the kubeconfig `text`, whose cluster nothing listens
 /// on, so a request that reaches the network fails as unavailable.
 fn running(dir: &Path, text: &str) -> Started {
-    let kubeconfig = dir.join("config");
-    std::fs::write(&kubeconfig, text).unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
-    let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter([]))));
-    core.start_for_tests(followed, Some(kubeconfig))
+    TestCore::new(dir).kubeconfig(text).start()
 }
 
 const UNREACHABLE: &str = "

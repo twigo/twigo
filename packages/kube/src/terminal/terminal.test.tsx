@@ -12,7 +12,7 @@ import {
   OFFER_AFTER_MS,
   type MockScenario,
   protect,
-} from "@twigo/protocol/mock";
+} from "@twigo/protocol/testing";
 import { WorkbenchView, type Platform, type Workbench } from "@twigo/workbench";
 import {
   click,
@@ -21,7 +21,8 @@ import {
   tabsIn,
   testWorkbench,
 } from "@twigo/workbench/testing";
-import { settle, withScreenSize } from "../../test/workbench";
+import { settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { ctrlC, withTerminalLayout } from "../../test/terminal";
 import { terminalUri } from "../uri";
 import { workbenchKey } from "../xterm/keys";

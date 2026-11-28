@@ -37,7 +37,12 @@ impl Server {
                 Ok::<_, Infallible>(Response::new(Full::new(Bytes::from_static(b"{}"))))
             }
         });
-        Clients::over_gated(service, budgets, gate)
+        let config = Config::new(http::Uri::from_static("https://fake.invalid"));
+        let options = Options {
+            budgets,
+            ..Options::default()
+        };
+        Clients::piped(&config, gate, options, Pipe::new(service)).unwrap()
     }
 
     fn seen(&self) -> Vec<String> {

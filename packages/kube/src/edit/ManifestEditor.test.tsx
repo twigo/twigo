@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
 import { Discovery } from "../discovery";
 import { ManifestEditor } from "./ManifestEditor";

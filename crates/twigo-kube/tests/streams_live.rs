@@ -3,24 +3,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use http::{Request, Version};
 use k8s_openapi::api::core::v1::Namespace;
 use kube::api::{DeleteParams, PostParams};
-use kube::config::{KubeConfigOptions, Kubeconfig};
-use kube::{Api, Client, Config};
+use kube::{Api, Client};
 use serde_json::json;
 use twigo_cache::request::{self, Collection, WatchFrom};
 use twigo_kube::client::{Budgets, Clients, Gate, Options};
 
 async fn api() -> (Client, u16) {
-    let path = std::env::var_os("TWIGO_TEST_KUBECONFIG")
-        .expect("TWIGO_TEST_KUBECONFIG must name the kubeconfig of a kind or kwok cluster");
-    let kubeconfig = Kubeconfig::read_from(path).unwrap();
-    let context = kubeconfig.current_context.clone().unwrap_or_default();
-    assert!(
-        context.starts_with("kind-") || context.starts_with("kwok-"),
-        "refusing context {context:?}: this test creates a namespace, so it runs only against kind and kwok clusters"
-    );
-    let config = Config::from_custom_kubeconfig(kubeconfig, &KubeConfigOptions::default())
-        .await
-        .unwrap();
+    let twigo_kube::testing::Cluster { config, .. } = twigo_kube::testing::cluster().await;
     let port = config.cluster_url.port_u16().expect("an explicit API port");
     // The counter's watch budget at the server's limit, so the limit shows.
     let budgets = Budgets {

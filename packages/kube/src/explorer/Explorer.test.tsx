@@ -6,13 +6,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/mock";
-import {
-  mountKube,
-  openList,
-  settle,
-  withScreenSize,
-} from "../../test/workbench";
+import type { Backend } from "@twigo/protocol";
+import { createMockBackend } from "@twigo/protocol/testing";
+import { mountKube, openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 
 withScreenSize();
 
@@ -153,7 +150,7 @@ test("a kind whose open list shows no rows counts nothing", async () => {
 
 test("a failed discovery says why in place of the tree", async () => {
   const mock = createMockBackend("ready");
-  const backend: typeof mock = {
+  const backend: Backend = {
     invoke: (command, request) => mock.invoke(command, request),
     subscribe(command, request, onMessage) {
       if (command !== "resources_watch")

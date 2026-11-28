@@ -6187,6 +6187,7 @@ dependencies = [
  "twigo-cache",
  "twigo-env",
  "twigo-ipc",
+ "twigo-kube",
  "twigo-log",
  "twigo-panic",
  "twigo-policy",

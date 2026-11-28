@@ -103,7 +103,7 @@ pub fn typescript() -> String {
     module.command::<ReportSave>();
 
     let mut out = String::from(
-        "// Generated from crates/twigo-ipc: TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test typescript\n",
+        "// Generated from crates/twigo-ipc: TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript\n",
     );
     for declaration in module.declarations.values() {
         out.push('\n');
@@ -120,7 +120,7 @@ pub fn typescript() -> String {
 /// generated module, so that it cannot disagree with `ErrorCode::kind`.
 pub fn error_kinds() -> String {
     let mut out = String::from(
-        "// Generated from crates/twigo-ipc: TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test typescript\n\n",
+        "// Generated from crates/twigo-ipc: TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript\n\n",
     );
     out.push_str("import type { ErrorCode, ErrorKind } from \"./generated\";\n\n");
     out.push_str("export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {\n");

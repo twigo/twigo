@@ -29,6 +29,7 @@ nix = { workspace = true, features = ["process", "term"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "test-util"] }
 
+# Without the test harness: the shells it starts run a copy of this binary with `--dump-env`.
 [[test]]
 name = "live"
 harness = false

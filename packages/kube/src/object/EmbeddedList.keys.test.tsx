@@ -6,8 +6,9 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/mock";
-import { openList, settle, withScreenSize } from "../../test/workbench";
+import { createMockBackend } from "@twigo/protocol/testing";
+import { openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { DWELL_MS } from "../Details";
 
 withScreenSize(1400);

@@ -15,10 +15,11 @@ import type {
   RequestOf,
   ViewState,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { EditorShownContext } from "@twigo/workbench";
 import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
-import { settle, withScreenSize } from "../../test/workbench";
+import { settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { EmbeddedList } from "./EmbeddedList";
 import { OverviewStates } from "./overviewStates";
 

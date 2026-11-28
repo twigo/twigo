@@ -1,13 +1,10 @@
-use std::io::{BufRead, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::sync::watch;
 use twigo_cache::discovery::Resources;
-use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     BlockReason, Discovered, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode,
     ModeSource, OperationEvent, PlanId, PlanRequest, ShellEnd, ShellEvent, ShellKind, ShellTarget,
@@ -18,6 +15,7 @@ use twigo_policy::friction::Risk;
 
 use super::{Acts, Finished, OnContext, Planned, Previewed, Progress, Run};
 use crate::actions::Prepared;
+use crate::testing::{Script, TestCore};
 use crate::{Core, ShellFrame, Started};
 
 const KUBECONFIG: &str = "
@@ -29,23 +27,15 @@ contexts:
 ";
 
 async fn running(dir: &Path) -> Started {
-    marked(running_with(dir, KUBECONFIG)).await
+    marked(TestCore::new(dir).kubeconfig(KUBECONFIG)).await
 }
 
-async fn marked(core: Started) -> Started {
-    core.catalog.contexts().await;
-    core.policy
-        .set_environment("kind-a", Some(Environment::Local))
-        .unwrap();
-    core
+async fn marked(core: TestCore) -> Started {
+    core.mark("kind-a", Environment::Local).started().await
 }
 
 fn running_with(dir: &Path, text: &str) -> Started {
-    let kubeconfig = dir.join("config");
-    std::fs::write(&kubeconfig, text).unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
-    let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter([]))));
-    core.start_for_tests(followed, Some(kubeconfig))
+    TestCore::new(dir).kubeconfig(text).start()
 }
 
 /// How many times the plan's run ran.
@@ -123,7 +113,7 @@ async fn execute(
     window: &str,
     plan: PlanId,
     typed: Option<&str>,
-) -> Result<(), ErrorKind> {
+) -> Result<(), ErrorCode> {
     let (_, send) = events();
     let request = Execute {
         plan,
@@ -131,7 +121,7 @@ async fn execute(
     };
     core.command_execute(window, request, send)
         .await
-        .map_err(|error| error.kind)
+        .map_err(|error| error.code)
 }
 
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -153,12 +143,12 @@ async fn a_plan_runs_once_and_only_from_its_own_window() {
 
     assert_eq!(
         execute(&core, "other", plan.id, None).await,
-        Err(ErrorKind::NotFound)
+        Err(ErrorCode::BusNotWaiting)
     );
     execute(&core, "main", plan.id, None).await.unwrap();
     assert_eq!(
         execute(&core, "main", plan.id, None).await,
-        Err(ErrorKind::NotFound)
+        Err(ErrorCode::BusNotWaiting)
     );
     until("the run starts", || *runs.lock().unwrap() == 1).await;
     core.command_cancel("main", plan.id);
@@ -181,17 +171,17 @@ async fn a_typed_friction_runs_only_with_its_name_typed() {
     );
     assert_eq!(
         execute(&core, "main", plan.id, None).await,
-        Err(ErrorKind::InvalidInput)
+        Err(ErrorCode::ConfirmNameMismatch)
     );
     assert_eq!(
         execute(&core, "main", plan.id, Some("payments")).await,
-        Err(ErrorKind::NotFound),
+        Err(ErrorCode::BusNotWaiting),
         "a refused plan is spent"
     );
     let plan = new_plan(&core, "main", wide(), &runs).await;
     assert_eq!(
         execute(&core, "main", plan.id, Some("Payments")).await,
-        Err(ErrorKind::InvalidInput)
+        Err(ErrorCode::ConfirmNameMismatch)
     );
     let plan = new_plan(&core, "main", wide(), &runs).await;
     execute(&core, "main", plan.id, Some("payments"))
@@ -213,7 +203,7 @@ async fn a_countdown_runs_only_once_it_has_ended_and_a_cancel_drops_it() {
     tokio::time::advance(Duration::from_millis(4_900)).await;
     assert_eq!(
         execute(&core, "main", plan.id, None).await,
-        Err(ErrorKind::InvalidInput)
+        Err(ErrorCode::ConfirmCountdown)
     );
 
     let cancelled = new_plan(&core, "main", Risk::Replaced, &runs).await;
@@ -221,7 +211,7 @@ async fn a_countdown_runs_only_once_it_has_ended_and_a_cancel_drops_it() {
     core.command_cancel("main", cancelled.id);
     assert_eq!(
         execute(&core, "main", cancelled.id, None).await,
-        Err(ErrorKind::NotFound)
+        Err(ErrorCode::BusNotWaiting)
     );
 
     let ended = new_plan(&core, "main", Risk::Replaced, &runs).await;
@@ -241,7 +231,7 @@ async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
     core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
     assert_eq!(
         execute(&core, "main", plan.id, None).await,
-        Err(ErrorKind::Conflict)
+        Err(ErrorCode::ActionModeChanged)
     );
     assert_eq!(
         audit(dir.path()),
@@ -305,7 +295,7 @@ async fn a_plan_never_runs_on_another_cluster_its_context_names_now() {
         .unwrap();
     assert_eq!(
         execute(&core, "main", plan.id, None).await,
-        Err(ErrorKind::Conflict)
+        Err(ErrorCode::ActionClusterChanged)
     );
     assert_eq!(*runs.lock().unwrap(), 0);
 }
@@ -352,7 +342,7 @@ async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
     );
     assert_eq!(
         execute(&core, "main", waiting.id, None).await,
-        Err(ErrorKind::NotFound)
+        Err(ErrorCode::BusNotWaiting)
     );
 }
 
@@ -419,64 +409,8 @@ async fn a_plan_taken_before_its_page_reloaded_does_not_run() {
     assert_eq!(refused.kind, ErrorKind::Unavailable);
 }
 
-/// An API server on loopback that holds each GET until released and notes
-/// every request line it gets.
-struct Held {
-    port: u16,
-    release: Arc<tokio::sync::Notify>,
-    seen: Arc<Mutex<Vec<String>>>,
-}
-
-impl Held {
-    async fn start() -> Self {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let release = Arc::new(tokio::sync::Notify::new());
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        tokio::spawn({
-            let (release, seen) = (Arc::clone(&release), Arc::clone(&seen));
-            async move {
-                loop {
-                    let (mut socket, _) = listener.accept().await.unwrap();
-                    let (release, seen) = (Arc::clone(&release), Arc::clone(&seen));
-                    tokio::spawn(async move {
-                        let mut read = Vec::new();
-                        let mut buffer = [0; 4096];
-                        while !read.windows(4).any(|window| window == b"\r\n\r\n") {
-                            let n = socket.read(&mut buffer).await.unwrap();
-                            if n == 0 {
-                                return;
-                            }
-                            read.extend_from_slice(&buffer[..n]);
-                        }
-                        let line = String::from_utf8_lossy(&read)
-                            .lines()
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned();
-                        let get = line.starts_with("GET ");
-                        seen.lock().unwrap().push(line);
-                        if get {
-                            release.notified().await;
-                        }
-                        let body = r#"{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"m","namespace":"a","uid":"u-1"}}"#;
-                        let answer = format!(
-                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                            body.len()
-                        );
-                        socket.write_all(answer.as_bytes()).await.unwrap();
-                    });
-                }
-            }
-        });
-        Held {
-            port,
-            release,
-            seen,
-        }
-    }
-}
+const CONFIG_MAP: &str =
+    r#"{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"m","namespace":"a","uid":"u-1"}}"#;
 
 #[tokio::test]
 async fn a_namespace_that_makes_no_uri_is_escaped_into_its_segment() {
@@ -500,9 +434,17 @@ async fn a_namespace_that_makes_no_uri_is_escaped_into_its_segment() {
 #[tokio::test]
 async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
     let dir = tempfile::tempdir().unwrap();
-    let server = Held::start().await;
-    let kubeconfig = KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", server.port));
-    let core = marked(running_with(dir.path(), &kubeconfig)).await;
+    let server = Script::holding(
+        |_, _| (200, CONFIG_MAP.to_owned()),
+        |line| line.starts_with("GET "),
+    );
+    let kubeconfig = KUBECONFIG;
+    let core = marked(
+        TestCore::new(dir.path())
+            .kubeconfig(kubeconfig)
+            .serving(server.pipe()),
+    )
+    .await;
     let mut contexts = core.catalog.subscribe();
     let space = core.state.open_space("kind-a").id;
     let planning = tokio::spawn({
@@ -526,7 +468,7 @@ async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
         }
     });
     until("the plan's read reaches the server", || {
-        !server.seen.lock().unwrap().is_empty()
+        !server.seen().is_empty()
     })
     .await;
 
@@ -545,97 +487,30 @@ async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
         .await
         .expect("the catalog reads the edit")
         .unwrap();
-    server.release.notify_one();
+    server.release();
     let plan = planning.await.unwrap().unwrap();
 
     assert_eq!(
         execute(&core, "main", plan.id, None).await,
-        Err(ErrorKind::Conflict)
+        Err(ErrorCode::ActionClusterChanged)
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let seen = server.seen.lock().unwrap().clone();
-    assert_eq!(seen, ["GET /api/v1/namespaces/a/configmaps/m HTTP/1.1"]);
+    assert_eq!(server.lines(), ["GET /api/v1/namespaces/a/configmaps/m"]);
 }
 
-/// A server that answers each request line by `answer`, given how many
-/// times that line came before, discovery's roots as aggregated discovery,
-/// and notes each line with its body.
-struct Scripted {
-    port: u16,
-    seen: Arc<Mutex<Vec<(String, String)>>>,
-}
-
-impl Scripted {
-    async fn start(answer: fn(&str, usize) -> (u16, &'static str)) -> Self {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        tokio::spawn({
-            let seen = Arc::clone(&seen);
-            async move {
-                loop {
-                    let (mut socket, _) = listener.accept().await.unwrap();
-                    let seen = Arc::clone(&seen);
-                    tokio::spawn(async move {
-                        let mut read = Vec::new();
-                        let mut buffer = [0; 4096];
-                        let end = loop {
-                            if let Some(at) = read.windows(4).position(|w| w == b"\r\n\r\n") {
-                                break at + 4;
-                            }
-                            let n = socket.read(&mut buffer).await.unwrap();
-                            if n == 0 {
-                                return;
-                            }
-                            read.extend_from_slice(&buffer[..n]);
-                        };
-                        let head = String::from_utf8_lossy(&read[..end]).into_owned();
-                        let length: usize = head
-                            .lines()
-                            .find_map(|line| {
-                                let (name, value) = line.split_once(':')?;
-                                name.eq_ignore_ascii_case("content-length")
-                                    .then(|| value.trim().parse().ok())?
-                            })
-                            .unwrap_or(0);
-                        while read.len() < end + length {
-                            let n = socket.read(&mut buffer).await.unwrap();
-                            read.extend_from_slice(&buffer[..n]);
-                        }
-                        let line = head.lines().next().unwrap_or_default().to_owned();
-                        let body = String::from_utf8_lossy(&read[end..end + length]).into_owned();
-                        let before = {
-                            let mut seen = seen.lock().unwrap();
-                            let before = seen.iter().filter(|(other, _)| *other == line).count();
-                            seen.push((line.clone(), body));
-                            before
-                        };
-                        let (status, body) = answer(&line, before);
-                        let content_type = if [CORE, GROUPS].contains(&line.as_str()) {
-                            "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList"
-                        } else {
-                            "application/json"
-                        };
-                        let answer = format!(
-                            "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                            body.len()
-                        );
-                        socket.write_all(answer.as_bytes()).await.unwrap();
-                    });
-                }
-            }
-        });
-        Scripted { port, seen }
-    }
+fn scripted(answer: fn(&str, usize) -> (u16, &'static str)) -> Script {
+    Script::new(move |line, before| {
+        let (status, body) = answer(line, before);
+        (status, body.to_owned())
+    })
 }
 
 #[tokio::test]
 async fn a_scale_that_lost_to_another_write_reads_again_and_its_undo_holds_to_its_own() {
-    const OBJECT: &str = "GET /apis/apps/v1/namespaces/a/deployments/d HTTP/1.1";
-    const SCALE: &str = "GET /apis/apps/v1/namespaces/a/deployments/d/scale HTTP/1.1";
-    const PATCH: &str = "PATCH /apis/apps/v1/namespaces/a/deployments/d/scale HTTP/1.1";
-    let server = Scripted::start(|line, before| match (line, before) {
+    const OBJECT: &str = "GET /apis/apps/v1/namespaces/a/deployments/d";
+    const SCALE: &str = "GET /apis/apps/v1/namespaces/a/deployments/d/scale";
+    const PATCH: &str = "PATCH /apis/apps/v1/namespaces/a/deployments/d/scale";
+    let server = scripted(|line, before| match (line, before) {
         (OBJECT, 0 | 1) => (
             200,
             r#"{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"d","namespace":"a","uid":"u-1","generation":1,"resourceVersion":"1"}}"#,
@@ -661,13 +536,13 @@ async fn a_scale_that_lost_to_another_write_reads_again_and_its_undo_holds_to_it
             r#"{"apiVersion":"autoscaling/v1","kind":"Scale","metadata":{"name":"d","namespace":"a"},"spec":{"replicas":3}}"#,
         ),
         _ => (404, r#"{"kind":"Status","apiVersion":"v1","code":404}"#),
-    })
-    .await;
+    });
     let dir = tempfile::tempdir().unwrap();
-    let core = marked(running_with(
-        dir.path(),
-        &KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", server.port)),
-    ))
+    let core = marked(
+        TestCore::new(dir.path())
+            .kubeconfig(KUBECONFIG)
+            .serving(server.pipe()),
+    )
     .await;
     let space = core.state.open_space("kind-a").id;
     let target = twigo_ipc::ResourceRef {
@@ -708,9 +583,7 @@ async fn a_scale_that_lost_to_another_write_reads_again_and_its_undo_holds_to_it
         told.lock().unwrap()
     );
     let patches: Vec<Value> = server
-        .seen
-        .lock()
-        .unwrap()
+        .seen()
         .iter()
         .filter(|(line, _)| line == PATCH)
         .map(|(_, body)| serde_json::from_str(body).unwrap())
@@ -746,11 +619,12 @@ async fn a_scale_that_lost_to_another_write_reads_again_and_its_undo_holds_to_it
     );
 }
 
-async fn scripted_core(server: &Scripted, dir: &Path) -> (Started, String) {
-    let core = marked(running_with(
-        dir,
-        &KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", server.port)),
-    ))
+async fn scripted_core(server: &Script, dir: &Path) -> (Started, String) {
+    let core = marked(
+        TestCore::new(dir)
+            .kubeconfig(KUBECONFIG)
+            .serving(server.pipe()),
+    )
     .await;
     let space = core.state.open_space("kind-a").id;
     (core, space)
@@ -780,10 +654,10 @@ async fn ran(core: &Core, plan: PlanId) -> Vec<OperationEvent> {
 
 #[tokio::test]
 async fn a_custom_resource_that_left_its_replicas_unset_is_scaled_without_an_undo() {
-    const OBJECT: &str = "GET /apis/example.com/v1/namespaces/a/widgets/w HTTP/1.1";
-    const SCALE: &str = "GET /apis/example.com/v1/namespaces/a/widgets/w/scale HTTP/1.1";
-    const PATCH: &str = "PATCH /apis/example.com/v1/namespaces/a/widgets/w/scale HTTP/1.1";
-    let server = Scripted::start(|line, _| match line {
+    const OBJECT: &str = "GET /apis/example.com/v1/namespaces/a/widgets/w";
+    const SCALE: &str = "GET /apis/example.com/v1/namespaces/a/widgets/w/scale";
+    const PATCH: &str = "PATCH /apis/example.com/v1/namespaces/a/widgets/w/scale";
+    let server = scripted(|line, _| match line {
         OBJECT => (
             200,
             r#"{"apiVersion":"example.com/v1","kind":"Widget","metadata":{"name":"w","namespace":"a","uid":"u-1","generation":1,"resourceVersion":"1"},"spec":{}}"#,
@@ -797,8 +671,7 @@ async fn a_custom_resource_that_left_its_replicas_unset_is_scaled_without_an_und
             r#"{"apiVersion":"autoscaling/v1","kind":"Scale","metadata":{"name":"w","namespace":"a","resourceVersion":"2"},"spec":{"replicas":3}}"#,
         ),
         _ => (404, r#"{"kind":"Status","apiVersion":"v1","code":404}"#),
-    })
-    .await;
+    });
     let dir = tempfile::tempdir().unwrap();
     let (core, space) = scripted_core(&server, dir.path()).await;
     let request = twigo_ipc::PlanRequest::Scale {
@@ -838,10 +711,10 @@ async fn a_custom_resource_that_left_its_replicas_unset_is_scaled_without_an_und
 
 #[tokio::test]
 async fn a_job_that_ended_since_its_plan_is_neither_suspended_nor_put_back() {
-    const SUSPENDED: &str = "GET /apis/batch/v1/namespaces/a/jobs/j HTTP/1.1";
-    const RESUMED: &str = "GET /apis/batch/v1/namespaces/a/jobs/r HTTP/1.1";
-    const RESUME: &str = "PATCH /apis/batch/v1/namespaces/a/jobs/r HTTP/1.1";
-    let server = Scripted::start(|line, before| match (line, before) {
+    const SUSPENDED: &str = "GET /apis/batch/v1/namespaces/a/jobs/j";
+    const RESUMED: &str = "GET /apis/batch/v1/namespaces/a/jobs/r";
+    const RESUME: &str = "PATCH /apis/batch/v1/namespaces/a/jobs/r";
+    let server = scripted(|line, before| match (line, before) {
         (SUSPENDED, 0) => (
             200,
             r#"{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"j","namespace":"a","uid":"u-j","generation":1,"resourceVersion":"1"},"spec":{},"status":{}}"#,
@@ -863,8 +736,7 @@ async fn a_job_that_ended_since_its_plan_is_neither_suspended_nor_put_back() {
             r#"{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"r","namespace":"a","uid":"u-r","generation":2,"resourceVersion":"2"},"spec":{"suspend":false},"status":{}}"#,
         ),
         _ => (404, r#"{"kind":"Status","apiVersion":"v1","code":404}"#),
-    })
-    .await;
+    });
     let dir = tempfile::tempdir().unwrap();
     let (core, space) = scripted_core(&server, dir.path()).await;
     let suspend = |name: &str, suspend| twigo_ipc::PlanRequest::Suspend {
@@ -881,11 +753,9 @@ async fn a_job_that_ended_since_its_plan_is_neither_suspended_nor_put_back() {
     assert_eq!(error.code, ErrorCode::ActionNoChange);
     assert!(
         !server
-            .seen
-            .lock()
-            .unwrap()
+            .lines()
             .iter()
-            .any(|(line, _)| line.starts_with("PATCH /apis/batch/v1/namespaces/a/jobs/j ")),
+            .any(|line| line.split('?').next() == Some("PATCH /apis/batch/v1/namespaces/a/jobs/j")),
         "nothing was written to j"
     );
 
@@ -981,7 +851,7 @@ async fn a_newer_preview_drops_a_plan_made_from_an_older_one_and_no_other() {
 
     assert_eq!(
         execute(&core, "main", older.id, None).await,
-        Err(ErrorKind::NotFound)
+        Err(ErrorCode::BusNotWaiting)
     );
     assert_eq!(*runs.lock().unwrap(), 0, "the older plan never ran");
     for (window, plan) in [
@@ -1036,22 +906,22 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
     );
     assert_eq!(
         execute(&core, "main", waiting_after.id, None).await,
-        Err(ErrorKind::NotFound)
+        Err(ErrorCode::BusNotWaiting)
     );
     assert_eq!(
         execute(&core, "main", waiting.id, None).await,
-        Err(ErrorKind::NotFound)
+        Err(ErrorCode::BusNotWaiting)
     );
 }
 
-const CORE: &str = "GET /api HTTP/1.1";
-const GROUPS: &str = "GET /apis HTTP/1.1";
+const CORE: &str = "GET /api";
+const GROUPS: &str = "GET /apis";
 const SERVES_CONFIG_MAPS: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"apidiscovery.k8s.io/v2","metadata":{},"items":[{"metadata":{"name":""},"versions":[{"version":"v1","freshness":"Current","resources":[{"resource":"configmaps","responseKind":{"group":"","version":"v1","kind":"ConfigMap"},"scope":"Namespaced","verbs":["get","list","patch"]}]}]}]}"#;
 const SERVES_NO_GROUP: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"apidiscovery.k8s.io/v2","metadata":{},"items":[]}"#;
 const SERVES_GADGETS: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"apidiscovery.k8s.io/v2","metadata":{},"items":[{"metadata":{"name":"example.com"},"versions":[{"version":"v1","freshness":"Current","resources":[{"resource":"gadgets","responseKind":{"group":"example.com","version":"v1","kind":"Gadget"},"scope":"Namespaced","verbs":["get","list","patch"]}]}]}]}"#;
 const NOT_FOUND: &str = r#"{"kind":"Status","apiVersion":"v1","code":404}"#;
 
-async fn followed(server: &Scripted, dir: &Path) -> (Started, String, Resources, Discovered) {
+async fn followed(server: &Script, dir: &Path) -> (Started, String, Resources, Discovered) {
     let (core, space) = scripted_core(server, dir).await;
     let mut followed = core.follow_resources(&space).await.unwrap();
     loop {
@@ -1076,30 +946,25 @@ fn manifest(space: &str, api_version: &str, kind: &str) -> twigo_ipc::ApplyReque
     }
 }
 
-fn discovered(server: &Scripted) -> usize {
-    let seen = server.seen.lock().unwrap();
-    seen.iter()
-        .filter(|(line, _)| [CORE, GROUPS].contains(&line.as_str()))
+fn discovered(server: &Script) -> usize {
+    server
+        .lines()
+        .iter()
+        .filter(|line| [CORE, GROUPS].contains(&line.as_str()))
         .count()
 }
 
-fn read(server: &Scripted, line: &str) -> bool {
-    server
-        .seen
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|(seen, _)| seen == line)
+fn read(server: &Script, line: &str) -> bool {
+    server.lines().iter().any(|seen| seen == line)
 }
 
 #[tokio::test]
 async fn a_preview_of_a_kind_its_space_follows_fetches_no_discovery_of_its_own() {
-    let server = Scripted::start(|line, _| match line {
+    let server = scripted(|line, _| match line {
         CORE => (200, SERVES_CONFIG_MAPS),
         GROUPS => (200, SERVES_NO_GROUP),
         _ => (404, NOT_FOUND),
-    })
-    .await;
+    });
     let dir = tempfile::tempdir().unwrap();
     let (core, space, _followed, answer) = followed(&server, dir.path()).await;
     assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
@@ -1110,7 +975,7 @@ async fn a_preview_of_a_kind_its_space_follows_fetches_no_discovery_of_its_own()
         .apply_preview("main", manifest(&space, "v1", "ConfigMap"))
         .await;
     assert!(
-        read(&server, "GET /api/v1/namespaces/a/configmaps/m HTTP/1.1"),
+        read(&server, "GET /api/v1/namespaces/a/configmaps/m"),
         "{answer:?}"
     );
     assert_eq!(discovered(&server), before);
@@ -1118,13 +983,12 @@ async fn a_preview_of_a_kind_its_space_follows_fetches_no_discovery_of_its_own()
 
 #[tokio::test]
 async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
-    let server = Scripted::start(|line, before| match (line, before) {
+    let server = scripted(|line, before| match (line, before) {
         (CORE, _) => (200, SERVES_CONFIG_MAPS),
         (GROUPS, 0) => (200, SERVES_NO_GROUP),
         (GROUPS, _) => (200, SERVES_GADGETS),
         _ => (404, NOT_FOUND),
-    })
-    .await;
+    });
     let dir = tempfile::tempdir().unwrap();
     let (core, space, _followed, answer) = followed(&server, dir.path()).await;
     assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
@@ -1133,10 +997,7 @@ async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
         .apply_preview("main", manifest(&space, "example.com/v1", "Gadget"))
         .await;
     assert!(
-        read(
-            &server,
-            "GET /apis/example.com/v1/namespaces/a/gadgets/m HTTP/1.1"
-        ),
+        read(&server, "GET /apis/example.com/v1/namespaces/a/gadgets/m"),
         "{answer:?}"
     );
 }
@@ -1144,7 +1005,7 @@ async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
 #[tokio::test]
 async fn the_first_preview_after_a_sign_in_answers_from_the_cluster_and_not_the_follower_s_failure()
 {
-    let server = Scripted::start(|line, before| match (line, before) {
+    let server = scripted(|line, before| match (line, before) {
         (CORE, _) => (200, SERVES_CONFIG_MAPS),
         (GROUPS, 0) => (
             401,
@@ -1152,8 +1013,7 @@ async fn the_first_preview_after_a_sign_in_answers_from_the_cluster_and_not_the_
         ),
         (GROUPS, _) => (200, SERVES_NO_GROUP),
         _ => (404, NOT_FOUND),
-    })
-    .await;
+    });
     let dir = tempfile::tempdir().unwrap();
     let (core, space, _followed, answer) = followed(&server, dir.path()).await;
     let Discovered::Failed { error } = answer else {
@@ -1165,98 +1025,51 @@ async fn the_first_preview_after_a_sign_in_answers_from_the_cluster_and_not_the_
         .apply_preview("main", manifest(&space, "v1", "ConfigMap"))
         .await;
     assert!(
-        read(&server, "GET /api/v1/namespaces/a/configmaps/m HTTP/1.1"),
+        read(&server, "GET /api/v1/namespaces/a/configmaps/m"),
         "{answer:?}"
     );
 }
 
 const POD: &str = r#"{"kind":"Pod","apiVersion":"v1","metadata":{"name":"web-1"},"spec":{"containers":[{"name":"app","stdin":true,"tty":true}]}}"#;
 
-#[derive(Clone, Default)]
-struct Server(Arc<Mutex<Vec<String>>>);
-
-impl Server {
-    fn start() -> (Self, u16) {
-        Self::serve(POD, false)
-    }
-
-    fn start_with(pod: &'static str) -> (Self, u16) {
-        Self::serve(pod, false)
-    }
-
-    fn start_hanging() -> (Self, u16) {
-        Self::serve(POD, true)
-    }
-
-    fn serve(pod: &'static str, hang: bool) -> (Self, u16) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = Self::default();
-        let seen = Arc::clone(&server.0);
-        std::thread::spawn(move || {
-            let mut hung = Vec::new();
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                loop {
-                    let mut header = String::new();
-                    reader.read_line(&mut header).unwrap();
-                    if header.trim().is_empty() {
-                        break;
-                    }
-                }
-                let session = line.contains("/exec") || line.contains("/attach");
-                if session && hang {
-                    seen.lock().unwrap().push(line.trim_end().to_owned());
-                    hung.push(stream);
-                    continue;
-                }
-                let (status, answer) = if session {
-                    (
-                        "403 Forbidden",
-                        r#"{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"forbidden by the server","reason":"Forbidden","code":403}"#,
-                    )
-                } else {
-                    ("200 OK", pod)
-                };
-                seen.lock().unwrap().push(line.trim_end().to_owned());
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{answer}",
-                    answer.len()
-                );
+fn pod_server(pod: &'static str, hang: bool) -> Script {
+    let session = |line: &str| line.contains("/exec") || line.contains("/attach");
+    Script::holding(
+        move |line, _| {
+            if session(line) {
+                (
+                    403,
+                    r#"{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"forbidden by the server","reason":"Forbidden","code":403}"#.to_owned(),
+                )
+            } else {
+                (200, pod.to_owned())
             }
-        });
-        (server, port)
-    }
-
-    fn seen(&self) -> Vec<String> {
-        self.0.lock().unwrap().clone()
-    }
-
-    fn sessions(&self) -> Vec<String> {
-        self.seen()
-            .into_iter()
-            .filter(|line| line.contains("/exec") || line.contains("/attach"))
-            .collect()
-    }
+        },
+        move |line| hang && session(line),
+    )
 }
 
-fn over_server(dir: &Path, port: u16) -> Started {
-    running_with(
-        dir,
-        &format!(
+fn sessions(server: &Script) -> Vec<String> {
+    server
+        .lines()
+        .into_iter()
+        .filter(|line| line.contains("/exec") || line.contains("/attach"))
+        .collect()
+}
+
+fn over_server(dir: &Path, server: &Script) -> Started {
+    TestCore::new(dir)
+        .kubeconfig(
             "
-clusters: [{{ name: c, cluster: {{ server: 'http://127.0.0.1:{port}' }} }}]
-users: [{{ name: u, user: {{}} }}]
+clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]
+users: [{ name: u, user: {} }]
 contexts:
 - name: kind-a
-  context: {{ cluster: c, user: u }}
-"
-        ),
-    )
+  context: { cluster: c, user: u }
+",
+        )
+        .serving(server.pipe())
+        .start()
 }
 
 async fn in_mode(core: &Core, mode: Mode) {
@@ -1372,7 +1185,7 @@ async fn lowering_protection_asks_for_the_name_and_the_log_records_the_change_on
 
     assert_eq!(
         execute(&core, "main", plan.id, None).await,
-        Err(ErrorKind::InvalidInput)
+        Err(ErrorCode::ConfirmNameMismatch)
     );
     assert_eq!(core.policy.access("kind-prod").mode, Mode::ReadOnly);
     let plan = core
@@ -1443,7 +1256,7 @@ async fn clearing_a_mark_asks_for_the_name_so_two_steps_lower_no_more_than_one()
     );
     assert_eq!(
         execute(&core, "main", plan.id, None).await,
-        Err(ErrorKind::InvalidInput)
+        Err(ErrorCode::ConfirmNameMismatch)
     );
     assert_eq!(
         core.policy.access("kind-prod").source,
@@ -1476,7 +1289,7 @@ async fn a_protection_plan_runs_only_while_the_context_stands_as_it_was_planned(
     let unlocked = core.policy.access("kind-prod");
     assert_eq!(
         execute(&core, "main", plan.id, Some("kind-prod")).await,
-        Err(ErrorKind::Conflict)
+        Err(ErrorCode::PolicyChanged)
     );
     assert_eq!(core.policy.access("kind-prod"), unlocked);
     assert_eq!(kept(dir.path()), Value::Null);
@@ -1844,8 +1657,8 @@ fn configmap(name: &str) -> twigo_ipc::ResourceRef {
 #[tokio::test]
 async fn a_delete_in_read_only_leaves_a_refused_line_and_sends_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let (server, port) = Server::start();
-    let core = over_server(dir.path(), port);
+    let server = pod_server(POD, false);
+    let core = over_server(dir.path(), &server);
     in_mode(&core, Mode::ReadOnly).await;
     let space = core.state.open_space("kind-a").id;
     let request = PlanRequest::Delete {
@@ -1854,7 +1667,7 @@ async fn a_delete_in_read_only_leaves_a_refused_line_and_sends_nothing() {
     };
     let refused = core.command_plan("main", request).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Permissions);
-    assert_eq!(server.seen(), Vec::<String>::new());
+    assert_eq!(server.lines(), Vec::<String>::new());
     assert_eq!(
         audit(dir.path()),
         [json!({
@@ -1872,8 +1685,8 @@ async fn a_delete_in_read_only_leaves_a_refused_line_and_sends_nothing() {
 #[tokio::test]
 async fn a_command_on_a_context_nobody_marked_leaves_one_refused_line() {
     let dir = tempfile::tempdir().unwrap();
-    let (server, port) = Server::start();
-    let core = over_server(dir.path(), port);
+    let server = pod_server(POD, false);
+    let core = over_server(dir.path(), &server);
     core.catalog.contexts().await;
     let space = core.state.open_space("kind-a").id;
     let several = PlanRequest::Delete {
@@ -1889,7 +1702,7 @@ async fn a_command_on_a_context_nobody_marked_leaves_one_refused_line() {
         let refused = core.command_plan("main", request).await.unwrap_err();
         assert_eq!(refused.blocked.unwrap().reason, BlockReason::Unmarked);
     }
-    assert_eq!(server.seen(), Vec::<String>::new());
+    assert_eq!(server.lines(), Vec::<String>::new());
     let (mode, source) = ("guarded", json!({ "kind": "unmarked" }));
     let why = json!({ "kind": "gate", "reason": "unmarked" });
     assert_eq!(
@@ -1941,7 +1754,7 @@ async fn a_plan_the_gate_refuses_as_it_starts_leaves_a_line_and_a_wrong_name_lea
     let wrong = new_plan(&core, "main", Risk::Lasting, &runs).await;
     assert_eq!(
         execute(&core, "main", wrong.id, Some("kind-b")).await,
-        Err(ErrorKind::InvalidInput)
+        Err(ErrorCode::ConfirmNameMismatch)
     );
     assert_eq!(audit(dir.path()), Vec::<Value>::new());
 
@@ -1951,7 +1764,7 @@ async fn a_plan_the_gate_refuses_as_it_starts_leaves_a_line_and_a_wrong_name_lea
         .unwrap();
     assert_eq!(
         execute(&core, "main", locked.id, Some("kind-a")).await,
-        Err(ErrorKind::Permissions)
+        Err(ErrorCode::PolicyBlocked)
     );
     assert_eq!(*runs.lock().unwrap(), 0);
     assert_eq!(
@@ -1971,8 +1784,8 @@ async fn a_plan_the_gate_refuses_as_it_starts_leaves_a_line_and_a_wrong_name_lea
 #[tokio::test]
 async fn a_shell_on_a_context_nobody_marked_is_refused_before_anything_is_asked() {
     let dir = tempfile::tempdir().unwrap();
-    let (server, port) = Server::start();
-    let core = over_server(dir.path(), port);
+    let server = pod_server(POD, false);
+    let core = over_server(dir.path(), &server);
     core.catalog.contexts().await;
     core.state.open_space("kind-a");
     for kind in [ShellKind::Shell, ShellKind::Attach] {
@@ -1984,14 +1797,14 @@ async fn a_shell_on_a_context_nobody_marked_is_refused_before_anything_is_asked(
         );
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(server.seen(), Vec::<String>::new());
+    assert_eq!(server.lines(), Vec::<String>::new());
 }
 
 #[tokio::test]
 async fn read_only_refuses_a_shell_before_anything_is_asked_and_nothing_reaches_the_server() {
     let dir = tempfile::tempdir().unwrap();
-    let (server, port) = Server::start();
-    let core = over_server(dir.path(), port);
+    let server = pod_server(POD, false);
+    let core = over_server(dir.path(), &server);
     in_mode(&core, Mode::ReadOnly).await;
     assert_eq!(
         plan_shell(&core, ShellKind::Shell).await.unwrap_err(),
@@ -2002,15 +1815,15 @@ async fn read_only_refuses_a_shell_before_anything_is_asked_and_nothing_reaches_
         ErrorKind::Permissions
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(server.seen(), Vec::<String>::new());
+    assert_eq!(server.lines(), Vec::<String>::new());
 }
 
 #[tokio::test]
 async fn guarded_needs_the_confirmation_and_connects_only_once_opened() {
     let events = twigo_log::capture();
     let dir = tempfile::tempdir().unwrap();
-    let (server, port) = Server::start();
-    let core = over_server(dir.path(), port);
+    let server = pod_server(POD, false);
+    let core = over_server(dir.path(), &server);
     in_mode(&core, Mode::Guarded).await;
     let plan = plan_shell(&core, ShellKind::Shell).await.unwrap();
     assert_eq!(plan.friction, Friction::Confirm);
@@ -2021,17 +1834,21 @@ async fn guarded_needs_the_confirmation_and_connects_only_once_opened() {
         ),
     );
     assert_eq!(
-        server.seen(),
+        server.lines(),
         Vec::<String>::new(),
         "nothing before the run"
     );
 
     let id = parked(&core, plan.id).await;
-    assert_eq!(server.seen(), Vec::<String>::new(), "parked, not connected");
+    assert_eq!(
+        server.lines(),
+        Vec::<String>::new(),
+        "parked, not connected"
+    );
 
     let told = opened(&core, id).await;
     until("the upgrade is refused", || ended(&told).is_some()).await;
-    let exec = server.sessions();
+    let exec = sessions(&server);
     assert_eq!(exec.len(), 1, "{exec:?}");
     assert!(
         exec[0].starts_with("GET /api/v1/namespaces/shop/pods/web-1/exec?"),
@@ -2057,8 +1874,8 @@ async fn guarded_needs_the_confirmation_and_connects_only_once_opened() {
 #[tokio::test]
 async fn read_write_runs_a_shell_at_once_and_attach_takes_the_containers_stdin_and_tty() {
     let dir = tempfile::tempdir().unwrap();
-    let (server, port) = Server::start();
-    let core = over_server(dir.path(), port);
+    let server = pod_server(POD, false);
+    let core = over_server(dir.path(), &server);
     in_mode(&core, Mode::ReadWrite).await;
     assert_eq!(
         plan_shell(&core, ShellKind::Shell).await.unwrap().friction,
@@ -2074,7 +1891,7 @@ async fn read_write_runs_a_shell_at_once_and_attach_takes_the_containers_stdin_a
     let id = parked(&core, attach.id).await;
     let told = opened(&core, id).await;
     until("the attach is refused", || ended(&told).is_some()).await;
-    let sessions = server.sessions();
+    let sessions = sessions(&server);
     assert_eq!(sessions.len(), 1, "{sessions:?}");
     assert!(sessions[0].contains("/attach?"), "{sessions:?}");
     assert!(sessions[0].contains("stdin=true"), "{sessions:?}");
@@ -2087,8 +1904,8 @@ const QUIET: &str = r#"{"kind":"Pod","apiVersion":"v1","metadata":{"name":"web-1
 async fn an_attach_plan_says_whether_what_you_type_reaches_the_process() {
     let consequences = |pod: &'static str| async move {
         let dir = tempfile::tempdir().unwrap();
-        let (_server, port) = Server::start_with(pod);
-        let core = over_server(dir.path(), port);
+        let _server = pod_server(pod, false);
+        let core = over_server(dir.path(), &_server);
         in_mode(&core, Mode::ReadWrite).await;
         plan_shell(&core, ShellKind::Attach)
             .await
@@ -2109,8 +1926,8 @@ async fn an_attach_plan_says_whether_what_you_type_reaches_the_process() {
 async fn a_run_answers_whether_its_session_has_a_terminal_and_takes_stdin() {
     let shape = |pod: &'static str, kind: ShellKind| async move {
         let dir = tempfile::tempdir().unwrap();
-        let (_server, port) = Server::start_with(pod);
-        let core = over_server(dir.path(), port);
+        let _server = pod_server(pod, false);
+        let core = over_server(dir.path(), &_server);
         in_mode(&core, Mode::ReadWrite).await;
         let plan = plan_shell(&core, kind).await.unwrap();
         let (_, tty, stdin) = answered(&core, plan.id).await;
@@ -2124,8 +1941,8 @@ async fn a_run_answers_whether_its_session_has_a_terminal_and_takes_stdin() {
 #[tokio::test]
 async fn a_shell_never_starts_a_context_turned_read_only_after_its_plan_ran() {
     let dir = tempfile::tempdir().unwrap();
-    let (server, port) = Server::start();
-    let core = over_server(dir.path(), port);
+    let server = pod_server(POD, false);
+    let core = over_server(dir.path(), &server);
     in_mode(&core, Mode::Guarded).await;
     let plan = plan_shell(&core, ShellKind::Shell).await.unwrap();
     let id = parked(&core, plan.id).await;
@@ -2136,19 +1953,19 @@ async fn a_shell_never_starts_a_context_turned_read_only_after_its_plan_ran() {
     let told = opened(&core, id).await;
     until("it ends visibly", || ended(&told).is_some()).await;
     assert_eq!(ended(&told), Some(ShellEnd::Relocked));
-    assert_eq!(server.sessions(), Vec::<String>::new());
+    assert_eq!(sessions(&server), Vec::<String>::new());
 }
 
 #[tokio::test]
 async fn a_relock_ends_a_session_whose_upgrade_is_under_way() {
     let dir = tempfile::tempdir().unwrap();
-    let (server, port) = Server::start_hanging();
-    let core = over_server(dir.path(), port);
+    let server = pod_server(POD, true);
+    let core = over_server(dir.path(), &server);
     in_mode(&core, Mode::Guarded).await;
     let plan = plan_shell(&core, ShellKind::Shell).await.unwrap();
     let id = parked(&core, plan.id).await;
     let told = opened(&core, id).await;
-    until("it asks for the upgrade", || !server.sessions().is_empty()).await;
+    until("it asks for the upgrade", || !sessions(&server).is_empty()).await;
     assert_eq!(ended(&told), None);
 
     core.policy
@@ -2161,8 +1978,8 @@ async fn a_relock_ends_a_session_whose_upgrade_is_under_way() {
 #[tokio::test]
 async fn a_session_goes_with_its_window_and_with_shell_close() {
     let dir = tempfile::tempdir().unwrap();
-    let (_server, port) = Server::start();
-    let core = over_server(dir.path(), port);
+    let _server = pod_server(POD, false);
+    let core = over_server(dir.path(), &_server);
     in_mode(&core, Mode::ReadWrite).await;
     let plan = plan_shell(&core, ShellKind::Shell).await.unwrap();
     let id = parked(&core, plan.id).await;
@@ -2287,29 +2104,29 @@ async fn a_failed_command_leaves_its_code_and_none_of_the_server_s_words_in_the_
 async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_and_none_of_the_server_s_words()
  {
     let logged = twigo_log::capture();
-    let server = Scripted::start(|line, _| match line {
-        "GET /api/v1/namespaces/a/configmaps/m1 HTTP/1.1" => (
+    let server = scripted(|line, _| match line {
+        "GET /api/v1/namespaces/a/configmaps/m1" => (
             200,
             r#"{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"m1","namespace":"a","uid":"u-1"}}"#,
         ),
-        "GET /api/v1/namespaces/a/configmaps/m2 HTTP/1.1" => (
+        "GET /api/v1/namespaces/a/configmaps/m2" => (
             200,
             r#"{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"m2","namespace":"a","uid":"u-2"}}"#,
         ),
-        "DELETE /api/v1/namespaces/a/configmaps/m1 HTTP/1.1" => (
+        "DELETE /api/v1/namespaces/a/configmaps/m1" => (
             403,
             r#"{"kind":"Status","apiVersion":"v1","status":"Failure","message":"admission webhook \"guard\" denied the request: the value \"hunter2\" is protected","reason":"Forbidden","code":403}"#,
         ),
-        "DELETE /api/v1/namespaces/a/configmaps/m2 HTTP/1.1" => {
-            (200, r#"{"kind":"Status","apiVersion":"v1","status":"Success"}"#)
-        }
+        "DELETE /api/v1/namespaces/a/configmaps/m2" => (
+            200,
+            r#"{"kind":"Status","apiVersion":"v1","status":"Success"}"#,
+        ),
         line if line.starts_with("GET /api/v1/namespaces/a/configmaps?") => (
             200,
             r#"{"apiVersion":"v1","kind":"ConfigMapList","metadata":{"resourceVersion":"5"},"items":[{"metadata":{"name":"m2","namespace":"a","uid":"u-2","resourceVersion":"4"}}]}"#,
         ),
         _ => (404, r#"{"kind":"Status","apiVersion":"v1","code":404}"#),
-    })
-    .await;
+    });
     let dir = tempfile::tempdir().unwrap();
     let (core, space) = scripted_core(&server, dir.path()).await;
     let request = PlanRequest::Delete {

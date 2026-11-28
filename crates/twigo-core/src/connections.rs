@@ -18,7 +18,14 @@ pub struct Connections {
     /// what they were built from is still current.
     latest: Mutex<Latest>,
     contexts: Mutex<HashMap<String, Arc<Slot>>>,
+    #[cfg(feature = "test-util")]
+    serving: std::sync::OnceLock<Serving>,
 }
+
+/// How a test's core builds its clients in place of [`Clients::new`].
+#[cfg(feature = "test-util")]
+pub type Serving =
+    Arc<dyn Fn(&Config, Gate, Options) -> Result<Clients, client::Error> + Send + Sync>;
 
 /// The last proxy variables and fingerprints followed.
 #[derive(Default)]
@@ -99,21 +106,41 @@ impl Connections {
         };
         let config = Config::from_custom_kubeconfig(context.entries.kubeconfig(), &options).await?;
         let proxy = proxy_for(&config.cluster_url, context.entries.proxy_url(), env)?;
-        let clients = Arc::new(Clients::new(
-            &config,
-            gate,
-            Options {
-                proxy,
-                provider,
-                ..Options::default()
-            },
-        )?);
+        let options = Options {
+            proxy,
+            provider,
+            ..Options::default()
+        };
+        #[cfg(feature = "test-util")]
+        if let Some(serving) = self.serving.get() {
+            let clients = Arc::new(serving(&config, gate, options)?);
+            return Ok(self.keep_built(context, env, &slot, clients));
+        }
+        let clients = Arc::new(Clients::new(&config, gate, options)?);
+        Ok(self.keep_built(context, env, &slot, clients))
+    }
+
+    /// Builds every context's clients by `serving`, once.
+    #[cfg(feature = "test-util")]
+    pub fn serve(&self, serving: Serving) {
+        assert!(self.serving.set(serving).is_ok(), "served once");
+    }
+
+    /// Keeps `clients` as the context's, unless what they were built from
+    /// changed meanwhile, and says whether it did.
+    fn keep_built(
+        &self,
+        context: &kubeconfig::Context,
+        env: &ProxyEnv,
+        slot: &Arc<Slot>,
+        clients: Arc<Clients>,
+    ) -> (Arc<Clients>, bool) {
         let latest = self.latest.lock().expect("latest lock");
         let kept = {
             let contexts = self.contexts.lock().expect("connections lock");
             contexts
                 .get(&context.name)
-                .is_some_and(|kept| Arc::ptr_eq(kept, &slot))
+                .is_some_and(|kept| Arc::ptr_eq(kept, slot))
         };
         if !(kept && latest.current(context, env)) {
             // Built from a context or proxy variables that changed
@@ -121,7 +148,7 @@ impl Connections {
             // moves to clients built from what holds now.
             drop(latest);
             clients.connections().abandon();
-            return Ok((clients, false));
+            return (clients, false);
         }
         let replaced = slot.built.lock().expect("slot lock").replace(Built {
             fingerprint: context.fingerprint,
@@ -135,7 +162,7 @@ impl Connections {
             // another server.
             replaced.clients.connections().abandon();
         }
-        Ok((clients, true))
+        (clients, true)
     }
 
     /// Keeps the version a cluster said through `clients`, unless they are no

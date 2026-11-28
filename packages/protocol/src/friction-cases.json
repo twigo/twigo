@@ -1,0 +1,502 @@
+{
+  "about": "What a command asks of a person before it runs, as Rust's friction (crates/twigo-policy/src/friction.rs) and the mock's (src/mock/bus.ts, src/mock/protectionPlan.ts) both decide it, and whether a plan's friction still covers the one the context's mode asks now. A risk is what twigo_policy::friction::Risk says, by `kind`, a `wide` one with the `name` that is typed and a `protection` one with the context's access before and after the change, as it is first and then under each set of locks that may go; an access is its `mode`, its `environment` or none, its `source` (`user` unless it says `unmarked`, `kubeconfig` or an environment's name) and whether it is `unlocked`.",
+  "friction": [
+    {
+      "name": "replaced in read-write",
+      "risk": { "kind": "replaced" },
+      "context": "kind-a",
+      "access": { "mode": "read-write" },
+      "expect": { "kind": "countdown", "seconds": 5 }
+    },
+    {
+      "name": "replaced in read-write staging",
+      "risk": { "kind": "replaced" },
+      "context": "kind-a",
+      "access": { "mode": "read-write", "environment": "staging" },
+      "expect": { "kind": "countdown", "seconds": 5 }
+    },
+    {
+      "name": "replaced in read-write production",
+      "risk": { "kind": "replaced" },
+      "context": "kind-a",
+      "access": { "mode": "read-write", "environment": "production" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "lasting in read-write",
+      "risk": { "kind": "lasting" },
+      "context": "kind-a",
+      "access": { "mode": "read-write" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "reversible in read-write",
+      "risk": { "kind": "reversible" },
+      "context": "kind-a",
+      "access": { "mode": "read-write" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "reversible in read-write production",
+      "risk": { "kind": "reversible" },
+      "context": "kind-a",
+      "access": { "mode": "read-write", "environment": "production" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "reversible in guarded",
+      "risk": { "kind": "reversible" },
+      "context": "kind-a",
+      "access": { "mode": "guarded" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "wide in read-write",
+      "risk": { "kind": "wide", "name": "payments" },
+      "context": "kind-a",
+      "access": { "mode": "read-write" },
+      "expect": { "kind": "typed", "text": "payments" }
+    },
+    {
+      "name": "wide in read-write production",
+      "risk": { "kind": "wide", "name": "payments" },
+      "context": "kind-a",
+      "access": { "mode": "read-write", "environment": "production" },
+      "expect": { "kind": "typed", "text": "payments" }
+    },
+    {
+      "name": "replaced in guarded",
+      "risk": { "kind": "replaced" },
+      "context": "kind-a",
+      "access": { "mode": "guarded" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "lasting in guarded",
+      "risk": { "kind": "lasting" },
+      "context": "kind-a",
+      "access": { "mode": "guarded" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "wide in guarded",
+      "risk": { "kind": "wide", "name": "payments" },
+      "context": "kind-a",
+      "access": { "mode": "guarded" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "wide in read-only production",
+      "risk": { "kind": "wide", "name": "payments" },
+      "context": "kind-a",
+      "access": { "mode": "read-only", "environment": "production" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "reveal in read-write production",
+      "risk": { "kind": "reveal" },
+      "context": "kind-a",
+      "access": { "mode": "read-write", "environment": "production" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "reveal in guarded",
+      "risk": { "kind": "reveal" },
+      "context": "kind-a",
+      "access": { "mode": "guarded" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "reveal in read-only",
+      "risk": { "kind": "reveal" },
+      "context": "kind-a",
+      "access": { "mode": "read-only" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "reviewed in read-write",
+      "risk": { "kind": "reviewed" },
+      "context": "kind-a",
+      "access": { "mode": "read-write" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "reviewed in read-write production",
+      "risk": { "kind": "reviewed" },
+      "context": "kind-a",
+      "access": { "mode": "read-write", "environment": "production" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "reviewed in guarded",
+      "risk": { "kind": "reviewed" },
+      "context": "kind-a",
+      "access": { "mode": "guarded" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "reviewed in read-only production",
+      "risk": { "kind": "reviewed" },
+      "context": "kind-a",
+      "access": { "mode": "read-only", "environment": "production" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "shell in read-write",
+      "risk": { "kind": "shell" },
+      "context": "kind-a",
+      "access": { "mode": "read-write" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "shell in read-write production",
+      "risk": { "kind": "shell" },
+      "context": "kind-a",
+      "access": { "mode": "read-write", "environment": "production" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "shell in guarded staging",
+      "risk": { "kind": "shell" },
+      "context": "kind-a",
+      "access": { "mode": "guarded", "environment": "staging" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "shell in read-only production",
+      "risk": { "kind": "shell" },
+      "context": "kind-a",
+      "access": { "mode": "read-only", "environment": "production" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "unlock in read-only",
+      "risk": { "kind": "unlock" },
+      "context": "kind-a",
+      "access": { "mode": "read-only" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "unlock in guarded production unlocked",
+      "risk": { "kind": "unlock" },
+      "context": "kind-a",
+      "access": {
+        "mode": "guarded",
+        "environment": "production",
+        "unlocked": true
+      },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "a change of protection from read-only to read-write",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          { "from": { "mode": "read-only" }, "to": { "mode": "read-write" } }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "read-only" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "a change of protection from read-only to guarded",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          { "from": { "mode": "read-only" }, "to": { "mode": "guarded" } }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "read-only" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "a change of protection from guarded to read-write",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          { "from": { "mode": "guarded" }, "to": { "mode": "read-write" } }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "guarded" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "a change of protection from read-write to read-only",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          { "from": { "mode": "read-write" }, "to": { "mode": "read-only" } }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "read-write" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "a change of protection from read-write to guarded",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          { "from": { "mode": "read-write" }, "to": { "mode": "guarded" } }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "read-write" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "a change of protection from guarded to guarded",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          { "from": { "mode": "guarded" }, "to": { "mode": "guarded" } }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "guarded" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "a change of protection from read-only to read-only",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          { "from": { "mode": "read-only" }, "to": { "mode": "read-only" } }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "read-only" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "a change of protection from unmarked to read-write",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          {
+            "from": { "mode": "guarded", "source": "unmarked" },
+            "to": { "mode": "read-write" }
+          }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "guarded", "source": "unmarked" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "a change of protection from unmarked to read-only",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          {
+            "from": { "mode": "guarded", "source": "unmarked" },
+            "to": { "mode": "read-only" }
+          }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "guarded", "source": "unmarked" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "a change of protection from read-only to unmarked",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          {
+            "from": { "mode": "read-only" },
+            "to": { "mode": "guarded", "source": "unmarked" }
+          }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "read-only" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "a change of protection from guarded to unmarked",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          {
+            "from": { "mode": "guarded" },
+            "to": { "mode": "guarded", "source": "unmarked" }
+          }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "guarded" },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "a change of protection from unlocked to unmarked",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          {
+            "from": {
+              "mode": "guarded",
+              "environment": "production",
+              "unlocked": true
+            },
+            "to": { "mode": "guarded", "source": "unmarked" }
+          }
+        ]
+      },
+      "context": "kind-a",
+      "access": {
+        "mode": "guarded",
+        "environment": "production",
+        "unlocked": true
+      },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "a change of protection from read-write to unmarked",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          {
+            "from": { "mode": "read-write" },
+            "to": { "mode": "guarded", "source": "unmarked" }
+          }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "read-write" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "a change of protection from unmarked to unmarked",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          {
+            "from": { "mode": "guarded", "source": "unmarked" },
+            "to": { "mode": "guarded", "source": "unmarked" }
+          }
+        ]
+      },
+      "context": "kind-a",
+      "access": { "mode": "guarded", "source": "unmarked" },
+      "expect": { "kind": "atOnce" }
+    },
+    {
+      "name": "a change of protection from unlocked to guarded",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          {
+            "from": {
+              "mode": "guarded",
+              "environment": "production",
+              "unlocked": true
+            },
+            "to": { "mode": "guarded" }
+          }
+        ]
+      },
+      "context": "kind-a",
+      "access": {
+        "mode": "guarded",
+        "environment": "production",
+        "unlocked": true
+      },
+      "expect": { "kind": "typed", "text": "kind-a" }
+    },
+    {
+      "name": "a change of protection from unlocked to read-only",
+      "risk": {
+        "kind": "protection",
+        "steps": [
+          {
+            "from": {
+              "mode": "guarded",
+              "environment": "production",
+              "unlocked": true
+            },
+            "to": { "mode": "read-only" }
+          }
+        ]
+      },
+      "context": "kind-a",
+      "access": {
+        "mode": "guarded",
+        "environment": "production",
+        "unlocked": true
+      },
+      "expect": { "kind": "atOnce" }
+    }
+  ],
+  "covers": [
+    {
+      "name": "confirm covers confirm",
+      "planned": { "kind": "confirm" },
+      "now": { "kind": "confirm" },
+      "covers": true
+    },
+    {
+      "name": "confirm covers countdown",
+      "planned": { "kind": "confirm" },
+      "now": { "kind": "countdown", "seconds": 5 },
+      "covers": true
+    },
+    {
+      "name": "typed kind-a covers confirm",
+      "planned": { "kind": "typed", "text": "kind-a" },
+      "now": { "kind": "confirm" },
+      "covers": true
+    },
+    {
+      "name": "countdown covers atOnce",
+      "planned": { "kind": "countdown", "seconds": 5 },
+      "now": { "kind": "atOnce" },
+      "covers": true
+    },
+    {
+      "name": "atOnce covers atOnce",
+      "planned": { "kind": "atOnce" },
+      "now": { "kind": "atOnce" },
+      "covers": true
+    },
+    {
+      "name": "countdown covers countdown",
+      "planned": { "kind": "countdown", "seconds": 5 },
+      "now": { "kind": "countdown", "seconds": 5 },
+      "covers": true
+    },
+    {
+      "name": "typed kind-a covers typed kind-a",
+      "planned": { "kind": "typed", "text": "kind-a" },
+      "now": { "kind": "typed", "text": "kind-a" },
+      "covers": true
+    },
+    {
+      "name": "confirm does not cover typed kind-a",
+      "planned": { "kind": "confirm" },
+      "now": { "kind": "typed", "text": "kind-a" },
+      "covers": false
+    },
+    {
+      "name": "countdown does not cover confirm",
+      "planned": { "kind": "countdown", "seconds": 5 },
+      "now": { "kind": "confirm" },
+      "covers": false
+    },
+    {
+      "name": "atOnce does not cover countdown",
+      "planned": { "kind": "atOnce" },
+      "now": { "kind": "countdown", "seconds": 5 },
+      "covers": false
+    },
+    {
+      "name": "typed payments does not cover typed kind-a",
+      "planned": { "kind": "typed", "text": "payments" },
+      "now": { "kind": "typed", "text": "kind-a" },
+      "covers": false
+    }
+  ]
+}
