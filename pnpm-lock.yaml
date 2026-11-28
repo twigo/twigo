@@ -291,8 +291,8 @@ importers:
         specifier: workspace:*
         version: link:../workbench
       '@xterm/addon-fit':
-        specifier: 0.12.0-beta.334
-        version: 0.12.0-beta.334(@xterm/xterm@6.1.0-beta.338)
+        specifier: 0.12.0-beta.335
+        version: 0.12.0-beta.335(@xterm/xterm@6.1.0-beta.338)
       '@xterm/addon-unicode11':
         specifier: 0.10.0-beta.332
         version: 0.10.0-beta.332(@xterm/xterm@6.1.0-beta.338)
@@ -2177,10 +2177,10 @@ packages:
   '@vscode/l10n@0.0.18':
     resolution: {integrity: sha512-KYSIHVmslkaCDyw013pphY+d7x1qV8IZupYfeIfzNA+nsaWHbn5uPuQRvdRFsa9zFzGeudPuoGoZ1Op4jrJXIQ==}
 
-  '@xterm/addon-fit@0.12.0-beta.334':
-    resolution: {integrity: sha512-fIFQHJ15PER9KhAG24IhA5vF4ysHEKrJgImt/ZqRcahvNUGF1T3WnpJ6bLvlvnsft7bVT0ofBWySx6nxFNAXkA==}
+  '@xterm/addon-fit@0.12.0-beta.335':
+    resolution: {integrity: sha512-9Vq68k+fqqybegkIx9CTojoEbf7DmsflWGd58wt5Po1gWEt6KgxCR64LsNK+b3rDJTYzfMb5qspa2cGJd455VQ==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.338
+      '@xterm/xterm': ^6.1.0-beta.339
 
   '@xterm/addon-unicode11@0.10.0-beta.332':
     resolution: {integrity: sha512-74+j6gsPld1czK1Zl8+z9LBLsZUZFcgHXP4VSwd+DAPZYTLQcDFV+DbY854enx/9uKNyxuYwR0ec86XFej6iEA==}
@@ -5231,7 +5231,7 @@ snapshots:
 
   '@vscode/l10n@0.0.18': {}
 
-  '@xterm/addon-fit@0.12.0-beta.334(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-fit@0.12.0-beta.335(@xterm/xterm@6.1.0-beta.338)':
     dependencies:
       '@xterm/xterm': 6.1.0-beta.338
 
