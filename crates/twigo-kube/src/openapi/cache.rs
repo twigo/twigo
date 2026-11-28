@@ -29,6 +29,6 @@ impl Cache {
     }
 
     pub(super) fn store(&self, url: &str, document: &[u8]) -> io::Result<()> {
-        disk::write_private(&disk::path(&self.dir, url), document)
+        twigo_policy::write_private(&disk::path(&self.dir, url), document)
     }
 }

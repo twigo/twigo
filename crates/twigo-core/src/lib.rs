@@ -12,6 +12,7 @@ mod delete;
 mod errors;
 mod forward;
 mod helm;
+mod kept;
 pub mod objects;
 mod proxy;
 pub mod report;

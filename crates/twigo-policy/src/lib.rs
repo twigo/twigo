@@ -12,6 +12,7 @@ mod file;
 pub mod friction;
 mod gate;
 mod policy;
+mod private;
 mod protection;
 pub mod redact;
 mod served;
@@ -26,5 +27,6 @@ pub use policy::{
     Beneath, Change, Metadata, Outlived, PlannedChange, Policy, ProviderLock, Refused, StartOver,
     TypeLock, UNLOCK,
 };
+pub use private::write_private;
 pub use protection::{Choices, Protection};
 pub use served::{Served, Server, api_service};

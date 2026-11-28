@@ -1,9 +1,11 @@
 ---
 paths:
+  - "crates/twigo-core/src/kept.rs"
   - "crates/twigo-core/src/state.rs"
   - "crates/twigo-core/src/state/**"
   - "crates/twigo-core/src/trust.rs"
   - "crates/twigo-core/src/forward/saved.rs"
+  - "crates/twigo-policy/src/private.rs"
   - "crates/twigo-policy/src/protection.rs"
   - "crates/twigo-ipc/src/access.rs"
   - "crates/twigo-ipc/src/forward.rs"
