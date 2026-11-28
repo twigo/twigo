@@ -401,7 +401,7 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   - A watch, log or request over its budget waits in the counter and shows `queued`.
     The proxy's class refuses instead, with the `429` of 6.4.
   - A request the policy proxy sends carries a marker, `Proxied`, that makes the counter take a stream of the proxy's class whatever its URI, a watch or a followed log included, so it never waits among the hub's, and fail at once with `OverBudget` when they are all taken.
-  - The credential layer drops a `401`'s response before its retry, so no request holds two streams: with a budget of one, a request's retry waited for its own first try, or the proxy's refused it (`a_retry_after_a_401_goes_through_a_full_budget_of_one` in `crates/twigo-kube/tests/credentials.rs`).
+  - The credential layer drops a `401`'s response before its retry, so no request holds two streams: with a budget of one, a request's retry waited for its own first try, or the proxy's refused it (`a_retry_after_a_401_goes_through_a_full_budget_of_one` in `crates/twigo-kube/tests/kube/credentials.rs`).
   - Timeouts start when the counter admits a stream.
     A per-request timeout, a tower layer rather than a socket read timeout, backs the counter up against a server with a lower limit.
     It gives the response's headers 70 s, more than the 60 s the API server allows a request that is not long-running, so it cuts nothing the server still works on.
