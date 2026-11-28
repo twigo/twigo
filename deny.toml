@@ -16,6 +16,14 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
+# MPL-2.0 binds changes to the crates' own files, which Twigo does not change; Tauri brings these.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
+]
 
 [bans]
 multiple-versions = "warn"
