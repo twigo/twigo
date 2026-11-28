@@ -64,7 +64,11 @@ impl Target {
     /// Refused where a name can be no path segment, or a namespaced
     /// resource names no namespace.
     pub(crate) fn of(core: &Core, space: &str, target: ResourceRef) -> Result<Self, IpcError> {
-        let context = core.context(space)?;
+        Self::in_ref(core.context(space)?, target)
+    }
+
+    /// [`Target::of`] for a context already read.
+    pub(crate) fn in_ref(context: String, target: ResourceRef) -> Result<Self, IpcError> {
         let resource = Resource {
             group: target.gvr.group,
             version: target.gvr.version,
@@ -94,6 +98,10 @@ impl Target {
     /// Whether it is of `group`'s `resources`.
     pub(crate) fn is(&self, group: &str, resources: &[&str]) -> bool {
         self.resource.group == group && resources.contains(&self.resource.resource.as_str())
+    }
+
+    pub(crate) fn is_secret(&self) -> bool {
+        self.is("", &["secrets"])
     }
 
     /// ` in default`, or nothing for a cluster-scoped object.

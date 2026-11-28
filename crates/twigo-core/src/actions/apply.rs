@@ -340,6 +340,29 @@ fn manifest_target(
     Ok((target, has_status(resource)))
 }
 
+/// The target of an edit, and whether its resource has a status subresource, once the checks of
+/// `preview` that precede its dry-run have passed, in its order: the target, `previewable`, and
+/// the masks.
+async fn checked_target(
+    context: String,
+    resources: &[Served],
+    opened: Option<(Target, &Value)>,
+    edited: &Value,
+    previewable: impl AsyncFnOnce(&Target) -> Result<(), IpcError>,
+) -> Result<(Target, bool), IpcError> {
+    let base = opened.as_ref().map(|(_, base)| *base);
+    let (target, status) = match opened {
+        Some((target, _)) => {
+            let status = served(resources, Some(&target), edited).is_some_and(has_status);
+            (target, status)
+        }
+        None => manifest_target(context, resources, edited)?,
+    };
+    previewable(&target).await?;
+    refuse_masks(target.is_secret(), base, edited)?;
+    Ok((target, status))
+}
+
 /// What `resources` serve of the object `opened` names, or else of the
 /// manifest's apiVersion and kind.
 fn served<'a>(
@@ -635,7 +658,7 @@ pub(crate) async fn preview(
     let started = core.bus.start_preview(window, &object);
     let opened_target = opened
         .as_ref()
-        .map(|opened| Target::of(core, &space, opened.target.clone()))
+        .map(|opened| Target::in_ref(context.clone(), opened.target.clone()))
         .transpose()?;
     let clients = core
         .clients(&context)
@@ -663,18 +686,17 @@ pub(crate) async fn preview(
             .resources(),
     };
 
-    let (target, status_subresource) = match opened_target {
-        Some(target) => {
-            let status = served(&resources, Some(&target), &edited).is_some_and(has_status);
-            (target, status)
-        }
-        None => manifest_target(context.clone(), &resources, &edited)?,
-    };
-    previewable(core, &clients, &target).await?;
+    let (target, status_subresource) = checked_target(
+        context.clone(),
+        &resources,
+        opened_target.zip(opened.as_ref().map(|opened| &opened.base)),
+        &edited,
+        async |target| previewable(core, &clients, target).await,
+    )
+    .await?;
     let keep = |prepared: Prepared| core.bus.keep_preview(&ticket, started, prepared);
 
-    let secret = target.is("", &["secrets"]);
-    refuse_masks(secret, opened.as_ref().map(|opened| &opened.base), &edited)?;
+    let secret = target.is_secret();
     let group = target.resource.group.clone();
     let version = target.resource.version.clone();
     let kind = edited["kind"].as_str().unwrap_or_default().to_owned();
@@ -2248,37 +2270,25 @@ mod tests {
         error: Option<ErrorCode>,
     }
 
-    fn checked(
+    async fn checked(
         resources: &[Served],
         opened: Option<&OpenedEdit>,
         edited: &Value,
     ) -> Result<(), IpcError> {
-        let target = match opened {
-            Some(opened) => {
-                let target = &opened.target;
-                Target::in_context(
-                    "kind-a".to_owned(),
-                    Resource {
-                        group: target.gvr.group.clone(),
-                        version: target.gvr.version.clone(),
-                        resource: target.gvr.resource.clone(),
-                        namespaced: target.namespaced,
-                    },
-                    target.namespace.clone(),
-                    target.name.clone(),
-                )?
-            }
-            None => manifest_target("kind-a".to_owned(), resources, edited)?.0,
-        };
-        refuse_masks(
-            target.is("", &["secrets"]),
-            opened.map(|opened| &opened.base),
-            edited,
-        )
+        let context = "kind-a".to_owned();
+        let opened = opened
+            .map(|opened| {
+                Target::in_ref(context.clone(), opened.target.clone())
+                    .map(|target| (target, &opened.base))
+            })
+            .transpose()?;
+        checked_target(context, resources, opened, edited, async |_| Ok(()))
+            .await
+            .map(drop)
     }
 
-    #[test]
-    fn a_preview_refuses_what_the_shared_cases_say() {
+    #[tokio::test]
+    async fn a_preview_refuses_what_the_shared_cases_say() {
         let resources: Vec<Served> = serde_json::from_str(include_str!(
             "../../../../packages/protocol/src/mock/resources.json"
         ))
@@ -2287,14 +2297,13 @@ mod tests {
             "../../../../packages/protocol/src/apply-cases.json"
         ))
         .unwrap();
-        let refused: Vec<(&str, Option<ErrorCode>)> = cases
-            .cases
-            .iter()
-            .map(|case| {
-                let error = checked(&resources, case.opened.as_ref(), &case.edited).err();
-                (case.name.as_str(), error.map(|error| error.code))
-            })
-            .collect();
+        let mut refused = Vec::new();
+        for case in &cases.cases {
+            let error = checked(&resources, case.opened.as_ref(), &case.edited)
+                .await
+                .err();
+            refused.push((case.name.as_str(), error.map(|error| error.code)));
+        }
         let wanted: Vec<(&str, Option<ErrorCode>)> = cases
             .cases
             .iter()
