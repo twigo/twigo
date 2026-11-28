@@ -6,12 +6,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
-      - crates/twigo-cache/**
-      - crates/twigo-core/**
-      - crates/twigo-helm/**
-      - crates/twigo-kube/**
-      - crates/twigo-policy/**
-      - crates/twigo-sessions/**
+      - crates/**
       - bench/harness/**
       - bench/cluster.sh
       - bench/pods.sh
