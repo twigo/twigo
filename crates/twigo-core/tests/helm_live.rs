@@ -31,6 +31,7 @@ use kube::api::{DeleteParams, PostParams};
 use kube::config::{AuthInfo, Kubeconfig, NamedAuthInfo};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
+use twigo_core::testing::TestCore;
 use twigo_core::{Core, Started};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
@@ -198,7 +199,7 @@ impl Cluster {
 }
 
 fn core(dir: &Path, kubeconfig: PathBuf, context: &str) -> (Started, String) {
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
+    let core = TestCore::new(dir).core();
     let space = core.state.open_space(context).id;
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),

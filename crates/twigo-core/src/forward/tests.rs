@@ -16,6 +16,7 @@ use twigo_ipc::{ErrorCode, ErrorKind, Gvr, Mode};
 use super::*;
 use crate::Started;
 use crate::state::State;
+use crate::testing::TestCore;
 
 const KUBECONFIG: &str = "
 clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]
@@ -138,11 +139,7 @@ fn resolved() -> (
 }
 
 fn running(dir: &Path) -> Started {
-    let kubeconfig = dir.join("config");
-    std::fs::write(&kubeconfig, KUBECONFIG).unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
-    let (_status, followed) = resolved();
-    core.start_for_tests(followed, Some(kubeconfig))
+    TestCore::new(dir).kubeconfig(KUBECONFIG).start()
 }
 
 fn listed(core: &Core) -> Vec<Forward> {
@@ -374,15 +371,9 @@ impl Api {
 }
 
 fn running_over(dir: &Path, api: &Api) -> Started {
-    let kubeconfig = dir.join("config");
-    std::fs::write(
-        &kubeconfig,
-        KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", api.port)),
-    )
-    .unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
-    let (_status, followed) = resolved();
-    core.start_for_tests(followed, Some(kubeconfig))
+    TestCore::new(dir)
+        .kubeconfig(&KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", api.port)))
+        .start()
 }
 
 #[tokio::test]
@@ -1089,8 +1080,10 @@ async fn a_resume_and_a_move_while_the_catalog_lacks_the_context_answer_the_refu
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::ContextNotListed);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(failed_with(&core, |error| error.code == ErrorCode::ContextNotListed).is_some());
+    until("the forward fails as its context is not listed", || {
+        failed_with(&core, |error| error.code == ErrorCode::ContextNotListed)
+    })
+    .await;
 
     let moved = free();
     let refused = core
@@ -1122,7 +1115,7 @@ async fn without_its_context_and_not_yet_checked(dir: &Path) -> Arc<Core> {
         },
     );
     std::fs::write(dir.join("config"), KUBECONFIG).unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
+    let core = TestCore::new(dir).core();
     core.catalog.follow(crate::catalog::sources(
         Some(dir.join("config")),
         None,
@@ -1225,11 +1218,7 @@ async fn a_forward_restored_under_a_refusal_is_failed_from_its_first_instant_and
             ports: Vec::new(),
         },
     );
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     std::fs::write(dir.path().join("config"), KUBECONFIG).unwrap();
     core.catalog.follow(crate::catalog::sources(
         Some(dir.path().join("config")),
@@ -1476,11 +1465,7 @@ async fn a_follower_that_came_before_the_restore_learns_of_the_forwards() {
     );
     let kubeconfig = dir.path().join("config");
     std::fs::write(&kubeconfig, KUBECONFIG).unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let (events, seen) = mpsc::channel();
     let before = core.follow_forwards("main", move |event| events.send(event).is_ok());
     assert!(before.is_empty());
@@ -1664,7 +1649,7 @@ async fn unattended(dir: &Path, api: &Api) -> Arc<Core> {
         KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", api.port)),
     )
     .unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
+    let core = TestCore::new(dir).core();
     core.catalog
         .follow(crate::catalog::sources(Some(kubeconfig), None, None));
     core.proxy_env
@@ -2672,11 +2657,7 @@ async fn a_sign_in_that_gets_a_credential_proves_a_forward_failed_for_its_creden
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
     let kubeconfig = signing_in(dir.path(), &api);
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let (_status, followed) = resolved();
     let _duties = core.start_for_tests(followed, Some(kubeconfig));
     core.catalog.contexts().await;
@@ -2759,11 +2740,7 @@ async fn before_the_catalog_has_loaded_a_start_and_a_resume_wait_for_it() {
         KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", api.port)),
     )
     .unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     core.proxy_env
         .send_replace(Some(twigo_kube::client::ProxyEnv::default()));
     core.restore_forwards().await;
@@ -2818,11 +2795,7 @@ async fn a_forward_restored_before_the_catalog_has_loaded_waits_and_the_check_af
     );
     let kubeconfig = dir.path().join("config");
     std::fs::write(&kubeconfig, KUBECONFIG).unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let (status, followed) = watch::channel(twigo_env::Status::Resolving);
     let _duties = core.start_for_tests(followed, None);
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
@@ -2941,7 +2914,7 @@ async fn signing_in_to(dir: &Path, api: &Api, contexts: &[(&str, &str)]) -> Star
         ),
     )
     .unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
+    let core = TestCore::new(dir).core();
     let (_status, followed) = resolved();
     let core = core.start_for_tests(followed, Some(kubeconfig));
     core.catalog.contexts().await;
@@ -3047,7 +3020,7 @@ async fn a_sign_in_that_fails_proves_nothing() {
 async fn given_up(dir: &Path, duty: &str) -> Arc<Core> {
     let kubeconfig = dir.join("config");
     std::fs::write(&kubeconfig, KUBECONFIG).unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
+    let core = TestCore::new(dir).core();
     let (_status, followed) = resolved();
     let (told, mut fatal) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(

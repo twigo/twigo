@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
 use twigo_core::Core;
+use twigo_core::testing::TestCore;
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{Environment, StateEntry};
 use twigo_kube::client::Actor;
@@ -44,7 +45,7 @@ fn write(dir: &Path, text: &str) {
 }
 
 fn core(dir: &Path) -> Arc<Core> {
-    Core::new(dir, &dir.join("cache"), &dir.join("policy.json"))
+    TestCore::new(dir).core()
 }
 
 fn resolved() -> (watch::Sender<Status>, watch::Receiver<Status>) {

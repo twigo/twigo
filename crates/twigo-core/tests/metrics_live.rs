@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
+use twigo_core::testing::TestCore;
 use twigo_core::{Core, Started};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
@@ -27,7 +28,7 @@ async fn cluster() -> (PathBuf, String) {
 }
 
 fn core(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, String) {
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
+    let core = TestCore::new(dir).core();
     let space = core.state.open_space(context).id;
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),

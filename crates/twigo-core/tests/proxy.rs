@@ -5,7 +5,6 @@
 //! cargo test -p twigo-core --test proxy
 
 use std::convert::Infallible;
-use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -21,21 +20,21 @@ use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::{Frame, Incoming};
 use hyper::client::conn::http1::SendRequest;
-use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+use twigo_core::testing::TestCore;
 use twigo_core::{Core, ProxyProcess, Started};
-use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, Environment,
     ErrorCode, ErrorKind, Execute, Mode, ModeSource, NoDiff, PlanRequest, RequestClass,
 };
+use twigo_kube::client::Pipe;
 use twigo_policy::Actor;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -93,27 +92,30 @@ impl Drop for Flooding {
 
 impl Fake {
     async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let fake = Self {
-            address: listener.local_addr().unwrap(),
+        Self {
+            address: SocketAddr::from(([127, 0, 0, 1], 2)),
             seen: Arc::default(),
             floods: Arc::default(),
-        };
-        let shared = fake.clone();
-        tokio::spawn(async move {
-            loop {
-                let (stream, _) = listener.accept().await.unwrap();
-                let fake = shared.clone();
-                tokio::spawn(async move {
-                    let service = service_fn(move |request| answer(fake.clone(), request));
-                    let _ = hyper::server::conn::http1::Builder::new()
-                        .serve_connection(TokioIo::new(stream), service)
-                        .with_upgrades()
-                        .await;
-                });
-            }
-        });
-        fake
+        }
+    }
+
+    fn pipe(
+        &self,
+    ) -> Pipe<
+        impl tower::Service<
+            Request<kube::client::Body>,
+            Response = Response<FakeBody>,
+            Error = Infallible,
+            Future: Send + 'static,
+        > + Clone
+        + Send
+        + Sync
+        + 'static,
+    > {
+        let fake = self.clone();
+        Pipe::new(tower::service_fn(move |request| {
+            answer(fake.clone(), request)
+        }))
     }
 
     fn seen(&self) -> Vec<Seen> {
@@ -135,7 +137,7 @@ fn body(bytes: impl Into<Bytes>) -> FakeBody {
 
 async fn answer(
     fake: Fake,
-    mut request: Request<Incoming>,
+    mut request: Request<kube::client::Body>,
 ) -> Result<Response<FakeBody>, Infallible> {
     fake.seen.lock().unwrap().push(Seen {
         method: request.method().clone(),
@@ -444,14 +446,11 @@ async fn core(dir: &Path, fake: &Fake) -> Started {
 
 /// [`core`], with its contexts marked by nobody.
 async fn unmarked(dir: &Path, fake: &Fake) -> Started {
-    let kubeconfig = dir.join("config");
     let server = format!("http://{}", fake.address);
-    std::fs::write(&kubeconfig, self::kubeconfig(&server, KIND_A)).unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
-    let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
-        std::iter::empty::<(OsString, OsString)>(),
-    ))));
-    let core = core.start_for_tests(followed, Some(kubeconfig));
+    let core = TestCore::new(dir)
+        .kubeconfig(&kubeconfig(&server, KIND_A))
+        .serving(fake.pipe())
+        .start();
     core.catalog.contexts().await;
     core
 }
@@ -739,11 +738,7 @@ async fn a_process_s_kubeconfig_names_every_context_and_goes_with_its_handle() {
 
     let left = dir.path().join("proxy/process-9.kubeconfig");
     std::fs::write(&left, "{}").unwrap();
-    let _restarted = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let _restarted = TestCore::new(dir.path()).core();
     assert!(!left.exists(), "what a previous run left goes at startup");
 }
 

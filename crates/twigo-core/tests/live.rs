@@ -2,7 +2,8 @@ use std::ffi::OsString;
 use std::sync::Arc;
 
 use tokio::sync::watch;
-use twigo_core::{Core, Started};
+use twigo_core::Started;
+use twigo_core::testing::TestCore;
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{FactId, SchemaQuery};
 use twigo_log::Facts;
@@ -10,11 +11,7 @@ use twigo_log::Facts;
 async fn cluster() -> (Started, String, tempfile::TempDir) {
     let twigo_kube::testing::Cluster { path, context, .. } = twigo_kube::testing::cluster().await;
     let dir = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        dir.path(),
-        &dir.path().join("cache"),
-        &dir.path().join("policy.json"),
-    );
+    let core = TestCore::new(dir.path()).core();
     let env = ShellEnv::from_iter(Vec::<(OsString, OsString)>::new());
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(env)));
     let core = core.start_for_tests(followed, Some(path));

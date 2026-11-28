@@ -23,6 +23,7 @@ use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
+use twigo_core::testing::TestCore;
 use twigo_core::{Core, Started};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
@@ -129,7 +130,7 @@ pub async fn core(dir: &Path, cluster: &Cluster) -> (Started, PathBuf) {
 }
 
 pub async fn core_over(dir: &Path, kubeconfig: &Path, context: &str) -> Started {
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
+    let core = TestCore::new(dir).core();
     core.state.open_space(context);
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),

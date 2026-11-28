@@ -3,6 +3,7 @@ use twigo_ipc::{ErrorCode, FactId, Hidden};
 
 use super::redact::{Kind, Known, Name, Redactor};
 use super::*;
+use crate::testing::TestCore;
 
 /// What the log's writer wrote, as its events are shaped: the first line of a
 /// run, warnings with fields, a webview's error, a duty's panic and the
@@ -690,11 +691,7 @@ contexts:
 ",
     )
     .unwrap();
-    let core = Core::new(
-        directory.path(),
-        &directory.path().join("cache"),
-        &directory.path().join("policy.json"),
-    );
+    let core = TestCore::new(directory.path()).core();
     core.state.open_space("gone-context");
     let entry = |key: &str, value: &str| twigo_ipc::StateEntry {
         space: Some("gone-context".to_owned()),
@@ -788,11 +785,7 @@ contexts:
 #[tokio::test]
 async fn only_the_facts_left_ticked_go_in_the_link() {
     let directory = tempfile::tempdir().unwrap();
-    let core = Core::new(
-        directory.path(),
-        &directory.path().join("cache"),
-        &directory.path().join("policy.json"),
-    );
+    let core = TestCore::new(directory.path()).core();
     let run = facts(None);
     let ask = |ticked: Vec<FactId>| core.report_issue(&run, &[], OpenIssue { facts: ticked });
     let url = ask(vec![FactId::Engine, FactId::Kubernetes]).await;

@@ -12,7 +12,8 @@ use kube::api::{DeleteParams, PostParams};
 use kube::config::Kubeconfig;
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
-use twigo_core::{Core, ShellFrame, Started};
+use twigo_core::testing::TestCore;
+use twigo_core::{ShellFrame, Started};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     AnswerApproval, AnswerKubeconfigOffer, ApprovalAnswer, ApprovalEvent, Environment,
@@ -109,13 +110,9 @@ impl Live {
         .into_iter()
         .map(|(name, value)| (OsString::from(name), value))
         .collect();
-        let policy_file = dir.path().join("policy.json");
-        std::fs::write(&policy_file, policy).unwrap();
-        let core = Core::new(
-            &dir.path().join("data"),
-            &dir.path().join("cache"),
-            &policy_file,
-        );
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let core = TestCore::new(&data).policy(policy).core();
         core.set_terminal_zdotdir(None);
         let (status, followed) = watch::channel(Status::Resolved(Arc::new(env)));
         let core = core.start_for_tests(followed, None);

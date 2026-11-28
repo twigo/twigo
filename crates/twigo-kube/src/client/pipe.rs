@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
-use http::{Request, Response, Uri};
+use http::header::HOST;
+use http::{HeaderValue, Request, Response, Uri};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::rt::{Read, ReadBufCursor, Write};
@@ -27,7 +28,8 @@ type Dial = Arc<dyn Fn() -> Result<(), BoxError> + Send + Sync>;
 
 /// Serves `service` on every connection the clients dial. The server reads
 /// a request's whole body before it calls `service`, and gives it the
-/// path and query alone, as the API server reads them.
+/// path and query alone, with an HTTP/2 request's authority as its `Host`,
+/// as the API server reads them.
 #[derive(Clone)]
 pub struct Pipe<S> {
     service: S,
@@ -97,6 +99,13 @@ where
             async move {
                 let (mut parts, body) = request.into_parts();
                 let body = body.collect().await?.to_bytes();
+                if let Some(authority) = parts.uri.authority()
+                    && !parts.headers.contains_key(HOST)
+                {
+                    parts
+                        .headers
+                        .insert(HOST, HeaderValue::from_str(authority.as_str())?);
+                }
                 parts.uri = parts
                     .uri
                     .path_and_query()

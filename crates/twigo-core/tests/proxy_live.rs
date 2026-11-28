@@ -24,6 +24,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::watch;
 use twigo_cache::hub::{Query, Resource, RowFormat};
 use twigo_cache::request::Selectors;
+use twigo_core::testing::TestCore;
 use twigo_core::{Core, ProxyProcess, Started};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{AnswerApproval, ApprovalAnswer, ApprovalEvent, Environment, Mode, ViewState};
@@ -216,7 +217,7 @@ where
 async fn core(dir: &Path, cluster: &Cluster) -> (Started, ProxyProcess) {
     let kubeconfig = dir.join("config");
     std::fs::copy(&cluster.path, &kubeconfig).unwrap();
-    let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
+    let core = TestCore::new(dir).core();
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));
