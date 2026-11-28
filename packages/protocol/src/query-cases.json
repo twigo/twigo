@@ -1111,7 +1111,140 @@
           },
           "window": [0, 1],
           "expect": {
-            "refused": "invalidInput"
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "a look-ahead is refused, as regex has none",
+          "query": {
+            "text": "/(?=web)/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "a negative look-ahead is refused",
+          "query": {
+            "text": "/web-(?!1)/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "a look-behind is refused",
+          "query": {
+            "text": "/(?<=web-)1/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "a negative look-behind is refused",
+          "query": {
+            "text": "/(?<!db-)1/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "a negated regex with a look-ahead is refused",
+          "query": {
+            "text": "!/(?=web)/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "a back-reference is refused",
+          "query": {
+            "text": "/(w)eb-\\1/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "a named back-reference is refused",
+          "query": {
+            "text": "/(?<n>w)eb-\\k<n>/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "a back-reference inside a class is refused",
+          "query": {
+            "text": "/web-[\\1]/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "an escaped zero is refused too, as regex reads it as a back-reference",
+          "query": {
+            "text": "/web-\\0/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "an escaped parenthesis before a question mark is no look-around",
+          "query": {
+            "text": "/\\(?=?web-1/"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/alpha/web-1", "kind-test/alpha/web-10"]
+          }
+        },
+        {
+          "name": "a parenthesis and a question mark in a class are no look-around",
+          "query": {
+            "text": "/web-1[(?=]?/"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/alpha/web-1", "kind-test/alpha/web-10"]
+          }
+        },
+        {
+          "name": "an escaped backslash before a digit is no back-reference",
+          "query": {
+            "text": "/web-1|web\\\\1/"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/alpha/web-1", "kind-test/alpha/web-10"]
           }
         },
         {

@@ -13,7 +13,8 @@ use twigo_cache::metrics::{Api, Change, Sample, Update};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_cache::view::{QueryView, Spec};
 use twigo_ipc::{
-    ColumnValues, ErrorKind, Grouping, Gvr, ListQuery, Parts, RowGroup, Sort, ValueCount, ViewState,
+    ColumnValues, ErrorCode, ErrorKind, Grouping, Gvr, ListQuery, Parts, RowGroup, Sort,
+    ValueCount, ViewState,
 };
 
 const CASES: &str = include_str!("../../../packages/protocol/src/query-cases.json");
@@ -78,6 +79,7 @@ struct CaseQuery {
 #[serde(default)]
 struct Expect {
     refused: Option<ErrorKind>,
+    code: Option<ErrorCode>,
     columns: Option<Vec<String>>,
     total: u32,
     ids: Vec<String>,
@@ -233,10 +235,16 @@ fn the_query_cases_pass() {
                 .collect();
             let spec = Spec::new(&cases.context, &query);
             if let Some(kind) = case.expect.refused {
-                if spec.as_ref().map_err(|error| error.kind).err() != Some(kind) {
+                let error = spec.as_ref().err();
+                if error.map(|error| error.kind) != Some(kind)
+                    || case
+                        .expect
+                        .code
+                        .is_some_and(|code| error.map(|error| error.code) != Some(code))
+                {
                     failed.push(format!(
-                        "{}: {}: not refused as {kind:?}",
-                        list.name, case.name
+                        "{}: {}: not refused as {kind:?} {:?}",
+                        list.name, case.name, case.expect.code
                     ));
                 }
                 continue;
