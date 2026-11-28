@@ -909,6 +909,68 @@ contexts:
         assert_eq!(Names::of(&text).unwrap(), names(&["other"], &[ARN], &[]));
     }
 
+    fn linked(dir: &Path) -> (PathBuf, PathBuf) {
+        let dotfiles = dir.join("dotfiles");
+        fs::create_dir_all(&dotfiles).unwrap();
+        let file = dotfiles.join("config");
+        fs::write(&file, "apiVersion: v1\n").unwrap();
+        fs::create_dir_all(dir.join(".kube")).unwrap();
+        let link = dir.join(".kube").join("config");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        (link, file)
+    }
+
+    #[test]
+    fn a_link_is_written_through_under_the_lock_at_its_own_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (link, file) = linked(dir.path());
+        let lock = dir.path().join(".kube").join("config.lock");
+        fs::write(&lock, "").unwrap();
+        let moving = names(&["other"], &[], &[]);
+        let append = || {
+            append(
+                &link,
+                std::slice::from_ref(&link),
+                &written(dir.path(), &moving),
+                &Names::default(),
+            )
+        };
+        assert!(matches!(append(), Err(WriteError::Locked(_))));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "apiVersion: v1\n");
+
+        fs::remove_file(&lock).unwrap();
+        assert_eq!(append().unwrap(), Appended::Moved);
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(Names::of(&text).unwrap(), names(&["other"], &[], &[]));
+        assert!(!lock.exists());
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_the_file_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (link, file) = linked(dir.path());
+        let dotfiles = file.parent().unwrap();
+        fs::set_permissions(dotfiles, fs::Permissions::from_mode(0o500)).unwrap();
+        let moving = names(&["other"], &[], &[]);
+        let failed = append(
+            &link,
+            std::slice::from_ref(&link),
+            &written(dir.path(), &moving),
+            &Names::default(),
+        );
+        let left: Vec<_> = fs::read_dir(dotfiles)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        fs::set_permissions(dotfiles, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(failed, Err(WriteError::Io(_))), "{failed:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "apiVersion: v1\n");
+        assert_eq!(left, ["config"]);
+        assert!(!dir.path().join(".kube").join("config.lock").exists());
+    }
+
     #[test]
     fn a_lock_another_writer_holds_refuses_the_write_and_stays() {
         let dir = tempfile::tempdir().unwrap();
