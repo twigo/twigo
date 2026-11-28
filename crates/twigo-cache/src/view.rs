@@ -48,6 +48,17 @@ pub(crate) fn take_inserts() -> usize {
     INSERTS.with(|inserts| inserts.replace(0))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The batches `batch` computed on this thread, which a test of one runtime counts.
+    static COMPUTES: Counter<usize> = const { Counter::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_computes() -> usize {
+    COMPUTES.with(|computes| computes.replace(0))
+}
+
 /// The column a list without a sort of its own is sorted by, and which
 /// the text filter always reads.
 const NAME: &str = "Name";
@@ -539,6 +550,8 @@ pub struct QueryView {
     /// After a change of text the view holds no row and no index, only the samples its rows had,
     /// until the source's `Delta::Reset` of every row the text keeps.
     awaiting: Option<HashMap<RowKey, Arc<Sample>>>,
+    /// Something a batch compares changed since the last one was computed.
+    dirty: bool,
 }
 
 impl QueryView {
@@ -558,10 +571,17 @@ impl QueryView {
             metrics: None,
             entered: Vec::new(),
             awaiting: None,
+            dirty: true,
         }
     }
 
     pub fn apply(&mut self, delta: Delta<Row>) {
+        match &delta {
+            Delta::Changed { upserted, removed } if upserted.is_empty() && removed.is_empty() => {
+                return;
+            }
+            _ => self.dirty = true,
+        }
         match delta {
             Delta::Reset { rows, columns } => {
                 let columns = columns.unwrap_or_default();
@@ -602,9 +622,13 @@ impl QueryView {
         let served = api.columns(kind);
         let stale = api.stale();
         match (&mut self.metrics, served) {
-            (Some(metrics), true) => metrics.stale = stale,
+            (Some(metrics), true) => {
+                self.dirty |= metrics.stale != stale;
+                metrics.stale = stale;
+            }
             (None, false) => {}
             (_, served) => {
+                self.dirty = true;
                 self.metrics = served.then(|| Metrics {
                     kind,
                     reported: None,
@@ -688,6 +712,7 @@ impl QueryView {
     /// index to join. Any other change is made of the rows it holds.
     #[must_use]
     pub fn reshape(&mut self, view: u32, shape: Shape) -> bool {
+        self.dirty = true;
         self.view = view;
         let old = &self.spec.shape;
         let again =
@@ -747,7 +772,9 @@ impl QueryView {
         let Some(metrics) = &mut self.metrics else {
             return;
         };
-        metrics.reported = update.said().or(metrics.reported);
+        let reported = update.said().or(metrics.reported);
+        self.dirty |= reported != metrics.reported;
+        metrics.reported = reported;
         for reset in update.resets {
             for (namespace, name, key) in self.named_in(&reset.scope) {
                 self.set_sample(&key, reset.samples.get(&namespace, &name).cloned());
@@ -825,6 +852,7 @@ impl QueryView {
         if tracked.sample == sample {
             return;
         }
+        self.dirty = true;
         tracked.sample = sample;
         if !self.layout.sort_metric {
             return;
@@ -855,6 +883,7 @@ impl QueryView {
     /// The rows from `start` up to `end`, exclusive, of those the window
     /// reads: every row in the index, or those of the groups not collapsed.
     pub fn set_window(&mut self, start: u32, end: u32) {
+        self.dirty |= self.window != (start, end);
         self.window = (start, end);
     }
 
@@ -1047,6 +1076,15 @@ impl QueryView {
     /// columns and the counts and the groups when they changed. The view
     /// holds the rows of the parts that show, so what it sends is theirs.
     pub fn batch(&mut self, status: ViewState, parts: Parts) -> Option<ListBatch> {
+        if !self.dirty
+            && self.sent.status.as_ref() == Some(&status)
+            && self.sent.parts.as_ref() == Some(&parts)
+        {
+            return None;
+        }
+        self.dirty = false;
+        #[cfg(test)]
+        COMPUTES.with(|computes| computes.set(computes.get() + 1));
         let first = self.seq == 0;
         let view_changed = self.view != self.sent.view;
         let columns_changed = self

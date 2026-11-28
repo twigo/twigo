@@ -613,6 +613,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - add followed by modify is sent as add.
 - One task per subscription flushes on a tokio interval (`MissedTickBehavior::Skip`) that each batch restarts, so 50 ms after its last batch, or sooner when the window or the view changes.
   The interval waits while a batch is unacknowledged, so a hidden window wakes nothing, and an ack later than the tick flushes at once.
+  A tick with nothing unacknowledged that finds nothing changed, a hidden window's too, drains the parts and the metrics and computes no batch: the view computes one only when its rows, window, shape, samples or the metrics' state changed since the last, or its status or parts differ from those it sent; an open object parses its JSON when it changes, not on each tick.
   A window or a view (3.4) that changes while a batch waits for its ack goes out with the ack, not on the next tick.
 - **Credit-based flow control.**
   - Channels have no backpressure, so the frontend acknowledges every `seq`.
