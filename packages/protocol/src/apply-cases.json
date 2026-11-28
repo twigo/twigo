@@ -131,6 +131,21 @@
       "error": "internal.request"
     },
     {
+      "name": "a namespaced kind with no namespace is refused before its mask",
+      "opened": null,
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "new"
+        },
+        "data": {
+          "t": "<5 bytes>"
+        }
+      },
+      "error": "internal.request"
+    },
+    {
       "name": "a Secret's mask that it was opened with is kept",
       "opened": {
         "target": {

@@ -621,6 +621,9 @@ export class MockBus {
       if ((object.metadata?.name ?? "") === "") {
         throw new IpcError("apply.no-object", "the manifest names no object");
       }
+      if (object.metadata?.namespace === undefined && served.namespaced) {
+        throw new IpcError("internal.request", `${name} names no namespace`);
+      }
     }
     const resourceOf = opened?.target.gvr ?? served?.gvr;
     refuseMasks(
@@ -658,11 +661,6 @@ export class MockBus {
           object.metadata?.namespace,
           opened.target.namespace,
         );
-    } else if (
-      object.metadata?.namespace === undefined &&
-      served?.namespaced === true
-    ) {
-      throw new IpcError("internal.request", `${name} names no namespace`);
     }
     const what = `${kind.toLowerCase()} ${name}`;
     const group = opened?.target.gvr.group ?? "";
