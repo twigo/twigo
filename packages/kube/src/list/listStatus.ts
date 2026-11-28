@@ -1,5 +1,5 @@
 import {
-  REFUSED,
+  isRefused,
   type Column,
   type Parts,
   type ValueCount,
@@ -38,7 +38,7 @@ export class ListStatuses {
 
 /** Whether every part has listed or been refused, so nothing more is on its way. */
 export function settled({ unready }: Parts): boolean {
-  return unready.every(({ shown, state }) => shown || REFUSED.has(state.state));
+  return unready.every(({ shown, state }) => shown || isRefused(state));
 }
 
 export function leavesOut({ unready }: Parts): boolean {
@@ -57,7 +57,10 @@ export function stateLabel(status: ViewState): string | undefined {
       return "Relisting…";
     case "stale":
       return `No updates · reconnecting${caused(status.cause)}`;
-    default:
+    case "ready":
+    case "forbidden":
+    case "unauthorized":
+    case "error":
       return undefined;
   }
 }

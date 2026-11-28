@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import {
-  REFUSED,
+  isRefused,
   type ObjectRef,
   type ObjectSnapshot,
   type Related,
@@ -178,7 +178,7 @@ function Shown({
   const { status } = snapshot;
   const found = objectProblem(snapshot);
   if (found && kept) return kept(found);
-  if (REFUSED.has(status.state))
+  if (isRefused(status))
     return (
       <ViewStatus
         status={status}

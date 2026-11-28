@@ -1,18 +1,29 @@
 import { wire } from "./error";
 import type { IpcError as Wire, ViewState } from "./generated";
 
-export const SHOWS_ROWS: ReadonlySet<ViewState["state"]> = new Set([
-  "ready",
-  "relisting",
-  "stale",
-]);
+const CLASSES: Record<
+  ViewState["state"],
+  { shows: boolean; refused: boolean }
+> = {
+  queued: { shows: false, refused: false },
+  connecting: { shows: false, refused: false },
+  syncing: { shows: false, refused: false },
+  ready: { shows: true, refused: false },
+  relisting: { shows: true, refused: false },
+  stale: { shows: true, refused: false },
+  forbidden: { shows: false, refused: true },
+  unauthorized: { shows: false, refused: true },
+  error: { shows: false, refused: true },
+};
 
-/** The states of a part or a view that stays down until the person or the server acts. */
-export const REFUSED: ReadonlySet<ViewState["state"]> = new Set([
-  "forbidden",
-  "unauthorized",
-  "error",
-]);
+export function showsRows({ state }: ViewState): boolean {
+  return CLASSES[state].shows;
+}
+
+/** Whether a part or a view stays down until the person or the server acts. */
+export function isRefused({ state }: ViewState): boolean {
+  return CLASSES[state].refused;
+}
 
 const READINESS: readonly ViewState["state"][] = [
   "ready",
@@ -66,7 +77,12 @@ export function refusal(state: ViewState): Wire | undefined {
       );
     case "error":
       return state.error;
-    default:
+    case "queued":
+    case "connecting":
+    case "syncing":
+    case "ready":
+    case "relisting":
+    case "stale":
       return undefined;
   }
 }

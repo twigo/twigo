@@ -348,6 +348,7 @@ function sgr(current: Style, params: readonly (readonly number[])[]): Style {
           ? null
           : rgb(r, g, b);
       }
+      case undefined:
       default:
         return null;
     }
@@ -405,8 +406,9 @@ function sgr(current: Style, params: readonly (readonly number[])[]): Style {
       case 58:
         semicolon();
         break;
+      case undefined:
+        break;
       default:
-        if (n === undefined) break;
         if (within(n, 30, 37)) style.fg = named(n - 30);
         else if (within(n, 40, 47)) style.bg = named(n - 40);
         else if (within(n, 90, 97)) style.fg = named(n - 90 + 8);

@@ -11,7 +11,10 @@ export function isNumeric(value: Value): boolean {
       return isFigures(value.text);
     case "list":
       return value.items.length > 0 && value.items.every(isNumeric);
-    default:
+    case "link":
+    case "labels":
+    case "code":
+    case "spans":
       return false;
   }
 }

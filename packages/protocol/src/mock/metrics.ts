@@ -173,7 +173,9 @@ export class MockMetrics {
         return "unavailable";
       case "metricsForbidden":
         return "forbidden";
-      default:
+      case "metricsNone":
+      case "metricsRemoved":
+      case undefined:
         return "ready";
     }
   }

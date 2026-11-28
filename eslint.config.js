@@ -219,7 +219,7 @@ export default defineConfig(
       ],
       "@typescript-eslint/switch-exhaustiveness-check": [
         "error",
-        { considerDefaultExhaustiveForUnions: true },
+        { considerDefaultExhaustiveForUnions: false },
       ],
       "@typescript-eslint/restrict-template-expressions": [
         "error",

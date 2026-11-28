@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { CircleAlert, TriangleAlert } from "lucide-react";
 import {
   HELM_RELEASES,
-  REFUSED,
+  isRefused,
   type HelmPart,
   type ObjectRef,
   type PlanRequest,
@@ -468,7 +468,7 @@ export function ReleasePage({
         />
         {tab === "overview" && <Vitals cells={strip} verdict={verdict} />}
         <div className="min-h-0 flex-1 overflow-auto [--label-column:112px]">
-          {REFUSED.has(snapshot.status.state) ? (
+          {isRefused(snapshot.status) ? (
             <ViewStatus
               status={snapshot.status}
               what="the release"
@@ -602,7 +602,7 @@ function Body({
       ) : (
         <Loading />
       );
-    default:
+    case "overview":
       break;
   }
   if (overview === undefined) return <Loading />;

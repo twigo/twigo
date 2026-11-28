@@ -62,7 +62,12 @@ export function viewProblem(
         error,
       };
     }
-    default:
+    case "queued":
+    case "connecting":
+    case "syncing":
+    case "ready":
+    case "relisting":
+    case "stale":
       return undefined;
   }
 }

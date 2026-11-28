@@ -1,5 +1,5 @@
 import type { ListQuery, Part, Parts, ViewState } from "../generated";
-import { leastReady, REFUSED, SHOWS_ROWS } from "../viewState";
+import { isRefused, leastReady, showsRows } from "../viewState";
 import { NAMESPACES as CLUSTER_NAMESPACES } from "./fixtures";
 
 /** States in which Rust knows the server's columns: from a list's first page on. */
@@ -129,11 +129,11 @@ export class MockParts {
                 loaded: Math.round(state.loaded / of),
               }
             : state,
-        shown: SHOWS_ROWS.has(state.state),
+        shown: showsRows(state),
       }),
     }));
     const shown = placed.filter((part) => part.shown);
-    const onTheirWay = placed.filter(({ state }) => !REFUSED.has(state.state));
+    const onTheirWay = placed.filter(({ state }) => !isRefused(state));
     return {
       status:
         shown.length > 0

@@ -222,7 +222,11 @@ export function parseWhen(source: string): When {
           regex: new RegExp(literal.text.slice(1, end), flags),
         };
       }
-      default:
+      case "(":
+      case ")":
+      case "!":
+      case "&&":
+      case "||":
         return left;
     }
   };
@@ -245,7 +249,12 @@ export function keysOf(when: When): string[] {
     case "&&":
     case "||":
       return when.terms.flatMap(keysOf);
-    default:
+    case "has":
+    case "==":
+    case "!=":
+    case "<":
+    case ">":
+    case "=~":
       return [when.key];
   }
 }
