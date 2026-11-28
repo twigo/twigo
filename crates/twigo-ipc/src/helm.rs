@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::{
     ColumnValues, DataEntry, Grouping, IpcError, Overview, Sort, SubscriptionId, ViewState,
@@ -27,8 +28,7 @@ use crate::{
 /// request that fails keeps the label's Status. Its batches are
 /// [`ListBatch`](crate::ListBatch)es, and `list_set_window`, `list_set_view`,
 /// `list_ack` and `list_unsubscribe` serve it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseListQuery {
     pub space: String,
@@ -45,8 +45,7 @@ pub struct ReleaseListQuery {
 }
 
 /// One release: the namespace of its Secrets and its name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ReleaseRef {
     pub space: String,
     pub namespace: String,
@@ -55,8 +54,7 @@ pub struct ReleaseRef {
 
 /// What the views of an open release ask for; Rust decodes and sends only
 /// these.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ReleaseParts {
     /// The shown revision's overview, notes and description, on every view.
     pub overview: bool,
@@ -69,8 +67,7 @@ pub struct ReleaseParts {
     pub history: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct OpenRelease {
     pub release: ReleaseRef,
     /// The revision to show; null follows the latest.
@@ -78,8 +75,7 @@ pub struct OpenRelease {
     pub parts: ReleaseParts,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SetReleaseView {
     pub id: SubscriptionId,
     /// The revision to show; null follows the latest.
@@ -90,8 +86,7 @@ pub struct SetReleaseView {
 /// One flush of an open release. Rust sends the next only after the webview
 /// acknowledged this one's `seq`, and coalesces changes meanwhile; a part is
 /// present when it changed, while it is asked for.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ReleaseBatch {
     pub seq: u32,
     /// The state of the Secrets of the release's namespace, as a list's.
@@ -147,8 +142,7 @@ pub struct ReleaseBatch {
 /// whole token replaced by `<hidden>`, but a value shorter than four
 /// characters or with no letter or digit, which stays, as it cannot be told
 /// from the numbers, the words and the punctuation around it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Scrubbed {
     pub text: String,
     /// Something was replaced, which a Reveal of the whole text shows.
@@ -158,8 +152,7 @@ pub struct Scrubbed {
 /// A revision's values as JSON text, in the stored order of their keys: keys,
 /// booleans and nulls as Helm stored them, every string and number as
 /// `<N bytes>`, N the length of its text in UTF-8, a number's as stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ReleaseValues {
     /// What the person set, as `helm get values -o json` prints it: `null`
     /// when they set nothing.
@@ -174,8 +167,7 @@ pub struct ReleaseValues {
 /// its `# Source:` comment kept, and each document Twigo could not read
 /// replaced by its `# Source:` line and a line that says so. Hooks are not in
 /// it, as they are not in Helm's.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ReleaseManifest {
     pub text: String,
     /// In the order they stand.
@@ -186,8 +178,7 @@ pub struct ReleaseManifest {
 
 /// A Secret of a manifest, at the root of its document or inside a List's
 /// `items`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ManifestSecret {
     /// The document's index among those Helm's split gives, from 0.
     pub document: u32,
@@ -203,8 +194,7 @@ pub struct ManifestSecret {
     pub entries: Vec<DataEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct UnreadDocument {
     pub document: u32,
     /// The line of `text` it stands at, from 1.
@@ -214,8 +204,7 @@ pub struct UnreadDocument {
 }
 
 /// A revision as `helm history` prints it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RevisionLine {
     pub revision: u32,
@@ -238,8 +227,7 @@ pub struct RevisionLine {
 }
 
 /// Two revisions of a release, for a comparison.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CompareRevisions {
     pub release: ReleaseRef,
     pub from: u32,
@@ -247,8 +235,7 @@ pub struct CompareRevisions {
     pub part: ComparedPart,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ComparedPart {
     /// The person's values.
@@ -265,16 +252,14 @@ pub enum ComparedPart {
 /// namespace and name, a Secret whose document writes no namespace in its
 /// release's, and a key by the value the server would store,
 /// `stringData`'s over `data`'s.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ComparedRevisions {
     pub from: String,
     pub to: String,
 }
 
 /// A secret-grade part of a revision, which a Reveal shows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -307,8 +292,7 @@ pub enum HelmPart {
 }
 
 /// A map's key or a list's index.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum ValueStep {
     Key(String),

@@ -1,11 +1,11 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// How much a context lets through (ARCHITECTURE 6.4). Rust owns it, and the
 /// webview only shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
     ReadWrite,
@@ -26,8 +26,7 @@ impl Mode {
 /// What a context is marked as, by a person, or by its kubeconfig where that
 /// tightens: Production or Staging; a context nobody marked has none. It
 /// sets the default mode and colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Environment {
     Production,
@@ -37,8 +36,7 @@ pub enum Environment {
 }
 
 /// Where a context's mode comes from, highest first (ARCHITECTURE 6.4).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -59,7 +57,7 @@ pub enum ModeSource {
         file: String,
         pattern: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
+        #[ts(optional)]
         reason: Option<String>,
     },
     /// The person's own protection file, which holds their modes and types,
@@ -86,8 +84,7 @@ pub enum ModeSource {
 
 /// A mode that a kubeconfig, a provider or a type gives, which can only
 /// tighten a context.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Lock {
     pub mode: Mode,
@@ -95,8 +92,7 @@ pub struct Lock {
 }
 
 /// Where a lock comes from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -109,8 +105,7 @@ pub enum LockSource {
 }
 
 /// What a context lets through now, and why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextAccess {
     /// In force now: `guarded` while a `read-only` context is unlocked.
@@ -127,8 +122,7 @@ pub struct ContextAccess {
 /// What the person asks whether they may do in a space, as RBAC names it,
 /// in one namespace or, with none, in all of them and for cluster-scoped
 /// resources.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AccessQuery {
     pub space: String,
     pub namespace: Option<String>,
@@ -136,8 +130,7 @@ pub struct AccessQuery {
 }
 
 /// One thing RBAC may allow: `patch` on `deployments/scale` of `apps`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct Access {
     pub verb: String,
     /// Empty for the core group.
@@ -150,8 +143,7 @@ pub struct Access {
 }
 
 /// What the gate takes a request for (ARCHITECTURE 6.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum RequestClass {
     Read,
@@ -163,8 +155,7 @@ pub enum RequestClass {
 }
 
 /// Why the gate stopped it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum BlockReason {
     /// The context's mode.
@@ -179,8 +170,7 @@ pub enum BlockReason {
 }
 
 /// A request the gate stopped before it left the process.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Blocked {
     pub context: String,

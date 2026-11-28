@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::{ErrorCode, IpcError};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Gvr {
     /// Empty for the core group.
     pub group: String,
@@ -16,8 +16,7 @@ pub struct Gvr {
     pub resource: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ListQuery {
     pub space: String,
@@ -66,8 +65,7 @@ pub struct ListQuery {
 /// order of their values, runs of ASCII digits by their value and ASCII
 /// letters folded, the empty value last, and the rows of each group in
 /// the query's sort.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Grouping {
     /// A column name from [`ListBatch::columns`].
     pub column: String,
@@ -77,30 +75,26 @@ pub struct Grouping {
     pub collapsed: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ColumnValues {
     /// A column name from [`ListBatch::columns`].
     pub column: String,
     pub values: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Sort {
     /// A column name from [`ListBatch::columns`].
     pub column: String,
     pub descending: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct SubscriptionId(pub u32);
 
 /// `start` and `end` index the rows a window reads: every matching row,
 /// or with `group_by` those of the groups not collapsed, in group order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SetWindow {
     pub id: SubscriptionId,
     pub start: u32,
@@ -121,8 +115,7 @@ pub struct SetWindow {
 /// counted and grouped. A change of anything else in a query, the space, the
 /// resource, the namespaces, the selectors or the owners, is a new
 /// subscription.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SetView {
     pub id: SubscriptionId,
@@ -139,8 +132,7 @@ pub struct SetView {
     pub values: Option<ColumnValues>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Ack {
     pub id: SubscriptionId,
     pub seq: u32,
@@ -148,8 +140,7 @@ pub struct Ack {
 
 /// One flush of a subscription. Rust sends the next batch only after the
 /// webview acknowledged this one's `seq`, and coalesces changes meanwhile.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ListBatch {
     pub seq: u32,
     /// The number of the view this batch reflects: that of the last
@@ -176,7 +167,7 @@ pub struct ListBatch {
     pub status: ViewState,
     /// Present in the first batch and whenever a part's state changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
+    #[ts(optional)]
     pub parts: Option<Parts>,
     /// With `count_by`: the matching rows per value of that column, present
     /// in the first batch and whenever a count changes.
@@ -200,8 +191,7 @@ pub struct ListBatch {
 /// The upstreams a list reads: one for the cluster, or one per namespace
 /// (ARCHITECTURE 3.7). A part's rows are in the list once it has listed and
 /// while it is not refused, whatever the other parts are.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Parts {
     pub count: u32,
     /// The parts that are not ready, each with its own state.
@@ -212,8 +202,7 @@ pub struct Parts {
     pub omitted: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct PartState {
     pub part: Part,
     pub state: ViewState,
@@ -223,8 +212,7 @@ pub struct PartState {
 
 /// What one part reads. A webview that meets a kind it does not know
 /// counts the part without naming it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Part {
     Cluster,
@@ -234,8 +222,7 @@ pub enum Part {
 /// What the Metrics API of a context answers. A context that does not
 /// serve it has no metric columns and no usage, and so no state, but for
 /// the one `Absent` says to an open object.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum MetricsState {
     /// It answers, and a row without a sample has none yet; also what a
@@ -251,15 +238,13 @@ pub enum MetricsState {
     Absent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ValueCount {
     pub value: String,
     pub count: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct RowGroup {
     /// The column's text; empty for the rows that have none.
     pub value: String,
@@ -271,8 +256,7 @@ pub struct RowGroup {
     pub counts: Vec<ValueCount>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Window {
     /// An index into the rows the window reads, as in [`SetWindow`].
     pub start: u32,
@@ -280,12 +264,10 @@ pub struct Window {
 }
 
 /// `context/namespace/name`, or `context/name` for cluster-scoped objects.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct RowId(pub String);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Row {
     pub id: RowId,
     /// RFC 3339; the webview renders Age columns from it.
@@ -307,8 +289,7 @@ pub struct Row {
     pub cells: Vec<Cell>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum Cell {
     Null,
@@ -318,8 +299,7 @@ pub enum Cell {
     Text(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Column {
     pub name: String,
@@ -333,8 +313,7 @@ pub struct Column {
     pub prints_duration: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ColumnKind {
     String,
@@ -351,8 +330,7 @@ pub enum ColumnKind {
 }
 
 /// The state of a subscription, or of one part of a list (ARCHITECTURE 3.7).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ViewState {
     /// Waiting for a stream slot on the connection.
@@ -360,7 +338,7 @@ pub enum ViewState {
     Connecting {
         /// The last failure that may pass, which each retry meets.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
+        #[ts(optional)]
         cause: Option<IpcError>,
     },
     Syncing {
@@ -372,7 +350,7 @@ pub enum ViewState {
     Stale {
         /// The last failure that may pass, which each retry meets.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[cfg_attr(feature = "ts", ts(optional))]
+        #[ts(optional)]
         cause: Option<IpcError>,
     },
     Forbidden {

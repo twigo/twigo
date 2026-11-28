@@ -1,11 +1,10 @@
 //! The protocol between the Rust core and the webview. `packages/protocol`
-//! gets its TypeScript types from these, through `typescript`.
+//! gets its TypeScript types from these, through [`typescript`].
 
 mod access;
 mod action;
 mod apply;
 mod approval;
-#[cfg(feature = "ts")]
 pub mod command;
 mod credentials;
 mod diagnostics;
@@ -24,7 +23,6 @@ mod shell;
 mod space;
 mod state;
 mod terminal;
-#[cfg(feature = "ts")]
 mod typescript;
 
 pub use access::{
@@ -86,5 +84,4 @@ pub use terminal::{
     AnswerKubeconfigOffer, KubeconfigNames, KubeconfigOffer, KubeconfigOfferAnswer,
     KubeconfigOfferEvent, KubeconfigOfferId, NewTerminal, ProxyWhy, TerminalKind, TerminalSession,
 };
-#[cfg(feature = "ts")]
 pub use typescript::{error_kinds, typescript};

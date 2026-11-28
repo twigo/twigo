@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// What "Report a Problem" shows (ARCHITECTURE 4.10): facts for the issue and
 /// the log to paste, both redacted in Rust, which the webview never gets
 /// unredacted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Report {
     pub facts: Vec<Fact>,
     /// The last lines of the log as text, one record each, with what a
@@ -14,8 +14,7 @@ pub struct Report {
 }
 
 /// One thing the issue states about this run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Fact {
     pub id: FactId,
     pub label: String,
@@ -24,8 +23,7 @@ pub struct Fact {
     pub optional: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum FactId {
     Twigo,
@@ -38,8 +36,7 @@ pub enum FactId {
 }
 
 /// How many times the redaction hid each kind of thing in the log.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Hidden {
     /// Contexts, clusters, servers, users, namespaces, objects, the account
     /// and emails, each as an alias.
@@ -57,8 +54,7 @@ pub struct Hidden {
 
 /// The new issue's form, filled with the ticked facts; with no facts it is
 /// the bare template.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct OpenIssue {
     /// The ids of the facts the person left ticked: Rust states them again
     /// from this run, so only what it wrote goes in the link.
@@ -66,8 +62,7 @@ pub struct OpenIssue {
 }
 
 /// The text the person sees, to save to a file they choose.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SaveReport {
     pub text: String,
 }

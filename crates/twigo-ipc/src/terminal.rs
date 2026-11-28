@@ -6,12 +6,12 @@
 //! size.
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::SubscriptionId;
 
 /// A terminal to start for `context`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct NewTerminal {
     pub context: String,
     /// What its asks and its offers call it, as its tab does: `Terminal 2`.
@@ -19,8 +19,7 @@ pub struct NewTerminal {
 }
 
 /// A parked terminal, which starts once `shell_open` names it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSession {
     pub id: SubscriptionId,
@@ -34,8 +33,7 @@ pub struct TerminalSession {
 }
 
 /// How a terminal reaches clusters, which its tab shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -51,8 +49,7 @@ pub enum TerminalKind {
 }
 
 /// Why a terminal goes through the policy proxy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ProxyWhy {
     /// Its context was not `read-write` when it started, unlocked included.
@@ -64,14 +61,12 @@ pub enum ProxyWhy {
     PolicyFile,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct KubeconfigOfferId(pub u32);
 
 /// Entries a tool wrote into a terminal's own kubeconfig, such as `aws eks
 /// update-kubeconfig` does, offered for moving into the user's kubeconfig.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct KubeconfigOffer {
     pub id: KubeconfigOfferId,
@@ -98,16 +93,14 @@ pub struct KubeconfigOffer {
 }
 
 /// Names of a kubeconfig's entries, by section.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct KubeconfigNames {
     pub contexts: Vec<String>,
     pub clusters: Vec<String>,
     pub users: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "event",
     rename_all = "camelCase",
@@ -128,16 +121,14 @@ pub enum KubeconfigOfferEvent {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum KubeconfigOfferAnswer {
     Move,
     Dismiss,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AnswerKubeconfigOffer {
     pub id: KubeconfigOfferId,
     /// The revision of the offer the person answered: an answer to another

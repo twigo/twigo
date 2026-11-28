@@ -4,6 +4,7 @@
 //! the plan by its id with what proves the friction was met.
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::{
     Environment, Gvr, HelmPart, IpcError, Mode, ObjectRef, PreviewId, ShellKind, ShellTarget,
@@ -11,8 +12,7 @@ use crate::{
 };
 
 /// An object of a space, by its resource as discovery names it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ResourceRef {
     pub gvr: Gvr,
     pub namespaced: bool,
@@ -22,8 +22,7 @@ pub struct ResourceRef {
 }
 
 /// What a person asks a command to do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "action",
     rename_all = "camelCase",
@@ -112,14 +111,12 @@ pub enum PlanRequest {
     StartOver,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct PlanId(pub u32);
 
 /// What a command will do, for the person to confirm. It runs only by its
 /// id, once, on the cluster it was planned for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub id: PlanId,
@@ -148,8 +145,7 @@ pub struct Plan {
 }
 
 /// The context a plan acts on, with its type and mode as it was planned.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PlanContext {
     pub name: String,
     pub environment: Option<Environment>,
@@ -157,8 +153,7 @@ pub struct PlanContext {
 }
 
 /// Objects that one thing happens to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Affected {
     /// What happens to them: `With it go`, `Evicts`.
     pub title: String,
@@ -167,8 +162,7 @@ pub struct Affected {
 
 /// What a person goes through before a plan runs, by what it risks and the
 /// context's mode (ARCHITECTURE 6.4).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Friction {
     /// It runs as asked.
@@ -182,8 +176,7 @@ pub enum Friction {
 }
 
 /// Runs a plan, with what its friction asks for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Execute {
     pub plan: PlanId,
     /// What the person typed, for a `typed` friction.
@@ -192,8 +185,7 @@ pub struct Execute {
 
 /// How a running plan goes, over its channel; every kind but `running` is
 /// the last.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "state",
     rename_all = "camelCase",

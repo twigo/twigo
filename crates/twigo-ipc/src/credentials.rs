@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::IpcError;
 
 /// An exec credential plugin as the kubeconfig names it (ARCHITECTURE 6.2).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecPlugin {
     pub command: String,
@@ -18,16 +18,14 @@ pub struct ExecPlugin {
     pub signs_in: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EnvVar {
     pub name: String,
     pub value: String,
 }
 
 /// How a context gets its credentials.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ContextAuth {
     /// No plugin: a token, a certificate or nothing, from the kubeconfig.
@@ -42,8 +40,7 @@ pub enum ContextAuth {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "state",
     rename_all = "camelCase",
@@ -77,8 +74,7 @@ pub enum PluginStatus {
 
 /// The plugins the kubeconfigs name that the person has not trusted, for
 /// the review on the first start.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ExecReview {
     /// The person has answered a review before, so a new plugin asks only
     /// when it is about to run.
@@ -86,8 +82,7 @@ pub struct ExecReview {
     pub plugins: Vec<ReviewedPlugin>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ReviewedPlugin {
     pub plugin: ExecPlugin,
     /// The contexts that use it.
