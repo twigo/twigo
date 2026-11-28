@@ -58,6 +58,7 @@ use twigo_kube::apply::{
     comparable_with_owners, merge_patch, still_has, without,
 };
 use twigo_kube::client::{Clients, Server};
+use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;
 use twigo_kube::openapi::Document;
 use twigo_policy::friction::Risk;
@@ -313,15 +314,12 @@ fn manifest_target(
     let api_version = edited["apiVersion"].as_str().unwrap_or_default();
     let (group, version) = api_version.rsplit_once('/').unwrap_or(("", api_version));
     let kind = edited["kind"].as_str().unwrap_or_default();
-    let resource = resources
-        .iter()
-        .find(|resource| resource.gvr.group == group && resource.kind == kind)
-        .ok_or_else(|| {
-            IpcError::new(
-                ErrorCode::ApplyKindNotServed,
-                format!("the cluster serves no {kind} in {api_version}"),
-            )
-        })?;
+    let resource = served(resources, None, edited).ok_or_else(|| {
+        IpcError::new(
+            ErrorCode::ApplyKindNotServed,
+            format!("the cluster serves no {kind} in {api_version}"),
+        )
+    })?;
     let name = edited["metadata"]["name"]
         .as_str()
         .filter(|name| !name.is_empty())
@@ -340,6 +338,29 @@ fn manifest_target(
         name,
     )?;
     Ok((target, has_status(resource)))
+}
+
+/// What `resources` serve of the object `opened` names, or else of the
+/// manifest's apiVersion and kind.
+fn served<'a>(
+    resources: &'a [Served],
+    opened: Option<&Target>,
+    edited: &Value,
+) -> Option<&'a Served> {
+    match opened {
+        Some(target) => resources.iter().find(|resource| {
+            resource.gvr.group == target.resource.group
+                && resource.gvr.resource == target.resource.resource
+        }),
+        None => {
+            let api_version = edited["apiVersion"].as_str().unwrap_or_default();
+            let group = api_version.rsplit_once('/').map_or("", |(group, _)| group);
+            let kind = edited["kind"].as_str().unwrap_or_default();
+            resources
+                .iter()
+                .find(|resource| resource.gvr.group == group && resource.kind == kind)
+        }
+    }
 }
 
 fn has_status(resource: &Served) -> bool {
@@ -620,25 +641,31 @@ pub(crate) async fn preview(
         .clients(&context)
         .await
         .map_err(|error| IpcError::from(&error))?;
-    let mut followed = core.followed(&context).await.follow();
-    let resources = loop {
-        match followed.next().await {
-            Some(Discovered::Ready { resources, .. }) => break resources,
-            Some(Discovered::Failed { error }) => return Err(error),
+    let mut follower = core.followed(&context).await.follow();
+    let followed = loop {
+        match follower.next().await {
+            Some(Discovered::Ready { resources, .. }) => break Some(resources),
+            Some(Discovered::Failed { .. }) => break None,
             Some(Discovered::Pending { .. }) => {}
             None => return Err(IpcError::panicked("following this context's resources")),
         }
     };
+    // The follower fetches a while after a CRD changes, or each minute for one who may not list
+    // CRDs, and answers a failed credential until it fetches again: the server is asked anew.
+    let resources = match followed {
+        Some(resources) if served(&resources, opened_target.as_ref(), &edited).is_some() => {
+            resources
+        }
+        _ => Discovery::refresh(&clients.api, None)
+            .await
+            .map_err(|error| IpcError::from(&error))?
+            .expect("discovery asked with no cached answer is answered")
+            .resources(),
+    };
 
     let (target, status_subresource) = match opened_target {
         Some(target) => {
-            let status = resources
-                .iter()
-                .find(|resource| {
-                    resource.gvr.group == target.resource.group
-                        && resource.gvr.resource == target.resource.resource
-                })
-                .is_some_and(has_status);
+            let status = served(&resources, Some(&target), &edited).is_some_and(has_status);
             (target, status)
         }
         None => manifest_target(context.clone(), &resources, &edited)?,
