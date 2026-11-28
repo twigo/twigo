@@ -2,6 +2,7 @@
 paths:
   - "crates/twigo-keyboard/**"
   - "packages/protocol/src/mock/layouts/**"
+  - ".github/workflows/rust.yml"
 ---
 
 # Checks and gotchas: twigo-keyboard

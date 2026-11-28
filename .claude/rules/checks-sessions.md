@@ -1,6 +1,7 @@
 ---
 paths:
   - "crates/twigo-sessions/**"
+  - ".github/workflows/rust.yml"
 ---
 
 # Checks and gotchas: twigo-sessions

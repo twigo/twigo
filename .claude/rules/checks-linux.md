@@ -4,6 +4,7 @@ paths:
   - "crates/twigo-netmon/**"
   - "crates/twigo-env/**"
   - "crates/twigo-sessions/**"
+  - ".github/workflows/rust.yml"
 ---
 
 # Checks and gotchas: Linux

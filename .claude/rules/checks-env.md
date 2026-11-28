@@ -1,6 +1,7 @@
 ---
 paths:
   - "crates/twigo-env/**"
+  - ".github/workflows/rust.yml"
 ---
 
 # Checks and gotchas: twigo-env
