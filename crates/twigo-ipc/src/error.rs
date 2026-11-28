@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::Blocked;
 
@@ -10,7 +9,8 @@ use crate::Blocked;
 /// which retries, sign-ins and refusals branch on; `message` is for people
 /// and is never matched. The core branches on `kind`, the webview on `code`
 /// where one condition matters and on `kind` where a class does.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[non_exhaustive]
 pub struct IpcError {
     pub code: ErrorCode,
@@ -19,11 +19,11 @@ pub struct IpcError {
     /// With `permissions`: the mode and its source, when the gate stopped a
     /// request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub blocked: Option<Box<Blocked>>,
     /// With a request the API server answered: its status, as data.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub server: Option<ServerStatus>,
 }
 
@@ -64,7 +64,8 @@ impl From<Blocked> for IpcError {
 /// What the API server said of a request it refused, beside Twigo's own
 /// code. The reason is the server's, an open set that an aggregated API or
 /// a webhook may answer any string for, so it is never a Twigo code.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ServerStatus {
     /// The `reason` of the `Status`: `Forbidden`, `AlreadyExists`, `Invalid`;
     /// empty when the server gave none.
@@ -73,7 +74,8 @@ pub struct ServerStatus {
 }
 
 /// One cause of an `Invalid` status, as kubectl prints it: `field: message`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ServerCause {
     pub reason: String,
     /// `spec.replicas`; empty when the cause names no field.
@@ -81,7 +83,8 @@ pub struct ServerCause {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorKind {
     InvalidInput,
@@ -107,7 +110,8 @@ macro_rules! error_codes {
         /// reused or removed: a code that no site builds any more stays, as a
         /// report or an issue may still name it. The test `error_codes` pins
         /// every name and kind.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
         pub enum ErrorCode {
             $($(#[$doc])* #[serde(rename = $wire)] $variant,)*
         }

@@ -4,26 +4,27 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use ts_rs::TS;
 
 use crate::ResourceRef;
 
 /// What a preview prepared, kept in Rust for the window that asked until a
 /// plan takes it (`PlanRequest::Apply`) or the window goes; a newer preview
 /// of the same object replaces it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PreviewId(pub u32);
 
 /// The object as it was opened, which an edit is measured against. Its
 /// `lock` is apart from `base`: "Keep mine" after a change on the server
 /// diffs against the old base and locks to the new version, since diffing
 /// against the new live object would revert the other writer's change.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct OpenedEdit {
     pub target: ResourceRef,
     /// The object as the webview received it: without managedFields, a
     /// Secret's values masked.
-    #[ts(type = "unknown")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub base: Value,
     /// The `resourceVersion` to hold the apply to.
     pub lock: String,
@@ -31,20 +32,21 @@ pub struct OpenedEdit {
     /// mine" locks to a newer version than the one edited, and this is what
     /// says a later status write changed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "unknown")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
     pub locked: Option<Value>,
 }
 
 /// An edit to preview, parsed by the webview's YAML parser, so there is one
 /// YAML dialect.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ApplyRequest {
     pub space: String,
     /// The object it edits; none for a new manifest, whose object is its
     /// whole configuration and whose resource comes from discovery.
     pub opened: Option<OpenedEdit>,
     /// The object as the person left it.
-    #[ts(type = "unknown")]
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub edited: Value,
     /// Answer conflicts by taking the fields.
     pub force: bool,
@@ -54,7 +56,8 @@ pub struct ApplyRequest {
 }
 
 /// A field another manager owns that an apply would change.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ApplyConflict {
     /// As the server names it: `.spec.replicas`.
     pub path: String,
@@ -62,7 +65,8 @@ pub struct ApplyConflict {
 }
 
 /// How an edit that can go is sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ApplyStrategy {
     /// A server-side apply, and a merge patch for what it leaves.
@@ -73,7 +77,8 @@ pub enum ApplyStrategy {
 }
 
 /// What a dry-run found; a closed set, so the webview cannot miss a case.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     tag = "state",
     rename_all = "camelCase",
@@ -91,9 +96,9 @@ pub enum ApplyPreviewed {
     Ready {
         id: PreviewId,
         /// Null for a manifest of a new object.
-        #[ts(type = "unknown")]
+        #[cfg_attr(feature = "ts", ts(type = "unknown"))]
         live: Value,
-        #[ts(type = "unknown")]
+        #[cfg_attr(feature = "ts", ts(type = "unknown"))]
         result: Value,
         warnings: Vec<String>,
         /// What goes by a merge patch: a separate step after a

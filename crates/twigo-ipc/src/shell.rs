@@ -5,12 +5,12 @@
 //! each frame an `ArrayBuffer`, and its [`ShellEvent`]s in the same order.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::{IpcError, SubscriptionId};
 
 /// A pod a shell may be opened in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ShellPod {
     pub space: String,
     pub namespace: String,
@@ -18,7 +18,8 @@ pub struct ShellPod {
 }
 
 /// The containers of a pod a shell can reach, those that run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ShellContainers {
     pub containers: Vec<String>,
     /// The one its `kubectl.kubernetes.io/default-container` annotation
@@ -26,7 +27,8 @@ pub struct ShellContainers {
     pub default: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ShellTarget {
     pub space: String,
     pub namespace: String,
@@ -34,7 +36,8 @@ pub struct ShellTarget {
     pub container: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ShellKind {
     /// Runs a new shell in the container.
@@ -44,7 +47,8 @@ pub enum ShellKind {
 }
 
 /// Starts the session a plan's run answered with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct OpenShell {
     pub id: SubscriptionId,
     pub cols: u16,
@@ -53,13 +57,15 @@ pub struct OpenShell {
 
 /// What the person typed or pasted, in the order the webview sends it, one
 /// call at a time.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ShellInput {
     pub id: SubscriptionId,
     pub data: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ShellResize {
     pub id: SubscriptionId,
     pub cols: u16,
@@ -67,7 +73,8 @@ pub struct ShellResize {
 }
 
 /// How many bytes of output the terminal has parsed since the last ack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ShellAck {
     pub id: SubscriptionId,
     pub bytes: u32,
@@ -77,7 +84,8 @@ pub struct ShellAck {
 /// that ended. A session cut short by `relocked`, or by a `connectionLost`
 /// from a wake, a moved route or replaced clients, sends only the output it
 /// had gathered.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     tag = "state",
     rename_all = "camelCase",
@@ -94,7 +102,8 @@ pub enum ShellEvent {
 }
 
 /// Why a session ended; none can resume, as an exec cannot.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     tag = "reason",
     rename_all = "camelCase",
@@ -131,6 +140,6 @@ pub enum ShellEnd {
 
 /// What a session's channel carries: its output as bytes, and its events.
 /// Only TypeScript reads this type, which Rust sends as two kinds of body.
-#[derive(TS)]
-#[ts(type = "ArrayBuffer | ShellEvent")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(type = "ArrayBuffer | ShellEvent"))]
 pub struct ShellMessage;

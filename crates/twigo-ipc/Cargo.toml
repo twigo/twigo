@@ -11,7 +11,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+ts = ["dep:ts-rs"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-ts-rs.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+twigo-ipc = { workspace = true, features = ["ts"] }

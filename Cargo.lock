@@ -6122,6 +6122,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+ "twigo-ipc",
 ]
 
 [[package]]

@@ -3,12 +3,12 @@
 //! lists are (3.5).
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::{Gvr, IpcError, MetricsState, SubscriptionId, ViewState};
 
 /// Names one object of a space.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectQuery {
     pub space: String,
@@ -26,7 +26,8 @@ pub struct ObjectQuery {
 /// view is shown, for the manifest while the YAML view is shown or, in an
 /// editor, an edit is held, and for the usage only of a pod or a node, on the
 /// Overview, in a visible window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ObjectParts {
     /// The Overview document, its events included: Rust watches the object's
     /// events for as long as it is asked, whichever view is shown.
@@ -44,13 +45,15 @@ pub struct ObjectParts {
     pub usage: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct OpenObject {
     pub object: ObjectQuery,
     pub parts: ObjectParts,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SetParts {
     pub id: SubscriptionId,
     pub parts: ObjectParts,
@@ -58,7 +61,8 @@ pub struct SetParts {
 
 /// Asks for the values of a ConfigMap's keys, which its Overview lists with
 /// their sizes only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GetValues {
     pub id: SubscriptionId,
     pub keys: Vec<String>,
@@ -66,7 +70,8 @@ pub struct GetValues {
 
 /// One flush of an open object. Rust sends the next only after the webview
 /// acknowledged this one's `seq`, and coalesces changes meanwhile.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ObjectBatch {
     pub seq: u32,
     pub status: ViewState,
@@ -97,7 +102,8 @@ pub struct ObjectBatch {
 }
 
 /// What a pod or a node uses, from the sample its list's rows show.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Usage {
     pub state: MetricsState,
     /// True in a usage sent before the request that serves the object has
@@ -126,7 +132,8 @@ pub struct Usage {
     pub containers: Vec<ContainerUsage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ContainerUsage {
     pub name: String,
     pub cpu: Measure,
@@ -134,7 +141,8 @@ pub struct ContainerUsage {
 }
 
 /// One resource, in nanocores for CPU and bytes for memory.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Measure {
     /// Null without a sample.
     pub used: Option<i64>,
@@ -150,7 +158,8 @@ pub struct Measure {
 
 /// An object described for people: what its header says, then sections in
 /// their order, each a list of blocks from a closed set (ARCHITECTURE 4.3).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Overview {
     pub header: Header,
     pub sections: Vec<Section>,
@@ -158,7 +167,8 @@ pub struct Overview {
 
 /// What the object's page says around its name and under its views, the
 /// same in the inspector and on the full page.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Header {
     /// The controller at the top of its owners: a pod's Deployment through
     /// its ReplicaSet, a Job's CronJob. The direct controller while the one
@@ -188,14 +198,16 @@ pub struct Header {
 }
 
 /// A cell the server printed for an object, as text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Printed {
     pub column: String,
     pub value: String,
 }
 
 /// One cell of the vitals strip, such as `Restarts` `4` `11 d ago`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Vital {
     pub label: String,
     /// Toned only when it is abnormal.
@@ -204,7 +216,8 @@ pub struct Vital {
     pub note: Vec<Span>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Section {
     /// Stable, such as `core.metadata`; folding is kept by it.
     pub id: String,
@@ -220,7 +233,8 @@ pub struct Section {
     pub blocks: Vec<Block>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum Fold {
     /// Open, as the sections a triage reads first are.
@@ -232,7 +246,8 @@ pub enum Fold {
     Finding,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Block {
     Fields {
@@ -270,7 +285,8 @@ pub enum Block {
     List(EmbeddedList),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Finding {
     /// Danger for what keeps the object from working, warning for what
     /// may.
@@ -287,7 +303,8 @@ pub struct Finding {
     pub logs: Option<FindingLogs>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FindingLogs {
     pub container: String,
@@ -299,7 +316,8 @@ pub struct FindingLogs {
     pub last_line: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Span {
     Text {
@@ -315,7 +333,8 @@ pub enum Span {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Container {
     pub name: String,
     pub role: ContainerRole,
@@ -340,7 +359,8 @@ pub struct Container {
     pub mounts: Vec<Field>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ContainerRole {
     Init,
@@ -350,7 +370,8 @@ pub enum ContainerRole {
     Ephemeral,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ContainerState {
     /// "Running", "Waiting · CrashLoopBackOff", "Terminated · Completed".
     pub text: String,
@@ -363,7 +384,8 @@ pub struct ContainerState {
 
 /// A list of objects of one resource, run as any list is: the webview
 /// subscribes with it in the object's space.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct EmbeddedList {
     pub gvr: Gvr,
@@ -378,7 +400,8 @@ pub struct EmbeddedList {
 }
 
 /// An object's events, newest first.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EventList {
     pub events: Vec<ObjectEvent>,
     /// They have been listed, so that an empty list means there are none:
@@ -390,7 +413,8 @@ pub struct EventList {
     pub unavailable: Option<IpcError>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Field {
     pub label: String,
     pub value: Value,
@@ -399,7 +423,8 @@ pub struct Field {
     pub default: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Value {
     Text {
@@ -435,7 +460,8 @@ pub enum Value {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum Tone {
     Neutral,
@@ -444,13 +470,15 @@ pub enum Tone {
     Danger,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Label {
     pub key: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Condition {
     #[serde(rename = "type")]
@@ -471,7 +499,8 @@ pub struct Condition {
     pub explained: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DataEntry {
     pub key: String,
     pub bytes: u64,
@@ -479,7 +508,8 @@ pub struct DataEntry {
     pub binary: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TreeNode {
     /// A map's key, or a list item's name, else its index.
     pub key: String,
@@ -489,7 +519,8 @@ pub struct TreeNode {
     pub value: TreeValue,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TreeValue {
     Scalar { text: String },
@@ -497,7 +528,8 @@ pub enum TreeValue {
     List { items: Vec<TreeNode> },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectEvent {
     /// Normal or Warning.
@@ -519,7 +551,8 @@ pub struct ObjectEvent {
 
 /// An object a link points at, by kind: the webview finds its resource
 /// through discovery.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ObjectRef {
     /// Empty for the core group.
     pub group: String,
@@ -531,7 +564,8 @@ pub struct ObjectRef {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Related {
     pub owners: Vec<RelatedObject>,
     pub owned: Vec<RelatedObject>,
@@ -539,7 +573,8 @@ pub struct Related {
     pub unavailable: Option<IpcError>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RelatedObject {
     pub target: ObjectRef,
     /// The owner reference that ties them is the controller's.

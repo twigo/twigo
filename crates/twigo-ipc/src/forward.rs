@@ -4,17 +4,18 @@
 //! window follows every space's forwards with `forwards_watch`.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::{Gvr, IpcError};
 
 /// Unique in the app and kept across restarts, as a `pf://` tab names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ForwardId(pub u32);
 
 /// What a forward reaches: a pod, a Service, or a Deployment, ReplicaSet,
 /// StatefulSet or DaemonSet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ForwardTarget {
     pub space: String,
     pub gvr: Gvr,
@@ -23,7 +24,8 @@ pub struct ForwardTarget {
 }
 
 /// The TCP ports of a target, in the order of its spec.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ForwardPorts {
     /// The target's kind, as its tab and its row say it: `Service`.
     pub kind: String,
@@ -34,7 +36,8 @@ pub struct ForwardPorts {
     pub default: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ForwardPort {
     /// What a start names: a Service's port, or a container's.
@@ -55,7 +58,8 @@ pub struct ForwardPort {
     pub forward: Option<ForwardId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct StartForward {
     pub target: ForwardTarget,
     /// A `port` of the target's [`ForwardPorts`].
@@ -71,13 +75,15 @@ pub struct StartForward {
 /// choice may take one that answered 404. One that its context's mode
 /// refuses, or whose context no source lists, answers that error and stays as
 /// it was: stopped, or failed with the refusal, on its port.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ResumeForward {
     pub id: ForwardId,
     pub local: Option<u16>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     tag = "outcome",
     rename_all = "camelCase",
@@ -104,7 +110,8 @@ pub enum ForwardStarted {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum BusyWhy {
     /// Another process, or another forward, listens on it.
@@ -113,7 +120,8 @@ pub enum BusyWhy {
     NotPermitted,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Forward {
     pub id: ForwardId,
@@ -153,7 +161,8 @@ pub struct Forward {
     pub failure: Option<IpcError>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     tag = "state",
     rename_all = "camelCase",
@@ -205,7 +214,8 @@ pub enum ForwardState {
     Stopped,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(
     tag = "event",
     rename_all = "camelCase",

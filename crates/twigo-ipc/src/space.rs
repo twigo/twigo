@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::{ContextAccess, IpcError};
 
 /// A workbench space: one context or a group of them (ARCHITECTURE 4.2).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Space {
     pub id: String,
     pub name: String,
@@ -14,7 +14,8 @@ pub struct Space {
 }
 
 /// What the catalog's sources list, and what they could not.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Catalog {
     pub contexts: Vec<Context>,
     /// Files that exist but could not be read or merged, whose contexts are
@@ -22,7 +23,8 @@ pub struct Catalog {
     pub failures: Vec<CatalogFailure>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct CatalogFailure {
     /// The file, as a person names it: `~/.kube/config`.
     pub source: String,
@@ -30,7 +32,8 @@ pub struct CatalogFailure {
 }
 
 /// A context the catalog lists.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Context {
     pub name: String,
     /// From the `twigo` extension of the kubeconfig context; none by default.
@@ -52,7 +55,8 @@ pub struct Context {
     pub problem: Option<IpcError>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ContextColor {
     Red,
