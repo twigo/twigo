@@ -19,6 +19,9 @@ export const MARKED_DELETE = "marked.capability.delete";
 const DELETE = `${OWN}delete`;
 /** Beside a list's own entry, the entry of its marked rows. */
 const MARKED = "#marked";
+/** How long the cursor rests on a row before its reviews are asked, so that a held key asks about the row it stops on. */
+export const CURSOR_REST_MS = 200;
+
 /** And the entry of the row the pointer rests on, one row at a time. */
 const HOVERED = "#hovered";
 /** How long a no holds before the list asks again, as Rust's `cluster::REFUSED_FOR`. */

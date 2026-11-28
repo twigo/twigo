@@ -8,7 +8,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AccessQuery, ResourceRef } from "@twigo/protocol";
 import { createMockBackend, protect } from "@twigo/protocol/mock";
-import { notify, REST_MS } from "@twigo/ui";
+import { notify } from "@twigo/ui";
 import type { Lookup, Workbench } from "@twigo/workbench";
 import { tabsIn, toastWords } from "@twigo/workbench/testing";
 import {
@@ -18,7 +18,7 @@ import {
   settle,
   withScreenSize,
 } from "../test/workbench";
-import { REFUSED_MS } from "./capabilities";
+import { CURSOR_REST_MS, REFUSED_MS } from "./capabilities";
 import { canShell } from "./exec/kinds";
 import { canForward } from "./forward/kinds";
 import { logsKind } from "./logs/entries";
@@ -296,6 +296,8 @@ test("⌘⌫ with marked rows deletes those rows", async () => {
   expect(workbench.keys.lookup(main)("listMarked")).toBe(false);
 });
 
+const KEY_REPEAT_MS = 90;
+
 test("a cursor that runs down the rows asks about the row it stops on, and about each row that it rests on", async () => {
   const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
   const invoke = vi.spyOn(workbench.backend, "invoke");
@@ -313,8 +315,9 @@ test("a cursor that runs down the rows asks about the row it stops on, and about
     );
   for (let press = 0; press < 4; press++) {
     fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
-    await act(() => vi.advanceTimersByTimeAsync(REST_MS / 3));
+    await act(() => vi.advanceTimersByTimeAsync(KEY_REPEAT_MS));
   }
+  await act(() => vi.advanceTimersByTimeAsync(CURSOR_REST_MS));
   await settle(2);
   const stopped = screen
     .getAllByRole("row")
@@ -326,6 +329,7 @@ test("a cursor that runs down the rows asks about the row it stops on, and about
 
   for (let press = 0; press < 2; press++) {
     fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
+    await act(() => vi.advanceTimersByTimeAsync(CURSOR_REST_MS));
     await settle(2);
   }
   expect(asked()).toHaveLength(3);

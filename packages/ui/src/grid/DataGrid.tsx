@@ -59,8 +59,8 @@ const BAND_ENDS = "bg-(--band) bg-(image:--row-hover-layer)";
 const MARK_CELL = "flex justify-center";
 const MARK_CELL_REVEALING = `${MARK_CELL} [&>button]:opacity-0 group-hover/row:[&>button]:opacity-100 focus-within:[&>button]:opacity-100`;
 const MARK_HEADER_HELD = `${MARK_CELL} sticky left-0 z-20 bg-inherit`;
-/** How long the pointer rests on a row before its icons show, so that a pass over the rows shows none, and how long the cursor rests before what asks about its row. */
-export const REST_MS = 60;
+/** How long the pointer rests on a row before its icons show, so that a pass over the rows shows none. */
+const HOVER_MS = 60;
 
 /** How far the icons reach into the actions column: they end 2 px before the ⋯ button, which sits 4 px inside it. */
 const ICONS_REACH = 2;
@@ -1017,7 +1017,7 @@ function DataRow({
     if (!pointed) return;
     const timer = setTimeout(() => {
       setRested(true);
-    }, REST_MS);
+    }, HOVER_MS);
     return () => {
       clearTimeout(timer);
     };

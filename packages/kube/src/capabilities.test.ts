@@ -1,7 +1,11 @@
 import { expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
-import { REST_MS } from "@twigo/ui";
-import { accessOf, Capabilities, REFUSED_MS } from "./capabilities";
+import {
+  accessOf,
+  Capabilities,
+  CURSOR_REST_MS,
+  REFUSED_MS,
+} from "./capabilities";
 
 const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
 
@@ -590,18 +594,18 @@ test("a cursor that moves over rows asks once, for the row it stops on, and each
         { namespace: "shop", name },
         keys,
         BASIS,
-        REST_MS,
+        CURSOR_REST_MS,
       );
     };
     move("a");
-    await vi.advanceTimersByTimeAsync(REST_MS);
+    await vi.advanceTimersByTimeAsync(CURSOR_REST_MS);
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(allowed()).toBe(false);
 
     for (const name of ["b", "c", "d"]) {
       move(name);
       expect(allowed()).toBe(true);
-      await vi.advanceTimersByTimeAsync(REST_MS - 1);
+      await vi.advanceTimersByTimeAsync(CURSOR_REST_MS - 1);
     }
     expect(invoke).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -613,7 +617,7 @@ test("a cursor that moves over rows asks once, for the row it stops on, and each
 
     move("a");
     capabilities.closed("pods");
-    await vi.advanceTimersByTimeAsync(REST_MS * 2);
+    await vi.advanceTimersByTimeAsync(CURSOR_REST_MS * 2);
     expect(invoke).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
