@@ -164,7 +164,6 @@ async fn shell_environment_retry(app: State<'_, App>) -> Result<(), IpcError> {
 /// credentials and of the active space's resources.
 struct App {
     core: Arc<Core>,
-    supervisor: JoinHandle<()>,
     contexts: Followers,
     problems: Followers,
     auth: Followers,
@@ -193,6 +192,9 @@ impl App {
         self.core.set_focused(!windows.is_empty());
     }
 }
+
+/// The task of the core's duties, which the exit ends before the sessions.
+struct Duties(JoinHandle<()>);
 
 #[tauri::command]
 fn problems_watch(
@@ -1039,28 +1041,28 @@ fn main() {
                     &PolicyFile::default_path(),
                 );
                 fatal.ready(app.handle(), &core);
-                let supervisor = tauri::async_runtime::spawn(core.start(
+                app.manage(Shell {
+                    followers: Followers::default(),
+                });
+                app.manage(App {
+                    core: Arc::clone(&core),
+                    contexts: Followers::default(),
+                    problems: Followers::default(),
+                    auth: Followers::default(),
+                    resources: Followers::default(),
+                    focused: Mutex::default(),
+                });
+                // Before the duties, so that the fatal path of one that panics
+                // at once finds the window to ask in.
+                main_window::build(app)?;
+                app.manage(Duties(tauri::async_runtime::spawn(core.start(
                     explicit_kubeconfig(),
                     Some(twigo_netmon::Watch::start),
                     {
                         let fatal = fatal.clone();
                         move |why| fatal.run(&why.to_string())
                     },
-                ));
-                app.manage(Shell {
-                    followers: Followers::default(),
-                });
-                let app_state = App {
-                    core,
-                    supervisor,
-                    contexts: Followers::default(),
-                    problems: Followers::default(),
-                    auth: Followers::default(),
-                    resources: Followers::default(),
-                    focused: Mutex::default(),
-                };
-                app.manage(app_state);
-                main_window::build(app)?;
+                ))));
                 Ok(())
             }
         })
@@ -1167,8 +1169,8 @@ fn main() {
         // sends every change at once and this writes them.
         RunEvent::Exit => {
             fatal.ending();
+            app.state::<Duties>().0.abort();
             let state = app.state::<App>();
-            state.supervisor.abort();
             // On its own, so that a poisoned lock here leaves the flush to
             // run, for the restart a fatal path asked for too.
             if catch_unwind(AssertUnwindSafe(|| state.core.shutdown())).is_err() {

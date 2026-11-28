@@ -203,6 +203,7 @@ The hook of `twigo-log` records every panic first (4.10).
   Before it asks it rechecks every forward against its mode itself, since the forwards' modes duty that would may be the one that died: a forward the mode now refuses fails and ends its connections, and where that recheck panics every forward closes, as at a quit.
   The dialog is a sheet on Twigo's focused window, or its main one, which blocks that window and ends with it.
   With it up, the app menu's Quit did nothing in a check build (macOS 27.2.1, 2026-11-22), so the sheet's own Quit is the way out.
+  `setup` builds the main window before the core's duties start, so the fatal path of a duty that panics at once has it to ask in.
   Where no window is left, as when the last one's `Destroyed` handler panicked, Twigo is ending already: the fatal path writes the state and asks nothing, since the dialog without a parent is the system's own alert, which would outlive Twigo.
   Either answer leaves a line in the log and writes the state first, and Restart asks Tauri to restart: spaces and forwards come back as they do at any start.
   An answer that comes once Twigo has begun to end does nothing, so an exit never turns into a restart.
@@ -2004,7 +2005,7 @@ What a person needs when something goes wrong, and what a bug report holds, star
 - **The panic hook.**
   `twigo-log` installs it first in `main`, after the `--dump-env` copy has returned, since that copy never opens the log.
   A panic writes one record in the log's own shape: the time, the thread's name, the tokio task's id where the panic is in one, the location, the message, a backtrace and Twigo's version.
-  The log opens first thing in `setup`, and the main window is built last, so a window that cannot be built leaves its panic's record in the log, and only a panic before `setup` goes to stderr alone.
+  The log opens first thing in `setup`, and the main window is built once the app's state is managed, so a window that cannot be built leaves its panic's record in the log, and only a panic before `setup` goes to stderr alone.
   A debug build also calls the hook it replaced, so the terminal of `pnpm tauri dev` still prints.
   The hook never panics, which would abort the process, and waits only a moment for the log's lock, since the panicking thread may hold it.
 - **What never reaches it.**

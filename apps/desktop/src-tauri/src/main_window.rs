@@ -1,5 +1,5 @@
-//! The main window: built at the end of `setup`, once the log is open and the
-//! app's state is managed, and kept on the app's own pages.
+//! The main window: built in `setup` once the log is open and the app's state
+//! is managed, before the core's duties start, and kept on the app's own pages.
 
 use tauri::{App, Runtime, Url, WebviewWindowBuilder};
 
