@@ -725,7 +725,10 @@ async fn an_events_upstream_follows_the_events_of_one_object() {
             &live.context,
             resource,
             Some(namespace.clone()),
-            Some(format!("regarding.uid={first}")),
+            Selectors {
+                field: Some(format!("regarding.uid={first}")),
+                label: None,
+            },
         )
         .unwrap();
     until(&mut selected, |events| {

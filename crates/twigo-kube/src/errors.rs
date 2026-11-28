@@ -246,6 +246,7 @@ fn plugin_code(error: &RunError) -> ErrorCode {
         RunError::Timeout { .. } => ErrorCode::CredentialsPluginTimeout,
         RunError::NotFound(_) => ErrorCode::CredentialsPluginMissing,
         RunError::Cancelled(_) => ErrorCode::CredentialsPluginCancelled,
+        RunError::Panicked(_) => ErrorCode::InternalPanic,
         _ => ErrorCode::CredentialsPluginFailed,
     }
 }

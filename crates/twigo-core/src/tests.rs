@@ -102,6 +102,70 @@ async fn the_catalog_follows_the_login_shell_and_tells_the_store() {
     assert!(space["missing_since"].is_string(), "{space}");
 }
 
+#[tokio::test]
+async fn a_resolution_that_panics_leaves_twigo_s_own_environment_and_a_retry_resolves() {
+    twigo_panic::inject::arm("shell environment", 1);
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own");
+    let shell = dir.path().join("shell");
+    std::fs::write(
+        &own,
+        "contexts: [{ name: kind-own, context: { cluster: c } }]",
+    )
+    .unwrap();
+    std::fs::write(
+        &shell,
+        "contexts: [{ name: kind-shell, context: { cluster: c } }]",
+    )
+    .unwrap();
+    let login = dir.path().join("login");
+    std::fs::write(
+        &login,
+        format!(
+            "#!/bin/sh\ncase \"$4\" in *--dump-env*) exit 1 ;; esac\nexport KUBECONFIG='{}' HOME='{}'\neval \"$4\"\n",
+            shell.display(),
+            dir.path().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&login, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let own_env = ShellEnv::from_iter([
+        (OsString::from("KUBECONFIG"), own.into_os_string()),
+        (OsString::from("HOME"), dir.path().as_os_str().to_owned()),
+    ]);
+    let core = Core::with_environment(dir.path(), twigo_env::Environment::new(login, own_env));
+    let fatal = Arc::new(Mutex::new(Vec::new()));
+    let duties = tokio::spawn(core.start(None, None, {
+        let fatal = Arc::clone(&fatal);
+        move |why| fatal.lock().unwrap().push(why)
+    }));
+
+    let mut environment = core.follow_shell_environment();
+    let answered = async {
+        loop {
+            match environment.current() {
+                twigo_ipc::ShellEnvironment::Resolving => {}
+                shown => return shown,
+            }
+            environment.next().await.unwrap();
+        }
+    };
+    let failed = tokio::time::timeout(Duration::from_secs(10), answered)
+        .await
+        .expect("an answer within ten seconds");
+    let twigo_ipc::ShellEnvironment::Failed { reason, .. } = failed else {
+        panic!("the resolution failed: {failed:?}");
+    };
+    assert_eq!(reason.code, ErrorCode::InternalPanic);
+    names(&core, &["kind-own"]).await;
+
+    core.retry_shell_environment().await;
+    assert_eq!(environment.current(), twigo_ipc::ShellEnvironment::Resolved);
+    names(&core, &["kind-shell"]).await;
+    duties.abort();
+    assert!(fatal.lock().unwrap().is_empty());
+}
+
 /// A kubeconfig whose contexts `kind-0` and on each run a plugin that notes
 /// its run, then prints a token or, when `hangs`, never answers.
 struct Plugins {

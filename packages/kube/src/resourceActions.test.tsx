@@ -18,7 +18,7 @@ import {
   settle,
   withScreenSize,
 } from "../test/workbench";
-import { REFUSED_MS } from "./capabilities";
+import { CURSOR_REST_MS, REFUSED_MS } from "./capabilities";
 import { canShell } from "./exec/kinds";
 import { canForward } from "./forward/kinds";
 import { logsKind } from "./logs/entries";
@@ -294,6 +294,79 @@ test("⌘⌫ with marked rows deletes those rows", async () => {
   });
   await settle(2);
   expect(workbench.keys.lookup(main)("listMarked")).toBe(false);
+});
+
+const INITIAL_REPEAT_MS = 500;
+const KEY_REPEAT_MS = 90;
+
+test("a held key asks about the row it moves to first, the row of its first repeat and the row it stops on, and about each row that it rests on", async () => {
+  const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
+  const invoke = vi.spyOn(workbench.backend, "invoke");
+  const main = await selectFirst();
+  invoke.mockClear();
+  const asked = () =>
+    invoke.mock.calls.flatMap(([command, request]) =>
+      command === "access_review"
+        ? [
+            (request as AccessQuery).checks.flatMap(({ name }) =>
+              name === null ? [] : [name],
+            ),
+          ]
+        : [],
+    );
+  fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
+  await act(() => vi.advanceTimersByTimeAsync(INITIAL_REPEAT_MS));
+  for (let repeat = 0; repeat < 4; repeat++) {
+    fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
+    await act(() => vi.advanceTimersByTimeAsync(KEY_REPEAT_MS));
+  }
+  await act(() => vi.advanceTimersByTimeAsync(CURSOR_REST_MS));
+  await settle(2);
+  const stopped = screen
+    .getAllByRole("row")
+    .find((row) => row.getAttribute("aria-selected") === "true");
+  const [pressed, repeated, last, ...more] = asked();
+  expect(more).toEqual([]);
+  expect(new Set(pressed).size).toBe(1);
+  expect(new Set(repeated).size).toBe(1);
+  expect(new Set(last).size).toBe(1);
+  expect(new Set([pressed?.[0], repeated?.[0], last?.[0]]).size).toBe(3);
+  expect(stopped?.textContent).toContain(last?.[0]);
+
+  for (let press = 0; press < 2; press++) {
+    fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
+    await act(() => vi.advanceTimersByTimeAsync(CURSOR_REST_MS));
+    await settle(2);
+  }
+  expect(asked()).toHaveLength(5);
+});
+
+test("a move after the cursor rested asks at once, so a delete the cluster refuses is disabled before ⌘⌫ can send it", async () => {
+  const workbench = await openInStaging(
+    "viewer",
+    "k8s-list://staging/apps/v1/deployments",
+  );
+  const run = vi
+    .spyOn(workbench.operations, "run")
+    .mockResolvedValue({ state: "done" });
+  const main = await selectFirst();
+  const deletable = () =>
+    workbench.commands.enabled(
+      "k8s.resource.delete",
+      workbench.keys.lookup(main),
+    );
+  expect(deletable()).toBe(false);
+  fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
+  await settle(1);
+  const enabled = deletable();
+  fireEvent.keyDown(main, {
+    code: "Backspace",
+    key: "Backspace",
+    metaKey: true,
+  });
+  await settle(2);
+  expect(enabled).toBe(false);
+  expect(run).not.toHaveBeenCalled();
 });
 
 test("a list asks for its capability keys again when the catalog lists the contexts anew", async () => {

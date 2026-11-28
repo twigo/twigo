@@ -756,11 +756,15 @@ test("closing an editor says so, while moving it or switching spaces does not", 
   expect(closed).toEqual(["note://b"]);
 });
 
-test("a URI nothing opens fails loudly", async () => {
+test("a URI nothing opens, or one that does not parse, fails loudly", async () => {
   const { editors } = await mounted();
   expect(() => {
     editors.open("nowhere://x");
   }).toThrow("no editor opens nowhere://x");
+  expect(editors.resolve("stale")).toBeUndefined();
+  expect(() => {
+    editors.open("stale");
+  }).toThrow("no editor opens stale");
 });
 
 test("the editor commands work on a restored editor nothing opens", async () => {

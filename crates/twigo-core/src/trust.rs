@@ -4,14 +4,13 @@
 //! trusted live in a file of their own, which only Rust writes.
 
 use std::collections::BTreeSet;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
-use atomic_write_file::AtomicWriteFile;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use twigo_ipc::{ErrorCode, IpcError};
-use twigo_log::problems;
 
 /// Bumped when the file's shape changes; a file of another version is set
 /// aside, and nothing is trusted.
@@ -19,6 +18,8 @@ const VERSION: u32 = 1;
 
 pub struct Trust {
     path: PathBuf,
+    /// Held from the read to the send, so a trust never loses another's.
+    changing: Mutex<()>,
     trusted: watch::Sender<Trusted>,
 }
 
@@ -50,6 +51,7 @@ impl Trust {
         let trusted = read(&path);
         Self {
             path,
+            changing: Mutex::default(),
             trusted: watch::Sender::new(trusted),
         }
     }
@@ -65,6 +67,8 @@ impl Trust {
     /// Trusts `digests` and marks the review answered, an empty list
     /// included; nothing changes unless the file is written.
     pub fn trust(&self, digests: impl IntoIterator<Item = String>) -> io::Result<()> {
+        // It guards no value a panic could leave half changed.
+        let _changing = self.changing.lock().unwrap_or_else(PoisonError::into_inner);
         let mut next = self.current();
         next.digests.extend(digests);
         next.reviewed = true;
@@ -81,19 +85,7 @@ impl Trust {
             digests: digests.clone(),
         })
         .expect("the trust file serializes");
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let mut options = AtomicWriteFile::options();
-        #[cfg(unix)]
-        {
-            use atomic_write_file::unix::OpenOptionsExt as _;
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.preserve_mode(false).mode(0o600);
-        }
-        let mut file = options.open(&self.path)?;
-        file.write_all(&json)?;
-        file.commit()
+        twigo_policy::write_private(&self.path, &json)
     }
 }
 
@@ -115,20 +107,21 @@ fn read(path: &Path) -> Trusted {
 
 /// Trusts nothing rather than guess, and asks for the review again.
 fn set_aside(path: &Path, reason: &dyn std::fmt::Display) -> Trusted {
-    let aside = path.with_extension("json.unreadable");
-    tracing::error!(path = %path.display(), %reason, "the trusted plugins cannot be read, so they move to a file of their name with .unreadable");
-    if let Err(error) = std::fs::rename(path, &aside) {
-        tracing::error!(path = %path.display(), %error, "could not move the trusted plugins aside");
-    }
-    problems::report(IpcError::new(
-        ErrorCode::TrustSetAside,
-        "Twigo could not read the list of plugins you trusted, so it trusts none and asks again",
-    ));
+    crate::kept::set_aside(
+        path,
+        reason,
+        IpcError::new(
+            ErrorCode::TrustSetAside,
+            "Twigo could not read the list of plugins you trusted, so it trusts none and asks again",
+        ),
+    );
     Trusted::default()
 }
 
 #[cfg(test)]
 mod tests {
+    use twigo_log::problems;
+
     use super::*;
 
     #[test]
@@ -187,6 +180,29 @@ mod tests {
             .trust(DIGESTS.map(str::to_owned))
             .unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), KEPT);
+    }
+
+    #[test]
+    fn trusts_at_once_keep_every_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.json");
+        let trust = Trust::open(path.clone());
+        let digests: Vec<String> = (0..8).map(|n| format!("digest-{n}")).collect();
+        let start = std::sync::Barrier::new(digests.len());
+        std::thread::scope(|scope| {
+            for digest in &digests {
+                let (trust, start) = (&trust, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    trust.trust([digest.clone()]).unwrap();
+                });
+            }
+        });
+        let reopened = Trust::open(path).current();
+        for digest in &digests {
+            assert!(trust.current().trusts(digest), "{digest}");
+            assert!(reopened.trusts(digest), "{digest} in the file");
+        }
     }
 
     #[test]

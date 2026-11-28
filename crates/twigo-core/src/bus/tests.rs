@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::watch;
+use twigo_cache::discovery::Resources;
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
-    BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode, ModeSource,
-    OperationEvent, PlanId, PlanRequest, ShellEnd, ShellEvent, ShellKind, ShellTarget,
+    BlockReason, Discovered, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode,
+    ModeSource, OperationEvent, PlanId, PlanRequest, ShellEnd, ShellEvent, ShellKind, ShellTarget,
 };
 use twigo_log::problems;
 use twigo_policy::Attributes;
@@ -478,6 +479,25 @@ impl Held {
 }
 
 #[tokio::test]
+async fn a_namespace_that_makes_no_uri_is_escaped_into_its_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = running(dir.path()).await;
+    let space = core.state.open_space("kind-a").id;
+    let request = PlanRequest::Trigger {
+        space,
+        namespace: "a b".to_owned(),
+        name: "backup".to_owned(),
+    };
+    let refused = core.command_plan("main", request).await.unwrap_err();
+    assert_eq!(
+        refused.code,
+        ErrorCode::ConnectRefused,
+        "{}",
+        refused.message
+    );
+}
+
+#[tokio::test]
 async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
     let dir = tempfile::tempdir().unwrap();
     let server = Held::start().await;
@@ -538,7 +558,8 @@ async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
 }
 
 /// A server that answers each request line by `answer`, given how many
-/// times that line came before, and notes each line with its body.
+/// times that line came before, discovery's roots as aggregated discovery,
+/// and notes each line with its body.
 struct Scripted {
     port: u16,
     seen: Arc<Mutex<Vec<(String, String)>>>,
@@ -591,8 +612,13 @@ impl Scripted {
                             before
                         };
                         let (status, body) = answer(&line, before);
+                        let content_type = if [CORE, GROUPS].contains(&line.as_str()) {
+                            "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList"
+                        } else {
+                            "application/json"
+                        };
                         let answer = format!(
-                            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                             body.len()
                         );
                         socket.write_all(answer.as_bytes()).await.unwrap();
@@ -1015,6 +1041,132 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
     assert_eq!(
         execute(&core, "main", waiting.id, None).await,
         Err(ErrorKind::NotFound)
+    );
+}
+
+const CORE: &str = "GET /api HTTP/1.1";
+const GROUPS: &str = "GET /apis HTTP/1.1";
+const SERVES_CONFIG_MAPS: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"apidiscovery.k8s.io/v2","metadata":{},"items":[{"metadata":{"name":""},"versions":[{"version":"v1","freshness":"Current","resources":[{"resource":"configmaps","responseKind":{"group":"","version":"v1","kind":"ConfigMap"},"scope":"Namespaced","verbs":["get","list","patch"]}]}]}]}"#;
+const SERVES_NO_GROUP: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"apidiscovery.k8s.io/v2","metadata":{},"items":[]}"#;
+const SERVES_GADGETS: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"apidiscovery.k8s.io/v2","metadata":{},"items":[{"metadata":{"name":"example.com"},"versions":[{"version":"v1","freshness":"Current","resources":[{"resource":"gadgets","responseKind":{"group":"example.com","version":"v1","kind":"Gadget"},"scope":"Namespaced","verbs":["get","list","patch"]}]}]}]}"#;
+const NOT_FOUND: &str = r#"{"kind":"Status","apiVersion":"v1","code":404}"#;
+
+async fn followed(server: &Scripted, dir: &Path) -> (Started, String, Resources, Discovered) {
+    let (core, space) = scripted_core(server, dir).await;
+    let mut followed = core.follow_resources(&space).await.unwrap();
+    loop {
+        match followed.next().await.expect("the follower answers") {
+            Discovered::Pending { .. } => {}
+            answer => return (core, space, followed, answer),
+        }
+    }
+}
+
+fn manifest(space: &str, api_version: &str, kind: &str) -> twigo_ipc::ApplyRequest {
+    twigo_ipc::ApplyRequest {
+        space: space.to_owned(),
+        opened: None,
+        edited: json!({
+            "apiVersion": api_version,
+            "kind": kind,
+            "metadata": { "name": "m", "namespace": "a" },
+        }),
+        force: false,
+        drop: Vec::new(),
+    }
+}
+
+fn discovered(server: &Scripted) -> usize {
+    let seen = server.seen.lock().unwrap();
+    seen.iter()
+        .filter(|(line, _)| [CORE, GROUPS].contains(&line.as_str()))
+        .count()
+}
+
+fn read(server: &Scripted, line: &str) -> bool {
+    server
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(seen, _)| seen == line)
+}
+
+#[tokio::test]
+async fn a_preview_of_a_kind_its_space_follows_fetches_no_discovery_of_its_own() {
+    let server = Scripted::start(|line, _| match line {
+        CORE => (200, SERVES_CONFIG_MAPS),
+        GROUPS => (200, SERVES_NO_GROUP),
+        _ => (404, NOT_FOUND),
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, space, _followed, answer) = followed(&server, dir.path()).await;
+    assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
+    let before = discovered(&server);
+    assert_eq!(before, 2);
+
+    let answer = core
+        .apply_preview("main", manifest(&space, "v1", "ConfigMap"))
+        .await;
+    assert!(
+        read(&server, "GET /api/v1/namespaces/a/configmaps/m HTTP/1.1"),
+        "{answer:?}"
+    );
+    assert_eq!(discovered(&server), before);
+}
+
+#[tokio::test]
+async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
+    let server = Scripted::start(|line, before| match (line, before) {
+        (CORE, _) => (200, SERVES_CONFIG_MAPS),
+        (GROUPS, 0) => (200, SERVES_NO_GROUP),
+        (GROUPS, _) => (200, SERVES_GADGETS),
+        _ => (404, NOT_FOUND),
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, space, _followed, answer) = followed(&server, dir.path()).await;
+    assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
+
+    let answer = core
+        .apply_preview("main", manifest(&space, "example.com/v1", "Gadget"))
+        .await;
+    assert!(
+        read(
+            &server,
+            "GET /apis/example.com/v1/namespaces/a/gadgets/m HTTP/1.1"
+        ),
+        "{answer:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_first_preview_after_a_sign_in_answers_from_the_cluster_and_not_the_follower_s_failure()
+{
+    let server = Scripted::start(|line, before| match (line, before) {
+        (CORE, _) => (200, SERVES_CONFIG_MAPS),
+        (GROUPS, 0) => (
+            401,
+            r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401}"#,
+        ),
+        (GROUPS, _) => (200, SERVES_NO_GROUP),
+        _ => (404, NOT_FOUND),
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, space, _followed, answer) = followed(&server, dir.path()).await;
+    let Discovered::Failed { error } = answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(error.kind, ErrorKind::Unauthorized);
+
+    let answer = core
+        .apply_preview("main", manifest(&space, "v1", "ConfigMap"))
+        .await;
+    assert!(
+        read(&server, "GET /api/v1/namespaces/a/configmaps/m HTTP/1.1"),
+        "{answer:?}"
     );
 }
 

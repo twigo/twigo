@@ -21,10 +21,9 @@
 //! ```
 
 use std::collections::BTreeMap;
-use std::io::{self, ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use atomic_write_file::AtomicWriteFile;
 use serde::{Deserialize, Serialize};
 use twigo_ipc::{Environment, ErrorCode, IpcError, Mode, ModeSource};
 use twigo_log::problems;
@@ -126,7 +125,7 @@ impl Kept {
             return Ok(());
         };
         let json = json(choices);
-        let Err(error) = write(path, &json) else {
+        let Err(error) = crate::write_private(path, &json) else {
             return Ok(());
         };
         // The save's last step, the directory's fsync, comes after the
@@ -286,21 +285,4 @@ fn json(choices: &Choices) -> Vec<u8> {
         environments: choices.environments.clone(),
     })
     .expect("maps of strings and plain enums serialize to JSON")
-}
-
-fn write(path: &Path, json: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut options = AtomicWriteFile::options();
-    #[cfg(unix)]
-    {
-        use atomic_write_file::unix::OpenOptionsExt as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        // It names the user's clusters.
-        options.preserve_mode(false).mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(json)?;
-    file.commit()
 }

@@ -8,7 +8,7 @@ use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     AnswerKubeconfigOffer, Environment, ErrorKind, KubeconfigNames, KubeconfigOffer,
     KubeconfigOfferAnswer, KubeconfigOfferEvent, Mode, NewTerminal, OpenShell, ProxyWhy, ShellAck,
-    ShellEnd, ShellEvent, ShellInput, SubscriptionId, TerminalKind,
+    ShellEnd, ShellEvent, ShellInput, ShellResize, SubscriptionId, TerminalKind,
 };
 use twigo_policy::{Audit, Choices, Metadata, Policy, PolicyFile, Protection};
 
@@ -661,6 +661,60 @@ async fn shutdown_hangs_up_every_terminal() {
             .status();
     }
     assert!(ended.is_ok(), "a shell outlived the shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shell_slow_to_open_holds_up_no_other_window() {
+    let setup = Setup::new().await;
+    let slow = setup
+        .create_running("kind-a", "/nonexistent/shell", &[])
+        .await;
+    let other = setup
+        .core
+        .terminal_create(
+            "other",
+            NewTerminal {
+                context: "kind-a".to_owned(),
+                label: "Terminal 2".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    let (opening, mut opened) = mpsc::unbounded_channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let core = Arc::clone(&setup.core);
+    let open = tokio::spawn(async move {
+        let request = OpenShell {
+            id: slow.id,
+            cols: 80,
+            rows: 24,
+        };
+        core.shell_open("main", request, move |_| {
+            let _ = opening.send(());
+            released.recv().is_ok()
+        })
+        .await
+    });
+    tokio::time::timeout(WAIT, opened.recv())
+        .await
+        .expect("the failed start is sent while the shell opens");
+
+    let core = Arc::clone(&setup.core);
+    let resized = tokio::task::spawn_blocking(move || {
+        let request = ShellResize {
+            id: other.id,
+            cols: 100,
+            rows: 30,
+        };
+        core.shell_resize("other", request)
+    });
+    let answered = tokio::time::timeout(Duration::from_secs(1), resized).await;
+    release.send(()).unwrap();
+    open.await.unwrap().unwrap();
+    answered
+        .expect("another window's call answers while a shell opens")
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test]

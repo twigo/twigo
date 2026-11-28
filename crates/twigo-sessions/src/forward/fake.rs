@@ -46,6 +46,8 @@ struct State {
     objects: BTreeMap<(String, String), Value>,
     changes: Vec<(u64, String, &'static str, Value)>,
     watches: Vec<Watch>,
+    /// What the label selectors of the requests for a resource said.
+    labelled: BTreeMap<String, BTreeSet<String>>,
 }
 
 struct Watch {
@@ -227,6 +229,14 @@ impl Fake {
         state.watches.len()
     }
 
+    pub fn label_selectors(&self, resource: &str) -> BTreeSet<String> {
+        self.state()
+            .labelled
+            .get(resource)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     fn respond(&self, request: &Request<kube::client::Body>) -> Result<Response<Body>, BoxError> {
         if self.state().offline {
             return Err("connection refused".into());
@@ -250,6 +260,13 @@ impl Fake {
             .and_then(|selector| selector.strip_prefix("metadata.name="))
             .map(str::to_owned);
         let mut state = self.state();
+        if let Some(selector) = param("labelSelector") {
+            state
+                .labelled
+                .entry(resource.clone())
+                .or_default()
+                .insert(selector.to_owned());
+        }
         if state.unauthorized {
             return Ok(full(
                 StatusCode::UNAUTHORIZED,

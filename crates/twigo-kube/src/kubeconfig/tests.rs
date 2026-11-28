@@ -701,6 +701,45 @@ fn a_write_through_a_symlink_is_seen() {
     assert_eq!(names(&changed), ["kind-a", "kind-b"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_move_through_a_link_that_names_no_file_is_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let dotfiles = dir.path().join("dotfiles");
+    let kube = dir.path().join(".kube");
+    fs::create_dir(&dotfiles).unwrap();
+    fs::create_dir(&kube).unwrap();
+    let link = kube.join("config");
+    std::os::unix::fs::symlink("../dotfiles/config", &link).unwrap();
+    let (sender, changes) = mpsc::channel();
+    let (wrote, writes) = mpsc::channel();
+    let _watch = Watch::start(
+        kubectl(&[&link]),
+        move |catalog| {
+            sender.send(catalog).unwrap();
+        },
+        move || wrote.send(()).unwrap(),
+        || {},
+    )
+    .unwrap();
+    assert!(changes.try_recv().unwrap().contexts.is_empty());
+    while writes.recv_timeout(Duration::from_secs(1)).is_ok() {}
+
+    let mut written = Written::new(dir.path().to_owned(), true);
+    let offered = Names::of(SECOND).unwrap();
+    written.read(SECOND, &offered, &offered);
+    let moved = append(
+        &link,
+        std::slice::from_ref(&link),
+        &written,
+        &Names::default(),
+    );
+    assert_eq!(moved.unwrap(), Appended::Moved);
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    let changed = changes.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(names(&changed), ["kind-a", "kind-b"]);
+}
+
 #[test]
 fn a_context_carries_its_own_entries() {
     let dir = tempfile::tempdir().unwrap();

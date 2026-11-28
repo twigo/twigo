@@ -32,7 +32,7 @@ impl Cache {
 
     pub fn store(&self, cluster: &str, discovery: &Discovery) -> io::Result<()> {
         let json = serde_json::to_vec(discovery).expect("discovery serializes");
-        disk::write_private(&self.path(cluster), &json)
+        twigo_policy::write_private(&self.path(cluster), &json)
     }
 
     fn path(&self, cluster: &str) -> PathBuf {

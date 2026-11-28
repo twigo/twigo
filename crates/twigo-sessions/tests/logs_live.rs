@@ -1,8 +1,9 @@
 //! Logs sessions against a kind cluster, on every supported release: a
 //! followed pod, a container's previous instance after a forced restart, a
 //! crash loop's next start, a cut stream that reopens, the cluster's
-//! budget of followed logs, a Deployment's pods through a rollout, and a
-//! StatefulSet's pod made again under its name.
+//! budget of followed logs, a Deployment's pods through a rollout, a
+//! StatefulSet's pod made again under its name, and a Job whose manual
+//! selector is empty.
 //! They need a kubelet, so kwok's pods will not do; the pods run an image
 //! kind's node holds already.
 
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use k8s_openapi::api::apps::v1::{Deployment, StatefulSet};
+use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{Namespace, Node, Pod, ServiceAccount};
 use kube::api::{DeleteParams, Patch, PatchParams, PostParams};
 use kube::config::{KubeConfigOptions, Kubeconfig};
@@ -780,5 +782,39 @@ async fn a_deployment_is_followed_through_a_rollout() {
             );
         }
     }
+    live.delete().await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_job_whose_manual_selector_is_empty_is_followed_through_its_pods() {
+    let live = live("logs-empty-selector").await;
+    let mut spec = live.spec(&[("web", COUNTER)]);
+    spec["restartPolicy"] = json!("Never");
+    let job: Job = serde_json::from_value(json!({
+        "metadata": { "name": "report" },
+        "spec": {
+            "manualSelector": true,
+            "selector": {},
+            "template": { "metadata": { "labels": { "app": "report" } }, "spec": spec },
+        },
+    }))
+    .unwrap();
+    Api::<Job>::namespaced(live.admin(), &live.namespace)
+        .create(&PostParams::default(), &job)
+        .await
+        .unwrap();
+    let mut tab = live
+        .open(
+            ("batch", "jobs"),
+            "report",
+            source(Containers::Default, Since::Start, false),
+        )
+        .await;
+    tab.until("the job's pod is followed", |tab| {
+        tab.pods.len() == 1 && tab.lines().len() >= 20
+    })
+    .await;
+    assert!(tab.pods[0].name.starts_with("report-"), "{:?}", tab.pods);
     live.delete().await;
 }

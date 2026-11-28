@@ -548,6 +548,25 @@ async fn subscriptions_share_an_upstream_only_with_the_same_selectors_and_the_se
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_objects_a_label_selector_picks_are_asked_of_the_server_with_it() {
+    let fake = Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let selectors = Selectors {
+        field: Some("metadata.name=p1".to_owned()),
+        label: Some("app=web,tier in (edge,web)".to_owned()),
+    };
+    let mut selected = hub
+        .selected("kind-test", pods(), Some("a".to_owned()), selectors)
+        .unwrap();
+    ready(&mut selected).await;
+    let asked = fake.count("labelSelector=app%3Dweb%2Ctier+in+%28edge%2Cweb%29");
+    assert!(asked > 0, "the selector is in the request's query");
+    assert_eq!(fake.count("/pods?"), asked, "no request without it");
+    assert!(fake.count("fieldSelector=metadata.name%3Dp1") > 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn more_than_four_namespaces_watch_cluster_wide_only_if_the_person_may_list() {
     let five = ["a", "b", "c", "d", "e"];
     let fake = Fake::default();

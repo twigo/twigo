@@ -19,6 +19,9 @@ export const MARKED_DELETE = "marked.capability.delete";
 const DELETE = `${OWN}delete`;
 /** Beside a list's own entry, the entry of its marked rows. */
 const MARKED = "#marked";
+/** A move of the cursor more than this long after the list's last ask is asked about at once; a quicker one waits this long with no other, so that a held key asks about its first row and the row it stops on. */
+export const CURSOR_REST_MS = 200;
+
 /** And the entry of the row the pointer rests on, one row at a time. */
 const HOVERED = "#hovered";
 /** How long a no holds before the list asks again, as Rust's `cluster::REFUSED_FOR`. */
@@ -44,11 +47,14 @@ export class Capabilities {
   readonly #lists = new Map<
     string,
     {
-      readonly asked: string;
+      /** None once its review failed, so that the next ask sends again. */
+      readonly asked: string | undefined;
       readonly basis: unknown;
       readonly answers: Readonly<Record<string, boolean>>;
       /** The ask whose answers these are, so only its own re-asks go on. */
       readonly ask: object;
+      /** When it was asked, which the next ask's rest counts from. */
+      readonly at: number;
     }
   >();
   /** Per list, the last answers for each object and each namespace it asked about. */
@@ -79,6 +85,11 @@ export class Capabilities {
    * a rebuild of the clients and of Rust's answers, lists anew. The keys of
    * the list's own resource name the object, as a rule that lists
    * `resourceNames` needs; the others are for their resource as a whole.
+   * With `rest`, an ask that comes within that many ms of the list's last
+   * goes out once that many ms pass with no other, so a cursor that moves
+   * over rows asks for the row it moves to first and the row it stops on,
+   * and one that moves after a rest asks at once; the answers of the row it
+   * left are gone at once either way.
    */
   ask(
     uri: string,
@@ -87,8 +98,9 @@ export class Capabilities {
     object: Asked,
     keys: readonly string[],
     basis: unknown,
+    rest = 0,
   ): void {
-    this.#ask(uri, space, resource, [object], keys, basis, uri);
+    this.#ask(uri, space, resource, [object], keys, basis, uri, rest);
   }
 
   /**
@@ -166,6 +178,7 @@ export class Capabilities {
     keys: readonly string[],
     basis: unknown,
     learns?: string,
+    rest = 0,
   ): void {
     // A release is no object of the cluster's API: no review names its verbs.
     if (isHelmList(resource)) return;
@@ -194,7 +207,8 @@ export class Capabilities {
     const list = this.#lists.get(entry);
     if (list?.asked === asked && list.basis === basis) return;
     const ask = {};
-    this.#lists.set(entry, { asked, basis, answers: {}, ask });
+    const at = performance.now();
+    this.#lists.set(entry, { asked, basis, answers: {}, ask, at });
     if (list && Object.keys(list.answers).length > 0) this.changes.emit();
     const current = () => this.#lists.get(entry)?.ask === ask;
     const asking = queries.filter(({ checks }) => checks.length > 0);
@@ -218,7 +232,7 @@ export class Capabilities {
               answers[key] = (answers[key] ?? true) && yes;
             });
           });
-          this.#lists.set(entry, { asked, basis, answers, ask });
+          this.#lists.set(entry, { asked, basis, answers, ask, at });
           const known =
             learns === undefined ? undefined : this.#known.get(learns);
           const [object] = objects;
@@ -242,7 +256,13 @@ export class Capabilities {
         (error: unknown) => {
           if (current()) {
             const answered = this.#lists.get(entry)?.answers ?? {};
-            this.#lists.delete(entry);
+            this.#lists.set(entry, {
+              asked: undefined,
+              basis,
+              answers: {},
+              ask,
+              at,
+            });
             const known =
               learns === undefined ? undefined : this.#known.get(learns);
             const [object] = objects;
@@ -271,7 +291,13 @@ export class Capabilities {
         },
       );
     };
-    send();
+    if (rest > 0 && list !== undefined && at - list.at <= rest) {
+      setTimeout(() => {
+        if (current()) send();
+      }, rest);
+    } else {
+      send();
+    }
   }
 
   closed(uri: string): void {

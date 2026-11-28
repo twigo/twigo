@@ -65,4 +65,5 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-th
 tokio-rustls.workspace = true
 twigo-cache.workspace = true
 twigo-log = { workspace = true, features = ["test-util"] }
+twigo-panic = { workspace = true, features = ["inject"] }
 twigo-policy = { workspace = true, features = ["test-util"] }

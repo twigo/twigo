@@ -168,6 +168,8 @@ pub enum Reason {
     NoEnvironment(ExitStatus),
     #[error("printed more than {} MiB without an environment", MAX_PRINTED >> 20)]
     TooMuchOutput,
+    #[error("could not be read: Twigo hit an internal error")]
+    Panicked,
 }
 
 /// Runs `shell` as a login and interactive shell and returns the

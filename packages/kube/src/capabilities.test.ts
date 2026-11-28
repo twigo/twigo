@@ -1,6 +1,11 @@
 import { expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
-import { accessOf, Capabilities, REFUSED_MS } from "./capabilities";
+import {
+  accessOf,
+  Capabilities,
+  CURSOR_REST_MS,
+  REFUSED_MS,
+} from "./capabilities";
 
 const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
 
@@ -561,6 +566,99 @@ test("a review that fails lifts, for the hover, what the object's answers told o
     expect(hovered("shop", "web")).toEqual({ [DELETE]: true, [JOBS]: true });
     expect(hovered("shop", "cart")).toEqual({ [DELETE]: true, [JOBS]: true });
     expect(hovered("edge", "cart")).toEqual({ [DELETE]: true, [JOBS]: false });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a cursor asks at once about a row it moves to after a rest, then once about the row it stops on, and each row reads yes until its answer", async () => {
+  vi.useFakeTimers();
+  try {
+    const invoke = vi.fn(
+      (_command: string, request: { checks: { name: string | null }[] }) =>
+        Promise.resolve(request.checks.map(({ name }) => name !== "a")),
+    );
+    const capabilities = new Capabilities(
+      { invoke } as unknown as Pick<Backend, "invoke">,
+      vi.fn(),
+    );
+    const keys = ["resource.capability.delete"];
+    const allowed = () =>
+      capabilities.values("pods", keys)["resource.capability.delete"];
+    const BASIS = {};
+    const move = (name: string) => {
+      capabilities.ask(
+        "pods",
+        "qa",
+        PODS_GVR,
+        { namespace: "shop", name },
+        keys,
+        BASIS,
+        CURSOR_REST_MS,
+      );
+    };
+    move("a");
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(allowed()).toBe(false);
+
+    for (const name of ["b", "c", "d"]) {
+      move(name);
+      expect(allowed()).toBe(true);
+      await vi.advanceTimersByTimeAsync(CURSOR_REST_MS - 1);
+    }
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke.mock.lastCall?.[1]).toMatchObject({
+      checks: [{ verb: "delete", name: "d" }],
+    });
+    expect(allowed()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(CURSOR_REST_MS);
+    move("a");
+    expect(invoke).toHaveBeenCalledTimes(3);
+    move("b");
+    capabilities.closed("pods");
+    await vi.advanceTimersByTimeAsync(CURSOR_REST_MS * 2);
+    expect(invoke).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a held key over rows whose reviews fail at once asks and reports once per rest, not for every row", async () => {
+  vi.useFakeTimers();
+  try {
+    const invoke = vi.fn(() => Promise.reject(new Error("no answer")));
+    const report = vi.fn();
+    const capabilities = new Capabilities({ invoke }, report);
+    const keys = ["resource.capability.delete"];
+    const BASIS = {};
+    const move = (name: string) => {
+      capabilities.ask(
+        "pods",
+        "qa",
+        PODS_GVR,
+        { namespace: "shop", name },
+        keys,
+        BASIS,
+        CURSOR_REST_MS,
+      );
+    };
+    move("a");
+    await vi.advanceTimersByTimeAsync(500);
+    for (let row = 0; row < 11; row++) {
+      move(`row-${row}`);
+      await vi.advanceTimersByTimeAsync(83);
+    }
+    await vi.advanceTimersByTimeAsync(CURSOR_REST_MS);
+    expect(invoke).toHaveBeenCalledTimes(3);
+    expect(report).toHaveBeenCalledTimes(3);
+    expect(invoke.mock.lastCall).toMatchObject([
+      "access_review",
+      { checks: [{ verb: "delete", name: "row-10" }] },
+    ]);
   } finally {
     vi.useRealTimers();
   }

@@ -22,6 +22,7 @@ use kube::{Api, Config};
 use serde_json::{Value, json};
 use twigo_cache::hub::{Connect, Hub, Resource, Subscription};
 use twigo_cache::object::Object;
+use twigo_cache::request::Selectors;
 use twigo_kube::client::{Clients, Gate, Options};
 
 const NAMESPACE: &str = "overview";
@@ -174,7 +175,10 @@ async fn main() {
                 &context,
                 resource("events.k8s.io", "v1", "events", true),
                 namespace,
-                Some(selector),
+                Selectors {
+                    field: Some(selector),
+                    label: None,
+                },
             )
             .unwrap();
         let mut events: Vec<_> = listed_all(&mut events)
@@ -190,7 +194,10 @@ async fn main() {
                     &context,
                     resource(&need.group, &need.version, &need.resource, need.namespaced),
                     need.namespace.clone(),
-                    need.field_selector.clone(),
+                    Selectors {
+                        field: need.field_selector.clone(),
+                        label: None,
+                    },
                 )
                 .unwrap();
             let mut objects: Vec<Value> = listed_all(&mut objects)

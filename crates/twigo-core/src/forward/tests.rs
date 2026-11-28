@@ -3050,9 +3050,11 @@ async fn given_up(dir: &Path, duty: &str) -> Arc<Core> {
     let core = Core::new(dir, &dir.join("cache"), &dir.join("policy.json"));
     let (_status, followed) = resolved();
     let (told, mut fatal) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(core.start(followed, Some(kubeconfig), None, move |why| {
-        let _ = told.send(why);
-    }));
+    tokio::spawn(
+        core.start_following(followed, Some(kubeconfig), move |why| {
+            let _ = told.send(why);
+        }),
+    );
     let why = tokio::time::timeout(Duration::from_secs(10), fatal.recv())
         .await
         .expect("the fatal path within 10 s")

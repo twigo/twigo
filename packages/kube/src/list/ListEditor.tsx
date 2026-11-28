@@ -15,6 +15,7 @@ import { canShell } from "../exec/kinds";
 import { canForward } from "../forward/kinds";
 import {
   CAPABILITY_PREFIXES,
+  CURSOR_REST_MS,
   MARKED_DELETE,
   type Asked,
 } from "../capabilities";
@@ -124,6 +125,7 @@ function Loaded({
       JSON.parse(object) as Asked,
       JSON.parse(capabilityKeys) as string[],
       contexts,
+      CURSOR_REST_MS,
     );
   }, [
     capabilities,

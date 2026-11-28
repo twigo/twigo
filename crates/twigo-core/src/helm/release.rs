@@ -238,8 +238,12 @@ impl Served {
                 return std::future::pending().await;
             };
             let resources = match followed.next().await {
-                Discovered::Ready { resources, .. } => resources,
-                Discovered::Pending { .. } | Discovered::Failed { .. } => Vec::new(),
+                Some(Discovered::Ready { resources, .. }) => resources,
+                Some(Discovered::Pending { .. } | Discovered::Failed { .. }) => Vec::new(),
+                None => {
+                    self.followed = None;
+                    continue;
+                }
             };
             if resources != self.resources {
                 self.resources = resources;

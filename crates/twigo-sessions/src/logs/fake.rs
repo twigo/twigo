@@ -143,6 +143,17 @@ impl Fake {
         });
     }
 
+    pub fn append(&self, pod: &str, container: &str, instance: &str, bytes: &[u8]) {
+        let mut state = self.state();
+        let instance = state.instance(pod, container, instance);
+        let bytes = Bytes::copy_from_slice(bytes);
+        instance.followers.retain(|(_, sender)| {
+            sender
+                .unbounded_send(Ok(Frame::data(bytes.clone())))
+                .is_ok()
+        });
+    }
+
     /// An instance stops, which ends the follows of its log.
     pub fn stop(&self, pod: &str, container: &str, instance: &str) {
         let mut state = self.state();

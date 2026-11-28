@@ -15,9 +15,9 @@ use twigo_ipc::{IpcError, LogSource, StreamState};
 use twigo_panic::contain;
 
 use super::{Key, Pod};
-use crate::logs::buffer::{Kind, Origin};
+use crate::logs::buffer::{Kind, LIMITS, Origin};
 use crate::logs::plan;
-use crate::logs::stream::{self, Event, Stream};
+use crate::logs::stream::{self, Event, Events, Stream};
 
 /// The streams a tab follows at most, those stopped among them until their
 /// tasks have ended, so one workload cannot take the cluster's 32 followed
@@ -30,6 +30,11 @@ pub const STREAMS: usize = 10;
 /// manager deletes a finished pod right after it patches its status
 /// (kubernetes v1.37.0, `pkg/kubelet/status/status_manager.go`, `syncPod`).
 pub const FINISHING: Duration = Duration::from_secs(5);
+
+/// How many events the streams may have told the session before they wait
+/// for it to take them: as many entries as its buffer keeps, since what
+/// came beyond them would be dropped as it entered.
+pub const EVENTS: usize = LIMITS.entries;
 
 /// A stream under way.
 struct Running {
@@ -92,13 +97,13 @@ pub struct Streams {
     /// Counts the streams started, which gives each its id, so the events
     /// of a stream neither running nor stopped, as of an old source, go.
     started: u64,
-    events: mpsc::UnboundedSender<(u64, Event)>,
-    incoming: mpsc::UnboundedReceiver<(u64, Event)>,
+    events: mpsc::Sender<(u64, Event)>,
+    incoming: mpsc::Receiver<(u64, Event)>,
 }
 
 impl Streams {
     pub fn new(hub: Hub, context: String, namespace: String) -> Self {
-        let (events, incoming) = mpsc::unbounded_channel();
+        let (events, incoming) = mpsc::channel(EVENTS);
         Self {
             hub,
             context,
@@ -232,21 +237,19 @@ impl Streams {
             Arc::clone(&origin),
             source,
         );
-        let events = self.events.clone();
         self.started += 1;
         let id = self.started;
+        let events = Events::new(id, self.events.clone());
         let task = tokio::spawn(async move {
-            let send = move |event| {
-                // The session may have ended, and its streams with it.
-                let _ = events.send((id, event));
-            };
-            if contain("log stream", stream::run(stream, receiver, &send))
+            if contain("log stream", stream::run(stream, receiver, &events))
                 .await
                 .is_err()
             {
-                send(Event::State(StreamState::Error {
-                    error: IpcError::panicked("this container's stream"),
-                }));
+                events
+                    .send(Event::State(StreamState::Error {
+                        error: IpcError::panicked("this container's stream"),
+                    }))
+                    .await;
             }
         });
         self.running.insert(
@@ -387,7 +390,7 @@ impl Streams {
     /// Says `event` as the stream `id` does.
     pub fn send(&self, id: u64, event: Event) {
         self.events
-            .send((id, event))
+            .try_send((id, event))
             .expect("the streams take events");
     }
 }

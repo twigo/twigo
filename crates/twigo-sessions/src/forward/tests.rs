@@ -14,7 +14,8 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use twigo_cache::hub::{Hub, LINGER};
-use twigo_ipc::{BusyWhy, ErrorCode, ErrorKind, ForwardState, Gvr, IpcError};
+use twigo_cache::request::Selectors;
+use twigo_ipc::{BusyWhy, ErrorCode, ErrorKind, ForwardState, Gvr, IpcError, ViewState};
 use twigo_kube::client::Budgets;
 
 use super::connect::{Connect, Connected};
@@ -22,7 +23,10 @@ use super::fake::{Fake, NAMESPACE, Renew};
 use super::listen::Socket;
 use super::pick::{Chosen, Known, Pick};
 use super::watching::{Candidate, Watching};
-use super::{Begin, BindError, Config, Forward, Listeners, Status, Target, free_port, listen};
+use super::{
+    Begin, BindError, Config, Forward, Listeners, OPEN, PLACE_WAIT, Status, Target, free_port,
+    listen,
+};
 
 async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(600), future)
@@ -250,7 +254,7 @@ struct Harness {
     forward: Forward,
     hub: Hub,
     renew: Renew,
-    sockets: mpsc::UnboundedSender<Socket>,
+    sockets: mpsc::Sender<Socket>,
     status: watch::Receiver<Status>,
 }
 
@@ -264,7 +268,7 @@ fn start_on(
     config: Config,
     restored: bool,
 ) -> Harness {
-    let (sockets, accepted) = mpsc::unbounded_channel();
+    let (sockets, accepted) = mpsc::channel(256);
     let forward = Forward::spawn_with(
         hub.clone(),
         config,
@@ -309,7 +313,7 @@ impl Harness {
 
     fn client(&self) -> DuplexStream {
         let (client, accepted) = tokio::io::duplex(64 * 1024);
-        self.sockets.send(Box::new(accepted)).unwrap();
+        self.sockets.try_send(Box::new(accepted)).unwrap();
         client
     }
 
@@ -651,6 +655,344 @@ async fn a_service_s_named_target_port_is_each_pods_own() {
     );
 }
 
+fn selectors(fake: &Fake, resource: &str) -> Vec<String> {
+    fake.label_selectors(resource).into_iter().collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_asks_the_server_for_its_own_slices_only() {
+    let fake = Fake::default();
+    two_pods(&fake);
+    seen(&fake, &service_target()).await;
+    assert_eq!(
+        selectors(&fake, "endpointslices"),
+        ["kubernetes.io/service-name=web"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workload_asks_the_server_for_the_pods_its_selector_picks() {
+    let fake = Fake::default();
+    deployment(&fake);
+    fake.put(
+        "deployments",
+        json!({
+            "kind": "Deployment",
+            "apiVersion": "apps/v1",
+            "metadata": { "name": "api", "uid": "uid-api" },
+            "spec": { "selector": {
+                "matchLabels": { "app": "api" },
+                "matchExpressions": [{ "key": "tier", "operator": "In", "values": ["web", "edge"] }],
+            } },
+        }),
+    );
+    seen(&fake, &config("apps", "deployments", "api", 8080, None)).await;
+    assert_eq!(selectors(&fake, "pods"), ["app=api,tier in (edge,web)"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workload_the_hub_still_holds_listed_has_its_pods_asked_for_at_once() {
+    let fake = Fake::default();
+    deployment(&fake);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let target = || {
+        crate::pods::Target::new(
+            crate::pods::Reach::Through("apps", "replicasets"),
+            gvr_resource("deployments"),
+            NAMESPACE.to_owned(),
+            "api".to_owned(),
+        )
+    };
+    let mut first = crate::pods::Subscriptions::new(&hub, "kind-test", target())
+        .await
+        .unwrap();
+    within("the pods are listed", async {
+        while first.pods().is_none() {
+            first.changed().await;
+        }
+    })
+    .await;
+    drop(first);
+    fake.put(
+        "deployments",
+        json!({
+            "kind": "Deployment",
+            "apiVersion": "apps/v1",
+            "metadata": { "name": "api", "uid": "uid-api" },
+            "spec": { "selector": { "matchLabels": { "app": "api-v2" } } },
+        }),
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let _second = crate::pods::Subscriptions::new(&hub, "kind-test", target())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(selectors(&fake, "pods"), ["app=api", "app=api-v2"]);
+}
+
+fn cronjob(fake: &Fake) {
+    fake.put(
+        "cronjobs",
+        json!({
+            "kind": "CronJob",
+            "apiVersion": "batch/v1",
+            "metadata": { "name": "nightly", "uid": "uid-nightly" },
+            "spec": { "jobTemplate": { "spec": {} } },
+        }),
+    );
+    for (name, owner) in [
+        ("nightly-1", "nightly"),
+        ("nightly-2", "nightly"),
+        ("other-1", "other"),
+    ] {
+        let mut job = owned(
+            json!({
+                "kind": "Job",
+                "apiVersion": "batch/v1",
+                "metadata": { "name": name, "uid": format!("uid-{name}") },
+            }),
+            owner,
+        );
+        job["metadata"]["ownerReferences"][0]["kind"] = json!("CronJob");
+        fake.put("jobs", job);
+    }
+    fake.put(
+        "pods",
+        owned(
+            pod_json("nightly-1-x", true, &[("http", 8080)]),
+            "nightly-1",
+        ),
+    );
+    fake.put(
+        "pods",
+        owned(pod_json("other-1-x", true, &[("http", 8080)]), "other-1"),
+    );
+}
+
+async fn listed_cronjob(fake: &Fake) -> (Hub, crate::pods::Subscriptions) {
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let target = crate::pods::Target::new(
+        crate::pods::Reach::Through("batch", "jobs"),
+        gvr_resource("cronjobs"),
+        NAMESPACE.to_owned(),
+        "nightly".to_owned(),
+    );
+    let mut subscriptions = crate::pods::Subscriptions::new(&hub, "kind-test", target)
+        .await
+        .unwrap();
+    within("the pods are listed", async {
+        while subscriptions.pods().is_none() {
+            subscriptions.changed().await;
+        }
+    })
+    .await;
+    (hub, subscriptions)
+}
+
+async fn cronjob_pods(fake: &Fake) -> Vec<String> {
+    let (_hub, subscriptions) = listed_cronjob(fake).await;
+    subscriptions
+        .pods()
+        .unwrap()
+        .iter()
+        .map(|pod| pod.meta.name.to_string())
+        .collect()
+}
+
+fn a_third_job(fake: &Fake) {
+    let mut job = owned(
+        json!({
+            "kind": "Job",
+            "apiVersion": "batch/v1",
+            "metadata": { "name": "nightly-3", "uid": "uid-nightly-3" },
+        }),
+        "nightly",
+    );
+    job["metadata"]["ownerReferences"][0]["kind"] = json!("CronJob");
+    fake.put("jobs", job);
+    fake.put(
+        "pods",
+        owned(
+            pod_json("nightly-3-x", true, &[("http", 8080)]),
+            "nightly-3",
+        ),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_asks_the_server_for_the_pods_of_its_jobs_by_their_generated_selector() {
+    let fake = Fake::default();
+    cronjob(&fake);
+    assert_eq!(cronjob_pods(&fake).await, ["nightly-1-x"]);
+    assert_eq!(
+        selectors(&fake, "pods"),
+        ["batch.kubernetes.io/controller-uid in (uid-nightly-1,uid-nightly-2)"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_whose_manual_selector_is_empty_has_the_pods_it_controls_among_the_namespace_s() {
+    let fake = Fake::default();
+    fake.put(
+        "jobs",
+        json!({
+            "kind": "Job",
+            "apiVersion": "batch/v1",
+            "metadata": { "name": "report", "uid": "uid-report" },
+            "spec": { "manualSelector": true, "selector": {} },
+        }),
+    );
+    fake.put(
+        "pods",
+        owned(pod_json("report-x", true, &[("http", 8080)]), "report"),
+    );
+    fake.put(
+        "pods",
+        owned(pod_json("other-x", true, &[("http", 8080)]), "other"),
+    );
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let target = crate::pods::Target::new(
+        crate::pods::Reach::Owns,
+        gvr_resource("jobs"),
+        NAMESPACE.to_owned(),
+        "report".to_owned(),
+    );
+    let mut subscriptions = crate::pods::Subscriptions::new(&hub, "kind-test", target)
+        .await
+        .unwrap();
+    let pods: Vec<String> = within("the pods are listed", async {
+        loop {
+            if let Some(pods) = subscriptions.pods() {
+                return pods.iter().map(|pod| pod.meta.name.to_string()).collect();
+            }
+            subscriptions.changed().await;
+        }
+    })
+    .await;
+    assert_eq!(pods, ["report-x"]);
+    assert!(selectors(&fake, "pods").is_empty());
+}
+
+const BOTH_SELECTORS: [&str; 2] = [
+    "batch.kubernetes.io/controller-uid in (uid-nightly-1,uid-nightly-2)",
+    "batch.kubernetes.io/controller-uid in (uid-nightly-1,uid-nightly-2,uid-nightly-3)",
+];
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_that_makes_a_job_keeps_its_pods_and_its_state_until_the_new_selector_has_listed()
+{
+    let fake = Fake::default();
+    cronjob(&fake);
+    let (hub, mut subscriptions) = listed_cronjob(&fake).await;
+    assert_eq!(hub.subscribers("pods"), 1);
+
+    a_third_job(&fake);
+    within("the new selector is asked and the old one let go", async {
+        loop {
+            subscriptions.changed().await;
+            assert!(
+                subscriptions.pods().is_some(),
+                "the old pods answer until the new selector has listed"
+            );
+            assert_eq!(subscriptions.state(), ViewState::Ready);
+            if selectors(&fake, "pods").len() == 2 && hub.subscribers("pods") == 1 {
+                return;
+            }
+        }
+    })
+    .await;
+    assert_eq!(selectors(&fake, "pods"), BOTH_SELECTORS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_that_makes_a_job_keeps_its_pods_for_a_reader_that_drains_as_well() {
+    let fake = Fake::default();
+    cronjob(&fake);
+    let (hub, mut subscriptions) = listed_cronjob(&fake).await;
+
+    a_third_job(&fake);
+    within("the new selector is asked and the old one let go", async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            subscriptions.drain();
+            assert!(
+                subscriptions.pods().is_some(),
+                "the old pods answer until the new selector has listed"
+            );
+            assert_eq!(subscriptions.state(), ViewState::Ready);
+            if selectors(&fake, "pods").len() == 2 && hub.subscribers("pods") == 1 {
+                return;
+            }
+        }
+    })
+    .await;
+    assert_eq!(selectors(&fake, "pods"), BOTH_SELECTORS);
+    let mut pods: Vec<String> = subscriptions
+        .pods()
+        .unwrap()
+        .iter()
+        .map(|pod| pod.meta.name.to_string())
+        .collect();
+    pods.sort();
+    assert_eq!(pods, ["nightly-1-x", "nightly-3-x"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_that_makes_a_job_with_every_watch_taken_lets_its_old_pods_go_for_the_new_ones() {
+    let fake = Fake::default();
+    cronjob(&fake);
+    let (hub, clients) = fake.hub(Budgets {
+        watches: 3,
+        ..Budgets::default()
+    });
+    let target = crate::pods::Target::new(
+        crate::pods::Reach::Through("batch", "jobs"),
+        gvr_resource("cronjobs"),
+        NAMESPACE.to_owned(),
+        "nightly".to_owned(),
+    );
+    let mut subscriptions = crate::pods::Subscriptions::new(&hub, "kind-test", target)
+        .await
+        .unwrap();
+    within("the pods are listed", async {
+        while subscriptions.pods().is_none() {
+            subscriptions.changed().await;
+        }
+    })
+    .await;
+    let usage = *clients.usage().borrow();
+    assert_eq!((usage.watches.held, usage.watches.queued), (3, 0));
+
+    a_third_job(&fake);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            subscriptions.changed().await;
+            if selectors(&fake, "pods").len() == 2
+                && hub.subscribers("pods") == 1
+                && subscriptions.pods().is_some()
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the new selector is asked, and the old one let go, within a second");
+    assert_eq!(selectors(&fake, "pods"), BOTH_SELECTORS);
+    assert_eq!(subscriptions.state(), ViewState::Ready);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_with_no_job_has_no_pods_to_ask_for() {
+    let fake = Fake::default();
+    cronjob(&fake);
+    for name in ["nightly-1", "nightly-2"] {
+        fake.remove("jobs", name);
+    }
+    assert!(cronjob_pods(&fake).await.is_empty());
+    assert!(selectors(&fake, "pods").is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_dual_stack_pod_counts_once_and_what_cannot_serve_is_left_out() {
     let fake = Fake::default();
@@ -770,7 +1112,7 @@ fn deployment(fake: &Fake) {
             "kind": "Deployment",
             "apiVersion": "apps/v1",
             "metadata": { "name": "api", "uid": "uid-api" },
-            "spec": {},
+            "spec": { "selector": { "matchLabels": { "app": "api" } } },
         }),
     );
     for (name, owner) in [("api-1", "api"), ("other-1", "other")] {
@@ -1262,7 +1604,7 @@ async fn a_forward_restored_under_a_refusal_leaves_one_event_with_its_code() {
     let fake = Fake::default();
     let (hub, _renew) = fake.renewing(Budgets::default());
     let (pods, _served) = Pods::new();
-    let (sockets, accepted) = mpsc::unbounded_channel::<Socket>();
+    let (sockets, accepted) = mpsc::channel::<Socket>(256);
     let refusal = IpcError::new(ErrorCode::PolicyBlocked, "the context is read-only");
     let _forward = Forward::spawn_with(
         hub,
@@ -1635,7 +1977,7 @@ async fn a_forward_whose_probe_finds_every_session_taken_says_so_after_a_while()
     let forward = Forward::spawn_with(
         hub,
         pod_target("web-1"),
-        mpsc::unbounded_channel(),
+        mpsc::channel(256),
         None,
         Begin::Started,
         Arc::new(pods),
@@ -1659,6 +2001,97 @@ async fn a_forward_whose_probe_finds_every_session_taken_says_so_after_a_while()
         }
     );
     assert_eq!(began.elapsed(), Duration::from_secs(15));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_socket_that_waits_for_a_place_longer_than_the_wait_is_closed_and_says_why() {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    let budgets = Budgets {
+        sessions: 1,
+        ..Budgets::default()
+    };
+    let mut forward = start(&fake, pod_target("web-1"), true, budgets);
+    let _taken = forward
+        .renew
+        .clients()
+        .admit_session(twigo_kube::client::Actor::Ui, None)
+        .await;
+    let mut client = forward.client();
+    let began = Instant::now();
+    let mut left = Vec::new();
+    within("the client is closed", client.read_to_end(&mut left))
+        .await
+        .unwrap();
+    assert_eq!(began.elapsed(), PLACE_WAIT);
+    let status = forward
+        .until("it says why", |status| status.failure.is_some())
+        .await;
+    assert_eq!(status.failure.unwrap().code, ErrorCode::SessionBusy);
+    assert_eq!(status.connections, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_socket_that_finds_every_session_taken_leaves_a_forward_that_works_ready() {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    let budgets = Budgets {
+        sessions: 1,
+        ..Budgets::default()
+    };
+    let mut forward = start(&fake, pod_target("web-1"), false, budgets);
+    forward.ready().await;
+    let mut first = forward.client();
+    let mut pod = forward.next().await;
+
+    let mut second = forward.client();
+    let mut left = Vec::new();
+    within(
+        "the waiting client is closed",
+        second.read_to_end(&mut left),
+    )
+    .await
+    .unwrap();
+    let status = forward
+        .until("it says why", |status| status.failure.is_some())
+        .await;
+    assert_eq!(status.failure.unwrap().code, ErrorCode::SessionBusy);
+
+    tokio::time::sleep(PLACE_WAIT * 4).await;
+    assert_eq!(forward.status.borrow().state, ForwardState::Ready);
+    pod.io.write_all(b"alive").await.unwrap();
+    assert_eq!(read_exactly(&mut first, 5).await, b"alive");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forward_takes_no_more_sockets_than_its_bound_until_one_leaves() {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    let budgets = Budgets {
+        sessions: 1,
+        ..Budgets::default()
+    };
+    let mut forward = start(&fake, pod_target("web-1"), true, budgets);
+    let _taken = forward
+        .renew
+        .clients()
+        .admit_session(twigo_kube::client::Actor::Ui, None)
+        .await;
+    let room = forward.sockets.capacity();
+    let mut clients: Vec<DuplexStream> = (0..OPEN + 8).map(|_| forward.client()).collect();
+    forward
+        .until("the bound's worth of sockets wait", |status| {
+            status.connections == OPEN as u32
+        })
+        .await;
+    tokio::time::sleep(PLACE_WAIT / 3).await;
+    assert_eq!(forward.status.borrow().connections, OPEN as u32);
+    assert_eq!(forward.sockets.capacity(), room - 8);
+
+    drop(clients.remove(0));
+    tokio::time::sleep(PLACE_WAIT / 3).await;
+    assert_eq!(forward.status.borrow().connections, OPEN as u32);
+    assert_eq!(forward.sockets.capacity(), room - 7);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2391,7 +2824,7 @@ async fn a_port_binds_again_straight_after_a_forward_that_served_connections_clo
     }
     let listeners = listeners().await;
     let port = port_of(&listeners);
-    let (sender, mut sockets) = mpsc::unbounded_channel();
+    let (sender, mut sockets) = mpsc::channel(256);
     let accepting = listeners.accept(&sender);
     let mut open = Vec::new();
     for (round, address) in loopbacks.iter().enumerate() {
@@ -2420,6 +2853,28 @@ async fn a_port_binds_again_straight_after_a_forward_that_served_connections_clo
 }
 
 #[tokio::test]
+async fn a_listener_accepts_no_more_than_its_channel_holds_until_the_forward_takes_one() {
+    let listeners = listeners().await;
+    let port = port_of(&listeners);
+    let (sender, mut sockets) = mpsc::channel(1);
+    let _accepting = listeners.accept(&sender);
+    let mut clients = Vec::new();
+    for _ in 0..4 {
+        clients.push(
+            TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                .await
+                .unwrap(),
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(sockets.len(), 1);
+
+    for _ in 0..4 {
+        within("an accepted socket", sockets.recv()).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_dropped_forward_has_closed_its_port_when_the_drop_returns() {
     let fake = Fake::default();
     fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
@@ -2427,7 +2882,7 @@ async fn a_dropped_forward_has_closed_its_port_when_the_drop_returns() {
     let (pods, _served) = Pods::new();
     let listeners = listeners().await;
     let port = port_of(&listeners);
-    let (sender, sockets) = mpsc::unbounded_channel();
+    let (sender, sockets) = mpsc::channel(256);
     let accepting = listeners.accept(&sender);
     let forward = Forward::spawn_with(
         hub,
@@ -2455,7 +2910,7 @@ async fn a_client_of_either_loopback_is_served_by_the_pod() {
     let (pods, mut served) = Pods::new();
     let listeners = listeners().await;
     let port = port_of(&listeners);
-    let (sender, sockets) = mpsc::unbounded_channel();
+    let (sender, sockets) = mpsc::channel(256);
     let accepting = listeners.accept(&sender);
     let forward = Forward::spawn_with(
         hub,
@@ -2691,7 +3146,7 @@ async fn a_service_that_is_gone_is_gone_whatever_its_endpoint_slices_say() {
                 namespaced: true,
             },
             Some(NAMESPACE.to_owned()),
-            None,
+            Selectors::default(),
         )
         .unwrap();
     within("the slices are refused", async {
@@ -3120,7 +3575,7 @@ async fn a_deleted_deployment_whose_pods_are_refused_is_gone() {
             "kind-test",
             gvr_resource("pods"),
             Some(NAMESPACE.to_owned()),
-            None,
+            Selectors::default(),
         )
         .unwrap();
     within("the pods are refused", async {
@@ -3215,9 +3670,9 @@ async fn a_forward_restored_under_a_refusal_is_failed_from_its_first_instant_and
     let (hub, _renew) = fake.renewing(Budgets::default());
     let (pods, _served) = Pods::new();
     let refusal = IpcError::new(ErrorCode::PolicyBlocked, "the context is read-only");
-    let (sockets, accepted) = mpsc::unbounded_channel::<Socket>();
+    let (sockets, accepted) = mpsc::channel::<Socket>(256);
     let (client, socket) = tokio::io::duplex(64 * 1024);
-    sockets.send(Box::new(socket)).unwrap();
+    sockets.try_send(Box::new(socket)).unwrap();
     let forward = Forward::spawn_with(
         hub.clone(),
         pod_target("web-1"),

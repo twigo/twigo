@@ -9,12 +9,10 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, Weak};
-use std::time::Duration;
 
 use http::Method;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
-use tokio::time::Instant;
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_policy::friction::Risk;
 
@@ -22,8 +20,9 @@ use super::{ATTEMPTS, Target, clients_for, get, lost, patch_as_of, sentence};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
 
-/// How long an action's undo lasts after it ends.
-pub(crate) const UNDO_FOR: Duration = Duration::from_secs(30);
+/// How long an action's undo lasts after it ends, by the wall clock, which
+/// runs on while the machine sleeps, as the approvals' does.
+pub(crate) const UNDO_FOR: SignedDuration = SignedDuration::from_secs(30);
 
 /// What an undo asks before it runs, as a plan of the same write would.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +111,7 @@ struct Inner {
 struct Slot {
     id: u64,
     connection: Option<u64>,
-    until: Instant,
+    until: Timestamp,
     revert: Revert,
 }
 
@@ -150,36 +149,35 @@ impl Undos {
         let (revert, connection) = undo?;
         inner.next += 1;
         let id = inner.next;
+        let until = Timestamp::now()
+            .saturating_add(UNDO_FOR)
+            .unwrap_or(Timestamp::MAX);
         inner.slots.insert(
             space.to_owned(),
             Slot {
                 id,
                 connection,
-                until: Instant::now() + UNDO_FOR,
+                until,
                 revert,
             },
         );
-        let lasts = i64::try_from(UNDO_FOR.as_millis()).expect("30 s in milliseconds");
-        Some(Timestamp::now().as_millisecond() + lasts)
+        Some(until.as_millisecond())
     }
 
-    fn get(&self, space: &str) -> Option<(u64, Option<u64>, Revert)> {
+    fn get(&self, space: &str, now: Timestamp) -> Option<(u64, Option<u64>, Revert)> {
         let inner = self.inner();
-        let slot = inner
-            .slots
-            .get(space)
-            .filter(|slot| Instant::now() < slot.until)?;
+        let slot = inner.slots.get(space).filter(|slot| now < slot.until)?;
         Some((slot.id, slot.connection, slot.revert.clone()))
     }
 
     /// Takes the undo a plan was made for, unless it ended or another
     /// action's took its place.
-    fn take(&self, space: &str, id: u64) -> bool {
+    fn take(&self, space: &str, id: u64, now: Timestamp) -> bool {
         let mut inner = self.inner();
         let live = inner
             .slots
             .get(space)
-            .is_some_and(|slot| slot.id == id && Instant::now() < slot.until);
+            .is_some_and(|slot| slot.id == id && now < slot.until);
         if live {
             inner.slots.remove(space);
         }
@@ -188,7 +186,7 @@ impl Undos {
 }
 
 pub(crate) async fn undo(core: &Core, space: &str) -> Result<Planned, IpcError> {
-    let (id, connection, revert) = core.undos.get(space).ok_or_else(|| {
+    let (id, connection, revert) = core.undos.get(space, Timestamp::now()).ok_or_else(|| {
         IpcError::new(
             ErrorCode::UndoNothing,
             "nothing in this space can be undone now",
@@ -290,7 +288,7 @@ async fn run(
     // accepted, so a run that cannot reach the cluster leaves none behind.
     let taken = core
         .upgrade()
-        .is_some_and(|core| core.undos.take(&space, id));
+        .is_some_and(|core| core.undos.take(&space, id, Timestamp::now()));
     if !taken {
         return Err(IpcError::new(
             ErrorCode::UndoEnded,
@@ -330,6 +328,7 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
+    use jiff::Timestamp;
     use serde_json::json;
     use twigo_cache::hub::Resource;
 
@@ -370,53 +369,66 @@ mod tests {
         undos.ended(space, ticket, undo.map(|name| (revert(name), Some(1))))
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn an_undo_lasts_30_s_and_only_while_its_action_is_the_space_s_last() {
+    fn at(millisecond: i64) -> Timestamp {
+        Timestamp::from_millisecond(millisecond).unwrap()
+    }
+
+    #[test]
+    fn an_undo_lasts_30_s_of_the_wall_clock_and_only_while_its_action_is_the_space_s_last() {
         let undos = Undos::default();
-        assert!(action(&undos, "s", Some("a")).is_some());
-        let (first, connection, kept) = undos.get("s").unwrap();
+        let lasts = |from: Timestamp| from.checked_add(UNDO_FOR).unwrap().as_millisecond();
+        let before = Timestamp::now();
+        let ends = action(&undos, "s", Some("a")).unwrap();
+        assert!((lasts(before)..=lasts(Timestamp::now())).contains(&ends));
+        let (first, connection, kept) = undos.get("s", at(ends - 1)).unwrap();
         assert_eq!((connection, kept.target.name.as_str()), (Some(1), "a"));
-        assert!(undos.get("other").is_none());
+        assert!(undos.get("other", at(ends - 1)).is_none());
 
-        action(&undos, "s", Some("b"));
-        assert!(!undos.take("s", first), "a later action took its place");
-        let (second, _, kept) = undos.get("s").unwrap();
+        let ends = action(&undos, "s", Some("b")).unwrap();
+        assert!(
+            !undos.take("s", first, at(ends - 1)),
+            "a later action took its place"
+        );
+        let (second, _, kept) = undos.get("s", at(ends - 1)).unwrap();
         assert_eq!(kept.target.name, "b");
+        assert!(undos.get("s", at(ends + 1)).is_none());
+        assert!(!undos.take("s", second, at(ends + 1)), "it lasted 30 s");
 
-        tokio::time::advance(UNDO_FOR).await;
-        assert!(undos.get("s").is_none());
-        assert!(!undos.take("s", second), "it lasted 30 s");
-
+        let now = Timestamp::now();
         action(&undos, "s", Some("c"));
-        let (third, _, _) = undos.get("s").unwrap();
+        let (third, _, _) = undos.get("s", now).unwrap();
         action(&undos, "s", None);
         assert!(
-            undos.get("s").is_none(),
+            undos.get("s", now).is_none(),
             "an action without an undo ends it"
         );
         action(&undos, "s", Some("d"));
         assert!(
-            !undos.take("s", third),
+            !undos.take("s", third, now),
             "a removed undo's id is never another's"
         );
-        let (fourth, _, _) = undos.get("s").unwrap();
-        assert!(undos.take("s", fourth));
-        assert!(!undos.take("s", fourth), "an undo runs once");
+        let (fourth, _, _) = undos.get("s", now).unwrap();
+        assert!(undos.take("s", fourth, now));
+        assert!(!undos.take("s", fourth, now), "an undo runs once");
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn the_last_action_is_the_one_that_started_last() {
+    #[test]
+    fn the_last_action_is_the_one_that_started_last() {
         let undos = Undos::default();
+        let now = Timestamp::now();
         action(&undos, "s", Some("a"));
         let long = undos.started("s");
-        assert!(undos.get("s").is_none(), "a start ends the undo before it");
+        assert!(
+            undos.get("s", now).is_none(),
+            "a start ends the undo before it"
+        );
         action(&undos, "s", Some("b"));
         assert_eq!(undos.ended("s", long, None), None);
-        let (_, _, kept) = undos.get("s").unwrap();
+        let (_, _, kept) = undos.get("s", now).unwrap();
         assert_eq!(kept.target.name, "b", "an earlier action ends after it");
         let started = undos.started("s");
         assert_eq!(undos.ended("s", long, Some((revert("c"), Some(1)))), None);
-        assert!(undos.get("s").is_none());
+        assert!(undos.get("s", now).is_none());
         assert!(
             undos
                 .ended("s", started, Some((revert("e"), Some(1))))
@@ -443,7 +455,7 @@ mod tests {
         ));
         let _duties = core.start_for_tests(followed, Some(kubeconfig));
         action(&core.undos, "s", Some("kwok-node-5"));
-        let (id, connection, revert) = core.undos.get("s").unwrap();
+        let (id, connection, revert) = core.undos.get("s", Timestamp::now()).unwrap();
         let weak = std::sync::Arc::downgrade(&core);
         let Err(error) = super::run(weak, "s".to_owned(), id, connection, revert).await else {
             panic!("an undo without its cluster ran");
@@ -454,7 +466,7 @@ mod tests {
             "{}",
             error.message
         );
-        assert!(core.undos.get("s").is_none());
+        assert!(core.undos.get("s", Timestamp::now()).is_none());
     }
 
     #[test]

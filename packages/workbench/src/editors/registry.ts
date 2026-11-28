@@ -169,6 +169,7 @@ export class Editors {
   }
 
   resolve(uri: string): EditorProvider | undefined {
+    if (!URL.canParse(uri)) return undefined;
     const scheme = new URL(uri).protocol.slice(0, -1);
     let best: EditorProvider | undefined;
     for (const provider of this.#providers) {

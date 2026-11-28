@@ -8,7 +8,7 @@
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::{self, Write};
+use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +16,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use atomic_write_file::AtomicWriteFile;
 use jiff::{SignedDuration, Timestamp};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
@@ -493,20 +492,7 @@ impl Inner {
             let json = serde_json::to_vec_pretty(&data.file).expect("the state serializes");
             (data.version, json)
         };
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let mut options = AtomicWriteFile::options();
-        #[cfg(unix)]
-        {
-            use atomic_write_file::unix::OpenOptionsExt as _;
-            use std::os::unix::fs::OpenOptionsExt as _;
-            // It names the user's clusters.
-            options.preserve_mode(false).mode(0o600);
-        }
-        let mut file = options.open(&self.path)?;
-        file.write_all(&json)?;
-        file.commit()?;
+        twigo_policy::write_private(&self.path, &json)?;
         *written = version;
         Ok(())
     }
@@ -531,15 +517,14 @@ fn read(path: &Path) -> File {
 }
 
 fn set_aside(path: &Path, reason: &dyn std::fmt::Display) -> File {
-    let aside = path.with_extension("json.unreadable");
-    tracing::error!(path = %path.display(), %reason, "the state cannot be read, so it moves to a file of its name with .unreadable");
-    if let Err(error) = std::fs::rename(path, &aside) {
-        tracing::error!(path = %path.display(), %error, "could not move the state aside");
-    }
-    problems::report(IpcError::new(
-        ErrorCode::StateSetAside,
-        "Twigo could not read its saved state, so it started without it: your spaces and your forwards are gone",
-    ));
+    crate::kept::set_aside(
+        path,
+        reason,
+        IpcError::new(
+            ErrorCode::StateSetAside,
+            "Twigo could not read its saved state, so it started without it: your spaces and your forwards are gone",
+        ),
+    );
     File {
         version: VERSION,
         ..File::default()

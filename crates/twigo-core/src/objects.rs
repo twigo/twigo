@@ -27,6 +27,12 @@ use twigo_panic::contain;
 
 use crate::usage::{absent, usage, waiting};
 
+#[cfg(test)]
+thread_local! {
+    /// The objects parsed on this thread, which a test of one runtime counts.
+    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// An open object: dropping it ends its task and its upstreams.
 pub struct Opened {
     context: Arc<str>,
@@ -373,6 +379,7 @@ async fn run(
     let mut status: Option<ViewState> = None;
     let mut dirty = Dirty::all();
     let mut current: Option<Arc<Object>> = None;
+    let mut parsed: Option<Value> = None;
     let mut columns: Option<Arc<[Column]>> = None;
     let mut around: Option<Around> = None;
     let mut events = EventList::default();
@@ -434,15 +441,17 @@ async fn run(
         if changed {
             columns = object.columns().or(columns);
             *control.latest.lock().expect("object lock") = current.clone();
+            #[cfg(test)]
+            PARSES.with(|parses| parses.set(parses.get() + 1));
+            parsed = current
+                .as_deref()
+                .and_then(|object| serde_json::from_str(object.json.get()).ok());
             dirty = Dirty {
                 events: dirty.events,
                 related: dirty.related,
                 ..Dirty::all()
             };
         }
-        let parsed: Option<Value> = current
-            .as_deref()
-            .and_then(|object| serde_json::from_str(object.json.get()).ok());
 
         let wants_events = parts.overview || parts.events;
         let uid = current.as_ref().and_then(|object| object.meta.uid.clone());
@@ -703,9 +712,12 @@ async fn last_line(
         timestamps: true,
         ..kube::api::LogParams::default()
     };
-    let request = kube::core::Request::new(format!("/api/v1/namespaces/{namespace}/pods"))
-        .logs(pod, &params)
-        .ok()?;
+    let pods = crate::actions::namespaced("", "v1", "pods");
+    let request = kube::core::Request::new(
+        pods.path(&twigo_cache::hub::Scope::Namespace(namespace.to_owned())),
+    )
+    .logs(pod, &params)
+    .ok()?;
     let text = clients.api.request_text(request).await.ok()?;
     let line = twigo_sessions::logs::line::parse(text.lines().last()?.as_bytes());
     line.at?;
@@ -821,7 +833,10 @@ fn events_of(
             namespaced: true,
         },
         target.namespace.clone(),
-        Some(events_selector(object, uid)),
+        Selectors {
+            field: Some(events_selector(object, uid)),
+            label: None,
+        },
     )
 }
 
@@ -852,7 +867,10 @@ fn needs_of(hub: &Hub, target: &Target, needs: Vec<Need>) -> Vec<Held> {
                     namespaced: need.namespaced,
                 },
                 need.namespace.clone(),
-                need.field_selector.clone(),
+                Selectors {
+                    field: need.field_selector.clone(),
+                    label: None,
+                },
             );
             match objects {
                 Ok(objects) => Held {
@@ -1047,6 +1065,64 @@ mod tests {
     use twigo_ipc::ErrorKind;
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_open_object_is_parsed_when_it_changes_and_not_while_it_rests() {
+        let fake = twigo_cache::fake::Fake::default();
+        fake.add("pods", Some("a"), "p1");
+        let (hub, _clients) = fake.hub(twigo_kube::client::Budgets::default());
+        let object = hub
+            .object(
+                "kind-test",
+                twigo_cache::hub::Resource {
+                    group: String::new(),
+                    version: "v1".to_owned(),
+                    resource: "pods".to_owned(),
+                    namespaced: true,
+                },
+                Some("a".to_owned()),
+                "p1",
+            )
+            .unwrap();
+        let (sender, mut batches) = mpsc::unbounded_channel();
+        let opened = Opened::spawn(
+            hub.clone(),
+            Target {
+                context: "kind-test".to_owned(),
+                namespace: Some("a".to_owned()),
+            },
+            object,
+            ObjectParts {
+                overview: true,
+                manifest: true,
+                events: false,
+                related: false,
+                usage: false,
+            },
+            None,
+            move |batch| sender.send(batch).is_ok(),
+        );
+        let rest = async |batches: &mut mpsc::UnboundedReceiver<ObjectBatch>| {
+            while let Ok(Some(batch)) =
+                tokio::time::timeout(std::time::Duration::from_secs(1), batches.recv()).await
+            {
+                opened.ack(batch.seq);
+            }
+            let rested = PARSES.with(|parses| parses.get());
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            assert_eq!(PARSES.with(|parses| parses.get()), rested);
+            rested
+        };
+        let listed = rest(&mut batches).await;
+
+        fake.put(
+            "",
+            "pods",
+            Some("a"),
+            json!({ "kind": "Pod", "apiVersion": "v1", "metadata": { "name": "p1", "namespace": "a", "labels": { "app": "web" } } }),
+        );
+        assert_eq!(rest(&mut batches).await, listed + 1);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn an_object_that_panics_ends_with_a_batch_that_says_so_after_those_it_sent() {

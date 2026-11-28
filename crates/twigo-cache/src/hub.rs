@@ -104,7 +104,7 @@ impl Resource {
     }
 
     /// Its collection's path, each name escaped.
-    pub(crate) fn path(&self, scope: &Scope) -> String {
+    pub fn path(&self, scope: &Scope) -> String {
         let segment = |name: &str| utf8_percent_encode(name, SEGMENT).to_string();
         let base = if self.group.is_empty() {
             format!("/api/{}", segment(&self.version))
@@ -567,19 +567,22 @@ impl Hub {
             context,
             resource,
             namespace,
-            Some(format!("metadata.name={}", field_value(name))),
+            Selectors {
+                field: Some(format!("metadata.name={}", field_value(name))),
+                label: None,
+            },
         )
     }
 
-    /// The objects a field selector picks, or all of them, in a namespace
-    /// or, with none, in every namespace, followed whole by an Object
-    /// upstream, as an object's events are.
+    /// The objects the selectors pick, or all of them, in a namespace or,
+    /// with none, in every namespace, followed whole by an Object upstream,
+    /// as an object's events are.
     pub fn selected(
         &self,
         context: &str,
         resource: Resource,
         namespace: Option<String>,
-        field_selector: Option<String>,
+        selectors: Selectors,
     ) -> Result<Subscription<Object>, IpcError> {
         resource.check()?;
         if let Some(namespace) = &namespace {
@@ -590,10 +593,7 @@ impl Hub {
             resource,
             format: Format::Object,
             scope: namespace.map_or(Scope::Cluster, Scope::Namespace),
-            selectors: Selectors {
-                field: field_selector,
-                label: None,
-            },
+            selectors,
         };
         let mut subscription = Subscription::new(key.clone(), &[]);
         let part = self.hold(&key, None);

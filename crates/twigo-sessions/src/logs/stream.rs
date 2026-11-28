@@ -17,10 +17,10 @@ mod status;
 use std::sync::Arc;
 
 use backon::ExponentialBackoff;
-use futures::AsyncBufReadExt;
+use futures::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 use kube::api::LogParams;
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use twigo_cache::hub::{Hub, backoff};
 use twigo_ipc::{ErrorCode, ErrorKind, IpcError, LogSource, Since, StreamState};
 use twigo_kube::client::{Clients, Waiting};
@@ -49,6 +49,52 @@ pub enum Event {
         restarting: String,
     },
 }
+
+/// Where a stream tells its session what it has to say, through a channel
+/// that holds as many events as the session has not taken: a stream that
+/// told more waits, and with it its read.
+pub struct Events {
+    id: u64,
+    sender: mpsc::Sender<(u64, Event)>,
+}
+
+impl Events {
+    pub fn new(id: u64, sender: mpsc::Sender<(u64, Event)>) -> Self {
+        Self { id, sender }
+    }
+
+    pub async fn send(&self, event: Event) {
+        self.room().await.send(event);
+    }
+
+    /// Waits for room for one event, so that the line a stream took off its
+    /// read is counted and sent, or left for a read that starts again.
+    async fn room(&self) -> Room<'_> {
+        Room {
+            id: self.id,
+            permit: self.sender.reserve().await.ok(),
+        }
+    }
+}
+
+/// Room for one event, none once the session has ended and its streams
+/// with it.
+struct Room<'a> {
+    id: u64,
+    permit: Option<mpsc::Permit<'a, (u64, Event)>>,
+}
+
+impl Room<'_> {
+    fn send(self, event: Event) {
+        if let Some(permit) = self.permit {
+            permit.send((self.id, event));
+        }
+    }
+}
+
+/// The most bytes of a line a stream keeps, its time included: the kubelet
+/// joins the pieces a container runtime splits a line into, and cuts none.
+const LINE: usize = 64 << 10;
 
 /// Where a stream reads.
 #[derive(Clone)]
@@ -190,12 +236,12 @@ impl Done {
     /// kubelet's error if it could not read it, else Ended once the
     /// container runs no more, else Waiting, with its next start once its
     /// back-off says it; whether the container runs again.
-    fn tell(
+    async fn tell(
         &mut self,
         status: &Status<'_>,
         pod: &Value,
         container: &str,
-        send: &impl Fn(Event),
+        events: &Events,
     ) -> bool {
         let terminated = status.termination(&self.id);
         let exit_code = terminated.and_then(|ended| ended["exitCode"].as_i64());
@@ -204,7 +250,9 @@ impl Done {
             .clone()
             .map(|error| StreamState::Error { error });
         if !restarts(pod, container, exit_code) {
-            send(Event::State(error.unwrap_or(StreamState::Ended)));
+            events
+                .send(Event::State(error.unwrap_or(StreamState::Ended)))
+                .await;
             return false;
         }
         if !self.told
@@ -212,12 +260,14 @@ impl Done {
             && let Some(restarting) =
                 status.restarting(terminated["finishedAt"].as_str().unwrap_or_default())
         {
-            send(Event::Restarts { restarting });
+            events.send(Event::Restarts { restarting }).await;
             self.told = true;
         }
-        send(Event::State(error.unwrap_or(StreamState::Waiting {
-            reason: status.waiting(),
-        })));
+        events
+            .send(Event::State(error.unwrap_or(StreamState::Waiting {
+                reason: status.waiting(),
+            })))
+            .await;
         true
     }
 }
@@ -226,16 +276,16 @@ impl Done {
 /// nothing more to read; once `pod` closes, as when the pod left, it makes
 /// no new read, so it ends as soon as the read under way does, with the
 /// Ended of an instance a cut left unread when the status says it ended.
-pub async fn run(stream: Stream, mut pod: watch::Receiver<Arc<Value>>, send: impl Fn(Event)) {
+pub async fn run(stream: Stream, mut pod: watch::Receiver<Arc<Value>>, events: &Events) {
     let mut reader = Reader {
         stream,
         backoff: backoff(),
         resume: Resume::default(),
     };
     if reader.stream.previous {
-        reader.previous(&mut pod, &send).await;
+        reader.previous(&mut pod, events).await;
     } else {
-        reader.follow(&mut pod, &send).await;
+        reader.follow(&mut pod, events).await;
     }
 }
 
@@ -246,7 +296,7 @@ struct Reader {
 }
 
 impl Reader {
-    async fn follow(&mut self, pod: &mut watch::Receiver<Arc<Value>>, send: &impl Fn(Event)) {
+    async fn follow(&mut self, pod: &mut watch::Receiver<Arc<Value>>, events: &Events) {
         // Where a read starts while the resume holds no line.
         let mut from = ReadFrom::source(self.stream.since);
         let mut reading: Option<Reading> = None;
@@ -256,14 +306,16 @@ impl Reader {
             let status = Status::of(&current, &self.stream.origin.container);
             let instance = status.as_ref().and_then(Status::current).map(|(id, _)| id);
             if let Some(old) = reading.take_if(|reading| instance != Some(reading.id.as_str())) {
-                done = Some(self.finish(old, status.as_ref(), from, pod, send).await);
+                done = Some(self.finish(old, status.as_ref(), from, pod, events).await);
                 from = ReadFrom::Start;
                 continue;
             }
             let Some(id) = instance else {
-                send(Event::State(StreamState::Waiting {
-                    reason: status.as_ref().and_then(Status::waiting),
-                }));
+                events
+                    .send(Event::State(StreamState::Waiting {
+                        reason: status.as_ref().and_then(Status::waiting),
+                    }))
+                    .await;
                 if pod.changed().await.is_err() {
                     return;
                 }
@@ -271,7 +323,9 @@ impl Reader {
             };
             if let Some(done) = done.as_mut().filter(|done| done.id == id) {
                 let status = status.expect("its instance came from it");
-                if !done.tell(&status, &current, &self.stream.origin.container, send)
+                if !done
+                    .tell(&status, &current, &self.stream.origin.container, events)
+                    .await
                     || pod.changed().await.is_err()
                 {
                     return;
@@ -286,7 +340,8 @@ impl Reader {
                     && let Some(status) = &status
                     && let Some(terminated) = status.termination(id)
                 {
-                    self.end(terminated, status, reading.last(&self.resume), send);
+                    self.end(terminated, status, reading.last(&self.resume), events)
+                        .await;
                 }
                 return;
             }
@@ -300,7 +355,7 @@ impl Reader {
             reading.get_or_insert_with(|| Reading::new(id));
             let origin = Arc::clone(&self.stream.origin);
             let outcome = tokio::select! {
-                outcome = self.read(Read::Follow { same }, from, None, send) => outcome,
+                outcome = self.read(Read::Follow { same }, from, None, events) => outcome,
                 () = moved_off(pod, &origin.container, id) => Outcome::Cut,
             };
             if let Outcome::Ended { .. } | Outcome::Unreadable(_) = &outcome {
@@ -311,15 +366,19 @@ impl Reader {
                 {
                     let unreadable = match outcome {
                         Outcome::Unreadable(error) => {
-                            send(Event::State(StreamState::Error {
-                                error: error.clone(),
-                            }));
+                            events
+                                .send(Event::State(StreamState::Error {
+                                    error: error.clone(),
+                                }))
+                                .await;
                             Some(error)
                         }
                         _ => None,
                     };
                     let read = reading.take().expect("a read started on it");
-                    let told = self.end(terminated, status, read.last(&self.resume), send);
+                    let told = self
+                        .end(terminated, status, read.last(&self.resume), events)
+                        .await;
                     done = Some(Done {
                         id: read.id,
                         told,
@@ -337,7 +396,7 @@ impl Reader {
                     self.pause(pod).await;
                 }
                 Outcome::Moved { at } => {
-                    let rest = self.rest(id, from, at, pod, send).await;
+                    let rest = self.rest(id, from, at, pod, events).await;
                     read.got = Got::Read;
                     // The kubelet's previous instance held what came, so it
                     // reads a later one; else the log was rotated, and the
@@ -359,11 +418,15 @@ impl Reader {
                     self.pause(pod).await;
                 }
                 Outcome::Failed(error) | Outcome::Unreadable(error) => {
-                    send(Event::State(StreamState::Error { error }));
+                    events
+                        .send(Event::State(StreamState::Error { error }))
+                        .await;
                     self.pause(pod).await;
                 }
                 Outcome::Unauthorized(error) => {
-                    send(Event::State(StreamState::Error { error }));
+                    events
+                        .send(Event::State(StreamState::Error { error }))
+                        .await;
                     return;
                 }
             }
@@ -380,7 +443,7 @@ impl Reader {
         status: Option<&Status<'_>>,
         from: ReadFrom,
         pod: &mut watch::Receiver<Arc<Value>>,
-        send: &impl Fn(Event),
+        events: &Events,
     ) -> Done {
         let mut told = false;
         if let Some(status) = status {
@@ -390,7 +453,7 @@ impl Reader {
                 && old.own_last.is_none()
                 && status.previous() == Some(old.id.as_str())
             {
-                Some(self.rest(&old.id, from, None, pod, send).await)
+                Some(self.rest(&old.id, from, None, pod, events).await)
             } else {
                 None
             };
@@ -402,7 +465,7 @@ impl Reader {
                 _ => old.last(&self.resume),
             };
             if let Some(terminated) = status.termination(&old.id) {
-                told = self.end(terminated, status, last, send);
+                told = self.end(terminated, status, last, events).await;
             }
         }
         Done {
@@ -427,13 +490,13 @@ impl Reader {
         from: ReadFrom,
         before: Option<i64>,
         pod: &mut watch::Receiver<Arc<Value>>,
-        send: &impl Fn(Event),
+        events: &Events,
     ) -> Rest {
         loop {
             if gone(pod) {
                 return Rest::GaveUp;
             }
-            match self.read(Read::Rest, from, before, send).await {
+            match self.read(Read::Rest, from, before, events).await {
                 Outcome::Ended { .. } => return Rest::Found,
                 Outcome::Moved { .. } => return Rest::Lacked,
                 Outcome::Cut => {}
@@ -445,7 +508,9 @@ impl Reader {
                 Outcome::Failed(error)
                     if matches!(error.kind, ErrorKind::Unavailable | ErrorKind::Timeout) =>
                 {
-                    send(Event::State(StreamState::Error { error }));
+                    events
+                        .send(Event::State(StreamState::Error { error }))
+                        .await;
                     self.pause(pod).await;
                     let current = Arc::clone(&pod.borrow_and_update());
                     let status = Status::of(&current, &self.stream.origin.container);
@@ -459,7 +524,7 @@ impl Reader {
     }
 
     /// Reads the container's previous instance to its end.
-    async fn previous(&mut self, pod: &mut watch::Receiver<Arc<Value>>, send: &impl Fn(Event)) {
+    async fn previous(&mut self, pod: &mut watch::Receiver<Arc<Value>>, events: &Events) {
         let from = ReadFrom::source(self.stream.since);
         // The instance whose read a cut or a broken body left unfinished,
         // whose end the stream gives once its pod left, though the status
@@ -470,12 +535,14 @@ impl Reader {
             let current = Arc::clone(&pod.borrow_and_update());
             let status = Status::of(&current, &self.stream.origin.container);
             let Some(id) = status.as_ref().and_then(Status::previous) else {
-                send(Event::State(StreamState::Error {
-                    error: IpcError::new(
-                        ErrorCode::LogsNoPrevious,
-                        format!("{} has no previous instance", self.stream.origin.container),
-                    ),
-                }));
+                events
+                    .send(Event::State(StreamState::Error {
+                        error: IpcError::new(
+                            ErrorCode::LogsNoPrevious,
+                            format!("{} has no previous instance", self.stream.origin.container),
+                        ),
+                    }))
+                    .await;
                 return;
             };
             if gone(pod) {
@@ -483,12 +550,13 @@ impl Reader {
                     && let Some(status) = &status
                     && let Some(terminated) = status.termination(read)
                 {
-                    self.end(terminated, status, self.resume.last_at(), send);
+                    self.end(terminated, status, self.resume.last_at(), events)
+                        .await;
                 }
                 return;
             }
             let id = id.to_owned();
-            match self.read(Read::Previous, from, None, send).await {
+            match self.read(Read::Previous, from, None, events).await {
                 Outcome::Cut => {
                     unfinished.get_or_insert(id);
                 }
@@ -499,7 +567,7 @@ impl Reader {
                 // It restarted meanwhile, so the instance read is no
                 // longer the one the kubelet reads as the previous.
                 Outcome::Moved { .. } => {
-                    send(Event::State(StreamState::Ended));
+                    events.send(Event::State(StreamState::Ended)).await;
                     return;
                 }
                 outcome @ (Outcome::Ended { .. } | Outcome::Unreadable(_)) => {
@@ -508,20 +576,27 @@ impl Reader {
                     if let Some(status) = &status
                         && let Some(terminated) = status.termination(&id)
                     {
-                        self.end(terminated, status, self.resume.last_at(), send);
+                        self.end(terminated, status, self.resume.last_at(), events)
+                            .await;
                     }
-                    send(Event::State(match outcome {
-                        Outcome::Unreadable(error) => StreamState::Error { error },
-                        _ => StreamState::Ended,
-                    }));
+                    events
+                        .send(Event::State(match outcome {
+                            Outcome::Unreadable(error) => StreamState::Error { error },
+                            _ => StreamState::Ended,
+                        }))
+                        .await;
                     return;
                 }
                 Outcome::Failed(error) => {
-                    send(Event::State(StreamState::Error { error }));
+                    events
+                        .send(Event::State(StreamState::Error { error }))
+                        .await;
                     self.pause(pod).await;
                 }
                 Outcome::Unauthorized(error) => {
-                    send(Event::State(StreamState::Error { error }));
+                    events
+                        .send(Event::State(StreamState::Error { error }))
+                        .await;
                     return;
                 }
             }
@@ -549,10 +624,10 @@ impl Reader {
         kind: Read,
         from: ReadFrom,
         before: Option<i64>,
-        send: &impl Fn(Event),
+        events: &Events,
     ) -> Outcome {
         let from = self.resume.start(kind, from);
-        send(Event::State(StreamState::Connecting));
+        events.send(Event::State(StreamState::Connecting)).await;
         let clients = match self.stream.hub.clients(&self.stream.context).await {
             Ok(clients) => clients,
             Err(error) if error.kind == ErrorKind::Unauthorized => {
@@ -560,7 +635,7 @@ impl Reader {
             }
             Err(error) => return Outcome::Failed(error),
         };
-        self.read_over(&clients, kind, from, before, send).await
+        self.read_over(&clients, kind, from, before, events).await
     }
 
     async fn read_over(
@@ -569,7 +644,7 @@ impl Reader {
         kind: Read,
         from: ReadFrom,
         before: Option<i64>,
-        send: &impl Fn(Event),
+        events: &Events,
     ) -> Outcome {
         let mut params = LogParams {
             container: Some(self.stream.origin.container.to_string()),
@@ -609,7 +684,7 @@ impl Reader {
                 } else {
                     StreamState::Connecting
                 };
-                send(Event::State(state));
+                events.send(Event::State(state)).await;
             }
             std::future::pending::<()>().await;
         };
@@ -643,14 +718,14 @@ impl Reader {
                 return Outcome::Failed(error);
             }
         };
-        send(Event::State(StreamState::Following));
+        events.send(Event::State(StreamState::Following)).await;
         let mut lines = std::pin::pin!(lines);
         let mut fresh = false;
         let mut buffer = Vec::new();
+        let mut cut = false;
         loop {
-            buffer.clear();
             let read = tokio::select! {
-                read = lines.read_until(b'\n', &mut buffer) => read,
+                read = read_line(&mut lines, &mut buffer, &mut cut) => read,
                 _ = retired.changed() => return Outcome::Cut,
                 () = &mut abandoned => return Outcome::Cut,
             };
@@ -659,7 +734,7 @@ impl Reader {
                 Ok(_) => {}
                 Err(_) => return Outcome::Broken,
             }
-            let parsed = line::parse(&buffer);
+            let mut parsed = line::parse(&buffer);
             // With timestamps every line the container wrote has its time.
             let Some(at) = parsed.at else {
                 return Outcome::Unreadable(IpcError::new(
@@ -670,16 +745,21 @@ impl Reader {
             if before.is_some_and(|before| at >= before) {
                 break;
             }
+            let room = events.room().await;
             match self.resume.admit(at, &buffer) {
                 Admit::New => fresh = true,
                 Admit::Again | Admit::Held => continue,
                 Admit::Moved => return Outcome::Moved { at: Some(at) },
             }
-            send(Event::Entry {
+            let level = level(&parsed.text);
+            if cut {
+                parsed.text.push_str(&marker());
+            }
+            room.send(Event::Entry {
                 at,
                 kind: Kind::Line {
                     origin: Arc::clone(&self.stream.origin),
-                    level: level(&parsed.text),
+                    level,
                     text: parsed.text.into(),
                     styles: parsed.styles.into(),
                 },
@@ -696,12 +776,12 @@ impl Reader {
 impl Reader {
     /// Sends the Ended entry of an instance whose last line came at
     /// `last`, and says whether it has its next start.
-    fn end(
+    async fn end(
         &self,
         terminated: &Value,
         status: &Status<'_>,
         last: Option<i64>,
-        send: &impl Fn(Event),
+        events: &Events,
     ) -> bool {
         let time = terminated["finishedAt"].as_str().unwrap_or_default();
         let finished = time
@@ -714,20 +794,54 @@ impl Reader {
         };
         let restarting = status.restarting(time);
         let told = restarting.is_some();
-        send(Event::Entry {
-            at,
-            kind: Kind::Ended {
-                origin: Arc::clone(&self.stream.origin),
-                time: time.into(),
-                exit_code: terminated["exitCode"]
-                    .as_i64()
-                    .and_then(|code| i32::try_from(code).ok()),
-                reason: terminated["reason"].as_str().map(Into::into),
-                restarting: restarting.map(Into::into),
-            },
-        });
+        events
+            .send(Event::Entry {
+                at,
+                kind: Kind::Ended {
+                    origin: Arc::clone(&self.stream.origin),
+                    time: time.into(),
+                    exit_code: terminated["exitCode"]
+                        .as_i64()
+                        .and_then(|code| i32::try_from(code).ok()),
+                    reason: terminated["reason"].as_str().map(Into::into),
+                    restarting: restarting.map(Into::into),
+                },
+            })
+            .await;
         told
     }
+}
+
+/// Reads a line into `buffer`, as far as [`LINE`] bytes of it; `cut` says
+/// that it went on, and the next read drops the rest first, up to its line
+/// feed.
+async fn read_line(
+    lines: &mut (impl AsyncBufRead + Unpin),
+    buffer: &mut Vec<u8>,
+    cut: &mut bool,
+) -> std::io::Result<usize> {
+    loop {
+        buffer.clear();
+        let read = (&mut *lines)
+            .take(LINE as u64 + 1)
+            .read_until(b'\n', buffer)
+            .await?;
+        let whole = read <= LINE || buffer.ends_with(b"\n");
+        if !whole {
+            buffer.truncate(LINE);
+        }
+        if !std::mem::replace(cut, !whole) {
+            return Ok(read);
+        }
+        if read == 0 {
+            *cut = false;
+            return Ok(0);
+        }
+    }
+}
+
+fn marker() -> String {
+    format!("… [line cut at {} KiB]", LINE >> 10)
 }
 
 /// Whether the pod's channel has closed, as once the pod left. A read then
@@ -763,6 +877,7 @@ mod tests {
     use super::resume::{SECOND, second};
     use super::*;
     use crate::logs::fake::{Fake, NAMESPACE};
+    use crate::logs::view::rfc3339;
 
     /// 2026-11-03T10:00:00Z.
     const T0: i64 = 1_793_700_000 * SECOND;
@@ -773,6 +888,7 @@ mod tests {
         pod: watch::Sender<Arc<Value>>,
         clients: Arc<Clients>,
         task: JoinHandle<()>,
+        taking: JoinHandle<()>,
     }
 
     impl Followed {
@@ -781,29 +897,24 @@ mod tests {
         }
 
         fn since(fake: &Fake, pod: Value, since: Since, previous: bool) -> Self {
-            let (hub, clients) = fake.hub();
-            let stream = Stream {
-                hub,
-                context: "kind-test".to_owned(),
-                namespace: NAMESPACE.to_owned(),
-                origin: Arc::new(Origin {
-                    pod: "web-1".into(),
-                    container: "web".into(),
-                }),
-                since,
-                previous,
-            };
+            let (stream, clients) = over(fake, since, previous);
             let (sender, receiver) = watch::channel(Arc::new(pod));
             let events = Arc::new(Mutex::new(Vec::new()));
             let sink = Arc::clone(&events);
-            let task = tokio::spawn(run(stream, receiver, move |event| {
-                sink.lock().unwrap().push(event);
-            }));
+            let (told, mut taken) = mpsc::channel(1_024);
+            let taking = tokio::spawn(async move {
+                while let Some((_, event)) = taken.recv().await {
+                    sink.lock().unwrap().push(event);
+                }
+            });
+            let task =
+                tokio::spawn(async move { run(stream, receiver, &Events::new(1, told)).await });
             Self {
                 events,
                 pod: sender,
                 clients,
                 task,
+                taking,
             }
         }
 
@@ -871,9 +982,26 @@ mod tests {
         }
     }
 
+    fn over(fake: &Fake, since: Since, previous: bool) -> (Stream, Arc<Clients>) {
+        let (hub, clients) = fake.hub();
+        let stream = Stream {
+            hub,
+            context: "kind-test".to_owned(),
+            namespace: NAMESPACE.to_owned(),
+            origin: Arc::new(Origin {
+                pod: "web-1".into(),
+                container: "web".into(),
+            }),
+            since,
+            previous,
+        };
+        (stream, clients)
+    }
+
     impl Drop for Followed {
         fn drop(&mut self) {
             self.task.abort();
+            self.taking.abort();
         }
     }
 
@@ -1668,5 +1796,106 @@ mod tests {
                 "web-a 1", "web-a 2", "web-a 3", "web-a 4", "web-a 5", "ended"
             ]
         );
+    }
+
+    fn stamp(at: i64) -> String {
+        format!("{} ", rfc3339(at))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_that_does_not_end_is_cut_at_its_bound_and_its_rest_dropped() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-a"), None);
+        let followed = Followed::new(&fake, web(running(), json!({})), false);
+        followed.until("it follows", |_| fake.follows() == 1).await;
+        fake.append("web-1", "web", "web-a", stamp(T0).as_bytes());
+        for _ in 0..32 {
+            fake.append("web-1", "web", "web-a", &[b'x'; 32 << 10]);
+        }
+        followed
+            .until("the cut line", |followed| followed.entries().len() == 1)
+            .await;
+        let text = followed.entries().remove(0);
+        assert_eq!(
+            text,
+            format!("{}{}", "x".repeat(LINE - stamp(T0).len()), marker())
+        );
+
+        fake.append("web-1", "web", "web-a", b"xxx\n");
+        fake.write("web-1", "web", "web-a", T0 + SECOND, "next");
+        followed
+            .until("the line after it", |followed| {
+                followed.entries().len() == 2
+            })
+            .await;
+        assert_eq!(followed.entries()[1], "next");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_line_longer_than_the_bound_is_cut() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-a"), None);
+        let followed = Followed::new(&fake, web(running(), json!({})), false);
+        followed.until("it follows", |_| fake.follows() == 1).await;
+        let at_the_bound = (T0, 0);
+        let one_past = (T0 + SECOND, 1);
+        for (at, over) in [at_the_bound, one_past] {
+            let stamp = stamp(at);
+            fake.append("web-1", "web", "web-a", stamp.as_bytes());
+            fake.append(
+                "web-1",
+                "web",
+                "web-a",
+                &vec![b'x'; LINE - stamp.len() + over],
+            );
+            fake.append("web-1", "web", "web-a", b"\n");
+        }
+        fake.write("web-1", "web", "web-a", T0 + 2 * SECOND, "next");
+        followed
+            .until("three lines", |followed| followed.entries().len() == 3)
+            .await;
+        let kept = |at| "x".repeat(LINE - stamp(at).len());
+        assert_eq!(
+            followed.entries(),
+            [
+                kept(T0),
+                format!("{}{}", kept(T0 + SECOND), marker()),
+                "next".to_owned()
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_waits_on_its_read_while_the_session_takes_none_of_what_it_told() {
+        let fake = Fake::default();
+        fake.serve("web-1", "web", Some("web-a"), None);
+        numbered(&fake, "web-a", 1..=100);
+        let (stream, _clients) = over(&fake, Since::Start, false);
+        let (_pod, receiver) = watch::channel(Arc::new(web(running(), json!({}))));
+        let (told, mut taken) = mpsc::channel(4);
+        let task = tokio::spawn(async move { run(stream, receiver, &Events::new(1, told)).await });
+
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(taken.len(), 4);
+        assert!(!task.is_finished());
+
+        let mut lines = Vec::new();
+        while lines.len() < 100 {
+            let (_, event) = tokio::time::timeout(Duration::from_secs(60), taken.recv())
+                .await
+                .expect("the stream goes on")
+                .expect("the stream is open");
+            if let Event::Entry {
+                kind: Kind::Line { text, .. },
+                ..
+            } = event
+            {
+                lines.push(text.to_string());
+            }
+            assert!(taken.len() <= 4);
+        }
+        let expected: Vec<String> = (1..=100).map(|n| format!("web-a {n}")).collect();
+        assert_eq!(lines, expected);
+        task.abort();
     }
 }

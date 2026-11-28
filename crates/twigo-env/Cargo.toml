@@ -17,7 +17,6 @@ nix = { workspace = true, features = ["process"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "sync", "time"] }
 tracing.workspace = true
-twigo-ipc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { workspace = true, features = ["CFLocale"] }

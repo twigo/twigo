@@ -7,11 +7,11 @@ use std::sync::Weak;
 
 use http::Method;
 use serde_json::{Map, Value, json};
-use twigo_cache::hub::Resource;
+use twigo_cache::hub::Scope;
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_policy::friction::Risk;
 
-use super::{Target, attributes, clients_for, get, write};
+use super::{Target, attributes, clients_for, get, namespaced, write};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
 
@@ -28,15 +28,10 @@ pub(crate) async fn trigger(
     namespace: String,
     name: String,
 ) -> Result<Planned, IpcError> {
-    let cronjobs = Resource {
-        group: "batch".to_owned(),
-        version: "v1".to_owned(),
-        resource: "cronjobs".to_owned(),
-        namespaced: true,
-    };
+    let cronjobs = namespaced("batch", "v1", "cronjobs");
     let target = Target::in_context(core.context(space)?, cronjobs, Some(namespace), name)?;
     let namespace = target.namespace.clone().expect("a CronJob is namespaced");
-    let jobs = format!("/apis/batch/v1/namespaces/{namespace}/jobs");
+    let jobs = namespaced("batch", "v1", "jobs").path(&Scope::Namespace(namespace.clone()));
     let create = attributes(Method::POST, &jobs);
     let job = job_name(&target.name);
     let named = format!("cronjobs/{} in {namespace}, job {job}", target.name);

@@ -113,10 +113,9 @@ async fn a_policy_proxy_whose_accept_loop_panics_takes_the_fatal_path_at_once() 
     let core = core(dir.path());
     let (told, mut fatal) = mpsc::unbounded_channel();
     let (_status, followed) = resolved();
-    let supervising = tokio::spawn(core.start(
+    let supervising = tokio::spawn(core.start_following(
         followed,
         Some(dir.path().join("config")),
-        None,
         move |why| told.send(why).unwrap(),
     ));
     core.catalog.contexts().await;

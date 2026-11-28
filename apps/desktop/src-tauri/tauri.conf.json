@@ -11,6 +11,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "Twigo",
         "width": 1280,
         "height": 800,

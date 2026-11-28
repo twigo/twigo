@@ -38,6 +38,7 @@ twigo-netmon.workspace = true
 twigo-panic.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 tauri = { workspace = true, features = ["test"] }
 tempfile.workspace = true
 twigo-log = { workspace = true, features = ["test-util"] }

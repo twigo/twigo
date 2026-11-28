@@ -4,6 +4,7 @@
 #[cfg(feature = "bench")]
 mod bench;
 mod fatal;
+mod main_window;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -20,7 +21,6 @@ use tauri::{AppHandle, Manager, RunEvent, State, Webview, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use twigo_core::{Core, PolicyFile, ShellFrame};
-use twigo_env::Environment;
 use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed, ApplyRequest,
     ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions, ContextAuth,
@@ -126,24 +126,22 @@ impl Followers {
     }
 }
 
-/// The login shell's environment and its followers.
+/// The followers of the login shell's environment.
 struct Shell {
-    environment: Arc<Environment>,
     followers: Followers,
-    resolving: JoinHandle<()>,
 }
 
 #[tauri::command]
 fn shell_environment_watch(
     webview: Webview,
+    app: State<'_, App>,
     shell: State<'_, Shell>,
     channel: Channel<ShellEnvironment>,
 ) -> Result<ShellEnvironment, IpcError> {
-    let mut status = shell.environment.subscribe();
-    let current = ShellEnvironment::from(&*status.borrow_and_update());
+    let mut environment = app.core.follow_shell_environment();
+    let current = environment.current();
     let follower = tauri::async_runtime::spawn(async move {
-        while status.changed().await.is_ok() {
-            let next = ShellEnvironment::from(&*status.borrow_and_update());
+        while let Some(next) = environment.next().await {
             if !sent("the shell environment", channel.send(next)) {
                 return;
             }
@@ -154,9 +152,9 @@ fn shell_environment_watch(
 }
 
 #[tauri::command]
-async fn shell_environment_retry(shell: State<'_, Shell>) -> Result<(), IpcError> {
+async fn shell_environment_retry(app: State<'_, App>) -> Result<(), IpcError> {
     contained(async {
-        shell.environment.retry().await;
+        app.core.retry_shell_environment().await;
         Ok(())
     })
     .await
@@ -166,7 +164,6 @@ async fn shell_environment_retry(shell: State<'_, Shell>) -> Result<(), IpcError
 /// credentials and of the active space's resources.
 struct App {
     core: Arc<Core>,
-    supervisor: JoinHandle<()>,
     contexts: Followers,
     problems: Followers,
     auth: Followers,
@@ -195,6 +192,9 @@ impl App {
         self.core.set_focused(!windows.is_empty());
     }
 }
+
+/// The task of the core's duties, which the exit ends before the sessions.
+struct Duties(JoinHandle<()>);
 
 #[tauri::command]
 fn problems_watch(
@@ -382,7 +382,9 @@ fn resources_watch(
                 return;
             }
         };
-        while send(resources.next().await) {}
+        while let Some(next) = resources.next().await
+            && send(next)
+        {}
     });
     app.resources.replace(&webview, follower);
 }
@@ -1033,44 +1035,34 @@ fn main() {
                     watch: LayoutWatch::start(main),
                     subscriptions: Mutex::default(),
                 });
-                let environment = Arc::new(Environment::default());
-                let resolving = tauri::async_runtime::spawn({
-                    let environment = Arc::clone(&environment);
-                    async move { environment.resolve().await }
-                });
                 let core = Core::new(
                     &app.path().app_data_dir()?,
                     &app.path().app_cache_dir()?,
                     &PolicyFile::default_path(),
                 );
                 fatal.ready(app.handle(), &core);
-                let supervisor = tauri::async_runtime::spawn(core.start(
-                    environment.subscribe(),
+                app.manage(Shell {
+                    followers: Followers::default(),
+                });
+                app.manage(App {
+                    core: Arc::clone(&core),
+                    contexts: Followers::default(),
+                    problems: Followers::default(),
+                    auth: Followers::default(),
+                    resources: Followers::default(),
+                    focused: Mutex::default(),
+                });
+                // Before the duties, so that the fatal path of one that panics
+                // at once finds the window to ask in.
+                main_window::build(app)?;
+                app.manage(Duties(tauri::async_runtime::spawn(core.start(
                     explicit_kubeconfig(),
                     Some(twigo_netmon::Watch::start),
                     {
                         let fatal = fatal.clone();
                         move |why| fatal.run(&why.to_string())
                     },
-                ));
-                app.manage(Shell {
-                    environment,
-                    followers: Followers::default(),
-                    resolving,
-                });
-                let app_state = App {
-                    core,
-                    supervisor,
-                    contexts: Followers::default(),
-                    problems: Followers::default(),
-                    auth: Followers::default(),
-                    resources: Followers::default(),
-                    focused: Mutex::default(),
-                };
-                if let Some(window) = app.get_webview_window("main") {
-                    app_state.focus("main", window.is_focused().unwrap_or(false));
-                }
-                app.manage(app_state);
+                ))));
                 Ok(())
             }
         })
@@ -1153,10 +1145,8 @@ fn main() {
             let fatal = fatal.clone();
             move |webview, payload| {
                 fatal.guarded("a page load panicked", || {
-                    if payload.event() == PageLoadEvent::Started
-                        && let Some(app) = webview.try_state::<App>()
-                    {
-                        app.core.drop_window(webview.label());
+                    if payload.event() == PageLoadEvent::Started {
+                        webview.state::<App>().core.drop_window(webview.label());
                     }
                 });
             }
@@ -1179,11 +1169,8 @@ fn main() {
         // sends every change at once and this writes them.
         RunEvent::Exit => {
             fatal.ending();
+            app.state::<Duties>().0.abort();
             let state = app.state::<App>();
-            state.supervisor.abort();
-            if let Some(shell) = app.try_state::<Shell>() {
-                shell.resolving.abort();
-            }
             // On its own, so that a poisoned lock here leaves the flush to
             // run, for the restart a fatal path asked for too.
             if catch_unwind(AssertUnwindSafe(|| state.core.shutdown())).is_err() {
@@ -1203,11 +1190,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         WindowEvent::Destroyed => false,
         _ => return,
     };
-    // Before setup the app is not managed yet; setup reads the window's focus
-    // itself.
-    let Some(app) = window.app_handle().try_state::<App>() else {
-        return;
-    };
+    let app = window.state::<App>();
     app.focus(window.label(), focused);
     // A webview window's webview has the window's label.
     if let WindowEvent::Destroyed = event {

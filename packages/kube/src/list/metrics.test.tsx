@@ -548,7 +548,7 @@ describe("a poll", () => {
       grid().focus();
     });
     fireEvent.keyDown(grid(), { code: "KeyJ", key: "j" });
-    await settle(1);
+    await settle(2);
     expect(
       rows().filter((row) => row.getAttribute("aria-selected") === "true"),
     ).toHaveLength(1);

@@ -43,7 +43,7 @@ import {
   useWorkbench,
 } from "../react";
 import { KubeconfigFailures } from "./KubeconfigFailures";
-import { PanelBoundary } from "./PanelBoundary";
+import { PanelBoundary, PartCrash } from "./PanelBoundary";
 import {
   ACTIONS_PADDING,
   OVERFLOW_BUTTON,
@@ -179,6 +179,27 @@ export function SpaceDock({
         workbench.report(error);
       }
     }
+    const unparsed = ready.panels.filter((panel) => {
+      const uri = readParams(panel.params)?.uri;
+      return uri === undefined || !URL.canParse(uri);
+    });
+    for (const panel of unparsed) {
+      ready.removePanel(panel);
+      workbench.backend
+        .invoke("diagnostics_log", {
+          level: "warn",
+          message: "left out a saved editor whose URI does not parse",
+          stack: null,
+          source: "layout",
+        })
+        .catch(() => undefined);
+    }
+    if (unparsed.length > 0) {
+      workbench.spaces.update(space, (state) => ({
+        ...state,
+        [key]: ready.toJSON(),
+      }));
+    }
     if (area === "panel" && ready.groups.length === 0) ready.addGroup();
     setApi(ready);
   };
@@ -275,7 +296,15 @@ function focusLater(editors: Editors, uri: string): void {
   });
 }
 
-function EditorPanel({ params: raw, api }: IDockviewPanelProps) {
+function EditorPanel(props: IDockviewPanelProps) {
+  return (
+    <PanelBoundary label={props.api.title ?? "Editor"}>
+      <EditorBody {...props} />
+    </PanelBoundary>
+  );
+}
+
+function EditorBody({ params: raw, api }: IDockviewPanelProps) {
   const { editors, spaces } = useWorkbench();
   useChanges(editors.changes);
   useChanges(spaces.changes);
@@ -306,9 +335,7 @@ function EditorPanel({ params: raw, api }: IDockviewPanelProps) {
   const covered = provider.area !== "panel" && !editors.onScreen("editor");
   return (
     <EditorShownContext.Provider value={visible && !covered}>
-      <PanelBoundary label={provider.title(new URL(params.uri))}>
-        <Component uri={params.uri} />
-      </PanelBoundary>
+      <Component uri={params.uri} />
     </EditorShownContext.Provider>
   );
 }
@@ -396,7 +423,13 @@ export function GroupActions({
       className="flex h-full items-center"
     >
       <ActionRoomContext.Provider value={room}>
-        <Actions key={params.uri} uri={params.uri} />
+        <PanelBoundary
+          key={params.uri}
+          label="Actions"
+          fallback={(crash) => <PartCrash crash={crash} iconOnly />}
+        >
+          <Actions uri={params.uri} />
+        </PanelBoundary>
       </ActionRoomContext.Provider>
     </div>
   );
@@ -405,7 +438,20 @@ export function GroupActions({
 /** What `useChanges` watches for an editor that is no session. */
 const NO_SESSIONS = new Changes();
 
-function EditorTab({ api, params: raw }: IDockviewPanelHeaderProps) {
+function EditorTab(props: IDockviewPanelHeaderProps) {
+  return (
+    <PanelBoundary
+      label={props.api.title ?? "Tab"}
+      fallback={(crash) => (
+        <PartCrash crash={crash} className="h-full max-w-55 px-2" />
+      )}
+    >
+      <TabBody {...props} />
+    </PanelBoundary>
+  );
+}
+
+function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
   const { editors } = useWorkbench();
   useChanges(editors.changes);
   const params = readParams(raw);
@@ -494,7 +540,11 @@ function Watermark() {
   const contributed = views.watermark(keys.lookup(null));
   if (space && contributed) {
     const Contributed = contributed.component;
-    return <Contributed space={space.id} />;
+    return (
+      <PanelBoundary label={contributed.id}>
+        <Contributed space={space.id} />
+      </PanelBoundary>
+    );
   }
   const hints = HINTS.flatMap(({ command, label }) => {
     const binding = keybindings.primary(command);

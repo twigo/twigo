@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { EditorProvider } from "../editors/registry";
 import { testWorkbench } from "../testing";
+import type { Workbench } from "../services";
 import { WorkbenchView } from "../WorkbenchView";
 
 vi.mock("allotment", () => {
@@ -103,4 +105,142 @@ test("a crash in quick access closes it, and it opens again", async () => {
     await Promise.resolve();
   });
   expect(screen.getByText("good item")).toBeTruthy();
+});
+
+function registerNote(
+  workbench: Workbench,
+  provider: Partial<EditorProvider> = {},
+) {
+  workbench.editors.register({
+    id: "test.note",
+    scheme: "note",
+    title: (uri) => uri.host,
+    component: ({ uri }) => <p>body of {uri}</p>,
+    ...provider,
+  });
+}
+
+const standing = () => {
+  expect(screen.queryByText("Workbench crashed")).toBeNull();
+};
+
+const stillWorks = (workbench: Workbench) => {
+  standing();
+  act(() => {
+    workbench.quickAccess.show(">");
+  });
+  expect(screen.getByRole("combobox")).toBeTruthy();
+};
+
+test("a crash in the editor area leaves the rest of the window working", async () => {
+  const workbench = await testWorkbench();
+  const attach = workbench.editors.attach.bind(workbench.editors);
+  vi.spyOn(workbench.editors, "attach").mockImplementation(
+    (api, area, space) => {
+      if (area === "editor") throw new Error("dock broke");
+      return attach(api, area, space);
+    },
+  );
+  render(<WorkbenchView workbench={workbench} />);
+  standing();
+  expect(screen.getByText("Editor area crashed")).toBeTruthy();
+  expect(screen.getByText("dock broke")).toBeTruthy();
+  stillWorks(workbench);
+});
+
+test("a crashed group's actions leave their tab, the editor and the next editor's actions working", async () => {
+  const workbench = await testWorkbench();
+  registerNote(workbench, {
+    actions: () => {
+      throw new Error("actions broke");
+    },
+  });
+  workbench.editors.register({
+    id: "test.fine",
+    scheme: "fine",
+    title: (uri) => uri.host,
+    component: ({ uri }) => <p>body of {uri}</p>,
+    actions: () => <p>fine actions</p>,
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open("note://a", { preview: false });
+  });
+  standing();
+  expect(alerts()).toContain("Actions crashed: actions broke");
+  expect(screen.getByText("body of note://a")).toBeTruthy();
+  expect(
+    [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
+  ).toEqual(["a"]);
+  stillWorks(workbench);
+
+  act(() => {
+    workbench.editors.open("fine://b", { preview: false });
+  });
+  expect(screen.getByText("fine actions")).toBeTruthy();
+  expect(alerts()).not.toContain("Actions crashed: actions broke");
+});
+
+test("a crashed tab leaves its editor and the other tabs working", async () => {
+  const workbench = await testWorkbench();
+  registerNote(workbench, {
+    icon: ({ uri }) => {
+      if (uri === "note://a") throw new Error("icon broke");
+      return <span>icon of {uri}</span>;
+    },
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open("note://a", { preview: false });
+    workbench.editors.open("note://b", { preview: false });
+  });
+  standing();
+  expect(alerts()).toContain("a crashed: icon broke");
+  expect(screen.getByText("icon of note://b")).toBeTruthy();
+  act(() => {
+    workbench.editors.open("note://a");
+  });
+  expect(screen.getByText("body of note://a")).toBeTruthy();
+  stillWorks(workbench);
+});
+
+test("an editor whose title breaks after it opened stays open", async () => {
+  const workbench = await testWorkbench();
+  let broken = false;
+  registerNote(workbench, {
+    title: (uri) => {
+      if (broken) throw new Error("title broke");
+      return uri.host;
+    },
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open("note://a");
+  });
+  broken = true;
+  act(() => {
+    workbench.editors.changes.emit();
+  });
+  standing();
+  expect(screen.getByText("body of note://a")).toBeTruthy();
+  stillWorks(workbench);
+});
+
+test("a crashed watermark leaves the editor area working", async () => {
+  const workbench = await testWorkbench();
+  registerNote(workbench);
+  workbench.views.registerWatermark({
+    id: "test.home",
+    component: () => {
+      throw new Error("home broke");
+    },
+  });
+  render(<WorkbenchView workbench={workbench} />);
+  standing();
+  expect(screen.getByText("test.home crashed")).toBeTruthy();
+  stillWorks(workbench);
+  act(() => {
+    workbench.editors.open("note://a");
+  });
+  expect(screen.getByText("body of note://a")).toBeTruthy();
 });

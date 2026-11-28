@@ -552,6 +552,59 @@ fn a_status_change_alone_is_a_batch() {
     assert_eq!(batch.seq, 2);
 }
 
+#[test]
+fn a_view_nothing_changed_computes_no_batch_and_each_change_alone_computes_one() {
+    let mut rig = Rig::new(&query());
+    rig.view.set_api(served());
+    rig.store.upsert(pod("a", "web-1", "Running", "0"));
+    rig.store.upsert(pod("a", "web-2", "Running", "0"));
+    rig.flush().unwrap();
+    take_computes();
+
+    assert!(rig.flush().is_none());
+    rig.view.set_window(0, 100);
+    rig.view.set_api(served());
+    rig.view.samples(metrics::Update::default());
+    assert!(rig.view.batch(ViewState::Ready, ready()).is_none());
+    assert_eq!(take_computes(), 0);
+
+    rig.view.set_window(0, 1);
+    let moved = rig.view.batch(ViewState::Ready, ready()).unwrap();
+    assert_eq!(ids(&moved), ["kind-test/a/web-1"]);
+
+    let stale = ViewState::Stale { cause: None };
+    let status = rig.view.batch(stale.clone(), ready()).unwrap();
+    assert_eq!(status.status, stale);
+
+    let waiting = Parts {
+        count: 2,
+        omitted: 0,
+        unready: vec![unready("b", ViewState::Queued, true)],
+    };
+    let parts = rig
+        .view
+        .batch(stale.clone(), waiting.clone())
+        .unwrap()
+        .parts;
+    assert!(parts.is_some_and(|parts| parts.count == 2));
+
+    rig.view.samples(samples("a", "web-1", used(50, 7)));
+    let sampled = rig.view.batch(stale.clone(), waiting.clone()).unwrap();
+    assert_eq!(sampled.upserts[0].cells[5], ipc::Cell::Int(50));
+
+    rig.view.set_api(Api::Stale { version: "v1beta1" });
+    let unavailable = rig.view.batch(stale.clone(), waiting.clone()).unwrap();
+    assert_eq!(unavailable.metrics, Some(MetricsState::Unavailable));
+
+    rig.view.samples(metrics::Update {
+        state: Some(MetricsState::Forbidden),
+        ..metrics::Update::default()
+    });
+    let said = rig.view.batch(stale, waiting).unwrap();
+    assert_eq!(said.metrics, Some(MetricsState::Forbidden));
+    assert_eq!(take_computes(), 6);
+}
+
 fn unready(namespace: &str, state: ViewState, shown: bool) -> PartState {
     PartState {
         part: Part::Namespace {

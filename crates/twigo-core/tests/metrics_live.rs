@@ -249,7 +249,7 @@ async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_bat
         tokio::time::timeout(WAIT, resources.as_mut().unwrap().next())
             .await
             .expect("discovery within 180 s"),
-        Discovered::Ready { .. }
+        Some(Discovered::Ready { .. })
     ) {}
 
     for round in 0..3 {
@@ -331,7 +331,7 @@ async fn a_list_sorted_by_memory_opened_after_the_resources_came_has_its_order_i
         tokio::time::timeout(WAIT, resources.next())
             .await
             .expect("discovery within 180 s"),
-        Discovered::Ready { .. }
+        Some(Discovered::Ready { .. })
     ) {}
     let sort = Sort {
         column: "Memory".to_owned(),

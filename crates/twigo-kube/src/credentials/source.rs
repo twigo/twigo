@@ -11,7 +11,7 @@
 //! fix stays on screen while requests retry.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -35,6 +35,9 @@ const MARGIN: SignedDuration = SignedDuration::from_secs(60);
 /// its end: device codes and URLs come first, errors last.
 const OUTPUT_HEAD: usize = 8 << 10;
 const OUTPUT_TAIL: usize = 8 << 10;
+
+/// The seam of a plugin's run, as `TWIGO_PANIC` names it.
+const ITEM: &str = "credential run";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeouts {
@@ -265,7 +268,7 @@ impl Source {
                 }
             };
             match done {
-                Some(done) => return Ok(outcome(done).await?),
+                Some(done) => return Ok(outcome(done, self.exec.command()).await?),
                 None => {
                     if focused.changed().await.is_err() {
                         std::future::pending::<()>().await;
@@ -284,7 +287,11 @@ impl Source {
         let mut state = self.state();
         state.held = None;
         match state.run.as_mut() {
-            None => Some(outcome(self.start(&mut state, true))),
+            None => {
+                let done = self.start(&mut state, true);
+                let command = self.exec.command().to_owned();
+                Some(async move { outcome(done, &command).await })
+            }
             Some(run) if !run.shown => {
                 run.shown = true;
                 self.status.send_replace(Status::Running {
@@ -341,8 +348,11 @@ impl Source {
         }
     }
 
+    /// Taken back after a panic under it: every section under it leaves the
+    /// state whole wherever a panic could start, so the run's own end still
+    /// clears it.
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().expect("source lock")
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Starts a run, which the status shows if `shown`.
@@ -366,7 +376,10 @@ impl Source {
         }
         let source = Arc::clone(self);
         tokio::spawn(async move {
-            let result = source.run(cancelled).await.map(Arc::new);
+            let result = twigo_panic::contain(ITEM, source.run(cancelled))
+                .await
+                .unwrap_or_else(|_| Err(RunError::Panicked(source.exec.command().to_owned())))
+                .map(Arc::new);
             let mut state = source.state();
             let output = state.run.take().map(|run| run.output).unwrap_or_default();
             match &result {
@@ -448,6 +461,7 @@ impl Source {
             }
             output.push_str(&String::from_utf8_lossy(&tail));
             let mut state = self.state();
+            twigo_panic::inject::check("credential output");
             let Some(run) = state.run.as_mut() else {
                 return;
             };
@@ -464,10 +478,14 @@ impl Source {
     }
 }
 
-async fn outcome(mut done: watch::Receiver<Outcome>) -> Result<Arc<Credential>, RunError> {
-    let outcome = done
-        .wait_for(Option::is_some)
-        .await
-        .expect("a run sends its outcome before it ends");
-    outcome.clone().expect("waited for")
+/// What the run of `command` behind `done` ends in; a panic if it ended
+/// without saying.
+async fn outcome(
+    mut done: watch::Receiver<Outcome>,
+    command: &str,
+) -> Result<Arc<Credential>, RunError> {
+    match done.wait_for(Option::is_some).await {
+        Ok(outcome) => outcome.clone().expect("waited for"),
+        Err(_) => Err(RunError::Panicked(command.to_owned())),
+    }
 }
