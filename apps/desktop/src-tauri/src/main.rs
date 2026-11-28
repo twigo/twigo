@@ -20,7 +20,6 @@ use tauri::{AppHandle, Manager, RunEvent, State, Webview, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use twigo_core::{Core, PolicyFile, ShellFrame};
-use twigo_env::Environment;
 use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed, ApplyRequest,
     ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions, ContextAuth,
@@ -126,24 +125,22 @@ impl Followers {
     }
 }
 
-/// The login shell's environment and its followers.
+/// The followers of the login shell's environment.
 struct Shell {
-    environment: Arc<Environment>,
     followers: Followers,
-    resolving: JoinHandle<()>,
 }
 
 #[tauri::command]
 fn shell_environment_watch(
     webview: Webview,
+    app: State<'_, App>,
     shell: State<'_, Shell>,
     channel: Channel<ShellEnvironment>,
 ) -> Result<ShellEnvironment, IpcError> {
-    let mut status = shell.environment.subscribe();
-    let current = ShellEnvironment::from(&*status.borrow_and_update());
+    let mut environment = app.core.follow_shell_environment();
+    let current = environment.current();
     let follower = tauri::async_runtime::spawn(async move {
-        while status.changed().await.is_ok() {
-            let next = ShellEnvironment::from(&*status.borrow_and_update());
+        while let Some(next) = environment.next().await {
             if !sent("the shell environment", channel.send(next)) {
                 return;
             }
@@ -154,9 +151,9 @@ fn shell_environment_watch(
 }
 
 #[tauri::command]
-async fn shell_environment_retry(shell: State<'_, Shell>) -> Result<(), IpcError> {
+async fn shell_environment_retry(app: State<'_, App>) -> Result<(), IpcError> {
     contained(async {
-        shell.environment.retry().await;
+        app.core.retry_shell_environment().await;
         Ok(())
     })
     .await
@@ -1035,11 +1032,6 @@ fn main() {
                     watch: LayoutWatch::start(main),
                     subscriptions: Mutex::default(),
                 });
-                let environment = Arc::new(Environment::default());
-                let resolving = tauri::async_runtime::spawn({
-                    let environment = Arc::clone(&environment);
-                    async move { environment.resolve().await }
-                });
                 let core = Core::new(
                     &app.path().app_data_dir()?,
                     &app.path().app_cache_dir()?,
@@ -1047,7 +1039,6 @@ fn main() {
                 );
                 fatal.ready(app.handle(), &core);
                 let supervisor = tauri::async_runtime::spawn(core.start(
-                    environment.subscribe(),
                     explicit_kubeconfig(),
                     Some(twigo_netmon::Watch::start),
                     {
@@ -1056,9 +1047,7 @@ fn main() {
                     },
                 ));
                 app.manage(Shell {
-                    environment,
                     followers: Followers::default(),
-                    resolving,
                 });
                 let app_state = App {
                     core,
@@ -1183,9 +1172,6 @@ fn main() {
             fatal.ending();
             let state = app.state::<App>();
             state.supervisor.abort();
-            if let Some(shell) = app.try_state::<Shell>() {
-                shell.resolving.abort();
-            }
             // On its own, so that a poisoned lock here leaves the flush to
             // run, for the restart a fatal path asked for too.
             if catch_unwind(AssertUnwindSafe(|| state.core.shutdown())).is_err() {

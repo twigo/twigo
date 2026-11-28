@@ -15,6 +15,7 @@ mod helm;
 pub mod objects;
 mod proxy;
 pub mod report;
+mod shell_environment;
 pub mod state;
 pub mod subscriptions;
 mod terminal;
@@ -38,7 +39,7 @@ use twigo_cache::hub::{Connect, Hub, Query, Resource, RowFormat};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::{Shape, Spec};
-use twigo_env::{ShellEnv, Status};
+use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent, ClusterVersion,
     CompareRevisions, ComparedRevisions, DownloadLogs, ErrorCode, Execute, Friction, GetValues,
@@ -70,6 +71,7 @@ use forward::Forwards;
 use objects::{Opened, Target};
 use proxy::Proxy;
 pub use proxy::ProxyProcess;
+pub use shell_environment::ShellFollower;
 use state::State;
 use subscriptions::Subscriptions;
 use trust::Trust;
@@ -102,6 +104,8 @@ pub struct Core {
     /// Whether a Twigo window has the focus, which a plugin that may ask
     /// the person to sign in waits for.
     focused: watch::Sender<bool>,
+    /// The login shell's environment, which [`Core::start`] resolves.
+    environment: Environment,
     /// Both None until the login shell's environment is known.
     proxy_env: watch::Sender<Option<ProxyEnv>>,
     shell_env: watch::Sender<Option<Arc<ShellEnv>>>,
@@ -134,21 +138,40 @@ impl Core {
     /// its cache directory, and whose admin's policy is the file at
     /// `policy_file`.
     pub fn new(data: &Path, cache: &Path, policy_file: &Path) -> Arc<Self> {
-        Self::with_hub(data, cache, policy_file, |core| Hub::new(connect(core)))
+        Self::with_hub(data, cache, policy_file, Environment::default(), |core| {
+            Hub::new(connect(core))
+        })
     }
 
     /// A core over the fake's hub, whose context needs no catalog.
     #[cfg(test)]
     pub(crate) fn over(data: &Path, hub: Hub) -> Arc<Self> {
-        Self::with_hub(data, &data.join("cache"), &data.join("policy.json"), |_| {
-            hub
-        })
+        Self::with_hub(
+            data,
+            &data.join("cache"),
+            &data.join("policy.json"),
+            Environment::default(),
+            |_| hub,
+        )
+    }
+
+    /// A core whose login shell's environment is `environment`.
+    #[cfg(test)]
+    pub(crate) fn with_environment(data: &Path, environment: Environment) -> Arc<Self> {
+        Self::with_hub(
+            data,
+            &data.join("cache"),
+            &data.join("policy.json"),
+            environment,
+            |core| Hub::new(connect(core)),
+        )
     }
 
     fn with_hub(
         data: &Path,
         cache: &Path,
         policy_file: &Path,
+        environment: Environment,
         hub: impl FnOnce(Weak<Core>) -> Hub,
     ) -> Arc<Self> {
         let shell_env = watch::Sender::new(None);
@@ -198,6 +221,7 @@ impl Core {
                     Timeouts::default(),
                 ),
                 focused,
+                environment,
                 proxy_env: watch::Sender::new(None),
                 shell_env,
                 reporter,
@@ -1122,9 +1146,10 @@ impl Core {
         }
     }
 
-    /// Restores the forwards, then runs the app-wide duties, each as a task
-    /// of its own under a supervisor (ARCHITECTURE 2.1). The caller spawns
-    /// what this returns, and keeps its handle.
+    /// Resolves the login shell's environment, and meanwhile restores the
+    /// forwards, then runs the app-wide duties, each as a task of its own
+    /// under a supervisor (ARCHITECTURE 2.1). The caller spawns what this
+    /// returns, and keeps its handle.
     ///
     /// The duties follow the catalog's sources and the login shell's proxy
     /// variables, tell the state store and the connections which contexts the
@@ -1136,19 +1161,38 @@ impl Core {
     /// that cannot go on, and for a panic of the supervisor's own task,
     /// `fatal` is called, and the other duties go on. In the explicit mode
     /// (ARCHITECTURE 5.5) `explicit` is the only source; otherwise the
-    /// sources come from the login shell's environment, as `status` follows
-    /// it, read again whenever it is resolved.
+    /// sources come from the login shell's environment, read again whenever
+    /// it is resolved. A resolution that panics leaves Twigo's own
+    /// environment, as one that fails does.
     pub fn start(
         self: &Arc<Self>,
-        status: watch::Receiver<Status>,
         explicit: Option<PathBuf>,
         network: Option<fn() -> twigo_netmon::Watch>,
         fatal: impl Fn(Fatal) + Send + Sync + 'static,
     ) -> impl Future<Output = ()> + Send + 'static {
-        self.supervise(self.supervisor(status, explicit, network, fatal))
+        let duties =
+            self.supervise(self.supervisor(self.environment.subscribe(), explicit, network, fatal));
+        let core = Arc::clone(self);
+        async move {
+            tokio::join!(core.resolve_environment(), duties);
+        }
     }
 
-    /// [`Core::start`] on the runtime, without the network, for tests.
+    /// [`Core::start`] for a test that sees the fatal path itself: the
+    /// duties follow `status` in place of the login shell's environment,
+    /// which nothing resolves, and without the network.
+    #[cfg(feature = "test-util")]
+    pub fn start_following(
+        self: &Arc<Self>,
+        status: watch::Receiver<Status>,
+        explicit: Option<PathBuf>,
+        fatal: impl Fn(Fatal) + Send + Sync + 'static,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        self.supervise(self.supervisor(status, explicit, None, fatal))
+    }
+
+    /// [`Core::start_following`] on the runtime, whose duties fail the test
+    /// on the fatal path and on a panic nobody armed.
     #[cfg(feature = "test-util")]
     pub fn start_for_tests(
         self: &Arc<Self>,
