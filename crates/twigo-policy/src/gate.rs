@@ -40,6 +40,7 @@ impl Gate {
     }
 
     /// The gate of the tools and tests that own the clusters they reach.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn unrestricted() -> Self {
         Policy::open().gate("", Actor::Ui)
     }

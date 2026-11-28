@@ -1,1 +1,11 @@
 allow-print-in-tests = true
+disallowed-methods = [
+    { path = "kube::Config::infer", reason = "reads KUBECONFIG, ~/.kube/config or the in-cluster account: Twigo builds a Config from the kubeconfig it was given, and tests and tools from TWIGO_TEST_KUBECONFIG" },
+    { path = "kube::Client::try_default", reason = "calls Config::infer" },
+    { path = "kube::Config::from_kubeconfig", reason = "reads KUBECONFIG or ~/.kube/config: use Config::from_custom_kubeconfig over a Kubeconfig that was given" },
+    { path = "kube::config::Kubeconfig::read", reason = "reads KUBECONFIG or ~/.kube/config: use Kubeconfig::read_from" },
+    { path = "kube::config::Kubeconfig::from_env", reason = "reads KUBECONFIG, which on a Dock launch is launchd's: the login shell's environment decides (ARCHITECTURE 6.1)" },
+    { path = "kube::Config::incluster", reason = "reads the in-cluster service account, and Twigo is not a pod" },
+    { path = "kube::Config::incluster_env", reason = "reads the in-cluster service account, and Twigo is not a pod" },
+    { path = "kube::Config::incluster_dns", reason = "reads the in-cluster service account, and Twigo is not a pod" },
+]
