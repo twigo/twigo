@@ -302,7 +302,7 @@ The ESLint boundary rule from legacy now enforces the whole table; above all, `w
 The workbench only learns about Kubernetes through registries.
 Contributions are data that the workbench renders, menus become `ui` actions through `workbench.actions`, and outside `ui` and the workbench's parts class names only lay things out ([decision](decisions/frontend-architecture.md)).
 
-The mock backend in `packages/protocol` stands in for the core until a development transport replaces it (decided with the owner in the codebase review, 2026-11):
+The mock backend in `packages/protocol` stands in for the core until a development transport replaces it (decided 2026-11-28):
 
 - A rule it copies from Rust is held by a case file that Rust and the mock both run, each from the crate that owns the rule and from a test beside the mock's copy: `query-cases.json` (the query view and the text filter, 3.4), `printed-cases.json` (printed durations, 3.4), `friction-cases.json` (friction and `covers`, 6.4), `forward-cases.json` (a forward's default port, 4.6), `selector-cases.json` (a label selector's refusals, 3.4), `apply-cases.json` (what a preview refuses before it asks the cluster, 6.5) and `log-cases.json` (4.6).
 - Nothing new goes into the mock without a case file; a state machine the mock copies, such as flow control, a page's one watch and the access review, is held by a test of the mock's own.
