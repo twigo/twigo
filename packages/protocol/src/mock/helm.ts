@@ -21,7 +21,7 @@ import type {
   ViewState,
 } from "../generated";
 import { HELM_RELEASES } from "../helm";
-import { SHOWS_ROWS } from "../viewState";
+import { showsRows } from "../viewState";
 import type { Cluster } from "./cluster";
 import { ENDS_MS } from "./edits";
 import HELM from "./helm.json";
@@ -440,7 +440,7 @@ export class MockRelease {
   #send(changed: ReleaseParts): void {
     if (this.#closed || this.#ended) return;
     const release = this.#release;
-    if (!SHOWS_ROWS.has(this.#status.state)) {
+    if (!showsRows(this.#status)) {
       this.#onMessage({
         seq: ++this.#seq,
         status: this.#status,

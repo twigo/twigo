@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import {
   HELM_RELEASES,
-  SHOWS_ROWS,
+  showsRows,
   type Gvr,
   type Resource,
 } from "@twigo/protocol";
@@ -241,7 +241,7 @@ function Total({
   gvr: Gvr | undefined;
   whole?: boolean;
 }) {
-  if (!status || !SHOWS_ROWS.has(status.status.state)) return null;
+  if (!status || !showsRows(status.status)) return null;
   const column = gvr && statusColumn(gvr);
   const counts =
     gvr && column ? byHealth(gvr, column, status.counts) : undefined;

@@ -14,7 +14,7 @@ import type {
   Value,
   ViewState,
 } from "../generated";
-import { SHOWS_ROWS } from "../viewState";
+import { showsRows } from "../viewState";
 import {
   hash,
   imageOf,
@@ -100,6 +100,7 @@ function podFixture(pod: Pod | undefined): string {
       return "pod-pending";
     case "Running":
       return pod.ready < pod.containers ? "pod-unready" : "pod";
+    case undefined:
     default:
       return "pod";
   }
@@ -418,7 +419,7 @@ export class MockObject {
       return;
     }
     this.#seq += 1;
-    const shown = SHOWS_ROWS.has(this.#status.state);
+    const shown = showsRows(this.#status);
     this.#onMessage({
       seq: this.#seq,
       status: this.#status,

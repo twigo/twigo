@@ -92,6 +92,7 @@ impl Protection {
 
     /// Keeps no choice anywhere: the tools' and tests' that own their
     /// clusters.
+    #[cfg(any(test, feature = "test-util"))]
     pub(crate) fn nowhere() -> Self {
         Self {
             path: None,

@@ -10,8 +10,8 @@ import {
 import { Columns3 } from "lucide-react";
 import {
   isHelmList,
-  REFUSED,
-  SHOWS_ROWS,
+  isRefused,
+  showsRows,
   type ListQuery,
   type Resource,
   type Row,
@@ -360,7 +360,7 @@ function Grid({
     });
     // A picked health stands for the status values it had when the counts
     // last came, so new values of that health join it.
-    if (countBy && picked && SHOWS_ROWS.has(snapshot.status.state)) {
+    if (countBy && picked && showsRows(snapshot.status)) {
       const counts = byHealth(gvr, countBy, snapshot.counts);
       states.setHealth(uri, {
         health: picked,
@@ -427,7 +427,7 @@ function Grid({
     },
     [register, grids, uri, setGrid],
   );
-  const problem = REFUSED.has(snapshot.status.state);
+  const problem = isRefused(snapshot.status);
   // The problem takes the grid's place, and with it the focus it held, which
   // falls to the page.
   useLayoutEffect(() => {
@@ -605,7 +605,7 @@ function Grid({
           </button>
         </ActionDropdown>
       }
-      loading={!SHOWS_ROWS.has(snapshot.status.state)}
+      loading={!showsRows(snapshot.status)}
       waiting={waitingLine(snapshot.status)}
       empty={
         filtered ? (

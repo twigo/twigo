@@ -6,7 +6,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     ignore:
-      # CI does not build for Windows, so it cannot judge these, and they work only as a pair.
+      # CI's Windows check may fail, so it cannot judge these, and they work only as a pair.
       - dependency-name: windows
       - dependency-name: windows-core
       # Tauri's plugins require zbus 5, so a new major here would build two of it.
@@ -18,6 +18,11 @@ updates:
       # kube-core's `LogParams::since_time` is a `Timestamp` of jiff 0.2, which twigo-sessions builds.
       - dependency-name: jiff
         update-types: ["version-update:semver-major"]
+      # atomic-write-file and os_info require nix 0.31, so 0.32 here would build two of it.
+      # 0.31 to 0.32 is a minor bump by Dependabot's docs and a breaking one by Cargo's, so the ignore lists both types.
+      - dependency-name: nix
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
     groups:
       kube:
         patterns: [kube, k8s-openapi]

@@ -147,6 +147,7 @@ Everything NATS-specific goes.
 ```
 ┌──────────────────────────── twigo (one OS process, tokio) ────────────────────────────┐
 │ apps/desktop: Tauri shell: windows, native menu, plugins, IPC registration            │
+│ MCP server      planned (M3): an adapter over twigo-core · rmcp · local socket        │
 │ twigo-keyboard  active keyboard layout map · layout changes (TIS, xkbcommon, TSF)     │
 │ twigo-netmon    wake from sleep · network changes (IOKit, SystemConfiguration,        │
 │                 logind, rtnetlink)                                                    │
@@ -162,16 +163,16 @@ Everything NATS-specific goes.
 │  ├─ twigo-sessions  logs · exec/attach · a port-forward's data path · local pty       │
 │  ├─ twigo-describe  Overview documents of objects · pure                              │
 │  ├─ twigo-helm      Helm releases read from their Secrets · pure                      │
-│  ├─ twigo-ext-host  wasmtime, one store per extension · capability gate · registry    │
-│  ├─ twigo-mcp       MCP server (rmcp) on a per-user local socket                      │
+│  ├─ extension host  planned (7.2): wasmtime, a store per extension · capability gate  │
 │  └─ twigo-env       login-shell environment for every child process                   │
 └───────┬───────────────────────────────┬─────────────────────────────┬─────────────────┘
         │ invoke + Channels             │ child processes             │ local socket (0600)
 ┌───────▼───────────┐       ┌───────────▼─────────────┐     ┌─────────▼────────────┐
-│ webview per window│       │ exec credential plugins │     │ `twigo mcp` stdio    │
-│ workbench, kube UI│       │ $SHELL env probe        │     │ shim ◄── Claude Code,│
-│ sandboxed ext     │       │ pty shells (terminal)   │     │ Cursor, VS Code      │
-│ iframes (tier 2)  │       │ tier-3 ext processes    │     └──────────────────────┘
+│ webview per window│       │ exec credential plugins │     │ planned (M3):        │
+│ workbench, kube UI│       │ $SHELL env probe        │     │ `twigo mcp` stdio    │
+│ planned (7.2):    │       │ pty shells (terminal)   │     │ shim ◄── Claude Code,│
+│ sandboxed ext     │       │ planned (7.2): tier-3   │     │ Cursor, VS Code      │
+│ iframes (tier 2)  │       │ ext processes           │     └──────────────────────┘
 └───────────────────┘       │ ACP agents (later)      │
                             └─────────────────────────┘
         all cluster traffic: core → kube-apiserver (HTTPS, WebSocket); never from the webview
@@ -245,9 +246,6 @@ twigo/
 │  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); channel framing
 │  ├─ twigo-keyboard/         active keyboard layout and its changes, from TIS, xkbcommon and ToUnicodeEx
 │  ├─ twigo-netmon/           wake from sleep and network changes, from IOKit, SystemConfiguration, logind and rtnetlink
-│  ├─ twigo-ext-host/         empty until the extension runtime (7.2): wasmtime host, manifests, capability enforcement, registry client
-│  ├─ twigo-ext-api/          empty until the extension runtime (7.2): WIT package `twigo:extension` (versioned dirs) + Rust guest SDK
-│  ├─ twigo-mcp/              empty until M3 (7.4): MCP server + `twigo mcp` stdio shim
 │  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described, their secret-grade parts masked; CLI bridge later
 ├─ packages/
 │  ├─ ui/                     design system (from legacy libs/ui)
@@ -279,6 +277,10 @@ Why these crates:
 - `twigo-keyboard` keeps the OS's keyboard APIs out of `apps/desktop`.
   It needs no Tauri, and its tests read named layouts without a window.
 - `twigo-netmon` keeps the OS's power and network notifications out of the transport, which only learns that the machine woke or the network changed.
+- Three parts that 2.1 draws as planned have no crate yet:
+  - the extension runtime, with the extensions of 7.2: the wasmtime host, manifests, capability enforcement and the registry client, and the WIT package `twigo:extension` with its Rust guest SDK;
+  - the MCP server (6.6), in M3 (7.4), as an adapter over `twigo-core`, as the shell is;
+  - the `twigo mcp` shim, which is a mode of the app's own binary and runs in `main()` before the Tauri builder, as `--dump-env` does (6.1), so not a crate of its own.
 
 `apps/desktop/src-tauri` holds no domain logic.
 It translates Tauri commands and channels into calls on `twigo-core`.
@@ -2940,9 +2942,13 @@ Their plans read the objects and what the garbage collector takes with them (eve
 
 - **CSP.**
   Strict, no remote URLs.
+  `base-uri`, `form-action` and `frame-ancestors` are `'none'`: the page sets no base, submits no form and is framed by nobody.
+  Tauri 2.12.7 sends the policy as a `Content-Security-Policy` header of the `tauri://` protocol's HTML responses (`protocol/tauri.rs`), never as a `<meta>` tag, which would ignore `frame-ancestors`.
+  A development build loads its page from Vite's dev server (`devUrl`), which Tauri proxies only on mobile (`PROXY_DEV_SERVER`), so that page runs under no policy and the config has no `devCsp`.
   `worker-src` is not set, so Monaco's and monaco-yaml's workers load under its fallback to `script-src 'self'` ([CSP3](https://www.w3.org/TR/CSP3/#directive-worker-src)): each is a Vite `?worker` file served from the app, and `blob:` would widen what can run for nothing that needs it.
 - **Rendering.**
   Cluster data is rendered as text, never as HTML, so an annotation cannot inject markup.
+  ESLint fails on the sinks that write HTML from a string: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe`, `document.write`, `srcdoc`, `createContextualFragment` and `dangerouslySetInnerHTML`; only test files may set `innerHTML`.
   An XSS in the webview would reach every cluster.
 - **Tauri.**
   Capabilities are scoped per window label, and commands are allowlisted through `AppManifest::commands`.
@@ -2951,6 +2957,11 @@ Their plans read the objects and what the garbage collector takes with them (eve
   The window's navigation handler refuses every URL but the bundle's origin, `tauri://localhost` (`http://tauri.localhost` on Windows), and in a development build the dev server's, and logs the scheme and host of each refusal.
   Links open outside through `url_open`, so nothing in the app navigates the page.
   Tier-2 frames' `twigo-ext:` joins the handler when it joins the CSP's `frame-src`, since the handler sees every frame's navigation.
+- **The mock.**
+  `apps/desktop/src/main.tsx` imports the mock backend only under `import.meta.env.DEV`, which Vite replaces with a constant, so a release bundle holds none of its fixtures.
+  A release page that is not inside Tauri shows the start-up failure and no workbench.
+- **Monaco's sanitizer.**
+  monaco-editor 0.57.0 carries its own DOMPurify, which `apps/desktop/vite.config.ts` replaces with the npm package in the build and in the dev server's pre-bundle, so the package's updates and advisories reach it.
 - **Secrets in the webview.**
   Tokens, certificates and Secret values never reach it, except for a Secret value the user explicitly reveals.
 - **Tier-2 frames.**

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import {
-  SHOWS_ROWS,
+  showsRows,
   type Gvr,
   type ListQuery,
   type Resource,
@@ -77,7 +77,7 @@ export function useTally(
   if (resources.state === "loading") return { state: "loading" };
   if (!resource)
     return { state: "missing", why: `The cluster does not serve ${what}.` };
-  if (SHOWS_ROWS.has(snapshot.status.state))
+  if (showsRows(snapshot.status))
     return {
       state: "counted",
       resource,

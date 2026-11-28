@@ -692,6 +692,7 @@ export class MockBus {
           removals: [".spec.strategy.rollingUpdate"],
           strategy: "mergePatch",
         };
+      case undefined:
       default:
         return ready(prepared("apply"));
     }

@@ -138,6 +138,7 @@ function klog(word: string): Level | null {
     case "E":
     case "F":
       return "error";
+    case undefined:
     default:
       return null;
   }

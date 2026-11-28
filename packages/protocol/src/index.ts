@@ -193,9 +193,9 @@ export {
 export {
   leastReady,
   readiness,
-  REFUSED,
+  isRefused,
   refusal,
-  SHOWS_ROWS,
+  showsRows,
 } from "./viewState";
 export type { ServedMetrics, ShownUsage } from "./metrics";
 export {

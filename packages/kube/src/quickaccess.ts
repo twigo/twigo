@@ -3,8 +3,8 @@ import {
   isHelmList,
   ListView,
   lowerAscii,
-  REFUSED,
-  SHOWS_ROWS,
+  isRefused,
+  showsRows,
   toIpcError,
   type Backend,
   type Column,
@@ -346,10 +346,10 @@ export function firstRows(view: ListView): Promise<ListSnapshot> {
     const stop = view.subscribe(() => {
       const snapshot = view.getSnapshot();
       if (
-        (SHOWS_ROWS.has(snapshot.status.state) &&
+        (showsRows(snapshot.status) &&
           snapshot.columns.length > 0 &&
           settled(snapshot.parts)) ||
-        REFUSED.has(snapshot.status.state)
+        isRefused(snapshot.status)
       ) {
         done(snapshot);
       }

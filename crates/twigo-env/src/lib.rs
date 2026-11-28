@@ -4,45 +4,68 @@
 //! that copy was given, and hands it to every child process it starts.
 //! Twigo's own process environment is never changed.
 
+#[cfg(unix)]
 mod environment;
+#[cfg(unix)]
 mod frame;
+#[cfg(unix)]
 mod shell;
+#[cfg(unix)]
 mod terminal;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+#[cfg(unix)]
 use std::io;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{ExitStatus, Stdio};
 
+#[cfg(unix)]
 use nix::errno::Errno;
+#[cfg(unix)]
 use nix::sys::signal::{Signal, killpg};
+#[cfg(unix)]
 use nix::unistd::{Pid, Uid, User, setsid};
+#[cfg(unix)]
 use tokio::io::AsyncReadExt;
+#[cfg(unix)]
 use tokio::net::unix::pipe;
+#[cfg(unix)]
 use tokio::process::Command;
+#[cfg(unix)]
 use tokio::time::{Duration, Instant, timeout_at};
 
+#[cfg(unix)]
 pub use environment::{Environment, Status};
-use frame::Vars;
+#[cfg(unix)]
 use shell::Syntax;
+#[cfg(unix)]
 pub use terminal::Startup;
+
+type Vars = BTreeMap<OsString, OsString>;
 
 /// The argument that makes Twigo print its environment and exit, followed
 /// by the two halves of the marker to frame it with; `main()` checks for it
 /// before anything else starts.
+#[cfg(unix)]
 pub const DUMP_ENV: &str = "--dump-env";
 
 /// Long enough for slow startup files, short enough that one which waits
 /// for input, or runs `exec tmux`, does not hold Twigo up for long.
+#[cfg(unix)]
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// An environment is far smaller; past this a startup file is printing
 /// without end.
+#[cfg(unix)]
 const MAX_PRINTED: usize = 4 << 20;
 
 /// How much of a failed shell's output a failure keeps.
+#[cfg(unix)]
 const OUTPUT_TAIL: usize = 16 << 10;
 
 /// The environment that child processes get. Its `Debug` prints the names
@@ -81,6 +104,7 @@ impl FromIterator<(OsString, OsString)> for ShellEnv {
 
 /// Prints this process's environment framed by the marker whose halves
 /// are `head` and `tail`, for [`DUMP_ENV`].
+#[cfg(unix)]
 pub fn dump(head: &OsStr, tail: &OsStr) -> io::Result<()> {
     let marker = [head.as_encoded_bytes(), tail.as_encoded_bytes()].concat();
     frame::write(&marker, std::env::vars_os(), &mut io::stdout().lock())
@@ -88,6 +112,7 @@ pub fn dump(head: &OsStr, tail: &OsStr) -> io::Result<()> {
 
 /// The user's shell from the password database, as login(1) starts it;
 /// `/bin/sh` where it names none.
+#[cfg(unix)]
 pub fn login_shell() -> PathBuf {
     User::from_uid(Uid::current())
         .ok()
@@ -100,6 +125,7 @@ pub fn login_shell() -> PathBuf {
 /// The arguments a terminal starts `shell` with, as VS Code's profiles start
 /// it: a login shell on macOS, whose terminal apps start login shells, and
 /// none on Linux, where the desktop session has read the login files.
+#[cfg(unix)]
 pub fn terminal_args(shell: &Path) -> &'static [&'static str] {
     match Syntax::of(shell) {
         _ if !cfg!(target_os = "macos") => &[],
@@ -111,6 +137,7 @@ pub fn terminal_args(shell: &Path) -> &'static [&'static str] {
 /// The `LANG` a terminal gets where nothing names UTF-8: the system locale
 /// in UTF-8 on macOS, when the system has that locale, else `en_US.UTF-8`,
 /// and `C.UTF-8` on Linux, which glibc has built in.
+#[cfg(unix)]
 pub fn utf8_locale() -> String {
     #[cfg(target_os = "macos")]
     {
@@ -127,7 +154,7 @@ pub fn utf8_locale() -> String {
 
 /// A locale identifier, which may carry keywords (`en_GB@rg=uszzzz`), as
 /// the name of its UTF-8 locale, if `exists`.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(all(unix, any(target_os = "macos", test)))]
 fn in_utf8(identifier: Option<&str>, exists: impl Fn(&str) -> bool) -> String {
     identifier
         .and_then(|id| id.split('@').next())
@@ -136,6 +163,7 @@ fn in_utf8(identifier: Option<&str>, exists: impl Fn(&str) -> bool) -> String {
         .unwrap_or_else(|| "en_US.UTF-8".to_owned())
 }
 
+#[cfg(unix)]
 #[derive(thiserror::Error)]
 #[error("{} {reason}", shell.display())]
 pub struct Failure {
@@ -146,6 +174,7 @@ pub struct Failure {
     pub output: String,
 }
 
+#[cfg(unix)]
 impl std::fmt::Debug for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Failure")
@@ -156,6 +185,7 @@ impl std::fmt::Debug for Failure {
     }
 }
 
+#[cfg(unix)]
 #[derive(Debug, thiserror::Error)]
 pub enum Reason {
     #[error("did not answer in {} s", TIMEOUT.as_secs())]
@@ -176,11 +206,13 @@ pub enum Reason {
 /// environment a program it starts gets. If the shell cannot run Twigo's
 /// own binary, it runs `/usr/bin/env -0` instead. Both runs share one
 /// [`TIMEOUT`].
+#[cfg(unix)]
 pub async fn resolve(shell: &Path) -> Result<ShellEnv, Failure> {
     resolve_with(shell, std::env::current_exe().ok().as_deref(), TIMEOUT).await
 }
 
 /// [`resolve`], with `exe` standing in for Twigo's binary.
+#[cfg(unix)]
 async fn resolve_with(
     shell: &Path,
     exe: Option<&Path>,
@@ -224,6 +256,7 @@ async fn resolve_with(
 
 /// The process group `child` leads, as its start in a session of its own made
 /// it; none once it has been reaped.
+#[cfg(unix)]
 pub fn group_of(child: &tokio::process::Child) -> Option<Pid> {
     child
         .id()
@@ -234,6 +267,7 @@ pub fn group_of(child: &tokio::process::Child) -> Option<Pid> {
 /// Kills the process group `child` led, everything it started with it, and
 /// reaps `child`. A group that has ended already is no failure; any other is
 /// said.
+#[cfg(unix)]
 pub async fn kill_and_reap(
     child: &mut tokio::process::Child,
     group: Option<Pid>,
@@ -250,6 +284,7 @@ pub async fn kill_and_reap(
     }
 }
 
+#[cfg(unix)]
 async fn run(
     shell: &Path,
     call: &[&OsStr],
@@ -305,6 +340,7 @@ async fn run(
 /// on one pipe so that what it prints keeps its order. An interactive shell
 /// in a mere process group of its own, started from a terminal as Twigo is
 /// by `pnpm tauri dev`, stops when it first touches the terminal.
+#[cfg(unix)]
 fn spawn(shell: &Path, call: &[&OsStr]) -> io::Result<(tokio::process::Child, pipe::Receiver)> {
     let (reader, writer) = io::pipe()?;
     let mut command = Command::new(shell);
@@ -327,6 +363,7 @@ fn spawn(shell: &Path, call: &[&OsStr]) -> io::Result<(tokio::process::Child, pi
     Ok((child, pipe::Receiver::from_owned_fd(reader.into())?))
 }
 
+#[cfg(unix)]
 fn tail(output: &[u8]) -> String {
     let start = output.len().saturating_sub(OUTPUT_TAIL);
     String::from_utf8_lossy(&output[start..]).into_owned()

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ListFilter, ListTree, Pin, PinOff } from "lucide-react";
-import { SHOWS_ROWS } from "@twigo/protocol";
+import { showsRows } from "@twigo/protocol";
 import {
   ActionDropdown,
   cn,
@@ -146,7 +146,7 @@ function Actions({
   const inspector = states.inspector(uri);
   const { gvr } = input;
   const column = statusColumn(gvr);
-  const shows = list !== undefined && SHOWS_ROWS.has(list.status.state);
+  const shows = list !== undefined && showsRows(list.status);
   const counts = column && list && byHealth(gvr, column, list.counts);
   const health = states.health(uri);
   const picked = health === null ? undefined : (health?.health ?? input.health);

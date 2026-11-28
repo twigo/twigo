@@ -6,4 +6,5 @@ pub mod forward;
 pub mod logs;
 mod pods;
 pub mod shell;
+#[cfg(unix)]
 pub mod terminal;

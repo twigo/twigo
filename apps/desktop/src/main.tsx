@@ -20,6 +20,8 @@ applyTheme();
 dark.addEventListener("change", applyTheme);
 document.documentElement.dataset.platform = platformOf(navigator.userAgent);
 
+const mocked = import.meta.env.DEV && !isTauri();
+
 async function browserBackend(): Promise<Backend> {
   const { createMockBackend, MOCK_LAYOUTS, MOCK_SCENARIOS } =
     await import("@twigo/protocol/mock");
@@ -31,6 +33,10 @@ async function browserBackend(): Promise<Backend> {
 }
 
 async function start(backend: Backend) {
+  if (!import.meta.env.DEV && !isTauri())
+    throw new Error(
+      "Twigo runs in its own window and cannot start in a browser.",
+    );
   const workbench = await createWorkbench(
     backend,
     platformOf(navigator.userAgent),
@@ -41,7 +47,7 @@ async function start(backend: Backend) {
   return <WorkbenchView workbench={workbench} />;
 }
 
-const backend = isTauri() ? tauriBackend : await browserBackend();
+const backend = mocked ? await browserBackend() : tauriBackend;
 const log = logWebviewErrors(backend);
 
 const view = await start(backend).catch((error: unknown) => {

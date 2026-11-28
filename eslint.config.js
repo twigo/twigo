@@ -67,6 +67,57 @@ const RAW_IN_TEXT = `/^\\s*${HEX}\\s*$|[[:]${HEX}|\\b(${COLOUR_FUNCTION})\\(|${P
 const COLOUR_PROPERTY =
   "color|background|backgroundColor|borderColor|outlineColor|fill|stroke|caretColor|accentColor|textDecorationColor";
 
+const NO_HTML =
+  "Do not write HTML from a string: an XSS in the webview reaches every cluster. Build elements with React and set text through textContent (docs/ARCHITECTURE.md, 6.7).";
+const HTML_SINK_PROPERTIES = [
+  { property: "innerHTML" },
+  { property: "outerHTML" },
+  { property: "insertAdjacentHTML" },
+  { property: "setHTMLUnsafe" },
+  { property: "srcdoc" },
+  { property: "createContextualFragment" },
+  { object: "document", property: "write" },
+  { object: "document", property: "writeln" },
+].map((sink) => ({ ...sink, message: NO_HTML }));
+const HTML_SINK_SYNTAX = [
+  {
+    selector: "JSXAttribute[name.name=/^(dangerouslySetInnerHTML|srcDoc)$/]",
+    message: NO_HTML,
+  },
+  {
+    selector:
+      "Property[key.name=/^(dangerouslySetInnerHTML|innerHTML|outerHTML|srcdoc|srcDoc)$/]",
+    message: NO_HTML,
+  },
+  {
+    selector:
+      'CallExpression[callee.property.name="setAttribute"][arguments.0.value=/^srcdoc$/i]',
+    message: NO_HTML,
+  },
+];
+
+const htmlSinks = [
+  {
+    files: ["**/*.{ts,tsx}"],
+    rules: { "no-restricted-properties": ["error", ...HTML_SINK_PROPERTIES] },
+  },
+  {
+    files: ["packages/ui/**/*.{ts,tsx}"],
+    rules: { "no-restricted-syntax": ["error", ...HTML_SINK_SYNTAX] },
+  },
+  {
+    files: ["**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-properties": [
+        "error",
+        ...HTML_SINK_PROPERTIES.filter(
+          ({ property }) => property !== "innerHTML",
+        ),
+      ],
+    },
+  },
+];
+
 const tokensOnly = [
   {
     files: ["**/*.{ts,tsx}"],
@@ -74,6 +125,7 @@ const tokensOnly = [
     rules: {
       "no-restricted-syntax": [
         "error",
+        ...HTML_SINK_SYNTAX,
         { selector: `Literal[value=${RAW_IN_TEXT}]`, message: TOKENS_ONLY },
         {
           selector: `TemplateElement[value.raw=${RAW_IN_TEXT}]`,
@@ -167,7 +219,7 @@ export default defineConfig(
       ],
       "@typescript-eslint/switch-exhaustiveness-check": [
         "error",
-        { considerDefaultExhaustiveForUnions: true },
+        { considerDefaultExhaustiveForUnions: false },
       ],
       "@typescript-eslint/restrict-template-expressions": [
         "error",
@@ -176,6 +228,7 @@ export default defineConfig(
     },
   },
   boundaries,
+  htmlSinks,
   tokensOnly,
   prettier,
 );

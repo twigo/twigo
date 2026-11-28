@@ -108,7 +108,8 @@ function askedBy(mode: Mode): string | undefined {
       return mode.key;
     case "hold":
       return mode.asked;
-    default:
+    case "follow":
+    case "jump":
       return undefined;
   }
 }

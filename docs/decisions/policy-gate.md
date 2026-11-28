@@ -4,7 +4,7 @@ Decided 2026-11-07.
 
 ## Decision
 
-- Every kube client is built with its actor's gate, so nothing reaches a cluster around it: `Clients::new` takes one, and `Gate::unrestricted()` is for tests and tools that own their clusters.
+- Every kube client is built with its actor's gate, so nothing reaches a cluster around it: `Clients::new` takes one, and `Gate::unrestricted()` and `Policy::open()` are for tests and tools that own their clusters, and exist only under `twigo-policy`'s `test-util` feature.
 - A way to change a cluster adds its row to the table in `crates/twigo-policy/tests/gate.rs`: the request it sends, its class, and what each mode answers.
 - A test that says a thing was blocked proves that the request did not leave the process, by what the server saw, and not only that an error came back.
 - What the classifier cannot read as harmless is the stricter class.

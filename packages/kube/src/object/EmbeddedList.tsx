@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import {
-  REFUSED,
-  SHOWS_ROWS,
+  isRefused,
+  showsRows,
   type EmbeddedList as Spec,
   type ListQuery,
   type ObjectRef,
@@ -188,7 +188,7 @@ function Embedded({
       name,
     });
   };
-  if (REFUSED.has(snapshot.status.state))
+  if (isRefused(snapshot.status))
     return (
       <ViewStatus
         status={snapshot.status}
@@ -198,7 +198,7 @@ function Embedded({
       />
     );
   const Icon = kindIcon(gvr);
-  const loading = !SHOWS_ROWS.has(snapshot.status.state);
+  const loading = !showsRows(snapshot.status);
   if (!loading && snapshot.total === 0)
     return (
       <EmptyState icon={Icon} density="inline" className="px-0">

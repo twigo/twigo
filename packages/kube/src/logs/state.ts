@@ -5,7 +5,7 @@ import {
   type LogsSnapshot,
   type LogTarget,
   type LogView,
-  REFUSED,
+  isRefused,
 } from "@twigo/protocol";
 import type { LinePlace } from "@twigo/ui";
 import { sameData } from "@twigo/utils";
@@ -85,7 +85,7 @@ const INITIAL: LogsTab = {
  * if a stream ended in an error.
  */
 export function logsState({ status, pods }: LogsSnapshot): SessionState {
-  if (REFUSED.has(status.state)) return "failed";
+  if (isRefused(status)) return "failed";
   if (pods === undefined) return "connecting";
   if (pods.length === 0) return "running";
   const streams = pods.flatMap((pod) =>

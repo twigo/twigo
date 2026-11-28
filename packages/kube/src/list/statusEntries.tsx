@@ -2,7 +2,7 @@ import {
   leastReady,
   readiness,
   refusal,
-  SHOWS_ROWS,
+  showsRows,
   type Parts,
   type PartState,
   type ViewState,
@@ -284,8 +284,7 @@ export function listEntries({
     const active = editors.active;
     const list = active === undefined ? undefined : statuses.get(active);
     const input = active === undefined ? undefined : parseListUri(active);
-    if (!active || !list || !input || !SHOWS_ROWS.has(list.status.state))
-      return [];
+    if (!active || !list || !input || !showsRows(list.status)) return [];
     const column = statusColumn(input.gvr);
     const counts = column && byHealth(input.gvr, column, list.counts);
     const found = discovery.last(input.space);

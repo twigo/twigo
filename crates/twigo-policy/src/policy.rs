@@ -316,6 +316,7 @@ impl Policy {
 
     /// Where every context is a Local one, so `read-write`: for the tools
     /// and tests that own the clusters they reach.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn open() -> Arc<Self> {
         Self::assuming(
             PolicyFile::default(),
