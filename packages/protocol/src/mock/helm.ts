@@ -335,6 +335,8 @@ export class MockRelease {
   #seq = 0;
   #closed = false;
   #ended = false;
+  #unacked: number | undefined;
+  #held: ReleaseParts | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
@@ -437,11 +439,34 @@ export class MockRelease {
     });
   }
 
+  ack(seq: number): void {
+    if (seq !== this.#unacked) return;
+    this.#unacked = undefined;
+    const held = this.#held;
+    this.#held = undefined;
+    if (held) this.#send(held);
+  }
+
+  #emit(batch: ReleaseBatch): void {
+    this.#unacked = batch.seq;
+    this.#onMessage(batch);
+  }
+
   #send(changed: ReleaseParts): void {
     if (this.#closed || this.#ended) return;
+    if (this.#unacked !== undefined) {
+      const held = this.#held;
+      this.#held = {
+        overview: (held?.overview ?? false) || changed.overview,
+        values: (held?.values ?? false) || changed.values,
+        manifest: (held?.manifest ?? false) || changed.manifest,
+        history: (held?.history ?? false) || changed.history,
+      };
+      return;
+    }
     const release = this.#release;
     if (!showsRows(this.#status)) {
-      this.#onMessage({
+      this.#emit({
         seq: ++this.#seq,
         status: this.#status,
         exists: false,
@@ -458,7 +483,7 @@ export class MockRelease {
       release && shown !== null && !revision
         ? wire("helm.revision-gone", gone(shown))
         : (revision?.problem ?? null);
-    this.#onMessage({
+    this.#emit({
       seq: ++this.#seq,
       status: this.#status,
       exists: release !== undefined,

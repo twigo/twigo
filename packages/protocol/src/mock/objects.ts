@@ -155,6 +155,8 @@ export class MockObject {
   readonly #status: ViewState;
   #seq = 0;
   #ended = false;
+  #unacked: number | undefined;
+  #held: ObjectParts | undefined;
 
   constructor(
     query: ObjectQuery,
@@ -408,8 +410,27 @@ export class MockObject {
     return { namespace: metadata.namespace ?? "", name: metadata.name };
   }
 
+  ack(seq: number): void {
+    if (seq !== this.#unacked) return;
+    this.#unacked = undefined;
+    const held = this.#held;
+    this.#held = undefined;
+    if (held) this.#send(held);
+  }
+
   #send(parts: ObjectParts): void {
     if (this.#ended) return;
+    if (this.#unacked !== undefined) {
+      const held = this.#held ?? NONE;
+      this.#held = {
+        overview: held.overview || parts.overview,
+        manifest: held.manifest || parts.manifest,
+        events: held.events || parts.events,
+        related: held.related || parts.related,
+        usage: held.usage || parts.usage,
+      };
+      return;
+    }
     const usage = parts.usage ? this.#usage() : null;
     if (
       parts.usage &&
@@ -419,6 +440,7 @@ export class MockObject {
       return;
     }
     this.#seq += 1;
+    this.#unacked = this.#seq;
     const shown = showsRows(this.#status);
     this.#onMessage({
       seq: this.#seq,

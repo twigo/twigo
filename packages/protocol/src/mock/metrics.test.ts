@@ -12,6 +12,7 @@ import type {
   Row,
   Usage,
 } from "../generated";
+import { acknowledging } from "./acknowledging";
 import { Cluster, containerOf, type Pod } from "./cluster";
 import { createMockBackend, type MockScenario } from "./index";
 import { finishedInit } from "./objects";
@@ -719,6 +720,7 @@ async function openOn(
   wait = ANSWER_MS + 10,
 ) {
   const batches: ObjectBatch[] = [];
+  const web = acknowledging(backend, "object_ack", batches);
   const pending = backend.subscribe(
     "object_open",
     {
@@ -738,10 +740,11 @@ async function openOn(
         ...parts,
       },
     },
-    (batch) => batches.push(batch),
+    web.take,
   );
   await vi.advanceTimersByTimeAsync(0);
   const id = await pending;
+  web.opened(id);
   await vi.advanceTimersByTimeAsync(wait);
   return { backend, batches, id };
 }
@@ -1045,7 +1048,8 @@ test("a list over a namespace that an open pod reads has its values and state in
   expect(measured(pods.cpu(first))).toBe(true);
 });
 
-function showUsage(backend: Backend, id: number, usage: boolean) {
+async function showUsage(backend: Backend, id: number, usage: boolean) {
+  await vi.advanceTimersByTimeAsync(2);
   return call(
     backend.invoke("object_set_parts", {
       id,
@@ -1321,6 +1325,24 @@ test("metricsRemoved's discovery loses the Metrics API when the context stops se
   expect(metrics()).toEqual([["nodes", "pods"]]);
   await vi.advanceTimersByTimeAsync(REMOVED_MS);
   expect(metrics()).toEqual([["nodes", "pods"], []]);
+});
+
+test("a second resources_watch replaces the first, as Rust keeps one follower of a webview", async () => {
+  const backend = createMockBackend("metricsRemoved");
+  const first: Discovered[] = [];
+  const second: Discovered[] = [];
+  const watch = async (space: string, into: Discovered[]) => {
+    const pending = backend.subscribe("resources_watch", space, (message) =>
+      into.push(message),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await pending;
+  };
+  await watch("prod-eu", first);
+  await watch("staging", second);
+  expect([first.length, second.length]).toEqual([1, 1]);
+  await vi.advanceTimersByTimeAsync(REMOVED_MS);
+  expect([first.length, second.length]).toEqual([1, 2]);
 });
 
 test("metricsNone has no metric columns, no state and no usage", async () => {

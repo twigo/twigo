@@ -13,8 +13,8 @@ const KNOWS_COLUMNS = new Set<ViewState["state"]>([
 /** More namespaces than the hub's `NAMESPACES` are read cluster-wide, by a person who may list the kind there. */
 const NAMESPACES = 4;
 
-/** The namespaces where a scenario's person may list pods. */
-const BOUND: Readonly<Record<string, readonly string[]>> = {
+/** The namespaces where a scenario's person may do what a role bound there allows, which lists and writes alike. */
+export const BOUND: Readonly<Record<string, readonly string[]>> = {
   rbacNamespaces: ["default"],
   rbacTypedNamespaces: ["default", "payments"],
 };

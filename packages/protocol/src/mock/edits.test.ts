@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ApplyRequest, ObjectBatch, OperationEvent } from "../generated";
 import { IpcError } from "../error";
-import { APPLIED_LAG_MS, ENDS_MS } from "./edits";
+import { acknowledging } from "./acknowledging";
+import {
+  APPLIED_LAG_MS,
+  ENDS_MS,
+  FIRST_CHANGE_MS,
+  NEXT_CHANGE_MS,
+} from "./edits";
 import { createMockBackend, type MockScenario } from "./index";
 
 beforeEach(() => {
@@ -149,20 +155,23 @@ async function opened(
   object = OPENED,
 ) {
   const batches: ObjectBatch[] = [];
-  await settled(
-    backend.subscribe(
-      "object_open",
-      {
-        object,
-        parts: {
-          overview: false,
-          manifest: true,
-          events: false,
-          related: false,
-          usage: false,
+  const web = acknowledging(backend, "object_ack", batches);
+  web.opened(
+    await settled(
+      backend.subscribe(
+        "object_open",
+        {
+          object,
+          parts: {
+            overview: false,
+            manifest: true,
+            events: false,
+            related: false,
+            usage: false,
+          },
         },
-      },
-      (batch) => batches.push(batch),
+        web.take,
+      ),
     ),
   );
   await vi.advanceTimersByTimeAsync(10);
@@ -205,6 +214,48 @@ test("objectPanicked ends an open object on an internal error after its manifest
     }),
   );
   await vi.advanceTimersByTimeAsync(100);
+  expect(batches).toHaveLength(2);
+});
+
+test("an open object sends no batch while one is unacknowledged, and the next holds what changed meanwhile", async () => {
+  const backend = await backendOf("statusChange");
+  const batches: ObjectBatch[] = [];
+  const id = await settled(
+    backend.subscribe(
+      "object_open",
+      {
+        object: {
+          ...OPENED,
+          gvr: { group: "apps", version: "v1", resource: "deployments" },
+          name: "web",
+          namespace: "overview",
+        },
+        parts: {
+          overview: false,
+          manifest: true,
+          events: false,
+          related: false,
+          usage: false,
+        },
+      },
+      (batch) => batches.push(batch),
+    ),
+  );
+  await vi.advanceTimersByTimeAsync(FIRST_CHANGE_MS + 2 * NEXT_CHANGE_MS);
+  expect(batches).toHaveLength(1);
+
+  await settled(backend.invoke("object_ack", { id, seq: 99 }));
+  await vi.advanceTimersByTimeAsync(NEXT_CHANGE_MS);
+  expect(batches).toHaveLength(1);
+
+  await settled(backend.invoke("object_ack", { id, seq: 1 }));
+  await vi.advanceTimersByTimeAsync(10);
+  expect(batches).toHaveLength(2);
+  const [, second] = batches;
+  expect(
+    (JSON.parse(second?.manifest ?? "{}") as Manifest).status?.mockTick,
+  ).toBe(4);
+  await vi.advanceTimersByTimeAsync(NEXT_CHANGE_MS);
   expect(batches).toHaveLength(2);
 });
 

@@ -91,6 +91,7 @@ import {
 import { MockObject } from "./objects";
 import { MockParts, pinOf, type PartsView } from "./parts";
 import { printedColumns } from "./printed";
+import { may } from "./review";
 import {
   isShellScenario,
   joins,
@@ -438,6 +439,7 @@ export function createMockBackend(
   const spaceState = new Map<string, Map<string, string>>();
   let nextId = 1;
   let churn: ReturnType<typeof setInterval> | undefined;
+  let stopResources: () => void = () => undefined;
 
   const cluster = (context: string) => {
     let found = clusters.get(context);
@@ -667,11 +669,8 @@ export function createMockBackend(
     command_plan: (request) => bus.plan(request),
     apply_preview: (request) => bus.applyPreview(request),
     command_cancel: (id) => bus.cancel(id),
-    access_review: ({ checks }) =>
-      checks.map(
-        ({ verb }) =>
-          scenario !== "viewer" || ["get", "list", "watch"].includes(verb),
-      ),
+    access_review: ({ namespace, checks }) =>
+      checks.map((check) => may(scenario, namespace, check)),
     space_open: (name) => {
       if (!access.has(name)) {
         throw new IpcError(
@@ -798,8 +797,8 @@ export function createMockBackend(
       release(id).release.setView({ revision, parts });
       return null;
     },
-    helm_release_ack: ({ id }) => {
-      release(id);
+    helm_release_ack: ({ id, seq }) => {
+      release(id).release.ack(seq);
       return null;
     },
     helm_release_close: (id) => {
@@ -815,8 +814,8 @@ export function createMockBackend(
       object(id).setParts(parts);
       return null;
     },
-    object_ack: ({ id }) => {
-      object(id);
+    object_ack: ({ id, seq }) => {
+      object(id).ack(seq);
       return null;
     },
     object_values: ({ id, keys }) => object(id).values(keys),
@@ -1221,7 +1220,8 @@ export function createMockBackend(
         });
       };
       send();
-      metrics.watch(send);
+      stopResources();
+      stopResources = metrics.watch(send);
       return null;
     },
     context_auth_watch: (context, onMessage) => auth.watch(context, onMessage),
