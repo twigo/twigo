@@ -8,7 +8,7 @@
 //! [`lockFile`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/client-go/tools/clientcmd/loader.go#L472-L489
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -63,9 +63,7 @@ pub(crate) fn replace(target: &Path, text: &str) -> Result<(), WriteError> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let mut file = options.open(target)?;
-    file.write_all(text.as_bytes())?;
-    file.commit()?;
+    twigo_policy::write_whole(options.open(target)?, text.as_bytes())?;
     Ok(())
 }
 

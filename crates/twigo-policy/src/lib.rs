@@ -27,6 +27,6 @@ pub use policy::{
     Beneath, Change, Metadata, Outlived, PlannedChange, Policy, ProviderLock, Refused, StartOver,
     TypeLock, UNLOCK,
 };
-pub use private::write_private;
+pub use private::{write_private, write_whole};
 pub use protection::{Choices, Protection};
 pub use served::{Served, Server, api_service};

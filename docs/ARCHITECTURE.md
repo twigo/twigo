@@ -272,7 +272,7 @@ Why these crates:
 - `twigo-policy` sits under everything that can reach a cluster.
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
   What an approval covers is its too, while the policy proxy's server and the approval broker live in `twigo-core`, since they need the context's clients and the windows.
-  `write_private`, which writes a file whole and for the person alone, is its too, as the lowest crate that writes one, so `twigo-kube`'s caches and the files `twigo-core` keeps share it.
+  `write_private`, which writes a file whole and for the person alone, is its too, as the lowest crate that writes one, so `twigo-kube`'s caches and the files `twigo-core` keeps share it, and so is `write_whole`, the end of each such write, which the kubeconfig's writer shares.
 - `twigo-log` holds what logging needs once, so no crate sets up a subscriber of its own: the rotating file that both the diagnostics log and the audit log write through, the subscriber with its run-time filter, the panic hook, the facts of a run and the list of the problems of Twigo's own files (4.10), which is why it depends on `twigo-ipc` for `IpcError`.
   Every other crate logs through `tracing` and takes from `twigo-log` no more than a repeated failure's count and the problems it reports, except `twigo-policy`, whose audit log writes through the rotating file, and `twigo-core`, whose problem report reads the facts of a run and the places of panics.
 - `twigo-panic` holds what containing a panic needs once, so the crates that spawn an item or join a task do not each write it: it depends on no other crate of Twigo, and `twigo-kube`, `twigo-cache`, `twigo-sessions`, `twigo-core` and the app use it.

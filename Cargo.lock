@@ -6268,6 +6268,7 @@ dependencies = [
  "glob",
  "http",
  "jiff",
+ "libc",
  "percent-encoding",
  "serde",
  "serde-saphyr",

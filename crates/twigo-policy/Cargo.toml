@@ -35,6 +35,7 @@ twigo-ipc.workspace = true
 twigo-log.workspace = true
 
 [dev-dependencies]
+libc.workspace = true
 tempfile.workspace = true
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-policy = { workspace = true, features = ["test-util"] }
