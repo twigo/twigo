@@ -11,7 +11,8 @@
     "x in (in, notin)",
     "x in ()",
     "gen>2",
-    "app.kubernetes.io/name in (v1, v2),tier notin (web),!canary,gen>2"
+    "app.kubernetes.io/name in (v1, v2),tier notin (web),!canary,gen>2",
+    "app\t=\tweb,\r\ntier"
   ],
   "refused": [
     {
@@ -129,6 +130,18 @@
     {
       "selector": "gen<99999999999999999999",
       "message": "the label selector: \"99999999999999999999\" is no integer, which > and < compare"
+    },
+    {
+      "selector": "a\u0000b",
+      "message": "the label selector: \"a\\0b\" is no label key"
+    },
+    {
+      "selector": "app\u200b",
+      "message": "the label selector: \"app\\u{200b}\" is no label key"
+    },
+    {
+      "selector": "app=a\u000bb",
+      "message": "the label selector: \"a\\u{b}b\" is no label value"
     }
   ]
 }
