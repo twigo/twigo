@@ -765,14 +765,14 @@ async fn a_workload_whose_selector_changes_follows_the_pods_of_the_new_one() {
     assert_eq!(hub.subscribers("pods"), 1);
 }
 
-fn cronjob(fake: &Fake, template: &Value) {
+fn cronjob(fake: &Fake) {
     fake.put(
         "cronjobs",
         json!({
             "kind": "CronJob",
             "apiVersion": "batch/v1",
             "metadata": { "name": "nightly", "uid": "uid-nightly" },
-            "spec": { "jobTemplate": { "spec": template } },
+            "spec": { "jobTemplate": { "spec": {} } },
         }),
     );
     for (name, owner) in [
@@ -829,7 +829,7 @@ async fn cronjob_pods(fake: &Fake) -> Vec<String> {
 #[tokio::test(start_paused = true)]
 async fn a_cronjob_asks_the_server_for_the_pods_of_its_jobs_by_their_generated_selector() {
     let fake = Fake::default();
-    cronjob(&fake, &json!({}));
+    cronjob(&fake);
     assert_eq!(cronjob_pods(&fake).await, ["nightly-1-x"]);
     assert_eq!(
         selectors(&fake, "pods"),
@@ -838,20 +838,9 @@ async fn a_cronjob_asks_the_server_for_the_pods_of_its_jobs_by_their_generated_s
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_cronjob_whose_jobs_name_their_selector_asks_for_that() {
-    let fake = Fake::default();
-    cronjob(
-        &fake,
-        &json!({ "manualSelector": true, "selector": { "matchLabels": { "app": "report" } } }),
-    );
-    assert_eq!(cronjob_pods(&fake).await, ["nightly-1-x"]);
-    assert_eq!(selectors(&fake, "pods"), ["app=report"]);
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_cronjob_with_no_job_has_no_pods_to_ask_for() {
     let fake = Fake::default();
-    cronjob(&fake, &json!({}));
+    cronjob(&fake);
     for name in ["nightly-1", "nightly-2"] {
         fake.remove("jobs", name);
     }

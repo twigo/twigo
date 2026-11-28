@@ -12,6 +12,7 @@ use futures::future::{BoxFuture, select_all};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
 use kube::core::{Expression, Selector};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use twigo_cache::hub::{self, Delta, Hub, Query, Resource, RowFormat, Subscription};
 use twigo_cache::meta::Meta;
 use twigo_cache::object::Object;
@@ -215,17 +216,6 @@ impl Subscriptions {
             Spec {
                 selector: Some(selector),
                 ..
-            }
-            | Spec {
-                job_template:
-                    Some(JobTemplate {
-                        spec:
-                            JobSpec {
-                                manual_selector: Some(true),
-                                selector: Some(selector),
-                            },
-                    }),
-                ..
             } => Selector::try_from(selector).ok(),
             Spec {
                 job_template: Some(_),
@@ -352,19 +342,7 @@ struct Selecting {
 struct Spec {
     selector: Option<LabelSelector>,
     #[serde(rename = "jobTemplate")]
-    job_template: Option<JobTemplate>,
-}
-
-#[derive(Deserialize)]
-struct JobTemplate {
-    spec: JobSpec,
-}
-
-#[derive(Deserialize)]
-struct JobSpec {
-    #[serde(rename = "manualSelector")]
-    manual_selector: Option<bool>,
-    selector: Option<LabelSelector>,
+    job_template: Option<IgnoredAny>,
 }
 
 #[cfg(test)]
