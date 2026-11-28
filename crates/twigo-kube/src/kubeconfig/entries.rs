@@ -18,6 +18,9 @@ use super::write::{Lock, WriteError, replace};
 /// What a file that does not exist, or holds nothing, starts as.
 const EMPTY: &str = "apiVersion: v1\nkind: Config\nclusters: []\nusers: []\ncontexts: []\n";
 
+/// The most links one path may pass, Linux's `MAXSYMLINKS`: more is a loop.
+const LINKS: usize = 40;
+
 /// The names of a kubeconfig's clusters, users and contexts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Names {
@@ -407,7 +410,9 @@ fn named(context: &Mapping, key: &str) -> Option<String> {
 /// refuses; nothing, should that leave out a name `shown` does not hold, as
 /// the files changed since the person saw what a move leaves out. A
 /// `target` that does not exist is created at 0600, as kubectl creates one,
-/// in a directory created as kubectl's lock creates it.
+/// in a directory created as kubectl's lock creates it, and where it is a
+/// link that names no file, at the end of its links, as kubectl's write
+/// follows them.
 pub fn append(
     target: &Path,
     files: &[PathBuf],
@@ -426,7 +431,7 @@ pub fn append(
             (resolved, text)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            (target.to_owned(), EMPTY.to_owned())
+            (linked_end(target)?, EMPTY.to_owned())
         }
         Err(error) => return Err(error.into()),
     };
@@ -473,6 +478,20 @@ pub fn append(
     }
     replace(&resolved, &file.to_string())?;
     Ok(Appended::Moved)
+}
+
+/// The path the links from `path` end at, each read against the directory
+/// that holds it; `path` itself where it is no link.
+fn linked_end(path: &Path) -> io::Result<PathBuf> {
+    let mut end = path.to_owned();
+    for _ in 0..=LINKS {
+        if !fs::symlink_metadata(&end).is_ok_and(|found| found.is_symlink()) {
+            return Ok(end);
+        }
+        let next = fs::read_link(&end)?;
+        end = end.parent().unwrap_or(Path::new("")).join(next);
+    }
+    Err(nix::errno::Errno::ELOOP.into())
 }
 
 fn parse(text: &str) -> Result<YamlFile, WriteError> {
@@ -944,6 +963,34 @@ contexts:
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(Names::of(&text).unwrap(), names(&["other"], &[], &[]));
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn links_that_name_no_file_stay_and_the_file_they_end_at_is_created_at_0600() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        for sub in [".kube", "links", "dotfiles"] {
+            fs::create_dir_all(dir.path().join(sub)).unwrap();
+        }
+        let link = dir.path().join(".kube").join("config");
+        let next = dir.path().join("links").join("config");
+        symlink("../links/config", &link).unwrap();
+        symlink("../dotfiles/config", &next).unwrap();
+        let moving = names(&["other"], &[], &[]);
+        let appended = append(
+            &link,
+            std::slice::from_ref(&link),
+            &written(dir.path(), &moving),
+            &Names::default(),
+        );
+        assert_eq!(appended.unwrap(), Appended::Moved);
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(fs::symlink_metadata(&next).unwrap().is_symlink());
+        let file = dir.path().join("dotfiles").join("config");
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(Names::of(&text).unwrap(), names(&["other"], &[], &[]));
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
