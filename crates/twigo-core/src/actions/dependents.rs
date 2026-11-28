@@ -9,10 +9,11 @@ use std::collections::{HashMap, HashSet};
 
 use http::header::ACCEPT;
 use serde::Deserialize;
+use twigo_cache::hub::Scope;
 use twigo_ipc::{IpcError, ObjectRef};
 use twigo_kube::client::Clients;
 
-use super::{kind_words, plural};
+use super::{kind_words, namespaced, plural};
 
 /// A kind the core's controllers make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -195,12 +196,8 @@ struct Meta {
 
 /// The objects of a kind in a namespace, as metadata, a page at a time.
 async fn list(clients: &Clients, made: &Made, namespace: &str) -> Result<Vec<Item>, IpcError> {
-    let base = if made.group.is_empty() {
-        format!("/api/{}", made.version)
-    } else {
-        format!("/apis/{}/{}", made.group, made.version)
-    };
-    let collection = format!("{base}/namespaces/{namespace}/{}", made.resource);
+    let collection = namespaced(made.group, made.version, made.resource)
+        .path(&Scope::Namespace(namespace.to_owned()));
     let mut items = Vec::new();
     let mut next: Option<String> = None;
     loop {

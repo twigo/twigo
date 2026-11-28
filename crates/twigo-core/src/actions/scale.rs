@@ -20,7 +20,8 @@ use twigo_policy::friction::Risk;
 use super::dependents::{Deleted, dependents};
 use super::undo::{Asks, Revert, Unchanged};
 use super::{
-    ATTEMPTS, MERGE_PATCH, Target, clients_for, get, kind_words, lost, patch_as_of, same, sentence,
+    ATTEMPTS, MERGE_PATCH, Target, clients_for, get, kind_words, lost, namespaced, patch_as_of,
+    same, sentence,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
@@ -214,12 +215,16 @@ async fn claims(
         .flatten()
         .filter_map(|template| template["metadata"]["name"].as_str())
         .collect();
+    let resource = namespaced("", "v1", "persistentvolumeclaims");
     let (mut claims, mut unread) = (Vec::new(), Vec::new());
     for ordinal in start + to..start + from {
         for template in &templates {
             let name = format!("{template}-{}-{ordinal}", target.name);
-            let path = format!("/api/v1/namespaces/{namespace}/persistentvolumeclaims/{name}");
-            match get(clients, &path).await {
+            let read = match resource.object_path(Some(&namespace), &name) {
+                Ok(path) => get(clients, &path).await,
+                Err(error) => Err(error),
+            };
+            match read {
                 Ok(_) => claims.push(ObjectRef {
                     group: String::new(),
                     version: "v1".to_owned(),

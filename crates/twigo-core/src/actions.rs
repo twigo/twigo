@@ -128,6 +128,16 @@ impl Target {
     }
 }
 
+/// A namespaced resource, as `group` serves it at `version`.
+pub(crate) fn namespaced(group: &str, version: &str, resource: &str) -> Resource {
+    Resource {
+        group: group.to_owned(),
+        version: version.to_owned(),
+        resource: resource.to_owned(),
+        namespaced: true,
+    }
+}
+
 /// What the gate reads of a request of `method` to `path`.
 pub(crate) fn attributes(method: Method, path: &str) -> Attributes {
     Attributes::of(

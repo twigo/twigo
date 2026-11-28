@@ -703,9 +703,12 @@ async fn last_line(
         timestamps: true,
         ..kube::api::LogParams::default()
     };
-    let request = kube::core::Request::new(format!("/api/v1/namespaces/{namespace}/pods"))
-        .logs(pod, &params)
-        .ok()?;
+    let pods = crate::actions::namespaced("", "v1", "pods");
+    let request = kube::core::Request::new(
+        pods.path(&twigo_cache::hub::Scope::Namespace(namespace.to_owned())),
+    )
+    .logs(pod, &params)
+    .ok()?;
     let text = clients.api.request_text(request).await.ok()?;
     let line = twigo_sessions::logs::line::parse(text.lines().last()?.as_bytes());
     line.at?;

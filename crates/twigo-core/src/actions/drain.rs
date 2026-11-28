@@ -18,14 +18,16 @@ use futures::future::join_all;
 use http::Method;
 use k8s_openapi::api::core::v1::Pod;
 use serde_json::json;
-use twigo_cache::hub::{Query, Resource, RowFormat};
+use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::{Selectors, field_value};
 use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ObjectRef};
 use twigo_kube::client::Clients;
 use twigo_policy::friction::Risk;
 
 use super::cordon::{node, patch};
-use super::{STRATEGIC_MERGE_PATCH, Target, attributes, clients_for, counted, get, same, write};
+use super::{
+    STRATEGIC_MERGE_PATCH, Target, attributes, clients_for, counted, get, namespaced, same, write,
+};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned, Progress};
 
@@ -141,17 +143,12 @@ pub(crate) async fn drain(core: &Core, space: &str, name: String) -> Result<Plan
         }
     }
     affected.retain(|group| !group.objects.is_empty());
+    let resource = namespaced("", "v1", "pods");
     let mut writes = vec![cordon];
-    writes.extend(evicted.iter().map(|pod| {
-        attributes(
-            Method::POST,
-            &format!(
-                "/api/v1/namespaces/{}/pods/{}/eviction",
-                pod.namespace.as_deref().unwrap_or_default(),
-                pod.name
-            ),
-        )
-    }));
+    for pod in &evicted {
+        let path = resource.object_path(pod.namespace.as_deref(), &pod.name)?;
+        writes.push(attributes(Method::POST, &format!("{path}/eviction")));
+    }
     let mut words = vec!["drain", target.name.as_str(), "--ignore-daemonsets"];
     if flags.empty_dir {
         words.push("--delete-emptydir-data");
@@ -229,6 +226,7 @@ fn pod_ref(pod: &Pod) -> ObjectRef {
 /// The node's pods, each with what a drain does with it.
 async fn sorted(clients: &Clients, node: &str) -> Result<Vec<(Pod, Fate)>, IpcError> {
     let pods = pods_on(clients, node).await?;
+    let resource = namespaced("apps", "v1", "daemonsets");
     let mut daemon_sets: HashMap<(String, String), bool> = HashMap::new();
     let mut sorted = Vec::with_capacity(pods.len());
     for pod in pods {
@@ -236,7 +234,7 @@ async fn sorted(clients: &Clients, node: &str) -> Result<Vec<(Pod, Fate)>, IpcEr
             Some(key) => match daemon_sets.get(&key) {
                 Some(exists) => *exists,
                 None => {
-                    let path = format!("/apis/apps/v1/namespaces/{}/daemonsets/{}", key.0, key.1);
+                    let path = resource.object_path(Some(&key.0), &key.1)?;
                     let exists = match get(clients, &path).await {
                         Ok(_) => true,
                         Err(error) if error.kind == ErrorKind::NotFound => false,
@@ -427,12 +425,7 @@ impl Run {
             .hub
             .rows(Query {
                 context: target.context.clone(),
-                resource: Resource {
-                    group: String::new(),
-                    version: "v1".to_owned(),
-                    resource: "pods".to_owned(),
-                    namespaced: true,
-                },
+                resource: namespaced("", "v1", "pods"),
                 format: RowFormat::Metadata,
                 namespaces: Vec::new(),
                 selectors: Selectors {
@@ -544,7 +537,8 @@ fn pod_name(pod: &Pod) -> String {
 async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool, IpcError> {
     let namespace = pod.metadata.namespace.as_deref().unwrap_or_default();
     let name = pod.metadata.name.as_deref().unwrap_or_default();
-    let path = format!("/api/v1/namespaces/{namespace}/pods/{name}/eviction");
+    let object = namespaced("", "v1", "pods").object_path(Some(namespace), name)?;
+    let path = format!("{object}/eviction");
     let eviction = json!({
         "apiVersion": "policy/v1",
         "kind": "Eviction",
@@ -588,7 +582,7 @@ async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool
         };
         // The budget is checked before the uid, so a new pod of its name
         // holds the eviction back while the pod the drain listed is gone.
-        if went(clients, pod).await {
+        if went(clients, &object, pod).await {
             return Ok(true);
         }
         progress.running(format!("{waiting}; asking again in {} s", RETRY.as_secs()));
@@ -601,15 +595,8 @@ async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool
 
 /// Whether the pod the drain listed is gone: none of its name, or one of
 /// another uid.
-async fn went(clients: &Clients, pod: &Pod) -> bool {
-    let namespace = pod.metadata.namespace.as_deref().unwrap_or_default();
-    let name = pod.metadata.name.as_deref().unwrap_or_default();
-    match get(
-        clients,
-        &format!("/api/v1/namespaces/{namespace}/pods/{name}"),
-    )
-    .await
-    {
+async fn went(clients: &Clients, path: &str, pod: &Pod) -> bool {
+    match get(clients, path).await {
         Ok(now) => now["metadata"]["uid"].as_str() != pod.metadata.uid.as_deref(),
         Err(error) => error.kind == ErrorKind::NotFound,
     }

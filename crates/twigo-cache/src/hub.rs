@@ -104,7 +104,7 @@ impl Resource {
     }
 
     /// Its collection's path, each name escaped.
-    pub(crate) fn path(&self, scope: &Scope) -> String {
+    pub fn path(&self, scope: &Scope) -> String {
         let segment = |name: &str| utf8_percent_encode(name, SEGMENT).to_string();
         let base = if self.group.is_empty() {
             format!("/api/{}", segment(&self.version))

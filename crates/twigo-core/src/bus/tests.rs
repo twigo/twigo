@@ -478,6 +478,25 @@ impl Held {
 }
 
 #[tokio::test]
+async fn a_namespace_that_makes_no_uri_is_escaped_into_its_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = running(dir.path()).await;
+    let space = core.state.open_space("kind-a").id;
+    let request = PlanRequest::Trigger {
+        space,
+        namespace: "a b".to_owned(),
+        name: "backup".to_owned(),
+    };
+    let refused = core.command_plan("main", request).await.unwrap_err();
+    assert_eq!(
+        refused.code,
+        ErrorCode::ConnectRefused,
+        "{}",
+        refused.message
+    );
+}
+
+#[tokio::test]
 async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
     let dir = tempfile::tempdir().unwrap();
     let server = Held::start().await;
