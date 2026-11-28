@@ -3,6 +3,8 @@
 //! kind or kwok one, never the person's.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kube::Config;
 use kube::config::{KubeConfigOptions, Kubeconfig};
@@ -78,6 +80,17 @@ pub async fn cluster() -> Cluster {
         .unwrap_or_else(|refused| panic!("{refused}"))
 }
 
+/// A name for what a test makes on the cluster: the clock's nanoseconds repeat within a loop, so a
+/// counter follows them.
+pub fn unique() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos();
+    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 /// [`cluster`], refusing kwok's: for what needs a kubelet.
 pub async fn kind() -> Cluster {
     let cluster = cluster().await;
@@ -92,6 +105,12 @@ pub async fn kind() -> Cluster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_made_at_the_same_instant_differ() {
+        let names: std::collections::HashSet<String> = (0..20_000).map(|_| unique()).collect();
+        assert_eq!(names.len(), 20_000);
+    }
 
     #[tokio::test]
     async fn only_a_kind_or_kwok_current_context_is_a_cluster() {

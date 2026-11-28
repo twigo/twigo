@@ -11,8 +11,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod};
 use kube::Api;
@@ -28,18 +27,10 @@ use twigo_core::testing::TestCore;
 use twigo_core::{Core, ProxyProcess, Started};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{AnswerApproval, ApprovalAnswer, ApprovalEvent, Environment, Mode, ViewState};
+use twigo_kube::testing::unique;
 use twigo_policy::Actor;
 
 const WAIT: Duration = Duration::from_secs(60);
-
-fn unique() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .subsec_nanos();
-    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
-}
 
 /// The test cluster, a namespace of its own on it, and the image its pods
 /// run.

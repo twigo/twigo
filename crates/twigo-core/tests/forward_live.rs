@@ -13,7 +13,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Service, ServiceAccount};
@@ -32,6 +32,7 @@ use twigo_ipc::{
     Gvr, Mode, ResumeForward, StartForward,
 };
 use twigo_kube::client::{Actor, ProxyEnv};
+use twigo_kube::testing::unique;
 
 const WAIT: Duration = Duration::from_secs(90);
 /// Longer than the data path waits for a pod (20 s) and then for an upgrade
@@ -43,15 +44,6 @@ const COREDNS: &str = "registry.k8s.io/coredns/coredns:";
 const COREFILE: &str = ".:5353 {\n    health :8080\n    whoami\n}\n";
 
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn unique() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .subsec_nanos();
-    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
-}
 
 async fn eventually<F, Done>(what: &str, mut check: F)
 where

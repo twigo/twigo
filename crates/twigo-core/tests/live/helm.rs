@@ -15,9 +15,8 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -39,18 +38,10 @@ use twigo_ipc::{
     Overview, Part, Parts, PlanRequest, ReleaseBatch, ReleaseListQuery, ReleaseManifest,
     ReleaseParts, ReleaseRef, RevisionLine, SetReleaseView, SetWindow, SubscriptionId, ViewState,
 };
+use twigo_kube::testing::unique;
 
 const WAIT: Duration = Duration::from_secs(60);
 const CHART: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/helm_chart");
-
-fn unique() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .subsec_nanos();
-    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
-}
 
 struct Cluster {
     kubeconfig: Kubeconfig,

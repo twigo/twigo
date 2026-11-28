@@ -14,8 +14,9 @@ use twigo_ipc::{
     ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, ErrorKind, Mode,
     OpenedEdit, Plan, PlanRequest, PreviewId, ResourceRef,
 };
+use twigo_kube::testing::unique;
 
-use super::{Cluster, core, core_over, eventually, kubectl, line, reference, run, unique};
+use super::{Cluster, core, core_over, eventually, kubectl, line, reference, run};
 
 const FLOW_SCHEMAS: &str = "/apis/flowcontrol.apiserver.k8s.io/v1/flowschemas";
 const STAGES: &str = "/apis/kwok.x-k8s.io/v1alpha1/stages";
