@@ -50,13 +50,14 @@ const RESUMED =
   "Its schedule starts jobs again, and the latest run it missed while suspended starts at once, unless its starting deadline has passed.";
 
 /** What a command risks, as `twigo_policy::friction::Risk` says. */
-type Risk =
+export type Risk =
   | { readonly kind: "reversible" }
   | { readonly kind: "replaced" }
   | { readonly kind: "lasting" }
   | { readonly kind: "wide"; readonly name: string }
   | { readonly kind: "reveal" }
   | { readonly kind: "reviewed" }
+  | { readonly kind: "shell" }
   | { readonly kind: "unlock" }
   | {
       /** A lasting change of the context's protection, as it is first, then under each set of the locks that can go taken away. */
@@ -65,7 +66,7 @@ type Risk =
     };
 
 /** `twigo_policy::friction::friction`. */
-function frictionOf(
+export function frictionOf(
   risk: Risk,
   context: string,
   access: ContextAccess,
@@ -74,7 +75,11 @@ function frictionOf(
   if (risk.kind === "protection") {
     return lowering(context, access, risk.steps);
   }
-  if (risk.kind === "reveal" || risk.kind === "reviewed") {
+  if (
+    risk.kind === "reveal" ||
+    risk.kind === "reviewed" ||
+    risk.kind === "shell"
+  ) {
     return access.mode === "read-write"
       ? { kind: "atOnce" }
       : { kind: "confirm" };
@@ -102,7 +107,7 @@ const RANK: Readonly<Record<Friction["kind"], number>> = {
 };
 
 /** `twigo_policy::friction::covers`. */
-function covers(planned: Friction, now: Friction): boolean {
+export function covers(planned: Friction, now: Friction): boolean {
   const same =
     planned.kind === now.kind &&
     (planned.kind !== "typed" ||
@@ -1771,7 +1776,7 @@ export class MockBus {
           : `kubectl --context ${context} exec -it ${pod} -n ${namespace} -c ${container} -- sh -c 'export TERM=xterm-256color; command -v bash >/dev/null && exec bash || exec sh'`,
         doing: `${attach ? "Attaching to" : "Opening a shell in"} ${pod}`,
       },
-      risk: { kind: "reviewed" },
+      risk: { kind: "shell" },
       write,
       run: (tell) => {
         tell({

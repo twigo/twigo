@@ -126,9 +126,105 @@ pub fn covers(planned: &Friction, now: &Friction) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use serde::Deserialize;
     use twigo_ipc::ModeSource;
 
     use super::*;
+
+    const CASES: &str = include_str!("../../../packages/protocol/src/friction-cases.json");
+
+    #[derive(Deserialize)]
+    struct Cases {
+        friction: Vec<Asked>,
+        covers: Vec<Covered>,
+    }
+
+    #[derive(Deserialize)]
+    struct Asked {
+        name: String,
+        risk: CaseRisk,
+        context: String,
+        access: Held,
+        expect: Friction,
+    }
+
+    #[derive(Deserialize)]
+    struct Covered {
+        name: String,
+        planned: Friction,
+        now: Friction,
+        covers: bool,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", rename_all = "camelCase")]
+    enum CaseRisk {
+        Reversible,
+        Replaced,
+        Lasting,
+        Wide { name: String },
+        Reveal,
+        Reviewed,
+        Shell,
+        Unlock,
+        Protection { steps: Vec<Step> },
+    }
+
+    #[derive(Deserialize)]
+    struct Step {
+        from: Held,
+        to: Held,
+    }
+
+    #[derive(Deserialize)]
+    struct Held {
+        mode: Mode,
+        #[serde(default)]
+        environment: Option<Environment>,
+        #[serde(default)]
+        source: Option<String>,
+        #[serde(default)]
+        unlocked: bool,
+    }
+
+    impl Held {
+        fn access(&self) -> ContextAccess {
+            ContextAccess {
+                mode: self.mode,
+                source: match self.source.as_deref() {
+                    None => ModeSource::User { overrides: None },
+                    Some("unmarked") => ModeSource::Unmarked,
+                    Some("kubeconfig") => ModeSource::Kubeconfig,
+                    Some(environment) => ModeSource::Environment {
+                        environment: serde_json::from_value(environment.into()).unwrap(),
+                    },
+                },
+                environment: self.environment,
+                unlocked_until: self.unlocked.then_some(1),
+            }
+        }
+    }
+
+    impl CaseRisk {
+        fn risk(&self) -> Risk {
+            match self {
+                CaseRisk::Reversible => Risk::Reversible,
+                CaseRisk::Replaced => Risk::Replaced,
+                CaseRisk::Lasting => Risk::Lasting,
+                CaseRisk::Wide { name } => Risk::Wide { name: name.clone() },
+                CaseRisk::Reveal => Risk::Reveal,
+                CaseRisk::Reviewed => Risk::Reviewed,
+                CaseRisk::Shell => Risk::Shell,
+                CaseRisk::Unlock => Risk::Unlock,
+                CaseRisk::Protection { steps } => Risk::Protection(
+                    steps
+                        .iter()
+                        .map(|step| (step.from.access(), step.to.access()))
+                        .collect(),
+                ),
+            }
+        }
+    }
 
     fn access(mode: Mode, environment: Option<Environment>) -> ContextAccess {
         ContextAccess {
@@ -140,120 +236,29 @@ mod tests {
     }
 
     #[test]
-    fn friction_grows_with_the_risk_and_the_mode_raises_it() {
-        let wide = Risk::Wide {
-            name: "payments".to_owned(),
-        };
-        let typed = |text: &str| Friction::Typed {
-            text: text.to_owned(),
-        };
-        let countdown = Friction::Countdown { seconds: 5 };
-        let production = Some(Environment::Production);
-        let staging = Some(Environment::Staging);
-        let cases = [
-            (Risk::Replaced, Mode::ReadWrite, None, countdown.clone()),
-            (Risk::Replaced, Mode::ReadWrite, staging, countdown),
-            (
-                Risk::Replaced,
-                Mode::ReadWrite,
-                production,
-                Friction::Confirm,
-            ),
-            (Risk::Lasting, Mode::ReadWrite, None, Friction::Confirm),
-            (Risk::Reversible, Mode::ReadWrite, None, Friction::AtOnce),
-            (
-                Risk::Reversible,
-                Mode::ReadWrite,
-                production,
-                Friction::AtOnce,
-            ),
-            (Risk::Reversible, Mode::Guarded, None, typed("kind-a")),
-            (wide.clone(), Mode::ReadWrite, None, typed("payments")),
-            (wide.clone(), Mode::ReadWrite, production, typed("payments")),
-            (Risk::Replaced, Mode::Guarded, None, typed("kind-a")),
-            (Risk::Lasting, Mode::Guarded, None, typed("kind-a")),
-            (wide.clone(), Mode::Guarded, None, typed("kind-a")),
-            (wide, Mode::ReadOnly, production, typed("kind-a")),
-            (Risk::Reveal, Mode::ReadWrite, production, Friction::AtOnce),
-            (Risk::Reveal, Mode::Guarded, None, Friction::Confirm),
-            (Risk::Reveal, Mode::ReadOnly, None, Friction::Confirm),
-            (Risk::Reviewed, Mode::ReadWrite, None, Friction::AtOnce),
-            (
-                Risk::Reviewed,
-                Mode::ReadWrite,
-                production,
-                Friction::AtOnce,
-            ),
-            (Risk::Reviewed, Mode::Guarded, None, Friction::Confirm),
-            (
-                Risk::Reviewed,
-                Mode::ReadOnly,
-                production,
-                Friction::Confirm,
-            ),
-            (Risk::Shell, Mode::ReadWrite, None, Friction::AtOnce),
-            (Risk::Shell, Mode::ReadWrite, production, Friction::AtOnce),
-            (Risk::Shell, Mode::Guarded, staging, Friction::Confirm),
-            (Risk::Shell, Mode::ReadOnly, production, Friction::Confirm),
-        ];
-        for (risk, mode, environment, expected) in cases {
-            assert_eq!(
-                friction(&risk, "kind-a", &access(mode, environment)),
-                expected,
-                "{risk:?} in {mode:?} {environment:?}"
-            );
-        }
+    fn the_shared_friction_cases_pass() {
+        let cases: Cases = serde_json::from_str(CASES).unwrap();
+        let wrong: Vec<&str> = cases
+            .friction
+            .iter()
+            .filter(|case| {
+                friction(&case.risk.risk(), &case.context, &case.access.access()) != case.expect
+            })
+            .map(|case| case.name.as_str())
+            .collect();
+        assert_eq!(wrong, Vec::<&str>::new());
     }
 
     #[test]
-    fn lowering_protection_asks_for_the_name_and_an_unlock_in_a_dialog() {
-        let typed = Friction::Typed {
-            text: "kind-a".to_owned(),
-        };
-        let marked = |mode| access(mode, None);
-        let unmarked = ContextAccess {
-            source: ModeSource::Unmarked,
-            ..marked(Mode::Guarded)
-        };
-        let unlocked = ContextAccess {
-            unlocked_until: Some(1),
-            ..access(Mode::Guarded, Some(Environment::Production))
-        };
-        let (read_write, guarded, read_only) = (
-            marked(Mode::ReadWrite),
-            marked(Mode::Guarded),
-            marked(Mode::ReadOnly),
-        );
-        let cases = [
-            (&read_only, &read_write, typed.clone()),
-            (&read_only, &guarded, typed.clone()),
-            (&guarded, &read_write, typed.clone()),
-            (&read_write, &read_only, Friction::AtOnce),
-            (&read_write, &guarded, Friction::AtOnce),
-            (&guarded, &guarded, Friction::AtOnce),
-            (&read_only, &read_only, Friction::AtOnce),
-            (&unmarked, &read_write, Friction::AtOnce),
-            (&unmarked, &read_only, Friction::AtOnce),
-            (&read_only, &unmarked, typed.clone()),
-            (&guarded, &unmarked, typed.clone()),
-            (&unlocked, &unmarked, typed.clone()),
-            (&read_write, &unmarked, Friction::AtOnce),
-            (&unmarked, &unmarked, Friction::AtOnce),
-            (&unlocked, &guarded, typed.clone()),
-            (&unlocked, &read_only, Friction::AtOnce),
-        ];
-        for (before, after, expected) in cases {
-            let risk = Risk::Protection(vec![(before.clone(), after.clone())]);
-            assert_eq!(
-                friction(&risk, "kind-a", before),
-                expected,
-                "from {before:?} to {after:?}"
-            );
-        }
-        for before in [read_only, unlocked] {
-            let unlock = friction(&Risk::Unlock, "kind-a", &before);
-            assert_eq!(unlock, Friction::Confirm, "{before:?}");
-        }
+    fn the_shared_covers_cases_pass() {
+        let cases: Cases = serde_json::from_str(CASES).unwrap();
+        let wrong: Vec<&str> = cases
+            .covers
+            .iter()
+            .filter(|case| covers(&case.planned, &case.now) != case.covers)
+            .map(|case| case.name.as_str())
+            .collect();
+        assert_eq!(wrong, Vec::<&str>::new());
     }
 
     #[test]
@@ -306,21 +311,5 @@ mod tests {
             (unmarked, staging),
         ]);
         assert_eq!(friction(&between, "kind-a", &locked), typed);
-    }
-
-    #[test]
-    fn a_plan_covers_the_mode_only_while_it_asks_no_more() {
-        let typed = |text: &str| Friction::Typed {
-            text: text.to_owned(),
-        };
-        let countdown = Friction::Countdown { seconds: 5 };
-        assert!(covers(&Friction::Confirm, &Friction::Confirm));
-        assert!(covers(&Friction::Confirm, &countdown));
-        assert!(covers(&typed("kind-a"), &Friction::Confirm));
-        assert!(covers(&countdown, &Friction::AtOnce));
-        assert!(!covers(&Friction::Confirm, &typed("kind-a")));
-        assert!(!covers(&countdown, &Friction::Confirm));
-        assert!(!covers(&Friction::AtOnce, &countdown));
-        assert!(!covers(&typed("payments"), &typed("kind-a")));
     }
 }
