@@ -576,25 +576,33 @@ fn a_view_nothing_changed_computes_no_batch_and_each_change_alone_computes_one()
     let status = rig.view.batch(stale.clone(), ready()).unwrap();
     assert_eq!(status.status, stale);
 
-    let parts = Parts {
+    let waiting = Parts {
         count: 2,
         omitted: 0,
         unready: vec![unready("b", ViewState::Queued, true)],
     };
-    let parts = rig.view.batch(stale, parts).unwrap().parts;
+    let parts = rig
+        .view
+        .batch(stale.clone(), waiting.clone())
+        .unwrap()
+        .parts;
     assert!(parts.is_some_and(|parts| parts.count == 2));
 
     rig.view.samples(samples("a", "web-1", used(50, 7)));
-    let sampled = rig.view.batch(ViewState::Ready, ready()).unwrap();
+    let sampled = rig.view.batch(stale.clone(), waiting.clone()).unwrap();
     assert_eq!(sampled.upserts[0].cells[5], ipc::Cell::Int(50));
+
+    rig.view.set_api(Api::Stale { version: "v1beta1" });
+    let unavailable = rig.view.batch(stale.clone(), waiting.clone()).unwrap();
+    assert_eq!(unavailable.metrics, Some(MetricsState::Unavailable));
 
     rig.view.samples(metrics::Update {
         state: Some(MetricsState::Forbidden),
         ..metrics::Update::default()
     });
-    let said = rig.view.batch(ViewState::Ready, ready()).unwrap();
+    let said = rig.view.batch(stale, waiting).unwrap();
     assert_eq!(said.metrics, Some(MetricsState::Forbidden));
-    assert_eq!(take_computes(), 5);
+    assert_eq!(take_computes(), 6);
 }
 
 fn unready(namespace: &str, state: ViewState, shown: bool) -> PartState {
