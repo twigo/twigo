@@ -2959,6 +2959,8 @@ Their plans read the objects and what the garbage collector takes with them (eve
 - **The mock.**
   `apps/desktop/src/main.tsx` imports the mock backend only under `import.meta.env.DEV`, which Vite replaces with a constant, so a release bundle holds none of its fixtures.
   A release page that is not inside Tauri shows the start-up failure and no workbench.
+- **Monaco's sanitizer.**
+  monaco-editor 0.57.0 carries its own DOMPurify, which `apps/desktop/vite.config.ts` replaces with the npm package in the build and in the dev server's pre-bundle, so the package's updates and advisories reach it.
 - **Secrets in the webview.**
   Tokens, certificates and Secret values never reach it, except for a Secret value the user explicitly reveals.
 - **Tier-2 frames.**

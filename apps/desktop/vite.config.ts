@@ -1,6 +1,14 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+
+// monaco-editor ships its own DOMPurify, which no update of the npm package
+// reaches: its `domSanitize.js` imports it by this path, in the build and in
+// the dev server's pre-bundle alike.
+const purify = {
+  "./dompurify/dompurify.js": fileURLToPath(import.meta.resolve("dompurify")),
+};
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss()],
@@ -12,9 +20,11 @@ export default defineConfig(({ mode }) => ({
       // (`./*.js` is `./esm/vs/*.js`), so monaco-yaml's worker would not build.
       "monaco-editor/esm/vs/editor/editor.worker.js":
         "monaco-editor/editor/editor.worker",
+      ...purify,
     },
   },
   optimizeDeps: {
+    rolldownOptions: { resolve: { alias: purify } },
     // monaco-yaml's worker imports it, and the dev server serves a worker's
     // imports as they are, so its CommonJS would not run there.
     include: ["@twigo/kube > monaco-yaml > path-browserify"],
