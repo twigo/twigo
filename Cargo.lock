@@ -6115,14 +6115,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "twigo-ext-api"
-version = "0.1.0"
-
-[[package]]
-name = "twigo-ext-host"
-version = "0.1.0"
-
-[[package]]
 name = "twigo-helm"
 version = "0.1.0"
 dependencies = [
@@ -6227,10 +6219,6 @@ dependencies = [
  "tracing-subscriber",
  "twigo-ipc",
 ]
-
-[[package]]
-name = "twigo-mcp"
-version = "0.1.0"
 
 [[package]]
 name = "twigo-netmon"

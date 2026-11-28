@@ -147,6 +147,7 @@ Everything NATS-specific goes.
 ```
 ┌──────────────────────────── twigo (one OS process, tokio) ────────────────────────────┐
 │ apps/desktop: Tauri shell: windows, native menu, plugins, IPC registration            │
+│ MCP server      planned (M3): an adapter over twigo-core · rmcp · local socket        │
 │ twigo-keyboard  active keyboard layout map · layout changes (TIS, xkbcommon, TSF)     │
 │ twigo-netmon    wake from sleep · network changes (IOKit, SystemConfiguration,        │
 │                 logind, rtnetlink)                                                    │
@@ -162,16 +163,16 @@ Everything NATS-specific goes.
 │  ├─ twigo-sessions  logs · exec/attach · a port-forward's data path · local pty       │
 │  ├─ twigo-describe  Overview documents of objects · pure                              │
 │  ├─ twigo-helm      Helm releases read from their Secrets · pure                      │
-│  ├─ twigo-ext-host  wasmtime, one store per extension · capability gate · registry    │
-│  ├─ twigo-mcp       MCP server (rmcp) on a per-user local socket                      │
+│  ├─ extension host  planned (7.2): wasmtime, a store per extension · capability gate  │
 │  └─ twigo-env       login-shell environment for every child process                   │
 └───────┬───────────────────────────────┬─────────────────────────────┬─────────────────┘
         │ invoke + Channels             │ child processes             │ local socket (0600)
 ┌───────▼───────────┐       ┌───────────▼─────────────┐     ┌─────────▼────────────┐
-│ webview per window│       │ exec credential plugins │     │ `twigo mcp` stdio    │
-│ workbench, kube UI│       │ $SHELL env probe        │     │ shim ◄── Claude Code,│
-│ sandboxed ext     │       │ pty shells (terminal)   │     │ Cursor, VS Code      │
-│ iframes (tier 2)  │       │ tier-3 ext processes    │     └──────────────────────┘
+│ webview per window│       │ exec credential plugins │     │ planned (M3):        │
+│ workbench, kube UI│       │ $SHELL env probe        │     │ `twigo mcp` stdio    │
+│ planned (7.2):    │       │ pty shells (terminal)   │     │ shim ◄── Claude Code,│
+│ sandboxed ext     │       │ planned (7.2): tier-3   │     │ Cursor, VS Code      │
+│ iframes (tier 2)  │       │ ext processes           │     └──────────────────────┘
 └───────────────────┘       │ ACP agents (later)      │
                             └─────────────────────────┘
         all cluster traffic: core → kube-apiserver (HTTPS, WebSocket); never from the webview
@@ -245,9 +246,6 @@ twigo/
 │  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); channel framing
 │  ├─ twigo-keyboard/         active keyboard layout and its changes, from TIS, xkbcommon and ToUnicodeEx
 │  ├─ twigo-netmon/           wake from sleep and network changes, from IOKit, SystemConfiguration, logind and rtnetlink
-│  ├─ twigo-ext-host/         empty until the extension runtime (7.2): wasmtime host, manifests, capability enforcement, registry client
-│  ├─ twigo-ext-api/          empty until the extension runtime (7.2): WIT package `twigo:extension` (versioned dirs) + Rust guest SDK
-│  ├─ twigo-mcp/              empty until M3 (7.4): MCP server + `twigo mcp` stdio shim
 │  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described, their secret-grade parts masked; CLI bridge later
 ├─ packages/
 │  ├─ ui/                     design system (from legacy libs/ui)
@@ -279,6 +277,10 @@ Why these crates:
 - `twigo-keyboard` keeps the OS's keyboard APIs out of `apps/desktop`.
   It needs no Tauri, and its tests read named layouts without a window.
 - `twigo-netmon` keeps the OS's power and network notifications out of the transport, which only learns that the machine woke or the network changed.
+- Three parts that 2.1 draws as planned have no crate yet:
+  - the extension runtime, with the extensions of 7.2: the wasmtime host, manifests, capability enforcement and the registry client, and the WIT package `twigo:extension` with its Rust guest SDK;
+  - the MCP server (6.6), in M3 (7.4), as an adapter over `twigo-core`, as the shell is;
+  - the `twigo mcp` shim, which is a mode of the app's own binary and runs in `main()` before the Tauri builder, as `--dump-env` does (6.1), so not a crate of its own.
 
 `apps/desktop/src-tauri` holds no domain logic.
 It translates Tauri commands and channels into calls on `twigo-core`.
