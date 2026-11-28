@@ -763,8 +763,7 @@ fn cronjob(fake: &Fake) {
     }
     for (pod, job) in [("nightly-1-x", "nightly-1"), ("other-1-x", "other-1")] {
         let pod = owned(pod_json(pod, true, &[("http", 8080)]), job);
-        let uid = format!("uid-{job}");
-        fake.put("pods", labelled(pod, JOB_UID, &uid));
+        fake.put("pods", labelled(pod, JOB_UID, "uid-nightly-1"));
     }
 }
 
@@ -1188,10 +1187,13 @@ async fn a_workload_s_ready_pods_come_through_its_replica_sets_with_their_own_na
         labelled(
             owned(pod_json("other-1-x", true, &[("metrics", 9100)]), "other-1"),
             "app",
-            "other",
+            "api",
         ),
     );
-    fake.put("pods", pod_json("loose", true, &[("metrics", 9100)]));
+    fake.put(
+        "pods",
+        labelled(pod_json("loose", true, &[("metrics", 9100)]), "app", "api"),
+    );
 
     let named = config("apps", "deployments", "api", 9100, Some("metrics"));
     assert_eq!(
