@@ -3,6 +3,7 @@
 ## Commands
 
 - Rust, one crate: `cargo test -p twigo-cache`, `cargo clippy -p twigo-cache --all-targets -- -D warnings`, `cargo fmt --all --check`.
+- Rust, as CI runs it: `cargo clippy --all-targets -- -D warnings`, `cargo test --tests`, `cargo test --doc`; never `--workspace`, which builds the IPC bench's apps ([workspace](workspace.md)).
 - One Rust test: `cargo test -p twigo-cache --test table_fixtures <name>`.
 - Frontend: `pnpm -r typecheck`, `pnpm -r lint`, `pnpm -r test`, `pnpm format:check`; one package: `pnpm --filter @twigo/workbench test`.
 - The app: `TWIGO_KUBECONFIG=<kind kubeconfig> pnpm tauri dev`; the CI build is `pnpm tauri build --debug --no-bundle`.
@@ -12,7 +13,7 @@
   Without an argument it runs every supported release.
 - A cluster to keep: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up <name> 1.37 | tail -1)`, then `TWIGO_TEST_KUBECONFIG=$kubeconfig cargo test -p twigo-cache -p twigo-kube -p twigo-core -p twigo-bench -p twigo-sessions -- --ignored`, and `bench/cluster.sh down <name>` with the same `TWIGO_BENCH_DIR` when done.
 - Before a push, run only the checks the change affects.
-  CI runs the rest, the live tests on every release when `twigo-cache`, `twigo-kube`, `twigo-policy`, `twigo-core`, `twigo-helm`, `twigo-sessions`, `bench/harness`, `bench/cluster.sh`, `bench/pods.sh` or the Cargo files change, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
+  CI runs the rest, the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/pods.sh` or the Cargo files changes, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
 
 ## Gotchas
 
@@ -27,8 +28,8 @@
   With a `HOME` of its own the app also keeps its state and window position apart, since Tauri finds the app-data directory through `HOME`.
 - Kubernetes clients come only from `twigo_kube::client::Clients`: `api` speaks HTTP/2, `sessions` HTTP/1.1 for exec, attach and port-forward.
   `api` counts its streams, 24 watches at most by default, so a test or tool that opens more raises `Options::budgets`, or its watches wait.
-  Never `Config::infer()`, `~/.kube/config` or the current context: tests and examples read `TWIGO_TEST_KUBECONFIG` and refuse contexts other than `kind-*` and `kwok-*`.
-- `Clients::new` takes the gate of the context it is for, so no client goes around the policy: the app's comes from `Policy::gate`, and tests and tools that own their clusters pass `Gate::unrestricted()`.
+  Never `~/.kube/config` or the current context (clippy refuses `Config::infer()` and the other calls that read them, `clippy.toml`): tests and examples read `TWIGO_TEST_KUBECONFIG` and refuse contexts other than `kind-*` and `kwok-*`.
+- `Clients::new` takes the gate of the context it is for, so no client goes around the policy: the app's comes from `Policy::gate`, and tests and tools that own their clusters pass `Gate::unrestricted()`, which exists only under `twigo-policy`'s `test-util` feature.
 - Tauri runs a plain `#[tauri::command] fn` on the main thread, outside its tokio runtime, where `tokio::spawn` panics; tests that call the core inside `#[tokio::test]` never see it.
   A core method that spawns is `async`, so its handler has to be too, as `command_execute` is.
 - A test that counts connections with `lsof` gets a test binary of its own, because `lsof` counts the whole process.
