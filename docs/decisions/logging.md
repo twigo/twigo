@@ -26,7 +26,7 @@ Decided 2026-11-21.
 - Not `tracing-appender` 0.2.5: its `Rotation` is by time only, from every minute to never, so a flood within a period grows one file without bound, and its worker drops a failed write with a `TODO` instead of saying it ([worker.rs](https://github.com/tokio-rs/tracing/blob/tracing-appender-0.2.5/tracing-appender/src/worker.rs#L74-L84)).
   A queued line is lost when the process aborts before the guard drops, the panic's own line among them.
 - Not `tauri-plugin-log` 2.10.2: a default file of 40,000 bytes that `KeepOne` deletes ([lib.rs](https://github.com/tauri-apps/plugins-workspace/blob/log-v2.10.2/plugins/log/src/lib.rs#L53-L54)), opened with no mode ([lib.rs](https://github.com/tauri-apps/plugins-workspace/blob/log-v2.10.2/plugins/log/src/lib.rs#L232-L236)), and a level fixed when the plugin is built.
-- Not `flexi_logger` 0.32.0: it requires jiff 1, a second major beside the 0.2 that kube-core and k8s-openapi pin (`.claude/rules/checks.md`).
+- Not `flexi_logger` 0.32.0: it requires jiff 1, a second major beside the 0.2 that kube-core and k8s-openapi pin (`.claude/rules/checks-dependencies.md`).
 - A process that launchd starts has `/dev/null` for stderr (`lsof -a -p <Finder's pid> -d 0,1,2`, macOS 27.2.1, 2026-11-21), so the `eprintln!` calls would reach nobody in a shipped app.
 - A log that a person attaches to a bug report must hold no secret, and a field of a fixed name lets a redaction know a value without parsing prose.
 - serde-saphyr's parse error of a kubeconfig quotes the lines around the fault: a probe (kube-client 5.1.0 and serde-saphyr 2.2.0, `Kubeconfig::read_from` on three broken files holding a fake token, 2026-11-21) printed the token's line, and in one case the next line's `client-key-data`.
