@@ -1,0 +1,134 @@
+{
+  "about": "What the label selector says of a text it refuses, as Rust's parser (crates/twigo-cache/src/view/labels.rs) and the mock's (src/mock/selector.ts) both read it, after apimachinery's labels.Parse: every refusal is `filter.invalid-selector`, with the words below, which a person reads in the list's error. `accepted` texts parse.",
+  "accepted": [
+    "",
+    "app",
+    "!app",
+    "app=",
+    "app==web",
+    "app!=web",
+    "x in (,a)",
+    "x in (in, notin)",
+    "x in ()",
+    "gen>2",
+    "app.kubernetes.io/name in (v1, v2),tier notin (web),!canary,gen>2"
+  ],
+  "refused": [
+    {
+      "selector": "app=web,",
+      "message": "the label selector: expected a key after ','"
+    },
+    {
+      "selector": "a,,b",
+      "message": "the label selector: expected a key after ','"
+    },
+    {
+      "selector": "app in web",
+      "message": "the label selector: expected '('"
+    },
+    {
+      "selector": "app notin web",
+      "message": "the label selector: expected '('"
+    },
+    {
+      "selector": "app in",
+      "message": "the label selector: expected '('"
+    },
+    {
+      "selector": "app in (web",
+      "message": "the label selector: found the end, expected ',' or ')'"
+    },
+    {
+      "selector": "app in (a b)",
+      "message": "the label selector: found 'b', expected ',' or ')'"
+    },
+    {
+      "selector": "=web",
+      "message": "the label selector: found '=', expected a key"
+    },
+    {
+      "selector": ",a",
+      "message": "the label selector: found ',', expected a key"
+    },
+    {
+      "selector": "a==b==c",
+      "message": "the label selector: found '==', expected ','"
+    },
+    {
+      "selector": "a=b!=c",
+      "message": "the label selector: found '!=', expected ','"
+    },
+    {
+      "selector": "a=b>c",
+      "message": "the label selector: found '>', expected ','"
+    },
+    {
+      "selector": "a=b<c",
+      "message": "the label selector: found '<', expected ','"
+    },
+    {
+      "selector": "a=b!c",
+      "message": "the label selector: found '!', expected ','"
+    },
+    {
+      "selector": "a=b in (c)",
+      "message": "the label selector: found 'in', expected ','"
+    },
+    {
+      "selector": "a=b notin (c)",
+      "message": "the label selector: found 'notin', expected ','"
+    },
+    {
+      "selector": "(",
+      "message": "the label selector: found '(', expected a key"
+    },
+    {
+      "selector": "!",
+      "message": "the label selector: found the end, expected a key"
+    },
+    {
+      "selector": "app=web=db",
+      "message": "the label selector: found '=', expected ','"
+    },
+    {
+      "selector": "app=web)",
+      "message": "the label selector: found ')', expected ','"
+    },
+    {
+      "selector": "!app=web",
+      "message": "the label selector: found '=', expected ','"
+    },
+    {
+      "selector": "a b",
+      "message": "the label selector: found 'b', expected an operator after a"
+    },
+    {
+      "selector": "app=-web",
+      "message": "the label selector: \"-web\" is no label value"
+    },
+    {
+      "selector": "Prefix.IO/app=web",
+      "message": "the label selector: \"Prefix.IO/app\" is no label key"
+    },
+    {
+      "selector": "a/b/c",
+      "message": "the label selector: \"a/b/c\" is no label key"
+    },
+    {
+      "selector": "gen<-2",
+      "message": "the label selector: \"-2\" is no label value"
+    },
+    {
+      "selector": "app>x",
+      "message": "the label selector: \"x\" is no integer, which > and < compare"
+    },
+    {
+      "selector": "app>",
+      "message": "the label selector: \"\" is no integer, which > and < compare"
+    },
+    {
+      "selector": "gen<99999999999999999999",
+      "message": "the label selector: \"99999999999999999999\" is no integer, which > and < compare"
+    }
+  ]
+}

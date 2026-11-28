@@ -73,7 +73,8 @@ function asValue(token: Token): Token {
 }
 
 function describe(token: Token): string {
-  return "text" in token ? token.text : token.kind;
+  if (token.kind === "end") return "the end";
+  return `'${"text" in token ? token.text : token.kind}'`;
 }
 
 const NAME_PART = /^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$/;

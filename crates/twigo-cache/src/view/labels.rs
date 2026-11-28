@@ -70,6 +70,26 @@ fn keyword(text: &str) -> Option<Token> {
     })
 }
 
+impl Token {
+    fn describe(&self) -> String {
+        match self {
+            Token::End => "the end".to_owned(),
+            Token::ClosedPar => "')'".to_owned(),
+            Token::Comma => "','".to_owned(),
+            Token::DoesNotExist => "'!'".to_owned(),
+            Token::DoubleEquals => "'=='".to_owned(),
+            Token::Equals => "'='".to_owned(),
+            Token::GreaterThan => "'>'".to_owned(),
+            Token::In => "'in'".to_owned(),
+            Token::LessThan => "'<'".to_owned(),
+            Token::NotEquals => "'!='".to_owned(),
+            Token::NotIn => "'notin'".to_owned(),
+            Token::OpenPar => "'('".to_owned(),
+            Token::Identifier(text) => format!("'{text}'"),
+        }
+    }
+}
+
 fn invalid(message: String) -> IpcError {
     IpcError::new(
         ErrorCode::FilterInvalidSelector,
@@ -150,12 +170,20 @@ impl Parser {
                             }
                         }
                         token => {
-                            return Err(invalid(format!("found {token:?}, expected ','")));
+                            return Err(invalid(format!(
+                                "found {}, expected ','",
+                                token.describe()
+                            )));
                         }
                     }
                 }
                 Token::End => return Ok(requirements),
-                token => return Err(invalid(format!("found {token:?}, expected a key"))),
+                token => {
+                    return Err(invalid(format!(
+                        "found {}, expected a key",
+                        token.describe()
+                    )));
+                }
             }
         }
     }
@@ -168,7 +196,10 @@ impl Parser {
             token = self.next(true);
         }
         let Token::Identifier(key) = token else {
-            return Err(invalid(format!("found {token:?}, expected a key")));
+            return Err(invalid(format!(
+                "found {}, expected a key",
+                token.describe()
+            )));
         };
         check_key(&key)?;
         // `!a=b` leaves `=b` for the selector to refuse, as apimachinery's
@@ -194,7 +225,8 @@ impl Parser {
             Token::LessThan => Op::LessThan(integer(&self.exact()?)?),
             token => {
                 return Err(invalid(format!(
-                    "found {token:?}, expected an operator after {key}"
+                    "found {}, expected an operator after {key}",
+                    token.describe()
                 )));
             }
         };
@@ -229,7 +261,12 @@ impl Parser {
                     values.dedup();
                     return Ok(values);
                 }
-                token => return Err(invalid(format!("found {token:?}, expected ',' or ')'"))),
+                token => {
+                    return Err(invalid(format!(
+                        "found {}, expected ',' or ')'",
+                        token.describe()
+                    )));
+                }
             }
         }
     }
@@ -244,7 +281,10 @@ impl Parser {
                 check_value(&value)?;
                 Ok(value)
             }
-            token => Err(invalid(format!("found {token:?}, expected a value"))),
+            token => Err(invalid(format!(
+                "found {}, expected a value",
+                token.describe()
+            ))),
         }
     }
 }
@@ -383,22 +423,52 @@ mod tests {
         assert!(matches("", &[]), "an empty selector selects everything");
     }
 
+    #[derive(serde::Deserialize)]
+    struct Cases {
+        accepted: Vec<String>,
+        refused: Vec<Refused>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Refused {
+        selector: String,
+        message: String,
+    }
+
     #[test]
-    fn what_apimachinery_refuses_is_invalid_input() {
-        for selector in [
-            "app=web,",
-            "app in web",
-            "app in (web",
-            "=web",
-            "app=web=db",
-            "app=-web",
-            "Prefix.IO/app=web",
-            "app>x",
-            "a b",
-            "!app=web",
-        ] {
-            let error = Selector::parse(selector).unwrap_err();
-            assert_eq!(error.code, ErrorCode::FilterInvalidSelector, "{selector}");
-        }
+    fn the_shared_selector_cases_pass() {
+        let cases: Cases = serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/selector-cases.json"
+        ))
+        .unwrap();
+        let wrongly_refused: Vec<&str> = cases
+            .accepted
+            .iter()
+            .filter(|selector| Selector::parse(selector).is_err())
+            .map(String::as_str)
+            .collect();
+        assert_eq!(wrongly_refused, Vec::<&str>::new());
+        let said: Vec<(&str, Option<(ErrorCode, String)>)> = cases
+            .refused
+            .iter()
+            .map(|case| {
+                let error = Selector::parse(&case.selector).err();
+                (
+                    case.selector.as_str(),
+                    error.map(|error| (error.code, error.message)),
+                )
+            })
+            .collect();
+        let wanted: Vec<(&str, Option<(ErrorCode, String)>)> = cases
+            .refused
+            .iter()
+            .map(|case| {
+                (
+                    case.selector.as_str(),
+                    Some((ErrorCode::FilterInvalidSelector, case.message.clone())),
+                )
+            })
+            .collect();
+        assert_eq!(said, wanted);
     }
 }
