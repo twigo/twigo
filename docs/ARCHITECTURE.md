@@ -2942,6 +2942,8 @@ Their plans read the objects and what the garbage collector takes with them (eve
 
 - **CSP.**
   Strict, no remote URLs.
+  `base-uri`, `form-action` and `frame-ancestors` are `'none'`: the page sets no base, submits no form and is framed by nobody.
+  Tauri 2.12.7 sends the policy as a `Content-Security-Policy` header of the `tauri://` protocol's HTML responses (`protocol/tauri.rs`), never as a `<meta>` tag, which would ignore `frame-ancestors`.
   `worker-src` is not set, so Monaco's and monaco-yaml's workers load under its fallback to `script-src 'self'` ([CSP3](https://www.w3.org/TR/CSP3/#directive-worker-src)): each is a Vite `?worker` file served from the app, and `blob:` would widen what can run for nothing that needs it.
 - **Rendering.**
   Cluster data is rendered as text, never as HTML, so an annotation cannot inject markup.
