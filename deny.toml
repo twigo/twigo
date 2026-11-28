@@ -1,12 +1,4 @@
 [advisories]
-ignore = [
-    # @todo: drop once Cargo.lock holds kube 5.2.0 or later.
-    { id = "RUSTSEC-2026-0600", reason = "the openssl-tls connector only; kube-client 5.1.0 builds with rustls-tls and no openssl crate is in the tree" },
-    # @todo: drop once Cargo.lock holds cookie 0.18.3 or later.
-    { id = "RUSTSEC-2026-0594", reason = "private cookies only; tauri builds cookie 0.18.2 without its private feature" },
-    # @todo: drop once Cargo.lock holds url 2.5.9 or later.
-    { id = "RUSTSEC-2026-0592", reason = "Url::origin on untrusted URLs; Twigo calls none, and tauri's calls are not checked" },
-]
 
 [licenses]
 allow = [
