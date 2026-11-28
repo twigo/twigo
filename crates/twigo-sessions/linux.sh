@@ -6,7 +6,7 @@
 # ones that give a dead shell's pid or a foreground job's group id to
 # another process group through ns_last_pid;
 # given a command, such as
-# `cargo clippy -p twigo-sessions --all-targets -- -D warnings`, it runs that
+# `cargo clippy -p twigo-sessions --all-targets --features live -- -D warnings`, it runs that
 # instead.
 set -euo pipefail
 

@@ -9,7 +9,7 @@
 //! ticking. The chart renders a ConfigMap, a Secret from its values and
 //! notes that print the revision, and no pod.
 //!
-//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --test live helm:: -- --ignored
+//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test live helm:: -- --ignored
 
 use std::collections::HashMap;
 use std::ffi::OsString;

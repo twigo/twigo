@@ -3,7 +3,7 @@
 //! pods, sorted by memory it holds its values in order, in its first rows too
 //! once the resources came, and an open pod and node answer what they use.
 //!
-//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --test live metrics:: -- --ignored
+//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test live metrics:: -- --ignored
 
 use std::collections::HashMap;
 use std::ffi::OsString;

@@ -5,7 +5,7 @@
 //! other command, so a port-forward reaches the kubelet's healthz through a
 //! pod on the host's network.
 //!
-//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --test live proxy:: -- --ignored
+//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test live proxy:: -- --ignored
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

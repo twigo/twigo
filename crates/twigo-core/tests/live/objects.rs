@@ -4,7 +4,7 @@
 //! they say why events or a need cannot be listed, and a deleted object
 //! keeps no owners; and a list sends its field selector to the server.
 //!
-//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --test live objects:: -- --ignored
+//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test live objects:: -- --ignored
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

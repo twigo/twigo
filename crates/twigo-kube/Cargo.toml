@@ -13,6 +13,9 @@ publish.workspace = true
 # serve them with hyper's server, and through the policy's feature `Gate::unrestricted`, which they
 # and the bench harness take.
 test-util = ["hyper/server", "twigo-policy/test-util"]
+# The tests that need a Kubernetes cluster, which `TWIGO_TEST_KUBECONFIG` names: without the feature
+# their targets are not built.
+live = []
 
 [lints]
 workspace = true
@@ -72,6 +75,11 @@ twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
 twigo-policy = { workspace = true, features = ["test-util"] }
 
+[[test]]
+name = "live"
+required-features = ["live"]
+
 # `lsof` counts the connections of the whole process.
 [[test]]
 name = "streams_live"
+required-features = ["live"]

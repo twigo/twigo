@@ -2,7 +2,7 @@
 //! names, each action seen in its object afterwards, and the kubectl or helm
 //! line of each plan, run here, doing what the plan does.
 //!
-//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --test live bus:: -- --ignored
+//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test live bus:: -- --ignored
 
 mod actions;
 mod apply;
@@ -42,6 +42,7 @@ pub fn unique() -> String {
 }
 
 #[test]
+#[ignore = "of the live binary, whose tests run with --ignored"]
 fn names_made_at_the_same_instant_differ() {
     let names: std::collections::HashSet<String> = (0..20_000).map(|_| unique()).collect();
     assert_eq!(names.len(), 20_000);

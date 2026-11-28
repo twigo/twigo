@@ -3,7 +3,8 @@
 ## Commands
 
 - Rust, one crate: `cargo test -p twigo-cache`, `cargo clippy -p twigo-cache --all-targets -- -D warnings`, `cargo fmt --all --check`.
-- Rust, as CI runs it: `cargo clippy --all-targets -- -D warnings`, `cargo test --tests`, `cargo test --doc`; never `--workspace`, which builds the IPC bench's apps ([workspace](workspace.md)).
+- Rust, as CI runs it: `cargo clippy --all-targets --features live -- -D warnings`, `cargo test --tests`, `cargo test --doc`; never `--workspace`, which builds the IPC bench's apps ([workspace](workspace.md)).
+  The tests that need a cluster are targets with `required-features = ["live"]`: `cargo test --tests` leaves them out, and clippy needs the feature to lint them.
 - One Rust test: `cargo test -p twigo-cache --test cache table_fixtures::<name>`.
 - Frontend: `pnpm -r typecheck`, `pnpm -r lint`, `pnpm -r test`, `pnpm format:check`; one package: `pnpm --filter @twigo/workbench test`.
 - The app: `TWIGO_KUBECONFIG=<kind kubeconfig> pnpm tauri dev`; the CI build is `pnpm tauri build --debug --no-bundle`.
@@ -11,7 +12,7 @@
   Give the check build an identifier of its own (`TAURI_CONFIG='{"identifier":"io.twigo.ide.check"}'` when it is built) and a temporary `HOME`, so it shares neither the single-instance lock nor the state of the Twigo that is running.
 - Live tests against kind, one release: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/test-matrix.sh 1.37`.
   Without an argument it runs every supported release.
-- A cluster to keep: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up <name> 1.37 | tail -1)`, then `TWIGO_TEST_KUBECONFIG=$kubeconfig cargo test -p twigo-cache -p twigo-kube -p twigo-core -p twigo-bench -p twigo-sessions -- --ignored`, and `bench/cluster.sh down <name>` with the same `TWIGO_BENCH_DIR` when done.
+- A cluster to keep: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up <name> 1.37 | tail -1)`, then `TWIGO_TEST_KUBECONFIG=$kubeconfig cargo test -p twigo-cache -p twigo-kube -p twigo-core -p twigo-bench -p twigo-sessions --features live -- --ignored`, and `bench/cluster.sh down <name>` with the same `TWIGO_BENCH_DIR` when done.
 - Before a push, run only the checks the change affects.
   CI runs the rest, the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/pods.sh` or the Cargo files changes, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
 

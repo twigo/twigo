@@ -4,7 +4,7 @@
 //! sessions, a pod deleted under a session, a retirement and a wake, and an
 //! attach. They need a kubelet, so they refuse anything but `kind-*`.
 //!
-//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-sessions --test live shell:: -- --ignored
+//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-sessions --features live --test live shell:: -- --ignored
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

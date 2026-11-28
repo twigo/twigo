@@ -7,7 +7,7 @@
 //! own and delete it, and take one lock, since the last one counts the API
 //! server's `pods/portforward` requests.
 //!
-//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --test forward_live -- --ignored
+//! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test forward_live -- --ignored
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
