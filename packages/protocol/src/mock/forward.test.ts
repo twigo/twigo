@@ -9,8 +9,10 @@ import type {
   ForwardTarget,
   Gvr,
 } from "../generated";
+import CASES from "../forward-cases.json";
 import { Cluster, deploymentOf } from "./cluster";
 import { POD_COUNT } from "./fixtures";
+import { defaultPort } from "./forward";
 import {
   BLOCKED_AFTER_MS,
   createMockBackend,
@@ -28,6 +30,12 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+test("the default port is the one the shared cases say", () => {
+  expect(
+    CASES.defaultPort.map(({ name, ports }) => [name, defaultPort(ports)]),
+  ).toEqual(CASES.defaultPort.map(({ name, default: port }) => [name, port]));
 });
 
 const PODS: Gvr = { group: "", version: "v1", resource: "pods" };

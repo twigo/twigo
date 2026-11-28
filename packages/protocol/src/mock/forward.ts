@@ -14,6 +14,7 @@ import type {
   StartForward,
 } from "../generated";
 import { CLUSTER_SESSIONS } from "../shell";
+import { lowerAscii } from "../textFilter";
 import { setBy } from "./bus";
 import type { Cluster } from "./cluster";
 import { recordedManifest } from "./objects";
@@ -181,11 +182,22 @@ function containerPorts(containers: readonly Container[]): Declared[] {
   );
 }
 
-/** Ranks a port for the default: one named for HTTP first, metrics, health and debug last. */
-function rank({ name }: Declared): number {
+/** Ranks a port for the default as `ports::rank` does: one named for HTTP first, metrics, health and debug last. */
+function rank({ name }: Pick<Declared, "name">): number {
   if (name === null) return 1;
-  if (/^(https?|web)\b/i.test(name)) return 0;
-  return /metrics|health|debug/i.test(name) ? 2 : 1;
+  const lower = lowerAscii(name);
+  if (["metric", "health", "debug"].some((word) => lower.includes(word))) {
+    return 2;
+  }
+  return lower.includes("http") || lower.includes("web") ? 0 : 1;
+}
+
+/** The port a start without a choice takes, as `ports::default` says: the best-ranked, the first of them in the spec's order. */
+export function defaultPort(
+  ports: readonly Pick<Declared, "port" | "name">[],
+): number {
+  const [first] = [...ports].sort((a, b) => rank(a) - rank(b));
+  return first?.port ?? 0;
 }
 
 function descriptor(gvr: ForwardTarget["gvr"]): {
@@ -236,7 +248,6 @@ export class MockForwards {
 
   ports(target: ForwardTarget): ForwardPorts {
     const { kind, ports } = this.#declared(target);
-    const [first] = [...ports].sort((a, b) => rank(a) - rank(b));
     return {
       kind,
       ports: ports.map(({ podPort: _, ...port }) => {
@@ -247,7 +258,7 @@ export class MockForwards {
           forward: forward?.id ?? null,
         };
       }),
-      default: first?.port ?? 0,
+      default: defaultPort(ports),
     };
   }
 

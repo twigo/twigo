@@ -220,53 +220,53 @@ mod tests {
         );
     }
 
+    #[derive(serde::Deserialize)]
+    struct Cases {
+        #[serde(rename = "defaultPort")]
+        default_port: Vec<Ranked>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Ranked {
+        name: String,
+        ports: Vec<Declared>,
+        default: u16,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Declared {
+        port: u16,
+        name: Option<String>,
+    }
+
     #[test]
-    fn the_default_port_says_http_first_and_metrics_health_and_debug_last() {
-        let port = |number: u16, name: Option<&str>| ForwardPort {
-            port: number,
-            name: name.map(str::to_owned),
-            target_port: None,
-            container: None,
-            app_protocol: None,
-            local: 0,
-            forward: None,
-        };
-        assert_eq!(
-            default(&[
-                port(9090, Some("metrics")),
-                port(5432, Some("pg")),
-                port(80, Some("web"))
-            ]),
-            80
-        );
-        assert_eq!(
-            default(&[port(9090, Some("http-metrics")), port(5432, Some("pg"))]),
-            5432
-        );
-        assert_eq!(
-            default(&[port(9090, Some("health")), port(5432, Some("pg"))]),
-            5432
-        );
-        assert_eq!(default(&[port(9090, Some("debug")), port(1, None)]), 1);
-        assert_eq!(
-            default(&[port(8080, Some("one")), port(8081, Some("two"))]),
-            8080,
-            "the first of equals"
-        );
-        assert_eq!(
-            default(&[port(9090, Some("grpc")), port(8080, None)]),
-            9090,
-            "an unnamed port has no rank of its own"
-        );
-        assert_eq!(
-            default(&[port(8080, None), port(9090, Some("grpc"))]),
-            8080,
-            "the spec's order, named or not"
-        );
-        assert_eq!(
-            default(&[port(8080, None), port(9090, Some("web-admin"))]),
-            9090
-        );
+    fn the_default_port_is_the_one_the_shared_cases_say() {
+        let cases: Cases = serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/forward-cases.json"
+        ))
+        .unwrap();
+        let wrong: Vec<&str> = cases
+            .default_port
+            .iter()
+            .filter(|case| {
+                let ports: Vec<ForwardPort> = case
+                    .ports
+                    .iter()
+                    .map(|declared| ForwardPort {
+                        port: declared.port,
+                        name: declared.name.clone(),
+                        target_port: None,
+                        container: None,
+                        app_protocol: None,
+                        local: 0,
+                        forward: None,
+                    })
+                    .collect();
+                default(&ports) != case.default
+            })
+            .map(|case| case.name.as_str())
+            .collect();
+        assert_eq!(wrong, Vec::<&str>::new());
     }
 
     #[test]
