@@ -1,16 +1,7 @@
+import { ResizeObserver } from "@twigo/ui/testing";
 import { afterEach, beforeEach, vi } from "vitest";
 
-globalThis.ResizeObserver = class {
-  observe() {
-    return undefined;
-  }
-  unobserve() {
-    return undefined;
-  }
-  disconnect() {
-    return undefined;
-  }
-};
+globalThis.ResizeObserver = ResizeObserver;
 
 HTMLElement.prototype.setPointerCapture = () => undefined;
 
