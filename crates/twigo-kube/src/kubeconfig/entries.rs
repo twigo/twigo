@@ -952,13 +952,13 @@ contexts:
     fn links_that_name_no_file_stay_and_the_file_they_end_at_is_created_at_0600() {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let dir = tempfile::tempdir().unwrap();
-        for sub in [".kube", "links", "dotfiles"] {
+        for sub in [".kube", "dotfiles/kube", "dotfiles/store"] {
             fs::create_dir_all(dir.path().join(sub)).unwrap();
         }
         let link = dir.path().join(".kube").join("config");
-        let next = dir.path().join("links").join("config");
-        symlink("../links/config", &link).unwrap();
-        symlink("../dotfiles/config", &next).unwrap();
+        let next = dir.path().join("dotfiles/kube/config");
+        symlink("../dotfiles/kube/config", &link).unwrap();
+        symlink("../store/config", &next).unwrap();
         let moving = names(&["other"], &[], &[]);
         let appended = append(
             &link,
@@ -969,7 +969,7 @@ contexts:
         assert_eq!(appended.unwrap(), Appended::Moved);
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert!(fs::symlink_metadata(&next).unwrap().is_symlink());
-        let file = dir.path().join("dotfiles").join("config");
+        let file = dir.path().join("dotfiles/store/config");
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(Names::of(&text).unwrap(), names(&["other"], &[], &[]));
         let mode = fs::metadata(&file).unwrap().permissions().mode();
