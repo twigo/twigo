@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tower::BoxError;
 use twigo_cache::hub::{Connect, Hub};
 use twigo_ipc::IpcError;
-use twigo_kube::client::{Budgets, Clients};
+use twigo_kube::client::{Budgets, Clients, Pipe};
 
 use crate::logs::view::rfc3339;
 
@@ -89,7 +89,7 @@ impl Fake {
             let fake = fake.clone();
             async move { Ok::<_, BoxError>(fake.respond(&request)) }
         });
-        let clients = Arc::new(Clients::over(service, Budgets::default()));
+        let clients = Arc::new(Clients::over(Pipe::new(service), Budgets::default()));
         let connect: Connect = {
             let clients = Arc::clone(&clients);
             Arc::new(move |_context| {
@@ -182,7 +182,7 @@ impl Fake {
         let mut state = self.state();
         for instance in state.container(pod, container).instances.values_mut() {
             for (_, sender) in instance.followers.drain(..) {
-                let _ = sender.unbounded_send(Err("the connection broke".into()));
+                break_body(sender);
             }
         }
     }
@@ -404,7 +404,7 @@ impl State {
         };
         if let Some(after) = breaks {
             lines.iter().take(after).for_each(send);
-            let _ = sender.unbounded_send(Err("the connection broke".into()));
+            break_body(sender);
             return body;
         }
         lines.iter().for_each(send);
@@ -417,6 +417,17 @@ impl State {
         }
         body
     }
+}
+
+/// Breaks a body once what it sent has reached the clients, as a connection
+/// that breaks does: the reset that ends it drops what h2 has not written
+/// yet (h2 0.4.20, `Send::send_reset`), and the pipe has written it all
+/// before paused time moves on.
+fn break_body(sender: Sender) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        let _ = sender.unbounded_send(Err("the connection broke".into()));
+    });
 }
 
 fn full(code: StatusCode, value: Value) -> Response<Body> {

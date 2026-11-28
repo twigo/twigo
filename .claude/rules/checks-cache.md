@@ -22,3 +22,4 @@ paths:
   A state the fake passes through at once cannot be awaited: hold it there, as `hold_initial` holds every streaming list and `hold_paths` those of single paths, whose items `stream_initial` lets out ahead of their end.
   The hub streams a list only where the server answers it gzipped, as 1.37 does (3.2): a fake that streams plain gets its lists in pages, which a test that fills the watch budget with a streaming list notices.
   `twigo_cache::fake` gzips what asks for it, and `Fake::streams` makes a group answer as another release or server does.
+- `Clients::over` serves the fake with hyper over an in-memory pipe, under every layer `Clients::new` builds: a request the fake never answers times out at 70 s, a change the fake makes reaches the hub only once the pipe's tasks have run, which `settle` waits for, and a body the fake breaks loses what h2 had not written yet.

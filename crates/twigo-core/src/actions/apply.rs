@@ -1849,7 +1849,7 @@ mod tests {
     use http_body_util::Full;
     use serde_json::json;
     use twigo_ipc::ResourceRef;
-    use twigo_kube::client::Budgets;
+    use twigo_kube::client::{Budgets, Pipe};
     use twigo_policy::redact::HIDDEN;
 
     use super::*;
@@ -1878,7 +1878,7 @@ mod tests {
                 Ok::<_, tower::BoxError>(response)
             }
         });
-        (Clients::over(service, Budgets::default()), seen)
+        (Clients::over(Pipe::new(service), Budgets::default()), seen)
     }
 
     fn lost_to_a_write() -> (u16, Value) {

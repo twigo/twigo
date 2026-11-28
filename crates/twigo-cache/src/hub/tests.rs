@@ -1246,6 +1246,7 @@ async fn a_list_in_pages_follows_its_continue_tokens() {
     );
     assert_eq!(fake.count("continue=1200%3A500"), 1);
     assert_eq!(fake.count("continue=1200%3A1000"), 1);
+    settle().await;
     assert_eq!(
         fake.count("resourceVersion=1200"),
         1,

@@ -20,7 +20,7 @@ use tower::BoxError;
 use twigo_cache::fake::{frame, stream};
 use twigo_cache::hub::{Connect, Hub};
 use twigo_ipc::{ErrorCode, IpcError};
-use twigo_kube::client::{Budgets, Clients};
+use twigo_kube::client::{Budgets, Clients, Pipe};
 
 pub const NAMESPACE: &str = "shop";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
@@ -146,7 +146,7 @@ impl Fake {
                 fake.respond(&request)
             }
         });
-        Arc::new(Clients::over(service, budgets))
+        Arc::new(Clients::over(Pipe::new(service), budgets))
     }
 
     /// Adds or replaces an object of `resource`, such as `pods`.

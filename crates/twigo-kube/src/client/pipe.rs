@@ -1,0 +1,170 @@
+//! A connector that opens no socket: each connection is an in-memory pipe
+//! to a server of the test's own, which hyper serves over it, HTTP/2 to the
+//! api client, as ALPN settles it with the API server, and HTTP/1.1 with
+//! upgrades to the sessions client.
+
+use std::future::{Ready, ready};
+use std::io;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+
+use bytes::Bytes;
+use http::{Request, Response, Uri};
+use http_body_util::BodyExt;
+use hyper::body::Incoming;
+use hyper::rt::{Read, ReadBufCursor, Write};
+use hyper::server::conn::{http1, http2};
+use hyper_util::client::legacy::connect::{Connected, Connection};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use kube::client::Body;
+use tokio::io::DuplexStream;
+use tower::{BoxError, Service, ServiceExt};
+
+const BUFFER: usize = 64 * 1024;
+
+type Dial = Arc<dyn Fn() -> Result<(), BoxError> + Send + Sync>;
+
+/// Serves `service` on every connection the clients dial. The server reads
+/// a request's whole body before it calls `service`, and gives it the
+/// path and query alone, as the API server reads them.
+#[derive(Clone)]
+pub struct Pipe<S> {
+    service: S,
+    dial: Dial,
+    h2: bool,
+}
+
+impl<S> Pipe<S> {
+    pub fn new(service: S) -> Self {
+        Self {
+            service,
+            dial: Arc::new(|| Ok(())),
+            h2: true,
+        }
+    }
+
+    /// Each dial asks `dial` first, and fails with its error, as a socket's
+    /// connect fails.
+    pub fn dialling(
+        mut self,
+        dial: impl Fn() -> Result<(), BoxError> + Send + Sync + 'static,
+    ) -> Self {
+        self.dial = Arc::new(dial);
+        self
+    }
+
+    pub(super) fn http1(mut self) -> Self {
+        self.h2 = false;
+        self
+    }
+}
+
+impl<S, B> Service<Uri> for Pipe<S>
+where
+    S: Service<Request<Body>, Response = Response<B>> + Clone + Send + Sync + 'static,
+    S::Future: Send + 'static,
+    S::Error: Into<BoxError>,
+    B: http_body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<BoxError>,
+{
+    type Response = Piped;
+    type Error = BoxError;
+    type Future = Ready<Result<Piped, BoxError>>;
+
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), BoxError>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, _: Uri) -> Self::Future {
+        ready((self.dial)().map(|()| self.open()))
+    }
+}
+
+impl<S, B> Pipe<S>
+where
+    S: Service<Request<Body>, Response = Response<B>> + Clone + Send + Sync + 'static,
+    S::Future: Send + 'static,
+    S::Error: Into<BoxError>,
+    B: http_body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<BoxError>,
+{
+    fn open(&self) -> Piped {
+        let (client, server) = tokio::io::duplex(BUFFER);
+        let service = self.service.clone();
+        let serve = hyper::service::service_fn(move |request: Request<Incoming>| {
+            let service = service.clone();
+            async move {
+                let (mut parts, body) = request.into_parts();
+                let body = body.collect().await?.to_bytes();
+                parts.uri = parts
+                    .uri
+                    .path_and_query()
+                    .map_or_else(|| Uri::from_static("/"), |path| Uri::from(path.clone()));
+                service
+                    .oneshot(Request::from_parts(parts, Body::from(body)))
+                    .await
+                    .map_err(Into::into)
+            }
+        });
+        let io = TokioIo::new(server);
+        if self.h2 {
+            tokio::spawn(http2::Builder::new(TokioExecutor::new()).serve_connection(io, serve));
+        } else {
+            tokio::spawn(
+                http1::Builder::new()
+                    .serve_connection(io, serve)
+                    .with_upgrades(),
+            );
+        }
+        Piped {
+            io: TokioIo::new(client),
+            h2: self.h2,
+        }
+    }
+}
+
+/// The clients' end of a pipe.
+pub struct Piped {
+    io: TokioIo<DuplexStream>,
+    h2: bool,
+}
+
+impl Connection for Piped {
+    fn connected(&self) -> Connected {
+        let connected = Connected::new();
+        if self.h2 {
+            connected.negotiated_h2()
+        } else {
+            connected
+        }
+    }
+}
+
+impl Read for Piped {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: ReadBufCursor<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl Write for Piped {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}

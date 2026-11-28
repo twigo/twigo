@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use tower::BoxError;
 use twigo_ipc::IpcError;
-use twigo_kube::client::{Budgets, Clients};
+use twigo_kube::client::{Budgets, Clients, Pipe};
 use twigo_kube::credentials::{CredentialError, RunError};
 
 use crate::hub::{Connect, Hub};
@@ -83,12 +83,13 @@ pub struct State {
     reviews_waiting: usize,
     /// `/version` fails as over a dead connection.
     pub dead: bool,
-    /// Every request fails as when the cluster refuses the connection.
+    /// Every connection the clients dial is refused.
     pub refused: bool,
     /// `/version` sends its headers and never its body, as over a connection
     /// whose window is full.
     pub version_body_hangs: bool,
-    /// Every other request fails as when the credential plugin timed out.
+    /// Every connection the clients dial fails as when the credential plugin
+    /// timed out, so every request does while none is open.
     pub plugin_timed_out: bool,
     /// Discovery requests never answer.
     pub discovery_hangs: bool,
@@ -321,7 +322,24 @@ impl Fake {
             let fake = fake.clone();
             async move { fake.answer(request).await }
         });
-        Clients::over(service, budgets)
+        let fake = self.clone();
+        Clients::over(Pipe::new(service).dialling(move || fake.dial()), budgets)
+    }
+
+    fn dial(&self) -> Result<(), BoxError> {
+        let state = self.state();
+        if state.refused {
+            return Err(Box::new(std::io::Error::from(
+                std::io::ErrorKind::ConnectionRefused,
+            )));
+        }
+        if state.plugin_timed_out {
+            return Err(Box::new(CredentialError::Run(RunError::Timeout {
+                command: "aws".to_owned(),
+                after: std::time::Duration::from_secs(120),
+            })));
+        }
+        Ok(())
     }
 
     /// The hub over this server, every context's clients with `budgets`,
@@ -571,14 +589,6 @@ impl Fake {
         request: Request<kube::client::Body>,
     ) -> Result<Response<Body>, BoxError> {
         let path = request.uri().path();
-        if self.state().refused {
-            self.state()
-                .requests
-                .push((Instant::now(), request.uri().to_string()));
-            return Err(Box::new(std::io::Error::from(
-                std::io::ErrorKind::ConnectionRefused,
-            )));
-        }
         if (path == "/api" || path == "/apis") && self.state().discovery_hangs {
             self.state()
                 .requests
@@ -591,22 +601,11 @@ impl Fake {
             tokio::time::sleep(takes).await;
             return Ok(self.respond(request));
         }
-        let dead = if path == "/version" {
-            self.state().dead
-        } else {
-            self.state().plugin_timed_out
-        };
-        if dead {
+        if path == "/version" && self.state().dead {
             self.state()
                 .requests
                 .push((Instant::now(), request.uri().to_string()));
-            if path == "/version" {
-                return Err("the connection is dead".into());
-            }
-            return Err(Box::new(CredentialError::Run(RunError::Timeout {
-                command: "aws".to_owned(),
-                after: std::time::Duration::from_secs(120),
-            })));
+            return Err("the connection is dead".into());
         }
         if path.ends_with("selfsubjectaccessreviews") {
             return Ok(self.review(request).await);

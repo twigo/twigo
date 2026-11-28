@@ -38,6 +38,10 @@ async fn stays<T>(time: Duration, future: impl Future<Output = T>) -> bool {
     tokio::time::timeout(time, future).await.is_err()
 }
 
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(1)).await;
+}
+
 fn pod_json(name: &str, ready: bool, ports: &[(&str, u16)]) -> Value {
     let ports: Vec<Value> = ports
         .iter()
@@ -2333,6 +2337,7 @@ async fn a_pod_made_again_and_not_running_yet_makes_a_forward_wait_and_the_conne
     forward.ready().await;
     gone_and_idle(&mut forward, &fake).await;
     fake.put("pods", not_running("web-1"));
+    settle().await;
 
     let mut client = forward.client();
     client.write_all(b"hello").await.unwrap();
@@ -2358,6 +2363,7 @@ async fn a_pod_made_again_that_refuses_makes_a_forward_wait_and_not_fail_for_goo
     gone_and_idle(&mut forward, &fake).await;
     fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
     forward.pods.refuse("web-1", 500);
+    settle().await;
 
     let mut client = forward.client();
     forward.state("the forward waits", is_reconnecting).await;
@@ -3923,6 +3929,7 @@ async fn a_connection_s_wait_for_a_pod_counts_from_its_start_whatever_its_tries(
     let mut forward = start(&fake, service_target(), false, budgets);
     forward.ready().await;
     behind_web(&fake, &[("web-a", false)]);
+    settle().await;
     let began = Instant::now();
     let mut client = forward.client();
     client.write_all(b"hello").await.unwrap();
