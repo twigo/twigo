@@ -13,13 +13,10 @@ use std::sync::Arc;
 use kube::config::{Kubeconfig, KubeconfigError};
 use yaml_edit::{Mapping, Sequence, YamlFile, yaml_eq};
 
-use super::write::{Lock, WriteError, replace};
+use super::write::{Lock, WriteError, linked_end, replace};
 
 /// What a file that does not exist, or holds nothing, starts as.
 const EMPTY: &str = "apiVersion: v1\nkind: Config\nclusters: []\nusers: []\ncontexts: []\n";
-
-/// The most links one path may pass, Linux's `MAXSYMLINKS`: more is a loop.
-const LINKS: usize = 40;
 
 /// The names of a kubeconfig's clusters, users and contexts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -478,20 +475,6 @@ pub fn append(
     }
     replace(&resolved, &file.to_string())?;
     Ok(Appended::Moved)
-}
-
-/// The path the links from `path` end at, each read against the directory
-/// that holds it; `path` itself where it is no link.
-fn linked_end(path: &Path) -> io::Result<PathBuf> {
-    let mut end = path.to_owned();
-    for _ in 0..=LINKS {
-        if !fs::symlink_metadata(&end).is_ok_and(|found| found.is_symlink()) {
-            return Ok(end);
-        }
-        let next = fs::read_link(&end)?;
-        end = end.parent().unwrap_or(Path::new("")).join(next);
-    }
-    Err(nix::errno::Errno::ELOOP.into())
 }
 
 fn parse(text: &str) -> Result<YamlFile, WriteError> {

@@ -13,6 +13,7 @@ use notify_debouncer_full::{
 
 use twigo_panic::inject;
 
+use super::write::linked_end;
 use super::{Catalog, Sources};
 
 /// Long enough to take a writer's temporary file, rename and chmod as one
@@ -25,7 +26,8 @@ type Shared = Arc<Mutex<Watched>>;
 /// last. Writers replace kubeconfigs by rename, so it watches the files'
 /// directories rather than the files: the closest one that exists, so that a
 /// `~/.kube` created later is seen too, and the directory of a symlink's
-/// target, which is where writes through the symlink land.
+/// target, which is where writes through the symlink land, or the closest one
+/// above the end of links that name no file, where a write creates it.
 pub struct Watch {
     _watched: Shared,
 }
@@ -197,24 +199,34 @@ fn touches(events: &[DebouncedEvent], targets: &HashSet<PathBuf>, dirs: &HashSet
 
 /// The directories to watch for `file`, canonical as the OS reports event
 /// paths, each with its entry on the way to `file`: the closest existing
-/// directory above it, and the directory of its target when it is a symlink.
+/// directory above it, and the directory of its target when it is a symlink,
+/// or the closest one above the end of its links when they name no file,
+/// where a write through them creates it.
 fn watched(file: &Path) -> Vec<(PathBuf, PathBuf)> {
-    let mut found = Vec::new();
-    let mut entry = file;
+    let mut found: Vec<_> = closest(file).into_iter().collect();
+    let landing = match file.canonicalize() {
+        Ok(target) => target.parent().map(|dir| (dir.to_owned(), target.clone())),
+        Err(_) => linked_end(file).ok().and_then(|end| closest(&end)),
+    };
+    if let Some(landing) = landing
+        && !found.contains(&landing)
+    {
+        found.push(landing);
+    }
+    found
+}
+
+/// The closest existing directory above `path`, canonical, with its entry on
+/// the way to `path`.
+fn closest(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut entry = path;
     while let (Some(parent), Some(name)) = (entry.parent(), entry.file_name()) {
         if let Ok(dir) = parent.canonicalize() {
-            found.push((dir.clone(), dir.join(name)));
-            break;
+            return Some((dir.clone(), dir.join(name)));
         }
         entry = parent;
     }
-    if let Ok(target) = file.canonicalize()
-        && let Some(dir) = target.parent()
-        && !found.iter().any(|(_, entry)| entry == &target)
-    {
-        found.push((dir.to_owned(), target.clone()));
-    }
-    found
+    None
 }
 
 #[cfg(test)]
