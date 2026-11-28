@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use twigo_cache::hub::{Hub, LINGER};
 use twigo_cache::request::Selectors;
-use twigo_ipc::{BusyWhy, ErrorCode, ErrorKind, ForwardState, Gvr, IpcError};
+use twigo_ipc::{BusyWhy, ErrorCode, ErrorKind, ForwardState, Gvr, IpcError, ViewState};
 use twigo_kube::client::Budgets;
 
 use super::connect::{Connect, Connected};
@@ -731,40 +731,6 @@ async fn a_workload_the_hub_still_holds_listed_has_its_pods_asked_for_at_once() 
     assert_eq!(selectors(&fake, "pods"), ["app=api", "app=api-v2"]);
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_workload_whose_selector_changes_follows_the_pods_of_the_new_one() {
-    let fake = Fake::default();
-    deployment(&fake);
-    let config = config("apps", "deployments", "api", 8080, None);
-    let (hub, _clients) = fake.hub(Budgets::default());
-    let mut watching = Watching::new(&hub, &config).await.unwrap();
-    within("the pods are listed", async {
-        while matches!(watching.look(&config), Known::Unknown(_)) {
-            watching.changed().await;
-        }
-    })
-    .await;
-    assert_eq!(selectors(&fake, "pods"), ["app=api"]);
-
-    fake.put(
-        "deployments",
-        json!({
-            "kind": "Deployment",
-            "apiVersion": "apps/v1",
-            "metadata": { "name": "api", "uid": "uid-api" },
-            "spec": { "selector": { "matchLabels": { "app": "api-v2" } } },
-        }),
-    );
-    within("the new selector is asked", async {
-        while fake.label_selectors("pods").len() < 2 {
-            watching.changed().await;
-        }
-    })
-    .await;
-    assert_eq!(selectors(&fake, "pods"), ["app=api", "app=api-v2"]);
-    assert_eq!(hub.subscribers("pods"), 1);
-}
-
 fn cronjob(fake: &Fake) {
     fake.put(
         "cronjobs",
@@ -804,7 +770,7 @@ fn cronjob(fake: &Fake) {
     );
 }
 
-async fn cronjob_pods(fake: &Fake) -> Vec<String> {
+async fn listed_cronjob(fake: &Fake) -> (Hub, crate::pods::Subscriptions) {
     let (hub, _clients) = fake.hub(Budgets::default());
     let target = crate::pods::Target::new(
         crate::pods::Reach::Through("batch", "jobs"),
@@ -816,14 +782,42 @@ async fn cronjob_pods(fake: &Fake) -> Vec<String> {
         .await
         .unwrap();
     within("the pods are listed", async {
-        loop {
-            if let Some(pods) = subscriptions.pods() {
-                return pods.iter().map(|pod| pod.meta.name.to_string()).collect();
-            }
+        while subscriptions.pods().is_none() {
             subscriptions.changed().await;
         }
     })
-    .await
+    .await;
+    (hub, subscriptions)
+}
+
+async fn cronjob_pods(fake: &Fake) -> Vec<String> {
+    let (_hub, subscriptions) = listed_cronjob(fake).await;
+    subscriptions
+        .pods()
+        .unwrap()
+        .iter()
+        .map(|pod| pod.meta.name.to_string())
+        .collect()
+}
+
+fn a_third_job(fake: &Fake) {
+    let mut job = owned(
+        json!({
+            "kind": "Job",
+            "apiVersion": "batch/v1",
+            "metadata": { "name": "nightly-3", "uid": "uid-nightly-3" },
+        }),
+        "nightly",
+    );
+    job["metadata"]["ownerReferences"][0]["kind"] = json!("CronJob");
+    fake.put("jobs", job);
+    fake.put(
+        "pods",
+        owned(
+            pod_json("nightly-3-x", true, &[("http", 8080)]),
+            "nightly-3",
+        ),
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -878,6 +872,70 @@ async fn a_job_whose_manual_selector_is_empty_has_the_pods_it_controls_among_the
     .await;
     assert_eq!(pods, ["report-x"]);
     assert!(selectors(&fake, "pods").is_empty());
+}
+
+const BOTH_SELECTORS: [&str; 2] = [
+    "batch.kubernetes.io/controller-uid in (uid-nightly-1,uid-nightly-2)",
+    "batch.kubernetes.io/controller-uid in (uid-nightly-1,uid-nightly-2,uid-nightly-3)",
+];
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_that_makes_a_job_keeps_its_pods_and_its_state_until_the_new_selector_has_listed()
+{
+    let fake = Fake::default();
+    cronjob(&fake);
+    let (hub, mut subscriptions) = listed_cronjob(&fake).await;
+    assert_eq!(hub.subscribers("pods"), 1);
+
+    a_third_job(&fake);
+    within("the new selector is asked and the old one let go", async {
+        loop {
+            subscriptions.changed().await;
+            assert!(
+                subscriptions.pods().is_some(),
+                "the old pods answer until the new selector has listed"
+            );
+            assert_eq!(subscriptions.state(), ViewState::Ready);
+            if selectors(&fake, "pods").len() == 2 && hub.subscribers("pods") == 1 {
+                return;
+            }
+        }
+    })
+    .await;
+    assert_eq!(selectors(&fake, "pods"), BOTH_SELECTORS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_that_makes_a_job_keeps_its_pods_for_a_reader_that_drains_as_well() {
+    let fake = Fake::default();
+    cronjob(&fake);
+    let (hub, mut subscriptions) = listed_cronjob(&fake).await;
+
+    a_third_job(&fake);
+    within("the new selector is asked and the old one let go", async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            subscriptions.drain();
+            assert!(
+                subscriptions.pods().is_some(),
+                "the old pods answer until the new selector has listed"
+            );
+            assert_eq!(subscriptions.state(), ViewState::Ready);
+            if selectors(&fake, "pods").len() == 2 && hub.subscribers("pods") == 1 {
+                return;
+            }
+        }
+    })
+    .await;
+    assert_eq!(selectors(&fake, "pods"), BOTH_SELECTORS);
+    let mut pods: Vec<String> = subscriptions
+        .pods()
+        .unwrap()
+        .iter()
+        .map(|pod| pod.meta.name.to_string())
+        .collect();
+    pods.sort();
+    assert_eq!(pods, ["nightly-1-x", "nightly-3-x"]);
 }
 
 #[tokio::test(start_paused = true)]

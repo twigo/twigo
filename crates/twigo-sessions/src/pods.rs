@@ -83,6 +83,9 @@ pub(crate) struct Subscriptions {
     controlled: Option<Subscription<Row>>,
     /// The namespace's pods the target's selector picks, for a workload.
     pods: Option<Following>,
+    /// What a changed selector picks, which takes the place of `pods` once
+    /// it has listed: the old pods answer until then.
+    next: Option<Following>,
 }
 
 enum Following {
@@ -129,6 +132,7 @@ impl Subscriptions {
                 Reach::Pod => None,
                 Reach::Owns | Reach::Through(..) => Some(Following::Waiting),
             },
+            next: None,
         };
         subscriptions.follow();
         Ok(subscriptions)
@@ -140,6 +144,7 @@ impl Subscriptions {
 
     /// Whether anything changed since the last look.
     pub(crate) fn drain(&mut self) -> bool {
+        self.promote();
         let mut changed = drained(&self.object);
         if let Some(controlled) = &self.controlled {
             changed |= drained(controlled);
@@ -159,10 +164,13 @@ impl Subscriptions {
         if let Some(controlled) = &mut self.controlled {
             waits.push(controlled.changed().boxed());
         }
-        if let Some(Following::Selector { pods, .. }) = &mut self.pods {
-            waits.push(pods.changed().boxed());
+        for following in [&mut self.pods, &mut self.next] {
+            if let Some(Following::Selector { pods, .. }) = following {
+                waits.push(pods.changed().boxed());
+            }
         }
         select_all(waits).await;
+        self.promote();
         self.follow();
     }
 
@@ -175,30 +183,44 @@ impl Subscriptions {
         let Some(selector) = self.selector() else {
             return;
         };
-        let held = match &self.pods {
-            Some(Following::Selector { selector, .. }) => Some(selector),
-            _ => None,
+        let Some(selector) = selector else {
+            self.pods = Some(Following::Nothing);
+            self.next = None;
+            return;
         };
-        if held == selector.as_ref() && !matches!(self.pods, Some(Following::Waiting)) {
+        if self.pods.as_ref().and_then(Following::selector) == Some(&selector) {
+            self.next = None;
             return;
         }
-        self.pods = Some(match selector {
-            Some(selector) => {
-                let Ok(pods) = self.hub.selected(
-                    &self.context,
-                    v1("", "pods"),
-                    Some(self.target.namespace.clone()),
-                    Selectors {
-                        field: None,
-                        label: (!selector.is_empty()).then(|| selector.clone()),
-                    },
-                ) else {
-                    unreachable!("the target's own subscription checked its namespace");
-                };
-                Following::Selector { selector, pods }
-            }
-            None => Following::Nothing,
-        });
+        if self.next.as_ref().and_then(Following::selector) == Some(&selector) {
+            return;
+        }
+        let Ok(pods) = self.hub.selected(
+            &self.context,
+            v1("", "pods"),
+            Some(self.target.namespace.clone()),
+            Selectors {
+                field: None,
+                label: (!selector.is_empty()).then(|| selector.clone()),
+            },
+        ) else {
+            unreachable!("the target's own subscription checked its namespace");
+        };
+        let following = Following::Selector { selector, pods };
+        if matches!(self.pods, Some(Following::Waiting)) {
+            self.pods = Some(following);
+        } else {
+            self.next = Some(following);
+            self.promote();
+        }
+    }
+
+    /// Lets the pods of a new selector take the place of the old ones once
+    /// they have listed.
+    fn promote(&mut self) {
+        if matches!(&self.next, Some(Following::Selector { pods, .. }) if pods.listed()) {
+            self.pods = self.next.take();
+        }
     }
 
     /// The label selector that picks the target's pods, which its
@@ -325,6 +347,15 @@ impl Subscriptions {
         match &self.pods {
             Some(Following::Selector { pods, .. }) => pods.columns(),
             _ => self.object.columns(),
+        }
+    }
+}
+
+impl Following {
+    fn selector(&self) -> Option<&String> {
+        match self {
+            Following::Selector { selector, .. } => Some(selector),
+            Following::Waiting | Following::Nothing => None,
         }
     }
 }
