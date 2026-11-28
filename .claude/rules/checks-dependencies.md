@@ -6,6 +6,8 @@ paths:
   - "apps/*/src-tauri/Cargo.toml"
   - "bench/**/Cargo.toml"
   - ".github/dependabot.yml"
+  - ".github/workflows/**"
+  - "deny.toml"
 ---
 
 # Checks and gotchas: dependencies
@@ -19,3 +21,5 @@ paths:
   With jiff 1.0 beside it twigo-sessions fails to compile (`expected k8s_openapi::jiff::Timestamp, found jiff::Timestamp`, `logs/stream.rs:585`), which failed `rust`, `app`, `macos` and every live job of Dependabot's PR #71 on 2026-11-21.
   Dependabot ignores jiff majors until kube-core and k8s-openapi require 1.
 - zbus stays on the major that `tauri-plugin-opener` and `tauri-plugin-single-instance` require, or Linux builds two D-Bus stacks; Dependabot ignores its majors until they move.
+- `cargo deny --locked check` reads `deny.toml` (cargo-deny 0.22.2 in CI): an advisory is fixed by an update of the lock file, and one that no release fixes yet is ignored only with a reason and an `@todo`.
+- Every action is pinned to a commit with its tag in a trailing comment, which Dependabot keeps current; resolve a tag with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, dereferencing an annotated tag to its commit.
