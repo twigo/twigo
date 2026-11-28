@@ -302,6 +302,11 @@ The ESLint boundary rule from legacy now enforces the whole table; above all, `w
 The workbench only learns about Kubernetes through registries.
 Contributions are data that the workbench renders, menus become `ui` actions through `workbench.actions`, and outside `ui` and the workbench's parts class names only lay things out ([decision](decisions/frontend-architecture.md)).
 
+The mock backend in `packages/protocol` stands in for the core until a development transport replaces it (decided with the owner in the codebase review, 2026-11):
+
+- A rule it copies from Rust is held by a case file that Rust and the mock both run, each from the crate that owns the rule and from a test beside the mock's copy: `query-cases.json` (the query view and the text filter, 3.4), `printed-cases.json` (printed durations, 3.4), `friction-cases.json` (friction and `covers`, 6.4), `forward-cases.json` (a forward's default port, 4.6), `selector-cases.json` (a label selector's refusals, 3.4), `apply-cases.json` (what a preview refuses before it asks the cluster, 6.5) and `log-cases.json` (4.6).
+- Nothing new goes into the mock without a case file; a state machine the mock copies, such as flow control, a page's one watch and the access review, is held by a test of the mock's own.
+
 ## 3. Data flow: watchers → cache → batching → UI store
 
 ### 3.1 Pipeline
@@ -594,7 +599,7 @@ Anything else in the query, the space, the resource, the namespaces, the selecto
   - The mock backend stamps rows and keeps their stamps by the same rule, and `packages/protocol/src/printed-cases.json` holds cases that both it and Rust run.
 - A list sends the rows of each part that has listed and is not refused, whatever the other parts are, so a view of 22 namespaces, one of them forbidden, shows the rows of the other 21, and its sort, filter, counts, groups and total are exact over them (3.7).
 - The mock backend sorts, filters and groups by the same rules, and `packages/protocol/src/query-cases.json` holds cases that both it and Rust's query view run.
-  Its regexes are the browser's, which agree with Rust's `regex` crate only where both the pattern and the text are ASCII, without carriage returns, in the syntax both have, since the crate's `\d`, `\w`, `\s` and case folding follow Unicode and its `.` matches a carriage return, and it prints numbers as JavaScript does, `1e-7` where Rust prints `0.0000001`: the shared cases keep to what both read alike.
+  Its regexes are the browser's, which agree with Rust's `regex` crate only where both the pattern and the text are ASCII, without carriage returns, in the syntax both have, since the crate's `\d`, `\w`, `\s` and case folding follow Unicode and its `.` matches a carriage return, and it prints numbers as JavaScript does, `1e-7` where Rust prints `0.0000001`: the shared cases keep to what both read alike, and the mock refuses what the crate refuses in the two families `query-cases.json` holds, a look-around and a back-reference (`\1`, `\k<name>`, `\0`), with `filter.invalid-regex`.
   It sends the pod columns once a list knows them, from its first page on, and an empty list of columns before, as Rust does.
 - Multi-context spaces (7.2): the query view merges the upstreams of several contexts and adds a Context column.
   Row identity is `context/namespace/name` already, so one-context spaces, all that M1 serves, need no change then.
