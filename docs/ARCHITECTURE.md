@@ -2004,7 +2004,7 @@ What a person needs when something goes wrong, and what a bug report holds, star
 - **The panic hook.**
   `twigo-log` installs it first in `main`, after the `--dump-env` copy has returned, since that copy never opens the log.
   A panic writes one record in the log's own shape: the time, the thread's name, the tokio task's id where the panic is in one, the location, the message, a backtrace and Twigo's version.
-  The log opens first thing in `setup`, so the record goes to stderr only for a panic before it.
+  The log opens first thing in `setup`, and the main window is built last, so a window that cannot be built leaves its panic's record in the log, and only a panic before `setup` goes to stderr alone.
   A debug build also calls the hook it replaced, so the terminal of `pnpm tauri dev` still prints.
   The hook never panics, which would abort the process, and waits only a moment for the log's lock, since the panicking thread may hold it.
 - **What never reaches it.**
@@ -2942,6 +2942,10 @@ Their plans read the objects and what the garbage collector takes with them (eve
 - **Tauri.**
   Capabilities are scoped per window label, and commands are allowlisted through `AppManifest::commands`.
   The isolation pattern stays off: its hook would repeat checks that Rust makes at the boundary, page scripts can call commands without required arguments past it, and its frame's scheme changes with every build, so the app would have to add it to `frame-src` at startup ([isolation spike](spikes/tauri-isolation.md)).
+- **Navigation.**
+  The window's navigation handler refuses every URL but the bundle's origin, `tauri://localhost` (`http://tauri.localhost` on Windows), and in a development build the dev server's, and logs the scheme and host of each refusal.
+  Links open outside through `url_open`, so nothing in the app navigates the page.
+  Tier-2 frames' `twigo-ext:` joins the handler when it joins the CSP's `frame-src`, since the handler sees every frame's navigation.
 - **Secrets in the webview.**
   Tokens, certificates and Secret values never reach it, except for a Secret value the user explicitly reveals.
 - **Tier-2 frames.**

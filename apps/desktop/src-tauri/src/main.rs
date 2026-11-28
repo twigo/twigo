@@ -4,6 +4,7 @@
 #[cfg(feature = "bench")]
 mod bench;
 mod fatal;
+mod main_window;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -1058,10 +1059,8 @@ fn main() {
                     resources: Followers::default(),
                     focused: Mutex::default(),
                 };
-                if let Some(window) = app.get_webview_window("main") {
-                    app_state.focus("main", window.is_focused().unwrap_or(false));
-                }
                 app.manage(app_state);
+                main_window::build(app)?;
                 Ok(())
             }
         })
@@ -1144,10 +1143,8 @@ fn main() {
             let fatal = fatal.clone();
             move |webview, payload| {
                 fatal.guarded("a page load panicked", || {
-                    if payload.event() == PageLoadEvent::Started
-                        && let Some(app) = webview.try_state::<App>()
-                    {
-                        app.core.drop_window(webview.label());
+                    if payload.event() == PageLoadEvent::Started {
+                        webview.state::<App>().core.drop_window(webview.label());
                     }
                 });
             }
@@ -1191,11 +1188,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         WindowEvent::Destroyed => false,
         _ => return,
     };
-    // Before setup the app is not managed yet; setup reads the window's focus
-    // itself.
-    let Some(app) = window.app_handle().try_state::<App>() else {
-        return;
-    };
+    let app = window.state::<App>();
     app.focus(window.label(), focused);
     // A webview window's webview has the window's label.
     if let WindowEvent::Destroyed = event {
