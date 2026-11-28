@@ -11,28 +11,91 @@ export interface TextFilter {
   readonly negated: boolean;
 }
 
+const ASCII_CLASS =
+  /^\[:\^?(?:alnum|alpha|ascii|blank|cntrl|digit|graph|lower|print|punct|space|upper|word|xdigit):\]/;
+
 /**
  * Refuses what JavaScript's `RegExp` reads and Rust's `regex` crate does not
  * (regex-syntax 0.8): a look-around, a back-reference, `\1` or `\k<name>`,
- * and `\0`, which it reads as one.
+ * and `\0`, which it reads as one. Returns the pattern with each class
+ * written as the crate reads it, where it reads it otherwise than `RegExp`
+ * does: a `]` first in a class is a member, and a class in a class adds its
+ * members to the outer one.
  */
-function refuseUnsupported(pattern: string): void {
-  let inClass = false;
-  for (let at = 0; at < pattern.length; at++) {
-    const char = pattern.charAt(at);
-    if (char === "\\") {
-      at++;
-      if (/[0-9k]/.test(pattern.charAt(at))) {
-        throw new SyntaxError("back-references are not supported");
-      }
-    } else if (inClass) {
-      inClass = char !== "]";
-    } else if (char === "[") {
-      inClass = true;
-    } else if (char === "(" && /^\?<?[=!]/.test(pattern.slice(at + 1))) {
+function readPattern(pattern: string): string {
+  let read = "";
+  let at = 0;
+  while (at < pattern.length) {
+    if (pattern.charAt(at) === "[") {
+      const set = readClass(pattern, at);
+      read += `[${set.negated ? "^" : ""}${set.members}]`;
+      at = set.end;
+    } else if (
+      pattern.charAt(at) === "(" &&
+      /^\?<?[=!]/.test(pattern.slice(at + 1))
+    ) {
       throw new SyntaxError("look-around is not supported");
+    } else {
+      const item = primitive(pattern, at);
+      read += item;
+      at += item.length;
     }
   }
+  return read;
+}
+
+function primitive(pattern: string, at: number): string {
+  if (pattern.charAt(at) !== "\\") return pattern.charAt(at);
+  if (/[0-9k]/.test(pattern.charAt(at + 1))) {
+    throw new SyntaxError("back-references are not supported");
+  }
+  return pattern.slice(at, at + 2);
+}
+
+interface Class {
+  readonly negated: boolean;
+  readonly members: string;
+  readonly end: number;
+}
+
+/**
+ * The class that opens at `open`. A class inside it, other than an ASCII
+ * class or a negated one, which are left as they were written, is flattened;
+ * a `[` after the hyphen of a range ends the range.
+ */
+function readClass(pattern: string, open: number): Class {
+  let at = open + 1;
+  const negated = pattern.charAt(at) === "^";
+  if (negated) at++;
+  let members = "";
+  if (pattern.charAt(at) === "]") {
+    members = "\\]";
+    at++;
+  }
+  while (at < pattern.length) {
+    if (pattern.charAt(at) === "]") return { negated, members, end: at + 1 };
+    if (pattern.charAt(at) === "[") {
+      const ascii = ASCII_CLASS.exec(pattern.slice(at))?.[0];
+      if (ascii !== undefined) {
+        members += ascii;
+        at += ascii.length;
+      } else {
+        const inner = readClass(pattern, at);
+        members += inner.negated ? pattern.slice(at, inner.end) : inner.members;
+        at = inner.end;
+      }
+      continue;
+    }
+    let item = primitive(pattern, at);
+    at += item.length;
+    if (pattern.charAt(at) === "-" && !/[\]-]/.test(pattern.charAt(at + 1))) {
+      const end = primitive(pattern, at + 1);
+      item += `-${end}`;
+      at += 1 + end.length;
+    }
+    members += item === "-" ? "\\-" : item;
+  }
+  throw new SyntaxError("the character class is not closed");
 }
 
 /**
@@ -49,8 +112,7 @@ export function parseText(source: string): TextFilter | null {
     const pattern = rest.slice(1, -1);
     let regex: RegExp;
     try {
-      refuseUnsupported(pattern);
-      regex = new RegExp(pattern, "i");
+      regex = new RegExp(readPattern(pattern), "i");
     } catch (error) {
       throw new IpcError(
         "filter.invalid-regex",
