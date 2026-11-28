@@ -626,3 +626,40 @@ test("a cursor asks at once about a row it moves to after a rest, then once abou
     vi.useRealTimers();
   }
 });
+
+test("a held key over rows whose reviews fail at once asks and reports once per rest, not for every row", async () => {
+  vi.useFakeTimers();
+  try {
+    const invoke = vi.fn(() => Promise.reject(new Error("no answer")));
+    const report = vi.fn();
+    const capabilities = new Capabilities({ invoke }, report);
+    const keys = ["resource.capability.delete"];
+    const BASIS = {};
+    const move = (name: string) => {
+      capabilities.ask(
+        "pods",
+        "qa",
+        PODS_GVR,
+        { namespace: "shop", name },
+        keys,
+        BASIS,
+        CURSOR_REST_MS,
+      );
+    };
+    move("a");
+    await vi.advanceTimersByTimeAsync(500);
+    for (let row = 0; row < 11; row++) {
+      move(`row-${row}`);
+      await vi.advanceTimersByTimeAsync(83);
+    }
+    await vi.advanceTimersByTimeAsync(CURSOR_REST_MS);
+    expect(invoke).toHaveBeenCalledTimes(3);
+    expect(report).toHaveBeenCalledTimes(3);
+    expect(invoke.mock.lastCall).toMatchObject([
+      "access_review",
+      { checks: [{ verb: "delete", name: "row-10" }] },
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

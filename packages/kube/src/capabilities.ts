@@ -47,7 +47,8 @@ export class Capabilities {
   readonly #lists = new Map<
     string,
     {
-      readonly asked: string;
+      /** None once its review failed, so that the next ask sends again. */
+      readonly asked: string | undefined;
       readonly basis: unknown;
       readonly answers: Readonly<Record<string, boolean>>;
       /** The ask whose answers these are, so only its own re-asks go on. */
@@ -255,7 +256,13 @@ export class Capabilities {
         (error: unknown) => {
           if (current()) {
             const answered = this.#lists.get(entry)?.answers ?? {};
-            this.#lists.delete(entry);
+            this.#lists.set(entry, {
+              asked: undefined,
+              basis,
+              answers: {},
+              ask,
+              at,
+            });
             const known =
               learns === undefined ? undefined : this.#known.get(learns);
             const [object] = objects;
