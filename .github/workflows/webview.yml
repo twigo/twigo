@@ -45,6 +45,7 @@ jobs:
         with:
           shared-key: webview
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy -p twigo-bench-ipc -p twigo-bench-ipc-brownfield -p twigo-bench-ipc-isolation --all-targets -- -D warnings
       - name: Probe every IPC path from a sandboxed frame
         env:
           TWIGO_BENCH_DIR: ${{ runner.temp }}/bench

@@ -10,4 +10,4 @@ paths:
 - Run the workspace's Rust commands without `--workspace`: `cargo clippy --all-targets -- -D warnings` and `cargo test` select `default-members`, which leave out the IPC bench's three packages ([decision](../../docs/decisions/ipc-bench-workspace.md)).
   `--workspace` selects every member whatever `default-members` says, and it gives the app's tauri the `isolation` and `uuid` features that only the bench turns on.
 - A new member goes into `default-members` too, unless it is one of the IPC bench's.
-- The bench's apps are built by `bench/ipc/run.sh`, `bench/ipc/linux.sh` and `webview.yml` alone, each with `-p twigo-bench-ipc-<pattern>`.
+- The bench's apps are built by `bench/ipc/run.sh`, `bench/ipc/linux.sh` and `webview.yml` alone, each with `-p twigo-bench-ipc-<pattern>`, and `webview.yml` lints all three.

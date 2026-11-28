@@ -25,7 +25,7 @@ The extension runtime that needs them comes last (7.2, D14), but 6.7 and 7.3 say
 
 ## Consequences
 
-- CI's clippy and test steps no longer check the bench's three packages: `webview.yml` builds them and runs the probe, and nothing lints them.
+- CI's clippy and test steps no longer check the bench's three packages: `webview.yml` lints and builds them and runs the probe.
 - A command that names `--workspace` builds the bench's apps with the unified features, which is not what the app ships with.
 - A package added to the workspace goes into `default-members` unless it is one of these.
 
