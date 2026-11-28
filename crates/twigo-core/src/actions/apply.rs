@@ -50,15 +50,14 @@ use kube::core::{GroupVersionKind, Request, Status};
 use serde_json::{Value, json};
 use twigo_cache::hub::Resource;
 use twigo_ipc::{
-    Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, ErrorCode,
-    ErrorKind, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
+    Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
+    ErrorCode, ErrorKind, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
 };
 use twigo_kube::apply::{
     self, Combined, EDIT_FIELD_MANAGER, Edit, FIELD_MANAGER, Path, Refusal, comparable,
     comparable_with_owners, merge_patch, still_has, without,
 };
 use twigo_kube::client::{Clients, Server};
-use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;
 use twigo_kube::openapi::Document;
 use twigo_policy::friction::Risk;
@@ -621,11 +620,15 @@ pub(crate) async fn preview(
         .clients(&context)
         .await
         .map_err(|error| IpcError::from(&error))?;
-    let discovery = Discovery::refresh(&clients.api, None)
-        .await
-        .map_err(|error| IpcError::from(&error))?
-        .expect("discovery asked with no cached answer is answered");
-    let resources = discovery.resources();
+    let mut followed = core.followed(&context).await.follow();
+    let resources = loop {
+        match followed.next().await {
+            Some(Discovered::Ready { resources, .. }) => break resources,
+            Some(Discovered::Failed { error }) => return Err(error),
+            Some(Discovered::Pending { .. }) => {}
+            None => return Err(IpcError::panicked("following this context's resources")),
+        }
+    };
 
     let (target, status_subresource) = match opened_target {
         Some(target) => {

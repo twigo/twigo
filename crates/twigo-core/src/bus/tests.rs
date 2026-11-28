@@ -1037,6 +1037,42 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
     );
 }
 
+#[tokio::test]
+async fn a_preview_reads_the_discovery_its_space_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, port) = Server::start();
+    let core = marked(over_server(dir.path(), port)).await;
+    let space = core.state.open_space("kind-a").id;
+    let mut followed = core.follow_resources(&space).await.unwrap();
+    while !matches!(followed.next().await, twigo_ipc::Discovered::Failed { .. }) {}
+    let fetched = || {
+        server
+            .seen()
+            .iter()
+            .filter(|line| line.starts_with("GET /api ") || line.starts_with("GET /apis "))
+            .count()
+    };
+    let before = fetched();
+    assert_eq!(before, 2, "{:?}", server.seen());
+
+    for _ in 0..2 {
+        let request = twigo_ipc::ApplyRequest {
+            space: space.clone(),
+            opened: None,
+            edited: json!({
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": { "name": "m", "namespace": "a" },
+            }),
+            force: false,
+            drop: Vec::new(),
+        };
+        let refused = core.apply_preview("main", request).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::DiscoveryNotAggregated);
+    }
+    assert_eq!(fetched(), before, "{:?}", server.seen());
+}
+
 const POD: &str = r#"{"kind":"Pod","apiVersion":"v1","metadata":{"name":"web-1"},"spec":{"containers":[{"name":"app","stdin":true,"tty":true}]}}"#;
 
 #[derive(Clone, Default)]
