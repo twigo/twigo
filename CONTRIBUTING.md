@@ -24,8 +24,8 @@ pnpm typecheck      # TypeScript
 pnpm lint           # ESLint, including the package boundaries
 pnpm test           # frontend tests
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --all-targets -- -D warnings
+cargo test
 ```
 
 CI runs the same checks on every pull request; the Rust checks skip a change to Markdown alone.

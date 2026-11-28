@@ -8,6 +8,11 @@ members = [
     "bench/ipc/isolation",
     "crates/*",
 ]
+default-members = [
+    "apps/desktop/src-tauri",
+    "bench/harness",
+    "crates/*",
+]
 
 [workspace.lints.clippy]
 print_stderr = "deny"
