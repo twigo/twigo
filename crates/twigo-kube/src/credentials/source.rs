@@ -11,7 +11,7 @@
 //! fix stays on screen while requests retry.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -348,8 +348,11 @@ impl Source {
         }
     }
 
+    /// Taken back after a panic under it: every section under it leaves the
+    /// state whole wherever a panic could start, so the run's own end still
+    /// clears it.
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().expect("source lock")
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Starts a run, which the status shows if `shown`.
@@ -458,6 +461,7 @@ impl Source {
             }
             output.push_str(&String::from_utf8_lossy(&tail));
             let mut state = self.state();
+            twigo_panic::inject::check("credential output");
             let Some(run) = state.run.as_mut() else {
                 return;
             };
