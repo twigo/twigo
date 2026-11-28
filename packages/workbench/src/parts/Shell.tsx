@@ -146,7 +146,9 @@ export function Shell() {
                 priority={LayoutPriority.High}
                 visible={!maximized}
               >
-                <EditorArea />
+                <PanelBoundary label="Editor area">
+                  <EditorArea />
+                </PanelBoundary>
               </Allotment.Pane>
               <Allotment.Pane
                 minSize={80}
