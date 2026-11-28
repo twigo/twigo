@@ -978,3 +978,40 @@ async fn a_sign_in_tells_the_outcome_of_the_run_it_starts_and_of_no_other() {
     assert_eq!(token(&signed_in.await.unwrap()), "t");
     assert_eq!(plugins.runs(), 2);
 }
+
+#[tokio::test]
+async fn a_run_that_panicked_fails_as_any_run_does_and_the_next_one_runs_the_plugin() {
+    let plugins = Plugins::new();
+    let script = unattended(&plugins, r#"printf '{"status":{"token":"u"}}'"#);
+    let source = registry().source(exec(&script, ""));
+    twigo_panic::inject::arm("credential run", 1);
+    let panicked = RunError::Panicked(script.display().to_string());
+    assert_eq!(
+        source.credential().await.unwrap_err(),
+        CredentialError::Run(panicked.clone())
+    );
+    assert!(
+        matches!(&*source.status().borrow(), Status::Failed { error, .. } if *error == panicked)
+    );
+    assert_eq!(
+        crate::errors::plugin(&panicked).code,
+        twigo_ipc::ErrorCode::InternalPanic
+    );
+    assert_eq!(token(&source.credential().await.unwrap()), "u");
+
+    let script = plugins.token("company-login", "t", None);
+    let source = registry().source(exec(&script, ""));
+    twigo_panic::inject::arm("credential run", 1);
+    let panicked = RunError::Panicked(script.display().to_string());
+    assert_eq!(
+        source.credential().await.unwrap_err(),
+        CredentialError::Run(panicked.clone())
+    );
+    assert_eq!(
+        source.credential().await.unwrap_err(),
+        CredentialError::SignInFailed(panicked)
+    );
+    let signed_in = source.sign_in().expect("a run of its own");
+    assert_eq!(token(&signed_in.await.unwrap()), "t");
+    assert_eq!(plugins.runs(), 2);
+}

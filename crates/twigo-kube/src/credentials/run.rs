@@ -43,6 +43,8 @@ pub enum RunError {
     Output(#[from] OutputError),
     #[error("exec plugin cannot support interactive mode: standard input is not a terminal")]
     NeedsTerminal,
+    #[error("Twigo stopped the run of {0} on an internal error")]
+    Panicked(String),
 }
 
 /// Runs `exec` once with `env`, the login shell's environment, tells

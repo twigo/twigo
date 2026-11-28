@@ -36,6 +36,9 @@ const MARGIN: SignedDuration = SignedDuration::from_secs(60);
 const OUTPUT_HEAD: usize = 8 << 10;
 const OUTPUT_TAIL: usize = 8 << 10;
 
+/// The seam of a plugin's run, as `TWIGO_PANIC` names it.
+const ITEM: &str = "credential run";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeouts {
     /// A plugin that never asks anyone (ARCHITECTURE 6.2).
@@ -265,7 +268,7 @@ impl Source {
                 }
             };
             match done {
-                Some(done) => return Ok(outcome(done).await?),
+                Some(done) => return Ok(outcome(done, self.exec.command()).await?),
                 None => {
                     if focused.changed().await.is_err() {
                         std::future::pending::<()>().await;
@@ -284,7 +287,11 @@ impl Source {
         let mut state = self.state();
         state.held = None;
         match state.run.as_mut() {
-            None => Some(outcome(self.start(&mut state, true))),
+            None => {
+                let done = self.start(&mut state, true);
+                let command = self.exec.command().to_owned();
+                Some(async move { outcome(done, &command).await })
+            }
             Some(run) if !run.shown => {
                 run.shown = true;
                 self.status.send_replace(Status::Running {
@@ -366,7 +373,10 @@ impl Source {
         }
         let source = Arc::clone(self);
         tokio::spawn(async move {
-            let result = source.run(cancelled).await.map(Arc::new);
+            let result = twigo_panic::contain(ITEM, source.run(cancelled))
+                .await
+                .unwrap_or_else(|_| Err(RunError::Panicked(source.exec.command().to_owned())))
+                .map(Arc::new);
             let mut state = source.state();
             let output = state.run.take().map(|run| run.output).unwrap_or_default();
             match &result {
@@ -464,10 +474,14 @@ impl Source {
     }
 }
 
-async fn outcome(mut done: watch::Receiver<Outcome>) -> Result<Arc<Credential>, RunError> {
-    let outcome = done
-        .wait_for(Option::is_some)
-        .await
-        .expect("a run sends its outcome before it ends");
-    outcome.clone().expect("waited for")
+/// What the run of `command` behind `done` ends in; a panic if it ended
+/// without saying.
+async fn outcome(
+    mut done: watch::Receiver<Outcome>,
+    command: &str,
+) -> Result<Arc<Credential>, RunError> {
+    match done.wait_for(Option::is_some).await {
+        Ok(outcome) => outcome.clone().expect("waited for"),
+        Err(_) => Err(RunError::Panicked(command.to_owned())),
+    }
 }
