@@ -1,7 +1,8 @@
 import { act, render, within } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, vi } from "vitest";
+import { vi } from "vitest";
 import type { Backend, ListBatch, RequestOf } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
+import type { withScreenSize } from "@twigo/ui/testing";
 import { WorkbenchView, type Workbench } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
 import { registerKube } from "../src/register";
@@ -80,81 +81,6 @@ export const hoverIcons = (row: HTMLElement) =>
 
 export const bareTabPaths = (workbench: Workbench) =>
   tabPaths(workbench, { last: () => undefined });
-
-export function withScreenSize(width = 800) {
-  const unsized = globalThis.ResizeObserver;
-  const widths = new Map<Element, number>();
-  const watchers = new Map<Element, Set<ResizeObserverCallback>>();
-  const entry = (target: Element) =>
-    ({
-      target,
-      contentRect: new DOMRectReadOnly(
-        0,
-        0,
-        target.clientWidth,
-        target.clientHeight,
-      ),
-    }) as ResizeObserverEntry;
-  beforeAll(() => {
-    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
-      configurable: true,
-      get: () => 600,
-    });
-    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-      configurable: true,
-      get(this: HTMLElement) {
-        return widths.get(this) ?? width;
-      },
-    });
-    globalThis.ResizeObserver = class {
-      readonly #watched = new Set<Element>();
-      constructor(private readonly report: ResizeObserverCallback) {}
-      observe(target: Element) {
-        this.#watched.add(target);
-        watchers.set(
-          target,
-          (watchers.get(target) ?? new Set()).add(this.report),
-        );
-        this.report([entry(target)], this);
-      }
-      unobserve() {
-        return undefined;
-      }
-      disconnect() {
-        for (const target of this.#watched)
-          watchers.get(target)?.delete(this.report);
-        this.#watched.clear();
-      }
-    };
-  });
-  afterAll(() => {
-    Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
-    Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
-    globalThis.ResizeObserver = unsized;
-  });
-  afterEach(() => {
-    widths.clear();
-    watchers.clear();
-  });
-  return {
-    resize(target: Element, to: number) {
-      widths.set(target, to);
-      act(() => {
-        // The frame that a width hook asks for comes as the report ends.
-        const frames: FrameRequestCallback[] = [];
-        const request = globalThis.requestAnimationFrame;
-        globalThis.requestAnimationFrame = (frame) => frames.push(frame);
-        try {
-          for (const report of watchers.get(target) ?? [])
-            report([entry(target)], {} as ResizeObserver);
-        } finally {
-          globalThis.requestAnimationFrame = request;
-        }
-        for (const frame of frames) frame(0);
-      });
-    },
-  };
-}
 
 /**
  * Sizes the hidden copies of a header's stages to `width`, so that each

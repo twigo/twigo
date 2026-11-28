@@ -16,7 +16,8 @@ import type {
 } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
 import { StateStore, Workbench, WorkbenchView } from "@twigo/workbench";
-import { openList, settle, withScreenSize } from "../../test/workbench";
+import { openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { cellTone } from "../columns";
 import { PODS } from "../kinds";
 import { registerKube } from "../register";

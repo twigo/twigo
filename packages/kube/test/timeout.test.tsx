@@ -1,6 +1,7 @@
 import { act, cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { openList, settle, withScreenSize } from "./workbench";
+import { openList, settle } from "./workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 
 withScreenSize();
 

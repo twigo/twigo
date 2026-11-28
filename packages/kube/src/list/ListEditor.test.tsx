@@ -10,13 +10,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
 import { createMockBackend, SCRAPE_MS } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
-import {
-  hoverIcons,
-  mountKube,
-  openList,
-  settle,
-  withScreenSize,
-} from "../../test/workbench";
+import { hoverIcons, mountKube, openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { cellTone } from "../columns";
 import { DWELL_MS } from "../Details";
 import { PODS } from "../kinds";

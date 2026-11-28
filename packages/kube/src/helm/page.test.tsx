@@ -9,12 +9,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend, ReleaseBatch } from "@twigo/protocol";
 import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
 import { ENDS_MS } from "../../../protocol/src/mock/edits";
-import {
-  mountKube,
-  openList,
-  settle,
-  withScreenSize,
-} from "../../test/workbench";
+import { mountKube, openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { DWELL_MS } from "../Details";
 import { diffUri, helmUri } from "../uri";
 import type { Glyph } from "./reveals";

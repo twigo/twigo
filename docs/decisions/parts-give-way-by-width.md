@@ -77,7 +77,7 @@ A width estimated by counting a text's characters misses for capitals and digits
     The middle is a grid track of `minmax(2em, 1fr)`, which never gets narrower than 2em ([`minmax()`](https://www.w3.org/TR/2025/CRD-css-grid-1-20250326/#funcdef-grid-template-columns-minmax)), 26 px at 13 px.
     In the system font at weight 600, the name crumb's, an M and the ellipsis take 23.25 px and `@` and the ellipsis, the widest of M, W, m, w and `@` measured, 23.63 px, so all stay under the floor (Chrome 157 on the mock, 2026-11-15).
   - The title bar's columns are `minmax(0, …fr)`, since an `fr` track alone has an automatic minimum ([`<flex>`](https://www.w3.org/TR/2025/CRD-css-grid-1-20250326/#valdef-grid-template-columns-flex-0)) and would not narrow below the breadcrumb's content.
-- Tests stand in for `ResizeObserver`, as `packages/ui/test/resize.ts` and `withScreenSize` in `packages/kube/test/workbench.tsx` do: jsdom lays nothing out, so a test sets the widths and checks the stage, and what is drawn is checked in a browser.
+- Tests stand in for `ResizeObserver`, as `packages/ui/test/resize.ts` does (`@twigo/ui/testing`, with `resize` and `withScreenSize`): jsdom lays nothing out, so a test sets the widths and checks the stage, and what is drawn is checked in a browser.
 - The terminal's chip in the panel's strip still gives way by CSS alone, its words cut down to its icon (ARCHITECTURE 4.6).
 
 ## Where it is implemented

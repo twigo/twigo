@@ -14,7 +14,8 @@ import {
   inWorkbench,
   testWorkbench,
 } from "@twigo/workbench/testing";
-import { mountKube, settle, withScreenSize } from "../test/workbench";
+import { mountKube, settle } from "../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { ViewStatus } from "./ViewStatus";
 import { ending } from "./xterm/words";
 

@@ -27,8 +27,8 @@ import {
   narrowHeaderCopies,
   openList,
   settle,
-  withScreenSize,
 } from "../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { NO_HEADER, ROLLOUT_STUCK } from "../test/object";
 
 vi.mock("./edit/YamlEditor", () => ({ default: () => <div /> }));

@@ -16,7 +16,8 @@ import {
 } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
 import { confirmAsking } from "@twigo/workbench/testing";
-import { openList, settle, withScreenSize } from "../../test/workbench";
+import { openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { pfUri } from "../uri";
 
 withScreenSize(1400);

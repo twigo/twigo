@@ -27,7 +27,8 @@ import {
 import { WorkbenchView, type Workbench } from "@twigo/workbench";
 import { carriesCode, tabsIn, testWorkbench } from "@twigo/workbench/testing";
 import { patching } from "../../test/forward";
-import { bareTabPaths, settle, withScreenSize } from "../../test/workbench";
+import { bareTabPaths, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { OBJECT_SCHEME, objectUri, parseObjectUri, pfUri } from "../uri";
 import { registerForwards } from "./register";
 import { Forwards } from "./service";

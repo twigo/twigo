@@ -19,12 +19,8 @@ import type { Workbench } from "@twigo/workbench";
 import { Cluster } from "../../../protocol/src/mock/cluster";
 import { podGenerated } from "../../../protocol/src/mock/kinds";
 import { ROLLOUT_STUCK } from "../../test/object";
-import {
-  mountKube,
-  narrowHeaderCopies,
-  settle,
-  withScreenSize,
-} from "../../test/workbench";
+import { mountKube, narrowHeaderCopies, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 
 vi.mock("../edit/YamlEditor", () => ({ default: () => <div /> }));
 

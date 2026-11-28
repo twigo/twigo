@@ -21,4 +21,4 @@ paths:
   The header's two lines are facts, not controls: they cut before they drop, the first line's name giving up its generated part first, as a list row's does, the age never leaving, and a text a cut cannot shorten keeps its whole width in the stage's count.
 - A strip's tabs come first: a group's actions get what the strip leaves beside its tabs, the space before and between them, the overflow button and the space after the actions (`strip.ts`), and a constant there moves with the tab's CSS in `styles.css`.
 - Measure once per part, never per row, and read a stage that moves what is around it before paint: in a layout effect (a list's actions, `TabBar`, the page's filter row), or as the element attaches, in the render that follows (`pageStage.ts`).
-- Test stages with a stand-in for `ResizeObserver` (`packages/ui/test/resize.ts`, `withScreenSize`): jsdom lays nothing out, so look at what is drawn in a browser.
+- Test stages with the one stand-in for `ResizeObserver` (`@twigo/ui/testing`: `resize`, `withScreenSize`): jsdom lays nothing out, so look at what is drawn in a browser.

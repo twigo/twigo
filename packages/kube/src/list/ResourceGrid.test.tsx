@@ -16,8 +16,8 @@ import {
   openList,
   scriptedBackend,
   settle,
-  withScreenSize,
 } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 
 const gridRenders = vi.hoisted(() => ({ count: 0, rows: [] as string[] }));
 

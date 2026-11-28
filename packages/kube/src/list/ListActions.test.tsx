@@ -9,7 +9,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createMockBackend } from "@twigo/protocol/testing";
 import { STRIP_KEPT } from "@twigo/workbench";
 import { tabsIn } from "@twigo/workbench/testing";
-import { openList, settle, withScreenSize } from "../../test/workbench";
+import { openList, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 
 const layout = withScreenSize(1280);
 

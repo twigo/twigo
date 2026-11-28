@@ -9,7 +9,8 @@ import {
   type MockScenario,
 } from "@twigo/protocol/testing";
 import { patching } from "../../test/forward";
-import { mountKube, settle, withScreenSize } from "../../test/workbench";
+import { mountKube, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 
 withScreenSize(1400);
 

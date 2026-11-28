@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
-import { mountKube, settle, withScreenSize } from "../../test/workbench";
+import { mountKube, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { objectUri } from "../uri";
 
 withScreenSize(1400);

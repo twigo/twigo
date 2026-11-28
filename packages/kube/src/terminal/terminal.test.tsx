@@ -21,7 +21,8 @@ import {
   tabsIn,
   testWorkbench,
 } from "@twigo/workbench/testing";
-import { settle, withScreenSize } from "../../test/workbench";
+import { settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { ctrlC, withTerminalLayout } from "../../test/terminal";
 import { terminalUri } from "../uri";
 import { workbenchKey } from "../xterm/keys";

@@ -1,7 +1,8 @@
 import { cleanup, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createMockBackend } from "@twigo/protocol/testing";
-import { openList, withScreenSize } from "../../test/workbench";
+import { openList } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { statusWord } from "./errorWords";
 
 withScreenSize();

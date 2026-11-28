@@ -23,7 +23,8 @@ import {
   testWorkbench,
   toastWords,
 } from "@twigo/workbench/testing";
-import { bareTabPaths, settle, withScreenSize } from "../../test/workbench";
+import { bareTabPaths, settle } from "../../test/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { ctrlC, withTerminalLayout } from "../../test/terminal";
 import { execUri, objectUri, type ExecInput } from "../uri";
 import { registerKube } from "../register";
