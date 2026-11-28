@@ -233,6 +233,9 @@ impl Clients {
         let config = without_plugins(config, options.provider.is_some())?;
         let connections = Connections::default();
         let identity = Arc::new(Identity::new(connections.clone()));
+        if matches!(options.provider, Some(Provider::Exec(_))) {
+            identity.provider(config.rustls_client_config()?.crypto_provider());
+        }
         let sessions = pipe.clone().http1();
         Self::stack(config, gate, options, connections, identity, pipe, sessions)
     }
@@ -514,15 +517,19 @@ mod gate_tests;
 #[cfg(test)]
 mod tests {
     use std::convert::Infallible;
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
 
     use bytes::Bytes;
     use http::header::USER_AGENT;
     use http_body_util::Full;
+    use kube::config::Kubeconfig;
     use tokio::time::Instant;
+    use twigo_env::ShellEnv;
     use twigo_ipc::ErrorCode;
 
     use super::*;
+    use crate::credentials::{Exec, Registry, Timeouts};
 
     #[tokio::test(start_paused = true)]
     async fn clients_over_a_pipe_say_who_they_are_share_a_connection_and_time_a_request_out() {
@@ -574,6 +581,61 @@ mod tests {
                 ("/hangs".to_owned(), Some(agent))
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_client_certificate_a_plugin_returns_is_loaded_over_a_pipe_as_over_a_socket() {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["twigo".to_owned()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let credential = serde_json::json!({
+            "apiVersion": "client.authentication.k8s.io/v1",
+            "kind": "ExecCredential",
+            "status": {"clientCertificateData": cert.pem(), "clientKeyData": key.serialize_pem()},
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = dir.path().join("plugin");
+        std::fs::write(&plugin, format!("#!/bin/sh\nprintf '%s' '{credential}'\n")).unwrap();
+        std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let kubeconfig = Kubeconfig::from_yaml(&format!(
+            "
+users:
+- name: u
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      interactiveMode: Never
+      command: '{}'
+",
+            plugin.display()
+        ))
+        .unwrap();
+        let user = kubeconfig.auth_infos[0].auth_info.as_ref().unwrap();
+        let exec = Exec::of("u", user, &Default::default()).unwrap().unwrap();
+        let env: ShellEnv = std::env::vars_os().collect();
+        let registry = Registry::new(
+            watch::channel(Some(Arc::new(env))).1,
+            watch::channel(true).1,
+            Timeouts::default(),
+        );
+        let service = tower::service_fn(|_: http::Request<Body>| async {
+            Ok::<_, Infallible>(http::Response::new(Full::new(Bytes::from_static(b"{}"))))
+        });
+        let clients = Clients::piped(
+            &Config::new(http::Uri::from_static("https://fake.invalid")),
+            Gate::unrestricted(),
+            Options {
+                provider: Some(Provider::Exec(registry.source(exec))),
+                ..Options::default()
+            },
+            Pipe::new(service),
+        )
+        .unwrap();
+
+        let request = http::Request::get("/version").body(Vec::new()).unwrap();
+        assert_eq!(clients.api.request_text(request).await.unwrap(), "{}");
     }
 
     #[test]
