@@ -12,9 +12,10 @@
   Give the check build an identifier of its own (`TAURI_CONFIG='{"identifier":"io.twigo.ide.check"}'` when it is built) and a temporary `HOME`, so it shares neither the single-instance lock nor the state of the Twigo that is running.
 - Live tests against kind, one release: `export TWIGO_BENCH_DIR=$(mktemp -d)`, then `bench/test-matrix.sh 1.37`.
   Without an argument it runs every supported release.
-- A cluster to keep: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up <name> 1.37 | tail -1)`, then `TWIGO_TEST_KUBECONFIG=$kubeconfig cargo test -p twigo-cache -p twigo-kube -p twigo-core -p twigo-bench -p twigo-sessions --features live -- --ignored`, and `bench/cluster.sh down <name>` with the same `TWIGO_BENCH_DIR` when done.
+- A cluster to keep: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up <name> 1.37 | tail -1)`, then `TWIGO_TEST_KUBECONFIG=$kubeconfig bench/live-tests.sh`, and `bench/cluster.sh down <name>` with the same `TWIGO_BENCH_DIR` when done.
+  `bench/live-tests.sh` is the one run of the live tests that CI and `bench/test-matrix.sh` share: it fails unless it ran as many tests as `cargo test … --features live -- --ignored --list` shows for the same crates, since an `--ignored` run without the feature builds no cluster test and still passes.
 - Before a push, run only the checks the change affects.
-  CI runs the rest, the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/pods.sh` or the Cargo files changes, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
+  CI runs the rest, the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/live-tests.sh`, `bench/pods.sh` or the Cargo files changes, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
 
 ## Gotchas
 
