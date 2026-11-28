@@ -297,8 +297,8 @@ importers:
         specifier: 0.10.0-beta.332
         version: 0.10.0-beta.332(@xterm/xterm@6.1.0-beta.338)
       '@xterm/addon-webgl':
-        specifier: 0.20.0-beta.331
-        version: 0.20.0-beta.331(@xterm/xterm@6.1.0-beta.338)
+        specifier: 0.20.0-beta.332
+        version: 0.20.0-beta.332(@xterm/xterm@6.1.0-beta.338)
       '@xterm/xterm':
         specifier: 6.1.0-beta.338
         version: 6.1.0-beta.338
@@ -2187,10 +2187,10 @@ packages:
     peerDependencies:
       '@xterm/xterm': ^6.1.0-beta.338
 
-  '@xterm/addon-webgl@0.20.0-beta.331':
-    resolution: {integrity: sha512-gAcYQI1zgO62vAZmeAho1C3D+rqoFslS60eGr5lfxah+POEQCzIjEV97wrDwzY1m+VReKawMiYkZ8Nhawbzkfw==}
+  '@xterm/addon-webgl@0.20.0-beta.332':
+    resolution: {integrity: sha512-RAXxe8y9LDiSRyuwl0r8ifWnBdXwEyDhPXRnTzBkFvzEGLTviw7YqbNJEbETXkHssknGHajtLL29kagPP8ndLg==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.338
+      '@xterm/xterm': ^6.1.0-beta.339
 
   '@xterm/xterm@6.1.0-beta.338':
     resolution: {integrity: sha512-VBygvapFKV5gsqvVFsk6gYpArn4AXnUtZvt3tfN2LXI284i0mivC6Kus84GMJo0GJPLRFziWcSPVz95nViPuWw==}
@@ -5239,7 +5239,7 @@ snapshots:
     dependencies:
       '@xterm/xterm': 6.1.0-beta.338
 
-  '@xterm/addon-webgl@0.20.0-beta.331(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-webgl@0.20.0-beta.332(@xterm/xterm@6.1.0-beta.338)':
     dependencies:
       '@xterm/xterm': 6.1.0-beta.338
 
