@@ -190,7 +190,7 @@ impl Subscriptions {
                     Some(self.target.namespace.clone()),
                     Selectors {
                         field: None,
-                        label: Some(selector.clone()),
+                        label: (!selector.is_empty()).then(|| selector.clone()),
                     },
                 ) else {
                     unreachable!("the target's own subscription checked its namespace");
@@ -203,8 +203,9 @@ impl Subscriptions {
 
     /// The label selector that picks the target's pods, which its
     /// controller adopts only if they match: its own, or the one a
-    /// CronJob's Jobs have; none when it picks no pod. Not yet known while
-    /// the Jobs have not been listed.
+    /// CronJob's Jobs have; empty when it picks every pod, as a Job's
+    /// `manualSelector` may, and none when it picks no pod. Not yet known
+    /// while the Jobs have not been listed.
     fn selector(&self) -> Option<Option<String>> {
         let Some(object) = self.object.items().into_iter().next() else {
             return Some(None);
@@ -233,11 +234,7 @@ impl Subscriptions {
             }
             Spec { .. } => None,
         };
-        Some(
-            picked
-                .filter(|selector| !selector.selects_all())
-                .map(|selector| selector.to_string()),
-        )
+        Some(picked.map(|selector| selector.to_string()))
     }
 
     /// The target's own state first, then the others'.

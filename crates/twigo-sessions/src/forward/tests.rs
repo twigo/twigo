@@ -838,6 +838,49 @@ async fn a_cronjob_asks_the_server_for_the_pods_of_its_jobs_by_their_generated_s
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_job_whose_manual_selector_is_empty_has_the_pods_it_controls_among_the_namespace_s() {
+    let fake = Fake::default();
+    fake.put(
+        "jobs",
+        json!({
+            "kind": "Job",
+            "apiVersion": "batch/v1",
+            "metadata": { "name": "report", "uid": "uid-report" },
+            "spec": { "manualSelector": true, "selector": {} },
+        }),
+    );
+    fake.put(
+        "pods",
+        owned(pod_json("report-x", true, &[("http", 8080)]), "report"),
+    );
+    fake.put(
+        "pods",
+        owned(pod_json("other-x", true, &[("http", 8080)]), "other"),
+    );
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let target = crate::pods::Target::new(
+        crate::pods::Reach::Owns,
+        gvr_resource("jobs"),
+        NAMESPACE.to_owned(),
+        "report".to_owned(),
+    );
+    let mut subscriptions = crate::pods::Subscriptions::new(&hub, "kind-test", target)
+        .await
+        .unwrap();
+    let pods: Vec<String> = within("the pods are listed", async {
+        loop {
+            if let Some(pods) = subscriptions.pods() {
+                return pods.iter().map(|pod| pod.meta.name.to_string()).collect();
+            }
+            subscriptions.changed().await;
+        }
+    })
+    .await;
+    assert_eq!(pods, ["report-x"]);
+    assert!(selectors(&fake, "pods").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_cronjob_with_no_job_has_no_pods_to_ask_for() {
     let fake = Fake::default();
     cronjob(&fake);
