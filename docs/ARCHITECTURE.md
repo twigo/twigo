@@ -1396,6 +1396,10 @@ Extensions add commands, not prefixes.
   - The backing store is a buffer in Rust that merges every stream's entries in time order, ties by arrival, each with an id it keeps while buffered.
     It keeps the last 50,000 entries and 16 MiB of their text, as the owner decided on 2026-11-03, and once it has dropped any, one `Dropped` entry comes first.
     50,000 lines of ten streams with 139 bytes of text on average take 12.5 MiB, 261 bytes a line, and lines of 700 bytes reach the bound of their text at 23,945 lines in 18.9 MiB (`cargo run --release -p twigo-sessions --example logs_memory`, and with `561`, on an Apple M4 Max, 2026-11-03).
+    A stream keeps at most 64 KiB of a line, its time included, and cuts a longer one with `… [line cut at 64 KiB]` at the end of its text, dropping the rest of it.
+    Container runtimes cut the lines they write to the log into pieces and mark each but the last as partial: containerd at 16 KiB by default ([`redirectLogs`](https://github.com/containerd/containerd/blob/v2.4.2/internal/cri/io/logger.go#L114-L213), [`max_container_log_line_size`](https://github.com/containerd/containerd/blob/v2.4.2/internal/cri/config/config_unix.go#L102)), and conmon, which CRI-O runs, at 8 KiB ([`STDIO_BUF_SIZE`](https://github.com/containers/conmon/blob/v2.2.1/src/config.h#L6)).
+    The kubelet joins the pieces again and cuts nothing ([`ReadLogs`](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/cri-client/pkg/logs/logs.go#L324-L426)), so a container that writes no line feed would grow the core's memory without limit.
+    The streams tell the session through a channel of 50,000 events, as many as the buffer keeps entries, and a stream that has told more than the session took waits on its read.
   - A line's level comes from what it says, not from its colours: a JSON object's `level`, `lvl`, `severity`, `levelname` or `log.level`, pino's numbers included, and a JSON object's fields alone.
     Otherwise logfmt's `level=` or `lvl=`, else klog's `E1103`, else a level word among the first four words, alone, in brackets or before a colon, after the times, numbers and brackets before it.
     The first other word starts a message, which says no level, as in `No error found`; fatal, critical and panic count as errors.
@@ -1547,7 +1551,9 @@ Extensions add commands, not prefixes.
   - **A connection.**
     Each accepted TCP connection holds a place among the context's sessions (3.2) for its life, waiting in `queued` when the budget is full, then goes to the current pod, waiting 20 s at most for one to be a candidate.
     A pod behind a Service or a workload whose upgrade answers `404` has been sent nothing of the client's, so the connection chooses again while its 20 s last, and gives up when no pod is left by then.
-    Once the 20 s have passed, a `404` ends the connection with that `404`'s words: a connection's preparing is bounded by its 20 s and one connect.
+    Once the 20 s have passed, a `404` ends the connection with that `404`'s words: a connection's preparing is bounded by 15 s for its place, its 20 s and one connect.
+    A connection that waits 15 s for its place closes its socket and says `session.busy`, as a proof does.
+    A forward holds 128 sockets at most, those that wait for a place included, the context's 64 sessions held and as many again waiting: past them its listeners accept no more, and the kernel's backlog keeps the clients until a socket leaves.
     It is its own kube-rs WebSocket on the sessions client, opened under a timeout of its own, since that stack has none.
     The text the pod's side gives on the error channel is the connection's failure, and a refused port closes that connection alone.
     - On the client's FIN the connection does not shut the stream down: kube-rs answers that by dropping what the pod still sends and closing the socket.

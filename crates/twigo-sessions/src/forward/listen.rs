@@ -27,7 +27,7 @@ pub struct Listeners {
 
 pub(super) type Socket = Box<dyn Duplex>;
 
-pub(super) type Sockets = mpsc::UnboundedReceiver<Socket>;
+pub(super) type Sockets = mpsc::Receiver<Socket>;
 
 /// A listener that its owner closes at once, whatever the task that accepts
 /// on it is doing: aborting the task would close it only when the runtime
@@ -59,7 +59,7 @@ pub enum BindError {
 impl Listeners {
     /// Accepts on every listener, from a task of its own each, into
     /// `sockets`.
-    pub(super) fn accept(self, sockets: &mpsc::UnboundedSender<Socket>) -> Accepting {
+    pub(super) fn accept(self, sockets: &mpsc::Sender<Socket>) -> Accepting {
         let held: Vec<Arc<Held>> = std::iter::once(self.v4)
             .chain(self.v6)
             .map(|listener| Arc::new(Held(Mutex::new(Some(listener)))))
@@ -80,7 +80,7 @@ impl Listeners {
     }
 }
 
-async fn accept(held: Arc<Held>, sockets: mpsc::UnboundedSender<Socket>) {
+async fn accept(held: Arc<Held>, sockets: mpsc::Sender<Socket>) {
     let mut failures = Repeats::default();
     loop {
         let accepted = poll_fn(|cx| match held.0.lock().expect("listener lock").as_ref() {
@@ -100,7 +100,7 @@ async fn accept(held: Arc<Held>, sockets: mpsc::UnboundedSender<Socket>) {
                 if let Err(error) = socket.set_nodelay(true) {
                     tracing::trace!(%error, "could not set TCP_NODELAY on a forward's connection");
                 }
-                if sockets.send(Box::new(socket)).is_err() {
+                if sockets.send(Box::new(socket)).await.is_err() {
                     break;
                 }
             }

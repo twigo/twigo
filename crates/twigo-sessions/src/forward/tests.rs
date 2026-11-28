@@ -22,7 +22,10 @@ use super::fake::{Fake, NAMESPACE, Renew};
 use super::listen::Socket;
 use super::pick::{Chosen, Known, Pick};
 use super::watching::{Candidate, Watching};
-use super::{Begin, BindError, Config, Forward, Listeners, Status, Target, free_port, listen};
+use super::{
+    Begin, BindError, Config, Forward, Listeners, OPEN, PLACE_WAIT, Status, Target, free_port,
+    listen,
+};
 
 async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(600), future)
@@ -250,7 +253,7 @@ struct Harness {
     forward: Forward,
     hub: Hub,
     renew: Renew,
-    sockets: mpsc::UnboundedSender<Socket>,
+    sockets: mpsc::Sender<Socket>,
     status: watch::Receiver<Status>,
 }
 
@@ -264,7 +267,7 @@ fn start_on(
     config: Config,
     restored: bool,
 ) -> Harness {
-    let (sockets, accepted) = mpsc::unbounded_channel();
+    let (sockets, accepted) = mpsc::channel(256);
     let forward = Forward::spawn_with(
         hub.clone(),
         config,
@@ -309,7 +312,7 @@ impl Harness {
 
     fn client(&self) -> DuplexStream {
         let (client, accepted) = tokio::io::duplex(64 * 1024);
-        self.sockets.send(Box::new(accepted)).unwrap();
+        self.sockets.try_send(Box::new(accepted)).unwrap();
         client
     }
 
@@ -1262,7 +1265,7 @@ async fn a_forward_restored_under_a_refusal_leaves_one_event_with_its_code() {
     let fake = Fake::default();
     let (hub, _renew) = fake.renewing(Budgets::default());
     let (pods, _served) = Pods::new();
-    let (sockets, accepted) = mpsc::unbounded_channel::<Socket>();
+    let (sockets, accepted) = mpsc::channel::<Socket>(256);
     let refusal = IpcError::new(ErrorCode::PolicyBlocked, "the context is read-only");
     let _forward = Forward::spawn_with(
         hub,
@@ -1635,7 +1638,7 @@ async fn a_forward_whose_probe_finds_every_session_taken_says_so_after_a_while()
     let forward = Forward::spawn_with(
         hub,
         pod_target("web-1"),
-        mpsc::unbounded_channel(),
+        mpsc::channel(256),
         None,
         Begin::Started,
         Arc::new(pods),
@@ -1659,6 +1662,65 @@ async fn a_forward_whose_probe_finds_every_session_taken_says_so_after_a_while()
         }
     );
     assert_eq!(began.elapsed(), Duration::from_secs(15));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_socket_that_waits_for_a_place_longer_than_the_wait_is_closed_and_says_why() {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    let budgets = Budgets {
+        sessions: 1,
+        ..Budgets::default()
+    };
+    let mut forward = start(&fake, pod_target("web-1"), true, budgets);
+    let _taken = forward
+        .renew
+        .clients()
+        .admit_session(twigo_kube::client::Actor::Ui, None)
+        .await;
+    let mut client = forward.client();
+    let began = Instant::now();
+    let mut left = Vec::new();
+    within("the client is closed", client.read_to_end(&mut left))
+        .await
+        .unwrap();
+    assert_eq!(began.elapsed(), PLACE_WAIT);
+    let status = forward
+        .until("it says why", |status| status.failure.is_some())
+        .await;
+    assert_eq!(status.failure.unwrap().code, ErrorCode::SessionBusy);
+    assert_eq!(status.connections, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forward_takes_no_more_sockets_than_its_bound_until_one_leaves() {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    let budgets = Budgets {
+        sessions: 1,
+        ..Budgets::default()
+    };
+    let mut forward = start(&fake, pod_target("web-1"), true, budgets);
+    let _taken = forward
+        .renew
+        .clients()
+        .admit_session(twigo_kube::client::Actor::Ui, None)
+        .await;
+    let room = forward.sockets.capacity();
+    let mut clients: Vec<DuplexStream> = (0..OPEN + 8).map(|_| forward.client()).collect();
+    forward
+        .until("the bound's worth of sockets wait", |status| {
+            status.connections == OPEN as u32
+        })
+        .await;
+    tokio::time::sleep(PLACE_WAIT / 3).await;
+    assert_eq!(forward.status.borrow().connections, OPEN as u32);
+    assert_eq!(forward.sockets.capacity(), room - 8);
+
+    drop(clients.remove(0));
+    tokio::time::sleep(PLACE_WAIT / 3).await;
+    assert_eq!(forward.status.borrow().connections, OPEN as u32);
+    assert_eq!(forward.sockets.capacity(), room - 7);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2391,7 +2453,7 @@ async fn a_port_binds_again_straight_after_a_forward_that_served_connections_clo
     }
     let listeners = listeners().await;
     let port = port_of(&listeners);
-    let (sender, mut sockets) = mpsc::unbounded_channel();
+    let (sender, mut sockets) = mpsc::channel(256);
     let accepting = listeners.accept(&sender);
     let mut open = Vec::new();
     for (round, address) in loopbacks.iter().enumerate() {
@@ -2420,6 +2482,28 @@ async fn a_port_binds_again_straight_after_a_forward_that_served_connections_clo
 }
 
 #[tokio::test]
+async fn a_listener_accepts_no_more_than_its_channel_holds_until_the_forward_takes_one() {
+    let listeners = listeners().await;
+    let port = port_of(&listeners);
+    let (sender, mut sockets) = mpsc::channel(1);
+    let _accepting = listeners.accept(&sender);
+    let mut clients = Vec::new();
+    for _ in 0..4 {
+        clients.push(
+            TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                .await
+                .unwrap(),
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(sockets.len(), 1);
+
+    for _ in 0..4 {
+        within("an accepted socket", sockets.recv()).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_dropped_forward_has_closed_its_port_when_the_drop_returns() {
     let fake = Fake::default();
     fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
@@ -2427,7 +2511,7 @@ async fn a_dropped_forward_has_closed_its_port_when_the_drop_returns() {
     let (pods, _served) = Pods::new();
     let listeners = listeners().await;
     let port = port_of(&listeners);
-    let (sender, sockets) = mpsc::unbounded_channel();
+    let (sender, sockets) = mpsc::channel(256);
     let accepting = listeners.accept(&sender);
     let forward = Forward::spawn_with(
         hub,
@@ -2455,7 +2539,7 @@ async fn a_client_of_either_loopback_is_served_by_the_pod() {
     let (pods, mut served) = Pods::new();
     let listeners = listeners().await;
     let port = port_of(&listeners);
-    let (sender, sockets) = mpsc::unbounded_channel();
+    let (sender, sockets) = mpsc::channel(256);
     let accepting = listeners.accept(&sender);
     let forward = Forward::spawn_with(
         hub,
@@ -3215,9 +3299,9 @@ async fn a_forward_restored_under_a_refusal_is_failed_from_its_first_instant_and
     let (hub, _renew) = fake.renewing(Budgets::default());
     let (pods, _served) = Pods::new();
     let refusal = IpcError::new(ErrorCode::PolicyBlocked, "the context is read-only");
-    let (sockets, accepted) = mpsc::unbounded_channel::<Socket>();
+    let (sockets, accepted) = mpsc::channel::<Socket>(256);
     let (client, socket) = tokio::io::duplex(64 * 1024);
-    sockets.send(Box::new(socket)).unwrap();
+    sockets.try_send(Box::new(socket)).unwrap();
     let forward = Forward::spawn_with(
         hub.clone(),
         pod_target("web-1"),

@@ -61,6 +61,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const QUIET: Duration = Duration::from_secs(1);
 /// How long the first stream is watched for the pod's refusal (ARCHITECTURE 4.6).
 const PROBE_WINDOW: Duration = Duration::from_millis(250);
+/// How long a connection or a proof waits for a place among the sessions.
+const PLACE_WAIT: Duration = Duration::from_secs(15);
+/// The sockets a forward holds at most, those that wait for a place among
+/// the sessions included: past them its listeners accept no more, and the
+/// kernel's backlog keeps the clients waiting.
+const OPEN: usize = 128;
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 const LISTENING_PROBE: Duration = Duration::from_secs(1);
 /// How often the bytes counted are published while there are connections.
@@ -216,7 +222,7 @@ pub struct Forward {
     status: watch::Receiver<Status>,
     control: mpsc::UnboundedSender<Control>,
     /// Where its listeners send what they accept.
-    sockets: mpsc::UnboundedSender<Socket>,
+    sockets: mpsc::Sender<Socket>,
     task: JoinHandle<()>,
     accepting: Option<Accepting>,
 }
@@ -224,7 +230,7 @@ pub struct Forward {
 impl Forward {
     /// Starts a forward on `listeners`, as `begin` says. Needs the runtime.
     pub fn spawn(hub: Hub, config: Config, listeners: Listeners, begin: Begin) -> Self {
-        let (sender, sockets) = mpsc::unbounded_channel();
+        let (sender, sockets) = mpsc::channel(1);
         let accepting = listeners.accept(&sender);
         Self::spawn_with(
             hub,
@@ -241,7 +247,7 @@ impl Forward {
     fn spawn_with(
         hub: Hub,
         config: Config,
-        (sender, sockets): (mpsc::UnboundedSender<Socket>, Sockets),
+        (sender, sockets): (mpsc::Sender<Socket>, Sockets),
         accepting: Option<Accepting>,
         begin: Begin,
         connect: Arc<dyn Connect>,
@@ -656,7 +662,7 @@ impl Supervisor {
                 biased;
                 Some(control) = self.control.recv() => self.control(control),
                 Some(report) = self.reports.recv() => self.report(report),
-                Some(socket) = self.sockets.recv() => self.accepted(socket),
+                Some(socket) = self.sockets.recv(), if self.tasks.len() < OPEN => self.accepted(socket),
                 Some(ended) = self.tasks.join_next(), if !self.tasks.is_empty() => {
                     if let Err(error) = ended
                         && error.is_panic()

@@ -18,7 +18,10 @@ use super::connect::Connected;
 use super::listen::Socket;
 use super::pick::Chosen;
 use super::watching::{Candidate, unanswered_yet};
-use super::{CANDIDATE_WAIT, CONNECT_TIMEOUT, Kind, Open, PROBE_WINDOW, QUIET, Report, Shared, at};
+use super::{
+    CANDIDATE_WAIT, CONNECT_TIMEOUT, Kind, Open, PLACE_WAIT, PROBE_WINDOW, QUIET, Report, Shared,
+    at,
+};
 use crate::shell::abandoned;
 
 const CHUNK: usize = 16 * 1024;
@@ -64,6 +67,16 @@ pub(super) enum Over {
 
 fn port(text: String) -> Fault {
     Fault::Port(IpcError::new(ErrorCode::ForwardPortRefused, text))
+}
+
+fn busy() -> Over {
+    Over::Fault(Fault::Transient(
+        IpcError::new(
+            ErrorCode::SessionBusy,
+            "every session of this context stayed in use",
+        )
+        .into(),
+    ))
 }
 
 fn fault(error: IpcError) -> Fault {
@@ -187,7 +200,9 @@ async fn prepare(
     let permit = tokio::select! {
         biased;
         over = link.interrupted() => return Err(over),
-        permit = clients.admit_session(Actor::Ui, Some(&waiting)) => permit,
+        permit = timeout(PLACE_WAIT, clients.admit_session(Actor::Ui, Some(&waiting))) => {
+            permit.map_err(|_| busy())?
+        }
     };
     let deadline = Instant::now() + CANDIDATE_WAIT;
     loop {
@@ -440,16 +455,8 @@ pub(super) async fn probe(
     let _permit = tokio::select! {
         biased;
         over = link.interrupted() => return Err(over),
-        permit = timeout(CONNECT_TIMEOUT, clients.admit_session(Actor::Ui, None)) => {
-            permit.map_err(|_| {
-                Over::Fault(Fault::Transient(
-                    IpcError::new(
-                        ErrorCode::SessionBusy,
-                        "every session of this context stayed in use",
-                    )
-                    .into(),
-                ))
-            })?
+        permit = timeout(PLACE_WAIT, clients.admit_session(Actor::Ui, None)) => {
+            permit.map_err(|_| busy())?
         }
     };
     let mut connected = tokio::select! {
