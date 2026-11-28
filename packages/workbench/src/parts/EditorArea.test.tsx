@@ -67,6 +67,58 @@ test("a saved layout that does not load is reported and leaves an empty area tha
   expect(screen.getByText("body of note://b")).toBeTruthy();
 });
 
+test("a saved editor whose URI does not parse is left out of the restored layout and of what the space keeps, and the log is told", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const workbench = await testWorkbench();
+  const invoke = vi.spyOn(workbench.backend, "invoke");
+  workbench.editors.register({
+    id: "test.note",
+    scheme: "note",
+    title: (uri) => uri.host,
+    component: ({ uri }) => <p>body of {uri}</p>,
+    actions: () => <p>note actions</p>,
+  });
+  const first = render(<WorkbenchView workbench={workbench} />);
+  act(() => {
+    workbench.editors.open("note://a", { preview: false });
+    workbench.editors.open("note://b", { preview: false });
+  });
+  first.unmount();
+  const saved = JSON.parse(
+    JSON.stringify(workbench.spaces.state("prod-eu").editors)
+      .split("note://b")
+      .join("stale"),
+  ) as SerializedDockview;
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    editors: saved,
+  }));
+  render(<WorkbenchView workbench={workbench} />);
+  expect(screen.queryByText("Editor area crashed")).toBeNull();
+  expect(
+    [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
+  ).toEqual(["a"]);
+  expect(screen.getByText("body of note://a")).toBeTruthy();
+  expect(screen.getByText("note actions")).toBeTruthy();
+  expect(
+    JSON.stringify(workbench.spaces.state("prod-eu").editors),
+  ).not.toContain("stale");
+  expect(
+    invoke.mock.calls.filter(([command]) => command === "diagnostics_log"),
+  ).toEqual([
+    [
+      "diagnostics_log",
+      {
+        level: "warn",
+        message: "left out a saved editor whose URI does not parse",
+        stack: null,
+        source: "layout",
+      },
+    ],
+  ]);
+});
+
 test("a tab whose title ends in what tells tabs apart cuts it in the middle past the floor, unless the middle measures 2em or less, and keeps the last part of its name, any other title is left whole for the end to cut", async () => {
   const workbench = await testWorkbench();
   workbench.editors.register({

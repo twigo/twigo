@@ -927,6 +927,7 @@ An editor area with no editor open shows the first watermark a feature registere
 Rust counts each tile's list in a query view with `countBy` and an empty window, so no row crosses the IPC (3.4), and only while the home shows (3.2).
 A list the credentials may not read shows "–" and why, never 0.
 The layout per space is persisted (dockview `toJSON` and which parts show); part sizes are the app's (4.8).
+A saved editor whose URI does not parse is left out of the layout as it loads, and of what the space keeps, with a warning in the log (4.10).
 
 The title bar gives way in a fixed order where it is too narrow, by the widths of hidden copies of its parts at their natural size ([decision](decisions/parts-give-way-by-width.md)).
 First the search field folds to an icon that keeps its key, ⌘P, and still opens quick access; then the search leaves the middle for the bar's right end; then the mode chip folds to its icon, a 20 px square, its words in its tooltip; only then are the crumbs cut.
@@ -2002,6 +2003,7 @@ What a person needs when something goes wrong, and what a bug report holds, star
   Its errors reach the log through one command, `diagnostics_log`, with the window's label, as events of the target `twigo::webview`.
   `apps/desktop/src/main.tsx` sends what the page's `error` and `unhandledrejection` events and the React root's `onCaughtError`, `onUncaughtError` and `onRecoverableError` report, and a failure to start, each with the message, the stack and what caught it.
   An `IpcError` goes by its code alone, since its message can quote what the API server said of a request; the same message and stack are sent once, and the count reaches the log each time it doubles.
+  The workbench sends a warning of its own through it, by source: `layout` for a saved editor it left out (4.1).
 - **The panic hook.**
   `twigo-log` installs it first in `main`, after the `--dump-env` copy has returned, since that copy never opens the log.
   A panic writes one record in the log's own shape: the time, the thread's name, the tokio task's id where the panic is in one, the location, the message, a backtrace and Twigo's version.

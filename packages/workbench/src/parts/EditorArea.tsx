@@ -179,6 +179,27 @@ export function SpaceDock({
         workbench.report(error);
       }
     }
+    const unparsed = ready.panels.filter((panel) => {
+      const uri = readParams(panel.params)?.uri;
+      return uri === undefined || !URL.canParse(uri);
+    });
+    for (const panel of unparsed) {
+      ready.removePanel(panel);
+      workbench.backend
+        .invoke("diagnostics_log", {
+          level: "warn",
+          message: "left out a saved editor whose URI does not parse",
+          stack: null,
+          source: "layout",
+        })
+        .catch(() => undefined);
+    }
+    if (unparsed.length > 0) {
+      workbench.spaces.update(space, (state) => ({
+        ...state,
+        [key]: ready.toJSON(),
+      }));
+    }
     if (area === "panel" && ready.groups.length === 0) ready.addGroup();
     setApi(ready);
   };
