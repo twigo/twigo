@@ -824,7 +824,10 @@ fn events_of(
             namespaced: true,
         },
         target.namespace.clone(),
-        Some(events_selector(object, uid)),
+        Selectors {
+            field: Some(events_selector(object, uid)),
+            label: None,
+        },
     )
 }
 
@@ -855,7 +858,10 @@ fn needs_of(hub: &Hub, target: &Target, needs: Vec<Need>) -> Vec<Held> {
                     namespaced: need.namespaced,
                 },
                 need.namespace.clone(),
-                need.field_selector.clone(),
+                Selectors {
+                    field: need.field_selector.clone(),
+                    label: None,
+                },
             );
             match objects {
                 Ok(objects) => Held {

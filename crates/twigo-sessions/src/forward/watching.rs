@@ -11,6 +11,7 @@ use futures::future::{BoxFuture, select_all};
 use serde::{Deserialize, Deserializer};
 use twigo_cache::hub::{Hub, Resource, Subscription};
 use twigo_cache::object::Object;
+use twigo_cache::request::Selectors;
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
 
 use super::cause::Cause;
@@ -73,7 +74,10 @@ impl Watching {
                         namespaced: true,
                     },
                     namespace,
-                    None,
+                    Selectors {
+                        field: None,
+                        label: Some(format!("{SERVICE_NAME}={}", target.name)),
+                    },
                 )?,
             },
             Kind::Workload(reach) => Watching::Workload(Box::new(

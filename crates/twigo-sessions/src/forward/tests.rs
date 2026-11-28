@@ -14,6 +14,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 use twigo_cache::hub::{Hub, LINGER};
+use twigo_cache::request::Selectors;
 use twigo_ipc::{BusyWhy, ErrorCode, ErrorKind, ForwardState, Gvr, IpcError};
 use twigo_kube::client::Budgets;
 
@@ -654,6 +655,210 @@ async fn a_service_s_named_target_port_is_each_pods_own() {
     );
 }
 
+fn selectors(fake: &Fake, resource: &str) -> Vec<String> {
+    fake.label_selectors(resource).into_iter().collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_asks_the_server_for_its_own_slices_only() {
+    let fake = Fake::default();
+    two_pods(&fake);
+    seen(&fake, &service_target()).await;
+    assert_eq!(
+        selectors(&fake, "endpointslices"),
+        ["kubernetes.io/service-name=web"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workload_asks_the_server_for_the_pods_its_selector_picks() {
+    let fake = Fake::default();
+    deployment(&fake);
+    fake.put(
+        "deployments",
+        json!({
+            "kind": "Deployment",
+            "apiVersion": "apps/v1",
+            "metadata": { "name": "api", "uid": "uid-api" },
+            "spec": { "selector": {
+                "matchLabels": { "app": "api" },
+                "matchExpressions": [{ "key": "tier", "operator": "In", "values": ["web", "edge"] }],
+            } },
+        }),
+    );
+    seen(&fake, &config("apps", "deployments", "api", 8080, None)).await;
+    assert_eq!(selectors(&fake, "pods"), ["app=api,tier in (edge,web)"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workload_the_hub_still_holds_listed_has_its_pods_asked_for_at_once() {
+    let fake = Fake::default();
+    deployment(&fake);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let target = || {
+        crate::pods::Target::new(
+            crate::pods::Reach::Through("apps", "replicasets"),
+            gvr_resource("deployments"),
+            NAMESPACE.to_owned(),
+            "api".to_owned(),
+        )
+    };
+    let mut first = crate::pods::Subscriptions::new(&hub, "kind-test", target())
+        .await
+        .unwrap();
+    within("the pods are listed", async {
+        while first.pods().is_none() {
+            first.changed().await;
+        }
+    })
+    .await;
+    drop(first);
+    fake.put(
+        "deployments",
+        json!({
+            "kind": "Deployment",
+            "apiVersion": "apps/v1",
+            "metadata": { "name": "api", "uid": "uid-api" },
+            "spec": { "selector": { "matchLabels": { "app": "api-v2" } } },
+        }),
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let _second = crate::pods::Subscriptions::new(&hub, "kind-test", target())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(selectors(&fake, "pods"), ["app=api", "app=api-v2"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_workload_whose_selector_changes_follows_the_pods_of_the_new_one() {
+    let fake = Fake::default();
+    deployment(&fake);
+    let config = config("apps", "deployments", "api", 8080, None);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut watching = Watching::new(&hub, &config).await.unwrap();
+    within("the pods are listed", async {
+        while matches!(watching.look(&config), Known::Unknown(_)) {
+            watching.changed().await;
+        }
+    })
+    .await;
+    assert_eq!(selectors(&fake, "pods"), ["app=api"]);
+
+    fake.put(
+        "deployments",
+        json!({
+            "kind": "Deployment",
+            "apiVersion": "apps/v1",
+            "metadata": { "name": "api", "uid": "uid-api" },
+            "spec": { "selector": { "matchLabels": { "app": "api-v2" } } },
+        }),
+    );
+    within("the new selector is asked", async {
+        while fake.label_selectors("pods").len() < 2 {
+            watching.changed().await;
+        }
+    })
+    .await;
+    assert_eq!(selectors(&fake, "pods"), ["app=api", "app=api-v2"]);
+    assert_eq!(hub.subscribers("pods"), 1);
+}
+
+fn cronjob(fake: &Fake, template: &Value) {
+    fake.put(
+        "cronjobs",
+        json!({
+            "kind": "CronJob",
+            "apiVersion": "batch/v1",
+            "metadata": { "name": "nightly", "uid": "uid-nightly" },
+            "spec": { "jobTemplate": { "spec": template } },
+        }),
+    );
+    for (name, owner) in [
+        ("nightly-1", "nightly"),
+        ("nightly-2", "nightly"),
+        ("other-1", "other"),
+    ] {
+        let mut job = owned(
+            json!({
+                "kind": "Job",
+                "apiVersion": "batch/v1",
+                "metadata": { "name": name, "uid": format!("uid-{name}") },
+            }),
+            owner,
+        );
+        job["metadata"]["ownerReferences"][0]["kind"] = json!("CronJob");
+        fake.put("jobs", job);
+    }
+    fake.put(
+        "pods",
+        owned(
+            pod_json("nightly-1-x", true, &[("http", 8080)]),
+            "nightly-1",
+        ),
+    );
+    fake.put(
+        "pods",
+        owned(pod_json("other-1-x", true, &[("http", 8080)]), "other-1"),
+    );
+}
+
+async fn cronjob_pods(fake: &Fake) -> Vec<String> {
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let target = crate::pods::Target::new(
+        crate::pods::Reach::Through("batch", "jobs"),
+        gvr_resource("cronjobs"),
+        NAMESPACE.to_owned(),
+        "nightly".to_owned(),
+    );
+    let mut subscriptions = crate::pods::Subscriptions::new(&hub, "kind-test", target)
+        .await
+        .unwrap();
+    within("the pods are listed", async {
+        loop {
+            if let Some(pods) = subscriptions.pods() {
+                return pods.iter().map(|pod| pod.meta.name.to_string()).collect();
+            }
+            subscriptions.changed().await;
+        }
+    })
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_asks_the_server_for_the_pods_of_its_jobs_by_their_generated_selector() {
+    let fake = Fake::default();
+    cronjob(&fake, &json!({}));
+    assert_eq!(cronjob_pods(&fake).await, ["nightly-1-x"]);
+    assert_eq!(
+        selectors(&fake, "pods"),
+        ["batch.kubernetes.io/controller-uid in (uid-nightly-1,uid-nightly-2)"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_whose_jobs_name_their_selector_asks_for_that() {
+    let fake = Fake::default();
+    cronjob(
+        &fake,
+        &json!({ "manualSelector": true, "selector": { "matchLabels": { "app": "report" } } }),
+    );
+    assert_eq!(cronjob_pods(&fake).await, ["nightly-1-x"]);
+    assert_eq!(selectors(&fake, "pods"), ["app=report"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cronjob_with_no_job_has_no_pods_to_ask_for() {
+    let fake = Fake::default();
+    cronjob(&fake, &json!({}));
+    for name in ["nightly-1", "nightly-2"] {
+        fake.remove("jobs", name);
+    }
+    assert!(cronjob_pods(&fake).await.is_empty());
+    assert!(selectors(&fake, "pods").is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_dual_stack_pod_counts_once_and_what_cannot_serve_is_left_out() {
     let fake = Fake::default();
@@ -773,7 +978,7 @@ fn deployment(fake: &Fake) {
             "kind": "Deployment",
             "apiVersion": "apps/v1",
             "metadata": { "name": "api", "uid": "uid-api" },
-            "spec": {},
+            "spec": { "selector": { "matchLabels": { "app": "api" } } },
         }),
     );
     for (name, owner) in [("api-1", "api"), ("other-1", "other")] {
@@ -2775,7 +2980,7 @@ async fn a_service_that_is_gone_is_gone_whatever_its_endpoint_slices_say() {
                 namespaced: true,
             },
             Some(NAMESPACE.to_owned()),
-            None,
+            Selectors::default(),
         )
         .unwrap();
     within("the slices are refused", async {
@@ -3204,7 +3409,7 @@ async fn a_deleted_deployment_whose_pods_are_refused_is_gone() {
             "kind-test",
             gvr_resource("pods"),
             Some(NAMESPACE.to_owned()),
-            None,
+            Selectors::default(),
         )
         .unwrap();
     within("the pods are refused", async {

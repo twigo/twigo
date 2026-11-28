@@ -4,11 +4,14 @@
 //! whole objects. Logs follow them for their containers' states, and
 //! port-forwards for the pods that can be reached.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, select_all};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
+use kube::core::{Expression, Selector};
+use serde::Deserialize;
 use twigo_cache::hub::{self, Delta, Hub, Query, Resource, RowFormat, Subscription};
 use twigo_cache::meta::Meta;
 use twigo_cache::object::Object;
@@ -63,16 +66,33 @@ pub(crate) fn v1(group: &str, resource: &str) -> Resource {
     }
 }
 
+/// The label a Job's pods carry to name it, which its generated selector
+/// picks them by.
+const JOB_UID: &str = "batch.kubernetes.io/controller-uid";
+
 /// The target's subscriptions in the hub.
 pub(crate) struct Subscriptions {
+    hub: Hub,
+    context: String,
     target: Target,
     /// The target itself.
     object: Subscription<Object>,
     /// The ReplicaSets or Jobs of the namespace, for a target that controls
     /// its pods through them.
     controlled: Option<Subscription<Row>>,
-    /// The namespace's pods, for a workload.
-    pods: Option<Subscription<Object>>,
+    /// The namespace's pods the target's selector picks, for a workload.
+    pods: Option<Following>,
+}
+
+enum Following {
+    /// Nothing says yet which pods are the target's: it has not been listed.
+    Waiting,
+    /// Its selector picks none, as a CronJob's does while it has no Job.
+    Nothing,
+    Selector {
+        selector: String,
+        pods: Subscription<Object>,
+    },
 }
 
 impl Subscriptions {
@@ -84,7 +104,8 @@ impl Subscriptions {
             namespace.clone(),
             &target.name,
         )?;
-        let controlled = match target.reach {
+        let reach = target.reach;
+        let controlled = match reach {
             Reach::Through(group, resource) => Some(
                 hub.rows(Query {
                     context: context.to_owned(),
@@ -97,18 +118,19 @@ impl Subscriptions {
             ),
             Reach::Pod | Reach::Owns => None,
         };
-        let pods = match target.reach {
-            Reach::Pod => None,
-            Reach::Owns | Reach::Through(..) => {
-                Some(hub.selected(context, v1("", "pods"), namespace, None)?)
-            }
-        };
-        Ok(Self {
+        let mut subscriptions = Self {
+            hub: hub.clone(),
+            context: context.to_owned(),
             target,
             object,
             controlled,
-            pods,
-        })
+            pods: match reach {
+                Reach::Pod => None,
+                Reach::Owns | Reach::Through(..) => Some(Following::Waiting),
+            },
+        };
+        subscriptions.follow();
+        Ok(subscriptions)
     }
 
     pub(crate) fn target(&self) -> &Target {
@@ -116,12 +138,15 @@ impl Subscriptions {
     }
 
     /// Whether anything changed since the last look.
-    pub(crate) fn drain(&self) -> bool {
+    pub(crate) fn drain(&mut self) -> bool {
         let mut changed = drained(&self.object);
         if let Some(controlled) = &self.controlled {
             changed |= drained(controlled);
         }
-        if let Some(pods) = &self.pods {
+        if changed {
+            self.follow();
+        }
+        if let Some(Following::Selector { pods, .. }) = &self.pods {
             changed |= drained(pods);
         }
         changed
@@ -133,17 +158,109 @@ impl Subscriptions {
         if let Some(controlled) = &mut self.controlled {
             waits.push(controlled.changed().boxed());
         }
-        if let Some(pods) = &mut self.pods {
+        if let Some(Following::Selector { pods, .. }) = &mut self.pods {
             waits.push(pods.changed().boxed());
         }
         select_all(waits).await;
+        self.follow();
+    }
+
+    /// Follows the pods the target's selector picks once the target has
+    /// been listed, and those of another selector once it changes.
+    fn follow(&mut self) {
+        if self.pods.is_none() || !self.object.listed() {
+            return;
+        }
+        let Some(selector) = self.selector() else {
+            return;
+        };
+        let held = match &self.pods {
+            Some(Following::Selector { selector, .. }) => Some(selector),
+            _ => None,
+        };
+        if held == selector.as_ref() && !matches!(self.pods, Some(Following::Waiting)) {
+            return;
+        }
+        self.pods = Some(match selector {
+            Some(selector) => {
+                let Ok(pods) = self.hub.selected(
+                    &self.context,
+                    v1("", "pods"),
+                    Some(self.target.namespace.clone()),
+                    Selectors {
+                        field: None,
+                        label: Some(selector.clone()),
+                    },
+                ) else {
+                    unreachable!("the target's own subscription checked its namespace");
+                };
+                Following::Selector { selector, pods }
+            }
+            None => Following::Nothing,
+        });
+    }
+
+    /// The label selector that picks the target's pods, which its
+    /// controller adopts only if they match: its own, or the one a
+    /// CronJob's Jobs have; none when it picks no pod. Not yet known while
+    /// the Jobs have not been listed.
+    fn selector(&self) -> Option<Option<String>> {
+        let Some(object) = self.object.items().into_iter().next() else {
+            return Some(None);
+        };
+        let Ok(Selecting { spec }) = serde_json::from_str(object.json.get()) else {
+            return Some(None);
+        };
+        let picked = match spec {
+            Spec {
+                selector: Some(selector),
+                ..
+            }
+            | Spec {
+                job_template:
+                    Some(JobTemplate {
+                        spec:
+                            JobSpec {
+                                manual_selector: Some(true),
+                                selector: Some(selector),
+                            },
+                    }),
+                ..
+            } => Selector::try_from(selector).ok(),
+            Spec {
+                job_template: Some(_),
+                ..
+            } => {
+                let jobs = self.controlled.as_ref().filter(|jobs| jobs.listed())?;
+                let uid = object.meta.uid.as_deref()?;
+                let uids: BTreeSet<String> = jobs
+                    .items()
+                    .iter()
+                    .filter(|row| controlled_by(row.meta(), |owner| owner == uid))
+                    .filter_map(|row| row.meta.uid.as_deref().map(str::to_owned))
+                    .collect();
+                (!uids.is_empty()).then(|| Selector::from(Expression::In(JOB_UID.to_owned(), uids)))
+            }
+            Spec { .. } => None,
+        };
+        Some(
+            picked
+                .filter(|selector| !selector.selects_all())
+                .map(|selector| selector.to_string()),
+        )
     }
 
     /// The target's own state first, then the others'.
     pub(crate) fn states(&self) -> Vec<ViewState> {
         let mut states = vec![self.object.state()];
         states.extend(self.controlled.as_ref().map(Subscription::state));
-        states.extend(self.pods.as_ref().map(Subscription::state));
+        match &self.pods {
+            Some(Following::Selector { pods, .. }) => states.push(pods.state()),
+            Some(Following::Waiting) if self.object.listed() => {
+                states.push(ViewState::Connecting { cause: None });
+            }
+            _ => {}
+        }
         states
     }
 
@@ -186,11 +303,16 @@ impl Subscriptions {
         if self.target.reach == Reach::Pod {
             return Some(object.into_iter().collect());
         }
-        let pods = self.pods.as_ref().expect("a workload follows its pods");
         let controlled = self.controlled.as_ref();
-        if !pods.listed() || controlled.is_some_and(|controlled| !controlled.listed()) {
+        if controlled.is_some_and(|controlled| !controlled.listed()) {
             return None;
         }
+        let pods = match self.pods.as_ref().expect("a workload follows its pods") {
+            Following::Waiting => return None,
+            Following::Nothing => return Some(Vec::new()),
+            Following::Selector { pods, .. } if !pods.listed() => return None,
+            Following::Selector { pods, .. } => pods,
+        };
         let Some(uid) = object.as_ref().and_then(|object| object.meta.uid.clone()) else {
             return Some(Vec::new());
         };
@@ -213,7 +335,47 @@ impl Subscriptions {
 
     /// The columns the server prints for pods, Status among them.
     pub(crate) fn columns(&self) -> Option<Arc<[Column]>> {
-        self.pods.as_ref().unwrap_or(&self.object).columns()
+        match &self.pods {
+            Some(Following::Selector { pods, .. }) => pods.columns(),
+            _ => self.object.columns(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Selecting {
+    #[serde(default)]
+    spec: Spec,
+}
+
+#[derive(Default, Deserialize)]
+struct Spec {
+    selector: Option<LabelSelector>,
+    #[serde(rename = "jobTemplate")]
+    job_template: Option<JobTemplate>,
+}
+
+#[derive(Deserialize)]
+struct JobTemplate {
+    spec: JobSpec,
+}
+
+#[derive(Deserialize)]
+struct JobSpec {
+    #[serde(rename = "manualSelector")]
+    manual_selector: Option<bool>,
+    selector: Option<LabelSelector>,
+}
+
+#[cfg(test)]
+impl Subscriptions {
+    /// What the hub holds of the namespace's pods for the target, before
+    /// the owners filter.
+    pub(crate) fn held(&self) -> Vec<Arc<Object>> {
+        match &self.pods {
+            Some(Following::Selector { pods, .. }) => pods.items(),
+            _ => Vec::new(),
+        }
     }
 }
 
