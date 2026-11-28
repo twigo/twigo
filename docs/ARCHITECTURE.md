@@ -2947,6 +2947,7 @@ Their plans read the objects and what the garbage collector takes with them (eve
   `worker-src` is not set, so Monaco's and monaco-yaml's workers load under its fallback to `script-src 'self'` ([CSP3](https://www.w3.org/TR/CSP3/#directive-worker-src)): each is a Vite `?worker` file served from the app, and `blob:` would widen what can run for nothing that needs it.
 - **Rendering.**
   Cluster data is rendered as text, never as HTML, so an annotation cannot inject markup.
+  ESLint fails on the sinks that write HTML from a string: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe`, `document.write`, `srcdoc`, `createContextualFragment` and `dangerouslySetInnerHTML`; only test files may set `innerHTML`.
   An XSS in the webview would reach every cluster.
 - **Tauri.**
   Capabilities are scoped per window label, and commands are allowlisted through `AppManifest::commands`.
