@@ -48,7 +48,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo test --tests
+      # Target flags run no doctest; this crate holds the workspace's only one, and a crate that gains one adds a step.
+      - run: cargo test -p twigo-policy --doc
       - name: Follow the keyboard layout on a live X server
         run: xvfb-run -a sh -c 'TWIGO_TEST_X11_DISPLAY=$DISPLAY cargo test -p twigo-keyboard --test x11 -- --ignored'
       - name: Follow the keyboard layout on a live Wayland compositor
@@ -73,7 +75,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy -p twigo-sessions -p twigo-env --all-targets -- -D warnings
-      - run: cargo test -p twigo-sessions -p twigo-env
+      - run: cargo test -p twigo-sessions -p twigo-env --tests
 
   # The app's build has a runner of its own: the workspace's test binaries
   # and node_modules no longer fit together on one runner's 14 GB.
