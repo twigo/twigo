@@ -23,7 +23,7 @@ import type {
   ShellTarget,
 } from "../generated";
 import type { Change, MockAccess } from "./access";
-import { side } from "./edits";
+import { isMask, side } from "./edits";
 import { lowering, weigh, words, type Step } from "./protectionPlan";
 import { revealWords, type MockRelease } from "./helm";
 import { counted } from "./sections";
@@ -270,6 +270,48 @@ const CONFLICTS = [
   { path: ".spec.replicas", manager: "kube-controller-manager" },
   { path: ".metadata.labels.team", manager: "kubectl-client-side-apply" },
 ] as const;
+
+type Document = Readonly<Record<string, unknown>>;
+
+/** Whether the object is a ConfigMap that Helm's ConfigMap driver keeps a release in, as `holds_helm_release` says. */
+function holdsHelmRelease(object: unknown): boolean {
+  const { apiVersion, kind, metadata } = (object ?? {}) as {
+    apiVersion?: unknown;
+    kind?: unknown;
+    metadata?: { labels?: Document };
+  };
+  return (
+    apiVersion === "v1" &&
+    kind === "ConfigMap" &&
+    metadata?.labels?.owner === "helm"
+  );
+}
+
+/**
+ * `refuse_masks` in Rust: a value of a Secret, or the `release` of a ConfigMap
+ * that holds a Helm release, that reads as a mask it was not opened with would
+ * be written as the mask.
+ */
+function refuseMasks(secret: boolean, base: unknown, edited: unknown): void {
+  const release = holdsHelmRelease(edited) || holdsHelmRelease(base);
+  if (!secret && !release) return;
+  for (const field of ["data", "stringData"]) {
+    const values = (edited as Document)[field];
+    if (typeof values !== "object" || values === null) continue;
+    for (const [key, value] of Object.entries(values)) {
+      if (release && (field !== "data" || key !== "release")) continue;
+      const opened = (
+        (base as Document | undefined)?.[field] as Document | undefined
+      )?.[key];
+      if (typeof value === "string" && isMask(value) && opened !== value) {
+        throw new IpcError(
+          "apply.masked-value",
+          `${key} still holds a masked value, so Twigo would write the mask: give it a value`,
+        );
+      }
+    }
+  }
+}
 
 /** The mock's stand-ins for Rust's kubectl lines: not run, as the mock sends nothing. */
 function applyKubectl({ step, named, removals }: Previewed): string {
@@ -522,9 +564,10 @@ export class MockBus {
    * fields, so the edit is ready, and giving up every one of them leaves
    * nothing to send; an edit locked to a version the object has moved from is
    * stale, Keep mine's lock included. An edit that names another object than
-   * the one it edits, or a namespaced kind with no namespace, is refused as
-   * Rust refuses it, and any preview of an object, a refused one too, ends
-   * the plans of older ones.
+   * the one it edits, a namespaced kind with no namespace, a new manifest of a
+   * kind the cluster does not serve or with no name, and a Secret's value that
+   * is a mask it was not opened with, are refused as Rust refuses them, and any
+   * preview of an object, a refused one too, ends the plans of older ones.
    */
   applyPreview(request: ApplyRequest): ApplyPreviewed {
     const { space, opened, edited } = request;
@@ -561,6 +604,23 @@ export class MockBus {
     const served = this.host.resource(
       object.apiVersion ?? "",
       object.kind ?? "",
+    );
+    if (opened === null) {
+      if (served === undefined) {
+        throw new IpcError(
+          "apply.kind-not-served",
+          `the cluster serves no ${object.kind ?? ""} in ${object.apiVersion ?? ""}`,
+        );
+      }
+      if ((object.metadata?.name ?? "") === "") {
+        throw new IpcError("apply.no-object", "the manifest names no object");
+      }
+    }
+    const resourceOf = opened?.target.gvr ?? served?.gvr;
+    refuseMasks(
+      resourceOf?.group === "" && resourceOf.resource === "secrets",
+      opened?.base,
+      edited,
     );
     const status = served?.subresources.includes("status") ?? false;
     const same =

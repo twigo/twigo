@@ -2235,6 +2235,74 @@ mod tests {
         assert_eq!(controller_owner(&json!({ "metadata": {} })), None);
     }
 
+    #[derive(serde::Deserialize)]
+    struct Cases {
+        cases: Vec<Refusal>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Refusal {
+        name: String,
+        opened: Option<OpenedEdit>,
+        edited: Value,
+        error: Option<ErrorCode>,
+    }
+
+    fn checked(
+        resources: &[Served],
+        opened: Option<&OpenedEdit>,
+        edited: &Value,
+    ) -> Result<(), IpcError> {
+        let target = match opened {
+            Some(opened) => {
+                let target = &opened.target;
+                Target::in_context(
+                    "kind-a".to_owned(),
+                    Resource {
+                        group: target.gvr.group.clone(),
+                        version: target.gvr.version.clone(),
+                        resource: target.gvr.resource.clone(),
+                        namespaced: target.namespaced,
+                    },
+                    target.namespace.clone(),
+                    target.name.clone(),
+                )?
+            }
+            None => manifest_target("kind-a".to_owned(), resources, edited)?.0,
+        };
+        refuse_masks(
+            target.is("", &["secrets"]),
+            opened.map(|opened| &opened.base),
+            edited,
+        )
+    }
+
+    #[test]
+    fn a_preview_refuses_what_the_shared_cases_say() {
+        let resources: Vec<Served> = serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/mock/resources.json"
+        ))
+        .unwrap();
+        let cases: Cases = serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/apply-cases.json"
+        ))
+        .unwrap();
+        let refused: Vec<(&str, Option<ErrorCode>)> = cases
+            .cases
+            .iter()
+            .map(|case| {
+                let error = checked(&resources, case.opened.as_ref(), &case.edited).err();
+                (case.name.as_str(), error.map(|error| error.code))
+            })
+            .collect();
+        let wanted: Vec<(&str, Option<ErrorCode>)> = cases
+            .cases
+            .iter()
+            .map(|case| (case.name.as_str(), case.error))
+            .collect();
+        assert_eq!(refused, wanted);
+    }
+
     #[test]
     fn a_mask_is_refused_where_it_would_be_written_and_kept_where_it_was() {
         let base = json!({ "data": { "a": "<12 bytes>" } });

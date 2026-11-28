@@ -1,0 +1,532 @@
+{
+  "about": "What a preview of an edit refuses before it asks the cluster anything, as Rust's apply (crates/twigo-core/src/actions/apply.rs, its manifest_target and refuse_masks) and the mock's (src/mock/bus.ts) both decide it: a new manifest of a kind the cluster does not serve, one that names no object or no namespace, and a Secret's value, or the `release` of a ConfigMap Helm keeps a release in, that is a mask `<N bytes>` it was not opened with. A case is the `opened` and `edited` of an ApplyRequest, against the resources the mock records in src/mock/resources.json, and the code of the refusal, null when none of these refuses it.",
+  "cases": [
+    {
+      "name": "a manifest of a kind the cluster serves, named, in a namespace",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "web",
+          "namespace": "payments"
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": null
+    },
+    {
+      "name": "a manifest of a cluster-scoped kind needs no namespace",
+      "opened": null,
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": {
+          "name": "payments"
+        }
+      },
+      "error": null
+    },
+    {
+      "name": "a manifest of a kind the cluster does not serve",
+      "opened": null,
+      "edited": {
+        "apiVersion": "example.com/v1",
+        "kind": "Widget",
+        "metadata": {
+          "name": "w",
+          "namespace": "payments"
+        }
+      },
+      "error": "apply.kind-not-served"
+    },
+    {
+      "name": "a kind served in another group is not served",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Pod",
+        "metadata": {
+          "name": "p",
+          "namespace": "payments"
+        }
+      },
+      "error": "apply.kind-not-served"
+    },
+    {
+      "name": "a manifest with no apiVersion and no kind is of a kind not served",
+      "opened": null,
+      "edited": {
+        "metadata": {
+          "name": "x"
+        }
+      },
+      "error": "apply.kind-not-served"
+    },
+    {
+      "name": "a manifest with no name",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "namespace": "payments"
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.no-object"
+    },
+    {
+      "name": "a manifest with an empty name",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "",
+          "namespace": "payments"
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "apply.no-object"
+    },
+    {
+      "name": "a manifest with no metadata",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment"
+      },
+      "error": "apply.no-object"
+    },
+    {
+      "name": "a kind not served is refused before its missing name",
+      "opened": null,
+      "edited": {
+        "apiVersion": "example.com/v1",
+        "kind": "Widget",
+        "metadata": {}
+      },
+      "error": "apply.kind-not-served"
+    },
+    {
+      "name": "a namespaced kind with no namespace",
+      "opened": null,
+      "edited": {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {
+          "name": "web"
+        },
+        "spec": {
+          "replicas": 1
+        }
+      },
+      "error": "internal.request"
+    },
+    {
+      "name": "a Secret's mask that it was opened with is kept",
+      "opened": {
+        "target": {
+          "gvr": {
+            "group": "",
+            "version": "v1",
+            "resource": "secrets"
+          },
+          "namespaced": true,
+          "namespace": "payments",
+          "name": "db"
+        },
+        "base": {
+          "apiVersion": "v1",
+          "kind": "Secret",
+          "metadata": {
+            "name": "db",
+            "namespace": "payments"
+          },
+          "data": {
+            "a": "<12 bytes>"
+          }
+        },
+        "lock": "1"
+      },
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "db",
+          "namespace": "payments"
+        },
+        "data": {
+          "a": "<12 bytes>"
+        }
+      },
+      "error": null
+    },
+    {
+      "name": "a mask under another key than the one it was opened with is refused",
+      "opened": {
+        "target": {
+          "gvr": {
+            "group": "",
+            "version": "v1",
+            "resource": "secrets"
+          },
+          "namespaced": true,
+          "namespace": "payments",
+          "name": "db"
+        },
+        "base": {
+          "apiVersion": "v1",
+          "kind": "Secret",
+          "metadata": {
+            "name": "db",
+            "namespace": "payments"
+          },
+          "data": {
+            "a": "<12 bytes>"
+          }
+        },
+        "lock": "1"
+      },
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "db",
+          "namespace": "payments"
+        },
+        "data": {
+          "b": "<12 bytes>"
+        }
+      },
+      "error": "apply.masked-value"
+    },
+    {
+      "name": "a mask of another size than the one it was opened with is refused",
+      "opened": {
+        "target": {
+          "gvr": {
+            "group": "",
+            "version": "v1",
+            "resource": "secrets"
+          },
+          "namespaced": true,
+          "namespace": "payments",
+          "name": "db"
+        },
+        "base": {
+          "apiVersion": "v1",
+          "kind": "Secret",
+          "metadata": {
+            "name": "db",
+            "namespace": "payments"
+          },
+          "data": {
+            "a": "<12 bytes>"
+          }
+        },
+        "lock": "1"
+      },
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "db",
+          "namespace": "payments"
+        },
+        "data": {
+          "a": "<13 bytes>"
+        }
+      },
+      "error": "apply.masked-value"
+    },
+    {
+      "name": "a mask of a Secret's stringData is refused where none was opened",
+      "opened": null,
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "new",
+          "namespace": "payments"
+        },
+        "stringData": {
+          "t": "<5 bytes>"
+        }
+      },
+      "error": "apply.masked-value"
+    },
+    {
+      "name": "a mask in a new Secret's data is refused",
+      "opened": null,
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "new",
+          "namespace": "payments"
+        },
+        "data": {
+          "t": "<5 bytes>"
+        }
+      },
+      "error": "apply.masked-value"
+    },
+    {
+      "name": "a value that is no mask is kept",
+      "opened": {
+        "target": {
+          "gvr": {
+            "group": "",
+            "version": "v1",
+            "resource": "secrets"
+          },
+          "namespaced": true,
+          "namespace": "payments",
+          "name": "db"
+        },
+        "base": {
+          "apiVersion": "v1",
+          "kind": "Secret",
+          "metadata": {
+            "name": "db",
+            "namespace": "payments"
+          },
+          "data": {
+            "a": "<12 bytes>"
+          }
+        },
+        "lock": "1"
+      },
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "db",
+          "namespace": "payments"
+        },
+        "data": {
+          "a": "aHVudGVyMg=="
+        }
+      },
+      "error": null
+    },
+    {
+      "name": "text that only looks like a mask is kept",
+      "opened": null,
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+          "name": "new",
+          "namespace": "payments"
+        },
+        "data": {
+          "a": "<12 bytes> "
+        }
+      },
+      "error": null
+    },
+    {
+      "name": "a mask in a ConfigMap is a value like another",
+      "opened": {
+        "target": {
+          "gvr": {
+            "group": "",
+            "version": "v1",
+            "resource": "configmaps"
+          },
+          "namespaced": true,
+          "namespace": "payments",
+          "name": "app"
+        },
+        "base": {
+          "apiVersion": "v1",
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "app",
+            "namespace": "payments"
+          },
+          "data": {
+            "a": "x"
+          }
+        },
+        "lock": "1"
+      },
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "name": "app",
+          "namespace": "payments"
+        },
+        "data": {
+          "a": "<12 bytes>"
+        }
+      },
+      "error": null
+    },
+    {
+      "name": "a Helm release's mask that it was opened with is kept, and another key's is no concern",
+      "opened": {
+        "target": {
+          "gvr": {
+            "group": "",
+            "version": "v1",
+            "resource": "configmaps"
+          },
+          "namespaced": true,
+          "namespace": "payments",
+          "name": "sh.helm.release.v1.app.v1"
+        },
+        "base": {
+          "apiVersion": "v1",
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "sh.helm.release.v1.app.v1",
+            "namespace": "payments",
+            "labels": {
+              "owner": "helm"
+            }
+          },
+          "data": {
+            "release": "<123 bytes>",
+            "note": "<5 bytes>"
+          }
+        },
+        "lock": "1"
+      },
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "name": "sh.helm.release.v1.app.v1",
+          "namespace": "payments",
+          "labels": {
+            "owner": "helm"
+          }
+        },
+        "data": {
+          "release": "<123 bytes>",
+          "note": "<5 bytes>"
+        }
+      },
+      "error": null
+    },
+    {
+      "name": "a Helm release's mask of another size is refused",
+      "opened": {
+        "target": {
+          "gvr": {
+            "group": "",
+            "version": "v1",
+            "resource": "configmaps"
+          },
+          "namespaced": true,
+          "namespace": "payments",
+          "name": "sh.helm.release.v1.app.v1"
+        },
+        "base": {
+          "apiVersion": "v1",
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "sh.helm.release.v1.app.v1",
+            "namespace": "payments",
+            "labels": {
+              "owner": "helm"
+            }
+          },
+          "data": {
+            "release": "<123 bytes>",
+            "note": "<5 bytes>"
+          }
+        },
+        "lock": "1"
+      },
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "name": "sh.helm.release.v1.app.v1",
+          "namespace": "payments",
+          "labels": {
+            "owner": "helm"
+          }
+        },
+        "data": {
+          "release": "<9 bytes>"
+        }
+      },
+      "error": "apply.masked-value"
+    },
+    {
+      "name": "a new ConfigMap of a Helm release with a mask is refused",
+      "opened": null,
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "name": "sh.helm.release.v1.app.v2",
+          "namespace": "payments",
+          "labels": {
+            "owner": "helm"
+          }
+        },
+        "data": {
+          "release": "<9 bytes>"
+        }
+      },
+      "error": "apply.masked-value"
+    },
+    {
+      "name": "a ConfigMap that held a Helm release when opened still refuses the mask",
+      "opened": {
+        "target": {
+          "gvr": {
+            "group": "",
+            "version": "v1",
+            "resource": "configmaps"
+          },
+          "namespaced": true,
+          "namespace": "payments",
+          "name": "sh.helm.release.v1.app.v1"
+        },
+        "base": {
+          "apiVersion": "v1",
+          "kind": "ConfigMap",
+          "metadata": {
+            "name": "sh.helm.release.v1.app.v1",
+            "namespace": "payments",
+            "labels": {
+              "owner": "helm"
+            }
+          },
+          "data": {
+            "release": "<123 bytes>",
+            "note": "<5 bytes>"
+          }
+        },
+        "lock": "1"
+      },
+      "edited": {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+          "name": "sh.helm.release.v1.app.v1",
+          "namespace": "payments"
+        },
+        "data": {
+          "release": "<9 bytes>"
+        }
+      },
+      "error": "apply.masked-value"
+    }
+  ]
+}

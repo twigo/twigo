@@ -116,6 +116,11 @@ export class MockEdits {
   }
 }
 
+/** Whether a text reads as what Rust puts in place of a Secret's value, as `redact::is_mask` does. */
+export function isMask(text: string): boolean {
+  return /^<\d+ bytes>$/.test(text);
+}
+
 /** A Secret's values replaced by their sizes, those that are masks already left alone. */
 function masked(object: Fields): Fields {
   if (object.kind !== "Secret") return object;
@@ -124,7 +129,7 @@ function masked(object: Fields): Fields {
       ? Object.fromEntries(
           Object.entries(values).map(([key, value]) => [
             key,
-            typeof value === "string" && !/^<\d+ bytes>$/.test(value)
+            typeof value === "string" && !isMask(value)
               ? `<${String(value.length)} bytes>`
               : value,
           ]),
