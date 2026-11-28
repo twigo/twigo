@@ -3,17 +3,17 @@ import type { IpcError as Wire, ViewState } from "./generated";
 
 const CLASSES: Record<
   ViewState["state"],
-  { shows: boolean; refused: boolean }
+  { shows: boolean; refused: boolean; rank: number }
 > = {
-  queued: { shows: false, refused: false },
-  connecting: { shows: false, refused: false },
-  syncing: { shows: false, refused: false },
-  ready: { shows: true, refused: false },
-  relisting: { shows: true, refused: false },
-  stale: { shows: true, refused: false },
-  forbidden: { shows: false, refused: true },
-  unauthorized: { shows: false, refused: true },
-  error: { shows: false, refused: true },
+  ready: { shows: true, refused: false, rank: 0 },
+  stale: { shows: true, refused: false, rank: 1 },
+  relisting: { shows: true, refused: false, rank: 2 },
+  syncing: { shows: false, refused: false, rank: 3 },
+  connecting: { shows: false, refused: false, rank: 4 },
+  queued: { shows: false, refused: false, rank: 5 },
+  forbidden: { shows: false, refused: true, rank: 6 },
+  unauthorized: { shows: false, refused: true, rank: 7 },
+  error: { shows: false, refused: true, rank: 8 },
 };
 
 export function showsRows({ state }: ViewState): boolean {
@@ -25,20 +25,8 @@ export function isRefused({ state }: ViewState): boolean {
   return CLASSES[state].refused;
 }
 
-const READINESS: readonly ViewState["state"][] = [
-  "ready",
-  "stale",
-  "relisting",
-  "syncing",
-  "connecting",
-  "queued",
-  "forbidden",
-  "unauthorized",
-  "error",
-];
-
 export function readiness(state: ViewState): number {
-  return READINESS.indexOf(state.state);
+  return CLASSES[state.state].rank;
 }
 
 /** The least ready of some states, as Rust's `combine` has it: syncing ones add up. */
