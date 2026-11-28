@@ -109,3 +109,23 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --debug --no-bundle
+
+  # The crates below the core and the app have no Windows port yet (ARCHITECTURE
+  # D2), so this check may fail; its summary counts what is left.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check every crate for Windows
+        continue-on-error: true
+        run: bash .github/windows-check.sh x86_64-pc-windows-msvc >> "$GITHUB_STEP_SUMMARY"
