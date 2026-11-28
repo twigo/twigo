@@ -1044,7 +1044,10 @@ async fn a_preview_reads_the_discovery_its_space_follows() {
     let core = marked(over_server(dir.path(), port)).await;
     let space = core.state.open_space("kind-a").id;
     let mut followed = core.follow_resources(&space).await.unwrap();
-    while !matches!(followed.next().await, twigo_ipc::Discovered::Failed { .. }) {}
+    while !matches!(
+        followed.next().await.expect("the follower answers"),
+        twigo_ipc::Discovered::Failed { .. }
+    ) {}
     let fetched = || {
         server
             .seen()
