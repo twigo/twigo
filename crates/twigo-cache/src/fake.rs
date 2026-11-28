@@ -1,8 +1,9 @@
 //! A fake API server for the hub's tests on paused time: objects by group,
 //! resource, namespace and name, as metadata unless a test puts whole ones,
-//! list pages, watches resumed from a `resourceVersion` or streaming their
-//! initial events as each group answers them, gzip for what asks for it,
-//! `410 Gone` below a compacted version, refusals, probes, access reviews
+//! picked by label and field selectors, list pages, watches resumed from a
+//! `resourceVersion` or streaming their initial events as each group answers
+//! them, gzip for what asks for it, `410` below a compacted version, to a
+//! watch and to a list's `continue`, refusals, probes, access reviews
 //! answered by what they ask, aggregated discovery with its ETags, the
 //! Metrics API, which lists whole and cannot be watched, and a `GET` of one
 //! object as it is put.
@@ -29,9 +30,11 @@ use twigo_kube::client::{Budgets, Clients, Pipe};
 use twigo_kube::credentials::{CredentialError, RunError};
 
 use crate::hub::{Connect, Hub};
+use crate::meta::Labels;
 use crate::upstream::Clock;
+use crate::view::labels::Selector;
 
-type Body = UnsyncBoxBody<Bytes, Infallible>;
+pub type Body = UnsyncBoxBody<Bytes, Infallible>;
 
 /// What the aggregator answers a list of an API whose server is down, recorded by `record_metrics`.
 pub const NO_ENDPOINTS: (&str, &str) = ("text/plain; charset=utf-8", "service unavailable\n");
@@ -201,12 +204,12 @@ struct Change {
     resource: String,
     namespace: Option<String>,
     object: Value,
+    /// The object before a `MODIFIED`, which a selector may have picked.
+    before: Option<Value>,
 }
 
 struct Watch {
-    group: String,
-    resource: String,
-    namespace: Option<String>,
+    target: Target,
     sender: mpsc::UnboundedSender<Result<Frame<Bytes>, Infallible>>,
     /// A held streaming list, which has not sent its end yet.
     held: bool,
@@ -225,13 +228,23 @@ impl Watch {
     }
 }
 
-/// What a request's path names.
+/// What a request's path names, and what its selectors pick of it.
 struct Target {
     group: String,
     resource: String,
     namespace: Option<String>,
     /// The object a `GET` of one names.
     name: Option<String>,
+    labels: Option<Selector>,
+    fields: Vec<Field>,
+}
+
+/// A requirement of a field selector: the field's path, whether it must
+/// equal the value, and the value.
+struct Field {
+    path: String,
+    equals: bool,
+    value: String,
 }
 
 fn target(path: &str) -> Target {
@@ -257,6 +270,113 @@ fn target(path: &str) -> Target {
         resource: resource.to_owned(),
         namespace: namespace.map(str::to_owned),
         name: name.map(str::to_owned),
+        labels: None,
+        fields: Vec::new(),
+    }
+}
+
+/// The requirements of a field selector, as apimachinery v0.37.3 parses
+/// them (`fields/selector.go`): split at the commas no backslash escapes,
+/// each at the first `!=`, `==` or `=`, and the value unescaped.
+fn fields(selector: &str) -> Vec<Field> {
+    let mut terms = vec![String::new()];
+    let mut escaped = false;
+    for c in selector.chars() {
+        if c == ',' && !escaped {
+            terms.push(String::new());
+            continue;
+        }
+        escaped = c == '\\' && !escaped;
+        terms.last_mut().expect("a term").push(c);
+    }
+    terms
+        .iter()
+        .filter(|term| !term.is_empty())
+        .map(|term| {
+            let (at, operator) = (0..term.len())
+                .find_map(|at| {
+                    ["!=", "==", "="]
+                        .into_iter()
+                        .find(|operator| term[at..].starts_with(operator))
+                        .map(|operator| (at, operator))
+                })
+                .unwrap_or_else(|| panic!("the fake reads no field selector {selector:?}"));
+            let mut value = String::new();
+            let mut escaped = false;
+            for c in term[at + operator.len()..].chars() {
+                if c == '\\' && !escaped {
+                    escaped = true;
+                    continue;
+                }
+                escaped = false;
+                value.push(c);
+            }
+            Field {
+                path: term[..at].to_owned(),
+                equals: operator != "!=",
+                value,
+            }
+        })
+        .collect()
+}
+
+impl Target {
+    fn with_selectors(mut self, labels: Option<&str>, fields: Option<&str>) -> Self {
+        self.labels = labels.map(|labels| Selector::parse(labels).expect("a label selector"));
+        self.fields = fields.map(self::fields).unwrap_or_default();
+        self
+    }
+
+    /// Whether its selectors pick `object`: a field it lacks reads as empty.
+    fn picks(&self, object: &Value) -> bool {
+        let labels: Labels = object["metadata"]["labels"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(key, value)| {
+                (
+                    key.as_str().into(),
+                    value.as_str().unwrap_or_default().into(),
+                )
+            })
+            .collect();
+        self.labels
+            .as_ref()
+            .is_none_or(|selector| selector.matches(&labels))
+            && self.fields.iter().all(|field| {
+                let found = field
+                    .path
+                    .split('.')
+                    .fold(object, |value, step| &value[step]);
+                let found = match found {
+                    Value::String(text) => text.clone(),
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                };
+                (found == field.value) == field.equals
+            })
+    }
+
+    /// What a watch of it is told of a change, as apiserver v0.37.0 tells
+    /// it (`cacher/cache_watcher.go`, `convertToWatchEvent`): a `MODIFIED`
+    /// that moves an object into its selection is an `ADDED`, and one that
+    /// moves it out a `DELETED` of the object before, at the change's
+    /// version.
+    fn told(&self, kind: &'static str, before: Option<&Value>, object: &Value) -> Option<Value> {
+        let now = self.picks(object);
+        let event = |kind: &str, object: &Value| json!({ "type": kind, "object": object });
+        match (kind, before.filter(|before| self.picks(before))) {
+            ("MODIFIED", Some(_)) if now => Some(event("MODIFIED", object)),
+            ("MODIFIED", None) if now => Some(event("ADDED", object)),
+            ("MODIFIED", Some(before)) => {
+                let mut before = before.clone();
+                before["metadata"]["resourceVersion"] =
+                    object["metadata"]["resourceVersion"].clone();
+                Some(event("DELETED", &before))
+            }
+            ("MODIFIED", None) => None,
+            _ => now.then(|| event(kind, object)),
+        }
     }
 }
 
@@ -393,12 +513,13 @@ impl Fake {
             namespace.map(str::to_owned),
             name,
         );
-        let kind = if state.objects.insert(key, object.clone()).is_some() {
+        let before = state.objects.insert(key, object.clone());
+        let kind = if before.is_some() {
             "MODIFIED"
         } else {
             "ADDED"
         };
-        state.change(group, resource, namespace, kind, object);
+        state.change(group, resource, namespace, kind, before, object);
     }
 
     pub fn delete(&self, resource: &str, namespace: Option<&str>, name: &str) {
@@ -416,7 +537,7 @@ impl Fake {
         );
         let mut object = state.objects.remove(&key).expect("an object to delete");
         object["metadata"]["resourceVersion"] = json!(state.version.to_string());
-        state.change(group, resource, namespace, "DELETED", object);
+        state.change(group, resource, namespace, "DELETED", None, object);
     }
 
     /// Answers the reviews of `verb` on `resource` in `namespace` yes, or in
@@ -584,7 +705,8 @@ impl Fake {
             .count()
     }
 
-    async fn answer(
+    /// What it answers `request`, for a fake that serves more over it.
+    pub async fn answer(
         &self,
         request: Request<kube::client::Body>,
     ) -> Result<Response<Body>, BoxError> {
@@ -703,18 +825,13 @@ impl Fake {
         if path == "/api" || path == "/apis" {
             return state.discovery(path == "/api", if_none_match.as_deref());
         }
-        let target = target(&path);
+        let target = target(&path).with_selectors(param("labelSelector"), param("fieldSelector"));
         let gzip = accepts_gzip(&request_headers);
         if let Some(name) = &target.name {
             return state.one(&target, name, gzip);
         }
         if target.group == crate::metrics::GROUP {
-            return state.metrics(
-                &target,
-                param("watch") == Some("true"),
-                param("fieldSelector"),
-                gzip,
-            );
+            return state.metrics(&target, param("watch") == Some("true"), gzip);
         }
         if param("watch") != Some("true") {
             // A continue token is the list's version and where the next
@@ -723,6 +840,9 @@ impl Fake {
                 .and_then(|token| token.split_once(':'))
                 .map(|(version, start)| (version.to_owned(), start.parse::<usize>().unwrap()))
                 .unwrap_or((state.version.to_string(), 0));
+            if version.parse::<u64>().expect("a list's version") < state.compacted {
+                return status(StatusCode::GONE, "Expired");
+            }
             let limit: usize = param("limit").map_or(usize::MAX, |limit| limit.parse().unwrap());
             let items = state.items(&target);
             let end = start.saturating_add(limit).min(items.len());
@@ -769,9 +889,7 @@ impl Fake {
         if streaming {
             if state.hold_initial || state.hold_paths.contains(&path) {
                 state.watches.push(Watch {
-                    group: target.group,
-                    resource: target.resource,
-                    namespace: target.namespace,
+                    target,
                     sender,
                     held: true,
                     streamed: false,
@@ -851,15 +969,15 @@ impl Fake {
             for change in &state.log {
                 if change.version > from
                     && target.matches(&change.group, &change.resource, change.namespace.as_deref())
+                    && let Some(event) =
+                        target.told(change.kind, change.before.as_ref(), &change.object)
                 {
-                    send(&json!({ "type": change.kind, "object": change.object }));
+                    send(&event);
                 }
             }
         }
         state.watches.push(Watch {
-            group: target.group,
-            resource: target.resource,
-            namespace: target.namespace,
+            target,
             sender,
             held: false,
             streamed: false,
@@ -943,27 +1061,19 @@ impl State {
 
     /// As metrics-server answers: whole, with the request's time as each `creationTimestamp`
     /// and the containers in an order that changes with every request.
-    fn metrics(
-        &self,
-        target: &Target,
-        watch: bool,
-        selector: Option<&str>,
-        gzip: bool,
-    ) -> Response<Body> {
+    fn metrics(&self, target: &Target, watch: bool, gzip: bool) -> Response<Body> {
         if watch {
             return status(StatusCode::METHOD_NOT_ALLOWED, "MethodNotAllowed");
         }
         if self.metrics_garbled {
             return full(StatusCode::OK, &json!("not a list"), gzip);
         }
-        let name = selector.and_then(|selector| selector.strip_prefix("metadata.name="));
         let at = jiff::Timestamp::from_second(1_800_000_000 + self.requests.len() as i64)
             .expect("a time")
             .to_string();
         let items: Vec<Value> = self
             .items(target)
             .into_iter()
-            .filter(|item| name.is_none_or(|name| item["metadata"]["name"] == name))
             .map(|mut item| {
                 item["metadata"]["creationTimestamp"] = json!(at);
                 if self.requests.len() % 2 == 1
@@ -1002,13 +1112,7 @@ impl State {
         if std::mem::replace(&mut watch.streamed, true) {
             return;
         }
-        let target = Target {
-            group: watch.group.clone(),
-            resource: watch.resource.clone(),
-            namespace: watch.namespace.clone(),
-            name: None,
-        };
-        for item in self.items(&target) {
+        for item in self.items(&watch.target) {
             watch.send(line(&json!({ "type": "ADDED", "object": item })));
         }
     }
@@ -1033,7 +1137,9 @@ impl State {
             .filter(|((group, resource, namespace, _), _)| {
                 target.matches(group, resource, namespace.as_deref())
             })
-            .map(|(_, object)| object.clone())
+            .map(|(_, object)| object)
+            .filter(|object| target.picks(object))
+            .cloned()
             .collect()
     }
 
@@ -1043,9 +1149,21 @@ impl State {
         resource: &str,
         namespace: Option<&str>,
         kind: &'static str,
+        before: Option<Value>,
         object: Value,
     ) {
-        let event = line(&json!({ "type": kind, "object": object }));
+        self.watches.retain(|watch| {
+            let target = &watch.target;
+            // A held list sends what it holds once released, changes
+            // after.
+            if watch.held || !target.matches(group, resource, namespace) {
+                return true;
+            }
+            match target.told(kind, before.as_ref(), &object) {
+                Some(event) => watch.send(line(&event)),
+                None => true,
+            }
+        });
         self.log.push(Change {
             version: self.version,
             kind,
@@ -1053,17 +1171,7 @@ impl State {
             resource: resource.to_owned(),
             namespace: namespace.map(str::to_owned),
             object,
-        });
-        self.watches.retain(|watch| {
-            let target = Target {
-                group: watch.group.clone(),
-                resource: watch.resource.clone(),
-                namespace: watch.namespace.clone(),
-                name: None,
-            };
-            // A held list sends what it holds once released, changes
-            // after.
-            watch.held || !target.matches(group, resource, namespace) || watch.send(event.clone())
+            before,
         });
     }
 }
@@ -1167,7 +1275,7 @@ fn accepts_gzip(headers: &http::HeaderMap) -> bool {
         .is_some_and(|value| value.contains("gzip"))
 }
 
-pub fn stream<E: Send + 'static>(
+fn stream<E: Send + 'static>(
     receiver: mpsc::UnboundedReceiver<Result<Frame<Bytes>, E>>,
     gzip: bool,
 ) -> Response<UnsyncBoxBody<Bytes, E>> {
@@ -1186,7 +1294,7 @@ fn encoded<B>(response: &mut Response<B>, gzip: bool) {
 }
 
 /// A gzip member of its own, or the bytes as they are.
-pub fn frame(bytes: Bytes, gzip: bool) -> Bytes {
+fn frame(bytes: Bytes, gzip: bool) -> Bytes {
     if !gzip {
         return bytes;
     }
@@ -1213,4 +1321,26 @@ contexts: [{{ name: kind-test, context: {{ cluster: c }} }}]
         .load()
         .contexts[0]
         .fingerprint
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_selector_splits_at_unescaped_commas_and_its_first_operator() {
+        let fields: Vec<(String, bool, String)> =
+            fields(r"metadata.name=a\,b\=c\\,spec.nodeName!=n,status.phase==Running")
+                .into_iter()
+                .map(|field| (field.path, field.equals, field.value))
+                .collect();
+        assert_eq!(
+            fields,
+            [
+                ("metadata.name".to_owned(), true, r"a,b=c\".to_owned()),
+                ("spec.nodeName".to_owned(), false, "n".to_owned()),
+                ("status.phase".to_owned(), true, "Running".to_owned()),
+            ]
+        );
+    }
 }

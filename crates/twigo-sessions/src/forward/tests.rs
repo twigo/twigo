@@ -100,7 +100,7 @@ fn service_json(name: &str, spec: &Value) -> Value {
 
 fn gvr_resource(resource: &str) -> twigo_cache::hub::Resource {
     twigo_cache::hub::Resource {
-        group: String::new(),
+        group: super::fake::group(resource).to_owned(),
         version: "v1".to_owned(),
         resource: resource.to_owned(),
         namespaced: true,
@@ -761,17 +761,11 @@ fn cronjob(fake: &Fake) {
         job["metadata"]["ownerReferences"][0]["kind"] = json!("CronJob");
         fake.put("jobs", job);
     }
-    fake.put(
-        "pods",
-        owned(
-            pod_json("nightly-1-x", true, &[("http", 8080)]),
-            "nightly-1",
-        ),
-    );
-    fake.put(
-        "pods",
-        owned(pod_json("other-1-x", true, &[("http", 8080)]), "other-1"),
-    );
+    for (pod, job) in [("nightly-1-x", "nightly-1"), ("other-1-x", "other-1")] {
+        let pod = owned(pod_json(pod, true, &[("http", 8080)]), job);
+        let uid = format!("uid-{job}");
+        fake.put("pods", labelled(pod, JOB_UID, &uid));
+    }
 }
 
 async fn listed_cronjob(fake: &Fake) -> (Hub, crate::pods::Subscriptions) {
@@ -815,13 +809,11 @@ fn a_third_job(fake: &Fake) {
     );
     job["metadata"]["ownerReferences"][0]["kind"] = json!("CronJob");
     fake.put("jobs", job);
-    fake.put(
-        "pods",
-        owned(
-            pod_json("nightly-3-x", true, &[("http", 8080)]),
-            "nightly-3",
-        ),
+    let pod = owned(
+        pod_json("nightly-3-x", true, &[("http", 8080)]),
+        "nightly-3",
     );
+    fake.put("pods", labelled(pod, JOB_UID, "uid-nightly-3"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1098,6 +1090,13 @@ async fn a_service_with_nothing_to_forward_to_says_why() {
     );
 }
 
+const JOB_UID: &str = "batch.kubernetes.io/controller-uid";
+
+fn labelled(mut pod: Value, key: &str, value: &str) -> Value {
+    pod["metadata"]["labels"][key] = json!(value);
+    pod
+}
+
 fn owned(mut pod: Value, owner: &str) -> Value {
     pod["metadata"]["ownerReferences"] = json!([{
         "apiVersion": "apps/v1",
@@ -1147,26 +1146,50 @@ async fn a_workload_s_ready_pods_come_through_its_replica_sets_with_their_own_na
     deployment(&fake);
     fake.put(
         "pods",
-        owned(pod_json("api-1-x", true, &[("metrics", 9100)]), "api-1"),
+        labelled(
+            owned(pod_json("api-1-x", true, &[("metrics", 9100)]), "api-1"),
+            "app",
+            "api",
+        ),
     );
     fake.put(
         "pods",
-        owned(pod_json("api-1-y", true, &[("metrics", 9101)]), "api-1"),
+        labelled(
+            owned(pod_json("api-1-y", true, &[("metrics", 9101)]), "api-1"),
+            "app",
+            "api",
+        ),
     );
     fake.put(
         "pods",
-        owned(pod_json("api-1-z", false, &[("metrics", 9100)]), "api-1"),
+        labelled(
+            owned(pod_json("api-1-z", false, &[("metrics", 9100)]), "api-1"),
+            "app",
+            "api",
+        ),
     );
-    let mut going = owned(pod_json("api-1-w", true, &[("metrics", 9100)]), "api-1");
+    let mut going = labelled(
+        owned(pod_json("api-1-w", true, &[("metrics", 9100)]), "api-1"),
+        "app",
+        "api",
+    );
     going["metadata"]["deletionTimestamp"] = json!("2026-11-11T10:00:00Z");
     fake.put("pods", going);
     fake.put(
         "pods",
-        owned(pod_json("api-1-v", true, &[("http", 8080)]), "api-1"),
+        labelled(
+            owned(pod_json("api-1-v", true, &[("http", 8080)]), "api-1"),
+            "app",
+            "api",
+        ),
     );
     fake.put(
         "pods",
-        owned(pod_json("other-1-x", true, &[("metrics", 9100)]), "other-1"),
+        labelled(
+            owned(pod_json("other-1-x", true, &[("metrics", 9100)]), "other-1"),
+            "app",
+            "other",
+        ),
     );
     fake.put("pods", pod_json("loose", true, &[("metrics", 9100)]));
 

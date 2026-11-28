@@ -11,6 +11,7 @@ use crate::fake::{Fake, Streams};
 use crate::printed::Printed;
 use crate::table::{Cell, ColumnKind};
 use crate::upstream::{IDLE, INITIAL_IDLE};
+use serde_json::json;
 
 pub(super) fn forbidden() -> ViewState {
     ViewState::Forbidden {
@@ -1225,6 +1226,108 @@ async fn rebuilt_clients_forget_a_refusal_and_a_retirement_keeps_it() {
     assert_eq!(streamed(&fake, PODS_A), 2, "new clients ask again");
     assert_eq!(paged(&fake, PODS_A), 3);
     ready(&mut pods).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_whose_continue_expired_lists_again_from_the_start() {
+    let fake = Fake::default();
+    fake.streams("", Streams::NoWatchList);
+    for index in 0..1200 {
+        fake.add("pods", Some("a"), &format!("p{index:04}"));
+    }
+    fake.state().body_takes = Duration::from_secs(5);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let mut pods = hub.rows(query(&["a"])).await.unwrap();
+    sleep(Duration::from_secs(1)).await;
+    fake.add("pods", Some("a"), "p1200");
+    fake.compact();
+    ready(&mut pods).await;
+    assert_eq!(pods.items().len(), 1201);
+    assert_eq!(fake.count("continue=1200%3A500"), 1, "expired");
+    assert_eq!(fake.count("continue=1200%3A1000"), 0);
+    assert_eq!(fake.count("continue=1201%3A500"), 1, "listed again");
+    assert_eq!(fake.count("continue=1201%3A1000"), 1);
+    assert_eq!(paged(&fake, PODS_A), 5, "two pages, then three");
+}
+
+#[tokio::test(start_paused = true)]
+async fn selected_objects_are_those_the_field_selector_picks_as_they_move_in_and_out() {
+    let fake = Fake::default();
+    let event = |name: &str, uid: &str| {
+        json!({
+            "kind": "Event",
+            "apiVersion": "events.k8s.io/v1",
+            "metadata": { "name": name, "namespace": "a", "uid": name },
+            "regarding": { "kind": "Pod", "name": "p1", "uid": uid },
+        })
+    };
+    fake.put("events.k8s.io", "events", Some("a"), event("e1", "u1"));
+    fake.put("events.k8s.io", "events", Some("a"), event("e2", "u2"));
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let resource = Resource {
+        group: "events.k8s.io".to_owned(),
+        version: "v1".to_owned(),
+        resource: "events".to_owned(),
+        namespaced: true,
+    };
+    let selectors = Selectors {
+        field: Some("regarding.uid=u1".to_owned()),
+        label: None,
+    };
+    let mut events = hub
+        .selected("kind-test", resource, Some("a".to_owned()), selectors)
+        .unwrap();
+    let names = |events: &Subscription<Object>| {
+        let mut names: Vec<String> = events
+            .items()
+            .iter()
+            .map(|event| event.meta.name.to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    ready(&mut events).await;
+    assert_eq!(names(&events), ["e1"]);
+
+    fake.put("events.k8s.io", "events", Some("a"), event("e2", "u1"));
+    reach(&mut events, |events| names(events) == ["e1", "e2"]).await;
+    fake.put("events.k8s.io", "events", Some("a"), event("e1", "u2"));
+    reach(&mut events, |events| names(events) == ["e2"]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn selected_objects_are_those_the_label_selector_picks() {
+    let fake = Fake::default();
+    let secret = |name: &str, owner: &str| {
+        json!({
+            "kind": "Secret",
+            "apiVersion": "v1",
+            "metadata": { "name": name, "namespace": "a", "labels": { "owner": owner } },
+        })
+    };
+    fake.put("", "secrets", Some("a"), secret("release", "helm"));
+    fake.put("", "secrets", Some("a"), secret("token", "someone"));
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let resource = Resource {
+        group: String::new(),
+        version: "v1".to_owned(),
+        resource: "secrets".to_owned(),
+        namespaced: true,
+    };
+    let selectors = Selectors {
+        field: None,
+        label: Some("owner=helm".to_owned()),
+    };
+    let mut secrets = hub
+        .selected("kind-test", resource, Some("a".to_owned()), selectors)
+        .unwrap();
+    ready(&mut secrets).await;
+    let names: Vec<String> = secrets
+        .items()
+        .iter()
+        .map(|secret| secret.meta.name.to_string())
+        .collect();
+    assert_eq!(names, ["release"]);
 }
 
 #[tokio::test(start_paused = true)]

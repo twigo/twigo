@@ -1,23 +1,19 @@
-//! A fake API server for the forward's tests on paused time: the objects of
-//! one namespace by resource, listed and watched whole as raw objects, as a
-//! server without Table sends them, picked by a `metadata.name` field
-//! selector or all of them. It can be unreachable, never answer, answer
-//! late, fail every request after a timeout, reject the credential, forbid
-//! a resource, fail to make the clients and end its watches.
+//! A fake API server for the forward's tests on paused time: the cache's
+//! fake, which holds the objects of one namespace and answers their lists
+//! and watches as its selectors pick them, behind a server that can be
+//! unreachable, never answer, answer late, fail every request after a
+//! timeout, reject the credential, forbid a resource, fail to make the
+//! clients, and tell what label selectors were asked for.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use bytes::Bytes;
-use futures::channel::mpsc;
 use http::{Request, Response, StatusCode};
-use http_body::Frame;
-use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 use tower::BoxError;
-use twigo_cache::fake::{frame, stream};
+use twigo_cache::fake::Body;
 use twigo_cache::hub::{Connect, Hub};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::client::{Budgets, Clients, Pipe};
@@ -25,11 +21,11 @@ use twigo_kube::client::{Budgets, Clients, Pipe};
 pub const NAMESPACE: &str = "shop";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
 
-type Body = UnsyncBoxBody<Bytes, BoxError>;
-type Sender = mpsc::UnboundedSender<Result<Frame<Bytes>, BoxError>>;
-
 #[derive(Clone, Default)]
-pub struct Fake(Arc<Mutex<State>>);
+pub struct Fake {
+    objects: twigo_cache::fake::Fake,
+    state: Arc<Mutex<State>>,
+}
 
 #[derive(Default)]
 struct State {
@@ -41,22 +37,6 @@ struct State {
     no_context: bool,
     clients_fail: bool,
     forbidden: BTreeSet<String>,
-    version: u64,
-    /// By resource, then name.
-    objects: BTreeMap<(String, String), Value>,
-    changes: Vec<(u64, String, &'static str, Value)>,
-    watches: Vec<Watch>,
-    /// What the label selectors of the requests for a resource said.
-    labelled: BTreeMap<String, BTreeSet<String>>,
-}
-
-struct Watch {
-    resource: String,
-    /// The name its field selector picks.
-    name: Option<String>,
-    sender: Sender,
-    /// A streaming list is gzipped, a member to a frame, as 1.37 sends it.
-    gzip: bool,
 }
 
 /// The clients a hub gets, which are replaced as the core replaces a
@@ -80,9 +60,19 @@ impl Renew {
     }
 }
 
+/// The group of a resource the forward's tests put.
+pub(super) fn group(resource: &str) -> &'static str {
+    match resource {
+        "endpointslices" => "discovery.k8s.io",
+        "deployments" | "statefulsets" | "daemonsets" | "replicasets" => "apps",
+        "jobs" | "cronjobs" => "batch",
+        _ => "",
+    }
+}
+
 impl Fake {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap()
+        self.state.lock().unwrap()
     }
 
     /// The hub over this server, with the clients every context gets.
@@ -143,7 +133,7 @@ impl Fake {
                     tokio::time::sleep(REQUEST_TIMEOUT).await;
                     return Err::<Response<Body>, BoxError>("request timed out".into());
                 }
-                fake.respond(&request)
+                fake.respond(request).await
             }
         });
         Arc::new(Clients::over(Pipe::new(service), budgets))
@@ -151,30 +141,14 @@ impl Fake {
 
     /// Adds or replaces an object of `resource`, such as `pods`.
     pub fn put(&self, resource: &str, mut object: Value) {
-        let mut state = self.state();
-        state.version += 1;
         object["metadata"]["namespace"] = json!(NAMESPACE);
-        object["metadata"]["resourceVersion"] = json!(state.version.to_string());
-        let name = object["metadata"]["name"].as_str().unwrap().to_owned();
-        let kind = match state
-            .objects
-            .insert((resource.to_owned(), name), object.clone())
-        {
-            Some(_) => "MODIFIED",
-            None => "ADDED",
-        };
-        state.change(resource, kind, object);
+        self.objects
+            .put(group(resource), resource, Some(NAMESPACE), object);
     }
 
     pub fn remove(&self, resource: &str, name: &str) {
-        let mut state = self.state();
-        state.version += 1;
-        let mut object = state
-            .objects
-            .remove(&(resource.to_owned(), name.to_owned()))
-            .expect("an object to remove");
-        object["metadata"]["resourceVersion"] = json!(state.version.to_string());
-        state.change(resource, "DELETED", object);
+        self.objects
+            .delete_from(group(resource), resource, Some(NAMESPACE), name);
     }
 
     pub fn set_offline(&self, offline: bool) {
@@ -219,189 +193,90 @@ impl Fake {
     }
 
     pub fn end_watches(&self) {
-        self.state().watches.clear();
+        self.objects.end_watches();
     }
 
     /// How many watches are open.
     pub fn watching(&self) -> usize {
-        let mut state = self.state();
-        state.watches.retain(|watch| !watch.sender.is_closed());
-        state.watches.len()
+        self.objects.watching()
     }
 
+    /// What the label selectors of the requests for a resource said.
     pub fn label_selectors(&self, resource: &str) -> BTreeSet<String> {
-        self.state()
-            .labelled
-            .get(resource)
-            .cloned()
-            .unwrap_or_default()
+        let suffix = format!("/namespaces/{NAMESPACE}/{resource}");
+        let state = self.objects.state();
+        state
+            .requests
+            .iter()
+            .filter_map(|(_, request)| {
+                let (path, query) = request.split_once('?')?;
+                path.ends_with(&suffix).then_some(query)
+            })
+            .flat_map(|query| form_urlencoded::parse(query.as_bytes()).into_owned())
+            .filter(|(key, _)| key == "labelSelector")
+            .map(|(_, selector)| selector)
+            .collect()
     }
 
-    fn respond(&self, request: &Request<kube::client::Body>) -> Result<Response<Body>, BoxError> {
+    async fn respond(
+        &self,
+        request: Request<kube::client::Body>,
+    ) -> Result<Response<Body>, BoxError> {
         if self.state().offline {
             return Err("connection refused".into());
         }
-        let uri = request.uri();
-        let query: BTreeMap<String, String> =
-            form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
-                .into_owned()
-                .collect();
-        let param = |name: &str| query.get(name).map(String::as_str);
-        if uri.path() == "/version" {
-            return Ok(full(StatusCode::OK, &json!({ "gitVersion": "v1.37.0" })));
+        let path = request.uri().path().to_owned();
+        if path == "/version" {
+            return self.objects.answer(request).await;
         }
-        let path: Vec<&str> = uri.path().trim_matches('/').split('/').collect();
-        let resource = match path[..] {
+        let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
+        let resource = match segments[..] {
             ["api", "v1", "namespaces", NAMESPACE, resource]
             | ["apis", _, _, "namespaces", NAMESPACE, resource] => resource.to_owned(),
-            _ => panic!("the fake serves no {uri}"),
+            _ => panic!("the fake serves no {path}"),
         };
-        let name = param("fieldSelector")
-            .and_then(|selector| selector.strip_prefix("metadata.name="))
-            .map(str::to_owned);
-        let mut state = self.state();
-        if let Some(selector) = param("labelSelector") {
-            state
-                .labelled
-                .entry(resource.clone())
-                .or_default()
-                .insert(selector.to_owned());
-        }
-        if state.unauthorized {
+        let refusal = {
+            let state = self.state();
+            if state.unauthorized {
+                Some((
+                    StatusCode::UNAUTHORIZED,
+                    "Unauthorized".to_owned(),
+                    "Unauthorized",
+                ))
+            } else if state.forbidden.contains(&resource) {
+                Some((
+                    StatusCode::FORBIDDEN,
+                    format!("{resource} is forbidden"),
+                    "Forbidden",
+                ))
+            } else {
+                None
+            }
+        };
+        if let Some((code, message, reason)) = refusal {
+            self.objects
+                .state()
+                .requests
+                .push((tokio::time::Instant::now(), request.uri().to_string()));
             return Ok(full(
-                StatusCode::UNAUTHORIZED,
+                code,
                 &json!({
                     "kind": "Status",
                     "apiVersion": "v1",
                     "status": "Failure",
-                    "message": "Unauthorized",
-                    "reason": "Unauthorized",
-                    "code": 401,
+                    "message": message,
+                    "reason": reason,
+                    "code": code.as_u16(),
                 }),
             ));
         }
-        if state.forbidden.contains(&resource) {
-            return Ok(full(
-                StatusCode::FORBIDDEN,
-                &json!({
-                    "kind": "Status",
-                    "apiVersion": "v1",
-                    "status": "Failure",
-                    "message": format!("{resource} is forbidden"),
-                    "reason": "Forbidden",
-                    "code": 403,
-                }),
-            ));
-        }
-        if param("watch") == Some("true") {
-            return Ok(state.watch(
-                resource,
-                name,
-                param("resourceVersion"),
-                param("sendInitialEvents"),
-            ));
-        }
-        let items: Vec<&Value> = state.items(&resource, name.as_deref()).collect();
-        Ok(full(
-            StatusCode::OK,
-            &json!({
-                "kind": "List",
-                "apiVersion": "v1",
-                "metadata": { "resourceVersion": state.version.to_string() },
-                "items": items,
-            }),
-        ))
+        self.objects.answer(request).await
     }
-}
-
-fn picks(name: Option<&str>, object: &Value) -> bool {
-    name.is_none_or(|name| object["metadata"]["name"] == name)
-}
-
-impl State {
-    fn items<'a>(
-        &'a self,
-        resource: &'a str,
-        name: Option<&'a str>,
-    ) -> impl Iterator<Item = &'a Value> {
-        self.objects
-            .iter()
-            .filter(move |((kept, _), object)| kept == resource && picks(name, object))
-            .map(|(_, object)| object)
-    }
-
-    fn change(&mut self, resource: &str, kind: &'static str, object: Value) {
-        self.changes
-            .push((self.version, resource.to_owned(), kind, object.clone()));
-        let event = line(&json!({ "type": kind, "object": object }));
-        self.watches.retain(|watch| {
-            watch.resource != resource
-                || !picks(watch.name.as_deref(), &object)
-                || watch
-                    .sender
-                    .unbounded_send(Ok(Frame::data(frame(event.clone(), watch.gzip))))
-                    .is_ok()
-        });
-    }
-
-    /// A watch of the objects `name` picks: their initial events and the
-    /// bookmark that ends them, or the changes after `from`.
-    fn watch(
-        &mut self,
-        resource: String,
-        name: Option<String>,
-        from: Option<&str>,
-        initial: Option<&str>,
-    ) -> Response<Body> {
-        let (sender, receiver) = mpsc::unbounded();
-        let gzip = initial == Some("true");
-        let send = |value: &Value| {
-            sender
-                .unbounded_send(Ok(Frame::data(frame(line(value), gzip))))
-                .expect("the receiver is ours");
-        };
-        if gzip {
-            for object in self.items(&resource, name.as_deref()) {
-                send(&json!({ "type": "ADDED", "object": object }));
-            }
-            send(&json!({
-                "type": "BOOKMARK",
-                "object": {
-                    "kind": "List",
-                    "apiVersion": "v1",
-                    "metadata": {
-                        "resourceVersion": self.version.to_string(),
-                        "annotations": { "k8s.io/initial-events-end": "true" },
-                    },
-                },
-            }));
-        } else {
-            let from: u64 = from.and_then(|from| from.parse().ok()).expect("a version");
-            for (version, kept, kind, object) in &self.changes {
-                if *version > from && *kept == resource && picks(name.as_deref(), object) {
-                    send(&json!({ "type": kind, "object": object }));
-                }
-            }
-        }
-        self.watches.push(Watch {
-            resource,
-            name,
-            sender,
-            gzip,
-        });
-        stream(receiver, gzip)
-    }
-}
-
-fn line(value: &Value) -> Bytes {
-    let mut line = serde_json::to_vec(value).unwrap();
-    line.push(b'\n');
-    line.into()
 }
 
 fn full(code: StatusCode, value: &Value) -> Response<Body> {
-    let body = Full::new(Bytes::from(serde_json::to_vec(value).unwrap()));
-    let mut response = Response::new(body.map_err(|never| match never {}).boxed_unsync());
+    let body = Full::new(bytes::Bytes::from(serde_json::to_vec(value).unwrap()));
+    let mut response = Response::new(body.boxed_unsync());
     *response.status_mut() = code;
     response
 }
