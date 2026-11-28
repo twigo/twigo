@@ -34,7 +34,8 @@
 - `Clients::new` takes the gate of the context it is for, so no client goes around the policy: the app's comes from `Policy::gate`, and tests and tools that own their clusters pass `Gate::unrestricted()`, which exists only under `twigo-policy`'s `test-util` feature.
 - Tauri runs a plain `#[tauri::command] fn` on the main thread, outside its tokio runtime, where `tokio::spawn` panics; tests that call the core inside `#[tokio::test]` never see it.
   A core method that spawns is `async`, so its handler has to be too, as `command_execute` is.
-- A crate's integration tests are modules of one binary, `tests/<name>/main.rs`, and its cluster tests are modules of the `live` binary; one that needs a process of its own is a target of its own, with the reason in the crate's manifest.
+- A crate's integration tests are modules of one binary, `tests/<name>/main.rs`, and its cluster tests are modules of its `live` binary behind `required-features = ["live"]`; one that needs a process of its own is a target of its own, with the reason in the crate's manifest ([decision](../../docs/decisions/test-binaries.md)).
+  The modules of the `live` binary run in parallel against one cluster: a test makes what it needs in a namespace of its own, and where it lists across namespaces it takes the whole list.
 - A test that counts connections with `lsof` gets a test binary of its own, because `lsof` counts the whole process.
   `crates/twigo-core/tests/forward_release.rs` has one for the same kind of reason: it binds the port a forward has just closed, and on macOS a child that another test spawns at that moment holds a copy of the closed listener until its program starts, so nothing in it spawns.
 - Files under `crates/*/tests/fixtures` are recorded server responses: never reformat or edit them by hand.
