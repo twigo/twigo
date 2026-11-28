@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# `Gate::unrestricted`, and `Policy::set_mode`, `set_environment`, `unlock` and `unlock_for`,
+# `Gate::unrestricted` and `Policy::open`, and `Policy::set_mode`, `set_environment`, `unlock` and `unlock_for`,
 # which change a context's protection unplanned and unrecorded, for tests and the bench.
 test-util = []
 
