@@ -1292,6 +1292,39 @@
           }
         },
         {
+          "name": "a class that opens with two hyphens holds two hyphens, no range from one",
+          "query": {
+            "text": "/^[--a]$/"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "a class that opens with two hyphens and a parenthesis is no range out of order",
+          "query": {
+            "text": "/^web[--)]09$/"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/beta/web-09"]
+          }
+        },
+        {
+          "name": "a class that opens with two hyphens and a bracket leaves the class after it unclosed",
+          "query": {
+            "text": "/[--[]/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
           "name": "an escaped backslash before a digit is no back-reference",
           "query": {
             "text": "/web-1|web\\\\1/"

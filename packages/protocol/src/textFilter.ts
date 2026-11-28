@@ -19,8 +19,8 @@ const ASCII_CLASS =
  * (regex-syntax 0.8): a look-around, a back-reference, `\1` or `\k<name>`,
  * and `\0`, which it reads as one. Returns the pattern with each class
  * written as the crate reads it, where it reads it otherwise than `RegExp`
- * does: a `]` first in a class is a member, and a class in a class adds its
- * members to the outer one.
+ * does: hyphens and a `]` first in a class are members, and a class in a class
+ * adds its members to the outer one.
  */
 function readPattern(pattern: string): string {
   let read = "";
@@ -68,7 +68,11 @@ function readClass(pattern: string, open: number): Class {
   const negated = pattern.charAt(at) === "^";
   if (negated) at++;
   let members = "";
-  if (pattern.charAt(at) === "]") {
+  while (pattern.charAt(at) === "-") {
+    members += "\\-";
+    at++;
+  }
+  if (members === "" && pattern.charAt(at) === "]") {
     members = "\\]";
     at++;
   }
