@@ -295,7 +295,7 @@ impl Core {
             proxy,
             _directory: directory,
         };
-        let id = self.shells.keep(ticket, Shell::Local(local))?;
+        let id = self.shells.keep(ticket, Arc::new(Shell::Local(local)))?;
         if let Some(source) = source {
             source.session.set(id).expect("set once");
         }

@@ -176,9 +176,10 @@ pub(crate) async fn shell(
                         clients_for(&this, &run_context, connection, "opened nothing").await?;
                     let relocked =
                         relocked(Arc::clone(&core.policy), run_context.clone(), exec).boxed();
-                    let id = core
-                        .shells
-                        .keep(ticket, Shell::Pod(Session::park(clients, spec, relocked)))?;
+                    let id = core.shells.keep(
+                        ticket,
+                        Arc::new(Shell::Pod(Session::park(clients, spec, relocked))),
+                    )?;
                     Ok(Finished::Session { id, tty, stdin })
                 })
             })),

@@ -94,7 +94,9 @@ pub struct Core {
     objects: Subscriptions<Opened>,
     releases: Subscriptions<helm::Opened>,
     logs: Subscriptions<Session>,
-    shells: Subscriptions<terminal::Shell>,
+    /// By `Arc`, so a shell opens, and a terminal forks, outside the lock
+    /// every window's shell calls take.
+    shells: Subscriptions<Arc<terminal::Shell>>,
     forwards: Forwards,
     terminals: terminal::Terminals,
     bus: Arc<Bus>,
@@ -239,7 +241,7 @@ impl Core {
     /// drops them then. What the state says ran stays.
     pub fn shutdown(&self) {
         self.credentials.shutdown();
-        self.shells.each(terminal::Shell::quit);
+        self.shells.each(|shell| shell.quit());
         self.forwards.shutdown();
     }
 
@@ -1064,9 +1066,8 @@ impl Core {
         request: OpenShell,
         send: impl FnMut(ShellFrame) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
-        self.shells.with(window, request.id, |session| {
-            session.open(request.cols, request.rows, send)
-        })?
+        let session = self.shells.with(window, request.id, Arc::clone)?;
+        session.open(request.cols, request.rows, send)
     }
 
     /// Queues what the person typed, waiting while the session's queue is
