@@ -24,8 +24,9 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Writes `bytes` to `file` and puts it in place of its path. A write or a
-/// sync that fails leaves nothing beside it; a rename that fails leaves the
-/// temporary file, whose name atomic-write-file keeps to itself.
+/// sync that fails leaves nothing beside it; a rename that fails, or the sync
+/// `commit` makes again after this one passed, leaves the temporary file,
+/// whose name atomic-write-file keeps to itself.
 pub fn write_whole(mut file: AtomicWriteFile, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     // @todo: drop this sync once atomic-write-file's `commit` syncs before it marks the file
