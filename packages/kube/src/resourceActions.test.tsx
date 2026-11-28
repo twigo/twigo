@@ -296,9 +296,10 @@ test("⌘⌫ with marked rows deletes those rows", async () => {
   expect(workbench.keys.lookup(main)("listMarked")).toBe(false);
 });
 
+const INITIAL_REPEAT_MS = 500;
 const KEY_REPEAT_MS = 90;
 
-test("a cursor that runs down the rows asks about the row it moves to first and the row it stops on, and about each row that it rests on", async () => {
+test("a held key asks about the row it moves to first, the row of its first repeat and the row it stops on, and about each row that it rests on", async () => {
   const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
   const invoke = vi.spyOn(workbench.backend, "invoke");
   const main = await selectFirst();
@@ -313,7 +314,9 @@ test("a cursor that runs down the rows asks about the row it moves to first and 
           ]
         : [],
     );
-  for (let press = 0; press < 4; press++) {
+  fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
+  await act(() => vi.advanceTimersByTimeAsync(INITIAL_REPEAT_MS));
+  for (let repeat = 0; repeat < 4; repeat++) {
     fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
     await act(() => vi.advanceTimersByTimeAsync(KEY_REPEAT_MS));
   }
@@ -322,11 +325,12 @@ test("a cursor that runs down the rows asks about the row it moves to first and 
   const stopped = screen
     .getAllByRole("row")
     .find((row) => row.getAttribute("aria-selected") === "true");
-  const [first, last, ...more] = asked();
+  const [pressed, repeated, last, ...more] = asked();
   expect(more).toEqual([]);
-  expect(new Set(first).size).toBe(1);
+  expect(new Set(pressed).size).toBe(1);
+  expect(new Set(repeated).size).toBe(1);
   expect(new Set(last).size).toBe(1);
-  expect(first?.[0]).not.toBe(last?.[0]);
+  expect(new Set([pressed?.[0], repeated?.[0], last?.[0]]).size).toBe(3);
   expect(stopped?.textContent).toContain(last?.[0]);
 
   for (let press = 0; press < 2; press++) {
@@ -334,7 +338,7 @@ test("a cursor that runs down the rows asks about the row it moves to first and 
     await act(() => vi.advanceTimersByTimeAsync(CURSOR_REST_MS));
     await settle(2);
   }
-  expect(asked()).toHaveLength(4);
+  expect(asked()).toHaveLength(5);
 });
 
 test("a move after the cursor rested asks at once, so a delete the cluster refuses is disabled before ⌘⌫ can send it", async () => {
