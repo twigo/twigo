@@ -12,7 +12,7 @@ import {
   createMockBackend,
   protect,
   type MockScenario,
-} from "@twigo/protocol/mock";
+} from "@twigo/protocol/testing";
 import { WorkbenchView } from "@twigo/workbench";
 import { tabsIn, testWorkbench } from "@twigo/workbench/testing";
 import { bareTabPaths, settle, withScreenSize } from "../test/workbench";

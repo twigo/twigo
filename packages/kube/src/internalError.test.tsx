@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend, ViewState } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { ENDS_MS } from "../../protocol/src/mock/edits";
 import {
   carriesCode,

@@ -17,7 +17,7 @@ import type {
   Overview,
   RequestOf,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
 import { Details } from "./Details";
 import type { Selected } from "./selection";

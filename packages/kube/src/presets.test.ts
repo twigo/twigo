@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { StateStore } from "@twigo/workbench";
 import { PODS } from "./kinds";
 import { ListPresets } from "./presets";

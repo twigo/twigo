@@ -14,7 +14,7 @@ import type {
 } from "../generated";
 import { acknowledging } from "./acknowledging";
 import { Cluster, containerOf, type Pod } from "./cluster";
-import { createMockBackend, type MockScenario } from "./index";
+import { createMockBackend, type MockScenario } from "./testing";
 import { finishedInit } from "./objects";
 import {
   ANSWER_MS,

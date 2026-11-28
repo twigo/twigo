@@ -13,7 +13,7 @@ import {
   FAILS_AFTER_MS,
   READY_AFTER_MS,
   type MockScenario,
-} from "@twigo/protocol/mock";
+} from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
 import { confirmAsking } from "@twigo/workbench/testing";
 import { openList, settle, withScreenSize } from "../../test/workbench";

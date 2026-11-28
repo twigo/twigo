@@ -13,7 +13,7 @@ import {
   type KubeconfigOffer,
   type KubeconfigOfferEvent,
 } from "@twigo/protocol";
-import { createMockBackend, OFFER_AFTER_MS } from "@twigo/protocol/mock";
+import { createMockBackend, OFFER_AFTER_MS } from "@twigo/protocol/testing";
 import { Toaster } from "@twigo/ui";
 import { WorkbenchView, type Workbench } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";

@@ -12,7 +12,7 @@ import {
   OFFER_AFTER_MS,
   type MockScenario,
   protect,
-} from "@twigo/protocol/mock";
+} from "@twigo/protocol/testing";
 import { WorkbenchView, type Platform, type Workbench } from "@twigo/workbench";
 import {
   click,

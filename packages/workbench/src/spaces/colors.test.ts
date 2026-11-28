@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { Catalog, Context } from "@twigo/protocol";
-import { createMockBackend, UNMARKED } from "@twigo/protocol/mock";
+import { createMockBackend, UNMARKED } from "@twigo/protocol/testing";
 import { StateStore } from "../state/store";
 import { confirmAsking, testWorkbench } from "../testing";
 import { ContextColors } from "./colors";

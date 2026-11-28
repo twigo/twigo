@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend, Catalog as Listed, Context } from "@twigo/protocol";
-import { createMockBackend, UNMARKED } from "@twigo/protocol/mock";
+import { createMockBackend, UNMARKED } from "@twigo/protocol/testing";
 import { ContextKeys } from "../contextkey/service";
 import { StateStore } from "../state/store";
 import { Catalog } from "./catalog";

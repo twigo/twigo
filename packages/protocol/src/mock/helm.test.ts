@@ -11,7 +11,7 @@ import type {
 import { acknowledging } from "./acknowledging";
 import { ENDS_MS } from "./edits";
 import { revealWords } from "./helm";
-import { createMockBackend, type MockScenario } from "./index";
+import { createMockBackend, type MockScenario } from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();

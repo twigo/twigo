@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ContextAccess, Lock } from "@twigo/protocol";
-import { createMockBackend, UNMARKED } from "@twigo/protocol/mock";
+import { createMockBackend, UNMARKED } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { registerCore } from "../core";
 import { Workbench } from "../services";

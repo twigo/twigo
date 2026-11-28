@@ -27,6 +27,7 @@ import { isMask, side } from "./edits";
 import { lowering, weigh, words, type Step } from "./protectionPlan";
 import { revealWords, type MockRelease } from "./helm";
 import { counted } from "./sections";
+import { Timers } from "./timers";
 import {
   cordoned,
   deploymentOf,
@@ -547,8 +548,13 @@ export class MockBus {
   #jobs = 0;
   readonly #previews = new Map<number, Previewed>();
   #previewId = 0;
+  readonly #timers = new Timers();
 
   constructor(private readonly host: BusHost) {}
+
+  dispose(): void {
+    this.#timers.clear();
+  }
 
   /**
    * `apply_preview` over the mock: it merges nothing. An edit's annotation
@@ -954,7 +960,7 @@ export class MockBus {
       if (event.state !== "running") end(undefined);
       onMessage(event);
     };
-    setTimeout(() => {
+    this.#timers.later(() => {
       try {
         planned.run(tell, () => !ended);
       } catch (error) {
@@ -1262,7 +1268,7 @@ export class MockBus {
             ? `Waiting for ${String(going.length)} of ${counted(going.length, kind.words)} to go`
             : `Waiting for ${what} to go`,
         });
-        setTimeout(() => {
+        this.#timers.later(() => {
           for (const { remove } of going) remove();
           this.host.changed();
           tell({ state: "done", text, undoUntil: null });
@@ -1517,7 +1523,7 @@ export class MockBus {
           state: "running",
           text: `Evicting ${total} from node ${name}`,
         });
-        setTimeout(() => {
+        this.#timers.later(() => {
           if (!live()) return;
           cluster.drain(name, Date.now());
           this.host.changed();
@@ -1731,7 +1737,7 @@ export class MockBus {
   #runs(cluster: Cluster, job: Job): void {
     const start = (this.#started.get(job) ?? 0) + 1;
     this.#started.set(job, start);
-    setTimeout(() => {
+    this.#timers.later(() => {
       if (
         this.#started.get(job) !== start ||
         !cluster.jobs.includes(job) ||

@@ -3,7 +3,7 @@ import CASES from "../apply-cases.json";
 import type { Backend } from "../backend";
 import type { IpcError } from "../error";
 import type { ApplyRequest } from "../generated";
-import { createMockBackend } from "./index";
+import { createMockBackend } from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();

@@ -14,7 +14,7 @@ import type {
   RequestOf,
   Span,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
 import { Cluster } from "../../../protocol/src/mock/cluster";
 import { podGenerated } from "../../../protocol/src/mock/kinds";

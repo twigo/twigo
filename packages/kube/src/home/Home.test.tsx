@@ -16,7 +16,7 @@ import {
   vi,
 } from "vitest";
 import type { Backend, ListBatch, ListQuery } from "@twigo/protocol";
-import { createMockBackend, type MockScenario } from "@twigo/protocol/mock";
+import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
 import { StateStore, Workbench, WorkbenchView } from "@twigo/workbench";
 import { carriesCode } from "@twigo/workbench/testing";
 import { byHealth } from "../columns";

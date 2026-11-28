@@ -12,6 +12,7 @@ import type {
 } from "../generated";
 import { SHELL_HIGH_WATER, SHELL_LOW_WATER } from "../shell";
 import { complete } from "./shell";
+import { Timers } from "./timers";
 
 /**
  * Pins what the terminals' offers do (ARCHITECTURE 4.6): `terminalOffer`
@@ -378,8 +379,14 @@ export class MockOffers {
   #file = new Set<string>();
   #direct: readonly string[] = [];
   #next = 1;
+  readonly #timers = new Timers();
 
   constructor(private readonly scenario: TerminalScenario | undefined) {}
+
+  dispose(): void {
+    this.#timers.clear();
+    this.#follower = undefined;
+  }
 
   watch(onMessage: (event: KubeconfigOfferEvent) => void): KubeconfigOffer[] {
     this.#follower = onMessage;
@@ -425,7 +432,7 @@ export class MockOffers {
   }
 
   #later(): void {
-    setTimeout(() => {
+    this.#timers.later(() => {
       const draft = this.#coming.shift();
       if (draft === undefined || this.#source === undefined) return;
       const offer: KubeconfigOffer = {

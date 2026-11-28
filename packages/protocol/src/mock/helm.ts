@@ -27,6 +27,7 @@ import { ENDS_MS } from "./edits";
 import HELM from "./helm.json";
 import REVEALED from "./helm-revealed.json";
 import type { MockKind, MockRow } from "./kinds";
+import { Timers } from "./timers";
 
 /** A revision as `twigo-helm`'s mock test wrote it from the recorded Secrets: every part null for one that cannot be read. */
 interface Revision {
@@ -337,7 +338,7 @@ export class MockRelease {
   #ended = false;
   #unacked: number | undefined;
   #held: ReleaseParts | undefined;
-  #timer: ReturnType<typeof setTimeout> | undefined;
+  readonly #timers = new Timers();
 
   constructor(
     readonly ref: ReleaseRef,
@@ -350,12 +351,12 @@ export class MockRelease {
     this.#parts = parts;
     this.#onMessage = onMessage;
     this.#status = binding.status ?? { state: "ready" };
-    setTimeout(() => {
+    this.#timers.later(() => {
       this.#send(parts);
     }, 0);
     const { ends } = binding;
     if (ends) {
-      this.#timer = setTimeout(() => {
+      this.#timers.later(() => {
         this.#end(ends);
       }, ENDS_MS);
     }
@@ -411,7 +412,7 @@ export class MockRelease {
 
   close(): void {
     this.#closed = true;
-    clearTimeout(this.#timer);
+    this.#timers.clear();
   }
 
   /** The highest revision recorded below the one shown, as the core reads it from the labels; none where the one shown is not recorded. */

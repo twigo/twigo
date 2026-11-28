@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
-import { createMockBackend, SCRAPE_MS } from "@twigo/protocol/mock";
+import { createMockBackend, SCRAPE_MS } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
 import {
   hoverIcons,
@@ -440,7 +440,7 @@ test("a list subscribes with the scope discovery gives, and waits for it", async
   const mock = createMockBackend("ready");
   const queries: unknown[] = [];
   let answer: (() => void) | undefined;
-  const backend: typeof mock = {
+  const backend: Backend = {
     invoke: (command, request) => mock.invoke(command, request),
     subscribe(command, request, onMessage) {
       if (command === "list_subscribe") queries.push(request);
@@ -473,7 +473,7 @@ test("a kind the cluster does not serve says so instead of a list", async () => 
 test("a list of a version discovery does not prefer subscribes with that resource's scope", async () => {
   const mock = createMockBackend("ready");
   const queries: unknown[] = [];
-  const backend: typeof mock = {
+  const backend: Backend = {
     invoke: (command, request) => mock.invoke(command, request),
     subscribe(command, request, onMessage) {
       if (command === "list_subscribe") queries.push(request);
@@ -498,7 +498,7 @@ test("a list of a version discovery does not prefer subscribes with that resourc
 
 test("a failed discovery shows its error instead of a list", async () => {
   const mock = createMockBackend("ready");
-  const backend: typeof mock = {
+  const backend: Backend = {
     invoke: (command, request) => mock.invoke(command, request),
     subscribe(command, request, onMessage) {
       if (command !== "resources_watch") {
@@ -739,7 +739,7 @@ test("a double click on a row opens its object in a tab of its own, keeps the li
 
 test("the details say why the object cannot open, over the row's cells", async () => {
   const mock = createMockBackend("ready");
-  const backend: typeof mock = {
+  const backend: Backend = {
     invoke: (command, request) => mock.invoke(command, request),
     subscribe(command, request, onMessage) {
       if (command === "object_open")

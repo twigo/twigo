@@ -18,6 +18,7 @@ import { lowerAscii } from "../textFilter";
 import { setBy } from "./bus";
 import type { Cluster } from "./cluster";
 import { recordedManifest } from "./objects";
+import { Timers } from "./timers";
 
 /**
  * Pins what the forwards do: `forwardBusy` holds the local port 8080 for
@@ -229,16 +230,23 @@ export class MockForwards {
   readonly #lives = new Map<ForwardId, Live>();
   readonly #last = new Map<string, number>();
   readonly #forbidden = new Set<string>();
+  readonly #timers = new Timers();
   #follower: ((event: ForwardEvent) => void) | undefined;
   #next = 1;
   #policed = false;
-  #ticking = false;
+  #ticker: ReturnType<typeof setInterval> | undefined;
 
   constructor(
     private readonly scenario: ForwardScenario | undefined,
     private readonly host: ForwardHost,
   ) {
     if (scenario === "forwardRestored") this.#seed();
+  }
+
+  dispose(): void {
+    this.#timers.clear();
+    for (const live of this.#lives.values()) this.#clear(live);
+    this.#follower = undefined;
   }
 
   watch(onMessage: (event: ForwardEvent) => void): Forward[] {
@@ -529,7 +537,7 @@ export class MockForwards {
     if (this.scenario === "forwardBlocked" && !this.#policed) {
       this.#policed = true;
       const context = this.#context(target.space);
-      setTimeout(() => {
+      this.#timers.later(() => {
         this.#forbid(context);
       }, BLOCKED_AFTER_MS);
     }
@@ -593,7 +601,7 @@ export class MockForwards {
         queued: 0,
       });
     }
-    setTimeout(() => {
+    this.#timers.later(() => {
       this.#lift(context);
     }, LIFTS_AFTER_MS);
   }
@@ -644,9 +652,8 @@ export class MockForwards {
       queued: queued ? QUEUED : 0,
       failure: null,
     });
-    if (this.#ticking) return;
-    this.#ticking = true;
-    setInterval(() => {
+    if (this.#ticker !== undefined) return;
+    this.#ticker = this.#timers.every(() => {
       this.#tick();
     }, LIFE_MS);
   }

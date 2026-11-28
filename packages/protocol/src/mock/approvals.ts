@@ -9,6 +9,7 @@ import type {
 import type { MockAccess } from "./access";
 import { side } from "./edits";
 import { recordedManifest } from "./objects";
+import { Timers } from "./timers";
 
 /**
  * Pins the asks a process makes of the window (ARCHITECTURE 6.4), which
@@ -350,6 +351,7 @@ export class MockApprovals {
   #next = 1;
   /** Each process's lasting answer on a context: when it ends, in milliseconds, and the context's access it holds to. */
   readonly #lasting = new Map<string, { until: number; holds: string }>();
+  readonly #timers = new Timers();
 
   constructor(
     private readonly scenario: ApprovalScenario | undefined,
@@ -361,6 +363,11 @@ export class MockApprovals {
     access.watch(() => {
       this.#changed();
     });
+  }
+
+  dispose(): void {
+    this.#timers.clear();
+    this.#follower = undefined;
   }
 
   watch(onMessage: (event: ApprovalEvent) => void): null {
@@ -470,7 +477,7 @@ export class MockApprovals {
   }
 
   #later(ms: number): void {
-    setTimeout(() => {
+    this.#timers.later(() => {
       const several = this.scenario === "approvalQueue";
       for (
         let draft = this.#coming.shift();
@@ -488,7 +495,7 @@ export class MockApprovals {
     this.#waiting.set(ask.id, ask);
     this.#follower?.({ event: "asked", ask });
     if (this.scenario === "approvalWithdrawn") {
-      setTimeout(() => {
+      this.#timers.later(() => {
         if (this.#waiting.delete(ask.id)) {
           this.#follower?.({ event: "withdrawn", id: ask.id });
         }

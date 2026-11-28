@@ -12,7 +12,7 @@ import {
   createMockBackend,
   protect,
   type MockScenario,
-} from "@twigo/protocol/mock";
+} from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { WorkbenchView, type Platform, type Workbench } from "@twigo/workbench";
 import {

@@ -5,7 +5,7 @@ import type {
   Backend,
   KeyboardLayout,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { expect, test, vi } from "vitest";
 import { createWorkbench, type Workbench } from "./services";
 

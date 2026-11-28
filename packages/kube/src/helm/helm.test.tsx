@@ -8,7 +8,7 @@ import {
 import { GitCompare, History } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend, Column, ListBatch } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import {
   mountKube,
   openList,

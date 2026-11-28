@@ -23,7 +23,7 @@ import {
   LOSES_POD_AFTER_MS,
   READY_AFTER_MS,
   type MockScenario,
-} from "@twigo/protocol/mock";
+} from "@twigo/protocol/testing";
 import { WorkbenchView, type Workbench } from "@twigo/workbench";
 import { carriesCode, tabsIn, testWorkbench } from "@twigo/workbench/testing";
 import { patching } from "../../test/forward";

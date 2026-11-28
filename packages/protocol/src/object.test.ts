@@ -7,7 +7,7 @@ import type {
   Overview,
   Usage,
 } from "./generated";
-import { createMockBackend } from "./mock";
+import { createMockBackend } from "./mock/testing";
 import { ObjectView } from "./object";
 
 const POD: ObjectQuery = {

@@ -13,7 +13,7 @@ import {
   OFFER_AFTER_MS,
   protect,
   type MockScenario,
-} from "./index";
+} from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();

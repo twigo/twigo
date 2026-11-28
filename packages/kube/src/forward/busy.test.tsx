@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { testWorkbench } from "@twigo/workbench/testing";
 import { tellBind } from "./busy";

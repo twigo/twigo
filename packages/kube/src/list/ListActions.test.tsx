@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { STRIP_KEPT } from "@twigo/workbench";
 import { tabsIn } from "@twigo/workbench/testing";
 import { openList, settle, withScreenSize } from "../../test/workbench";

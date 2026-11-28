@@ -8,7 +8,7 @@ import type {
   PlanRequest,
 } from "../generated";
 import { Cluster, deploymentOf } from "./cluster";
-import { createMockBackend, protect } from "./index";
+import { createMockBackend, protect } from "./testing";
 import { POD_COUNT } from "./fixtures";
 
 beforeEach(() => {

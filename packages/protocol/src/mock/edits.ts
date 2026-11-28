@@ -89,6 +89,10 @@ export class MockEdits {
     return this.#objects.get(key);
   }
 
+  dispose(): void {
+    this.#watchers.clear();
+  }
+
   /** Follows a key's object, which `put` resends. */
   watch(key: string, onChange: () => void): () => void {
     const watchers = this.#watchers.get(key) ?? new Set();

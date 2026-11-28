@@ -5,6 +5,7 @@ import type {
   ExecReview,
   PluginStatus,
 } from "../generated";
+import { Timers } from "./timers";
 
 /** Pins the credentials of `prod-eu`, the space that opens first. */
 export type AuthScenario =
@@ -134,6 +135,7 @@ export class MockAuth {
   #follower:
     { context: string; onMessage: (auth: ContextAuth) => void } | undefined;
   #reviewed: boolean;
+  readonly #timers = new Timers();
 
   constructor(scenario: AuthScenario | undefined) {
     const plugins: Record<string, ExecPlugin> = {
@@ -188,6 +190,11 @@ export class MockAuth {
     return this.#auth(context);
   }
 
+  dispose(): void {
+    this.#timers.clear();
+    this.#follower = undefined;
+  }
+
   signIn(context: string): null {
     const entry = this.#trustedEntry(context);
     if (entry.status.state === "running") return null;
@@ -195,7 +202,7 @@ export class MockAuth {
     entry.status = { state: "running", since, output: "" };
     this.#emit(context);
     const signsIn = entry.plugin.signsIn;
-    entry.timer = setTimeout(
+    entry.timer = this.#timers.later(
       () => {
         entry.status = {
           state: "running",
@@ -203,7 +210,7 @@ export class MockAuth {
           output: OUTPUT[entry.plugin.digest] ?? "",
         };
         this.#emit(context);
-        entry.timer = setTimeout(
+        entry.timer = this.#timers.later(
           () => {
             entry.status = entry.fails ?? {
               state: "ready",
@@ -222,7 +229,7 @@ export class MockAuth {
   cancel(context: string): null {
     const entry = this.#trustedEntry(context);
     if (entry.status.state !== "running") return null;
-    clearTimeout(entry.timer);
+    this.#timers.cancel(entry.timer);
     entry.status = {
       state: "failed",
       error: wire(

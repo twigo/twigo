@@ -18,7 +18,7 @@ import {
   type PlanContext,
   type PlanRequest,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { notify, Toaster } from "@twigo/ui";
 import { inWorkbench, testWorkbench, toastWords } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";

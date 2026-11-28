@@ -25,7 +25,7 @@ import {
   type Pod,
 } from "./cluster";
 import { POD_COUNT } from "./fixtures";
-import { createMockBackend, protect, type MockScenario } from "./index";
+import { createMockBackend, protect, type MockScenario } from "./testing";
 import { deployments, KINDS, uid } from "./kinds";
 import { finishedInit, MockObject } from "./objects";
 import { natural } from "./query";

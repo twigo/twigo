@@ -1,6 +1,6 @@
 import { act, cleanup, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { APPLIED_LAG_MS, createMockBackend } from "@twigo/protocol/mock";
+import { APPLIED_LAG_MS, createMockBackend } from "@twigo/protocol/testing";
 import { mountKube, settle, withScreenSize } from "../../test/workbench";
 
 const yaml = vi.hoisted(() => ({

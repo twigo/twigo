@@ -22,7 +22,7 @@ import {
   READY_AFTER_MS,
   RECONNECTS_FOR_MS,
   type MockScenario,
-} from "./index";
+} from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();

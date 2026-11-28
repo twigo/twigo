@@ -14,7 +14,7 @@ import type {
   PartState,
   ViewState,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { StateStore, Workbench, WorkbenchView } from "@twigo/workbench";
 import { openList, settle, withScreenSize } from "../../test/workbench";
 import { cellTone } from "../columns";

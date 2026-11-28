@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { ApplyRequest, Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { Previews, type Subject } from "./previews";
 
 const BASE = {

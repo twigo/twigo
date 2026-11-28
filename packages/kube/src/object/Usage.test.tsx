@@ -15,7 +15,7 @@ import type {
   RequestOf,
   ShownUsage,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import {
   Cluster,
   containerNames,

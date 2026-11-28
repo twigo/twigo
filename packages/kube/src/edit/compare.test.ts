@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import type { Picked } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
 import { comparisons } from "./compare";

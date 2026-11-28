@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { Backend, Discovered, Resource } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/mock";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { Changes } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
 import RESOURCES from "../../protocol/src/mock/resources.json";

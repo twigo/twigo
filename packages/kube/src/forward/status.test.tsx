@@ -7,7 +7,7 @@ import {
   READY_AFTER_MS,
   RECONNECTS_FOR_MS,
   type MockScenario,
-} from "@twigo/protocol/mock";
+} from "@twigo/protocol/testing";
 import { patching } from "../../test/forward";
 import { mountKube, settle, withScreenSize } from "../../test/workbench";
 

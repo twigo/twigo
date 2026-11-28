@@ -8,7 +8,7 @@ import {
   FIRST_CHANGE_MS,
   NEXT_CHANGE_MS,
 } from "./edits";
-import { createMockBackend, type MockScenario } from "./index";
+import { createMockBackend, type MockScenario } from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();

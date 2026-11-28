@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AccessQuery, ResourceRef } from "@twigo/protocol";
-import { createMockBackend, protect } from "@twigo/protocol/mock";
+import { createMockBackend, protect } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import type { Lookup, Workbench } from "@twigo/workbench";
 import { tabsIn, toastWords } from "@twigo/workbench/testing";
