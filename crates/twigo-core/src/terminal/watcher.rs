@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-use notify_debouncer_full::notify::{self, EventKind, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, Debouncer, NoCache, new_debouncer_opt};
+use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::{Config, DebounceEventResult, Debouncer, NoCache, new_debouncer_opt};
 use twigo_kube::kubeconfig::{Names, Reach};
 
 use super::offers::{Offers, Source};
@@ -25,7 +25,9 @@ const RETRY: Duration = Duration::from_millis(200);
 pub(super) struct Watcher {
     offers: Arc<Offers>,
     source: Arc<Source>,
-    _debouncer: Debouncer<RecommendedWatcher, NoCache>,
+    /// Boxed: unboxed, notify 9's watcher makes `terminal::Local` outgrow `Shell::Pod` by more
+    /// than clippy's `large_enum_variant` allows on macOS.
+    _debouncer: Box<Debouncer<RecommendedWatcher, NoCache>>,
 }
 
 impl Drop for Watcher {
@@ -46,11 +48,11 @@ pub(super) fn watch(
 ) -> notify::Result<Watcher> {
     let (events, received) = mpsc::channel();
     let mut debouncer = new_debouncer_opt(
-        DEBOUNCE,
-        Some(DEBOUNCE),
+        Config::default()
+            .with_timeout(DEBOUNCE)
+            .with_tick_rate(DEBOUNCE),
         events,
         NoCache,
-        notify::Config::default(),
     )?;
     let dir = source.file.parent().expect("a file in a directory");
     debouncer.watch(dir, RecursiveMode::NonRecursive)?;
@@ -61,7 +63,7 @@ pub(super) fn watch(
     Ok(Watcher {
         offers,
         source,
-        _debouncer: debouncer,
+        _debouncer: Box::new(debouncer),
     })
 }
 
@@ -108,19 +110,17 @@ fn follow(
 
 /// Whether the events change the file, as a write, a rename to or from its
 /// name or its removal does, or say that events were lost. Reads do not
-/// count: inotify reports every open, the follower's own among them.
+/// count: the debouncer's default asks for no access events, which inotify
+/// would report for every open, the follower's own among them.
 fn touches(result: &DebounceEventResult, name: &OsString) -> bool {
     match result {
-        Ok(events) => events
-            .iter()
-            .filter(|event| !matches!(event.kind, EventKind::Access(_)))
-            .any(|event| {
-                event.need_rescan()
-                    || event
-                        .paths
-                        .iter()
-                        .any(|path| path.file_name() == Some(name.as_os_str()))
-            }),
+        Ok(events) => events.iter().any(|event| {
+            event.need_rescan()
+                || event
+                    .paths
+                    .iter()
+                    .any(|path| path.file_name() == Some(name.as_os_str()))
+        }),
         Err(errors) => {
             for error in errors {
                 tracing::warn!(%error, "the watch of a terminal's kubeconfig failed");
@@ -137,8 +137,8 @@ mod tests {
     use std::time::Instant;
 
     use notify_debouncer_full::DebouncedEvent;
-    use notify_debouncer_full::notify::Event;
     use notify_debouncer_full::notify::event::ModifyKind;
+    use notify_debouncer_full::notify::{Event, EventKind};
     use twigo_ipc::{KubeconfigOfferEvent, SubscriptionId};
     use twigo_kube::kubeconfig::Sources;
 

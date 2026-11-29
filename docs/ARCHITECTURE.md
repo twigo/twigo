@@ -2387,7 +2387,7 @@ A section takes over a core one only by naming its id in `replaces`, and its hea
       The catalog logs a failure when it appears or changes and when none of a file's failures is left, by `path` and `code`, and not at every read.
     - A context whose entries are missing says so in `problem`: `context.empty`, `context.missing-cluster` or `context.missing-user`.
     - A notify debouncer watches the closest existing directory above each file, because writers replace files by rename and `~/.kube` may not exist yet, and the directory of a symlink's target, where writes through it land, or, for a link that names no file, the closest existing directory above the end of its links, where a write through it creates the file.
-      Reads do not count, since inotify reports every open, Twigo's own loads among them, and a change that leaves the catalog as it was reports nothing.
+      Reads do not count, since the debouncer asks notify for no access events, which inotify would report for every open, Twigo's own loads among them, and a change that leaves the catalog as it was reports nothing.
     - The explicit mode keeps development, tests and the bench off real clusters: in debug and bench builds `TWIGO_KUBECONFIG` replaces every source, and only its `kind-*` and `kwok-*` contexts count.
   - The webview follows the catalog through `contexts_watch`, which answers once the sources have been read, after the login shell's environment.
     Each context says the file that defines it, from `~` under the home directory, and its cluster's URL with only scheme, host and port, so no credential written into the URL reaches the webview.
