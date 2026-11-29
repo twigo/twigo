@@ -4043,35 +4043,26 @@ async fn a_status_write_during_a_preview_does_not_answer_stale() {
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     settled(&cluster.admin, &path).await;
     let target = deployment_ref(&namespace, "web");
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let writer = tokio::spawn({
-        let admin = cluster.admin.clone();
-        let path = path.clone();
-        let stop = std::sync::Arc::clone(&stop);
-        async move {
-            let mut value = 1;
-            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                status_write(&admin, &path, value).await;
-                value += 1;
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-        }
-    });
     let mut answers = Vec::new();
-    for _ in 0..30 {
+    let mut took = std::time::Duration::ZERO;
+    for value in 1..=30 {
         let live = read(&cluster.admin, &path).await;
         let mut edited = view(&live);
         edited["metadata"]["annotations"]["mine"] = json!("1");
-        answers.push(
+        let started = std::time::Instant::now();
+        let (answer, ()) = tokio::join!(
             preview(
                 &core,
                 edit(&cluster, target.clone(), &live, edited, false, vec![]),
-            )
-            .await,
+            ),
+            async {
+                tokio::time::sleep(took / 2).await;
+                status_write(&cluster.admin, &path, value).await;
+            },
         );
+        took = started.elapsed();
+        answers.push(answer);
     }
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    writer.await.unwrap();
     let stale = answers
         .iter()
         .filter(|answer| matches!(answer, ApplyPreviewed::Stale { .. }))
