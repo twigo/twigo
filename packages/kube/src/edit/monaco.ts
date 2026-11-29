@@ -19,7 +19,7 @@ import "monaco-editor/features/linesOperations/register";
 import "monaco-editor/features/multicursor/register";
 import "monaco-editor/features/readOnlyMessage/register";
 import "monaco-editor/features/suggest/register";
-// @todo: drop this import once `features/suggest/register` imports it: 0.57's
+// @todo: drop this import once `features/suggest/register` imports it: 0.58's
 // registers only the inline completions, so `editor.action.triggerSuggest`
 // and the suggest widget do not exist without the controller.
 import "monaco-editor/editor/contrib/suggest/browser/suggestController";

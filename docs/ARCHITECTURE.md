@@ -1767,10 +1767,10 @@ Extensions add commands, not prefixes.
   - Top-level keys at weight 600 and a `managedFields` block that a person writes, in support, are decorations placed from the same `yaml` parse, with the editor's YAML 1.1 options, as the `status` lines above.
   - Above the text and outside its scroll, every YAML editor, the inspector's read-only one included, shows the path to the cursor's line in support at 12 px, `spec › template › spec › containers[0]`, with keys as written, such as `<<` and `no`, and a comment at the end of a block on that block's path; the last key stays whole when the path is cut.
   - Monaco is bundled locally (no CDN loader) and loaded lazily on the first YAML or diff editor.
-    It is built from the tree-shakeable entry points of monaco-editor 0.57 (`monaco-editor/editor`, then each language and feature it needs), and its editor worker is a Vite `?worker` module served from the app.
+    It is built from the tree-shakeable entry points of monaco-editor 0.58 (`monaco-editor/editor`, then each language and feature it needs), and its editor worker is a Vite `?worker` module served from the app.
   - monaco-yaml 5.5.1 runs on those entry points, since it takes the Monaco namespace as an argument, with `yamlVersion: "1.1"`; its worker is a Vite `?worker` too, whose build has no `eval` and no `new Function`, so `script-src 'self'` covers it: validation and completion ran in a Tauri build under this CSP on kind (2026-11-09).
     A model's schema comes from `schema_get` once its editor holds a copy, for a kind the cluster's discovery serves, so the kind of a new manifest is not asked for as it is typed, and its id names the space, since two clusters serve different ones for a kind; the editor works without one when that fails.
-  - monaco-yaml asks monaco-worker-manager 2.0.1, the latest and from 2022, for its worker, and that does not fit Monaco 0.56 and later in two ways: it imports `monaco-editor/esm/vs/editor/editor.worker.js`, which the `exports` of 0.57 no longer map (`./*.js` is `./esm/vs/*.js`), and it calls `editor.createWebWorker({ moduleId, label, createData })`, which takes a `worker` now.
+  - monaco-yaml asks monaco-worker-manager 2.0.1, the latest and from 2022, for its worker, and that does not fit Monaco 0.56 and later in two ways: it imports `monaco-editor/esm/vs/editor/editor.worker.js`, which the `exports` of 0.57 and 0.58 do not map (`./*.js` is `./esm/vs/*.js`), and it calls `editor.createWebWorker({ moduleId, label, createData })`, which takes a `worker` now.
     The desktop's Vite config aliases the first path to `monaco-editor/editor/editor.worker`, and `packages/kube/src/edit/monaco.ts` hands monaco-yaml an `editor` whose `createWebWorker` makes the YAML worker and sends it `createData` as Monaco's own workers are sent theirs; both are marked `@todo` for the day monaco-worker-manager follows Monaco.
     The dev server also pre-bundles `path-browserify`, which only the YAML worker imports.
   - CodeMirror 6 was rejected: its YAML schema support is weaker, and two editors would be waste.
@@ -2967,7 +2967,7 @@ Their plans read the objects and what the garbage collector takes with them (eve
   `apps/desktop/src/main.tsx` imports the mock backend only under `import.meta.env.DEV`, which Vite replaces with a constant, so a release bundle holds none of its fixtures.
   A release page that is not inside Tauri shows the start-up failure and no workbench.
 - **Monaco's sanitizer.**
-  monaco-editor 0.57.0 carries its own DOMPurify, which `apps/desktop/vite.config.ts` replaces with the npm package in the build and in the dev server's pre-bundle, so the package's updates and advisories reach it.
+  monaco-editor 0.58.0 carries its own DOMPurify, which `apps/desktop/vite.config.ts` replaces with the npm package in the build and in the dev server's pre-bundle, so the package's updates and advisories reach it.
 - **Secrets in the webview.**
   Tokens, certificates and Secret values never reach it, except for a Secret value the user explicitly reveals.
 - **Tier-2 frames.**
