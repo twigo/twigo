@@ -294,17 +294,17 @@ importers:
         specifier: workspace:*
         version: link:../workbench
       '@xterm/addon-fit':
-        specifier: 0.12.0-beta.334
-        version: 0.12.0-beta.334(@xterm/xterm@6.1.0-beta.338)
+        specifier: 0.12.0-beta.335
+        version: 0.12.0-beta.335(@xterm/xterm@6.1.0-beta.339)
       '@xterm/addon-unicode11':
-        specifier: 0.10.0-beta.332
-        version: 0.10.0-beta.332(@xterm/xterm@6.1.0-beta.338)
+        specifier: 0.10.0-beta.333
+        version: 0.10.0-beta.333(@xterm/xterm@6.1.0-beta.339)
       '@xterm/addon-webgl':
-        specifier: 0.20.0-beta.331
-        version: 0.20.0-beta.331(@xterm/xterm@6.1.0-beta.338)
+        specifier: 0.20.0-beta.332
+        version: 0.20.0-beta.332(@xterm/xterm@6.1.0-beta.339)
       '@xterm/xterm':
-        specifier: 6.1.0-beta.338
-        version: 6.1.0-beta.338
+        specifier: 6.1.0-beta.339
+        version: 6.1.0-beta.339
       lucide-react:
         specifier: ^1.75.0
         version: 1.75.0(@types/react@19.3.0)(react@19.3.1)
@@ -2180,23 +2180,23 @@ packages:
   '@vscode/l10n@0.0.18':
     resolution: {integrity: sha512-KYSIHVmslkaCDyw013pphY+d7x1qV8IZupYfeIfzNA+nsaWHbn5uPuQRvdRFsa9zFzGeudPuoGoZ1Op4jrJXIQ==}
 
-  '@xterm/addon-fit@0.12.0-beta.334':
-    resolution: {integrity: sha512-fIFQHJ15PER9KhAG24IhA5vF4ysHEKrJgImt/ZqRcahvNUGF1T3WnpJ6bLvlvnsft7bVT0ofBWySx6nxFNAXkA==}
+  '@xterm/addon-fit@0.12.0-beta.335':
+    resolution: {integrity: sha512-9Vq68k+fqqybegkIx9CTojoEbf7DmsflWGd58wt5Po1gWEt6KgxCR64LsNK+b3rDJTYzfMb5qspa2cGJd455VQ==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.338
+      '@xterm/xterm': ^6.1.0-beta.339
 
-  '@xterm/addon-unicode11@0.10.0-beta.332':
-    resolution: {integrity: sha512-74+j6gsPld1czK1Zl8+z9LBLsZUZFcgHXP4VSwd+DAPZYTLQcDFV+DbY854enx/9uKNyxuYwR0ec86XFej6iEA==}
+  '@xterm/addon-unicode11@0.10.0-beta.333':
+    resolution: {integrity: sha512-gpTMOtyK0o5gFxQC1p9eErP7txDEZ9HJSAMqnFyi3y2kadb8bwzqGHq/OugT0kzihitjtNP7qnlV/HUTu7Fyog==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.338
+      '@xterm/xterm': ^6.1.0-beta.339
 
-  '@xterm/addon-webgl@0.20.0-beta.331':
-    resolution: {integrity: sha512-gAcYQI1zgO62vAZmeAho1C3D+rqoFslS60eGr5lfxah+POEQCzIjEV97wrDwzY1m+VReKawMiYkZ8Nhawbzkfw==}
+  '@xterm/addon-webgl@0.20.0-beta.332':
+    resolution: {integrity: sha512-RAXxe8y9LDiSRyuwl0r8ifWnBdXwEyDhPXRnTzBkFvzEGLTviw7YqbNJEbETXkHssknGHajtLL29kagPP8ndLg==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.338
+      '@xterm/xterm': ^6.1.0-beta.339
 
-  '@xterm/xterm@6.1.0-beta.338':
-    resolution: {integrity: sha512-VBygvapFKV5gsqvVFsk6gYpArn4AXnUtZvt3tfN2LXI284i0mivC6Kus84GMJo0GJPLRFziWcSPVz95nViPuWw==}
+  '@xterm/xterm@6.1.0-beta.339':
+    resolution: {integrity: sha512-qOwEyAmL4zpcI35I8AszEQLW+y1j5fMLV5bgvud8zhI1aUE5sbu2llLsPqQj7uilwUdkHZnKCHZQK6J8hRQxdQ==}
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -5237,19 +5237,19 @@ snapshots:
 
   '@vscode/l10n@0.0.18': {}
 
-  '@xterm/addon-fit@0.12.0-beta.334(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-fit@0.12.0-beta.335(@xterm/xterm@6.1.0-beta.339)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.339
 
-  '@xterm/addon-unicode11@0.10.0-beta.332(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-unicode11@0.10.0-beta.333(@xterm/xterm@6.1.0-beta.339)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.339
 
-  '@xterm/addon-webgl@0.20.0-beta.331(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-webgl@0.20.0-beta.332(@xterm/xterm@6.1.0-beta.339)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.339
 
-  '@xterm/xterm@6.1.0-beta.338': {}
+  '@xterm/xterm@6.1.0-beta.339': {}
 
   acorn-jsx@5.3.2(acorn@8.19.0):
     dependencies:
