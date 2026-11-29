@@ -4,11 +4,9 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use notify_debouncer_full::notify::{
-    self, ErrorKind, EventKind, RecommendedWatcher, RecursiveMode,
-};
+use notify_debouncer_full::notify::{self, ErrorKind, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{
-    DebounceEventResult, DebouncedEvent, Debouncer, NoCache, new_debouncer_opt,
+    Config, DebounceEventResult, DebouncedEvent, Debouncer, NoCache, new_debouncer_opt,
 };
 
 use twigo_panic::inject;
@@ -56,11 +54,11 @@ impl Watch {
         let (events, received) = mpsc::channel::<DebounceEventResult>();
         let mut watched = Watched {
             debouncer: new_debouncer_opt(
-                DEBOUNCE,
-                Some(DEBOUNCE),
+                Config::default()
+                    .with_timeout(DEBOUNCE)
+                    .with_tick_rate(DEBOUNCE),
                 events,
                 NoCache,
-                notify::Config::default(),
             )?,
             dirs: HashSet::new(),
             targets: HashSet::new(),
@@ -183,18 +181,16 @@ fn unseen(
 
 /// Whether the events change a source file or a watched directory, or say
 /// that events were lost, as an overflowing inotify queue does. Reads do
-/// not count: inotify reports every open, Twigo's own loads among them.
+/// not count: the debouncer's default asks for no access events, which
+/// inotify would report for every open, Twigo's own loads among them.
 fn touches(events: &[DebouncedEvent], targets: &HashSet<PathBuf>, dirs: &HashSet<PathBuf>) -> bool {
-    events
-        .iter()
-        .filter(|event| !matches!(event.kind, EventKind::Access(_)))
-        .any(|event| {
-            event.need_rescan()
-                || event
-                    .paths
-                    .iter()
-                    .any(|path| targets.contains(path) || dirs.contains(path))
-        })
+    events.iter().any(|event| {
+        event.need_rescan()
+            || event
+                .paths
+                .iter()
+                .any(|path| targets.contains(path) || dirs.contains(path))
+    })
 }
 
 /// The directories to watch for `file`, canonical as the OS reports event
@@ -233,9 +229,9 @@ fn closest(path: &Path) -> Option<(PathBuf, PathBuf)> {
 mod tests {
     use std::time::Instant;
 
-    use notify_debouncer_full::notify::Event;
     use notify_debouncer_full::notify::event::Flag;
-    use notify_debouncer_full::notify::event::{AccessKind, AccessMode, ModifyKind, RemoveKind};
+    use notify_debouncer_full::notify::event::{ModifyKind, RemoveKind};
+    use notify_debouncer_full::notify::{Event, EventKind};
 
     use super::*;
 
@@ -280,13 +276,10 @@ mod tests {
     }
 
     #[test]
-    fn reads_never_count_and_changes_do() {
+    fn only_changes_of_a_source_file_or_a_watched_directory_count() {
         let targets = HashSet::from([PathBuf::from("/home/.kube/config")]);
         let dirs = HashSet::from([PathBuf::from("/home/.kube")]);
         let touched = |kind, path| touches(&[event(kind, path)], &targets, &dirs);
-        let open = EventKind::Access(AccessKind::Open(AccessMode::Any));
-        assert!(!touched(open, "/home/.kube/config"));
-        assert!(!touched(open, "/home/.kube"));
         assert!(touched(
             EventKind::Modify(ModifyKind::Any),
             "/home/.kube/config"

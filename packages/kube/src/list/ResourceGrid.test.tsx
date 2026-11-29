@@ -9,7 +9,7 @@ import {
 import { useCallback } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ListBatch, RequestOf, Row } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { createMockBackend, SCRAPE_MS } from "@twigo/protocol/testing";
 import {
   hoverIcons,
   mountKube,
@@ -682,6 +682,7 @@ test("Status keeps the room that Ready's value takes when the person sized it, a
 });
 
 test("a sort by a column the width has dropped stays, and the Name header says so until the column is back", async () => {
+  vi.setSystemTime(Math.floor(Date.now() / SCRAPE_MS) * SCRAPE_MS);
   await openList();
   fireEvent.click(within(header("Memory")).getByRole("button"));
   await settle();

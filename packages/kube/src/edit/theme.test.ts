@@ -27,8 +27,8 @@ const COLOURS = {
   "editorBracketHighlight.foreground1": "content",
   "editor.findMatchBackground": "mark-current",
   "editor.findMatchHighlightBackground": "mark",
-  "editor.findMatchHighlightForeground": "mark-current-foreground",
-  "editor.findMatchForeground": "content",
+  "editor.findMatchForeground": "mark-current-foreground",
+  "editor.findMatchHighlightForeground": "content",
 };
 const COMMENT = "support";
 const TOKENS = [...new Set([...Object.values(COLOURS), COMMENT])];

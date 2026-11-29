@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { EditorShownContext } from "@twigo/workbench";
 import {
@@ -145,8 +145,10 @@ test("the diff against the server tells the working copy what it read, so that K
     { wrapper: inWorkbench(workbench) },
   );
   const diff = (await screen.findByTestId("diff")).textContent;
+  await waitFor(() => {
+    expect(edits.copies.live(POD)).not.toBe(older);
+  });
   const seen = edits.copies.live(POD);
-  expect(seen).not.toBe(older);
   expect(diff.split("---\n")[1]).toBe(yamlOfJson(seen ?? ""));
   expect(edits.copies.serverChanged(POD)).toBe(true);
 

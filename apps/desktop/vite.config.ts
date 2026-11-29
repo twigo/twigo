@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => ({
     alias: {
       // @todo: drop this alias once monaco-worker-manager imports
       // `monaco-editor/editor/editor.worker`: its 2.0.1, the latest, asks
-      // for the path below, which Monaco 0.57's `exports` no longer maps
+      // for the path below, which Monaco 0.58's `exports` do not map
       // (`./*.js` is `./esm/vs/*.js`), so monaco-yaml's worker would not build.
       "monaco-editor/esm/vs/editor/editor.worker.js":
         "monaco-editor/editor/editor.worker",
