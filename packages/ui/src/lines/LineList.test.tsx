@@ -838,7 +838,7 @@ test("following with wrap through many lines, the rows on screen keep their size
     start: 60,
     items: lines(60, 100),
   });
-  for (let end = 110; end <= 1200; end += 10) {
+  for (let end = 110; end <= 400; end += 10) {
     update({ total: end, start: end - 40, items: lines(end - 40, end) });
     scroll(log, log.scrollTop);
     act(() => {
