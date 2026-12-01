@@ -21,15 +21,14 @@ use nix::errno::Errno;
 use nix::sys::signal::Signal;
 use pty_process::{Pty, Size};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent};
 use twigo_log::Repeats;
 use twigo_panic::contain;
 
-use crate::flow::{FRAME_MAX, Flow};
-use crate::shell::{Frame, INPUT_QUEUE};
+use crate::console::{Ask, Commands, Frame, Handle, Heard, Out, Source, pump};
+use crate::flow::FRAME_MAX;
 use hangup::{Hangup, Then};
 
 /// How long output may still come once the program exited, from a job that
@@ -50,21 +49,12 @@ pub struct Spec {
 pub struct Terminal {
     parked: Mutex<Option<Parked>>,
     running: Mutex<Option<Running>>,
-    input: mpsc::Sender<Vec<u8>>,
-    acks: watch::Sender<u64>,
-    size: watch::Sender<(u16, u16)>,
+    handle: Handle,
 }
 
 struct Parked {
     spec: Spec,
     commands: Commands,
-}
-
-/// What the terminal is told by the webview.
-struct Commands {
-    input: mpsc::Receiver<Vec<u8>>,
-    acks: watch::Receiver<u64>,
-    size: watch::Receiver<(u16, u16)>,
 }
 
 struct Running {
@@ -74,22 +64,11 @@ struct Running {
 
 impl Terminal {
     pub fn park(spec: Spec) -> Self {
-        let (input, input_rx) = mpsc::channel(INPUT_QUEUE);
-        let (acks, acks_rx) = watch::channel(0);
-        let (size, size_rx) = watch::channel((0, 0));
+        let (handle, commands) = Handle::new();
         Self {
-            parked: Mutex::new(Some(Parked {
-                spec,
-                commands: Commands {
-                    input: input_rx,
-                    acks: acks_rx,
-                    size: size_rx,
-                },
-            })),
+            parked: Mutex::new(Some(Parked { spec, commands })),
             running: Mutex::default(),
-            input,
-            acks,
-            size,
+            handle,
         }
     }
 
@@ -109,7 +88,7 @@ impl Terminal {
                 "this terminal has started already",
             ));
         };
-        self.size.send_replace((cols, rows));
+        self.handle.resize(cols, rows);
         let spawned = match spawn::spawn(&spec, Size::new(rows, cols)) {
             Ok(spawned) => spawned,
             Err(error) => {
@@ -131,9 +110,13 @@ impl Terminal {
                 if !send(Frame::Event(ShellEvent::Running)) {
                     return;
                 }
-                if contain("terminal", run(pty, slave, &hangup, commands, &mut send))
-                    .await
-                    .is_err()
+                let source = Local::new(pty, slave, &hangup);
+                if contain(
+                    "terminal",
+                    pump(source, commands, std::future::pending(), &mut send),
+                )
+                .await
+                .is_err()
                 {
                     hangup.hang_up(Then::Kill);
                     send(Frame::Event(ShellEvent::Ended {
@@ -151,20 +134,16 @@ impl Terminal {
     /// Queues what the person typed, waiting while it is full, so a paste
     /// never outruns the program. Nothing is sent once it has ended.
     pub fn input(&self, data: Vec<u8>) -> impl Future<Output = ()> + Send + use<> {
-        let input = self.input.clone();
-        async move {
-            let _ = input.send(data).await;
-        }
+        self.handle.input(data)
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
-        self.size.send_replace((cols, rows));
+        self.handle.resize(cols, rows);
     }
 
     /// Counts what the terminal has parsed.
     pub fn ack(&self, bytes: u32) {
-        self.acks
-            .send_modify(|total| *total = total.saturating_add(u64::from(bytes)));
+        self.handle.ack(bytes);
     }
 
     /// Hangs up at once and kills nothing later, as the app quits: the
@@ -237,121 +216,93 @@ impl Drop for Failures {
     }
 }
 
-/// Runs the program until it exits: output goes out by [`Flow`], and input
-/// and resizes stay live while output is stopped. Then what the pty still
-/// holds goes out, as flow allows, until a read would block or [`DRAIN`]
-/// after the exit; Twigo's side of the pty closes, so a job left writing
-/// meets a closed terminal, and the end comes last.
-async fn run(
-    mut pty: Pty,
+/// A program on a pty, as the console reads it.
+struct Local<'a> {
+    pty: Pty,
     slave: OwnedFd,
-    hangup: &Hangup,
-    commands: Commands,
-    mut send: impl FnMut(Frame) -> bool,
-) {
-    let Commands {
-        mut input,
-        mut acks,
-        mut size,
-    } = commands;
-    let mut flow = Flow::default();
-    let mut buffer = vec![0; FRAME_MAX];
-    let mut seen_acks = *acks.borrow_and_update();
-    let mut writing: Vec<u8> = Vec::new();
-    let mut failures = Failures::default();
-    // Twigo holds a slave of its own, so the end of the output is the exit,
-    // never a read's end.
-    let mut readable = true;
+    hangup: &'a Hangup,
+    buffer: Vec<u8>,
+    failures: Failures,
+    /// Twigo holds a slave of its own, so the end of the output is the exit,
+    /// never a read's end.
+    readable: bool,
+}
 
-    macro_rules! out {
-        ($frames:expr) => {
-            for frame in $frames {
-                if !send(Frame::Output(frame)) {
-                    return;
-                }
-            }
-        };
+impl<'a> Local<'a> {
+    fn new(pty: Pty, slave: OwnedFd, hangup: &'a Hangup) -> Self {
+        Self {
+            pty,
+            slave,
+            hangup,
+            buffer: vec![0; FRAME_MAX],
+            failures: Failures::default(),
+            readable: true,
+        }
     }
-    macro_rules! acked {
-        ($changed:expr) => {{
-            if $changed.is_err() {
-                return;
-            }
-            let total = *acks.borrow_and_update();
-            flow.ack(total - seen_acks);
-            seen_acks = total;
-        }};
-    }
+}
 
-    let exited = {
-        let (mut reader, mut writer) = pty.split();
+impl Source for Local<'_> {
+    type Over = std::io::Result<ExitStatus>;
+
+    async fn next(&mut self, ask: Ask<'_>) -> Heard<'_, Self::Over> {
+        let (mut reader, mut writer) = self.pty.split();
+        if let Some((cols, rows)) = ask.resize {
+            self.failures.resize(&writer.resize(Size::new(rows, cols)));
+            return Heard::Resized;
+        }
         loop {
-            let reading = readable && flow.reading();
-            let due = flow.due();
             tokio::select! {
-                read = reader.read(&mut buffer), if reading => match read {
-                    Ok(n) if n > 0 => out!(flow.read(&buffer[..n], Instant::now())),
-                    _ => readable = false,
+                read = reader.read(&mut self.buffer), if ask.read && self.readable => match read {
+                    Ok(n) if n > 0 => return Heard::Output(&self.buffer[..n]),
+                    _ => self.readable = false,
                 },
-                exited = hangup.exit() => break exited,
-                () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-                    out!(flow.flush(Instant::now()));
-                }
-                changed = acks.changed() => acked!(changed),
-                data = input.recv(), if writing.is_empty() => match data {
-                    Some(data) => writing = data,
-                    None => return,
-                },
-                written = writer.write(&writing), if !writing.is_empty() => {
-                    failures.write(&written);
-                    match written {
-                        Ok(n) => { writing.drain(..n); }
-                        Err(_) => writing.clear(),
-                    }
-                }
-                changed = size.changed() => {
-                    if changed.is_err() {
-                        return;
-                    }
-                    let (cols, rows) = *size.borrow_and_update();
-                    failures.resize(&writer.resize(Size::new(rows, cols)));
+                exited = self.hangup.exit() => return Heard::Over(exited),
+                written = writer.write(ask.write), if !ask.write.is_empty() => {
+                    self.failures.write(&written);
+                    return Heard::Wrote(written);
                 }
             }
-        }
-    };
-    let end = match exited {
-        Ok(status) => ending(status),
-        Err(error) => ShellEnd::Failed {
-            error: IpcError::new(
-                ErrorCode::TerminalWaitFailed,
-                format!("could not learn how the shell ended: {error}"),
-            ),
-        },
-    };
-
-    let deadline = Instant::now() + DRAIN;
-    while readable && Instant::now() < deadline {
-        if flow.reading() {
-            match nix::unistd::read(pty.as_fd(), &mut buffer) {
-                Ok(n) if n > 0 => out!(flow.read(&buffer[..n], Instant::now())),
-                Err(Errno::EINTR) => {}
-                // EAGAIN once it has given all that was written.
-                _ => break,
-            }
-            continue;
-        }
-        let due = flow.due();
-        tokio::select! {
-            changed = acks.changed() => acked!(changed),
-            () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-                out!(flow.flush(Instant::now()));
-            }
-            () = sleep_until(deadline) => break,
         }
     }
-    out!(flow.flush(Instant::now()));
-    drop((pty, slave));
-    send(Frame::Event(ShellEvent::Ended { end }));
+
+    /// What the pty still holds goes out, as flow allows, until a read would
+    /// block or [`DRAIN`] after the exit; Twigo's side of the pty closes, so a
+    /// job left writing meets a closed terminal, and the end comes last.
+    async fn finish<F: FnMut(Frame) -> bool + Send>(
+        mut self,
+        exited: Self::Over,
+        out: &mut Out<F>,
+    ) -> Option<ShellEnd> {
+        let end = match exited {
+            Ok(status) => ending(status),
+            Err(error) => ShellEnd::Failed {
+                error: IpcError::new(
+                    ErrorCode::TerminalWaitFailed,
+                    format!("could not learn how the shell ended: {error}"),
+                ),
+            },
+        };
+
+        let deadline = Instant::now() + DRAIN;
+        while self.readable && Instant::now() < deadline {
+            if out.reading() {
+                match nix::unistd::read(self.pty.as_fd(), &mut self.buffer) {
+                    Ok(n) if n > 0 => out.read(&self.buffer[..n])?,
+                    Err(Errno::EINTR) => {}
+                    // EAGAIN once it has given all that was written.
+                    _ => break,
+                }
+                continue;
+            }
+            tokio::select! {
+                settled = out.settle() => settled?,
+                () = sleep_until(deadline) => break,
+            }
+        }
+        out.flush()?;
+        drop((self.pty, self.slave));
+        Some(end)
+    }
 }
 
 fn ending(status: ExitStatus) -> ShellEnd {
