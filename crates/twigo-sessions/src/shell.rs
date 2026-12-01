@@ -15,8 +15,8 @@ use futures::{FutureExt, Stream, StreamExt};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use tokio::io::{AsyncWriteExt, SimplexStream, WriteHalf};
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 use tokio_util::io::ReaderStream;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent};
 use twigo_kube::client::{Actor, Clients, Waiting};
 use twigo_panic::contain;
@@ -73,7 +73,7 @@ impl Spec {
 /// dropped.
 pub struct Session {
     parked: Mutex<Option<Parked>>,
-    task: Mutex<Option<JoinHandle<()>>>,
+    _task: Mutex<Option<AbortOnDropHandle<()>>>,
     handle: Handle,
 }
 
@@ -108,7 +108,7 @@ impl Session {
                 relocked,
                 commands,
             })),
-            task: Mutex::default(),
+            _task: Mutex::default(),
             handle,
         }
     }
@@ -129,8 +129,8 @@ impl Session {
             ));
         };
         self.handle.resize(cols, rows);
-        let task = tokio::spawn(serve(parked, send));
-        *self.task.lock().expect("shell lock") = Some(task);
+        let task = AbortOnDropHandle::new(tokio::spawn(serve(parked, send)));
+        *self._task.lock().expect("shell lock") = Some(task);
         Ok(())
     }
 
@@ -147,14 +147,6 @@ impl Session {
     /// Counts what the terminal has parsed.
     pub fn ack(&self, bytes: u32) {
         self.handle.ack(bytes);
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        if let Some(task) = self.task.lock().expect("shell lock").take() {
-            task.abort();
-        }
     }
 }
 

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{Discovered, IpcError};
 use twigo_kube::discovery::Cache;
 use twigo_kube::kubeconfig::Fingerprint;
@@ -106,7 +106,7 @@ pub struct Followed {
     resources: watch::Receiver<Option<Discovered>>,
     api: watch::Receiver<Api>,
     retry: Retry,
-    task: JoinHandle<()>,
+    _task: AbortOnDropHandle<()>,
 }
 
 impl Followed {
@@ -114,7 +114,7 @@ impl Followed {
         let retry = follower.retry();
         let (found, resources) = watch::channel(None);
         let (served, api) = watch::channel(kept.map_or(Api::Absent, |kept| kept.api));
-        let task = tokio::spawn(async move {
+        let task = AbortOnDropHandle::new(tokio::spawn(async move {
             if twigo_panic::contain(ITEM, follow(follower, kept, &slot, &served, &found))
                 .await
                 .is_err()
@@ -123,12 +123,12 @@ impl Followed {
                     error: IpcError::panicked("following this context's resources"),
                 }));
             }
-        });
+        }));
         Self {
             resources,
             api,
             retry,
-            task,
+            _task: task,
         }
     }
 
@@ -181,12 +181,6 @@ async fn follow(
             *found = Some(discovered);
             changed
         });
-    }
-}
-
-impl Drop for Followed {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

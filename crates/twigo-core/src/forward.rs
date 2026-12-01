@@ -13,8 +13,8 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
+use tokio_util::task::AbortOnDropHandle;
 use twigo_cache::hub::Hub;
 use twigo_ipc::{
     BusyWhy, ErrorCode, Forward, ForwardEvent, ForwardId, ForwardPort, ForwardPorts,
@@ -62,15 +62,10 @@ impl Key {
 }
 
 struct Run {
+    /// First, so it is aborted before the forward ends and changes the status it follows.
+    _pump: AbortOnDropHandle<()>,
     data: data::Forward,
     status: watch::Receiver<data::Status>,
-    pump: JoinHandle<()>,
-}
-
-impl Drop for Run {
-    fn drop(&mut self) {
-        self.pump.abort();
-    }
 }
 
 struct Entry {
@@ -392,9 +387,9 @@ impl Forwards {
             }
         }));
         Ok(Run {
+            _pump: AbortOnDropHandle::new(pump),
             data: forward,
             status,
-            pump,
         })
     }
 

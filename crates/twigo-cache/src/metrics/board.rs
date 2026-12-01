@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::{Semaphore, watch};
-use tokio::task::JoinHandle;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{ErrorCode, ErrorKind, MetricsState};
 use twigo_log::Repeats;
 
@@ -170,7 +170,7 @@ struct Request {
     answer: Option<Answer>,
     /// A reader asked for the scope, which restarts the task a credential failure ended.
     again: watch::Sender<()>,
-    task: JoinHandle<()>,
+    _task: AbortOnDropHandle<()>,
 }
 
 impl State {
@@ -205,12 +205,6 @@ impl Request {
         self.answer
             .as_ref()
             .is_none_or(|answer| answer.health == MetricsState::Ready)
-    }
-}
-
-impl Drop for Request {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 
@@ -374,7 +368,11 @@ impl Board {
                 Request {
                     answer: None,
                     again,
-                    task: tokio::spawn(poll(Arc::clone(self), scope, heard)),
+                    _task: AbortOnDropHandle::new(tokio::spawn(poll(
+                        Arc::clone(self),
+                        scope,
+                        heard,
+                    ))),
                 }
             });
         }

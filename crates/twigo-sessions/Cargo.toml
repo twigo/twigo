@@ -31,7 +31,7 @@ regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
-tokio-util = { workspace = true, features = ["io"] }
+tokio-util = { workspace = true, features = ["io", "rt"] }
 tracing.workspace = true
 twigo-cache.workspace = true
 twigo-ipc.workspace = true

@@ -33,8 +33,9 @@ use backon::ExponentialBackoff;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, sleep_until};
+use tokio_util::task::AbortOnDropHandle;
 use twigo_cache::hub::{Hub, backoff};
 use twigo_ipc::{ErrorCode, ForwardState, Gvr, IpcError};
 use twigo_kinds::{
@@ -208,12 +209,13 @@ enum Control {
 
 /// A forward, which closes its port and its connections when dropped.
 pub struct Forward {
+    /// First, so it is aborted before the channels it listens on close.
+    task: AbortOnDropHandle<()>,
     shared: Arc<Shared>,
     status: watch::Receiver<Status>,
     control: mpsc::UnboundedSender<Control>,
     /// Where its listeners send what they accept.
     sockets: mpsc::Sender<Socket>,
-    task: JoinHandle<()>,
     accepting: Option<Accepting>,
 }
 
@@ -285,20 +287,20 @@ impl Forward {
             failed_after: 0,
             cut: 0,
         };
-        let task = tokio::spawn({
+        let task = AbortOnDropHandle::new(tokio::spawn({
             let shared = Arc::clone(&shared);
             async move {
                 if contain("forward", supervisor.run()).await.is_err() {
                     shared.fail_for_good(IpcError::panicked("this forward"));
                 }
             }
-        });
+        }));
         Self {
+            task,
             shared,
             status: status_rx,
             control,
             sockets: sender,
-            task,
             accepting,
         }
     }
@@ -372,12 +374,6 @@ impl Forward {
             let _ = handled.await;
         }
         .boxed()
-    }
-}
-
-impl Drop for Forward {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

@@ -38,6 +38,7 @@ use kube::api::PostParams;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{self as ipc, Access, ErrorKind, IpcError, PartState, Parts, ViewState};
 use twigo_kinds::{Resource, Scope, segment};
 use twigo_kube::client::Clients;
@@ -135,16 +136,14 @@ struct Registry {
 
 impl Registry {
     fn take(&mut self, key: &Key) {
-        if let Some(entry) = self.entries.remove(key) {
-            entry.task.abort();
-        }
+        self.entries.remove(key);
     }
 }
 
 struct Entry {
     upstream: Arc<dyn Running>,
     state: watch::Receiver<ViewState>,
-    task: JoinHandle<()>,
+    task: AbortOnDropHandle<()>,
     run: u64,
     subscribers: usize,
     /// Subscriptions it serves without being held, each told to move off
@@ -555,8 +554,8 @@ impl Hub {
                     if upstream.ended() {
                         upstream.restart();
                         entry.run = run;
-                        let task = self.spawn(key, Arc::clone(&upstream), run);
-                        std::mem::replace(&mut entry.task, task).abort();
+                        entry.task =
+                            AbortOnDropHandle::new(self.spawn(key, Arc::clone(&upstream), run));
                     }
                     upstream.retry();
                     upstream
@@ -566,7 +565,7 @@ impl Hub {
                     let entry = Entry {
                         upstream: Arc::clone(&upstream) as Arc<dyn Running>,
                         state: upstream.state(),
-                        task: self.spawn(key, Arc::clone(&upstream), run),
+                        task: AbortOnDropHandle::new(self.spawn(key, Arc::clone(&upstream), run)),
                         run,
                         subscribers: 1,
                         borrowers: HashMap::new(),
@@ -791,16 +790,6 @@ impl Hub {
             }),
         };
         tokio::spawn(upstream::run(env, key.spec(), decoder, upstream))
-    }
-}
-
-impl Drop for Inner {
-    /// Its upstreams go with it.
-    fn drop(&mut self) {
-        let registry = self.registry.get_mut().expect("hub lock");
-        for entry in registry.entries.values() {
-            entry.task.abort();
-        }
     }
 }
 

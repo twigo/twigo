@@ -5609,6 +5609,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "slab",
@@ -6025,6 +6026,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tower",
  "tracing",
  "twigo-ipc",
@@ -6245,6 +6247,7 @@ dependencies = [
  "objc2-io-kit",
  "objc2-system-configuration",
  "tokio",
+ "tokio-util",
  "tracing",
  "zbus",
 ]

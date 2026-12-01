@@ -32,8 +32,8 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use tokio::sync::Notify;
-use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, sleep_until};
+use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{IpcError, ListBatch, ViewState};
 use twigo_panic::contain;
 
@@ -69,7 +69,7 @@ impl Source for Subscription<Row> {
 /// A running list: dropping it ends its task and its subscription.
 pub struct Batcher {
     control: Arc<Control>,
-    task: JoinHandle<()>,
+    _task: AbortOnDropHandle<()>,
 }
 
 #[derive(Default)]
@@ -106,15 +106,18 @@ impl Batcher {
         send: impl FnMut(ListBatch) -> bool + Send + 'static,
     ) -> Self {
         let control = Arc::new(Control::default());
-        let task = tokio::spawn(serve(
+        let task = AbortOnDropHandle::new(tokio::spawn(serve(
             item,
             source,
             spec,
             metrics,
             Arc::clone(&control),
             send,
-        ));
-        Self { control, task }
+        )));
+        Self {
+            control,
+            _task: task,
+        }
     }
 
     /// The rows from `start` up to `end`, exclusive, flushed without
@@ -146,12 +149,6 @@ impl Batcher {
     pub fn ack(&self, seq: u32) {
         self.control.pending.lock().expect("batcher lock").acked = Some(seq);
         self.control.wake.notify_one();
-    }
-}
-
-impl Drop for Batcher {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

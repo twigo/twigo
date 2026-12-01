@@ -47,7 +47,7 @@ shlex.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls.workspace = true
-tokio-util.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
 tower = { workspace = true, optional = true }
 tracing.workspace = true
 twigo-apply.workspace = true

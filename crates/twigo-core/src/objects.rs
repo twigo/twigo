@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use futures::FutureExt;
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
-use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_cache::batcher::FLUSH;
 use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
@@ -38,7 +38,7 @@ thread_local! {
 pub struct Opened {
     context: Arc<str>,
     control: Arc<Control>,
-    task: JoinHandle<()>,
+    _task: AbortOnDropHandle<()>,
 }
 
 #[derive(Default)]
@@ -73,7 +73,7 @@ impl Opened {
     ) -> Self {
         let control = Arc::new(Control::default());
         let context = target.context.as_str().into();
-        let task = tokio::spawn(serve(
+        let task = AbortOnDropHandle::new(tokio::spawn(serve(
             hub,
             target,
             object,
@@ -81,11 +81,11 @@ impl Opened {
             metrics,
             Arc::clone(&control),
             send,
-        ));
+        )));
         Self {
             context,
             control,
-            task,
+            _task: task,
         }
     }
 
@@ -150,12 +150,6 @@ fn values_of(object: &Value, keys: &[String]) -> Result<Vec<Option<String>>, Ipc
         .iter()
         .map(|key| object["data"][key].as_str().map(str::to_owned))
         .collect())
-}
-
-impl Drop for Opened {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
 }
 
 /// What a batch should carry once its part is shown.

@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
-use tokio::task::JoinHandle;
 use tokio::time::Instant;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_cache::hub::Hub;
 use twigo_ipc::{IpcError, LogSource, StreamState};
 use twigo_panic::contain;
@@ -40,7 +40,7 @@ pub const EVENTS: usize = LIMITS.entries;
 struct Running {
     /// The id its events come under, its own in the session.
     id: u64,
-    task: Task,
+    task: AbortOnDropHandle<()>,
     /// Tells it its pod; dropped, it lets the stream end once its read
     /// does.
     pod: watch::Sender<Arc<Value>>,
@@ -52,21 +52,12 @@ struct Running {
 /// and what it said is taken, which may come after.
 struct Stopped {
     id: u64,
-    task: Task,
+    task: AbortOnDropHandle<()>,
     /// Its pod's uid.
     uid: Arc<str>,
     origin: Arc<Origin>,
     /// Until when the stream of a pod that left may finish its read.
     finishing: Option<Instant>,
-}
-
-/// A stream's task, ended when dropped.
-struct Task(JoinHandle<()>);
-
-impl Drop for Task {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 
 /// What the streams said since the last look.
@@ -91,7 +82,7 @@ pub struct Streams {
     stopped: Vec<Stopped>,
     /// The streams of an old source, aborted, which keep their places until
     /// their tasks have ended; what they said goes.
-    ending: Vec<Task>,
+    ending: Vec<AbortOnDropHandle<()>>,
     /// Streams that read all there was, with their last state.
     finished: HashMap<Key, StreamState>,
     /// Counts the streams started, which gives each its id, so the events
@@ -124,7 +115,7 @@ impl Streams {
         self.ending
             .extend(old.chain(self.stopped.drain(..).map(|stopped| stopped.task)));
         for task in &self.ending {
-            task.0.abort();
+            task.abort();
         }
         self.finished.clear();
     }
@@ -220,7 +211,7 @@ impl Streams {
         let stopped = self.stopped.iter().map(|stopped| &stopped.task);
         stopped
             .chain(&self.ending)
-            .filter(|task| !task.0.is_finished())
+            .filter(|task| !task.is_finished())
             .count()
     }
 
@@ -256,7 +247,7 @@ impl Streams {
             key,
             Running {
                 id,
-                task: Task(task),
+                task: AbortOnDropHandle::new(task),
                 pod: sender,
                 state: StreamState::Connecting,
                 origin,
@@ -275,7 +266,7 @@ impl Streams {
             return false;
         };
         if !left {
-            task.0.abort();
+            task.abort();
         }
         self.stopped.push(Stopped {
             id,
@@ -299,7 +290,7 @@ impl Streams {
         let now = Instant::now();
         for stopped in &self.stopped {
             if stopped.finishing.is_some_and(|until| until <= now) {
-                stopped.task.0.abort();
+                stopped.task.abort();
             }
         }
         // A stream whose task has ended has said all it will, and frees its
@@ -307,17 +298,17 @@ impl Streams {
         let done: Vec<Key> = self
             .running
             .iter()
-            .filter(|(_, running)| running.task.0.is_finished())
+            .filter(|(_, running)| running.task.is_finished())
             .map(|(key, _)| key.clone())
             .collect();
         let ended: Vec<u64> = self
             .stopped
             .iter()
-            .filter(|stopped| stopped.task.0.is_finished())
+            .filter(|stopped| stopped.task.is_finished())
             .map(|stopped| stopped.id)
             .collect();
         let ending = self.ending.len();
-        self.ending.retain(|task| !task.0.is_finished());
+        self.ending.retain(|task| !task.is_finished());
         taken.freed = !ended.is_empty() || self.ending.len() < ending;
         while let Ok((id, event)) = self.incoming.try_recv() {
             let key = self
