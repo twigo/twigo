@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { PanelBottom } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { useEditorShown } from "../react";
 import { click, nameOf, tabOf, tabsIn, testWorkbench } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
@@ -24,8 +25,8 @@ function Shown({ uri }: { uri: string }) {
   return null;
 }
 
-async function mounted() {
-  const workbench = await testWorkbench();
+async function mounted(backend = createMockBackend("ready")) {
+  const workbench = await testWorkbench("ready", backend);
   workbench.editors.register({
     id: "test.note",
     kind: "note",
@@ -603,6 +604,30 @@ test("the panel's layout comes back with its space", async () => {
   expect(workbench.spaces.state(space()).parts.panel.visible).toBe(true);
   render(<WorkbenchView workbench={workbench} />);
   expect(tabsIn("panel")).toEqual(["twigo://prod-eu/session/x"]);
+});
+
+test("the layouts of both areas come back from what was stored, as a restart reads them", async () => {
+  const backend = createMockBackend("ready");
+  const first = await mounted(backend);
+  act(() => {
+    first.editors.open("twigo://prod-eu/note/a", { preview: false });
+    first.editors.open("twigo://prod-eu/note/b", { preview: false });
+    first.editors.open("twigo://prod-eu/session/x");
+    first.editors.open("twigo://prod-eu/session/y");
+  });
+  await act(() => Promise.resolve());
+  cleanup();
+  await first.workbench.state.settled();
+
+  await mounted(backend);
+  expect(tabsIn("editor")).toEqual([
+    "twigo://prod-eu/note/a",
+    "twigo://prod-eu/note/b",
+  ]);
+  expect(tabsIn("panel")).toEqual([
+    "twigo://prod-eu/session/x",
+    "twigo://prod-eu/session/y",
+  ]);
 });
 
 test("an editor that opens in the editor area restores a maximized panel", async () => {

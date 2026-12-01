@@ -230,11 +230,24 @@ export class Spaces {
     if (!state) {
       const read = <K extends keyof SpaceState>(key: K) =>
         this.store.get(id, KEYS[key]);
+      const layout = (key: "editors" | "panelEditors") => {
+        if (this.store.unreadable(id, KEYS[key])) {
+          this.backend
+            .invoke("diagnostics_log", {
+              level: "warn",
+              message: `left out a saved layout that does not read (${key})`,
+              stack: null,
+              source: "layout",
+            })
+            .catch(() => undefined);
+        }
+        return read(key);
+      };
       const chosen = this.store.has(id, KEYS.namespaces);
       if (!chosen) this.#unscoped.add(id);
       state = {
-        editors: read("editors"),
-        panelEditors: read("panelEditors"),
+        editors: layout("editors"),
+        panelEditors: layout("panelEditors"),
         parts: read("parts"),
         placement: read("placement"),
         namespaces: chosen ? read("namespaces") : this.#startsOn(id),

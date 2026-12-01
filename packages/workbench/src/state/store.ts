@@ -58,6 +58,16 @@ export class StateStore {
     return this.#read(scope, key) !== undefined;
   }
 
+  /** Whether something is stored under `key` that its version, migrations and schema do not read. */
+  unreadable<T, S extends KeyScope>(
+    scope: ScopeOf<S>,
+    key: StateKey<T, S>,
+  ): boolean {
+    return (
+      this.#values(scope).has(key.name) && this.#read(scope, key) === undefined
+    );
+  }
+
   /** Stores `value` under `key` at its version; `undefined` stores `null`. */
   set<T, S extends KeyScope>(
     scope: ScopeOf<S>,

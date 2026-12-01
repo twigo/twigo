@@ -156,6 +156,37 @@ test.each([
   },
 );
 
+test("a stored layout of either area that does not read is logged once each, however often the space's state is read, and a space with none stored logs nothing", async () => {
+  const backend = createMockBackend("ready");
+  const unreadable = JSON.stringify({ version: 1, value: { grid: 3 } });
+  await backend.invoke(
+    "state_set",
+    ["editors", "panelEditors"].map((key) => ({
+      space: "prod-eu",
+      key,
+      value: unreadable,
+    })),
+  );
+  const invoke = vi.spyOn(backend, "invoke");
+  const workbench = await testWorkbench("ready", backend);
+  for (const space of ["prod-eu", "prod-eu", "staging"]) {
+    workbench.spaces.state(space);
+  }
+  expect(
+    invoke.mock.calls.filter(([command]) => command === "diagnostics_log"),
+  ).toEqual(
+    ["editors", "panelEditors"].map((key) => [
+      "diagnostics_log",
+      {
+        level: "warn",
+        message: `left out a saved layout that does not read (${key})`,
+        stack: null,
+        source: "layout",
+      },
+    ]),
+  );
+});
+
 test.each(["stale", "note://b"])(
   "a saved editor whose address is %s, which does not parse, is left out of the restored layout and of what the space keeps, and the log is told",
   async (stale) => {
