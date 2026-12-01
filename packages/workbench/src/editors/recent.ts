@@ -1,4 +1,5 @@
 import type { Spaces } from "../spaces/store";
+import { parseAddress } from "./address";
 import type { Editors } from "./registry";
 
 export interface RecentEditor {
@@ -33,8 +34,11 @@ export class RecentEditors {
     return this.spaces.changes;
   }
 
+  /** Without the editors of an earlier build's scheme, which no longer parse. */
   list(space: string): readonly RecentEditor[] {
-    return this.spaces.state(space).recent;
+    return this.spaces
+      .state(space)
+      .recent.filter(({ uri }) => parseAddress(uri) !== undefined);
   }
 
   #record(): void {

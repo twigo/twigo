@@ -178,7 +178,7 @@ describe("in a wide editor", () => {
   test("the header shows the row's status as a pill, and its top owner and its node open", async () => {
     const workbench = await openList(
       createMockBackend("ready"),
-      "k8s-list://prod-eu/v1/pods?q=CrashLoopBackOff",
+      "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
     );
     fireEvent.click(rows()[0] ?? document.body);
     await settle();
@@ -194,21 +194,21 @@ describe("in a wide editor", () => {
     fireEvent.click(owner);
     await settle();
     expect(workbench.editors.active).toMatch(
-      new RegExp(`^k8s://prod-eu/apps/v1/deployments/[^/]+/${name}$`),
+      new RegExp(`^twigo://prod-eu/object/apps/v1/deployments/[^/]+/${name}$`),
     );
 
     const node = header.getByRole("button", { name: /^Node / });
     fireEvent.click(node);
     await settle();
     expect(workbench.editors.active).toMatch(
-      /^k8s:\/\/prod-eu\/\/v1\/nodes\/[^/]+$/,
+      /^twigo:\/\/prod-eu\/object\/\/v1\/nodes\/[^/]+$/,
     );
   });
 
   test("a kind whose list has no health column, and whose object says nothing, has no third line", async () => {
     await openList(
       createMockBackend("ready"),
-      "k8s-list://prod-eu/batch/v1/jobs",
+      "twigo://prod-eu/list/batch/v1/jobs",
     );
     fireEvent.click(rows()[0] ?? document.body);
     await settle();
@@ -339,7 +339,7 @@ describe("in a wide editor", () => {
 
     await openList(
       createMockBackend("ready"),
-      "k8s-list://prod-eu/v1/pods?q=CrashLoopBackOff",
+      "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
     );
     fireEvent.click(pod("CrashLoopBackOff", "0/1"));
     await settle(1);
@@ -383,7 +383,7 @@ describe("in a wide editor", () => {
         });
       },
     };
-    await openList(backend, "k8s-list://prod-eu/v1/pods?q=CrashLoopBackOff");
+    await openList(backend, "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff");
     const crashing = rows().find(
       (row) =>
         row.querySelector('[data-column="Status"]')?.textContent ===
@@ -469,7 +469,7 @@ describe("in a wide editor", () => {
         });
       },
     };
-    await openList(backend, "k8s-list://prod-eu/batch/v1/jobs");
+    await openList(backend, "twigo://prod-eu/list/batch/v1/jobs");
     const [first, second] = rows();
     said = nameOf(first);
     const line = () =>
@@ -586,7 +586,7 @@ describe("in a wide editor", () => {
         });
       },
     };
-    await openList(backend, "k8s-list://prod-eu/apps/v1/deployments");
+    await openList(backend, "twigo://prod-eu/list/apps/v1/deployments");
     const healthy = rows().find((row) =>
       /^(\d+)\/\1$/.test(
         row.querySelector('[data-column="Ready"]')?.textContent ?? "",
@@ -758,7 +758,7 @@ test("once the object has come, the measures a poll brings to the selected row d
   await vi.advanceTimersByTimeAsync(10);
   const workbench = await pending;
   const services = createServices(workbench);
-  const uri = "k8s-list://prod-eu/v1/pods";
+  const uri = "twigo://prod-eu/list/v1/pods";
   const name = "payments-api-7f9c8d6b5-h8lbx";
   const selected: Selected = {
     gvr: { group: "", version: "v1", resource: "pods" },
@@ -821,7 +821,7 @@ test("while the object has not come, the stand-in draws what a poll brings to th
   await vi.advanceTimersByTimeAsync(10);
   const workbench = await pending;
   const services = createServices(workbench);
-  const uri = "k8s-list://prod-eu/v1/pods";
+  const uri = "twigo://prod-eu/list/v1/pods";
   const name = "payments-api-7f9c8d6b5-h8lbx";
   const selected: Selected = {
     gvr: { group: "", version: "v1", resource: "pods" },
@@ -896,7 +896,7 @@ async function stopped(scenario: "listPanicked" | "objectPanicked") {
   const workbench = await pending;
   render(
     <Details
-      uri="k8s-list://prod-eu/v1/pods"
+      uri="twigo://prod-eu/list/v1/pods"
       selected={STOPPED_POD}
       space="prod-eu"
       services={createServices(workbench)}

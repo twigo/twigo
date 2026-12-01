@@ -14,7 +14,7 @@ import {
   useWorkbench,
 } from "@twigo/workbench";
 import { whereWords } from "../list/scope";
-import { pfUri } from "../uri";
+import { forwardUri } from "../uri";
 import { ForwardLine } from "./ForwardLine";
 import { forwardKeys, withForward } from "./keys";
 import type { Forwards } from "./service";
@@ -91,7 +91,7 @@ export function ForwardsView({
         forwards.select(space, forward.id);
       }}
       onActivate={(_, forward) => {
-        editors.open(pfUri({ space, id: forward.id }), {
+        editors.open(forwardUri({ space, id: forward.id }), {
           preview: true,
           preserveFocus: true,
         });

@@ -11,7 +11,7 @@ import {
   parseLogsUri,
   parseObjectUri,
   parseTerminalUri,
-  parseUntitledUri,
+  parseManifestUri,
   type ObjectInput,
 } from "./uri";
 
@@ -66,7 +66,7 @@ export function tabPaths(
     input && objectPath(input.space, input.gvr, input.namespace, input.name);
   const object = (uri: string) => at(parseObjectUri(uri));
   const manifest = (uri: string) => {
-    const input = parseUntitledUri(uri);
+    const input = parseManifestUri(uri);
     return input && path(input.space);
   };
 

@@ -5,6 +5,8 @@
 //! the app's exit.
 
 #[cfg(test)]
+mod addresses;
+#[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -53,12 +55,16 @@ const RESERVED: [&str; 2] = [FORWARDS, LAST_FORWARD];
 
 /// The webview's key for the namespaces a space is on
 /// (`packages/workbench/src/spaces/store.ts`), which the problem report
-/// hides by name.
+/// hides by name. The webview stores each key's value as `{"version": n,
+/// "value": ...}` (`packages/workbench/src/state/keys.ts`), and this reads
+/// only the version it knows, [`NAMESPACES_VERSION`].
 const NAMESPACES: &str = "namespaces";
+const NAMESPACES_VERSION: u32 = 1;
 
 /// The webview's key for the editors a space opened, as `{ uri, title }`
-/// (`packages/workbench/src/editors/recent.ts`).
+/// (`packages/workbench/src/editors/recent.ts`), read at [`RECENT_VERSION`].
 const RECENT: &str = "recent";
+const RECENT_VERSION: u32 = 1;
 
 #[derive(Debug, Default)]
 pub(crate) struct Named {
@@ -67,45 +73,100 @@ pub(crate) struct Named {
 }
 
 #[derive(Deserialize)]
+struct Stored<T> {
+    version: u32,
+    value: T,
+}
+
+fn stored<T: serde::de::DeserializeOwned>(value: &RawValue, version: u32) -> Option<T> {
+    serde_json::from_str::<Stored<T>>(value.get())
+        .ok()
+        .filter(|stored| stored.version == version)
+        .map(|stored| stored.value)
+}
+
+#[derive(Deserialize)]
 struct Recent {
     uri: String,
 }
 
-/// The namespace and the name of the object that an editor's URI opens,
-/// `k8s://<space>/<group>/<version>/<resource>[/<namespace>]/<name>`
-/// (`packages/kube/src/uri.ts`), each segment percent-encoded.
-fn object_of(uri: &str) -> Option<(Option<String>, String)> {
-    let decoded = |segment: &str| percent_decode_str(segment).decode_utf8_lossy().into_owned();
-    let segments: Vec<&str> = uri.strip_prefix("k8s://")?.split('/').collect();
-    match segments.as_slice() {
-        [_, _, _, _, name] => Some((None, decoded(name))),
-        [_, _, _, _, namespace, name] => Some((Some(decoded(namespace)), decoded(name))),
-        _ => None,
+/// An editor's address bound to a space, `twigo://<space>/<kind>/<rest>`
+/// (`packages/kube/src/uri.ts`), as far as the names it carries are read:
+/// its kind, the segments of its path after the kind, each percent-encoded,
+/// and its query. One of no space, an app page or a shared link, carries none.
+struct Address<'a> {
+    kind: String,
+    path: Vec<String>,
+    query: &'a str,
+}
+
+impl<'a> Address<'a> {
+    fn of(uri: &'a str) -> Option<Self> {
+        let (space, rest) = uri.strip_prefix("twigo://")?.split_once('/')?;
+        if space.is_empty() {
+            return None;
+        }
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let mut segments = path
+            .split('/')
+            .map(|segment| percent_decode_str(segment).decode_utf8_lossy().into_owned());
+        Some(Self {
+            kind: segments.next()?,
+            path: segments.collect(),
+            query,
+        })
+    }
+
+    fn of_kind(uri: &'a str, kinds: &[&str]) -> Option<Self> {
+        Self::of(uri).filter(|address| kinds.contains(&address.kind.as_str()))
     }
 }
 
-/// The editors a comparison's URI opens,
-/// `diff://<space>/objects?left=<uri>&right=<uri>` or
-/// `diff://edit/<kind>?editor=<uri>` (`packages/kube/src/uri.ts`).
+/// The namespace and the name of the object that an editor's address opens,
+/// `twigo://<space>/object/<group>/<version>/<resource>[/<namespace>]/<name>`.
+fn object_of(uri: &str) -> Option<(Option<String>, String)> {
+    let address = Address::of_kind(uri, &["object"])?;
+    let (version, resource, namespace, name) = match address.path.as_slice() {
+        [_, version, resource, name] => (version, resource, None, name),
+        [_, version, resource, namespace, name] => (version, resource, Some(namespace), name),
+        _ => return None,
+    };
+    if [version, resource, name]
+        .iter()
+        .any(|segment| segment.is_empty())
+        || namespace.is_some_and(|namespace| namespace.is_empty())
+    {
+        return None;
+    }
+    Some((namespace.cloned(), name.clone()))
+}
+
+/// The editors that a comparison's address opens,
+/// `twigo://<space>/diff/objects?left=<address>&right=<address>` or
+/// `twigo://<space>/diff/apply?editor=<address>`.
 fn compared(uri: &str) -> Vec<String> {
-    let query = uri
-        .strip_prefix("diff://")
-        .and_then(|rest| rest.split_once('?'))
-        .map_or("", |(_, query)| query);
-    form_urlencoded::parse(query.as_bytes())
-        .filter(|(key, _)| matches!(key.as_ref(), "left" | "right" | "editor"))
+    let Some(address) = Address::of_kind(uri, &["diff"]) else {
+        return Vec::new();
+    };
+    let wanted: &[&str] = match address.path.as_slice() {
+        [what] if what == "apply" || what == "server" => &["editor"],
+        [what] if what == "objects" => &["left", "right"],
+        _ => return Vec::new(),
+    };
+    form_urlencoded::parse(address.query.as_bytes())
+        .filter(|(key, _)| wanted.contains(&key.as_ref()))
         .map(|(_, uri)| uri.into_owned())
         .collect()
 }
 
-/// The namespaces a list's URI is scoped to,
-/// `k8s-list://<space>/[<group>/]<version>/<resource>?ns=a,b`.
+/// The namespaces that a list's address is scoped to,
+/// `twigo://<space>/list/[<group>/]<version>/<resource>?ns=a,b`, or a Helm
+/// list's, `twigo://<space>/helm-list?ns=a,b`.
 fn list_scope(uri: &str) -> Vec<String> {
-    let query = uri
-        .strip_prefix("k8s-list://")
-        .and_then(|rest| rest.split_once('?'))
-        .map_or("", |(_, query)| query);
-    form_urlencoded::parse(query.as_bytes())
+    let Some(address) = Address::of_kind(uri, &["list", "helm-list"]) else {
+        return Vec::new();
+    };
+    form_urlencoded::parse(address.query.as_bytes())
         .filter(|(key, _)| key == "ns")
         .flat_map(|(_, names)| names.split(',').map(str::to_owned).collect::<Vec<_>>())
         .filter(|name| !name.is_empty())
@@ -267,7 +328,7 @@ impl State {
             let chosen = record
                 .state
                 .get(NAMESPACES)
-                .and_then(|value| serde_json::from_str::<Vec<String>>(value.get()).ok());
+                .and_then(|value| stored::<Vec<String>>(value, NAMESPACES_VERSION));
             named.namespaces.extend(chosen.into_iter().flatten());
             let saved = record
                 .state
@@ -280,7 +341,7 @@ impl State {
             let recent = record
                 .state
                 .get(RECENT)
-                .and_then(|value| serde_json::from_str::<Vec<Recent>>(value.get()).ok());
+                .and_then(|value| stored::<Vec<Recent>>(value, RECENT_VERSION));
             for editor in recent.into_iter().flatten() {
                 let compared = compared(&editor.uri);
                 for uri in std::iter::once(&editor.uri).chain(&compared) {
@@ -327,17 +388,21 @@ impl State {
         ForwardId(next)
     }
 
-    /// Stores the entries, all or none.
+    /// Stores the entries, and takes away the keys of those with no value, all or none.
     pub fn set(&self, entries: Vec<StateEntry>) -> Result<(), Error> {
         let mut parsed = Vec::with_capacity(entries.len());
         for StateEntry { space, key, value } in entries {
             if RESERVED.contains(&key.as_str()) {
                 return Err(Error::Reserved(key));
             }
-            let value = RawValue::from_string(value).map_err(|source| Error::NotJson {
-                key: key.clone(),
-                source,
-            })?;
+            let value = value
+                .map(|value| {
+                    RawValue::from_string(value).map_err(|source| Error::NotJson {
+                        key: key.clone(),
+                        source,
+                    })
+                })
+                .transpose()?;
             parsed.push((space, key, value));
         }
         let mut data = self.inner.lock();
@@ -356,7 +421,14 @@ impl State {
                     &mut record.expect("checked above").state
                 }
             };
-            values.insert(key, value);
+            match value {
+                Some(value) => {
+                    values.insert(key, value);
+                }
+                None => {
+                    values.remove(&key);
+                }
+            }
         }
         self.changed(&mut data);
         Ok(())

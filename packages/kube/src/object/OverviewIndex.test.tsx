@@ -23,7 +23,7 @@ afterEach(() => {
   cleanup();
 });
 
-const URI = "k8s://editor";
+const URI = "twigo://editor/object";
 
 function section(
   id: string,

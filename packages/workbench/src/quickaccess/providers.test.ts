@@ -62,7 +62,10 @@ test("> puts what ran last first and remembers it in the backend", async () => {
   await workbench.state.settled();
   const stored = await workbench.backend.invoke("state_load", null);
   expect(stored.app["quickaccess/history"]).toBe(
-    JSON.stringify(["workbench.action.togglePanel"]),
+    JSON.stringify({
+      version: 1,
+      value: ["workbench.action.togglePanel"],
+    }),
   );
 });
 
@@ -199,15 +202,15 @@ test("@ lists the symbols the active editor publishes", async () => {
   let revealed = "";
   workbench.editors.register({
     id: "test",
-    scheme: "note",
+    kind: "note",
     title: () => "note",
     component: () => null,
   });
   render(createElement(WorkbenchView, { workbench }));
   act(() => {
-    workbench.editors.open("note://a");
+    workbench.editors.open("twigo://prod-eu/note/a");
   });
-  workbench.editors.publishSymbols("note://a", [
+  workbench.editors.publishSymbols("twigo://prod-eu/note/a", [
     { label: "metadata", reveal: () => (revealed = "metadata") },
     { label: "spec", detail: "line 12", reveal: () => (revealed = "spec") },
   ]);

@@ -1,8 +1,16 @@
-import * as v from "valibot";
 import type { Backend, StateEntry, StateSnapshot } from "@twigo/protocol";
+import {
+  readStored,
+  writeStored,
+  type KeyFamily,
+  type KeyScope,
+  type StateKey,
+} from "./keys";
 
 /** Where a value lives: a space's id, or `null` for the whole app (ARCHITECTURE 4.8). */
 export type StateScope = string | null;
+
+type ScopeOf<S extends KeyScope> = S extends "app" ? null : string;
 
 /**
  * The UI's state, read once at startup and kept in memory, so reads are
@@ -37,34 +45,55 @@ export class StateStore {
   }
 
   /**
-   * The value of `key` as `schema` reads it, or `fallback` when none is
-   * stored or it does not fit. A schema reads field by field with
-   * `v.fallback`, so what an older Twigo stored keeps what still fits.
+   * The value stored under `key`, as its version, migrations and schema read
+   * it, or the key's fallback when none is stored or it does not read.
    */
-  get<T>(
-    scope: StateScope,
-    key: string,
-    schema: v.GenericSchema<unknown, T>,
-    fallback: T,
-  ): T {
-    const text = this.#values(scope).get(key);
-    if (text === undefined) return fallback;
-    const read = v.safeParse(schema, JSON.parse(text));
-    return read.success ? read.output : fallback;
+  get<T, S extends KeyScope>(scope: ScopeOf<S>, key: StateKey<T, S>): T {
+    const read = this.#read(scope, key);
+    return read ? read.value : key.fallback;
   }
 
-  /** Stores `value` as JSON; `undefined` stores `null`. */
-  set(scope: StateScope, key: string, value: unknown): void {
-    const text = JSON.stringify(value ?? null);
+  /** Whether a value that reads is stored under `key`. */
+  has<T, S extends KeyScope>(scope: ScopeOf<S>, key: StateKey<T, S>): boolean {
+    return this.#read(scope, key) !== undefined;
+  }
+
+  /** Whether something is stored under `key` that its version, migrations and schema do not read. */
+  unreadable<T, S extends KeyScope>(
+    scope: ScopeOf<S>,
+    key: StateKey<T, S>,
+  ): boolean {
+    return (
+      this.#values(scope).has(key.name) && this.#read(scope, key) === undefined
+    );
+  }
+
+  /** Stores `value` under `key` at its version; `undefined` stores `null`. */
+  set<T, S extends KeyScope>(
+    scope: ScopeOf<S>,
+    key: StateKey<T, S>,
+    value: T,
+  ): void {
+    const text = writeStored(key, value);
     const values = this.#values(scope);
-    if (values.get(key) === text) return;
-    values.set(key, text);
-    this.#pending.set(JSON.stringify([scope, key]), {
-      space: scope,
-      key,
-      value: text,
-    });
-    this.#sending ??= this.#send();
+    if (values.get(key.name) === text) return;
+    values.set(key.name, text);
+    this.#queue({ space: scope, key: key.name, value: text });
+  }
+
+  remove<T, S extends KeyScope>(scope: ScopeOf<S>, key: StateKey<T, S>): void {
+    if (!this.#values(scope).delete(key.name)) return;
+    this.#queue({ space: scope, key: key.name, value: null });
+  }
+
+  /** What follows the family's prefix in the name of each key it has stored in the scope. */
+  suffixes<T, S extends KeyScope>(
+    scope: ScopeOf<S>,
+    family: KeyFamily<T, S>,
+  ): string[] {
+    return [...this.#values(scope).keys()]
+      .filter((name) => name.startsWith(family.prefix))
+      .map((name) => name.slice(family.prefix.length));
   }
 
   /** Resolves once every change so far has reached the backend or failed. */
@@ -80,6 +109,19 @@ export class StateStore {
       this.#spaces.set(scope, values);
     }
     return values;
+  }
+
+  #read<T, S extends KeyScope>(
+    scope: StateScope,
+    key: StateKey<T, S>,
+  ): { readonly value: T } | undefined {
+    const text = this.#values(scope).get(key.name);
+    return text === undefined ? undefined : readStored(key, JSON.parse(text));
+  }
+
+  #queue(entry: StateEntry): void {
+    this.#pending.set(JSON.stringify([entry.space, entry.key]), entry);
+    this.#sending ??= this.#send();
   }
 
   async #send(): Promise<void> {

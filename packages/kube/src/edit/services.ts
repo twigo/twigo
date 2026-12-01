@@ -1,12 +1,19 @@
 import {
   accessOfSpace,
+  parseAddress,
   unchangeable,
   type ContextValue,
   type Lookup,
   type Workbench,
 } from "@twigo/workbench";
 import { WorkingCopies } from "./copies";
-import { parseDiffUri, parseObjectUri, parseUntitledUri } from "../uri";
+import {
+  MANIFEST_KIND,
+  OBJECT_KIND,
+  parseDiffUri,
+  parseManifestUri,
+  parseObjectUri,
+} from "../uri";
 import { Previews } from "./previews";
 import { Schemas } from "./schemas";
 
@@ -61,8 +68,8 @@ export function editKeys(
     preview?.state === "answered" && lockedByPolicy(preview.subject.space);
   const planning = preview?.state === "answered" && preview.planning;
   return {
-    "edit.object": uri.startsWith("k8s:"),
-    "edit.new": uri.startsWith("untitled:"),
+    "edit.object": parseAddress(uri)?.kind === OBJECT_KIND,
+    "edit.new": parseAddress(uri)?.kind === MANIFEST_KIND,
     "edit.dirty": copies.get(uri) !== undefined,
     "edit.answered": answer !== undefined,
     "edit.conflicts": answer?.state === "conflicts",
@@ -93,7 +100,7 @@ export function editKeys(
 
 /** The space an editor belongs to: an object's and a new manifest's URI name it. */
 export function editorSpace(uri: string): string | undefined {
-  return (parseObjectUri(uri) ?? parseUntitledUri(uri))?.space;
+  return (parseObjectUri(uri) ?? parseManifestUri(uri))?.space;
 }
 
 /**

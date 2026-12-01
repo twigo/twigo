@@ -696,19 +696,19 @@ contexts:
     let entry = |key: &str, value: &str| twigo_ipc::StateEntry {
         space: Some("gone-context".to_owned()),
         key: key.to_owned(),
-        value: value.to_owned(),
+        value: Some(value.to_owned()),
     };
     core.state
         .set(vec![
-            entry("namespaces", r#"["billing-eu"]"#),
+            entry("namespaces", r#"{ "version": 1, "value": ["billing-eu"] }"#),
             entry(
                 "recent",
-                r#"[
-                    { "uri": "k8s://gone-context//v1/pods/treasury/ledger-7d9f8b-x2x9k", "title": "ledger-7d9f8b-x2x9k" },
-                    { "uri": "k8s://gone-context/rbac.authorization.k8s.io/v1/clusterroles/system%3Anode-proxier", "title": "system:node-proxier" },
-                    { "uri": "k8s-list://gone-context/v1/pods?ns=audit-eu%2Cstock-eu", "title": "Pods" },
-                    { "uri": "diff://gone-context/objects?left=k8s%3A%2F%2Fgone-context%2F%2Fv1%2Fpods%2Ftreasury%2Fledger-7d9f8b-x2x9k&right=k8s%3A%2F%2Fgone-context%2F%2Fv1%2Fpods%2Fbilling-prod%2Finvoices-api-5c7", "title": "Compare" }
-                ]"#,
+                r#"{ "version": 1, "value": [
+                    { "uri": "twigo://gone-context/object//v1/pods/treasury/ledger-7d9f8b-x2x9k", "title": "ledger-7d9f8b-x2x9k" },
+                    { "uri": "twigo://gone-context/object/rbac.authorization.k8s.io/v1/clusterroles/system%3Anode-proxier", "title": "system:node-proxier" },
+                    { "uri": "twigo://gone-context/list/v1/pods?ns=audit-eu%2Cstock-eu", "title": "Pods" },
+                    { "uri": "twigo://gone-context/diff/objects?left=twigo%3A%2F%2Fgone-context%2Fobject%2F%2Fv1%2Fpods%2Ftreasury%2Fledger-7d9f8b-x2x9k&right=twigo%3A%2F%2Fgone-context%2Fobject%2F%2Fv1%2Fpods%2Fbilling-prod%2Finvoices-api-5c7", "title": "Compare" }
+                ] }"#,
             ),
         ])
         .unwrap();

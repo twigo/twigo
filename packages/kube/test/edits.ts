@@ -45,7 +45,7 @@ export async function setupEdit(
   const close = vi
     .spyOn(workbench.editors, "close")
     .mockImplementation(() => undefined);
-  const uri = `k8s://${space}//v1/configmaps/default/settings`;
+  const uri = `twigo://${space}/object//v1/configmaps/default/settings`;
   edits.copies.edit(uri, EDITED, {
     space,
     base: JSON.stringify(base),
@@ -72,7 +72,7 @@ export async function setupManifest(
   const { workbench, edits, discovery } = setup;
   await discovery.resources("dev");
   workbench.spaces.update(target, (state) => ({ ...state, namespaces }));
-  const manifest = "untitled://dev/manifest-1";
+  const manifest = "twigo://dev/manifest/1";
   edits.copies.write(manifest, "dev", BARE);
   const pick = vi.spyOn(workbench.quickAccess, "pick");
   pick.mockResolvedValue({ id: target, label: target });

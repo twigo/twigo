@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "vitest";
 import { ListGrids } from "./grids";
 
-const URI = "k8s-list://qa/v1/pods";
+const URI = "twigo://qa/list/v1/pods";
 
 afterEach(() => {
   document.body.replaceChildren();

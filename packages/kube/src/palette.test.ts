@@ -10,8 +10,8 @@ async function withEveryEnablement() {
   workbench.keys.set("treeFocus", true);
   workbench.keys.set("resource.namespaced", true);
   workbench.keys.set("detailsOpen", true);
-  workbench.keys.set("list.uri", "k8s-list://dev/v1/pods");
-  workbench.keys.set("object.uri", "k8s-list://dev/v1/pods");
+  workbench.keys.set("list.uri", "twigo://dev/list/v1/pods");
+  workbench.keys.set("object.uri", "twigo://dev/list/v1/pods");
   workbench.keys.set("object.filtered", true);
   workbench.keys.set("listMarked", true);
   workbench.keys.set("resource.selected", true);
@@ -42,7 +42,7 @@ async function withEveryEnablement() {
   workbench.keys.set("space.id", "dev");
   workbench.keys.set("operationUndo", ["dev"]);
   workbench.keys.set("resource.scalable", true);
-  workbench.keys.set("list.uri", "helm-list://dev");
+  workbench.keys.set("list.uri", "twigo://dev/helm-list");
   workbench.keys.set("helm.revision", 2);
   workbench.keys.set("helm.previous", 1);
   for (const key of [

@@ -3,6 +3,7 @@ import * as v from "valibot";
 import type { CatalogFailure } from "@twigo/protocol";
 import { fuzzyMatch } from "@twigo/ui";
 import type { Workbench } from "../services";
+import { appKey } from "../state/keys";
 import type { QuickAccessProvider, QuickPickItem } from "./registry";
 
 /**
@@ -26,14 +27,17 @@ export function filtered<T extends QuickPickItem>(
     .map(({ item }) => item);
 }
 
-const HISTORY_KEY = "quickaccess/history";
-const HISTORY = v.array(v.string());
+const HISTORY = appKey("quickaccess/history", {
+  version: 1,
+  schema: v.array(v.string()),
+  fallback: [],
+});
 const HISTORY_SIZE = 20;
 
 /** `>`: every command its `commandPalette` item lets show, recently used first (legacy commandHistory). */
 export function commandsProvider(workbench: Workbench): QuickAccessProvider {
   const { commands, menus, keybindings, state } = workbench;
-  const history = () => state.get(null, HISTORY_KEY, HISTORY, []);
+  const history = () => state.get(null, HISTORY);
   return {
     prefix: ">",
     placeholder: "Type the name of a command to run",
@@ -66,7 +70,7 @@ export function commandsProvider(workbench: Workbench): QuickAccessProvider {
     },
     async accept(item, _filter, { lookup }) {
       const recent = history().filter((id) => id !== item.id);
-      state.set(null, HISTORY_KEY, [item.id, ...recent].slice(0, HISTORY_SIZE));
+      state.set(null, HISTORY, [item.id, ...recent].slice(0, HISTORY_SIZE));
       await commands.execute(item.id, lookup);
     },
   };

@@ -24,7 +24,11 @@ afterEach(() => {
 async function startingAt(factor: number) {
   const first = await testWorkbench();
   await first.backend.invoke("state_set", [
-    { space: null, key: "window/zoom", value: String(factor) },
+    {
+      space: null,
+      key: "window/zoom",
+      value: JSON.stringify({ version: 1, value: factor }),
+    },
   ]);
   return testWorkbench("ready", first.backend);
 }

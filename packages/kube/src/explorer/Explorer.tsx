@@ -7,10 +7,12 @@ import {
 } from "@twigo/protocol";
 import { ShipWheel } from "lucide-react";
 import { Count, Skeleton, StatusDot, Tree, type TreeRow } from "@twigo/ui";
+import * as v from "valibot";
 import {
   useChanges,
   useListRegistration,
   useWorkbench,
+  viewKey,
 } from "@twigo/workbench";
 import { byHealth, statusColumn, worstHealth } from "../columns";
 import { useResources } from "../discovery";
@@ -23,6 +25,12 @@ import { ViewStatus } from "../ViewStatus";
 export const EXPLORER_VIEW = "kube.resources";
 
 const DEFAULT_OPEN = ["Workloads"];
+
+const OPEN = viewKey(EXPLORER_VIEW, {
+  version: 1,
+  schema: v.object({ open: v.array(v.string()) }),
+  fallback: { open: DEFAULT_OPEN },
+});
 
 const HELM_SECTION = "Helm";
 
@@ -67,18 +75,6 @@ export function Explorer({
   );
 }
 
-function readOpen(saved: unknown): readonly string[] {
-  if (
-    typeof saved !== "object" ||
-    saved === null ||
-    !("open" in saved) ||
-    !Array.isArray(saved.open)
-  ) {
-    return DEFAULT_OPEN;
-  }
-  return saved.open.filter((key): key is string => typeof key === "string");
-}
-
 function ResourceTree({
   space,
   services,
@@ -93,9 +89,9 @@ function ResourceTree({
   useChanges(editors.changes);
   useChanges(statuses.changes);
   const register = useListRegistration({ treeFocus: true });
-  const open = readOpen(spaces.view(space, EXPLORER_VIEW));
+  const { open } = spaces.view(space, OPEN);
   const toggle = (key: string) => {
-    spaces.setView(space, EXPLORER_VIEW, {
+    spaces.setView(space, OPEN, {
       open: open.includes(key)
         ? open.filter((other) => other !== key)
         : [...open, key],

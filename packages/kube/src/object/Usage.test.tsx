@@ -24,6 +24,8 @@ import {
 import { finishedInit } from "../../../protocol/src/mock/objects";
 import { mountKube, openList, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
+import { PODS } from "../kinds";
+import { presetKey } from "../presets";
 import { Overview } from "./Overview";
 import { OverviewStates } from "./overviewStates";
 import { measure, NO_HEADER, PAGE } from "../../test/object";
@@ -657,12 +659,12 @@ describe("an open object", () => {
         Date.now() - candidate.created > 120_000 &&
         candidate.namespace !== where.outside &&
         (where.inside === undefined || candidate.namespace === where.inside) &&
-        `k8s://prod-eu//v1/pods/${candidate.namespace}/${candidate.name}` !==
+        `twigo://prod-eu/object//v1/pods/${candidate.namespace}/${candidate.name}` !==
           where.not &&
         pick(candidate),
     );
     if (!found) throw new Error("no such pod in the mock");
-    return `k8s://prod-eu//v1/pods/${found.namespace}/${found.name}`;
+    return `twigo://prod-eu/object//v1/pods/${found.namespace}/${found.name}`;
   };
   const running = (where?: Where) =>
     pod(
@@ -670,7 +672,7 @@ describe("an open object", () => {
         candidate.status === "Running" && candidate.containers === 2,
       where,
     );
-  const namespaceOf = (uri: string) => uri.split("/")[6];
+  const namespaceOf = (uri: string) => uri.split("/")[7];
 
   const region = (name: string) =>
     document.querySelector(`section[aria-label="${name}"]`);
@@ -780,7 +782,7 @@ describe("an open object", () => {
     await settle();
     expect(usage()).toBe(true);
     act(() => {
-      workbench.editors.open("k8s-list://prod-eu/apps/v1/deployments");
+      workbench.editors.open("twigo://prod-eu/list/apps/v1/deployments");
     });
     await settle();
     expect(usage()).toBe(false);
@@ -810,7 +812,9 @@ describe("an open object", () => {
     const usage = spied(backend);
     const workbench = await mountKube(backend);
     act(() => {
-      workbench.editors.open("k8s://prod-eu//v1/configmaps/auth/settings");
+      workbench.editors.open(
+        "twigo://prod-eu/object//v1/configmaps/auth/settings",
+      );
     });
     await settle();
     expect(usage()).toBe(false);
@@ -910,12 +914,12 @@ describe("an open object", () => {
   test("the details beside a list draw the waiting section too, when no list reads the pod's namespace", async () => {
     const backend = createMockBackend("ready");
     const workbench = await mountKube(backend);
-    workbench.state.set(null, "list//pods", {
+    workbench.state.set(null, presetKey(PODS), {
       columns: { CPU: false, Memory: false },
       widths: {},
     });
     act(() => {
-      workbench.editors.open("k8s-list://prod-eu/v1/pods");
+      workbench.editors.open("twigo://prod-eu/list/v1/pods");
     });
     await settle();
     const running = screen
@@ -936,7 +940,7 @@ describe("an open object", () => {
   test("a node's Usage section is in the Overview's first paint with its pair of empty meters", async () => {
     const workbench = await mountKube(createMockBackend("ready"));
     act(() => {
-      workbench.editors.open("k8s://prod-eu//v1/nodes/prod-eu-node-1");
+      workbench.editors.open("twigo://prod-eu/object//v1/nodes/prod-eu-node-1");
     });
     const seen = (await frames()).filter(({ overview }) => overview);
     expect(seen.map(({ state }) => state)).toEqual(["empty", "figures"]);
@@ -946,7 +950,7 @@ describe("an open object", () => {
 
   test.each([
     ["a pod", () => running()],
-    ["a node", () => "k8s://prod-eu//v1/nodes/prod-eu-node-1"],
+    ["a node", () => "twigo://prod-eu/object//v1/nodes/prod-eu-node-1"],
   ])(
     "%s's figures stay while its tab returns and while the document shows again, until the answer replaces them",
     async (_, uri) => {
@@ -958,7 +962,7 @@ describe("an open object", () => {
       await trail();
       expect(drawn()).toBe("figures");
       act(() => {
-        workbench.editors.open("k8s-list://prod-eu/apps/v1/deployments");
+        workbench.editors.open("twigo://prod-eu/list/apps/v1/deployments");
       });
       await settle();
       act(() => {
@@ -1061,7 +1065,7 @@ describe("an open object", () => {
     };
     const workbench = await mountKube(backend);
     act(() => {
-      workbench.editors.open("k8s://prod-eu//v1/nodes/prod-eu-node-1");
+      workbench.editors.open("twigo://prod-eu/object//v1/nodes/prod-eu-node-1");
     });
     expect((await trail()).filter((state) => state !== "none")).toEqual([
       "empty",

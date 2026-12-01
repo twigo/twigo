@@ -4,7 +4,7 @@ import { PageStates, useFiltered } from "./pageStates";
 
 afterEach(cleanup);
 
-const URI = "k8s://editor";
+const URI = "twigo://editor/object";
 
 function page(): HTMLElement {
   const element = document.createElement("div");

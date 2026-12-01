@@ -12,7 +12,7 @@ import {
   logsUri,
   objectUri,
   terminalUri,
-  untitledUri,
+  manifestUri,
 } from "./uri";
 
 beforeEach(() => {
@@ -93,7 +93,7 @@ test("each kind of tab says where it is in one order: context, namespace, kind, 
   expect(tooltip(workbench, terminalUri({ space: "prod-eu", n: 1 }))).toBe(
     "prod-eu",
   );
-  expect(tooltip(workbench, untitledUri({ space: "prod-eu", n: 1 }))).toBe(
+  expect(tooltip(workbench, manifestUri({ space: "prod-eu", n: 1 }))).toBe(
     "prod-eu",
   );
 });
@@ -137,7 +137,7 @@ test("a tooltip names its own space's context and scope, never the active space'
       container: "app",
     }),
     terminalUri({ space, n: 1 }),
-    untitledUri({ space, n: 1 }),
+    manifestUri({ space, n: 1 }),
   ];
   for (const [space, context] of [
     ["s1", "prod-eu"],
@@ -159,7 +159,7 @@ test("a diff tab says the path of what it compares, both sides for two objects",
   const workbench = await mountKube();
   const pod = (name: string) =>
     objectUri({ space: "prod-eu", gvr: PODS, namespace: "payments", name });
-  const manifest = untitledUri({ space: "prod-eu", n: 1 });
+  const manifest = manifestUri({ space: "prod-eu", n: 1 });
 
   expect(
     tooltip(workbench, diffUri({ kind: "server", editor: pod("auth-api-1") })),

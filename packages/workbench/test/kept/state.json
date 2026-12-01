@@ -1,0 +1,206 @@
+{
+  "app": {
+    "contexts/colors": {
+      "version": 1,
+      "value": {
+        "prod-eu": "red",
+        "staging": "orange"
+      }
+    },
+    "list/apps/deployments": {
+      "version": 1,
+      "value": {
+        "columns": {
+          "Restarts": false,
+          "Node": true
+        },
+        "widths": {
+          "Name": 200
+        },
+        "group": "Namespace"
+      }
+    },
+    "parts/sizes": {
+      "version": 1,
+      "value": {
+        "sidebar": 300,
+        "panel": 240,
+        "secondary": 280,
+        "inspector": 320
+      }
+    },
+    "quickaccess/history": {
+      "version": 1,
+      "value": [
+        "workbench.action.togglePanel",
+        "workbench.action.toggleSidebar"
+      ]
+    },
+    "spaces/active": {
+      "version": 1,
+      "value": "prod-eu"
+    },
+    "window/zoom": {
+      "version": 1,
+      "value": 1.3
+    }
+  },
+  "spaces": {
+    "editors": {
+      "version": 1,
+      "value": {
+        "grid": {
+          "root": {
+            "type": "branch",
+            "data": [
+              {
+                "type": "leaf",
+                "data": {
+                  "views": [
+                    "twigo://prod-eu/object/apps/v1/deployments/shop/api",
+                    "twigo://prod-eu/object/apps/v1/deployments/shop/web"
+                  ],
+                  "activeView": "twigo://prod-eu/object/apps/v1/deployments/shop/web",
+                  "id": "1"
+                },
+                "size": 100
+              }
+            ],
+            "size": 100
+          },
+          "width": 100,
+          "height": 100,
+          "orientation": "HORIZONTAL"
+        },
+        "panels": {
+          "twigo://prod-eu/object/apps/v1/deployments/shop/api": {
+            "id": "twigo://prod-eu/object/apps/v1/deployments/shop/api",
+            "contentComponent": "editor",
+            "tabComponent": "editor-tab",
+            "params": {
+              "uri": "twigo://prod-eu/object/apps/v1/deployments/shop/api",
+              "preview": false
+            },
+            "title": "api"
+          },
+          "twigo://prod-eu/object/apps/v1/deployments/shop/web": {
+            "id": "twigo://prod-eu/object/apps/v1/deployments/shop/web",
+            "contentComponent": "editor",
+            "tabComponent": "editor-tab",
+            "params": {
+              "uri": "twigo://prod-eu/object/apps/v1/deployments/shop/web",
+              "preview": true
+            },
+            "title": "web"
+          }
+        },
+        "activeGroup": "1"
+      }
+    },
+    "edits/twigo://prod-eu/object/apps/v1/deployments/shop/api": {
+      "version": 1,
+      "value": {
+        "base": "{\"kind\":\"Deployment\"}",
+        "lock": "10",
+        "locked": "{\"kind\":\"Deployment\",\"spec\":{\"replicas\":3}}",
+        "text": "spec:\n  replicas: 2\n"
+      }
+    },
+    "edits/twigo://prod-eu/manifest/1": {
+      "version": 1,
+      "value": {
+        "target": "staging",
+        "text": "kind: ConfigMap\n"
+      }
+    },
+    "namespaces": {
+      "version": 1,
+      "value": ["shop", "billing"]
+    },
+    "panelEditors": {
+      "version": 1,
+      "value": {
+        "grid": {
+          "root": {
+            "type": "branch",
+            "data": [
+              {
+                "type": "leaf",
+                "data": {
+                  "views": ["twigo://prod-eu/logs//v1/pods/shop/api-5d4f"],
+                  "activeView": "twigo://prod-eu/logs//v1/pods/shop/api-5d4f",
+                  "id": "1"
+                },
+                "size": 100
+              }
+            ],
+            "size": 100
+          },
+          "width": 100,
+          "height": 100,
+          "orientation": "HORIZONTAL"
+        },
+        "panels": {
+          "twigo://prod-eu/logs//v1/pods/shop/api-5d4f": {
+            "id": "twigo://prod-eu/logs//v1/pods/shop/api-5d4f",
+            "contentComponent": "editor",
+            "tabComponent": "editor-tab",
+            "params": {
+              "uri": "twigo://prod-eu/logs//v1/pods/shop/api-5d4f",
+              "preview": false
+            },
+            "title": "api logs"
+          }
+        },
+        "activeGroup": "1"
+      }
+    },
+    "parts": {
+      "version": 1,
+      "value": {
+        "sidebar": {
+          "visible": true,
+          "container": "kube.explorer"
+        },
+        "panel": {
+          "visible": true,
+          "maximized": false
+        },
+        "secondary": {
+          "visible": false
+        }
+      }
+    },
+    "placement": {
+      "version": 1,
+      "value": {
+        "kube.logs": "panel"
+      }
+    },
+    "recent": {
+      "version": 1,
+      "value": [
+        {
+          "uri": "twigo://prod-eu/object/apps/v1/deployments/shop/api",
+          "title": "api"
+        }
+      ]
+    },
+    "view/kube.pinned": {
+      "version": 1,
+      "value": [
+        {
+          "uri": "twigo://prod-eu/list/v1/pods?ns=shop",
+          "title": "Pods",
+          "detail": "shop"
+        }
+      ]
+    },
+    "view/kube.resources": {
+      "version": 1,
+      "value": {
+        "open": ["Workloads", "Helm"]
+      }
+    }
+  }
+}

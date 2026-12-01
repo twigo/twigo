@@ -15,7 +15,7 @@ import {
 import type { Workbench } from "@twigo/workbench";
 import { mountKube, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { pfUri } from "../uri";
+import { forwardUri } from "../uri";
 
 withScreenSize(1400);
 
@@ -185,7 +185,7 @@ test("a stopped forward's dot is a ring in the list and in its tab, and a restor
   ]);
   const tabDots = async (id: number) => {
     act(() => {
-      workbench.editors.open(pfUri({ space: "prod-eu", id }));
+      workbench.editors.open(forwardUri({ space: "prod-eu", id }));
     });
     await settle(6);
     return [
@@ -254,7 +254,7 @@ test("Enter opens the selected forward's tab, which holds the keys of the list",
   await select(1);
   press("Enter");
   await settle(6);
-  expect(panelTabs(workbench)).toBe(pfUri({ space: "prod-eu", id: 2 }));
+  expect(panelTabs(workbench)).toBe(forwardUri({ space: "prod-eu", id: 2 }));
 });
 
 test("a click opens the forward's tab as a preview", async () => {
@@ -262,7 +262,7 @@ test("a click opens the forward's tab as a preview", async () => {
   const open = vi.spyOn(workbench.editors, "open");
   fireEvent.click(row(2));
   await settle(6);
-  expect(open).toHaveBeenCalledWith(pfUri({ space: "prod-eu", id: 3 }), {
+  expect(open).toHaveBeenCalledWith(forwardUri({ space: "prod-eu", id: 3 }), {
     preview: true,
     preserveFocus: true,
   });

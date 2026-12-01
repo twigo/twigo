@@ -7,6 +7,16 @@ export {
 } from "./commands/nativeMenu";
 export type { Scope } from "./contextkey/service";
 export type { ContextValue, Lookup } from "./contextkey/when";
+export {
+  formatAddress,
+  PAGES,
+  parseAddress,
+  SHARE,
+  type Address,
+  type Page,
+  type Rest,
+  type Shared,
+} from "./editors/address";
 export type {
   EditorProps,
   EditorProvider,
@@ -51,7 +61,19 @@ export { ReportButton, ReportLink } from "./report/ReportLink";
 export { notifyError } from "./notifyError";
 export type { Look, Outcome } from "./operations/service";
 export { canUnlock, unlockAction } from "./operations/unlock";
+export {
+  appKey,
+  appKeys,
+  spaceKey,
+  spaceKeys,
+  type AppKey,
+  type Declaration,
+  type KeyFamily,
+  type SpaceKey,
+  type StateKey,
+} from "./state/keys";
 export { StateStore } from "./state/store";
+export { viewKey } from "./spaces/store";
 export { SET_CONTEXT_ENVIRONMENT } from "./spaces/modeCommands";
 export type { SpaceConnection, SpaceStatusProvider } from "./spaces/status";
 export type {

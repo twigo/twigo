@@ -75,7 +75,7 @@ test("typing in the filter of an object's editor draws the editor again only whe
   const workbench = await mountKube();
   act(() => {
     workbench.editors.open(
-      "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-r2bkk",
+      "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk",
     );
   });
   await settle();

@@ -104,7 +104,7 @@ test("the release's full page leads the header's second line with the space, as 
 });
 
 test("a value revealed in the inspector is of the release it showed: another release of the same revision, and the same release shown again, read it masked", async () => {
-  await openList(createMockBackend("ready"), "helm-list://prod-eu");
+  await openList(createMockBackend("ready"), "twigo://prod-eu/helm-list");
   await inspect("epsilon", "payments");
   await revealNotes(aside());
   expect(aside().textContent).toContain("password epsilon-password-r2");

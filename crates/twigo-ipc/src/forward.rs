@@ -8,7 +8,7 @@ use ts_rs::TS;
 
 use crate::{Gvr, IpcError};
 
-/// Unique in the app and kept across restarts, as a `pf://` tab names it.
+/// Unique in the app and kept across restarts, as a `forward` tab names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct ForwardId(pub u32);
 

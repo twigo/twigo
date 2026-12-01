@@ -145,7 +145,7 @@ test("the status bar counts the active list's rows", async () => {
 test("a list of one row counts it by the resource's singular", async () => {
   await openList(
     undefined,
-    "k8s-list://prod-eu/apps/v1/deployments?ns=payments&q=gateway",
+    "twigo://prod-eu/list/apps/v1/deployments?ns=payments&q=gateway",
   );
   expect(screen.getByText("1 deployment")).toBeTruthy();
   expect(screen.queryByText("1 deployments")).toBeNull();
@@ -178,7 +178,7 @@ test("a list of one row counts it by the words of the title of the kind discover
   };
   await openList(
     backend,
-    "k8s-list://prod-eu/apps/v1/deployments?ns=payments&q=gateway",
+    "twigo://prod-eu/list/apps/v1/deployments?ns=payments&q=gateway",
   );
   expect(screen.getByText("1 stateful set")).toBeTruthy();
 });
@@ -225,7 +225,7 @@ test("a list of all namespaces says connecting while the core works out which it
 test("a selection, which leaves none out, keeps the cluster's version", async () => {
   await openList(
     createMockBackend("rbacNamespaces"),
-    "k8s-list://prod-eu/v1/pods?ns=default",
+    "twigo://prod-eu/list/v1/pods?ns=default",
   );
   await settle(30);
   expect(entry("v1.33.4")?.className).not.toContain("text-quiet");
@@ -424,7 +424,7 @@ test("a list of one part, or with every part ready, says nothing of its parts", 
   expect(partsLine({ count: 22, unready: [], omitted: 0 })).toBeUndefined();
 });
 
-const OWN = "k8s-list://prod-eu/v1/pods?ns=auth,default,payments";
+const OWN = "twigo://prod-eu/list/v1/pods?ns=auth,default,payments";
 
 test("a list that has the rows of one namespace says the others are refused, in the cluster entry", async () => {
   await openList(createMockBackend("rbacNamespaces"), OWN);
@@ -446,7 +446,7 @@ test("a list whose only namespace that may be read is still loading is no denial
 test("a list in which every namespace is refused is replaced by the denial", async () => {
   await openList(
     createMockBackend("rbacNamespaces"),
-    "k8s-list://prod-eu/v1/pods?ns=auth,payments",
+    "twigo://prod-eu/list/v1/pods?ns=auth,payments",
   );
   expect(screen.getByText("Access denied")).toBeTruthy();
   expect(
@@ -457,7 +457,7 @@ test("a list in which every namespace is refused is replaced by the denial", asy
 test("a list whose last namespaces wait for a stream shows the rows it has and says so", async () => {
   await openList(
     createMockBackend("partsQueued"),
-    "k8s-list://prod-eu/v1/pods?ns=auth,default,ledger,payments,search",
+    "twigo://prod-eu/list/v1/pods?ns=auth,default,ledger,payments,search",
   );
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(

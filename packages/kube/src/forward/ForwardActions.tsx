@@ -1,6 +1,6 @@
 import { InlineActions, StatusLabel } from "@twigo/ui";
 import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
-import { parsePfUri } from "../uri";
+import { parseForwardUri } from "../uri";
 import { withForward } from "./keys";
 import type { Forwards } from "./service";
 import { stateOf } from "./words";
@@ -18,7 +18,7 @@ export function ForwardActions({
   useChanges(forwards.changes);
   useChanges(workbench.menus.changes);
   useChanges(workbench.keys.changes);
-  const input = parsePfUri(uri);
+  const input = parseForwardUri(uri);
   const forward = input && forwards.find(input);
   if (!forward) return null;
   const { label, tone, pulse, hollow } = stateOf(forward);

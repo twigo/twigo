@@ -29,7 +29,7 @@ import { carriesCode, tabsIn, testWorkbench } from "@twigo/workbench/testing";
 import { patching } from "../../test/forward";
 import { bareTabPaths, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { OBJECT_SCHEME, objectUri, parseObjectUri, pfUri } from "../uri";
+import { OBJECT_KIND, objectUri, parseObjectUri, forwardUri } from "../uri";
 import { registerForwards } from "./register";
 import { Forwards } from "./service";
 
@@ -108,7 +108,7 @@ async function mounted(
       return answer.forward;
     },
     open: async ({ id, target }) => {
-      const uri = pfUri({ space: target.space, id });
+      const uri = forwardUri({ space: target.space, id });
       act(() => {
         workbench.editors.open(uri);
       });
@@ -178,7 +178,7 @@ test("a forward's tab tooltip is its target's path from the context down, then t
   expect(workbench.editors.resolve(uri)?.tooltip?.(new URL(uri))).toBe(
     "qa › auth › Service › auth-api › http 80",
   );
-  const gone = pfUri({ space: "qa", id: 41 });
+  const gone = forwardUri({ space: "qa", id: 41 });
   expect(
     workbench.editors.resolve(gone)?.tooltip?.(new URL(gone)),
   ).toBeUndefined();
@@ -188,12 +188,12 @@ test("the target and the pod are links to their objects, which open in tabs of t
   const { workbench, start } = await mounted();
   workbench.editors.register({
     id: "test.object",
-    scheme: OBJECT_SCHEME,
+    kind: OBJECT_KIND,
     title: (uri) => parseObjectUri(uri.href)?.name ?? uri.href,
     component: () => null,
   });
   const forward = await start(API, 80);
-  const uri = pfUri({ space: forward.target.space, id: forward.id });
+  const uri = forwardUri({ space: forward.target.space, id: forward.id });
   act(() => {
     workbench.editors.open(uri, { preview: true });
   });
@@ -224,7 +224,7 @@ test("the target and the pod are links to their objects, which open in tabs of t
   fireEvent.click(button(/^auth-api-[a-z0-9]+-[a-z0-9]+$/));
   await settle(2);
   expect(workbench.editors.active).toMatch(
-    /^k8s:\/\/qa\/\/v1\/pods\/auth\/auth-api-/,
+    /^twigo:\/\/qa\/object\/\/v1\/pods\/auth\/auth-api-/,
   );
   expect(tabs()).toEqual([
     ["auth-api:http → 8080", "false"],
@@ -291,7 +291,7 @@ test("restored, stopped and failed forwards of an earlier run say so, each in it
   const { forwards, workbench } = await mounted("forwardRestored", "prod-eu");
   const tab = async (id: number) => {
     act(() => {
-      workbench.editors.open(pfUri({ space: "prod-eu", id }));
+      workbench.editors.open(forwardUri({ space: "prod-eu", id }));
     });
     await settle(6);
   };
@@ -331,7 +331,7 @@ test("connections that wait for a session say that the context's are all taken",
 
 test("a tab a restored layout brings back for a forward the core lacks says so and offers to close, and one the core removes while it shows does the same", async () => {
   const { workbench, start, open, backend } = await mounted();
-  const gone = pfUri({ space: "qa", id: 41 });
+  const gone = forwardUri({ space: "qa", id: 41 });
   act(() => {
     workbench.editors.open(gone);
   });
@@ -384,7 +384,7 @@ test("the actions follow the state: a ready http forward can be opened, copied, 
 test("a stopped forward offers Start and no Stop, and a failed one both", async () => {
   const stopped = await mounted("forwardRestored", "prod-eu");
   act(() => {
-    stopped.workbench.editors.open(pfUri({ space: "prod-eu", id: 2 }));
+    stopped.workbench.editors.open(forwardUri({ space: "prod-eu", id: 2 }));
   });
   await settle(6);
   button("Start");
@@ -394,7 +394,7 @@ test("a stopped forward offers Start and no Stop, and a failed one both", async 
 
   const failed = await mounted("forwardRestored", "prod-eu");
   act(() => {
-    failed.workbench.editors.open(pfUri({ space: "prod-eu", id: 3 }));
+    failed.workbench.editors.open(forwardUri({ space: "prod-eu", id: 3 }));
   });
   await settle(6);
   button("Start");
@@ -582,7 +582,7 @@ test("a tab that opens before the core has answered does not say the forward is 
   render(<WorkbenchView workbench={workbench} />);
   await settle();
   act(() => {
-    workbench.editors.open(pfUri({ space: "qa", id: 1 }));
+    workbench.editors.open(forwardUri({ space: "qa", id: 1 }));
   });
   await settle(6);
   expect(screen.queryByText("Port-forward not found")).toBeNull();
@@ -648,7 +648,7 @@ test("a resume that fails for another reason than a busy port or the mode is sho
   await later(READY_AFTER_MS + 200);
   const { id } = answer.forward;
   act(() => {
-    workbench.editors.open(pfUri({ space: "qa", id }));
+    workbench.editors.open(forwardUri({ space: "qa", id }));
   });
   await settle(6);
   fireEvent.click(button("Stop"));
@@ -870,7 +870,7 @@ test("a tab whose address names another space shows nothing of that space's forw
   act(() => {
     workbench.spaces.select("prod-eu");
   });
-  const other = pfUri({ space: "prod-eu", id: forward.id });
+  const other = forwardUri({ space: "prod-eu", id: forward.id });
   act(() => {
     workbench.editors.open(other);
   });

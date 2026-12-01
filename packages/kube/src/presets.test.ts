@@ -17,7 +17,10 @@ test("columns, widths and grouping join the stored preset and come back in the n
     {
       space: null,
       key: KEY,
-      value: JSON.stringify({ columns: { IP: true }, widths: {} }),
+      value: JSON.stringify({
+        version: 1,
+        value: { columns: { IP: true }, widths: {} },
+      }),
     },
   ]);
   const first = await presets(backend);
@@ -44,9 +47,12 @@ test("stored values that do not fit read as none, field by field", async () => {
       space: null,
       key: KEY,
       value: JSON.stringify({
-        columns: { IP: "yes" },
-        widths: { Name: -1 },
-        group: "Namespace",
+        version: 1,
+        value: {
+          columns: { IP: "yes" },
+          widths: { Name: -1 },
+          group: "Namespace",
+        },
       }),
     },
   ]);

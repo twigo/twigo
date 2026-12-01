@@ -10,6 +10,8 @@ import { registerCore } from "./core";
 import { Workbench } from "./services";
 import { StateStore } from "./state/store";
 
+export { checkKeptState, checkKeptValues } from "./state/kept";
+
 /**
  * A workbench on the mock backend and the US layout, with the core
  * registered, and its state, catalog and spaces loaded.
@@ -39,6 +41,11 @@ export function inWorkbench(workbench: Workbench) {
       {children}
     </WorkbenchContext.Provider>
   );
+}
+
+/** The title a test editor takes: the last segment of its address's path. */
+export function nameOf(uri: URL): string {
+  return uri.pathname.slice(uri.pathname.lastIndexOf("/") + 1);
 }
 
 /** The URIs of the editors whose tabs an area shows, by the panel id dockview gives each tab. */

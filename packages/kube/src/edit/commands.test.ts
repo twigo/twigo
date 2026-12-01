@@ -275,7 +275,7 @@ test("text typed while the plan runs stays, and the copy is not ended as if it w
 
 test("another target context ends the preview and its diff, which named the old one", async () => {
   const { workbench, edits, close } = await setupEdit("live", "dev");
-  const manifest = "untitled://dev/manifest-7";
+  const manifest = "twigo://dev/manifest/7";
   edits.copies.write(
     manifest,
     "dev",
@@ -395,7 +395,7 @@ test("a retarget after the fill keeps the namespace written, whatever the new ta
 
 test("an empty manifest has no target context to change, a manifest with text has", async () => {
   const { workbench, edits } = await setupEdit("live", "dev");
-  const manifest = "untitled://dev/manifest-8";
+  const manifest = "twigo://dev/manifest/8";
   const offered = () =>
     workbench
       .actions(
@@ -419,15 +419,15 @@ test("New Manifest opens a tab that names the space shown, numbered within it", 
   workbench.spaces.select("staging");
   await create();
   expect(open.mock.calls.map(([uri]) => uri)).toEqual([
-    "untitled://dev/manifest-1",
-    "untitled://dev/manifest-2",
-    "untitled://staging/manifest-1",
+    "twigo://dev/manifest/1",
+    "twigo://dev/manifest/2",
+    "twigo://staging/manifest/1",
   ]);
 });
 
 test("a new manifest has no object on the server to compare with, reload or keep its text against", async () => {
   const { workbench, edits, uri } = await setupEdit("live", "dev");
-  const manifest = "untitled://dev/manifest-9";
+  const manifest = "twigo://dev/manifest/9";
   edits.copies.write(manifest, "dev", "kind: ConfigMap\n");
   const lookup = (editor: string) =>
     editLookup(edits, editor, workbench.keys.lookup(null));
@@ -543,7 +543,7 @@ const MANIFEST =
 
 test("a manifest applied to another context stays, and a toast says what was made where and goes there, though the context was not visited", async () => {
   const { workbench, edits, open, close } = await setupEdit("live", "dev");
-  const manifest = "untitled://dev/manifest-3";
+  const manifest = "twigo://dev/manifest/3";
   edits.copies.write(manifest, "dev", MANIFEST);
   vi.spyOn(workbench.quickAccess, "pick").mockResolvedValue({
     id: "staging",
@@ -568,7 +568,9 @@ test("a manifest applied to another context stays, and a toast says what was mad
   expect(edits.copies.get(manifest)?.text).toBe(MANIFEST);
   expect(close).not.toHaveBeenCalledWith(manifest);
   expect(
-    open.mock.calls.some(([opened]) => opened.includes("k8s://staging")),
+    open.mock.calls.some(([opened]) =>
+      opened.includes("twigo://staging/object"),
+    ),
   ).toBe(false);
   const [message, options] =
     toast.mock.calls[toast.mock.calls.length - 1] ?? [];
@@ -583,7 +585,7 @@ test("a manifest applied to another context stays, and a toast says what was mad
   expect(workbench.spaces.active?.id).toBe("staging");
   await vi.waitFor(() => {
     expect(open).toHaveBeenCalledWith(
-      "k8s://staging//v1/configmaps/default/fresh",
+      "twigo://staging/object//v1/configmaps/default/fresh",
       { preserveFocus: true },
     );
   });
@@ -594,7 +596,7 @@ test("the toast of a manifest says it updated an object that existed, and names 
     "live",
     "staging",
   );
-  const manifest = "untitled://staging/manifest-5";
+  const manifest = "twigo://staging/manifest/5";
   edits.copies.write(manifest, "staging", MANIFEST);
   vi.spyOn(workbench.quickAccess, "pick").mockResolvedValue({
     id: "dev",
@@ -649,7 +651,7 @@ test("a manifest whose plan ended after the person left its space opens the obje
     "dev",
   );
   await discovery.resources("dev");
-  const manifest = "untitled://dev/manifest-6";
+  const manifest = "twigo://dev/manifest/6";
   edits.copies.write(manifest, "dev", MANIFEST);
   vi.spyOn(workbench.quickAccess, "pick").mockResolvedValue({
     id: "dev",
@@ -676,7 +678,7 @@ test("a manifest whose plan ended after the person left its space opens the obje
   );
   await vi.waitFor(() => {
     expect(open).toHaveBeenCalledWith(
-      "k8s://dev//v1/configmaps/default/fresh",
+      "twigo://dev/object//v1/configmaps/default/fresh",
       { preserveFocus: true },
     );
   });
@@ -689,7 +691,7 @@ test("a manifest applied to its own context opens the object it made and ends", 
     "dev",
   );
   await discovery.resources("dev");
-  const manifest = "untitled://dev/manifest-4";
+  const manifest = "twigo://dev/manifest/4";
   edits.copies.write(manifest, "dev", MANIFEST);
   vi.spyOn(workbench.quickAccess, "pick").mockResolvedValue({
     id: "dev",
@@ -706,7 +708,7 @@ test("a manifest applied to its own context opens the object it made and ends", 
   expect(edits.copies.get(manifest)).toBeUndefined();
   await vi.waitFor(() => {
     expect(open).toHaveBeenCalledWith(
-      "k8s://dev//v1/configmaps/default/fresh",
+      "twigo://dev/object//v1/configmaps/default/fresh",
       { preserveFocus: true },
     );
   });

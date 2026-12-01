@@ -5,7 +5,7 @@ import type { Picked } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
 import { comparisons } from "./compare";
 
-const URI = "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
+const URI = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
 
 const rows = (picked: Picked) => ("items" in picked ? picked.items : picked);
 
@@ -38,7 +38,7 @@ test("what is typed reaches Rust as the list's text, so an object past the first
   expect(payments[0]?.matches).toEqual([{ start: 0, end: 8 }]);
 });
 
-const POD = "k8s://prod-eu//v1/pods/default/source";
+const POD = "twigo://prod-eu/object//v1/pods/default/source";
 
 test("forbidden cluster-wide falls back to the selected namespaces and the object's own, and the picker says so", async () => {
   const workbench = await testWorkbench("rbacTypedNamespaces");
@@ -82,7 +82,7 @@ test("when the object's own namespace is the one refused, the rows are from the 
   }));
   const found = await comparisons(
     workbench,
-    "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-r2bkk",
+    "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk",
     true,
   )("");
   expect(found).toMatchObject({
@@ -96,7 +96,7 @@ test("when the object's own namespace is the one refused, the rows are from the 
 
 test("forbidden in the selected namespaces and the object's own says that, not nothing", async () => {
   const workbench = await testWorkbench("rbacTypedNamespaces");
-  const auth = "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
+  const auth = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
   await expect(comparisons(workbench, auth, true)("")).rejects.toThrow(
     "You may not list pods in this cluster, nor in the object's own namespace (auth).",
   );
@@ -108,7 +108,11 @@ test("forbidden in the selected namespaces and the object's own says that, not n
     "You may not list pods in this cluster, nor in the namespaces selected and the object's own.",
   );
   await expect(
-    comparisons(workbench, "k8s://prod-eu//v1/nodes/some-node", false)(""),
+    comparisons(
+      workbench,
+      "twigo://prod-eu/object//v1/nodes/some-node",
+      false,
+    )(""),
   ).rejects.toThrow("You may not list nodes in this cluster.");
 });
 

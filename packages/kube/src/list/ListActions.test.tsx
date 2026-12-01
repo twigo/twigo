@@ -256,7 +256,7 @@ test("a health just picked keeps the focus while the last stage waits to be meas
 
 test("the filter field keeps its place and its focus while its text, and so the row's width, changes", async () => {
   laidOut(() => (typed() === "" ? 0 : 100));
-  await openList(undefined, "k8s-list://prod-eu/v1/pods?q=api");
+  await openList(undefined, "twigo://prod-eu/list/v1/pods?q=api");
   withRoom(520);
   expect(stageOf(actions())).toBe(2);
   const field = screen.getByRole<HTMLInputElement>("textbox", {
@@ -317,7 +317,7 @@ test("a filter that was on while the stages were learnt does not move a stage wh
 
 test("a list opened with a text in its URI, whose counts were never seen without it, keeps its stage while the field has the focus, and settles when it loses it", async () => {
   laidOut((row) => -counted(row));
-  await openList(undefined, "k8s-list://prod-eu/v1/pods?q=zzzz");
+  await openList(undefined, "twigo://prod-eu/list/v1/pods?q=zzzz");
   withRoom(740);
   const grouped = () => actions().textContent.includes("Group");
   expect(grouped()).toBe(true);
@@ -468,12 +468,12 @@ test("the list in the strip is its own: a list with narrower actions does not in
   withRoom(500);
   expect(stageOf(actions())).toBe(3);
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/configmaps");
+    workbench.editors.open("twigo://prod-eu/list/v1/configmaps");
   });
   await settle();
   expect(actions().querySelector("kbd")).not.toBeNull();
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle();
   expect(stageOf(actions())).toBe(3);
@@ -563,7 +563,7 @@ test("no chip while the scope is every namespace, nor on a list of a kind that h
   expect(noChip()).toBe(false);
 
   cleanup();
-  await scopedList(["payments"], "k8s-list://prod-eu/v1/nodes");
+  await scopedList(["payments"], "twigo://prod-eu/list/v1/nodes");
   expect(noChip()).toBe(true);
 });
 
@@ -578,7 +578,7 @@ test("a click on the chip opens the namespace picker, and its close mark goes ba
   expect(noChip()).toBe(true);
 });
 
-const OWN = "k8s-list://prod-eu/v1/pods?ns=checkout&q=api";
+const OWN = "twigo://prod-eu/list/v1/pods?ns=checkout&q=api";
 
 test("a list pinned with namespaces of its own shows them as a label that no click and no scope changes: no close mark, one tab stop, the names in its tooltip", async () => {
   laidOutScoped();
@@ -616,7 +616,7 @@ test("the label of a list with namespaces of its own folds as the chip does and 
   laidOutScoped();
   await openList(
     undefined,
-    "k8s-list://prod-eu/v1/pods?ns=payments,auth,default",
+    "twigo://prod-eu/list/v1/pods?ns=payments,auth,default",
   );
   await settle(1);
   const shown = [900, 420, 380].map((room) => {

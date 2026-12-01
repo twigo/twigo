@@ -2,7 +2,7 @@ import { ArrowLeftRight } from "lucide-react";
 import * as v from "valibot";
 import type { Workbench } from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
-import { PF_SCHEME, parsePfUri } from "../uri";
+import { FORWARD_KIND, parseForwardUri } from "../uri";
 import {
   FORWARDS_CONTAINER,
   FORWARDS_VIEW,
@@ -32,7 +32,7 @@ const REQUEST = v.object({
 /**
  * Port-forwards (ARCHITECTURE 4.6): this window follows the core's, which
  * outlive it, and everything that draws or acts on a forward reads the
- * service. A forward is a `pf://` editor in the editor area, with its
+ * service. A forward is a `forward` editor in the editor area, with its
  * state and its actions in its title.
  */
 export function registerForwards(
@@ -48,23 +48,22 @@ export function registerForwards(
 
   editors.register({
     id: "kube.forward",
-    scheme: PF_SCHEME,
-    space: (uri) => parsePfUri(uri.href)?.space,
+    kind: FORWARD_KIND,
     title: (uri) => {
-      const input = parsePfUri(uri.href);
+      const input = parseForwardUri(uri.href);
       const forward = input && forwards.find(input);
       return forward ? forwardTitle(forward) : "Port forward";
     },
     titleEndTells: true,
     tooltip: (uri) => {
-      const input = parsePfUri(uri.href);
+      const input = parseForwardUri(uri.href);
       const forward = input && forwards.find(input);
       return forward && paths.forward(forward);
     },
     session: {
       changes: forwards.changes,
       state: (uri) => {
-        const input = parsePfUri(uri);
+        const input = parseForwardUri(uri);
         const forward = input && forwards.find(input);
         return forward && sessionOf(forward);
       },

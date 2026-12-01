@@ -22,6 +22,13 @@ A lost key cost the person their locks: a context they had made `read-only` over
 - **Before the first release** a change of a file's format changes its fixture with it, and there are no migrations.
 - **From the first release on** a change keeps reading each released version through a migration and that version's own fixture, which stays.
   Only then does a struct for disk split from the wire's, where a wire change would otherwise change a released format.
+- **The webview's keys in `state.json`** have versions and a fixture as the files do.
+  Rust holds each of their values as the JSON it was given; the webview declares each key beside the module that owns it, with its scope, version, schema, default and migrations (`packages/workbench/src/state/keys.ts`), and stores it as `{"version": <n>, "value": <value>}`.
+  A value with no version, a version the build does not know or a migration that throws reads as the key's default, so `state.json` still fails open.
+  `packages/workbench/test/kept/state.json` holds one stored value of every declared key at its version, hand-written like the Rust fixtures.
+  It sits in the workbench because `kube` imports the workbench and so reaches it through `@twigo/workbench/testing`; the workbench's test (`state/kept.test.ts`) and kube's (`kept.test.ts`) read each value of the keys they declare to the value it names and write it back to the same JSON, and fail on a declared key with no value in the fixture, on a value whose version is not its key's, and, in kube's, on a value no key claims.
+  Before the first release a change of a key's shape changes its fixture value, and there are no migrations.
+  Kube's test also fails on an address that either `state.json` fixture holds, the webview's or Rust's, in a value or in the name of a key, which the workbench's `parseAddress` and kube's table of kinds do not read, so a fixture does not keep an address of a scheme that no longer exists (`docs/decisions/editor-addresses.md`).
 - **A file that protects reads closed**: the person's protection and the trust file.
   A file that cannot be read, is not JSON, has a key nothing reads, holds a value that does not read back or has a version this build does not know gives the strictest reading: `protection.json` makes every context `read-only`, below a policy file's entry, and `trust.json` trusts nothing.
   `state.json` keeps failing open, as it holds only what the UI leaves behind: it moves aside and the app starts without it.
@@ -51,6 +58,7 @@ A lost key cost the person their locks: a context they had made `read-only` over
 
 - A person whose `protection.json` cannot be read has every context the policy file sets no mode for `read-only` until they start over, after which a context is what an admin's entry or its locks say, or unmarked, which asks what it is before its first write or exec, or until they restore the file and restart Twigo.
 - A change of `Mode`, `Environment`, `ForwardTarget`, `ForwardId` or of a kept file's own structs fails a fixture test, and whoever makes it decides there whether the disk format changes.
+- A change of a webview key's schema without a new version, or a key declared without a value in the fixture, fails the same way.
 - A `trust.json` or a `state.json` whose move aside fails says so in the log, and the next write replaces it.
 - The modes and types that `state.json` kept under `policy/choices` before this change are not read: before users exist there is no import.
 
@@ -59,4 +67,5 @@ A lost key cost the person their locks: a context they had made `read-only` over
 - `crates/twigo-policy/src/protection.rs` and `crates/twigo-policy/tests/kept/protection.json`; the start over in `crates/twigo-policy/src/policy.rs` and `crates/twigo-core/src/actions/start_over.rs`.
 - `crates/twigo-core/src/trust.rs` and `crates/twigo-core/tests/kept/trust.json`.
 - `crates/twigo-core/src/state.rs`, `crates/twigo-core/src/forward/saved.rs` and `crates/twigo-core/tests/kept/state.json`.
+- `packages/workbench/src/state/keys.ts`, `packages/workbench/test/kept/state.json` and the tests that read it, `packages/workbench/src/state/kept.test.ts` and `packages/kube/src/kept.test.ts`, which share `checkKeptState` of `packages/workbench/src/state/kept.ts`.
 - `crates/twigo-policy/src/private.rs` writes each of the three, and `crates/twigo-core/src/kept.rs` moves `trust.json` or `state.json` aside.

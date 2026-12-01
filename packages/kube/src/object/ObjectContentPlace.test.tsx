@@ -6,7 +6,7 @@ import { OverviewStates } from "./overviewStates";
 import { PageStates } from "./pageStates";
 import { NO_HEADER } from "../../test/object";
 
-const URI = "k8s-list://dev/v1/pods";
+const URI = "twigo://dev/list/v1/pods";
 const STARTS: Record<string, number> = { a: 16, b: 140, c: 464 };
 
 const scrolled = new WeakMap<Element, number>();

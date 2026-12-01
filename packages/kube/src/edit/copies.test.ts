@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend } from "@twigo/protocol";
+import type { Backend, StateEntry } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
 import { Changes, StateStore } from "@twigo/workbench";
 import { mayHoldSecret, WorkingCopies, type EditorBuffer } from "./copies";
 import { yamlOfJson } from "./object";
 
-const DEPLOYMENT = "k8s://prod-eu/apps/v1/deployments/default/web";
-const SECRET = "k8s://prod-eu//v1/secrets/default/credentials";
+const DEPLOYMENT = "twigo://prod-eu/object/apps/v1/deployments/default/web";
+const SECRET = "twigo://prod-eu/object//v1/secrets/default/credentials";
 
 const base = JSON.stringify({
   apiVersion: "apps/v1",
@@ -67,6 +67,14 @@ async function stateOf(backend: Backend) {
   await vi.advanceTimersByTimeAsync(0);
   return loading;
 }
+
+function storedEdits(values: Record<string, string> = {}): string[] {
+  return Object.keys(values)
+    .filter((key) => key.startsWith("edits/"))
+    .map((key) => key.slice("edits/".length));
+}
+
+const MANIFEST = "twigo://prod-eu/manifest/1";
 
 test("the first change makes a copy based on the opened object, and the object's own text ends it", async () => {
   const { copies, dirty } = await services();
@@ -146,7 +154,7 @@ test("copies survive a restart in their space, and mark their editors again", as
   const first = await services();
   first.copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
   first.copies.write(
-    "untitled://prod-eu/manifest-1",
+    "twigo://prod-eu/manifest/1",
     "prod-eu",
     "kind: ConfigMap\n",
   );
@@ -161,7 +169,7 @@ test("copies survive a restart in their space, and mark their editors again", as
     text: "replicas: 2\n",
   });
   expect(next.dirty.get(DEPLOYMENT)).toBe(true);
-  expect(next.copies.get("untitled://prod-eu/manifest-1")).toMatchObject({
+  expect(next.copies.get("twigo://prod-eu/manifest/1")).toMatchObject({
     base: undefined,
     text: "kind: ConfigMap\n",
   });
@@ -169,12 +177,56 @@ test("copies survive a restart in their space, and mark their editors again", as
   await backedUp(next.state);
   const last = await services(first.backend);
   expect(last.copies.get(DEPLOYMENT)).toBeUndefined();
-  expect(last.copies.get("untitled://prod-eu/manifest-1")).toBeDefined();
+  expect(last.copies.get("twigo://prod-eu/manifest/1")).toBeDefined();
+});
+
+test("a change writes only the copy it changed, and a copy that ends takes its key away", async () => {
+  const first = await services();
+  first.copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
+  first.copies.write(MANIFEST, "prod-eu", "kind: ConfigMap\n");
+  await backedUp(first.state);
+  const invoke = vi.spyOn(first.backend, "invoke");
+  const sent = () =>
+    invoke.mock.calls.flatMap(([command, request]) =>
+      command === "state_set" ? (request as StateEntry[]) : [],
+    );
+
+  first.copies.edit(DEPLOYMENT, "replicas: 3\n", opened);
+  await backedUp(first.state);
+  expect(sent().map(({ key }) => key)).toEqual([`edits/${DEPLOYMENT}`]);
+
+  invoke.mockClear();
+  first.copies.drop(DEPLOYMENT);
+  await backedUp(first.state);
+  expect(sent()).toEqual([
+    { space: "prod-eu", key: `edits/${DEPLOYMENT}`, value: null },
+  ]);
+  expect(storedEdits((await stateOf(first.backend)).spaces["prod-eu"])).toEqual(
+    [MANIFEST],
+  );
+});
+
+test("a copy that does not read is left out, and the space's other copies are still taken up", async () => {
+  const backend = createMockBackend("ready");
+  const at = (value: unknown) => JSON.stringify({ version: 1, value });
+  const loading = backend.invoke("state_set", [
+    {
+      space: "prod-eu",
+      key: `edits/${DEPLOYMENT}`,
+      value: at({ text: "replicas: 2\n" }),
+    },
+    { space: "prod-eu", key: `edits/${MANIFEST}`, value: at({ text: 3 }) },
+  ]);
+  await vi.advanceTimersByTimeAsync(0);
+  await loading;
+  const { copies } = await services(backend);
+  expect(copies.get(DEPLOYMENT)?.text).toBe("replicas: 2\n");
+  expect(copies.get(MANIFEST)).toBeUndefined();
 });
 
 test("a space missing from the list at the start has its copies taken up when it appears, before its first edit stores anything", async () => {
-  const web = "k8s://staging/apps/v1/deployments/default/web";
-  const api = "k8s://staging/apps/v1/deployments/default/api";
+  const web = "twigo://staging/object/apps/v1/deployments/default/web";
+  const api = "twigo://staging/object/apps/v1/deployments/default/api";
   const opened = {
     space: "staging",
     base: JSON.stringify({ kind: "Deployment", metadata: { name: "web" } }),
@@ -202,26 +254,26 @@ test("a space missing from the list at the start has its copies taken up when it
 test("a new manifest is numbered within its space, after the backups the space holds", async () => {
   const first = await services(undefined, ["prod-eu", "staging"]);
   expect(first.copies.nextManifest("prod-eu")).toBe(
-    "untitled://prod-eu/manifest-1",
+    "twigo://prod-eu/manifest/1",
   );
   expect(first.copies.nextManifest("prod-eu")).toBe(
-    "untitled://prod-eu/manifest-2",
+    "twigo://prod-eu/manifest/2",
   );
   expect(first.copies.nextManifest("staging")).toBe(
-    "untitled://staging/manifest-1",
+    "twigo://staging/manifest/1",
   );
-  first.copies.write("untitled://prod-eu/manifest-2", "prod-eu", "kind: A\n");
-  first.copies.write("untitled://staging/manifest-1", "staging", "kind: B\n");
+  first.copies.write("twigo://prod-eu/manifest/2", "prod-eu", "kind: A\n");
+  first.copies.write("twigo://staging/manifest/1", "staging", "kind: B\n");
   await backedUp(first.state);
 
   const next = await services(first.backend, ["prod-eu", "staging"]);
   expect(next.copies.nextManifest("prod-eu")).toBe(
-    "untitled://prod-eu/manifest-3",
+    "twigo://prod-eu/manifest/3",
   );
   expect(next.copies.nextManifest("staging")).toBe(
-    "untitled://staging/manifest-2",
+    "twigo://staging/manifest/2",
   );
-  expect(next.copies.nextManifest("dev")).toBe("untitled://dev/manifest-1");
+  expect(next.copies.nextManifest("dev")).toBe("twigo://dev/manifest/1");
 });
 
 test("what the person typed into a Secret never reaches the state", async () => {
@@ -251,29 +303,25 @@ test("what the person typed into a Secret never reaches the state", async () => 
   copies.edit(SECRET, typed, { space: "prod-eu", base: secret, lock: "5" });
   copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
   copies.write(
-    "untitled://prod-eu/manifest-1",
+    "twigo://prod-eu/manifest/1",
     "prod-eu",
     `${typed}\nkind: Secret\n`,
   );
-  copies.write("untitled://prod-eu/manifest-2", "prod-eu", `${typed}\n`);
-  copies.write("untitled://prod-eu/manifest-3", "prod-eu", "kind: ConfigMap\n");
+  copies.write("twigo://prod-eu/manifest/2", "prod-eu", `${typed}\n`);
+  copies.write("twigo://prod-eu/manifest/3", "prod-eu", "kind: ConfigMap\n");
   await backedUp(state);
 
   expect(copies.get(SECRET)?.text).toBe(typed);
   expect(sent.join("")).not.toContain("hunter2");
   const stored = await stateOf(backend);
-  const edits = JSON.parse(stored.spaces["prod-eu"]?.edits ?? "{}") as Record<
-    string,
-    unknown
-  >;
-  expect(Object.keys(edits).sort()).toEqual([
+  expect(storedEdits(stored.spaces["prod-eu"]).sort()).toEqual([
+    "twigo://prod-eu/manifest/3",
     DEPLOYMENT,
-    "untitled://prod-eu/manifest-3",
   ]);
 });
 
 test("a Secret's manifest typed into another object's editor never reaches the state, and a ConfigMap's text that does not parse still does", async () => {
-  const configmap = "k8s://prod-eu//v1/configmaps/default/settings";
+  const configmap = "twigo://prod-eu/object//v1/configmaps/default/settings";
   const typed = "password: hunter2-pasted-into-a-configmap";
   const sent: string[] = [];
   const real = createMockBackend("ready");
@@ -309,9 +357,54 @@ test("a Secret's manifest typed into another object's editor never reaches the s
   expect(sent.join("")).toContain("unfinished");
 });
 
+test.each([
+  [
+    "an object's editor, once its text is a Secret's manifest",
+    "twigo://prod-eu/object//v1/configmaps/default/settings",
+    "data: typed-before-the-secret\n",
+    "apiVersion: v1\nkind: Secret\nstringData:\n  password: hunter2\n",
+  ],
+  [
+    "a new manifest, once its kind may become Secret",
+    MANIFEST,
+    "password: hunter2\nkind: ConfigMap\n",
+    "password: hunter2\nkind: Sec\n",
+  ],
+])(
+  "the stored copy of %s goes from the state, so the text typed before it does not come back after a restart",
+  async (_, uri, safe, secret) => {
+    const { backend, copies, state } = await services();
+    const settings = JSON.stringify({
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: {
+        name: "settings",
+        namespace: "default",
+        resourceVersion: "3",
+      },
+    });
+    const write = (text: string) => {
+      if (uri === MANIFEST) copies.write(uri, "prod-eu", text);
+      else
+        copies.edit(uri, text, { space: "prod-eu", base: settings, lock: "3" });
+    };
+
+    write(safe);
+    await backedUp(state);
+    expect(storedEdits((await stateOf(backend)).spaces["prod-eu"])).toEqual([
+      uri,
+    ]);
+
+    write(secret);
+    await backedUp(state);
+    expect(copies.get(uri)?.text).toBe(secret);
+    expect(storedEdits((await stateOf(backend)).spaces["prod-eu"])).toEqual([]);
+  },
+);
+
 test("a new manifest whose kind may still become Secret stays out of the state while it is typed, a kind that cannot stays in", () => {
   const values = "apiVersion: v1\ndata:\n  password: aHVudGVyMg==\n";
-  const manifest = "untitled://prod-eu/manifest-1";
+  const manifest = "twigo://prod-eu/manifest/1";
   for (const kind of ["", "S", "Sec", "Secre", "Secret", "secret", "SECRET"]) {
     expect(
       mayHoldSecret(
@@ -342,18 +435,14 @@ test("a manifest typed in the order values then kind never sends the values whil
   const values = "apiVersion: v1\ndata:\n  password: aHVudGVyMg==\n";
   for (const kind of ["Sec", "secret"]) {
     copies.write(
-      "untitled://prod-eu/manifest-1",
+      "twigo://prod-eu/manifest/1",
       "prod-eu",
       `${values}kind: ${kind}\n`,
     );
     await backedUp(state);
   }
   expect(sent.join("")).not.toContain("aHVudGVyMg");
-  copies.write(
-    "untitled://prod-eu/manifest-1",
-    "prod-eu",
-    `${values}kind: Con\n`,
-  );
+  copies.write("twigo://prod-eu/manifest/1", "prod-eu", `${values}kind: Con\n`);
   await backedUp(state);
   expect(sent.join("")).toContain("aHVudGVyMg");
 });
@@ -362,17 +451,13 @@ test("a manifest that cannot be read is left out of the backup and does not stop
   const { backend, copies, state } = await services();
   copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
   copies.write(
-    "untitled://prod-eu/manifest-1",
+    "twigo://prod-eu/manifest/1",
     "prod-eu",
     "spec:\n  rules:\n    - host: *.example.com\n",
   );
   await backedUp(state);
   const stored = await stateOf(backend);
-  const edits = JSON.parse(stored.spaces["prod-eu"]?.edits ?? "{}") as Record<
-    string,
-    unknown
-  >;
-  expect(Object.keys(edits)).toEqual([DEPLOYMENT]);
+  expect(storedEdits(stored.spaces["prod-eu"])).toEqual([DEPLOYMENT]);
 });
 
 function fakeBuffer() {
@@ -400,7 +485,7 @@ test("an editor's buffer is made once and kept for as long as the editor lives, 
   expect(copies.get(DEPLOYMENT)?.text).toBe("replicas: 2\n");
   const second = fakeBuffer();
   expect(copies.buffer(DEPLOYMENT, () => second.buffer)).toBe(second.buffer);
-  copies.closed("k8s://prod-eu/apps/v1/deployments/default/other");
+  copies.closed("twigo://prod-eu/object/apps/v1/deployments/default/other");
   expect(second.dispose).not.toHaveBeenCalled();
 });
 
@@ -460,10 +545,10 @@ test("an object that shows the edit by the time its plan is done holds nothing, 
   expect(copies.get(DEPLOYMENT)).toBeUndefined();
   expect(copies.held(DEPLOYMENT)).toBeUndefined();
 
-  copies.write("untitled://prod-eu/manifest-1", "prod-eu", "kind: ConfigMap\n");
-  copies.applied("untitled://prod-eu/manifest-1");
-  expect(copies.get("untitled://prod-eu/manifest-1")).toBeUndefined();
-  expect(copies.held("untitled://prod-eu/manifest-1")).toBeUndefined();
+  copies.write("twigo://prod-eu/manifest/1", "prod-eu", "kind: ConfigMap\n");
+  copies.applied("twigo://prod-eu/manifest/1");
+  expect(copies.get("twigo://prod-eu/manifest/1")).toBeUndefined();
+  expect(copies.held("twigo://prod-eu/manifest/1")).toBeUndefined();
 });
 
 test("an edit applied on top of Keep mine waits for the object to differ from the one it locked to", async () => {
@@ -510,7 +595,7 @@ test("an applied edit that changes nothing in the object holds nothing, or only 
   copies.applied(DEPLOYMENT, JSON.parse(base));
   expect(copies.held(DEPLOYMENT)).toBeUndefined();
 
-  const other = "k8s://prod-eu/apps/v1/deployments/default/other";
+  const other = "twigo://prod-eu/object/apps/v1/deployments/default/other";
   copies.edit(other, "replicas: 2\n", opened);
   copies.applied(other, JSON.parse(base));
   expect(copies.held(other)).toBe("replicas: 2\n");
@@ -546,5 +631,5 @@ test("a hold is told to those who follow the copies, and is never written to the
   expect(told).toHaveBeenCalledTimes(1);
   await backedUp(state);
   const stored = await stateOf(backend);
-  expect(stored.spaces["prod-eu"]?.edits ?? "{}").toBe("{}");
+  expect(storedEdits(stored.spaces["prod-eu"])).toEqual([]);
 });

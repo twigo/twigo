@@ -8,8 +8,9 @@ import {
 } from "@testing-library/react";
 import { PanelBottom } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { useEditorShown } from "../react";
-import { click, tabOf, tabsIn, testWorkbench } from "../testing";
+import { click, nameOf, tabOf, tabsIn, testWorkbench } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 
 afterEach(() => {
@@ -24,25 +25,25 @@ function Shown({ uri }: { uri: string }) {
   return null;
 }
 
-async function mounted() {
-  const workbench = await testWorkbench();
+async function mounted(backend = createMockBackend("ready")) {
+  const workbench = await testWorkbench("ready", backend);
   workbench.editors.register({
     id: "test.note",
-    scheme: "note",
-    title: (uri) => uri.host,
+    kind: "note",
+    title: nameOf,
     component: ({ uri }) => <p>note {uri}</p>,
   });
   workbench.editors.register({
     id: "test.session",
-    scheme: "session",
+    kind: "session",
     area: "panel",
-    title: (uri) => uri.host,
+    title: nameOf,
     component: ({ uri }) => <p>session {uri}</p>,
   });
   workbench.editors.register({
     id: "test.shown",
-    scheme: "shown",
-    title: (uri) => uri.host,
+    kind: "shown",
+    title: nameOf,
     component: Shown,
   });
   render(<WorkbenchView workbench={workbench} />);
@@ -54,46 +55,46 @@ async function mounted() {
 test("an editor of the panel opens there, shows the panel, and leaves the editor area's active editor", async () => {
   const { editors, panel } = await mounted();
   act(() => {
-    editors.open("note://a");
+    editors.open("twigo://prod-eu/note/a");
   });
   expect(panel().visible).toBe(false);
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
   expect(panel().visible).toBe(true);
-  expect(editors.active).toBe("note://a");
-  expect(editors.activeIn("panel")).toBe("session://x");
-  expect(tabsIn("panel")).toEqual(["session://x"]);
-  expect(tabsIn("editor")).toEqual(["note://a"]);
+  expect(editors.active).toBe("twigo://prod-eu/note/a");
+  expect(editors.activeIn("panel")).toBe("twigo://prod-eu/session/x");
+  expect(tabsIn("panel")).toEqual(["twigo://prod-eu/session/x"]);
+  expect(tabsIn("editor")).toEqual(["twigo://prod-eu/note/a"]);
 });
 
 test("an editor is shown only while it is the active tab of its group and no maximized panel covers its area", async () => {
   const { workbench, editors, space } = await mounted();
   act(() => {
-    editors.open("shown://a");
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/shown/a");
+    editors.open("twigo://prod-eu/session/x");
   });
-  expect(shown.get("shown://a")).toBe(true);
+  expect(shown.get("twigo://prod-eu/shown/a")).toBe(true);
   act(() => {
-    editors.open("shown://b");
+    editors.open("twigo://prod-eu/shown/b");
   });
-  expect(shown.get("shown://a")).toBe(false);
-  expect(shown.get("shown://b")).toBe(true);
+  expect(shown.get("twigo://prod-eu/shown/a")).toBe(false);
+  expect(shown.get("twigo://prod-eu/shown/b")).toBe(true);
   act(() => {
     workbench.spaces.setPart(space(), "panel", { maximized: true });
   });
-  expect(shown.get("shown://b")).toBe(false);
+  expect(shown.get("twigo://prod-eu/shown/b")).toBe(false);
   act(() => {
     workbench.spaces.setPart(space(), "panel", { maximized: false });
   });
-  expect(shown.get("shown://b")).toBe(true);
+  expect(shown.get("twigo://prod-eu/shown/b")).toBe(true);
 });
 
 test("a focus that fell to the page goes to the panel when it is maximized over the editors", async () => {
   const { workbench, editors, space } = await mounted();
   act(() => {
-    editors.open("shown://a");
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/shown/a");
+    editors.open("twigo://prod-eu/session/x");
   });
   act(() => {
     (document.activeElement as HTMLElement).blur();
@@ -110,8 +111,8 @@ function withFields(
 ) {
   workbench.editors.register({
     id: "test.field",
-    scheme: "field",
-    title: (uri) => uri.host,
+    kind: "field",
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
     focus: (uri) => {
       document.querySelector<HTMLElement>(`[aria-label="${uri}"]`)?.focus();
@@ -119,9 +120,9 @@ function withFields(
   });
   workbench.editors.register({
     id: "test.input",
-    scheme: "input",
+    kind: "input",
     area: "panel",
-    title: (uri) => uri.host,
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
   });
 }
@@ -130,26 +131,28 @@ test("hiding the panel moves the focus it held to the editor area's active edito
   const { workbench, editors, space } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/input/x");
   });
   act(() => {
-    screen.getByLabelText("input://x").focus();
+    screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
   act(() => {
     workbench.spaces.setPart(space(), "panel", { visible: false });
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 });
 
 test("hiding the panel leaves the page without a focus when the editor area has no editor", async () => {
   const { workbench, editors, space } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/input/x");
   });
   act(() => {
-    screen.getByLabelText("input://x").focus();
+    screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
   act(() => {
     workbench.spaces.setPart(space(), "panel", { visible: false });
@@ -161,8 +164,8 @@ test("hiding the panel does not take a focus that is elsewhere", async () => {
   const { workbench, editors, space } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/input/x");
   });
   const outside = document.body.appendChild(document.createElement("input"));
   act(() => {
@@ -179,11 +182,11 @@ test("a panel maximized over the editor area takes the focus the editors held", 
   const { workbench, editors, space } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/input/x");
   });
   act(() => {
-    screen.getByLabelText("field://a").focus();
+    screen.getByLabelText("twigo://prod-eu/field/a").focus();
   });
   await act(() =>
     workbench.commands.execute(
@@ -200,10 +203,10 @@ const panelElement = () => document.querySelector('[aria-label="Panel"]');
 test("the panel is inert while hidden and the editor area while a maximized panel covers it", async () => {
   const { workbench, editors, space } = await mounted();
   act(() => {
-    editors.open("note://a");
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/session/x");
   });
-  const note = () => screen.getByText("note note://a");
+  const note = () => screen.getByText("note twigo://prod-eu/note/a");
   expect(panelElement()?.hasAttribute("inert")).toBe(false);
   expect(note().closest("[inert]")).toBeNull();
   act(() => {
@@ -253,7 +256,7 @@ test("a side bar is inert while it is hidden, and the focus it held goes to the 
   withFields(workbench);
   withSideBar(workbench);
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   expect(sideBar()?.hasAttribute("inert")).toBe(false);
   act(() => {
@@ -263,7 +266,9 @@ test("a side bar is inert while it is hidden, and the focus it held goes to the 
     workbench.spaces.setPart(space(), "sidebar", { visible: false });
   });
   expect(sideBar()?.hasAttribute("inert")).toBe(true);
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
   act(() => {
     workbench.spaces.setPart(space(), "sidebar", { visible: true });
   });
@@ -276,46 +281,50 @@ test("the focus does not go back into a side bar that was hidden meanwhile", asy
   withFields(workbench);
   withSideBar(workbench);
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   act(() => {
     screen.getByLabelText("tree").focus();
   });
   act(() => {
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/input/x");
   });
   act(() => {
-    screen.getByLabelText("input://x").focus();
+    screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
   act(() => {
     workbench.spaces.setPart(space(), "sidebar", { visible: false });
   });
   act(() => {
-    editors.dismiss("input://x");
+    editors.dismiss("twigo://prod-eu/input/x");
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 });
 
 test("the focus leaves a part before the part goes inert", async () => {
   const { workbench, editors, space } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/input/x");
   });
   const inertAtFocus: boolean[] = [];
   const record = () => {
     inertAtFocus.push(panelElement()?.hasAttribute("inert") ?? false);
   };
   act(() => {
-    screen.getByLabelText("input://x").focus();
+    screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
   document.addEventListener("focusin", record);
   act(() => {
     workbench.spaces.setPart(space(), "panel", { visible: false });
   });
   document.removeEventListener("focusin", record);
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
   expect(inertAtFocus.length).toBeGreaterThan(0);
   expect(inertAtFocus.every((inert) => !inert)).toBe(true);
   expect(panelElement()?.hasAttribute("inert")).toBe(true);
@@ -334,28 +343,28 @@ test("an area that an open reveals takes the focus once it is no longer inert", 
   };
   workbench.editors.register({
     id: "test.focusing",
-    scheme: "focusing",
-    title: (uri) => uri.host,
+    kind: "focusing",
+    title: nameOf,
     component: ({ uri }) => <p>focusing {uri}</p>,
     focus: focusing("editor"),
   });
   workbench.editors.register({
     id: "test.shell",
-    scheme: "shell",
+    kind: "shell",
     area: "panel",
-    title: (uri) => uri.host,
+    title: nameOf,
     component: ({ uri }) => <p>shell {uri}</p>,
     focus: focusing("panel"),
   });
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
   act(() => {
     workbench.spaces.setPart(space(), "panel", { visible: false });
   });
   expect(panelElement()?.hasAttribute("inert")).toBe(true);
   act(() => {
-    editors.open("shell://a");
+    editors.open("twigo://prod-eu/shell/a");
   });
   expect(inertAtFocus).toEqual(["panel:false"]);
 
@@ -366,7 +375,7 @@ test("an area that an open reveals takes the focus once it is no longer inert", 
   expect(root("panel")?.closest("[inert]")).toBeNull();
   inertAtFocus.length = 0;
   act(() => {
-    editors.open("focusing://b");
+    editors.open("twigo://prod-eu/focusing/b");
   });
   expect(inertAtFocus).toEqual(["editor:false"]);
 });
@@ -375,7 +384,7 @@ test("the focus goes back to an element that can take it, else to the editor are
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   const back = document.body.appendChild(document.createElement("button"));
   const held = document.body.appendChild(document.createElement("input"));
@@ -390,19 +399,25 @@ test("the focus goes back to an element that can take it, else to the editor are
     back.disabled = true;
     editors.returnFocus(back);
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 
   act(() => {
     held.focus();
     editors.returnFocus(document.body);
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 
   act(() => {
     held.focus();
     editors.returnFocus(undefined);
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
   back.remove();
   held.remove();
 });
@@ -423,10 +438,10 @@ test("quick access closes onto the active editor when the element it would resto
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/input/x");
   });
-  const terminal = screen.getByLabelText("input://x");
+  const terminal = screen.getByLabelText("twigo://prod-eu/input/x");
   act(() => {
     terminal.focus();
   });
@@ -439,24 +454,29 @@ test("quick access closes onto the active editor when the element it would resto
     (terminal as HTMLInputElement).disabled = true;
     workbench.quickAccess.hide();
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
   field.remove();
 });
 
 test("an open URI is focused where it is, in either area", async () => {
   const { workbench, editors, space } = await mounted();
   act(() => {
-    editors.open("session://x");
-    editors.open("session://y");
+    editors.open("twigo://prod-eu/session/x");
+    editors.open("twigo://prod-eu/session/y");
   });
   act(() => {
     workbench.spaces.setPart(space(), "panel", { visible: false });
   });
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
-  expect(tabsIn("panel").sort()).toEqual(["session://x", "session://y"]);
-  expect(editors.activeIn("panel")).toBe("session://x");
+  expect(tabsIn("panel").sort()).toEqual([
+    "twigo://prod-eu/session/x",
+    "twigo://prod-eu/session/y",
+  ]);
+  expect(editors.activeIn("panel")).toBe("twigo://prod-eu/session/x");
   expect(workbench.spaces.state(space()).parts.panel.visible).toBe(true);
 });
 
@@ -465,16 +485,16 @@ test("closing a panel editor tells the close listeners, and its title can change
   const closed = vi.fn();
   editors.onClose(closed);
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
   act(() => {
-    editors.setTitle("session://x", "Logs · pod x");
+    editors.setTitle("twigo://prod-eu/session/x", "Logs · pod x");
   });
-  expect(editors.title("session://x")).toBe("Logs · pod x");
+  expect(editors.title("twigo://prod-eu/session/x")).toBe("Logs · pod x");
   act(() => {
-    editors.close("session://x");
+    editors.close("twigo://prod-eu/session/x");
   });
-  expect(closed).toHaveBeenCalledWith("session://x");
+  expect(closed).toHaveBeenCalledWith("twigo://prod-eu/session/x");
   expect(tabsIn("panel")).toEqual([]);
 });
 
@@ -482,32 +502,34 @@ test("closing the panel's last editor gives the focus to the editor area's activ
   const { workbench, editors } = await mounted();
   workbench.editors.register({
     id: "test.input",
-    scheme: "input",
+    kind: "input",
     area: "panel",
-    title: (uri) => uri.host,
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
   });
   act(() => {
-    editors.open("note://a");
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/input/x");
   });
   act(() => {
-    screen.getByLabelText("input://x").focus();
+    screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
   act(() => {
-    editors.close("input://x");
+    editors.close("twigo://prod-eu/input/x");
   });
   expect(tabsIn("panel")).toEqual([]);
   expect(document.activeElement).not.toBe(document.body);
   expect(
-    document.activeElement?.contains(screen.getByText("note note://a")),
+    document.activeElement?.contains(
+      screen.getByText("note twigo://prod-eu/note/a"),
+    ),
   ).toBe(true);
 });
 
 test("the panel maximizes, restores and hides by its commands, and its menu offers the one that applies", async () => {
   const { workbench, panel } = await mounted();
   act(() => {
-    workbench.editors.open("session://x");
+    workbench.editors.open("twigo://prod-eu/session/x");
   });
   const offered = () =>
     workbench
@@ -563,7 +585,7 @@ test("Maximize Panel Size is neither listed nor run while the panel holds no edi
   expect(panel().maximized).toBe(false);
 
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
   expect(await listed()).toBe(true);
   await act(() => maximize(workbench));
@@ -573,21 +595,45 @@ test("Maximize Panel Size is neither listed nor run while the panel holds no edi
 test("the panel's layout comes back with its space", async () => {
   const { workbench, editors, space } = await mounted();
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
   await act(() => Promise.resolve());
   const saved = workbench.spaces.state(space()).panelEditors;
-  expect(JSON.stringify(saved)).toContain("session://x");
+  expect(JSON.stringify(saved)).toContain("twigo://prod-eu/session/x");
   cleanup();
   expect(workbench.spaces.state(space()).parts.panel.visible).toBe(true);
   render(<WorkbenchView workbench={workbench} />);
-  expect(tabsIn("panel")).toEqual(["session://x"]);
+  expect(tabsIn("panel")).toEqual(["twigo://prod-eu/session/x"]);
+});
+
+test("the layouts of both areas come back from what was stored, as a restart reads them", async () => {
+  const backend = createMockBackend("ready");
+  const first = await mounted(backend);
+  act(() => {
+    first.editors.open("twigo://prod-eu/note/a", { preview: false });
+    first.editors.open("twigo://prod-eu/note/b", { preview: false });
+    first.editors.open("twigo://prod-eu/session/x");
+    first.editors.open("twigo://prod-eu/session/y");
+  });
+  await act(() => Promise.resolve());
+  cleanup();
+  await first.workbench.state.settled();
+
+  await mounted(backend);
+  expect(tabsIn("editor")).toEqual([
+    "twigo://prod-eu/note/a",
+    "twigo://prod-eu/note/b",
+  ]);
+  expect(tabsIn("panel")).toEqual([
+    "twigo://prod-eu/session/x",
+    "twigo://prod-eu/session/y",
+  ]);
 });
 
 test("an editor that opens in the editor area restores a maximized panel", async () => {
   const { workbench, editors, panel } = await mounted();
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
   await act(() =>
     workbench.commands.execute(
@@ -597,7 +643,7 @@ test("an editor that opens in the editor area restores a maximized panel", async
   );
   expect(panel()).toEqual({ visible: true, maximized: true });
   act(() => {
-    editors.open("note://a");
+    editors.open("twigo://prod-eu/note/a");
   });
   expect(panel()).toEqual({ visible: true, maximized: false });
 });
@@ -605,8 +651,8 @@ test("an editor that opens in the editor area restores a maximized panel", async
 test("closing the active editor closes the panel's while the panel has the focus", async () => {
   const { workbench, editors } = await mounted();
   act(() => {
-    editors.open("note://a");
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/session/x");
   });
   const panel = document.querySelector('[aria-label="Panel"]');
   const focusable = panel?.querySelector<HTMLElement>("p") ?? null;
@@ -619,14 +665,14 @@ test("closing the active editor closes the panel's while the panel has the focus
     ),
   );
   expect(tabsIn("panel")).toEqual([]);
-  expect(tabsIn("editor")).toEqual(["note://a"]);
+  expect(tabsIn("editor")).toEqual(["twigo://prod-eu/note/a"]);
 });
 
 test("the panel's tabs come back after a switch to another space and back", async () => {
   const { workbench, editors, space } = await mounted();
   const first = space();
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
   const other = workbench.spaces.list.find((each) => each.id !== first);
   if (!other) throw new Error("the mock lists one space");
@@ -637,7 +683,7 @@ test("the panel's tabs come back after a switch to another space and back", asyn
   act(() => {
     workbench.spaces.select(first);
   });
-  expect(tabsIn("panel")).toEqual(["session://x"]);
+  expect(tabsIn("panel")).toEqual(["twigo://prod-eu/session/x"]);
 });
 
 function withTerminal(
@@ -645,9 +691,9 @@ function withTerminal(
 ) {
   workbench.editors.register({
     id: "test.terminal",
-    scheme: "terminal",
+    kind: "terminal",
     area: "panel",
-    title: (uri) => uri.host,
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
     focus: (uri) => {
       document.querySelector<HTMLElement>(`[aria-label="${uri}"]`)?.focus();
@@ -680,8 +726,8 @@ test("a space that comes back with a maximized panel gives the focus to the pane
   withTerminal(workbench);
   const first = space();
   act(() => {
-    editors.open("field://a");
-    editors.open("terminal://x");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/terminal/x");
   });
   await act(() => maximize(workbench));
   const other = workbench.spaces.list.find((each) => each.id !== first);
@@ -694,7 +740,9 @@ test("a space that comes back with a maximized panel gives the focus to the pane
   });
   await act(() => Promise.resolve());
   expect(workbench.spaces.state(first).parts.panel.maximized).toBe(true);
-  expect(document.activeElement).toBe(screen.getByLabelText("terminal://x"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/terminal/x"),
+  );
 });
 
 test("an area that a maximized panel covers gives the focus back to the panel, not to the page", async () => {
@@ -703,11 +751,11 @@ test("an area that a maximized panel covers gives the focus back to the panel, n
   withFields(workbench);
   withTerminal(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("terminal://x");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/terminal/x");
   });
   act(() => {
-    screen.getByLabelText("field://a").focus();
+    screen.getByLabelText("twigo://prod-eu/field/a").focus();
   });
   act(() => {
     workbench.quickAccess.show("");
@@ -716,21 +764,25 @@ test("an area that a maximized panel covers gives the focus back to the panel, n
   act(() => {
     workbench.quickAccess.hide();
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("terminal://x"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/terminal/x"),
+  );
 });
 
 test("with no editor in the editor area, the focus goes back to the panel's", async () => {
   const { workbench, editors } = await mounted();
   withTerminal(workbench);
   act(() => {
-    editors.open("terminal://x");
+    editors.open("twigo://prod-eu/terminal/x");
   });
   const held = document.body.appendChild(document.createElement("input"));
   act(() => {
     held.focus();
     editors.returnFocus(undefined);
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("terminal://x"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/terminal/x"),
+  );
   held.remove();
 });
 
@@ -739,14 +791,14 @@ test("a hidden panel is not asked for the focus", async () => {
   const focus = vi.fn();
   workbench.editors.register({
     id: "test.terminal",
-    scheme: "terminal",
+    kind: "terminal",
     area: "panel",
-    title: (uri) => uri.host,
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
     focus,
   });
   act(() => {
-    editors.open("terminal://x");
+    editors.open("twigo://prod-eu/terminal/x");
   });
   focus.mockClear();
   act(() => {
@@ -761,8 +813,8 @@ test("a hidden panel is not asked for the focus", async () => {
 test("closing the active editor closes the panel's while a maximized panel covers the editors, whatever has the focus", async () => {
   const { workbench, editors } = await mounted();
   act(() => {
-    editors.open("note://a");
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/session/x");
   });
   await act(() => maximize(workbench));
   const outside = document.body.appendChild(document.createElement("button"));
@@ -776,7 +828,7 @@ test("closing the active editor closes the panel's while a maximized panel cover
     );
   await act(close);
   expect(tabsIn("panel")).toEqual([]);
-  expect(tabsIn("editor")).toEqual(["note://a"]);
+  expect(tabsIn("editor")).toEqual(["twigo://prod-eu/note/a"]);
   outside.remove();
 });
 
@@ -812,18 +864,20 @@ const CLOSERS: readonly [
     "Backspace on its tab",
     () => {
       act(() => {
-        tabOf("session://x").focus();
+        tabOf("twigo://prod-eu/session/x").focus();
       });
-      fireEvent.keyDown(tabOf("session://x"), { key: "Backspace" });
+      fireEvent.keyDown(tabOf("twigo://prod-eu/session/x"), {
+        key: "Backspace",
+      });
     },
   ],
   [
     "Delete on its tab",
     () => {
       act(() => {
-        tabOf("session://x").focus();
+        tabOf("twigo://prod-eu/session/x").focus();
       });
-      fireEvent.keyDown(tabOf("session://x"), { key: "Delete" });
+      fireEvent.keyDown(tabOf("twigo://prod-eu/session/x"), { key: "Delete" });
     },
   ],
   [
@@ -847,8 +901,8 @@ test.each(CLOSERS)(
   async (_gesture, close) => {
     const { workbench, editors, panel } = await mounted();
     act(() => {
-      editors.open("note://a");
-      editors.open("session://x");
+      editors.open("twigo://prod-eu/note/a");
+      editors.open("twigo://prod-eu/session/x");
     });
     await act(() => maximize(workbench));
     expect(panel()).toEqual({ visible: true, maximized: true });
@@ -856,7 +910,9 @@ test.each(CLOSERS)(
     expect(tabsIn("panel")).toEqual([]);
     expect(panel()).toEqual({ visible: false, maximized: false });
     expect(panelElement()?.hasAttribute("inert")).toBe(true);
-    expect(screen.getByText("note note://a").closest("[inert]")).toBeNull();
+    expect(
+      screen.getByText("note twigo://prod-eu/note/a").closest("[inert]"),
+    ).toBeNull();
   },
 );
 
@@ -865,14 +921,14 @@ test.each(CLOSERS)(
   async (_gesture, close) => {
     const { workbench, editors, panel } = await mounted();
     act(() => {
-      editors.open("note://a");
+      editors.open("twigo://prod-eu/note/a");
     });
     const before = document.body.appendChild(document.createElement("button"));
     act(() => {
       before.focus();
     });
     act(() => {
-      editors.open("session://x");
+      editors.open("twigo://prod-eu/session/x");
     });
     const held = panelElement()?.querySelector<HTMLElement>("p");
     held?.setAttribute("tabindex", "-1");
@@ -892,32 +948,35 @@ test.each(["Backspace", "Delete"])(
   async (key) => {
     const { editors, space } = await mounted();
     act(() => {
-      editors.open("note://a");
-      editors.open("note://b");
+      editors.open("twigo://prod-eu/note/a");
+      editors.open("twigo://prod-eu/note/b");
     });
-    fireEvent.keyDown(tabOf("note://a"), { key });
-    expect(tabsIn("editor")).toEqual(["note://b"]);
-    expect(editors.lastClosed(space())).toBe("note://a");
+    fireEvent.keyDown(tabOf("twigo://prod-eu/note/a"), { key });
+    expect(tabsIn("editor")).toEqual(["twigo://prod-eu/note/b"]);
+    expect(editors.lastClosed(space())).toBe("twigo://prod-eu/note/a");
     act(() => {
       editors.reopen(space());
     });
-    expect(tabsIn("editor").sort()).toEqual(["note://a", "note://b"]);
+    expect(tabsIn("editor").sort()).toEqual([
+      "twigo://prod-eu/note/a",
+      "twigo://prod-eu/note/b",
+    ]);
   },
 );
 
 test.each([
-  ["Delete", "terminal://x", "terminal://y"],
-  ["Backspace", "terminal://y", "terminal://z"],
-  ["Delete", "terminal://z", "terminal://y"],
+  ["Delete", "twigo://prod-eu/terminal/x", "twigo://prod-eu/terminal/y"],
+  ["Backspace", "twigo://prod-eu/terminal/y", "twigo://prod-eu/terminal/z"],
+  ["Delete", "twigo://prod-eu/terminal/z", "twigo://prod-eu/terminal/y"],
 ])(
   "%s on the tab of %s, with others open, keeps the focus in the strip on %s",
   async (key, closed, neighbour) => {
     const { workbench, editors } = await mounted();
     withTerminal(workbench);
     act(() => {
-      editors.open("terminal://x");
-      editors.open("terminal://y");
-      editors.open("terminal://z");
+      editors.open("twigo://prod-eu/terminal/x");
+      editors.open("twigo://prod-eu/terminal/y");
+      editors.open("twigo://prod-eu/terminal/z");
     });
     act(() => {
       tabOf(closed).focus();
@@ -931,29 +990,35 @@ test.each([
 test("Reopen Closed Editor brings back an editor of the editor area, closed by its tab's X", async () => {
   const { editors } = await mounted();
   act(() => {
-    editors.open("note://a");
-    editors.open("note://b");
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/note/b");
   });
-  click(within(tabOf("note://a")).getByRole("button", { name: "Close a" }));
-  expect(tabsIn("editor")).toEqual(["note://b"]);
+  click(
+    within(tabOf("twigo://prod-eu/note/a")).getByRole("button", {
+      name: "Close a",
+    }),
+  );
+  expect(tabsIn("editor")).toEqual(["twigo://prod-eu/note/b"]);
   fireEvent.keyDown(document.body, {
     code: "KeyT",
     key: "t",
     metaKey: true,
     shiftKey: true,
   });
-  expect(tabsIn("editor").sort()).toEqual(["note://a", "note://b"]);
-  expect(editors.active).toBe("note://a");
+  expect(tabsIn("editor").sort()).toEqual([
+    "twigo://prod-eu/note/a",
+    "twigo://prod-eu/note/b",
+  ]);
+  expect(editors.active).toBe("twigo://prod-eu/note/a");
 });
 
 test("Reopen Closed Editor brings back the active space's last closed editor, not the one closed last anywhere", async () => {
   const { workbench, editors, space } = await mounted();
   workbench.editors.register({
     id: "test.tied",
-    scheme: "tied",
+    kind: "tied",
     area: "panel",
-    title: (uri) => uri.host,
-    space: (uri) => uri.searchParams.get("space") ?? undefined,
+    title: nameOf,
     component: ({ uri }) => <p>tied {uri}</p>,
   });
   const first = space();
@@ -965,70 +1030,70 @@ test("Reopen Closed Editor brings back the active space's last closed editor, no
       ),
     );
   act(() => {
-    editors.open(`tied://a?space=${first}`);
+    editors.open(`twigo://${first}/tied/a`);
   });
   act(() => {
-    editors.dismiss(`tied://a?space=${first}`);
+    editors.dismiss(`twigo://${first}/tied/a`);
   });
   act(() => {
     workbench.spaces.select("staging");
   });
   act(() => {
-    editors.open("tied://b?space=staging");
+    editors.open("twigo://staging/tied/b");
   });
   act(() => {
-    editors.dismiss("tied://b?space=staging");
+    editors.dismiss("twigo://staging/tied/b");
   });
   act(() => {
     workbench.spaces.select(first);
   });
   await reopen();
-  expect(tabsIn("panel")).toEqual([`tied://a?space=${first}`]);
+  expect(tabsIn("panel")).toEqual([`twigo://${first}/tied/a`]);
   act(() => {
     workbench.spaces.select("staging");
   });
   await reopen();
-  expect(tabsIn("panel")).toEqual(["tied://b?space=staging"]);
+  expect(tabsIn("panel")).toEqual(["twigo://staging/tied/b"]);
 });
 
 test("Close Editor does not close an editor that an empty maximized panel covers", async () => {
   const { workbench, editors, panel } = await mounted();
   act(() => {
-    editors.open("note://a");
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/session/x");
   });
   await act(() => maximize(workbench));
   act(() => {
-    editors.close("session://x");
+    editors.close("twigo://prod-eu/session/x");
   });
   expect(tabsIn("panel")).toEqual([]);
   expect(panel()).toEqual({ visible: true, maximized: true });
   fireEvent.keyDown(document.body, { code: "KeyW", key: "w", metaKey: true });
-  expect(tabsIn("editor")).toEqual(["note://a"]);
+  expect(tabsIn("editor")).toEqual(["twigo://prod-eu/note/a"]);
   expect(panel()).toEqual({ visible: true, maximized: true });
 });
 
 test("closing one of the panel's editors leaves the panel", async () => {
   const { editors, panel } = await mounted();
   act(() => {
-    editors.open("session://x");
-    editors.open("session://y");
+    editors.open("twigo://prod-eu/session/x");
+    editors.open("twigo://prod-eu/session/y");
   });
   act(() => {
-    editors.dismiss("session://x");
+    editors.dismiss("twigo://prod-eu/session/x");
   });
-  expect(tabsIn("panel")).toEqual(["session://y"]);
+  expect(tabsIn("panel")).toEqual(["twigo://prod-eu/session/y"]);
   expect(panel().visible).toBe(true);
 });
 
 test("closing the last editor of the editor area leaves the panel", async () => {
   const { editors, panel } = await mounted();
   act(() => {
-    editors.open("note://a");
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/session/x");
   });
   act(() => {
-    editors.dismiss("note://a");
+    editors.dismiss("twigo://prod-eu/note/a");
   });
   expect(panel().visible).toBe(true);
 });
@@ -1037,18 +1102,20 @@ test("a close the app makes leaves the panel, and the focus where it is", async 
   const { workbench, editors, panel } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/input/x");
   });
   act(() => {
-    screen.getByLabelText("field://a").focus();
+    screen.getByLabelText("twigo://prod-eu/field/a").focus();
   });
   act(() => {
-    editors.close("input://x");
+    editors.close("twigo://prod-eu/input/x");
   });
   expect(tabsIn("panel")).toEqual([]);
   expect(panel().visible).toBe(true);
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 });
 
 test("a space that gives way, and an editor moved to another group, hide nothing", async () => {
@@ -1056,12 +1123,12 @@ test("a space that gives way, and an editor moved to another group, hide nothing
   withFields(workbench);
   const first = space();
   act(() => {
-    editors.open("field://a");
-    editors.open("input://x");
-    editors.open("input://y");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/input/x");
+    editors.open("twigo://prod-eu/input/y");
   });
   act(() => {
-    screen.getByLabelText("input://y").focus();
+    screen.getByLabelText("twigo://prod-eu/input/y").focus();
   });
   act(() => {
     editors.moveActive("right", "panel");
@@ -1077,7 +1144,10 @@ test("a space that gives way, and an editor moved to another group, hide nothing
   act(() => {
     workbench.spaces.select(first);
   });
-  expect(tabsIn("panel").sort()).toEqual(["input://x", "input://y"]);
+  expect(tabsIn("panel").sort()).toEqual([
+    "twigo://prod-eu/input/x",
+    "twigo://prod-eu/input/y",
+  ]);
   expect(panel().visible).toBe(true);
 });
 
@@ -1085,21 +1155,23 @@ test("hiding the panel by its last close gives the focus back to the element tha
   const { workbench, editors, panel } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   const before = document.body.appendChild(document.createElement("button"));
   act(() => {
     before.focus();
   });
   act(() => {
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/input/x");
   });
   act(() => {
-    screen.getByLabelText("input://x").focus();
+    screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("input://x"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/input/x"),
+  );
   act(() => {
-    editors.dismiss("input://x");
+    editors.dismiss("twigo://prod-eu/input/x");
   });
   expect(panel().visible).toBe(false);
   expect(document.activeElement).toBe(before);
@@ -1110,23 +1182,25 @@ test("it goes to the editor area's active editor when that element cannot take t
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   const before = document.body.appendChild(document.createElement("button"));
   act(() => {
     before.focus();
   });
   act(() => {
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/input/x");
   });
   act(() => {
-    screen.getByLabelText("input://x").focus();
+    screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
   before.remove();
   act(() => {
-    editors.dismiss("input://x");
+    editors.dismiss("twigo://prod-eu/input/x");
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 });
 
 const LAYER_MARKUP: readonly [string, Record<string, string>][] = [
@@ -1141,14 +1215,14 @@ async function dismissedAfterFocusIn(attributes: Record<string, string>) {
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   const before = document.body.appendChild(document.createElement("button"));
   act(() => {
     before.focus();
   });
   act(() => {
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/input/x");
   });
   const layer = document.body.appendChild(document.createElement("div"));
   for (const [name, value] of Object.entries(attributes)) {
@@ -1159,10 +1233,10 @@ async function dismissedAfterFocusIn(attributes: Record<string, string>) {
     field.focus();
   });
   act(() => {
-    screen.getByLabelText("input://x").focus();
+    screen.getByLabelText("twigo://prod-eu/input/x").focus();
   });
   act(() => {
-    editors.dismiss("input://x");
+    editors.dismiss("twigo://prod-eu/input/x");
   });
   return { before, field, layer };
 }
@@ -1191,15 +1265,15 @@ test("a focus that is elsewhere stays where it is when the panel hides", async (
   const { workbench, editors, panel } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("input://x");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/input/x");
   });
   const outside = document.body.appendChild(document.createElement("input"));
   act(() => {
     outside.focus();
   });
   act(() => {
-    editors.dismiss("input://x");
+    editors.dismiss("twigo://prod-eu/input/x");
   });
   expect(panel().visible).toBe(false);
   expect(document.activeElement).toBe(outside);
@@ -1209,20 +1283,23 @@ test("a focus that is elsewhere stays where it is when the panel hides", async (
 test("a hidden panel with an editor in it is shown again by opening it, and the editor is still there", async () => {
   const { workbench, editors, panel } = await mounted();
   act(() => {
-    editors.open("session://x");
-    editors.open("session://y");
+    editors.open("twigo://prod-eu/session/x");
+    editors.open("twigo://prod-eu/session/y");
   });
   act(() => {
     workbench.spaces.setPart(workbench.spaces.active?.id ?? "", "panel", {
       visible: false,
     });
   });
-  expect(tabsIn("panel").sort()).toEqual(["session://x", "session://y"]);
+  expect(tabsIn("panel").sort()).toEqual([
+    "twigo://prod-eu/session/x",
+    "twigo://prod-eu/session/y",
+  ]);
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
   expect(panel().visible).toBe(true);
-  expect(editors.activeIn("panel")).toBe("session://x");
+  expect(editors.activeIn("panel")).toBe("twigo://prod-eu/session/x");
 });
 
 function emptyPanel() {
@@ -1239,10 +1316,10 @@ test("an empty panel shown on purpose keeps its strip with Hide, and names the s
   });
   workbench.menus.append("panel/empty", { command: "test.start", order: 0 });
   act(() => {
-    editors.open("session://x");
+    editors.open("twigo://prod-eu/session/x");
   });
   act(() => {
-    editors.dismiss("session://x");
+    editors.dismiss("twigo://prod-eu/session/x");
   });
   await act(() =>
     workbench.commands.execute(
@@ -1277,9 +1354,9 @@ test("a panel that never held an editor, and one restored empty, keep their stri
   render(<WorkbenchView workbench={workbench} />);
   expect(emptyPanel().getByRole("button", { name: "Hide Panel" })).toBeTruthy();
   act(() => {
-    workbench.editors.open("session://x");
+    workbench.editors.open("twigo://prod-eu/session/x");
   });
-  expect(tabsIn("panel")).toEqual(["session://x"]);
+  expect(tabsIn("panel")).toEqual(["twigo://prod-eu/session/x"]);
   expect(
     document.querySelectorAll('[aria-label="Panel"] .dv-groupview'),
   ).toHaveLength(1);
@@ -1289,23 +1366,22 @@ test("an editor closed for a space whose dock is not shown closes when it mounts
   const { workbench, editors } = await mounted();
   workbench.editors.register({
     id: "test.tied",
-    scheme: "tied",
+    kind: "tied",
     area: "panel",
-    title: (uri) => uri.host,
-    space: (uri) => uri.searchParams.get("space") ?? undefined,
+    title: nameOf,
     component: ({ uri }) => <p>tied {uri}</p>,
   });
   act(() => {
     workbench.spaces.select("staging");
   });
   act(() => {
-    editors.open("tied://a?space=staging");
+    editors.open("twigo://staging/tied/a");
   });
   act(() => {
     workbench.spaces.select("prod-eu");
   });
   act(() => {
-    editors.close("tied://a?space=staging");
+    editors.close("twigo://staging/tied/a");
   });
   act(() => {
     workbench.spaces.select("staging");

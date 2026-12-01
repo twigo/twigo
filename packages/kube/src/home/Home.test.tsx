@@ -201,7 +201,7 @@ test("a tile opens its list with its filter, and a Show the pods of one status",
       ),
     );
   });
-  expect(workbench.editors.active).toBe("k8s-list://prod-eu/v1/pods?h=error");
+  expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods?h=error");
   act(() => {
     workbench.editors.close(workbench.editors.active ?? "");
   });
@@ -215,7 +215,7 @@ test("a tile opens its list with its filter, and a Show the pods of one status",
     );
   });
   expect(workbench.editors.active).toBe(
-    "k8s-list://prod-eu/apps/v1/deployments?h=warn",
+    "twigo://prod-eu/list/apps/v1/deployments?h=warn",
   );
   act(() => {
     workbench.editors.close(workbench.editors.active ?? "");
@@ -267,20 +267,20 @@ test("the home leaves when an editor opens and comes back when the last closes",
   const { workbench } = await home();
   expect(attention()).not.toBeNull();
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle(2);
   expect(attention()).toBeNull();
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/apps/v1/deployments");
+    workbench.editors.open("twigo://prod-eu/list/apps/v1/deployments");
   });
   act(() => {
-    workbench.editors.close("k8s-list://prod-eu/v1/pods");
+    workbench.editors.close("twigo://prod-eu/list/v1/pods");
   });
   await settle(2);
   expect(attention()).toBeNull();
   act(() => {
-    workbench.editors.close("k8s-list://prod-eu/apps/v1/deployments");
+    workbench.editors.close("twigo://prod-eu/list/apps/v1/deployments");
   });
   await settle(2);
   expect(attention()).not.toBeNull();
@@ -290,15 +290,15 @@ test("the home lists the space's recent editors, each opening again", async () =
   const { workbench } = await home();
   expect(screen.queryByRole("region", { name: "Recent" })).toBeNull();
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle(2);
   act(() => {
-    workbench.editors.close("k8s-list://prod-eu/v1/pods");
+    workbench.editors.close("twigo://prod-eu/list/v1/pods");
   });
   await settle(2);
   const recent = screen.getByRole("region", { name: "Recent" });
   fireEvent.click(within(recent).getByRole("button", { name: /^Pods/ }));
   await settle(2);
-  expect(workbench.editors.active).toBe("k8s-list://prod-eu/v1/pods");
+  expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods");
 });

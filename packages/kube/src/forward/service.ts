@@ -36,7 +36,7 @@ export class Forwards {
     return this.#byId.get(id);
   }
 
-  /** The forward a `pf://` address names: its id, as a forward of the space the address says. */
+  /** The forward a `forward` address names: its id, as a forward of the space the address says. */
   find({ space, id }: { space: string; id: ForwardId }): Forward | undefined {
     const forward = this.#byId.get(id);
     return forward?.target.space === space ? forward : undefined;

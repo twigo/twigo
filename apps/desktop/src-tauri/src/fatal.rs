@@ -240,7 +240,7 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
             .set(vec![StateEntry {
                 space: None,
                 key: "kept".to_owned(),
-                value: "1".to_owned(),
+                value: Some("1".to_owned()),
             }])
             .unwrap();
         let app = mock_app();
@@ -265,7 +265,7 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
             .set(vec![StateEntry {
                 space: None,
                 key: "kept".to_owned(),
-                value: "1".to_owned(),
+                value: Some("1".to_owned()),
             }])
             .unwrap();
         let said = |restart| {

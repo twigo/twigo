@@ -12,7 +12,7 @@ import type { LucideIcon } from "lucide-react";
 import * as v from "valibot";
 import type { Forward } from "@twigo/protocol";
 import type { MenuId, Workbench } from "@twigo/workbench";
-import { pfUri } from "../uri";
+import { forwardUri } from "../uri";
 import { tellBind, tellFailure, unlessRefused, validPort } from "./busy";
 import type { Forwards } from "./service";
 import { addressOf, listensOn, targetWords, webUrl } from "./words";
@@ -93,7 +93,7 @@ export function registerForwardActions(
       when: "forward",
       menus: [["view/item", "1_open"]],
       run: ({ id, target }) => {
-        editors.open(pfUri({ space: target.space, id }));
+        editors.open(forwardUri({ space: target.space, id }));
       },
     },
     {
@@ -178,7 +178,7 @@ export function registerForwardActions(
       ],
       run: async ({ id, target }) => {
         await backend.invoke("forward_remove", id);
-        editors.close(pfUri({ space: target.space, id }));
+        editors.close(forwardUri({ space: target.space, id }));
       },
     },
   ];

@@ -8,6 +8,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
+import { parseAddress } from "@twigo/workbench";
 import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
 import { Discovery } from "../discovery";
 import { ManifestEditor } from "./ManifestEditor";
@@ -37,7 +38,7 @@ vi.mock("./YamlEditor", () => ({
 
 afterEach(cleanup);
 
-const URI = "untitled://prod-eu/manifest-1";
+const URI = "twigo://prod-eu/manifest/1";
 
 async function typing(kinds: readonly string[]) {
   const real = createMockBackend("ready");
@@ -105,13 +106,16 @@ test("a schema is asked only of a kind the cluster serves, not of each prefix of
   ]);
 });
 
-test("a schema's id names its space, since two clusters serve different ones for a kind", async () => {
+test("a schema's id names its space, since two clusters serve different ones for a kind, and is no editor address", async () => {
   await typing(["Deployment"]);
   await vi.waitFor(() => {
     expect(screen.getByTestId("schema").textContent).toBe(
-      "twigo://schema/prod-eu/apps/v1/Deployment",
+      "twigo-schema:/prod-eu/apps/v1/Deployment",
     );
   });
+  expect(
+    parseAddress(screen.getByTestId("schema").textContent),
+  ).toBeUndefined();
 });
 
 test("what is typed belongs to the space the URI names, whichever space is shown", async () => {
@@ -119,7 +123,7 @@ test("what is typed belongs to the space the URI names, whichever space is shown
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   workbench.spaces.select("prod-eu");
-  const staging = "untitled://staging/manifest-1";
+  const staging = "twigo://staging/manifest/1";
   render(<ManifestEditor uri={staging} edits={edits} discovery={discovery} />, {
     wrapper: inWorkbench(workbench),
   });
@@ -128,14 +132,14 @@ test("what is typed belongs to the space the URI names, whichever space is shown
     space: "staging",
     text: "kind: ConfigMap\n",
   });
-  expect(edits.copies.get("untitled://prod-eu/manifest-1")).toBeUndefined();
+  expect(edits.copies.get("twigo://prod-eu/manifest/1")).toBeUndefined();
 });
 
 test("a URI that names no space is no manifest", async () => {
   const workbench = await testWorkbench("ready");
   render(
     <ManifestEditor
-      uri="untitled://manifest-1"
+      uri="twigo:///manifest/1"
       edits={createEdits(workbench)}
       discovery={new Discovery(workbench)}
     />,

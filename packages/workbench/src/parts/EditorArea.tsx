@@ -29,6 +29,7 @@ import {
   UnsavedMark,
 } from "@twigo/ui";
 import { Changes } from "../changes";
+import { parseAddress } from "../editors/address";
 import {
   EDITOR_COMPONENT,
   EDITOR_TAB,
@@ -181,7 +182,7 @@ export function SpaceDock({
     }
     const unparsed = ready.panels.filter((panel) => {
       const uri = readParams(panel.params)?.uri;
-      return uri === undefined || !URL.canParse(uri);
+      return uri === undefined || parseAddress(uri) === undefined;
     });
     for (const panel of unparsed) {
       ready.removePanel(panel);

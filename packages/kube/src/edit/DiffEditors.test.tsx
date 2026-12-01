@@ -25,10 +25,10 @@ vi.mock("./DiffView", () => ({
 
 afterEach(cleanup);
 
-const POD = "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
-const SECRET = "k8s://prod-eu//v1/secrets/auth/credentials";
-const OTHER_SECRET = "k8s://prod-eu//v1/secrets/auth/tokens";
-const NOT_RECORDED = "k8s://prod-eu//v1/limitranges/auth/limits";
+const POD = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
+const SECRET = "twigo://prod-eu/object//v1/secrets/auth/credentials";
+const OTHER_SECRET = "twigo://prod-eu/object//v1/secrets/auth/tokens";
+const NOT_RECORDED = "twigo://prod-eu/object//v1/limitranges/auth/limits";
 
 async function shown(uri: string) {
   const workbench = await testWorkbench("ready");
@@ -56,7 +56,7 @@ test("a diff tab that is the active editor and displays the preview makes it sho
     <DiffEditor uri={diff} edits={edits} discovery={discovery} />
   );
   const active = vi.spyOn(workbench.editors, "active", "get");
-  active.mockReturnValue("k8s://dev//v1/pods/default/other");
+  active.mockReturnValue("twigo://dev/object//v1/pods/default/other");
   const { rerender } = render(view(), { wrapper: inWorkbench(workbench) });
   expect(await screen.findByTestId("diff")).toBeTruthy();
   expect(answered()).toMatchObject({ shown: false });

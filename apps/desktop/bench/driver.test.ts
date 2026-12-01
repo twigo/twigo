@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { ListBatch } from "@twigo/protocol";
-import { answer, shownSort, shows, topRows } from "./driver";
+import { answer, podsUri, shownSort, shows, topRows } from "./driver";
 import { ListProbe } from "./probe";
 
 function table(rows: (readonly [string, string] | null)[]): HTMLElement {
@@ -27,6 +27,13 @@ function table(rows: (readonly [string, string] | null)[]): HTMLElement {
   });
   return grid;
 }
+
+test("the pods' address encodes the space's id, which a context's name may fill with characters an address reserves", () => {
+  expect(podsUri("kind-bench")).toBe("twigo://kind-bench/list/v1/pods");
+  expect(podsUri("arn:aws:eks:eu-west-1:1:cluster/prod")).toBe(
+    "twigo://arn%3Aaws%3Aeks%3Aeu-west-1%3A1%3Acluster%2Fprod/list/v1/pods",
+  );
+});
 
 test("a header's sort is read from the column header around its button", () => {
   const button = table([]).querySelector("button");

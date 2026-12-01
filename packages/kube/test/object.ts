@@ -13,7 +13,7 @@ export const NO_HEADER: Header = {
 
 export const PAGE = {
   pages: new PageStates(),
-  uri: "k8s://test",
+  uri: "twigo://test/object",
   object: "a",
   onEvents: () => undefined,
 };

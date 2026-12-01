@@ -93,7 +93,7 @@ async fn a_state_writer_whose_write_panics_goes_on_and_writes_with_the_next_chan
     let entry = |key: &str| StateEntry {
         space: None,
         key: key.to_owned(),
-        value: "1".to_owned(),
+        value: Some("1".to_owned()),
     };
     core.state.set(vec![entry("first")]).unwrap();
     until("a write panicked", || inject::armed("state writer") == 0).await;

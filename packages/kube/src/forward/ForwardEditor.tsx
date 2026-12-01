@@ -21,7 +21,7 @@ import {
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
-import { objectUri, parsePfUri } from "../uri";
+import { objectUri, parseForwardUri } from "../uri";
 import { isPod } from "./kinds";
 import type { Forwards } from "./service";
 import {
@@ -36,7 +36,7 @@ import {
 const PODS = { group: "", version: "v1", resource: "pods" };
 
 /**
- * A `pf://` editor (ARCHITECTURE 4.3): one forward as the core has it, live:
+ * A `forward` editor (ARCHITECTURE 4.3): one forward as the core has it, live:
  * its state in words with the reason, what it reaches and where, and how it
  * is used. It keeps nothing, since the service has the forward by id.
  */
@@ -46,7 +46,7 @@ export function ForwardEditor({
 }: EditorProps & { forwards: Forwards }) {
   const { editors } = useWorkbench();
   useChanges(forwards.changes);
-  const input = useMemo(() => parsePfUri(uri), [uri]);
+  const input = useMemo(() => parseForwardUri(uri), [uri]);
   const forward = input && forwards.find(input);
   const title = forward && forwardTitle(forward);
   useEffect(() => {

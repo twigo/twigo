@@ -28,22 +28,21 @@ import { registerLogs } from "./logs/register";
 import { createTerminalTabs, registerTerminals } from "./terminal/register";
 import { LogsTabs } from "./logs/state";
 import { registerResourceActions } from "./resourceActions";
-import { editorSpace } from "./edit/services";
 import { registerSessions } from "./sessions";
 import { createServices, type ListServices } from "./services";
 import { tabPaths } from "./tabPaths";
 import {
-  DIFF_SCHEME,
-  HELM_LIST_SCHEME,
-  HELM_SCHEME,
-  LIST_SCHEME,
+  DIFF_KIND,
+  HELM_LIST_KIND,
+  HELM_KIND,
+  LIST_KIND,
   parseHelmUri,
-  OBJECT_SCHEME,
+  OBJECT_KIND,
   parseDiffUri,
   parseListUri,
   parseObjectUri,
-  parseUntitledUri,
-  UNTITLED_SCHEME,
+  parseManifestUri,
+  MANIFEST_KIND,
 } from "./uri";
 
 /** Kubernetes in the workbench, through its registries only (ARCHITECTURE 2.3). */
@@ -110,8 +109,7 @@ export function registerKube(workbench: Workbench): void {
 
   editors.register({
     id: "kube.list",
-    scheme: LIST_SCHEME,
-    space: (uri) => parseListUri(uri.href)?.space,
+    kind: LIST_KIND,
     title: (uri) => {
       const resource = parseListUri(uri.href)?.gvr.resource ?? uri.href;
       return resource.charAt(0).toUpperCase() + resource.slice(1);
@@ -126,8 +124,7 @@ export function registerKube(workbench: Workbench): void {
   });
   editors.register({
     id: "kube.helm.list",
-    scheme: HELM_LIST_SCHEME,
-    space: (uri) => parseListUri(uri.href)?.space,
+    kind: HELM_LIST_KIND,
     title: () => "Helm Releases",
     tooltip: (uri) => paths.list(uri.href),
     icon: ListIcon,
@@ -139,8 +136,7 @@ export function registerKube(workbench: Workbench): void {
   });
   editors.register({
     id: "kube.helm",
-    scheme: HELM_SCHEME,
-    space: (uri) => parseHelmUri(uri.href)?.space,
+    kind: HELM_KIND,
     title: (uri) => {
       const input = parseHelmUri(uri.href);
       return input
@@ -157,8 +153,7 @@ export function registerKube(workbench: Workbench): void {
   const fullPages = new OverviewStates();
   editors.register({
     id: "kube.object",
-    scheme: OBJECT_SCHEME,
-    space: (uri) => parseObjectUri(uri.href)?.space,
+    kind: OBJECT_KIND,
     title: (uri) => parseObjectUri(uri.href)?.name ?? uri.href,
     titleEndTells: true,
     tooltip: (uri) => paths.object(uri.href),
@@ -184,23 +179,15 @@ export function registerKube(workbench: Workbench): void {
 
   editors.register({
     id: "kube.diff",
-    scheme: DIFF_SCHEME,
-    space: (uri) => {
-      const input = parseDiffUri(uri.href);
-      if (input?.kind === "objects") return input.space;
-      if (input?.kind === "release") return input.release.space;
-      return input && editorSpace(input.editor);
-    },
+    kind: DIFF_KIND,
     title: (uri) => {
       const input = parseDiffUri(uri.href);
       if (!input) return uri.href;
       const name = (editor: string) => {
-        const manifest = parseUntitledUri(editor);
+        const manifest = parseManifestUri(editor);
         return (
           parseObjectUri(editor)?.name ??
-          (manifest
-            ? `Manifest ${String(manifest.n)}`
-            : editor.replace(/^\w+:\/\//, ""))
+          (manifest ? `Manifest ${String(manifest.n)}` : editor)
         );
       };
       switch (input.kind) {
@@ -228,9 +215,8 @@ export function registerKube(workbench: Workbench): void {
 
   editors.register({
     id: "kube.manifest",
-    scheme: UNTITLED_SCHEME,
-    space: (uri) => parseUntitledUri(uri.href)?.space,
-    title: (uri) => `Manifest ${String(parseUntitledUri(uri.href)?.n ?? "")}`,
+    kind: MANIFEST_KIND,
+    title: (uri) => `Manifest ${String(parseManifestUri(uri.href)?.n ?? "")}`,
     tooltip: (uri) => paths.manifest(uri.href),
     icon: ({ className }) => <FileCode className={className} />,
     component: ({ uri }) => (

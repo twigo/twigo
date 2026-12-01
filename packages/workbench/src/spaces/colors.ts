@@ -1,10 +1,9 @@
 import * as v from "valibot";
 import type { ContextColor, Environment, Space } from "@twigo/protocol";
 import { Changes } from "../changes";
+import { appKey } from "../state/keys";
 import type { StateStore } from "../state/store";
 import type { Catalog } from "./catalog";
-
-const KEY = "contexts/colors";
 
 export const CONTEXT_COLORS: readonly ContextColor[] = [
   "red",
@@ -27,7 +26,11 @@ const AUTOMATIC: readonly ContextColor[] = [
   "orange",
 ];
 
-const CHOSEN = v.record(v.string(), v.picklist(CONTEXT_COLORS));
+const CHOSEN = appKey("contexts/colors", {
+  version: 1,
+  schema: v.record(v.string(), v.picklist(CONTEXT_COLORS)),
+  fallback: {},
+});
 
 /** The colour an environment type gives a context (ARCHITECTURE 6.4). */
 const OF_ENVIRONMENT: Readonly<Record<Environment, ContextColor>> = {
@@ -58,7 +61,7 @@ export class ContextColors {
     private readonly catalog: Catalog,
     private readonly state: StateStore,
   ) {
-    this.#chosen = state.get(null, KEY, CHOSEN, {});
+    this.#chosen = state.get(null, CHOSEN);
     catalog.changes.subscribe(() => {
       this.changes.emit();
     });
@@ -88,7 +91,7 @@ export class ContextColors {
   choose(context: string, color: ContextColor | undefined): void {
     const { [context]: _, ...rest } = this.#chosen;
     this.#chosen = color === undefined ? rest : { ...rest, [context]: color };
-    this.state.set(null, KEY, this.#chosen);
+    this.state.set(null, CHOSEN, this.#chosen);
     this.changes.emit();
   }
 

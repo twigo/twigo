@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import type { editor } from "monaco-editor/editor";
-import { Changes, type StateStore } from "@twigo/workbench";
+import { Changes, spaceKeys, type StateStore } from "@twigo/workbench";
 import {
   comparable,
   parseManifest,
@@ -8,7 +8,7 @@ import {
   yamlOfJson,
 } from "./object";
 import { applyEdit, type TextEdit } from "./namespace";
-import { parseObjectUri, parseUntitledUri, untitledUri } from "../uri";
+import { parseObjectUri, parseManifestUri, manifestUri } from "../uri";
 
 /**
  * An edit that nothing has applied yet (ARCHITECTURE 4.3, "Working copies"):
@@ -47,18 +47,19 @@ export interface Opened {
   readonly lock: string;
 }
 
-const COPIES = v.record(
-  v.string(),
-  v.object({
-    base: v.optional(v.string()),
-    lock: v.optional(v.string()),
-    locked: v.optional(v.string()),
-    target: v.optional(v.string()),
-    text: v.string(),
-  }),
-);
+const COPY = v.object({
+  base: v.optional(v.string()),
+  lock: v.optional(v.string()),
+  locked: v.optional(v.string()),
+  target: v.optional(v.string()),
+  text: v.string(),
+});
 
-const KEY = "edits";
+const EDITS = spaceKeys<v.InferOutput<typeof COPY> | undefined>("edits/", {
+  version: 1,
+  schema: COPY,
+  fallback: undefined,
+});
 
 const PERSIST_AFTER_MS = 300;
 
@@ -264,7 +265,7 @@ export class WorkingCopies {
     this.#load(space);
     const n = (this.#manifests.get(space) ?? 0) + 1;
     this.#manifests.set(space, n);
-    return untitledUri({ space, n });
+    return manifestUri({ space, n });
   }
 
   see(uri: string, live: string, statusSubresource: boolean): void {
@@ -355,25 +356,25 @@ export class WorkingCopies {
     if (!copy) return;
     this.#copies.delete(uri);
     this.editors.setDirty(uri, false);
-    this.#persist(copy.space);
+    this.#persist(copy.space, uri);
     this.changes.emit();
   }
 
   #set(uri: string, copy: WorkingCopy): void {
     this.#copies.set(uri, copy);
     this.editors.setDirty(uri, true);
-    this.#persist(copy.space);
+    this.#persist(copy.space, uri);
     this.changes.emit();
   }
 
-  /** A pause after the last change of a space's copies, as typing makes one per key. */
-  #persist(space: string): void {
-    clearTimeout(this.#timers.get(space));
+  /** A pause after the last change of a copy, as typing makes one per key. */
+  #persist(space: string, uri: string): void {
+    clearTimeout(this.#timers.get(uri));
     this.#timers.set(
-      space,
+      uri,
       setTimeout(() => {
-        this.#timers.delete(space);
-        this.#store(space);
+        this.#timers.delete(uri);
+        this.#store(space, uri);
       }, PERSIST_AFTER_MS),
     );
   }
@@ -387,14 +388,15 @@ export class WorkingCopies {
   #load(space: string): void {
     if (this.#loaded.has(space)) return;
     this.#loaded.add(space);
-    const stored = this.state.get(space, KEY, COPIES, {});
-    for (const [uri, { base, lock, locked, target, text }] of Object.entries(
-      stored,
-    )) {
+    const stored = this.state.suffixes(space, EDITS).flatMap((uri) => {
+      const copy = this.state.get(space, EDITS.of(uri));
+      return copy ? [[uri, copy] as const] : [];
+    });
+    for (const [uri, { base, lock, locked, target, text }] of stored) {
       if (this.#copies.has(uri)) continue;
       this.#copies.set(uri, { space, base, lock, locked, target, text });
       this.editors.setDirty(uri, true);
-      const manifest = parseUntitledUri(uri);
+      const manifest = parseManifestUri(uri);
       if (manifest) {
         this.#manifests.set(
           space,
@@ -402,27 +404,23 @@ export class WorkingCopies {
         );
       }
     }
-    if (Object.keys(stored).length > 0) this.changes.emit();
+    if (stored.length > 0) this.changes.emit();
   }
 
-  #store(space: string): void {
-    const stored = Object.fromEntries(
-      [...this.#copies]
-        .filter(
-          ([uri, copy]) =>
-            copy.space === space && !mayHoldSecret(uri, copy.text),
-        )
-        .map(([uri, { base, lock, locked, target, text }]) => [
-          uri,
-          {
-            ...(base !== undefined && { base }),
-            ...(lock !== undefined && { lock }),
-            ...(locked !== undefined && { locked }),
-            ...(target !== undefined && { target }),
-            text,
-          },
-        ]),
-    );
-    this.state.set(space, KEY, stored);
+  #store(space: string, uri: string): void {
+    const copy = this.#copies.get(uri);
+    const key = EDITS.of(uri);
+    if (!copy || mayHoldSecret(uri, copy.text)) {
+      this.state.remove(space, key);
+      return;
+    }
+    const { base, lock, locked, target, text } = copy;
+    this.state.set(space, key, {
+      ...(base !== undefined && { base }),
+      ...(lock !== undefined && { lock }),
+      ...(locked !== undefined && { locked }),
+      ...(target !== undefined && { target }),
+      text,
+    });
   }
 }

@@ -26,7 +26,7 @@ afterEach(() => {
 test("keys in a Deployment's pods list inside its details act on that list alone", async () => {
   const workbench = await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/apps/v1/deployments",
+    "twigo://prod-eu/list/apps/v1/deployments",
   );
   const main = screen.getAllByRole("grid")[0];
   const first = main && within(main).getAllByRole("row")[1];

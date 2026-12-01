@@ -81,7 +81,7 @@ test("an object that cannot be read says its code under the message too", () => 
   render(
     <ObjectContent
       pages={new PageStates()}
-      uri="k8s://test"
+      uri="twigo://test/object"
       object="a"
       tab="yaml"
       space="dev"
@@ -115,11 +115,14 @@ test("the bar over a dry run the server refused says its code under the message"
     invoke: () => Promise.reject(refusal),
     subscribe: () => Promise.reject(refusal),
   };
-  const failed = await new Previews(backend).run("k8s://dev/settings", {
-    space: "dev",
-    opened: null,
-    text: "kind: ConfigMap\nmetadata:\n  name: settings\n",
-  });
+  const failed = await new Previews(backend).run(
+    "twigo://dev/object/settings",
+    {
+      space: "dev",
+      opened: null,
+      text: "kind: ConfigMap\nmetadata:\n  name: settings\n",
+    },
+  );
   if (failed?.state !== "failed") throw new Error("the preview did not fail");
   render(<FailedBar failure={failed} />);
   expect(screen.getByText("Cannot apply")).toBeTruthy();
