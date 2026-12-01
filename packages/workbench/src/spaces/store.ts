@@ -13,6 +13,7 @@ import {
 import type { StateStore } from "../state/store";
 import type { Location } from "../views/registry";
 import type { Catalog } from "./catalog";
+import { LAYOUT } from "./layout";
 
 export interface SideBarState {
   readonly visible: boolean;
@@ -70,23 +71,18 @@ const sideBar = (fallback: SideBarState) =>
     fallback,
   );
 
-const layout = v.custom<SerializedDockview>(
-  (value) =>
-    typeof value === "object" && value !== null && !Array.isArray(value),
-);
-
 /** Each key of a space's state; what does not fit falls back to the default. */
 const KEYS: {
   readonly [K in keyof SpaceState]: SpaceKey<SpaceState[K]>;
 } = {
   editors: spaceKey("editors", {
     version: 1,
-    schema: layout,
+    schema: LAYOUT,
     fallback: DEFAULT_STATE.editors,
   }),
   panelEditors: spaceKey("panelEditors", {
     version: 1,
-    schema: layout,
+    schema: LAYOUT,
     fallback: DEFAULT_STATE.panelEditors,
   }),
   parts: spaceKey("parts", {

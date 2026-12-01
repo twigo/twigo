@@ -936,6 +936,7 @@ An editor area with no editor open shows the first watermark a feature registere
 Rust counts each tile's list in a query view with `countBy` and an empty window, so no row crosses the IPC (3.4), and only while the home shows (3.2).
 A list the credentials may not read shows "–" and why, never 0.
 The layout per space is persisted (dockview `toJSON` and which parts show); part sizes are the app's (4.8).
+A saved layout is read through a schema of what dockview serializes (`packages/workbench/src/spaces/layout.ts`), so one that does not fit opens the space on the default area before it reaches `fromJSON`, which still reports a layout that fits and that dockview refuses.
 A saved editor whose URI does not parse is left out of the layout as it loads, and of what the space keeps, with a warning in the log (4.10).
 
 The title bar gives way in a fixed order where it is too narrow, by the widths of hidden copies of its parts at their natural size ([decision](decisions/parts-give-way-by-width.md)).

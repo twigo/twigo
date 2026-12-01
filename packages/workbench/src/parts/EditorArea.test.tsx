@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import type { SerializedDockview } from "dockview-react";
 import { afterEach, expect, test, vi } from "vitest";
+import { createMockBackend } from "@twigo/protocol/testing";
 import { Changes } from "../changes";
 import type { SessionState } from "../editors/registry";
 import { useActionRoom } from "../react";
@@ -66,6 +67,79 @@ test("a saved layout that does not load is reported and leaves an empty area tha
   ).toEqual(["b"]);
   expect(screen.getByText("body of note://b")).toBeTruthy();
 });
+
+const GRID = {
+  root: {
+    type: "branch",
+    data: [
+      {
+        type: "leaf",
+        data: { id: "1", views: ["note://a"], activeView: "note://a" },
+        size: 100,
+      },
+    ],
+    size: 100,
+  },
+  width: 100,
+  height: 100,
+  orientation: "HORIZONTAL",
+};
+
+test.each([
+  ["a grid that is no object", { grid: 3, panels: {} }],
+  [
+    "a leaf whose views are no list",
+    {
+      grid: {
+        ...GRID,
+        root: {
+          ...GRID.root,
+          data: [{ type: "leaf", data: { id: "1", views: "note://a" } }],
+        },
+      },
+      panels: {},
+    },
+  ],
+  [
+    "an orientation it has none of",
+    { grid: { ...GRID, orientation: "DIAGONAL" }, panels: {} },
+  ],
+  ["panels that are no record", { grid: GRID, panels: [] }],
+  [
+    "a panel with no id",
+    { grid: GRID, panels: { "note://a": { title: "a" } } },
+  ],
+])(
+  "a stored layout with %s is left out, and the space opens on the default area",
+  async (_, layout) => {
+    const backend = createMockBackend("ready");
+    await backend.invoke("state_set", [
+      {
+        space: "prod-eu",
+        key: "editors",
+        value: JSON.stringify({ version: 1, value: layout }),
+      },
+    ]);
+    const workbench = await testWorkbench("ready", backend);
+    const report = vi.spyOn(workbench, "report");
+    workbench.editors.register({
+      id: "test.note",
+      scheme: "note",
+      title: (uri) => uri.host,
+      component: ({ uri }) => <p>body of {uri}</p>,
+    });
+    expect(workbench.spaces.state("prod-eu").editors).toBeUndefined();
+    render(<WorkbenchView workbench={workbench} />);
+    expect(report).not.toHaveBeenCalled();
+    expect(document.querySelectorAll(".dv-tab")).toHaveLength(0);
+    act(() => {
+      workbench.editors.open("note://b");
+    });
+    expect(
+      [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
+    ).toEqual(["b"]);
+  },
+);
 
 test("a saved editor whose URI does not parse is left out of the restored layout and of what the space keeps, and the log is told", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
