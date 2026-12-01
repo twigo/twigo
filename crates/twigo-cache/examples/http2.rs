@@ -3,7 +3,7 @@
 //! namespace (`bench/pods.sh`); before that, an api client that streams
 //! watches but sends no request for 100 s.
 //!
-//! TWIGO_TEST_KUBECONFIG=… cargo run --release -p twigo-kube --example http2 [namespace]
+//! TWIGO_TEST_KUBECONFIG=… cargo run --release -p twigo-cache --example http2 [namespace]
 #![expect(clippy::print_stdout, reason = "an example's output is its result")]
 
 use std::sync::Arc;

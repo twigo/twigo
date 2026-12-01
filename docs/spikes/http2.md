@@ -10,8 +10,8 @@ Exec cannot use that connection and goes over a separate HTTP/1.1 client.
 The new limit to plan for is the server's 100 streams per connection.
 
 - Clients: `crates/twigo-kube/src/client.rs`.
-- Measurement: `crates/twigo-kube/examples/http2.rs`.
-- Tests: `crates/twigo-kube/tests/live/clients.rs` and `streams_live.rs`, run per release by `bench/test-matrix.sh` and `.github/workflows/kubernetes.yml`.
+- Measurement: `crates/twigo-cache/examples/http2.rs`.
+- Tests: `crates/twigo-kube/tests/live/clients.rs` and `crates/twigo-cache/tests/streams_live.rs`, run per release by `bench/test-matrix.sh` and `.github/workflows/kubernetes.yml`.
 
 ## The clients
 
@@ -233,7 +233,7 @@ export TWIGO_BENCH_DIR=$(mktemp -d)
 kubeconfig=$(bench/cluster.sh up h2 1.37 | tail -1)
 bench/pods.sh "$kubeconfig" 5000
 TWIGO_TEST_KUBECONFIG=$kubeconfig \
-  cargo run --release -p twigo-kube --example http2
+  cargo run --release -p twigo-cache --example http2
 kubectl --kubeconfig "$kubeconfig" get --raw /metrics \
   | grep apiserver_terminated_watchers_total   # no output: none closed
 bench/cluster.sh down h2

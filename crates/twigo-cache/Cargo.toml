@@ -65,3 +65,8 @@ required-features = ["live"]
 [[test]]
 name = "restart_live"
 required-features = ["live"]
+
+# `lsof` counts the connections of the whole process.
+[[test]]
+name = "streams_live"
+required-features = ["live"]

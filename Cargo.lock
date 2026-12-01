@@ -6187,7 +6187,6 @@ dependencies = [
  "tokio-rustls",
  "tower",
  "tracing",
- "twigo-cache",
  "twigo-env",
  "twigo-ipc",
  "twigo-kube",
