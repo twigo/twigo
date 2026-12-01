@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 
 use http::header::ACCEPT;
 use serde::Deserialize;
-use twigo_cache::hub::Scope;
 use twigo_ipc::{IpcError, ObjectRef};
+use twigo_kinds::Scope;
 use twigo_kube::client::Clients;
 
 use super::{kind_words, namespaced, plural};

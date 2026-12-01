@@ -12,8 +12,8 @@ use std::sync::Weak;
 use http::Method;
 use serde_json::Value;
 use serde_json::json;
-use twigo_cache::hub::Scope;
 use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
+use twigo_kinds::Scope;
 use twigo_kube::client::Clients;
 use twigo_policy::friction::Risk;
 

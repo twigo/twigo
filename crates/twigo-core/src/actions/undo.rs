@@ -330,7 +330,7 @@ async fn run(
 mod tests {
     use jiff::Timestamp;
     use serde_json::json;
-    use twigo_cache::hub::Resource;
+    use twigo_kinds::Resource;
 
     use super::{Revert, UNDO_FOR, Unchanged, Undos};
     use crate::actions::Target;

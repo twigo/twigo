@@ -13,13 +13,14 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
 use kube::core::{Expression, Selector};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use twigo_cache::hub::{self, Delta, Hub, Query, Resource, RowFormat, Subscription};
+use twigo_cache::hub::{self, Delta, Hub, Query, RowFormat, Subscription};
 use twigo_cache::meta::Meta;
 use twigo_cache::object::Object;
 use twigo_cache::request::Selectors;
 use twigo_cache::store::Item;
 use twigo_cache::table::{Column, Row};
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
+use twigo_kinds::Resource;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reach {
@@ -47,14 +48,6 @@ impl Target {
             namespace,
             name,
         }
-    }
-}
-
-pub(crate) fn resource_name(group: &str, resource: &str) -> String {
-    if group.is_empty() {
-        resource.to_owned()
-    } else {
-        format!("{resource}.{group}")
     }
 }
 
@@ -288,7 +281,7 @@ impl Subscriptions {
                     ErrorCode::TargetGone,
                     format!(
                         "{} {} is gone",
-                        resource_name(&self.target.resource.group, &self.target.resource.resource),
+                        self.target.resource.name(),
                         self.target.name
                     ),
                 ),

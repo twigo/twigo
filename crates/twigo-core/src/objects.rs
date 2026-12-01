@@ -13,7 +13,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use twigo_cache::batcher::FLUSH;
-use twigo_cache::hub::{Delta, Hub, Query, Resource, RowFormat, Subscription};
+use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;
 use twigo_cache::request::{Selectors, field_value};
@@ -23,6 +23,7 @@ use twigo_ipc::{
     Block, ErrorCode, EventList, IpcError, MetricsState, ObjectBatch, ObjectEvent, ObjectParts,
     ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
+use twigo_kinds::Resource;
 use twigo_panic::contain;
 
 use crate::usage::{absent, usage, waiting};
@@ -713,11 +714,10 @@ async fn last_line(
         ..kube::api::LogParams::default()
     };
     let pods = crate::actions::namespaced("", "v1", "pods");
-    let request = kube::core::Request::new(
-        pods.path(&twigo_cache::hub::Scope::Namespace(namespace.to_owned())),
-    )
-    .logs(pod, &params)
-    .ok()?;
+    let request =
+        kube::core::Request::new(pods.path(&twigo_kinds::Scope::Namespace(namespace.to_owned())))
+            .logs(pod, &params)
+            .ok()?;
     let text = clients.api.request_text(request).await.ok()?;
     let line = twigo_sessions::logs::line::parse(text.lines().last()?.as_bytes());
     line.at?;
@@ -1074,7 +1074,7 @@ mod tests {
         let object = hub
             .object(
                 "kind-test",
-                twigo_cache::hub::Resource {
+                twigo_kinds::Resource {
                     group: String::new(),
                     version: "v1".to_owned(),
                     resource: "pods".to_owned(),
@@ -1132,7 +1132,7 @@ mod tests {
         let object = hub
             .object(
                 "kind-test",
-                twigo_cache::hub::Resource {
+                twigo_kinds::Resource {
                     group: String::new(),
                     version: "v1".to_owned(),
                     resource: "pods".to_owned(),

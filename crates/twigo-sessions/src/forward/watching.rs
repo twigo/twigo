@@ -9,10 +9,11 @@ use std::sync::Arc;
 use futures::FutureExt;
 use futures::future::{BoxFuture, select_all};
 use serde::{Deserialize, Deserializer};
-use twigo_cache::hub::{Hub, Resource, Subscription};
+use twigo_cache::hub::{Hub, Subscription};
 use twigo_cache::object::Object;
 use twigo_cache::request::Selectors;
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
+use twigo_kinds::Resource;
 
 use super::cause::Cause;
 use super::pick::Known;

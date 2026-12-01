@@ -2,10 +2,10 @@
 //! workload controls, a Deployment's through its ReplicaSets and a
 //! CronJob's through its Jobs.
 
-use twigo_cache::hub::Resource;
 use twigo_ipc::{ErrorCode, IpcError, LogTarget};
+use twigo_kinds::Resource;
 
-use crate::pods::{Reach, Target, resource_name};
+use crate::pods::{Reach, Target};
 
 /// The kinds a logs tab follows, by group and resource.
 const KINDS: &[(&str, &str, Reach)] = &[
@@ -21,16 +21,17 @@ const KINDS: &[(&str, &str, Reach)] = &[
 /// Refuses the kinds that have no pods of their own to follow.
 pub fn target(target: &LogTarget) -> Result<Target, IpcError> {
     let gvr = &target.gvr;
+    let resource = Resource::new(gvr.clone(), true);
     let reach = KINDS
         .iter()
-        .find(|(group, resource, _)| *group == gvr.group && *resource == gvr.resource)
+        .find(|(group, plural, _)| *group == gvr.group && *plural == gvr.resource)
         .map(|(_, _, reach)| *reach)
         .ok_or_else(|| {
             IpcError::new(
                 ErrorCode::LogsUnsupportedTarget,
                 format!(
                     "{} has no logs: a logs tab follows a pod, or the pods of a workload",
-                    resource_name(&gvr.group, &gvr.resource)
+                    resource.name()
                 ),
             )
         })?;
@@ -42,12 +43,7 @@ pub fn target(target: &LogTarget) -> Result<Target, IpcError> {
     }
     Ok(Target::new(
         reach,
-        Resource {
-            group: gvr.group.clone(),
-            version: gvr.version.clone(),
-            resource: gvr.resource.clone(),
-            namespaced: true,
-        },
+        resource,
         target.namespace.clone(),
         target.name.clone(),
     ))

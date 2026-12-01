@@ -21,12 +21,13 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
-use twigo_cache::hub::{Query, Resource, RowFormat};
+use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_core::testing::TestCore;
 use twigo_core::{Core, ProxyProcess, Started};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{AnswerApproval, ApprovalAnswer, ApprovalEvent, Environment, Mode, ViewState};
+use twigo_kinds::Resource;
 use twigo_kube::testing::unique;
 use twigo_policy::Actor;
 

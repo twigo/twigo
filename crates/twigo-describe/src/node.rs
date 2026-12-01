@@ -11,7 +11,7 @@ use crate::show::{
 };
 use crate::workloads::fact;
 use crate::{Described, Found, Input, Need, text};
-use twigo_quantity::Quantity;
+use twigo_kinds::quantity::Quantity;
 
 const ROLE: &str = "node-role.kubernetes.io/";
 const CORDONED: &str = "The node is cordoned";

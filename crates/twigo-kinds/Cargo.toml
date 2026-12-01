@@ -1,6 +1,6 @@
 [package]
-name = "twigo-quantity"
-description = "Kubernetes resource quantities: what apimachinery's resource.Quantity reads"
+name = "twigo-kinds"
+description = "Kubernetes resources and their paths, and resource quantities"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,3 +10,7 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+percent-encoding.workspace = true
+twigo-ipc.workspace = true

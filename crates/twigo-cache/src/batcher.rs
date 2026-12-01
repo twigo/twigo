@@ -343,8 +343,9 @@ mod tests {
 
     use super::*;
     use crate::fake::Fake;
-    use crate::hub::{Hub, Query, Resource, RowFormat};
+    use crate::hub::{Hub, Query, RowFormat};
     use crate::request::Selectors;
+    use twigo_kinds::Resource;
 
     struct Rig {
         fake: Fake,

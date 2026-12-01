@@ -35,8 +35,9 @@ use futures::future::BoxFuture;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, sleep_until};
-use twigo_cache::hub::{Hub, Resource, backoff};
+use twigo_cache::hub::{Hub, backoff};
 use twigo_ipc::{ErrorCode, ForwardState, Gvr, IpcError};
+use twigo_kinds::Resource;
 use twigo_panic::contain;
 
 use crate::pods::Reach;
@@ -121,15 +122,16 @@ pub struct Target {
 impl Target {
     /// Refuses the kinds a forward cannot reach.
     pub fn new(gvr: &Gvr, namespace: String, name: String) -> Result<Self, IpcError> {
+        let resource = Resource::new(gvr.clone(), true);
         let (_, _, label, kind) = KINDS
             .iter()
-            .find(|(group, resource, ..)| *group == gvr.group && *resource == gvr.resource)
+            .find(|(group, plural, ..)| *group == gvr.group && *plural == gvr.resource)
             .ok_or_else(|| {
                 IpcError::new(
                     ErrorCode::ForwardUnsupportedTarget,
                     format!(
                         "{} cannot be forwarded to: a forward reaches a pod, a Service, or the pods of a Deployment, ReplicaSet, StatefulSet or DaemonSet",
-                        crate::pods::resource_name(&gvr.group, &gvr.resource)
+                        resource.name()
                     ),
                 )
             })?;
@@ -141,12 +143,7 @@ impl Target {
         }
         Ok(Self {
             kind: *kind,
-            resource: Resource {
-                group: gvr.group.clone(),
-                version: gvr.version.clone(),
-                resource: gvr.resource.clone(),
-                namespaced: true,
-            },
+            resource,
             label,
             namespace,
             name,

@@ -52,11 +52,11 @@ use twigo_apply::apply::{
     self, Combined, EDIT_FIELD_MANAGER, Edit, FIELD_MANAGER, Path, Refusal, comparable,
     comparable_with_owners, merge_patch, still_has, without,
 };
-use twigo_cache::hub::{Resource, is_segment};
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
     ErrorCode, ErrorKind, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
 };
+use twigo_kinds::{Resource, is_segment};
 use twigo_kube::client::{Clients, Server};
 use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;

@@ -9,9 +9,9 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 use twigo_cache::discovery::Followers;
 use twigo_cache::fake::Fake;
-use twigo_cache::hub::Resource;
 use twigo_cache::metrics::{Context, Poller, Scope};
 use twigo_ipc::Measure;
+use twigo_kinds::Resource;
 use twigo_kube::client::{Budgets, Clients};
 use twigo_kube::discovery::Cache;
 

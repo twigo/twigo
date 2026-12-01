@@ -12,9 +12,10 @@ use futures::future::join_all;
 use http::Method;
 use kube::api::{DeleteParams, Preconditions, PropagationPolicy};
 use serde_json::Value;
-use twigo_cache::hub::{Query, Resource, RowFormat};
+use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::{Selectors, field_value};
 use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ResourceRef};
+use twigo_kinds::Resource;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};

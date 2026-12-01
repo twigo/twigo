@@ -242,7 +242,7 @@ twigo/
 │  ├─ twigo-sessions/         logs, exec/attach, a port-forward's data path, pty terminal
 │  ├─ twigo-policy/           read-only modes and the person's protection file, authorize(), what an approval covers, audit log, the writer of a file for the person alone
 │  ├─ twigo-redact/           what the webview may see of an object and of a Helm release: a Secret's values, a release's values and its manifest, masked, scrubbed or revealed; pure
-│  ├─ twigo-quantity/         Kubernetes resource quantities: the describers and the metrics poller read them alike
+│  ├─ twigo-kinds/            Kubernetes resources and the paths of their objects, resource quantities: pure
 │  ├─ twigo-env/              login-shell environment resolution, which twigo-core runs and words for the windows; no IPC types
 │  ├─ twigo-log/              the diagnostics log's subscriber, the rotating file the audit log shares, the panic hook, the facts of a run, the problems of Twigo's own files
 │  ├─ twigo-panic/            the supervisor of the app-wide duties, the helper that ends an item, the join that raises a panic again, the seam that arms a panic by name
@@ -273,6 +273,7 @@ Why these crates:
   `twigo-helm` builds a release's Overview with its `section` and `counted`, so that a release's sections are made as an object's are.
 - `twigo-apply` is pure too: it builds the apply configuration of an edit and parses the OpenAPI document that says how the server merges each field, while `twigo-kube` fetches a document and checks its bytes against the hash in their URL, and `twigo-core` runs the preview.
   Its tests need no cluster, client or runtime: besides made-up ones, they run on documents and objects recorded from kind.
+- `twigo-kinds` is pure: what Twigo knows of Kubernetes' resources whatever the cluster, so the hub, the sessions, the describers and the core spell a resource, its paths and a quantity alike.
 - `twigo-policy` sits under everything that can reach a cluster.
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
   What an approval covers is its too, while the policy proxy's server and the approval broker live in `twigo-core`, since they need the context's clients and the windows.

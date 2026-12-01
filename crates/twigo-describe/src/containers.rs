@@ -7,7 +7,7 @@ use twigo_ipc::{Block, Container, ContainerRole, ContainerState, Field, Tone, Va
 
 use crate::show::{CONFIG_MAP, Fields, SECRET, Summary, code, link, plain, quantities};
 use crate::{message, text};
-use twigo_quantity::{Quantity, div_ceil};
+use twigo_kinds::quantity::{Quantity, div_ceil};
 
 /// Waiting reasons that the kubelet keeps a container in until something
 /// changes: its image, its configuration or its process.

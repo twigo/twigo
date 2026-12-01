@@ -98,8 +98,8 @@ fn service_json(name: &str, spec: &Value) -> Value {
     })
 }
 
-fn gvr_resource(resource: &str) -> twigo_cache::hub::Resource {
-    twigo_cache::hub::Resource {
+fn gvr_resource(resource: &str) -> twigo_kinds::Resource {
+    twigo_kinds::Resource {
         group: super::fake::group(resource).to_owned(),
         version: "v1".to_owned(),
         resource: resource.to_owned(),
@@ -3170,7 +3170,7 @@ async fn a_service_that_is_gone_is_gone_whatever_its_endpoint_slices_say() {
     let mut slices = hub
         .selected(
             "kind-test",
-            twigo_cache::hub::Resource {
+            twigo_kinds::Resource {
                 group: "discovery.k8s.io".to_owned(),
                 version: "v1".to_owned(),
                 resource: "endpointslices".to_owned(),

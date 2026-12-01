@@ -18,11 +18,12 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use twigo_ipc::{Discovered, ErrorKind, IpcError, ViewState};
+use twigo_kinds::Resource;
 use twigo_kube::client::cluster_url;
 use twigo_kube::discovery::{Cache, Discovery, Error};
 use twigo_kube::kubeconfig::Fingerprint;
 
-use crate::hub::{Hub, Query, RETRY_WITHIN, Resource, RowFormat, Subscription};
+use crate::hub::{Hub, Query, RETRY_WITHIN, RowFormat, Subscription};
 use crate::metrics::Api;
 use crate::request::Selectors;
 use crate::table::Row;

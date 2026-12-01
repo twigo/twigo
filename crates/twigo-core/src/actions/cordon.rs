@@ -10,8 +10,8 @@ use std::sync::Weak;
 
 use http::Method;
 use serde_json::{Value, json};
-use twigo_cache::hub::Resource;
 use twigo_ipc::{ErrorCode, IpcError};
+use twigo_kinds::Resource;
 use twigo_policy::friction::Risk;
 
 use super::undo::{Asks, Revert, Unchanged};

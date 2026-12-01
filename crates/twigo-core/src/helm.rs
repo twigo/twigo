@@ -8,13 +8,14 @@ mod release;
 mod releases;
 
 use twigo_cache::batcher::Batcher;
-use twigo_cache::hub::{Hub, Query, Resource, RowFormat};
+use twigo_cache::hub::{Hub, Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::Spec;
 use twigo_ipc::{
     CompareRevisions, ComparedRevisions, Gvr, IpcError, ListBatch, ListQuery, OpenRelease,
     ReleaseBatch, ReleaseListQuery,
 };
+use twigo_kinds::Resource;
 
 pub(crate) use release::{Discovery, Opened, ShownPage};
 use releases::Releases;

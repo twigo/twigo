@@ -5969,6 +5969,7 @@ dependencies = [
  "tokio",
  "twigo-cache",
  "twigo-ipc",
+ "twigo-kinds",
  "twigo-kube",
 ]
 
@@ -6018,7 +6019,6 @@ dependencies = [
  "jiff",
  "k8s-openapi",
  "kube",
- "percent-encoding",
  "regex",
  "serde",
  "serde_json",
@@ -6028,10 +6028,10 @@ dependencies = [
  "tower",
  "tracing",
  "twigo-ipc",
+ "twigo-kinds",
  "twigo-kube",
  "twigo-log",
  "twigo-panic",
- "twigo-quantity",
 ]
 
 [[package]]
@@ -6077,12 +6077,12 @@ dependencies = [
  "twigo-env",
  "twigo-helm",
  "twigo-ipc",
+ "twigo-kinds",
  "twigo-kube",
  "twigo-log",
  "twigo-netmon",
  "twigo-panic",
  "twigo-policy",
- "twigo-quantity",
  "twigo-redact",
  "twigo-sessions",
 ]
@@ -6096,7 +6096,7 @@ dependencies = [
  "serde",
  "serde_json",
  "twigo-ipc",
- "twigo-quantity",
+ "twigo-kinds",
  "twigo-redact",
 ]
 
@@ -6158,6 +6158,14 @@ dependencies = [
  "windows-core",
  "x11rb",
  "xkbcommon",
+]
+
+[[package]]
+name = "twigo-kinds"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "twigo-ipc",
 ]
 
 [[package]]
@@ -6272,10 +6280,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "twigo-quantity"
-version = "0.1.0"
-
-[[package]]
 name = "twigo-redact"
 version = "0.1.0"
 dependencies = [
@@ -6319,6 +6323,7 @@ dependencies = [
  "twigo-cache",
  "twigo-describe",
  "twigo-ipc",
+ "twigo-kinds",
  "twigo-kube",
  "twigo-log",
  "twigo-panic",

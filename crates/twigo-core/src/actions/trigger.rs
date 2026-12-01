@@ -7,8 +7,8 @@ use std::sync::Weak;
 
 use http::Method;
 use serde_json::{Map, Value, json};
-use twigo_cache::hub::Scope;
 use twigo_ipc::{ErrorCode, IpcError};
+use twigo_kinds::Scope;
 use twigo_policy::friction::Risk;
 
 use super::{Target, attributes, clients_for, get, namespaced, write};
