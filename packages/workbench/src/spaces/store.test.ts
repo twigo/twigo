@@ -1,10 +1,11 @@
+import * as v from "valibot";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend, Catalog as Listed, Context } from "@twigo/protocol";
 import { createMockBackend, UNMARKED } from "@twigo/protocol/testing";
 import { ContextKeys } from "../contextkey/service";
 import { StateStore } from "../state/store";
 import { Catalog } from "./catalog";
-import { DEFAULT_STATE, Spaces } from "./store";
+import { DEFAULT_STATE, Spaces, viewKey } from "./store";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -13,6 +14,14 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
+
+const TREE = viewKey("tree", {
+  version: 1,
+  schema: v.object({ open: v.array(v.string()) }),
+  fallback: { open: [] },
+});
+
+const at = (value: unknown, version = 1) => JSON.stringify({ version, value });
 
 async function settled<T>(pending: Promise<T>): Promise<T> {
   await vi.runAllTimersAsync();
@@ -48,7 +57,7 @@ test("the next window comes back to the space, its parts, namespaces and views",
     ...state,
     namespaces: ["payments"],
   }));
-  first.spaces.setView("staging", "tree", { open: ["Config"] });
+  first.spaces.setView("staging", TREE, { open: ["Config"] });
   await settled(first.state.settled());
 
   const { spaces } = await window(backend);
@@ -59,8 +68,8 @@ test("the next window comes back to the space, its parts, namespaces and views",
     maximized: true,
   });
   expect(spaces.state("staging").namespaces).toEqual(["payments"]);
-  expect(spaces.view("staging", "tree")).toEqual({ open: ["Config"] });
-  expect(spaces.view("prod-eu", "tree")).toBeUndefined();
+  expect(spaces.view("staging", TREE)).toEqual({ open: ["Config"] });
+  expect(spaces.view("prod-eu", TREE)).toEqual({ open: [] });
 });
 
 test("a change goes to the backend at once, one key per part of the state", async () => {
@@ -73,12 +82,12 @@ test("a change goes to the backend at once, one key per part of the state", asyn
     {
       space: "prod-eu",
       key: "parts",
-      value: JSON.stringify({
+      value: at({
         ...DEFAULT_STATE.parts,
         panel: { visible: true, maximized: false },
       }),
     },
-    { space: "prod-eu", key: "namespaces", value: '["a"]' },
+    { space: "prod-eu", key: "namespaces", value: at(["a"]) },
   ]);
 });
 
@@ -100,11 +109,11 @@ test("what a key holds reads back as far as it fits", async () => {
       {
         space: "prod-eu",
         key: "parts",
-        value: '{"panel":{"visible":"yes","maximized":true},"secondary":3}',
+        value: at({ panel: { visible: "yes", maximized: true }, secondary: 3 }),
       },
-      { space: "prod-eu", key: "namespaces", value: '["a",1]' },
-      { space: "prod-eu", key: "placement", value: '{"view":"there"}' },
-      { space: "prod-eu", key: "editors", value: "[]" },
+      { space: "prod-eu", key: "namespaces", value: at(["a", 1]) },
+      { space: "prod-eu", key: "placement", value: at({ view: "there" }) },
+      { space: "prod-eu", key: "editors", value: at([]) },
     ]),
   );
   const { spaces } = await window(backend);

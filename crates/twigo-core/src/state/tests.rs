@@ -295,7 +295,11 @@ fn kept_forwards() -> crate::forward::Saved {
     }
 }
 
-const RECENT_API: &str = r#"[{"uri":"k8s://kind-b/apps/v1/deployments/shop/api","title":"api"}]"#;
+const SIZES: &str = r#"{"version":1,"value":{"sidebar":300}}"#;
+const ZOOM: &str = r#"{"version":1,"value":1.1}"#;
+const NAMESPACES_SHOP: &str = r#"{"version":1,"value":["shop"]}"#;
+const RECENT_API: &str =
+    r#"{"version":1,"value":[{"uri":"k8s://kind-b/apps/v1/deployments/shop/api","title":"api"}]}"#;
 
 #[test]
 fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
@@ -306,9 +310,9 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     std::fs::write(&path, KEPT).unwrap();
     let read = State::open_with(path, Duration::from_secs(3600));
     let snapshot = read.snapshot();
-    assert_eq!(snapshot.app["parts/sizes"], r#"{"sidebar":300}"#);
-    assert_eq!(snapshot.app["window/zoom"], "1.1");
-    assert_eq!(snapshot.spaces["kind-a"]["namespaces"], r#"["shop"]"#);
+    assert_eq!(snapshot.app["parts/sizes"], SIZES);
+    assert_eq!(snapshot.app["window/zoom"], ZOOM);
+    assert_eq!(snapshot.spaces["kind-a"]["namespaces"], NAMESPACES_SHOP);
     assert_eq!(snapshot.spaces["kind-b"]["recent"], RECENT_API);
     let ids: Vec<String> = read.spaces().into_iter().map(|s| s.id).collect();
     assert_eq!(ids, ["kind-a", "kind-b"]);
@@ -327,9 +331,9 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     written.open_space("kind-b");
     written
         .set(vec![
-            entry(None, "parts/sizes", r#"{"sidebar":300}"#),
-            entry(None, "window/zoom", "1.1"),
-            entry(Some("kind-a"), "namespaces", r#"["shop"]"#),
+            entry(None, "parts/sizes", SIZES),
+            entry(None, "window/zoom", ZOOM),
+            entry(Some("kind-a"), "namespaces", NAMESPACES_SHOP),
             entry(Some("kind-b"), "recent", RECENT_API),
         ])
         .unwrap();

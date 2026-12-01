@@ -700,15 +700,15 @@ contexts:
     };
     core.state
         .set(vec![
-            entry("namespaces", r#"["billing-eu"]"#),
+            entry("namespaces", r#"{ "version": 1, "value": ["billing-eu"] }"#),
             entry(
                 "recent",
-                r#"[
+                r#"{ "version": 1, "value": [
                     { "uri": "k8s://gone-context//v1/pods/treasury/ledger-7d9f8b-x2x9k", "title": "ledger-7d9f8b-x2x9k" },
                     { "uri": "k8s://gone-context/rbac.authorization.k8s.io/v1/clusterroles/system%3Anode-proxier", "title": "system:node-proxier" },
                     { "uri": "k8s-list://gone-context/v1/pods?ns=audit-eu%2Cstock-eu", "title": "Pods" },
                     { "uri": "diff://gone-context/objects?left=k8s%3A%2F%2Fgone-context%2F%2Fv1%2Fpods%2Ftreasury%2Fledger-7d9f8b-x2x9k&right=k8s%3A%2F%2Fgone-context%2F%2Fv1%2Fpods%2Fbilling-prod%2Finvoices-api-5c7", "title": "Compare" }
-                ]"#,
+                ] }"#,
             ),
         ])
         .unwrap();

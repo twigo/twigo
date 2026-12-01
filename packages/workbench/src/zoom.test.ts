@@ -61,24 +61,27 @@ test("the factor is the app's, kept in its state, and the next window starts on 
   workbench.zoom.zoomIn();
   await workbench.state.settled();
   const stored = await workbench.backend.invoke("state_load", null);
-  expect(stored.app["window/zoom"]).toBe("1.3");
+  expect(stored.app["window/zoom"]).toBe('{"version":1,"value":1.3}');
   expect(JSON.stringify(stored.spaces)).not.toContain("window/zoom");
 
   const next = await testWorkbench("ready", workbench.backend);
   expect(next.zoom.factor).toBe(1.3);
 });
 
-test.each(["0.2", "5", '"big"'])(
-  "a stored %s is not a zoom, and the window starts at 1",
-  async (value) => {
-    const workbench = await testWorkbench();
-    await workbench.backend.invoke("state_set", [
-      { space: null, key: "window/zoom", value },
-    ]);
-    const next = await testWorkbench("ready", workbench.backend);
-    expect(next.zoom.factor).toBe(1);
-  },
-);
+test.each([
+  '{"version":1,"value":0.2}',
+  '{"version":1,"value":5}',
+  '{"version":1,"value":"big"}',
+  '{"version":2,"value":1.3}',
+  "1.3",
+])("a stored %s is not a zoom, and the window starts at 1", async (value) => {
+  const workbench = await testWorkbench();
+  await workbench.backend.invoke("state_set", [
+    { space: null, key: "window/zoom", value },
+  ]);
+  const next = await testWorkbench("ready", workbench.backend);
+  expect(next.zoom.factor).toBe(1);
+});
 
 test("⌘= and ⇧⌘= zoom in, ⌘- zooms out, ⌘0 resets, and the numpad's keys do the same", async () => {
   const workbench = await testWorkbench();

@@ -24,6 +24,8 @@ import {
 import { finishedInit } from "../../../protocol/src/mock/objects";
 import { mountKube, openList, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
+import { PODS } from "../kinds";
+import { presetKey } from "../presets";
 import { Overview } from "./Overview";
 import { OverviewStates } from "./overviewStates";
 import { measure, NO_HEADER, PAGE } from "../../test/object";
@@ -910,7 +912,7 @@ describe("an open object", () => {
   test("the details beside a list draw the waiting section too, when no list reads the pod's namespace", async () => {
     const backend = createMockBackend("ready");
     const workbench = await mountKube(backend);
-    workbench.state.set(null, "list//pods", {
+    workbench.state.set(null, presetKey(PODS), {
       columns: { CPU: false, Memory: false },
       widths: {},
     });

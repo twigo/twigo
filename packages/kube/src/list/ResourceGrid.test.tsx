@@ -586,8 +586,11 @@ const shownAt = (width: number) => {
 test("a list gives up columns as it narrows and takes back the same ones in the same order as it widens, and the person's choices stay as they were", async () => {
   const backend = createMockBackend("ready");
   const choices = JSON.stringify({
-    columns: { Restarts: false, Node: true },
-    widths: { Name: 200 },
+    version: 1,
+    value: {
+      columns: { Restarts: false, Node: true },
+      widths: { Name: 200 },
+    },
   });
   const set = backend.invoke("state_set", [
     { space: null, key: PODS_PRESET, value: choices },

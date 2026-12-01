@@ -53,7 +53,8 @@ const RESERVED: [&str; 2] = [FORWARDS, LAST_FORWARD];
 
 /// The webview's key for the namespaces a space is on
 /// (`packages/workbench/src/spaces/store.ts`), which the problem report
-/// hides by name.
+/// hides by name. The webview stores each key's value as `{"version": n,
+/// "value": ...}` (`packages/workbench/src/state/keys.ts`).
 const NAMESPACES: &str = "namespaces";
 
 /// The webview's key for the editors a space opened, as `{ uri, title }`
@@ -64,6 +65,11 @@ const RECENT: &str = "recent";
 pub(crate) struct Named {
     pub namespaces: BTreeSet<String>,
     pub objects: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct Stored<T> {
+    value: T,
 }
 
 #[derive(Deserialize)]
@@ -267,8 +273,10 @@ impl State {
             let chosen = record
                 .state
                 .get(NAMESPACES)
-                .and_then(|value| serde_json::from_str::<Vec<String>>(value.get()).ok());
-            named.namespaces.extend(chosen.into_iter().flatten());
+                .and_then(|value| serde_json::from_str::<Stored<Vec<String>>>(value.get()).ok());
+            named
+                .namespaces
+                .extend(chosen.into_iter().flat_map(|stored| stored.value));
             let saved = record
                 .state
                 .get(FORWARDS)
@@ -280,8 +288,8 @@ impl State {
             let recent = record
                 .state
                 .get(RECENT)
-                .and_then(|value| serde_json::from_str::<Vec<Recent>>(value.get()).ok());
-            for editor in recent.into_iter().flatten() {
+                .and_then(|value| serde_json::from_str::<Stored<Vec<Recent>>>(value.get()).ok());
+            for editor in recent.into_iter().flat_map(|stored| stored.value) {
                 let compared = compared(&editor.uri);
                 for uri in std::iter::once(&editor.uri).chain(&compared) {
                     if let Some((namespace, name)) = object_of(uri) {

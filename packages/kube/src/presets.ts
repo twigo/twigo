@@ -1,6 +1,11 @@
 import * as v from "valibot";
 import type { Gvr } from "@twigo/protocol";
-import { Changes, type StateStore } from "@twigo/workbench";
+import {
+  appKeys,
+  Changes,
+  type AppKey,
+  type StateStore,
+} from "@twigo/workbench";
 
 /** Columns the user showed or hid, by name; the rest follow their priority. */
 export type ColumnChoices = Readonly<Record<string, boolean>>;
@@ -16,14 +21,22 @@ export interface ListPreset {
 
 const EMPTY: ListPreset = { columns: {}, widths: {} };
 
-const PRESET = v.object({
-  columns: v.fallback(v.record(v.string(), v.boolean()), {}),
-  widths: v.fallback(
-    v.record(v.string(), v.pipe(v.number(), v.gtValue(0))),
-    {},
-  ),
-  group: v.fallback(v.optional(v.string()), undefined),
+const PRESETS = appKeys<ListPreset>("list/", {
+  version: 1,
+  schema: v.object({
+    columns: v.fallback(v.record(v.string(), v.boolean()), {}),
+    widths: v.fallback(
+      v.record(v.string(), v.pipe(v.number(), v.gtValue(0))),
+      {},
+    ),
+    group: v.fallback(v.optional(v.string()), undefined),
+  }),
+  fallback: EMPTY,
 });
+
+export function presetKey(gvr: Gvr): AppKey<ListPreset> {
+  return PRESETS.of(`${gvr.group}/${gvr.resource}`);
+}
 
 /**
  * Each kind's columns, widths and grouping, for every space, in the app's
@@ -38,10 +51,10 @@ export class ListPresets {
 
   get(gvr: Gvr): ListPreset {
     const key = presetKey(gvr);
-    let preset = this.#presets.get(key);
+    let preset = this.#presets.get(key.name);
     if (!preset) {
-      preset = this.state.get(null, key, PRESET, EMPTY);
-      this.#presets.set(key, preset);
+      preset = this.state.get(null, key);
+      this.#presets.set(key.name, preset);
     }
     return preset;
   }
@@ -70,12 +83,8 @@ export class ListPresets {
 
   #set(gvr: Gvr, preset: ListPreset): void {
     const key = presetKey(gvr);
-    this.#presets.set(key, preset);
+    this.#presets.set(key.name, preset);
     this.state.set(null, key, preset);
     this.changes.emit();
   }
-}
-
-function presetKey(gvr: Gvr): string {
-  return `list/${gvr.group}/${gvr.resource}`;
 }

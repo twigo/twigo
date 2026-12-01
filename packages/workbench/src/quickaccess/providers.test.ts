@@ -62,7 +62,10 @@ test("> puts what ran last first and remembers it in the backend", async () => {
   await workbench.state.settled();
   const stored = await workbench.backend.invoke("state_load", null);
   expect(stored.app["quickaccess/history"]).toBe(
-    JSON.stringify(["workbench.action.togglePanel"]),
+    JSON.stringify({
+      version: 1,
+      value: ["workbench.action.togglePanel"],
+    }),
   );
 });
 

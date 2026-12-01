@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import type { Workbench } from "@twigo/workbench";
+import { viewKey, type Workbench } from "@twigo/workbench";
 
 /** A list the user pinned to a space's explorer, with its filters in its URI. */
 export interface PinnedList {
@@ -10,11 +10,13 @@ export interface PinnedList {
   readonly detail: string;
 }
 
-const KEY = "kube.pinned";
-
-const PINNED = v.array(
-  v.object({ uri: v.string(), title: v.string(), detail: v.string() }),
-);
+const PINNED = viewKey<readonly PinnedList[]>("kube.pinned", {
+  version: 1,
+  schema: v.array(
+    v.object({ uri: v.string(), title: v.string(), detail: v.string() }),
+  ),
+  fallback: [],
+});
 
 /** Each space's pinned lists (ARCHITECTURE 4.4), kept with the space. */
 export class PinnedLists {
@@ -25,8 +27,7 @@ export class PinnedLists {
   }
 
   list(space: string): readonly PinnedList[] {
-    const parsed = v.safeParse(PINNED, this.spaces.view(space, KEY));
-    return parsed.success ? parsed.output : [];
+    return this.spaces.view(space, PINNED);
   }
 
   has(space: string, uri: string): boolean {
@@ -35,13 +36,13 @@ export class PinnedLists {
 
   pin(space: string, list: PinnedList): void {
     if (this.has(space, list.uri)) return;
-    this.spaces.setView(space, KEY, [...this.list(space), list]);
+    this.spaces.setView(space, PINNED, [...this.list(space), list]);
   }
 
   unpin(space: string, uri: string): void {
     this.spaces.setView(
       space,
-      KEY,
+      PINNED,
       this.list(space).filter((pinned) => pinned.uri !== uri),
     );
   }

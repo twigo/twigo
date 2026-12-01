@@ -4,6 +4,12 @@ import type { Backend, Space } from "@twigo/protocol";
 import { Changes } from "../changes";
 import type { ContextKeys } from "../contextkey/service";
 import type { RecentEditor } from "../editors/recent";
+import {
+  appKey,
+  spaceKey,
+  type Declaration,
+  type SpaceKey,
+} from "../state/keys";
 import type { StateStore } from "../state/store";
 import type { Location } from "../views/registry";
 import type { Catalog } from "./catalog";
@@ -69,34 +75,69 @@ const layout = v.custom<SerializedDockview>(
     typeof value === "object" && value !== null && !Array.isArray(value),
 );
 
-/** Each key of a space's state and how it reads back; what does not fit falls back to the default. */
-const SCHEMAS: {
-  readonly [K in keyof SpaceState]: v.GenericSchema<unknown, SpaceState[K]>;
+/** Each key of a space's state; what does not fit falls back to the default. */
+const KEYS: {
+  readonly [K in keyof SpaceState]: SpaceKey<SpaceState[K]>;
 } = {
-  editors: layout,
-  panelEditors: layout,
-  parts: v.object({
-    sidebar: sideBar(DEFAULT_STATE.parts.sidebar),
-    panel: v.fallback(
-      v.object({
-        visible: v.fallback(v.boolean(), DEFAULT_STATE.parts.panel.visible),
-        maximized: v.fallback(v.boolean(), DEFAULT_STATE.parts.panel.maximized),
-      }),
-      DEFAULT_STATE.parts.panel,
-    ),
-    secondary: sideBar(DEFAULT_STATE.parts.secondary),
+  editors: spaceKey("editors", {
+    version: 1,
+    schema: layout,
+    fallback: DEFAULT_STATE.editors,
   }),
-  placement: v.record(v.string(), v.string()),
-  namespaces: v.array(v.string()),
-  recent: v.array(v.object({ uri: v.string(), title: v.string() })),
+  panelEditors: spaceKey("panelEditors", {
+    version: 1,
+    schema: layout,
+    fallback: DEFAULT_STATE.panelEditors,
+  }),
+  parts: spaceKey("parts", {
+    version: 1,
+    schema: v.object({
+      sidebar: sideBar(DEFAULT_STATE.parts.sidebar),
+      panel: v.fallback(
+        v.object({
+          visible: v.fallback(v.boolean(), DEFAULT_STATE.parts.panel.visible),
+          maximized: v.fallback(
+            v.boolean(),
+            DEFAULT_STATE.parts.panel.maximized,
+          ),
+        }),
+        DEFAULT_STATE.parts.panel,
+      ),
+      secondary: sideBar(DEFAULT_STATE.parts.secondary),
+    }),
+    fallback: DEFAULT_STATE.parts,
+  }),
+  placement: spaceKey("placement", {
+    version: 1,
+    schema: v.record(v.string(), v.string()),
+    fallback: DEFAULT_STATE.placement,
+  }),
+  namespaces: spaceKey("namespaces", {
+    version: 1,
+    schema: v.array(v.string()),
+    fallback: DEFAULT_STATE.namespaces,
+  }),
+  recent: spaceKey("recent", {
+    version: 1,
+    schema: v.array(v.object({ uri: v.string(), title: v.string() })),
+    fallback: DEFAULT_STATE.recent,
+  }),
 };
 
-const KEYS = Object.keys(SCHEMAS) as (keyof SpaceState)[];
+const STATE_KEYS = Object.keys(KEYS) as (keyof SpaceState)[];
 
-const ACTIVE = "spaces/active";
+const ACTIVE = appKey<string | undefined>("spaces/active", {
+  version: 1,
+  schema: v.string(),
+  fallback: undefined,
+});
 
-function viewKey(view: string): string {
-  return `view/${view}`;
+/** The key a view keeps its own state under in each space. */
+export function viewKey<T>(
+  view: string,
+  declaration: Declaration<T>,
+): SpaceKey<T> {
+  return spaceKey(`view/${view}`, declaration);
 }
 
 /**
@@ -113,7 +154,6 @@ export class Spaces {
   readonly #states = new Map<string, SpaceState>();
   /** The spaces whose scope no one has chosen, which follow what their context names. */
   readonly #unscoped = new Set<string>();
-  readonly #views = new Map<string, Map<string, unknown>>();
 
   constructor(
     private readonly backend: Backend,
@@ -164,7 +204,7 @@ export class Spaces {
   /** Reads the spaces, then selects the one active when the app last ran, else the first. */
   async load(): Promise<void> {
     this.#all = await this.backend.invoke("spaces_list", null);
-    this.#active = this.store.get(null, ACTIVE, v.string(), undefined);
+    this.#active = this.store.get(null, ACTIVE);
     this.#refresh();
   }
 
@@ -194,20 +234,15 @@ export class Spaces {
     let state = this.#states.get(id);
     if (!state) {
       const read = <K extends keyof SpaceState>(key: K) =>
-        this.store.get(id, key, SCHEMAS[key], DEFAULT_STATE[key]);
-      const chosen = this.store.get<readonly string[] | undefined>(
-        id,
-        "namespaces",
-        SCHEMAS.namespaces,
-        undefined,
-      );
-      if (chosen === undefined) this.#unscoped.add(id);
+        this.store.get(id, KEYS[key]);
+      const chosen = this.store.has(id, KEYS.namespaces);
+      if (!chosen) this.#unscoped.add(id);
       state = {
         editors: read("editors"),
         panelEditors: read("panelEditors"),
         parts: read("parts"),
         placement: read("placement"),
-        namespaces: chosen ?? this.#startsOn(id),
+        namespaces: chosen ? read("namespaces") : this.#startsOn(id),
         recent: read("recent"),
       };
       this.#states.set(id, state);
@@ -221,8 +256,8 @@ export class Spaces {
     if (after === before) return;
     if (after.namespaces !== before.namespaces) this.#unscoped.delete(id);
     this.#states.set(id, after);
-    for (const key of KEYS) {
-      if (after[key] !== before[key]) this.store.set(id, key, after[key]);
+    for (const key of STATE_KEYS) {
+      if (after[key] !== before[key]) this.store.set(id, KEYS[key], after[key]);
     }
     this.changes.emit();
   }
@@ -248,31 +283,14 @@ export class Spaces {
     return namespace ? [namespace] : DEFAULT_STATE.namespaces;
   }
 
-  /** What a view keeps in a space, read back unchecked: the view checks it. */
-  view(id: string, view: string): unknown {
-    const views = this.#viewsOf(id);
-    if (!views.has(view)) {
-      views.set(
-        view,
-        this.store.get(id, viewKey(view), v.unknown(), undefined),
-      );
-    }
-    return views.get(view);
+  /** What a view keeps in a space, under the key it declared with `viewKey`. */
+  view<T>(id: string, key: SpaceKey<T>): T {
+    return this.store.get(id, key);
   }
 
-  setView(id: string, view: string, value: unknown): void {
-    this.#viewsOf(id).set(view, value);
-    this.store.set(id, viewKey(view), value);
+  setView<T>(id: string, key: SpaceKey<T>, value: T): void {
+    this.store.set(id, key, value);
     this.changes.emit();
-  }
-
-  #viewsOf(id: string): Map<string, unknown> {
-    let views = this.#views.get(id);
-    if (!views) {
-      views = new Map();
-      this.#views.set(id, views);
-    }
-    return views;
   }
 
   /**

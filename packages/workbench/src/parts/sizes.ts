@@ -1,8 +1,7 @@
 import * as v from "valibot";
 import { Changes } from "../changes";
+import { appKey } from "../state/keys";
 import type { StateStore } from "../state/store";
-
-const KEY = "parts/sizes";
 
 const SIZE = v.fallback(
   v.optional(v.pipe(v.number(), v.gtValue(0))),
@@ -18,6 +17,17 @@ const SIZES = v.object({
 
 type Sizes = v.InferOutput<typeof SIZES>;
 
+const PART_SIZES = appKey("parts/sizes", {
+  version: 1,
+  schema: SIZES,
+  fallback: {
+    sidebar: undefined,
+    panel: undefined,
+    secondary: undefined,
+    inspector: undefined,
+  },
+});
+
 type Resizable = keyof Sizes;
 
 /**
@@ -31,12 +41,7 @@ export class PartSizes {
   #sizes: Sizes;
 
   constructor(private readonly state: StateStore) {
-    this.#sizes = state.get(null, KEY, SIZES, {
-      sidebar: undefined,
-      panel: undefined,
-      secondary: undefined,
-      inspector: undefined,
-    });
+    this.#sizes = state.get(null, PART_SIZES);
   }
 
   get(part: Resizable): number | undefined {
@@ -46,7 +51,7 @@ export class PartSizes {
   set(part: Resizable, size: number): void {
     if (this.#sizes[part] === size) return;
     this.#sizes = { ...this.#sizes, [part]: size };
-    this.state.set(null, KEY, this.#sizes);
+    this.state.set(null, PART_SIZES, this.#sizes);
     this.changes.emit();
   }
 }

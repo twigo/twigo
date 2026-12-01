@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import type { editor } from "monaco-editor/editor";
-import { Changes, type StateStore } from "@twigo/workbench";
+import { Changes, spaceKey, type StateStore } from "@twigo/workbench";
 import {
   comparable,
   parseManifest,
@@ -47,18 +47,20 @@ export interface Opened {
   readonly lock: string;
 }
 
-const COPIES = v.record(
-  v.string(),
-  v.object({
-    base: v.optional(v.string()),
-    lock: v.optional(v.string()),
-    locked: v.optional(v.string()),
-    target: v.optional(v.string()),
-    text: v.string(),
-  }),
-);
-
-const KEY = "edits";
+const COPIES = spaceKey("edits", {
+  version: 1,
+  schema: v.record(
+    v.string(),
+    v.object({
+      base: v.optional(v.string()),
+      lock: v.optional(v.string()),
+      locked: v.optional(v.string()),
+      target: v.optional(v.string()),
+      text: v.string(),
+    }),
+  ),
+  fallback: {},
+});
 
 const PERSIST_AFTER_MS = 300;
 
@@ -387,7 +389,7 @@ export class WorkingCopies {
   #load(space: string): void {
     if (this.#loaded.has(space)) return;
     this.#loaded.add(space);
-    const stored = this.state.get(space, KEY, COPIES, {});
+    const stored = this.state.get(space, COPIES);
     for (const [uri, { base, lock, locked, target, text }] of Object.entries(
       stored,
     )) {
@@ -423,6 +425,6 @@ export class WorkingCopies {
           },
         ]),
     );
-    this.state.set(space, KEY, stored);
+    this.state.set(space, COPIES, stored);
   }
 }

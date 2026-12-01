@@ -16,6 +16,8 @@ import {
   settle,
 } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
+import { PODS } from "../kinds";
+import { presetKey } from "../presets";
 
 const gridRenders = vi.hoisted(() => ({ count: 0 }));
 
@@ -650,7 +652,7 @@ describe("a column named like a measure", () => {
     const backend = createMockBackend("ready");
     const sent = spied(backend);
     const workbench = await mountKube(backend);
-    workbench.state.set(null, "list//pods", {
+    workbench.state.set(null, presetKey(PODS), {
       columns: { CPU: false },
       widths: {},
     });
@@ -700,7 +702,7 @@ describe("a kind whose first batches do not know the columns", () => {
   async function filtered(backend: Backend, uri: string) {
     const sent = spied(backend);
     const workbench = await mountKube(backend);
-    workbench.state.set(null, "list//pods", {
+    workbench.state.set(null, presetKey(PODS), {
       columns: { CPU: false },
       widths: {},
     });

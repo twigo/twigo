@@ -60,9 +60,10 @@ test("each space keeps the editors it opened, newest first, in its state", async
   ]);
   await workbench.state.settled();
   const stored = await workbench.backend.invoke("state_load", null);
-  expect(JSON.parse(stored.spaces.staging?.recent ?? "null")).toEqual([
-    { uri: "note://staged", title: "staged" },
-  ]);
+  expect(JSON.parse(stored.spaces.staging?.recent ?? "null")).toEqual({
+    version: 1,
+    value: [{ uri: "note://staged", title: "staged" }],
+  });
 });
 
 test("a recent editor takes the title its editor gives it", async () => {

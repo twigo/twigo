@@ -262,10 +262,9 @@ test("what the person typed into a Secret never reaches the state", async () => 
   expect(copies.get(SECRET)?.text).toBe(typed);
   expect(sent.join("")).not.toContain("hunter2");
   const stored = await stateOf(backend);
-  const edits = JSON.parse(stored.spaces["prod-eu"]?.edits ?? "{}") as Record<
-    string,
-    unknown
-  >;
+  const { value: edits } = JSON.parse(
+    stored.spaces["prod-eu"]?.edits ?? '{"value":{}}',
+  ) as { value: Record<string, unknown> };
   expect(Object.keys(edits).sort()).toEqual([
     DEPLOYMENT,
     "untitled://prod-eu/manifest-3",
@@ -368,10 +367,9 @@ test("a manifest that cannot be read is left out of the backup and does not stop
   );
   await backedUp(state);
   const stored = await stateOf(backend);
-  const edits = JSON.parse(stored.spaces["prod-eu"]?.edits ?? "{}") as Record<
-    string,
-    unknown
-  >;
+  const { value: edits } = JSON.parse(
+    stored.spaces["prod-eu"]?.edits ?? '{"value":{}}',
+  ) as { value: Record<string, unknown> };
   expect(Object.keys(edits)).toEqual([DEPLOYMENT]);
 });
 
@@ -546,5 +544,7 @@ test("a hold is told to those who follow the copies, and is never written to the
   expect(told).toHaveBeenCalledTimes(1);
   await backedUp(state);
   const stored = await stateOf(backend);
-  expect(stored.spaces["prod-eu"]?.edits ?? "{}").toBe("{}");
+  expect(stored.spaces["prod-eu"]?.edits ?? '{"version":1,"value":{}}').toBe(
+    '{"version":1,"value":{}}',
+  );
 });
