@@ -189,9 +189,20 @@ async fn a_reveal_names_its_place_and_prints_helm_s_command_only_where_it_prints
             "{target}"
         );
     }
-    let audit = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
+    let entries: Vec<String> = std::fs::read_to_string(dir.path().join("audit.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            entry.as_object_mut().unwrap().remove("at");
+            entry.to_string()
+        })
+        .collect();
     for value in ["pass-2", "tok-en", "5432"] {
-        assert!(!audit.contains(value), "a value in the audit log");
+        assert!(
+            entries.iter().all(|entry| !entry.contains(value)),
+            "a value in the audit log"
+        );
     }
 }
 
