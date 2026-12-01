@@ -7,8 +7,49 @@ import {
   type LogTarget,
   type ReleaseRef,
 } from "@twigo/protocol";
-import { formatAddress, parseAddress, scopeNames } from "@twigo/workbench";
+import {
+  formatAddress,
+  parseAddress,
+  scopeNames,
+  type Address,
+  type Rest,
+} from "@twigo/workbench";
 import type { Health } from "./columns";
+
+/**
+ * A kind of editor address (ARCHITECTURE 4.3): what its rest holds, as
+ * `twigo://<space>/<kind>/<rest>`, and whether a link made from outside the
+ * app may carry it. The space is the address's, never part of a rest, and no
+ * rest uses the query keys `cluster` and `context`, which a shared link adds.
+ */
+interface Kind<F> {
+  readonly name: string;
+  /** A link to what the cluster holds can be shared; one that starts a session, or holds the person's own text, cannot. */
+  readonly shareable: boolean;
+  format(fields: F): Rest;
+  parse(rest: Rest): F | undefined;
+}
+
+type Fields<Input> = Omit<Input, "space">;
+
+function path(...segments: string[]): Rest {
+  return { path: segments, query: new URLSearchParams() };
+}
+
+function formatIn<F>(kind: Kind<F>, space: string, fields: F): string {
+  return formatAddress({ space, kind: kind.name, rest: kind.format(fields) });
+}
+
+function readIn<F>(
+  kind: Kind<F>,
+  uri: string,
+): ({ space: string } & F) | undefined {
+  const address = parseAddress(uri);
+  if (address?.space === undefined || address.kind !== kind.name)
+    return undefined;
+  const fields = kind.parse(address.rest);
+  return fields && { space: address.space, ...fields };
+}
 
 /**
  * A resource table as an editor (ARCHITECTURE 4.3):
@@ -25,9 +66,54 @@ export interface ListInput {
   readonly health?: Health;
 }
 
+type ListFilters = Omit<ListInput, "space" | "gvr">;
+
 const HEALTHS: readonly Health[] = ["ok", "warn", "error"];
 
+function filterQuery({
+  namespaces,
+  text,
+  labels,
+  health,
+}: ListFilters): URLSearchParams {
+  const query = new URLSearchParams();
+  if (namespaces && namespaces.length > 0)
+    query.set("ns", scopeNames(namespaces).join(","));
+  if (text) query.set("q", text);
+  if (labels) query.set("l", labels);
+  if (health) query.set("h", health);
+  return query;
+}
+
+function readFilters(query: URLSearchParams): ListFilters {
+  const ns = query.get("ns");
+  const text = query.get("q");
+  const labels = query.get("l");
+  const health = HEALTHS.find((h) => h === query.get("h"));
+  return {
+    ...(ns && { namespaces: ns.split(",").filter(Boolean) }),
+    ...(text && { text }),
+    ...(labels && { labels }),
+    ...(health && { health }),
+  };
+}
+
 export const LIST_KIND = "list";
+
+const LIST: Kind<Fields<ListInput>> = {
+  name: LIST_KIND,
+  shareable: true,
+  format: ({ gvr, ...filters }) => ({
+    path: [gvr.group, gvr.version, gvr.resource].filter((part) => part !== ""),
+    query: filterQuery(filters),
+  }),
+  parse: ({ path: parts, query }) => {
+    const [group, version, resource] =
+      parts.length === 2 ? ["", ...parts] : parts.length === 3 ? parts : [];
+    if (group === undefined || !version || !resource) return undefined;
+    return { gvr: { group, version, resource }, ...readFilters(query) };
+  },
+};
 
 /**
  * The Helm releases of a space as a list (ARCHITECTURE 4.4):
@@ -36,75 +122,29 @@ export const LIST_KIND = "list";
  */
 export const HELM_LIST_KIND = "helm-list";
 
-export function listUri({
-  space,
-  gvr,
-  namespaces,
-  text,
-  labels,
-  health,
-}: ListInput): string {
-  const query = new URLSearchParams();
-  if (namespaces && namespaces.length > 0)
-    query.set("ns", scopeNames(namespaces).join(","));
-  if (text) query.set("q", text);
-  if (labels) query.set("l", labels);
-  if (health) query.set("h", health);
-  if (isHelmList(gvr)) {
-    return formatAddress({
-      space,
-      kind: HELM_LIST_KIND,
-      rest: { path: [], query },
-    });
-  }
-  const path = [gvr.group, gvr.version, gvr.resource].filter(
-    (part) => part !== "",
-  );
-  return formatAddress({ space, kind: LIST_KIND, rest: { path, query } });
+const HELM_LIST: Kind<ListFilters> = {
+  name: HELM_LIST_KIND,
+  shareable: true,
+  format: (filters) => ({ path: [], query: filterQuery(filters) }),
+  parse: ({ path: parts, query }) =>
+    parts.length === 0 ? readFilters(query) : undefined,
+};
+
+export function listUri({ space, gvr, ...filters }: ListInput): string {
+  return isHelmList(gvr)
+    ? formatIn(HELM_LIST, space, filters)
+    : formatIn(LIST, space, { gvr, ...filters });
 }
 
 export function parseListUri(uri: string): ListInput | undefined {
-  const address = parseAddress(uri);
-  if (address?.space === undefined) return undefined;
-  const { space, kind, rest } = address;
-  if (kind === HELM_LIST_KIND) {
-    if (rest.path.length !== 0) return undefined;
-    return listFilters(rest.query, space, HELM_RELEASES);
-  }
-  if (kind !== LIST_KIND) return undefined;
-  const [group, version, resource] =
-    rest.path.length === 2
-      ? ["", ...rest.path]
-      : rest.path.length === 3
-        ? rest.path
-        : [];
-  if (group === undefined || !version || !resource) return undefined;
-  return listFilters(rest.query, space, { group, version, resource });
-}
-
-function listFilters(
-  query: URLSearchParams,
-  space: string,
-  gvr: Gvr,
-): ListInput {
-  const ns = query.get("ns");
-  const text = query.get("q");
-  const labels = query.get("l");
-  const health = HEALTHS.find((h) => h === query.get("h"));
-  return {
-    space,
-    gvr,
-    ...(ns && { namespaces: ns.split(",").filter(Boolean) }),
-    ...(text && { text }),
-    ...(labels && { labels }),
-    ...(health && { health }),
-  };
+  const helm = readIn(HELM_LIST, uri);
+  return helm ? { ...helm, gvr: HELM_RELEASES } : readIn(LIST, uri);
 }
 
 /**
  * One Helm release as an editor (ARCHITECTURE 4.3):
- * `twigo://<space>/helm/<namespace>/<release>`, `?revision=N` for one that is not
- * the latest.
+ * `twigo://<space>/helm/<namespace>/<release>`, `?revision=N` for one that is
+ * not the latest.
  */
 export interface ReleaseInput {
   readonly space: string;
@@ -115,36 +155,34 @@ export interface ReleaseInput {
 
 export const HELM_KIND = "helm";
 
-export function helmUri({
-  space,
-  namespace,
-  name,
-  revision,
-}: ReleaseInput): string {
-  const query = new URLSearchParams();
-  if (revision !== undefined) query.set("revision", String(revision));
-  return formatAddress({
-    space,
-    kind: HELM_KIND,
-    rest: { path: [namespace, name], query },
-  });
+const HELM: Kind<Fields<ReleaseInput>> = {
+  name: HELM_KIND,
+  shareable: true,
+  format: ({ namespace, name, revision }) => ({
+    path: [namespace, name],
+    query: new URLSearchParams(
+      revision === undefined ? {} : { revision: String(revision) },
+    ),
+  }),
+  parse: ({ path: parts, query }) => {
+    const [namespace = "", name = ""] = parts;
+    if (parts.length !== 2 || !namespace || !name) return undefined;
+    const revision = query.get("revision");
+    return {
+      namespace,
+      name,
+      ...(revision !== null &&
+        /^[1-9]\d*$/.test(revision) && { revision: Number(revision) }),
+    };
+  },
+};
+
+export function helmUri({ space, ...release }: ReleaseInput): string {
+  return formatIn(HELM, space, release);
 }
 
 export function parseHelmUri(uri: string): ReleaseInput | undefined {
-  const address = parseAddress(uri);
-  if (address?.space === undefined || address.kind !== HELM_KIND)
-    return undefined;
-  const { path, query } = address.rest;
-  const [namespace = "", name = ""] = path;
-  if (path.length !== 2 || !namespace || !name) return undefined;
-  const revision = query.get("revision");
-  return {
-    space: address.space,
-    namespace,
-    name,
-    ...(revision !== null &&
-      /^[1-9]\d*$/.test(revision) && { revision: Number(revision) }),
-  };
+  return readIn(HELM, uri);
 }
 
 /**
@@ -162,41 +200,36 @@ export interface ObjectInput {
 
 export const OBJECT_KIND = "object";
 
-export function objectUri({
-  space,
-  gvr,
-  namespace,
-  name,
-}: ObjectInput): string {
-  const path = [
-    gvr.group,
-    gvr.version,
-    gvr.resource,
-    ...(namespace === undefined ? [] : [namespace]),
-    name,
-  ];
-  return formatAddress({
-    space,
-    kind: OBJECT_KIND,
-    rest: { path, query: new URLSearchParams() },
-  });
+const OBJECT: Kind<Fields<ObjectInput>> = {
+  name: OBJECT_KIND,
+  shareable: true,
+  format: ({ gvr, namespace, name }) =>
+    path(
+      gvr.group,
+      gvr.version,
+      gvr.resource,
+      ...(namespace === undefined ? [] : [namespace]),
+      name,
+    ),
+  parse: ({ path: parts }) => {
+    if (parts.length !== 4 && parts.length !== 5) return undefined;
+    const [group = "", version = "", resource = ""] = parts;
+    const name = parts[parts.length - 1] ?? "";
+    if (!version || !resource || !name) return undefined;
+    return {
+      gvr: { group, version, resource },
+      ...(parts.length === 5 && { namespace: parts[3] }),
+      name,
+    };
+  },
+};
+
+export function objectUri({ space, ...object }: ObjectInput): string {
+  return formatIn(OBJECT, space, object);
 }
 
 export function parseObjectUri(uri: string): ObjectInput | undefined {
-  const address = parseAddress(uri);
-  if (address?.space === undefined || address.kind !== OBJECT_KIND)
-    return undefined;
-  const parts = address.rest.path;
-  if (parts.length !== 4 && parts.length !== 5) return undefined;
-  const [group = "", version = "", resource = ""] = parts;
-  const name = parts[parts.length - 1] ?? "";
-  if (!version || !resource || !name) return undefined;
-  return {
-    space: address.space,
-    gvr: { group, version, resource },
-    ...(parts.length === 5 && { namespace: parts[3] }),
-    name,
-  };
+  return readIn(OBJECT, uri);
 }
 
 export const LOGS_KIND = "logs";
@@ -206,40 +239,34 @@ export const LOGS_KIND = "logs";
  * a workload's pods: `twigo://<space>/logs/<group>/<version>/<resource>/<namespace>/<name>`,
  * the core group an empty segment, as in an object's address.
  */
-export function logsUri({ space, gvr, namespace, name }: LogTarget): string {
-  return formatAddress({
-    space,
-    kind: LOGS_KIND,
-    rest: {
-      path: [gvr.group, gvr.version, gvr.resource, namespace, name],
-      query: new URLSearchParams(),
-    },
-  });
+const LOGS: Kind<Fields<LogTarget>> = {
+  name: LOGS_KIND,
+  shareable: true,
+  format: ({ gvr, namespace, name }) =>
+    path(gvr.group, gvr.version, gvr.resource, namespace, name),
+  parse: ({ path: parts }) => {
+    if (parts.length !== 5) return undefined;
+    const [group = "", version = "", resource = "", namespace = "", name = ""] =
+      parts;
+    if (!version || !resource || !namespace || !name) return undefined;
+    return { gvr: { group, version, resource }, namespace, name };
+  },
+};
+
+export function logsUri({ space, ...target }: LogTarget): string {
+  return formatIn(LOGS, space, target);
 }
 
 export function parseLogsUri(uri: string): LogTarget | undefined {
-  const address = parseAddress(uri);
-  if (address?.space === undefined || address.kind !== LOGS_KIND)
-    return undefined;
-  const parts = address.rest.path;
-  if (parts.length !== 5) return undefined;
-  const [group = "", version = "", resource = "", namespace = "", name = ""] =
-    parts;
-  if (!version || !resource || !namespace || !name) return undefined;
-  return {
-    space: address.space,
-    gvr: { group, version, resource },
-    namespace,
-    name,
-  };
+  return readIn(LOGS, uri);
 }
 
 export const EXEC_KIND = "exec";
 
 /**
  * A shell or an attach in a container, a tab of the panel (ARCHITECTURE 4.3,
- * 4.6): `twigo://<space>/exec/<namespace>/<pod>/<container>`, `?n=2` for a second
- * shell on the same container, `?attach=1` for one that joins its main
+ * 4.6): `twigo://<space>/exec/<namespace>/<pod>/<container>`, `?n=2` for a
+ * second shell on the same container, `?attach=1` for one that joins its main
  * process.
  */
 export interface ExecInput {
@@ -252,40 +279,36 @@ export interface ExecInput {
   readonly attach?: boolean;
 }
 
-export function execUri({
-  space,
-  namespace,
-  pod,
-  container,
-  n,
-  attach,
-}: ExecInput): string {
-  const query = new URLSearchParams();
-  if (n !== undefined) query.set("n", String(n));
-  if (attach === true) query.set("attach", "1");
-  return formatAddress({
-    space,
-    kind: EXEC_KIND,
-    rest: { path: [namespace, pod, container], query },
-  });
+const EXEC: Kind<Fields<ExecInput>> = {
+  name: EXEC_KIND,
+  shareable: false,
+  format: ({ namespace, pod, container, n, attach }) => {
+    const query = new URLSearchParams();
+    if (n !== undefined) query.set("n", String(n));
+    if (attach === true) query.set("attach", "1");
+    return { path: [namespace, pod, container], query };
+  },
+  parse: ({ path: parts, query }) => {
+    const [namespace = "", pod = "", container = ""] = parts;
+    if (parts.length !== 3 || !namespace || !pod || !container)
+      return undefined;
+    const n = query.get("n");
+    return {
+      namespace,
+      pod,
+      container,
+      ...(n !== null && /^([2-9]|[1-9]\d+)$/.test(n) && { n: Number(n) }),
+      ...(query.get("attach") === "1" && { attach: true }),
+    };
+  },
+};
+
+export function execUri({ space, ...shell }: ExecInput): string {
+  return formatIn(EXEC, space, shell);
 }
 
 export function parseExecUri(uri: string): ExecInput | undefined {
-  const address = parseAddress(uri);
-  if (address?.space === undefined || address.kind !== EXEC_KIND)
-    return undefined;
-  const { path, query } = address.rest;
-  const [namespace = "", pod = "", container = ""] = path;
-  if (path.length !== 3 || !namespace || !pod || !container) return undefined;
-  const n = query.get("n");
-  return {
-    space: address.space,
-    namespace,
-    pod,
-    container,
-    ...(n !== null && /^([2-9]|[1-9]\d+)$/.test(n) && { n: Number(n) }),
-    ...(query.get("attach") === "1" && { attach: true }),
-  };
+  return readIn(EXEC, uri);
 }
 
 export const FORWARD_KIND = "forward";
@@ -296,22 +319,24 @@ interface ForwardInput {
   readonly id: ForwardId;
 }
 
-export function forwardUri({ space, id }: ForwardInput): string {
-  return formatAddress({
-    space,
-    kind: FORWARD_KIND,
-    rest: { path: [String(id)], query: new URLSearchParams() },
-  });
+const FORWARD: Kind<Fields<ForwardInput>> = {
+  name: FORWARD_KIND,
+  shareable: false,
+  format: ({ id }) => path(String(id)),
+  parse: ({ path: parts }) => {
+    const [id] = parts;
+    return parts.length === 1 && id !== undefined && /^(0|[1-9]\d*)$/.test(id)
+      ? { id: Number(id) }
+      : undefined;
+  },
+};
+
+export function forwardUri({ space, ...forward }: ForwardInput): string {
+  return formatIn(FORWARD, space, forward);
 }
 
 export function parseForwardUri(uri: string): ForwardInput | undefined {
-  const address = parseAddress(uri);
-  if (address?.space === undefined || address.kind !== FORWARD_KIND)
-    return undefined;
-  const found = /^(0|[1-9]\d*)$/.exec(address.rest.path.join("/"));
-  return found?.[1] === undefined
-    ? undefined
-    : { space: address.space, id: Number(found[1]) };
+  return readIn(FORWARD, uri);
 }
 
 export const TERMINAL_KIND = "terminal";
@@ -322,22 +347,28 @@ export interface TerminalInput {
   readonly n: number;
 }
 
-export function terminalUri({ space, n }: TerminalInput): string {
-  return formatAddress({
-    space,
-    kind: TERMINAL_KIND,
-    rest: { path: [String(n)], query: new URLSearchParams() },
-  });
+function numbered(name: string, shareable: boolean): Kind<{ n: number }> {
+  return {
+    name,
+    shareable,
+    format: ({ n }) => path(String(n)),
+    parse: ({ path: parts }) => {
+      const [n] = parts;
+      return parts.length === 1 && n !== undefined && /^[1-9]\d*$/.test(n)
+        ? { n: Number(n) }
+        : undefined;
+    },
+  };
+}
+
+const TERMINAL = numbered(TERMINAL_KIND, false);
+
+export function terminalUri({ space, ...terminal }: TerminalInput): string {
+  return formatIn(TERMINAL, space, terminal);
 }
 
 export function parseTerminalUri(uri: string): TerminalInput | undefined {
-  const address = parseAddress(uri);
-  if (address?.space === undefined || address.kind !== TERMINAL_KIND)
-    return undefined;
-  const found = /^([1-9]\d*)$/.exec(address.rest.path.join("/"));
-  return found?.[1] === undefined
-    ? undefined
-    : { space: address.space, n: Number(found[1]) };
+  return readIn(TERMINAL, uri);
 }
 
 export const MANIFEST_KIND = "manifest";
@@ -348,22 +379,14 @@ interface ManifestInput {
   readonly n: number;
 }
 
-export function manifestUri({ space, n }: ManifestInput): string {
-  return formatAddress({
-    space,
-    kind: MANIFEST_KIND,
-    rest: { path: [String(n)], query: new URLSearchParams() },
-  });
+const MANIFEST = numbered(MANIFEST_KIND, false);
+
+export function manifestUri({ space, ...manifest }: ManifestInput): string {
+  return formatIn(MANIFEST, space, manifest);
 }
 
 export function parseManifestUri(uri: string): ManifestInput | undefined {
-  const address = parseAddress(uri);
-  if (address?.space === undefined || address.kind !== MANIFEST_KIND)
-    return undefined;
-  const found = /^([1-9]\d*)$/.exec(address.rest.path.join("/"));
-  return found?.[1] === undefined
-    ? undefined
-    : { space: address.space, n: Number(found[1]) };
+  return readIn(MANIFEST, uri);
 }
 
 export const DIFF_KIND = "diff";
@@ -397,70 +420,150 @@ type DiffInput =
       readonly part: ComparedPart;
     };
 
-function diffSpace(input: DiffInput): string {
-  if (input.kind === "objects") return input.space;
-  if (input.kind === "release") return input.release.space;
-  const space = parseAddress(input.editor)?.space;
-  if (space === undefined) throw new Error(`${input.editor} has no space`);
+type DiffFields =
+  | { readonly kind: "apply" | "server"; readonly editor: string }
+  | { readonly kind: "objects"; readonly left: string; readonly right: string }
+  | {
+      readonly kind: "release";
+      readonly namespace: string;
+      readonly name: string;
+      readonly from: number;
+      readonly to: number;
+      readonly part: ComparedPart;
+    };
+
+const DIFF: Kind<DiffFields> = {
+  name: DIFF_KIND,
+  shareable: false,
+  format: (fields) => ({
+    path: [fields.kind],
+    query: new URLSearchParams(
+      fields.kind === "objects"
+        ? { left: fields.left, right: fields.right }
+        : fields.kind === "release"
+          ? {
+              namespace: fields.namespace,
+              name: fields.name,
+              from: String(fields.from),
+              to: String(fields.to),
+              part: fields.part,
+            }
+          : { editor: fields.editor },
+    ),
+  }),
+  parse: ({ path: parts, query }) => {
+    const [kind = ""] = parts;
+    if (parts.length !== 1) return undefined;
+    const editor = query.get("editor");
+    if ((kind === "apply" || kind === "server") && editor) {
+      return { kind, editor };
+    }
+    const left = query.get("left");
+    const right = query.get("right");
+    if (kind === "objects" && left && right) return { kind, left, right };
+    const [namespace, name, from, to] = ["namespace", "name", "from", "to"].map(
+      (key) => query.get(key),
+    );
+    const part = PARTS.find((each) => each === query.get("part"));
+    if (
+      kind === "release" &&
+      namespace &&
+      name &&
+      part &&
+      /^[1-9]\d*$/.test(from ?? "") &&
+      /^[1-9]\d*$/.test(to ?? "")
+    ) {
+      return {
+        kind,
+        namespace,
+        name,
+        from: Number(from),
+        to: Number(to),
+        part,
+      };
+    }
+    return undefined;
+  },
+};
+
+function diffSpace(editor: string): string {
+  const space = parseAddress(editor)?.space;
+  if (space === undefined) throw new Error(`${editor} has no space`);
   return space;
 }
 
 export function diffUri(input: DiffInput): string {
-  const query = new URLSearchParams(
-    input.kind === "objects"
-      ? { left: input.left, right: input.right }
-      : input.kind === "release"
-        ? {
-            namespace: input.release.namespace,
-            name: input.release.name,
-            from: String(input.from),
-            to: String(input.to),
-            part: input.part,
-          }
-        : { editor: input.editor },
-  );
-  return formatAddress({
-    space: diffSpace(input),
-    kind: DIFF_KIND,
-    rest: { path: [input.kind], query },
-  });
+  switch (input.kind) {
+    case "apply":
+    case "server":
+      return formatIn(DIFF, diffSpace(input.editor), input);
+    case "objects": {
+      const { space, ...fields } = input;
+      return formatIn(DIFF, space, fields);
+    }
+    case "release": {
+      const { release, ...fields } = input;
+      return formatIn(DIFF, release.space, {
+        ...fields,
+        namespace: release.namespace,
+        name: release.name,
+      });
+    }
+  }
 }
 
 export function parseDiffUri(uri: string): DiffInput | undefined {
+  const found = readIn(DIFF, uri);
+  if (!found) return undefined;
+  switch (found.kind) {
+    case "apply":
+    case "server":
+      return { kind: found.kind, editor: found.editor };
+    case "objects":
+      return {
+        kind: "objects",
+        space: found.space,
+        left: found.left,
+        right: found.right,
+      };
+    case "release": {
+      const { space, namespace, name, ...fields } = found;
+      return { ...fields, release: { space, namespace, name } };
+    }
+  }
+}
+
+/** Every kind of address there is, by name, which an address is read through whichever its kind is. */
+export const KINDS: readonly {
+  readonly name: string;
+  readonly shareable: boolean;
+  format(fields: never): Rest;
+  parse(rest: Rest): unknown;
+}[] = [
+  OBJECT,
+  LIST,
+  HELM,
+  HELM_LIST,
+  LOGS,
+  EXEC,
+  TERMINAL,
+  FORWARD,
+  MANIFEST,
+  DIFF,
+];
+
+/**
+ * What an address of any kind says, through its kind's row: none for an
+ * address of no kind, or whose rest the kind refuses, or a shared link to a
+ * kind that cannot be shared.
+ */
+export function readAddress(
+  uri: string,
+): { readonly address: Address; readonly fields: unknown } | undefined {
   const address = parseAddress(uri);
-  if (address?.space === undefined || address.kind !== DIFF_KIND)
+  const kind = KINDS.find((each) => each.name === address?.kind);
+  if (!address || !kind || (address.shared && !kind.shareable))
     return undefined;
-  const { path, query } = address.rest;
-  const [kind = ""] = path;
-  if (path.length !== 1) return undefined;
-  const editor = query.get("editor");
-  if ((kind === "apply" || kind === "server") && editor) {
-    return { kind, editor };
-  }
-  const left = query.get("left");
-  const right = query.get("right");
-  if (kind === "objects" && left && right) {
-    return { kind, space: address.space, left, right };
-  }
-  const [namespace, name, from, to] = ["namespace", "name", "from", "to"].map(
-    (key) => query.get(key),
-  );
-  const part = PARTS.find((each) => each === query.get("part"));
-  if (
-    kind === "release" &&
-    namespace &&
-    name &&
-    part &&
-    /^[1-9]\d*$/.test(from ?? "") &&
-    /^[1-9]\d*$/.test(to ?? "")
-  ) {
-    return {
-      kind,
-      release: { space: address.space, namespace, name },
-      from: Number(from),
-      to: Number(to),
-      part,
-    };
-  }
-  return undefined;
+  const fields = kind.parse(address.rest);
+  return fields === undefined ? undefined : { address, fields };
 }

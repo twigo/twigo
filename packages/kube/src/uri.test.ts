@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { HELM_RELEASES } from "@twigo/protocol";
+import { PAGES, SHARE } from "@twigo/workbench";
 import {
   diffUri,
   execUri,
@@ -9,12 +10,14 @@ import {
   listUri,
   objectUri,
   forwardUri,
+  KINDS,
   parseExecUri,
   parseListUri,
   parseObjectUri,
   parseForwardUri,
   parseTerminalUri,
   parseManifestUri,
+  readAddress,
   terminalUri,
   manifestUri,
 } from "./uri";
@@ -227,4 +230,60 @@ test("a Helm list and a release are their own URIs, which read back as written",
   expect(
     parseDiffUri("twigo://prod-eu/diff/release?namespace=a&name=b&from=1&to=2"),
   ).toBe(undefined);
+});
+
+test("the kinds are the table's rows, none named as the workbench's own, and only what the cluster holds can be shared", () => {
+  expect(KINDS.map(({ name }) => name).sort()).toEqual([
+    "diff",
+    "exec",
+    "forward",
+    "helm",
+    "helm-list",
+    "list",
+    "logs",
+    "manifest",
+    "object",
+    "terminal",
+  ]);
+  for (const { name } of KINDS) {
+    expect([SHARE, ...PAGES]).not.toContain(name);
+  }
+  expect(
+    KINDS.filter(({ shareable }) => shareable)
+      .map(({ name }) => name)
+      .sort(),
+  ).toEqual(["helm", "helm-list", "list", "logs", "object"]);
+});
+
+test("a shared link is read through its kind's row, and only where the kind can be shared", () => {
+  const cluster = "cluster=https%3A%2F%2Fapi.example.com";
+  expect(
+    readAddress(`twigo:///share/object//v1/pods/payments/api-0?${cluster}`),
+  ).toMatchObject({
+    address: { kind: "object", shared: { cluster: "https://api.example.com" } },
+    fields: {
+      gvr: PODS,
+      namespace: "payments",
+      name: "api-0",
+    },
+  });
+  for (const local of [
+    "terminal/1",
+    "forward/7",
+    "exec/auth/api-0/api",
+    "manifest/1",
+    "diff/apply?editor=twigo%3A%2F%2Fdev%2Fmanifest%2F1",
+  ]) {
+    expect(
+      readAddress(
+        `twigo:///share/${local}${local.includes("?") ? "&" : "?"}${cluster}`,
+      ),
+    ).toBeUndefined();
+  }
+  expect(readAddress("twigo://dev/terminal/1")).toMatchObject({
+    fields: { n: 1 },
+  });
+  expect(parseObjectUri(`twigo:///share/object//v1/pods/a/b?${cluster}`)).toBe(
+    undefined,
+  );
 });
