@@ -27,7 +27,8 @@ import type { ObjectTabs } from "../object/tabs";
 import { diffUri, parseObjectUri } from "../uri";
 import { placementOf } from "./placement";
 import { comparisons } from "./compare";
-import { parseManifest } from "./object";
+import { namespaceEdit } from "./namespace";
+import { kindOf, parseManifest } from "./object";
 import type { Answered, Preview, Subject } from "./previews";
 import {
   EDIT_KEYS,
@@ -118,14 +119,39 @@ export function registerEdits(
     return picked.id;
   };
 
+  /**
+   * A new manifest of a namespaced kind that names no namespace takes the one
+   * its target space shows, if it shows exactly one (ARCHITECTURE 6.5), as
+   * the person sees it in the editor and the preview. Several or all of them
+   * leave it to the core's refusal. Discovery follows the space shown only,
+   * so a target without a list of kinds leaves it to the core too.
+   */
+  const fillNamespace = (uri: string, space: string): void => {
+    const text = copies.get(uri)?.text;
+    const [shown, ...more] = spaces.state(space).namespaces;
+    const served = discovery.get(space);
+    if (text === undefined || shown === undefined || more.length > 0) return;
+    const parsed = parseManifest(text);
+    const named = parsed.ok ? kindOf(parsed.object) : undefined;
+    const resource =
+      served.state === "ready"
+        ? served.value.find(
+            ({ gvr, kind }) =>
+              gvr.group === named?.group && kind === named.kind,
+          )
+        : undefined;
+    const edit = resource?.namespaced ? namespaceEdit(text, shown) : undefined;
+    if (edit) copies.splice(uri, edit);
+  };
+
   const subjectOf = async (uri: string): Promise<Subject | undefined> => {
     const copy = copies.get(uri);
     if (!copy) return undefined;
     if (copy.base === undefined) {
       const space = copy.target ?? (await chooseTarget(uri));
-      return space === undefined
-        ? undefined
-        : { space, opened: null, text: copy.text };
+      if (space === undefined) return undefined;
+      fillNamespace(uri, space);
+      return { space, opened: null, text: copies.get(uri)?.text ?? copy.text };
     }
     const target = reference(uri);
     if (!target || copy.lock === undefined) return undefined;

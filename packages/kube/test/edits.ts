@@ -60,3 +60,27 @@ export async function setupEdit(
     );
   return { workbench, edits, discovery, sent, open, close, uri, run };
 }
+
+export const BARE =
+  "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: fresh\ndata:\n  a: '1'\n";
+
+export async function setupManifest(
+  namespaces: readonly string[],
+  target = "dev",
+) {
+  const setup = await setupEdit("live", "dev");
+  const { workbench, edits, discovery } = setup;
+  await discovery.resources("dev");
+  workbench.spaces.update(target, (state) => ({ ...state, namespaces }));
+  const manifest = "untitled://dev/manifest-1";
+  edits.copies.write(manifest, "dev", BARE);
+  const pick = vi.spyOn(workbench.quickAccess, "pick");
+  pick.mockResolvedValue({ id: target, label: target });
+  const execute = (id: string) =>
+    workbench.commands.execute(
+      id,
+      editLookup(edits, manifest, workbench.keys.lookup(null)),
+      { uri: manifest },
+    );
+  return { ...setup, manifest, pick, execute };
+}

@@ -7,6 +7,7 @@ import {
   resourceVersionOf,
   yamlOfJson,
 } from "./object";
+import { applyEdit, type TextEdit } from "./namespace";
 import { parseObjectUri, parseUntitledUri, untitledUri } from "../uri";
 
 /**
@@ -216,6 +217,41 @@ export class WorkingCopies {
       target: this.#copies.get(uri)?.target,
       text,
     });
+  }
+
+  /**
+   * Puts `edit` into the copy's text. The editor's model, if it has one,
+   * takes it as a step of its own in its undo stack, which keeps the cursor
+   * and scroll; the copy follows either way, since a model without a view has
+   * no listener that writes it.
+   */
+  splice(uri: string, edit: TextEdit): void {
+    const copy = this.#copies.get(uri);
+    if (!copy) return;
+    const { model } = this.#buffers.get(uri) ?? {};
+    // A model that normalized the text's line breaks counts its offsets differently.
+    if (model?.getValue() === copy.text) {
+      const from = model.getPositionAt(edit.from);
+      const to = model.getPositionAt(edit.to);
+      model.pushStackElement();
+      model.pushEditOperations(
+        null,
+        [
+          {
+            range: {
+              startLineNumber: from.lineNumber,
+              startColumn: from.column,
+              endLineNumber: to.lineNumber,
+              endColumn: to.column,
+            },
+            text: edit.text,
+          },
+        ],
+        () => null,
+      );
+      model.pushStackElement();
+    }
+    this.write(uri, copy.space, applyEdit(copy.text, edit));
   }
 
   retarget(uri: string, target: string): void {
