@@ -304,7 +304,7 @@ Contributions are data that the workbench renders, menus become `ui` actions thr
 
 The mock backend in `packages/protocol` stands in for the core until a development transport replaces it (decided 2026-11-28):
 
-- A rule it copies from Rust is held by a case file that Rust and the mock both run, each from the crate that owns the rule and from a test beside the mock's copy: `query-cases.json` (the query view and the text filter, 3.4), `printed-cases.json` (printed durations, 3.4), `friction-cases.json` (friction and `covers`, 6.4), `forward-cases.json` (a forward's default port, 4.6), `selector-cases.json` (a label selector's refusals, 3.4), `apply-cases.json` (what a preview refuses before it asks the cluster, 6.5) and `log-cases.json` (4.6).
+- A rule it copies from Rust is held by a case file that Rust and the mock both run, each from the crate that owns the rule and from a test beside the mock's copy: `query-cases.json` (the query view and the text filter, 3.4), `printed-cases.json` (printed durations, 3.4), `friction-cases.json` (friction and `covers`, 6.4), `forward-cases.json` (a forward's default port, 4.6), `selector-cases.json` (a label selector's refusals, 3.4), `apply-cases.json` (what a preview refuses before it asks the cluster, 6.5), `log-cases.json` (4.6) and `address-cases.json` (editor addresses, 4.3: the table of kinds, and the problem report's readers of the names a recent editor carries).
 - Nothing new goes into the mock without a case file; a state machine the mock copies, such as flow control, a page's one watch and the access review, is held by a test of the mock's own.
 
 ## 3. Data flow: watchers → cache → batching → UI store
@@ -996,23 +996,34 @@ On a layout where `=` needs ⇧, as the German one, ⌘+ zooms nothing, while th
 
 ### 4.3 Editor model
 
-Inputs are typed URIs.
-A resolver maps a URI pattern to an editor pane by priority, as VS Code's editor resolver does:
+Inputs are typed addresses, `twigo://<space>/<kind>/<rest>` ([decision](decisions/editor-addresses.md)).
+The workbench owns that shape (`packages/workbench/src/editors/address.ts`): the space's id percent-encoded in the authority, then the kind, then its rest.
+A resolver maps a kind to an editor pane by priority, as VS Code's editor resolver does, and each kind's package says what its rest holds, in one table of kinds (`packages/kube/src/uri.ts`):
 
-| URI                                                                 | Editor                                                                                                                                                                 |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `k8s://<space>/<group>/<version>/<resource>[/<ns>]/<name>`          | Resource editor with views: Overview, YAML, Events, Related; Logs in its header opens the object's logs tab in the panel, and Shell for pods its shell tab             |
-| `k8s-list://<space>/<gvr>?ns=…&q=…`                                 | Resource table as an editor, so one can pin "pods in payments where status≠Running" next to another list                                                               |
-| `helm-list://<space>?ns=…&q=…&h=…`                                  | The space's Helm releases as a list editor of the same shape (4.4), one row a release                                                                                  |
-| `helm://<space>/<ns>/<release>[?revision=N]`                        | Helm release editor with views: Overview, Values, Manifest, History, the latest revision followed unless `revision` pins one (below)                                   |
-| `logs://<space>/<group>/<version>/<resource>/<ns>/<name>`           | Logs tab in the panel (4.6): a pod's, or a workload's pods' merged; the core group an empty segment, as in `k8s://`                                                    |
-| `exec://<space>/<ns>/<pod>/<container>[?n=2][?attach=1]`            | Shell tab in the panel (4.6): xterm over an exec of the container, `n` for a second shell on it, `attach` for its main process                                         |
-| `terminal://<space>/<n>`                                            | Terminal tab in the panel (4.6): xterm over a pty on this machine, pinned to the space's context, numbered within its space                                            |
-| `pf://<space>/<forward-id>`                                         | Port-forward tab: state, target and resolved pod, local address, open connections, bytes, errors; Open in browser and Copy address (a quick HTTP request tester later) |
-| `diff://edit/apply?editor=<uri>`, `diff://<space>/objects?…`        | Monaco diff: the apply dry-run of an editor's edit, its opened object against the server's now (`edit/server`), Compare with…, any two objects                         |
-| `diff://<space>/release?namespace=…&name=…&from=N&to=M&part=…`      | Monaco diff of two revisions of a Helm release: their values, the chart's defaults or their manifests, a masked value that changed marked on both sides                |
-| `untitled://<space>/manifest-n`                                     | New manifest of a space, numbered within it; its first Apply asks for the target context, fills the one namespace it shows and, once applied, opens the object it made |
-| `twigo://settings`, `twigo://keybindings`, `twigo://extension/<id>` | Later: the settings UI, the keybindings UI and extension details; no editor opens them yet                                                                             |
+| Address, after `twigo://<space>/`                                                                            | Editor                                                                                                                                                                 | Shared |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `object/<group>/<version>/<resource>[/<ns>]/<name>`                                                          | Resource editor with views: Overview, YAML, Events, Related; Logs in its header opens the object's logs tab in the panel, and Shell for pods its shell tab             | yes    |
+| `list/[<group>/]<version>/<resource>?ns=…&q=…&l=…&h=…`                                                       | Resource table as an editor, so one can pin "pods in payments where status≠Running" next to another list                                                               | yes    |
+| `helm-list?ns=…&q=…&h=…`                                                                                     | The space's Helm releases as a list editor of the same shape (4.4), one row a release                                                                                  | yes    |
+| `helm/<ns>/<release>[?revision=N]`                                                                           | Helm release editor with views: Overview, Values, Manifest, History, the latest revision followed unless `revision` pins one (below)                                   | yes    |
+| `logs/<group>/<version>/<resource>/<ns>/<name>`                                                              | Logs tab in the panel (4.6): a pod's, or a workload's pods' merged; the core group an empty segment, as in `object`                                                    | yes    |
+| `exec/<ns>/<pod>/<container>[?n=2][?attach=1]`                                                               | Shell tab in the panel (4.6): xterm over an exec of the container, `n` for a second shell on it, `attach` for its main process                                         | no     |
+| `terminal/<n>`                                                                                               | Terminal tab in the panel (4.6): xterm over a pty on this machine, pinned to the space's context, numbered within its space                                            | no     |
+| `forward/<forward-id>`                                                                                       | Port-forward tab: state, target and resolved pod, local address, open connections, bytes, errors; Open in browser and Copy address (a quick HTTP request tester later) | no     |
+| `diff/apply?editor=<address>`, `diff/server?editor=<address>`, `diff/objects?left=<address>&right=<address>` | Monaco diff: the apply dry-run of an editor's edit, its opened object against the server's now (`diff/server`), Compare with…, any two objects                         | no     |
+| `diff/release?namespace=…&name=…&from=N&to=M&part=…`                                                         | Monaco diff of two revisions of a Helm release: their values, the chart's defaults or their manifests, a masked value that changed marked on both sides                | no     |
+| `manifest/<n>`                                                                                               | New manifest of a space, numbered within it; its first Apply asks for the target context, fills the one namespace it shows and, once applied, opens the object it made | no     |
+
+- **Addresses of no space.**
+  An address of no space has an empty authority, and its first segment is one of the workbench's own: the app's pages, `twigo:///settings`, `twigo:///keybindings` and `twigo:///extension/<id>`, which are later (the settings UI, the keybindings UI and extension details; no editor opens them yet), and `share`.
+  No kind is named `share`.
+- **A rest never depends on the space.**
+  A diff's editors are full addresses of their own, so the space is in the authority and nowhere else, and a kind's `<kind>/<rest>` is what it is wherever the address is read.
+- **Shared links.**
+  A link made to be shared is `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>`: the kind's `<kind>/<rest>` as it is, and the API server of the cluster where a space stood, which Twigo binds to one of the person's spaces when it opens the link, once it can.
+  The kind's own query comes first, and no kind uses the keys `cluster` and `context`.
+  A link that comes from outside the app is accepted only in this form, and opens views only; the Shared column says which kinds can be shared: what the cluster holds, never a session that would start or a text the person is writing.
+  Nothing makes or opens such a link yet; only the shape, its reading and its cases (`packages/protocol/src/address-cases.json`) are built.
 
 - **Details.**
   A click or Enter on a row opens its details, and Space shows or hides them, as Linear's peek; arrows move them along and Esc closes them.
@@ -1056,7 +1067,7 @@ A resolver maps a URI pattern to an editor pane by priority, as VS Code's editor
     Until the object comes, the row's cells stand in for its page: every column of the list, the wide ones too, each drawn as the list draws it, its printed durations counted from the row's stamp (3.4) and its measures as the polls bring them, so that the stand-in and the row say the same.
     The upstreams it leaves behind linger as a list's do, and give way to any watch that waits for the budget (3.2).
 - **A Helm release.**
-  A release is read in Rust from the Secrets Helm keeps its revisions in (3.6), and is no object of the cluster's API: it has its own editor, `helm://`, which draws the object page's frame, the three-line header with the `ShipWheel` icon, the vitals (Revision, Chart version, App version, the revision's note naming the deployed one where it is not the latest), the views as a `TabBar`, and the same sections of the Overview.
+  A release is read in Rust from the Secrets Helm keeps its revisions in (3.6), and is no object of the cluster's API: it has its own editor, the `helm` kind, which draws the object page's frame, the three-line header with the `ShipWheel` icon, the vitals (Revision, Chart version, App version, the revision's note naming the deployed one where it is not the latest), the views as a `TabBar`, and the same sections of the Overview.
   - Rust follows the revision the editor shows and the parts of the view that is shown (`ReleaseParts`): the overview with the notes and the description always, the values, the manifest and the history while their views are.
     A part is dropped from the snapshot when the revision moves, so one revision's text is never shown beside another's (`ReleaseView`).
     The page draws the batch's `status` as an object page draws its view's: a refused, unauthorized or errored one, `internal.panic` among them, replaces the page with its words, naming Secrets for a refusal, and Reopen opens the release anew.
@@ -1071,7 +1082,7 @@ A resolver maps a URI pattern to an editor pane by priority, as VS Code's editor
     A marked revision that Helm prunes is unmarked, since History draws and offers the marks of the revisions it lists only.
     A key of a Secret that is not UTF-8 is written as its base64 with a `# base64` comment.
   - History lists the revisions newest first with `helm history`'s columns; the revision the cluster runs is marked where it is not the latest, and a revision that cannot be read says why in place of its status, while one whose request failed keeps the label's status with the warning mark that the list's row has (4.4).
-    Open Revision opens `helm://…?revision=N` in a tab of its own; Compare with Previous and Compare with Current open the diff editor over the two revisions' values, whose bar switches to the defaults and the manifests; two marked rows bring the marked bar, as the pods list's, with Compare Values, Compare Defaults and Compare Manifests and Clear Marks, and the row's menu offers the comparisons too; a revision that failed or waits draws the error or warning band the list's row does.
+    Open Revision opens `twigo://<space>/helm/…?revision=N` in a tab of its own; Compare with Previous and Compare with Current open the diff editor over the two revisions' values, whose bar switches to the defaults and the manifests; two marked rows bring the marked bar, as the pods list's, with Compare Values, Compare Defaults and Compare Manifests and Clear Marks, and the row's menu offers the comparisons too; a revision that failed or waits draws the error or warning band the list's row does.
     Compare with Previous, in History and in the page's header, compares with the highest revision Helm keeps below, the batch's `previous` in the header, and is not offered where Helm keeps none, as on the oldest revision left after `--history-max`.
     Both sides show their masks, and a value that changed reads `<12 bytes, before>` on the lower revision's side and `<12 bytes, after>` on the higher's, which the diff marks, and says it changed and nothing more.
   - The Overview's page filter (`/`, 4.3) works on a release as on an object: over its sections, the notes, which are a field of the Notes section, and Helm's description, a field of the Diagnostics section, opening the sections with a match.
@@ -1084,15 +1095,16 @@ A resolver maps a URI pattern to an editor pane by priority, as VS Code's editor
   The picker offers the editor's own kind first, from every namespace and not the ones the lists have selected, and asks Rust for it with the text typed, as the pod search of quick access does, so an object past the first rows is found by its name; the objects the space opened lately, of any kind, follow.
   Where the cluster refuses the list of all namespaces (a person who may not list namespaces, or may list the kind in none, 3.2), it falls back to the selected namespaces and the object's own, which give the rows of those that may be listed, and says so, naming the namespaces that may not.
   Forbidden in all of them, it says that.
-- **A URI and its space.**
-  Each space has its own docks, and an editor opens in the dock of the space its URI names.
-  An open for the URI of a space other than the one shown waits for that space's dock and opens there when it is the next one mounted; if another space comes first, it is forgotten.
-  A forgotten open is reported as closed, so what a feature kept for the URI goes, unless the space's saved layout holds the URI: its tab comes back with the layout, and a restart that answered late keeps its terminal for it.
-  A close for such a URI waits for that space's dock too, whichever space is mounted first, so a tab whose edit ended while the person was elsewhere does not stay behind; opening the URI again, or closing one that waits to open, withdraws what waits.
-  A provider says which space a URI is of, so an answer that arrives after a switch of spaces cannot open a tab in the wrong space.
-  A new manifest's URI names the space it was written in, as an object's does, and its number counts within that space, so a number reused after a restart cannot show the text of one space in another's tab.
-- **Object URIs.**
-  The core group is an empty segment, `k8s://prod//v1/pods/payments/api-0`, so an object in a namespace has five path segments and a cluster-scoped one four.
+- **An address and its space.**
+  Each space has its own docks, and an editor opens in the dock of the space its address names.
+  An open for the address of a space other than the one shown waits for that space's dock and opens there when it is the next one mounted; if another space comes first, it is forgotten.
+  A forgotten open is reported as closed, so what a feature kept for the address goes, unless the space's saved layout holds the address: its tab comes back with the layout, and a restart that answered late keeps its terminal for it.
+  A close for such an address waits for that space's dock too, whichever space is mounted first, so a tab whose edit ended while the person was elsewhere does not stay behind; opening the address again, or closing one that waits to open, withdraws what waits.
+  The address says which space an editor is of, so an answer that arrives after a switch of spaces cannot open a tab in the wrong space; an editor of no space opens in whichever dock is shown, and a shared link opens nothing.
+  A new manifest's address names the space it was written in, as an object's does, and its number counts within that space, so a number reused after a restart cannot show the text of one space in another's tab.
+  A saved layout is read without a panel whose address does not parse.
+- **Object addresses.**
+  The core group is an empty segment, `twigo://prod/object//v1/pods/payments/api-0`, so an object in a namespace has five path segments after the kind and a cluster-scoped one four.
 - **Opening an object.**
   An object always opens in a tab of its own, pinned, and the tab it was opened from stays.
   - The ways are a double-click on a list's row, ⌘Enter on the selected one (`k8s.resource.openEditor`, which the row's menu shows as Open in Editor), the icon in the details' header, a link to the object in another object's page, a row of a list inside an Overview, and the target's and the pod's links in a port-forward's tab.
@@ -1316,7 +1328,7 @@ A resolver maps a URI pattern to an editor pane by priority, as VS Code's editor
   Beside docked details the actions end at the list's right edge, and the details shrink so that the list keeps what its strip needs at the last stage (`STRIP_KEPT`): the 4 px before the first tab, the active list's tab at 220 px, the overflow button's 28 px, and the actions at their last stage, the scope chip as its glyph, with the 6 px after them (4.3).
   The room the details take is read as they dock, before paint, so their first frame ends the actions at that edge too.
   A group's actions are keyed by their editor, so one list's stage does not carry over to the next, and as they settle the strip scrolls its own tab list, not the split views around it, to keep the active tab in view, as dockview 8.9.1 does only as a tab activates ([`_scrollTabIntoView`](https://github.com/mathuo/dockview/blob/v8.9.1/packages/dockview-core/src/dockview/components/titlebar/tabs.ts#L826-L875)).
-- Helm releases are a list of the same shape, at `helm-list://<space>`, opened from the explorer's last section, `:helm` and the palette: its resource, `HELM_RELEASES`, is a stand-in that the columns' rules, the presets, the icon and the scope chip read as any resource's, subscribed with `helm_list_subscribe`.
+- Helm releases are a list of the same shape, at `twigo://<space>/helm-list`, opened from the explorer's last section, `:helm` and the palette: its resource, `HELM_RELEASES`, is a stand-in that the columns' rules, the presets, the icon and the scope chip read as any resource's, subscribed with `helm_list_subscribe`.
   - Its columns are Name, Namespace (as every list adds it), Revision, Status, Chart (the name in content and the version in support), App Version and Updated, leaving as the grid narrows in the order Namespace, App Version, Updated, Chart, Revision and Status, the Name column never (`packages/kube/src/columns.ts`); the Status column, which starts at 160 px for `pending-upgrade` with its dot and the request-failed mark and narrows at the last dash of a word so that the tail that tells the `pending-*` statuses apart stays, is its health column, so the list counts, filters and groups by it: `deployed` recedes, `superseded` and `uninstalled` too, `failed` and `unreadable` fail, the `pending-*` statuses and `uninstalling` wait with a pulsing dot, and `unknown` or a word Helm does not know warns (`packages/kube/src/helm/status.ts`).
   - A release whose latest revision cannot be read keeps its place with its name and revision from the Secret's labels and the status `unreadable`, which the list counts, filters and groups as failing, and says why in place of its status, in the error tone (`helm.truncated` as Truncated).
     A release whose latest revision Twigo could not fetch, for a refusal, a server's error or a lost connection, keeps the label's status, which the list counts, filters and groups by as any other, and has a warning mark after it whose tooltip says that the request failed and gives its code, for as long as it fails (the core's Problem column is drawn in these two ways and no other).
@@ -1350,14 +1362,14 @@ A resolver maps a URI pattern to an editor pane by priority, as VS Code's editor
 
 One input, with providers registered by prefix (VS Code `QuickAccessRegistry` mechanics, Kubernetes-oriented prefixes):
 
-| Prefix        | Provider                                                                                                                                                                                                                                                             |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| _(none)_ ⌘P   | Go to resource: names from the space's live upstreams, recently opened objects, and a metadata search per kind when asked                                                                                                                                            |
-| `>` ⌘⇧P       | Commands. Shows only commands whose `commandPalette` menu `when` holds; recently used first (legacy `commandHistory`)                                                                                                                                                |
-| `:`           | k9s grammar: `:deploy`, `:po payments /api app=web @prod-eu`, a kind by its plural, singular, kind or short name, matched fuzzily while it is the only word; user-defined aliases (`fred: pod fred app=blee`) are not built. Opens or focuses a `k8s-list://` editor |
-| `@`           | Symbols of the current editor: the documents of a Helm release's Manifest view, the only editor that publishes them (4.3)                                                                                                                                            |
-| `ctx `, `ns ` | Switch or create a space; set the namespace scope                                                                                                                                                                                                                    |
-| `?`           | List the prefixes and the current keybindings                                                                                                                                                                                                                        |
+| Prefix        | Provider                                                                                                                                                                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _(none)_ ⌘P   | Go to resource: names from the space's live upstreams, recently opened objects, and a metadata search per kind when asked                                                                                                                                     |
+| `>` ⌘⇧P       | Commands. Shows only commands whose `commandPalette` menu `when` holds; recently used first (legacy `commandHistory`)                                                                                                                                         |
+| `:`           | k9s grammar: `:deploy`, `:po payments /api app=web @prod-eu`, a kind by its plural, singular, kind or short name, matched fuzzily while it is the only word; user-defined aliases (`fred: pod fred app=blee`) are not built. Opens or focuses a `list` editor |
+| `@`           | Symbols of the current editor: the documents of a Helm release's Manifest view, the only editor that publishes them (4.3)                                                                                                                                     |
+| `ctx `, `ns ` | Switch or create a space; set the namespace scope                                                                                                                                                                                                             |
+| `?`           | List the prefixes and the current keybindings                                                                                                                                                                                                                 |
 
 Quick-access providers are core-only in v1, as in VS Code.
 Extensions add commands, not prefixes.
@@ -1441,7 +1453,7 @@ Extensions add commands, not prefixes.
     - a narrow pod column of each line's generated suffix, levels read from structured fields, and only warning and error lines tinted;
     - a container's end as a separator line with its exit code and when it restarts.
   - In the webview, as the owner chose on 2026-11-03 from a mockup of the viewer:
-    - a logs tab lives in the panel (4.1), a `logs://` input; `l` on a row, in the details and in their context menu, Logs in an object editor's row of actions and a finding's buttons open it or focus the open one, so logs live in one place and a pod's editor has no Logs sub-tab;
+    - a logs tab lives in the panel (4.1), a `logs` address; `l` on a row, in the details and in their context menu, Logs in an object editor's row of actions and a finding's buttons open it or focus the open one, so logs live in one place and a pod's editor has no Logs sub-tab;
     - a tab starts from the last 15 minutes; the range offers the last 1,000 lines per container, 5 min, 1 h, 6 h and each container's start, and a drag on the histogram narrows the view until the range's ✕;
     - the pod picker lists the workload's pods with their state, `Queued` and `Not followed` included, all of them with the new ones, or some, and the container: the default, one by name, or all;
     - the filter is the list's syntax; the search marks every match and steps back from the newest, `238 of 238`, on ↑↓ and Enter, a step asked before Rust applied the search waiting for its matches, and a match stepped to stays the current one when newer matches leave it out of the last 10,000, `≤ 2,000 of 12,000`, until a step goes on from the oldest listed or the window asked around it shows that the view no longer keeps its line;
@@ -1490,7 +1502,7 @@ Extensions add commands, not prefixes.
     A pod deleted under a session ended it as exit 137 (`crates/twigo-sessions/tests/live/shell.rs` on kind 1.37 with containerd, 2026-11-09).
     A context that turns read-only, by a relock or an unlock running out, ends its shells as `Relocked`, those parked or queued as well as those connecting or running; `guarded` does not.
   - **A tab and its terminal.**
-    A shell is a `exec://` editor of the panel, opened by `s` on a pod, by Shell in the row of actions of its details and of an object editor's header and in its context menu, and by Attach, which joins the container's main process.
+    A shell is an `exec` editor of the panel, opened by `s` on a pod, by Shell in the row of actions of its details and of an object editor's header and in its context menu, and by Attach, which joins the container's main process.
     While the details or an object editor hold a pod's Overview, whichever view is shown, and it lists containers of which none runs, by each container's `running` (4.3), they set `resource.noContainerRuns`, and Shell and Attach there are disabled, saying `No container runs`; in the list, by its keys and in a palette opened outside them nothing knows, and `shell_containers` decides.
     `s` asks which container when several run, the default first, then plans `action: "shell"` through the command bus, which draws its friction (6.4); only a run that answers with a session opens the tab, so a cancel or a refusal opens nothing.
     The terminal and its element belong to a service keyed by the tab's URI, not to the view, which moves the element in when it mounts: moving a tab between groups or hiding the panel loses nothing, and the session goes on writing to the terminal meanwhile.
@@ -1673,7 +1685,7 @@ Extensions add commands, not prefixes.
   - `terminal.usePolicyProxy` in the person's settings will turn the proxy on for `read-write` contexts too, once the settings files come (M3).
     The policy file's `terminal.usePolicyProxy` forces it on for the contexts its globs match (4.8), and settings cannot turn that off.
   - **The tab and its commands.**
-    A terminal is a `terminal://<space>/<n>` editor of the panel, titled `Terminal <n>`, with `n` the first number no tab of the space has.
+    A terminal is a `twigo://<space>/terminal/<n>` editor of the panel, titled `Terminal <n>`, with `n` the first number no tab of the space has.
     New Terminal (⌃⇧\`) asks the core to create one for the space's context, and the tab opens its session as a shell tab does, with the terminal's size.
     A tab restored after a restart has no terminal: it says so and offers Restart, which creates a new one at the same URI, whose kind the core decides again.
     The kind is a chip at the right of the panel's tab strip, beside the state of the active terminal: `Proxy · <mode>`, with the mode the context has now, or `Your credentials`, and its tooltip says what the person gets and why, then each warning the chip has.

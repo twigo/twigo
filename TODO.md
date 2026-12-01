@@ -112,7 +112,7 @@ Findings that belong to no step yet.
 - Zoom In has no ⌘+ on layouts where `=` needs Shift, as the German one: bindings name characters and `+` separates a chord's parts, so `mod+=` lands on ⇧⌘0 there and the + key (`BracketRight`) zooms nothing (`packages/workbench/src/core.ts`).
   The numpad's + works on every layout.
 - Port-forwards (`twigo_sessions::forward`, `twigo_core::forward`, ARCHITECTURE 4.6):
-  - The HTTP request tester of 4.3 comes later: the `pf://` tab has Open in browser and Copy address only.
+  - The HTTP request tester of 4.3 comes later: the `forward` tab has Open in browser and Copy address only.
   - A server that answers only after end of input gets no answer through a forward, as through kubectl on containerd: no half-close reaches the pod over `v4.channel.k8s.io`, and kubectl's SPDY tunnel loses the answer after 1 s on containerd 2.3.4 (kind 1.37, 2026-11-11, ARCHITECTURE 4.6).
     CRI-O was not read or run.
   - What forwards do when the app starts is fixed: they come back as they were.

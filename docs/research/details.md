@@ -295,7 +295,7 @@ Beyond it: all three probes, the security context and native sidecars for a Pod;
 | `crates/twigo-describe`                                 | Describers by GroupKind, the generic describer, shared sections, the JSONPath sections of manifests |
 | `crates/twigo-core`                                     | The overview service: GET or Object upstream, needs against the hub, redaction, the channel         |
 | `packages/kube/src/overview/`                           | `Overview` (sections, folding, find, an error boundary per section), one renderer per block, values |
-| `packages/kube/src/Details.tsx` and the `k8s://` editor | Both render `Overview`; the editor adds YAML, Events and Related                                    |
+| `packages/kube/src/Details.tsx` and the `object` editor | Both render `Overview`; the editor adds YAML, Events and Related                                    |
 | `packages/protocol/src/mock`                            | Documents recorded from kind                                                                        |
 
 ## Decisions

@@ -32,7 +32,7 @@ const REQUEST = v.object({
 /**
  * Port-forwards (ARCHITECTURE 4.6): this window follows the core's, which
  * outlive it, and everything that draws or acts on a forward reads the
- * service. A forward is a `pf://` editor in the editor area, with its
+ * service. A forward is a `forward` editor in the editor area, with its
  * state and its actions in its title.
  */
 export function registerForwards(

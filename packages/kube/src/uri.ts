@@ -533,7 +533,7 @@ export function parseDiffUri(uri: string): DiffInput | undefined {
   }
 }
 
-/** Every kind of address there is, by name, which an address is read through whichever its kind is. */
+/** The table's rows, to read an address whatever its kind. */
 export const KINDS: readonly {
   readonly name: string;
   readonly shareable: boolean;

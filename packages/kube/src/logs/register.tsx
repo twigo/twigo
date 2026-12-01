@@ -9,7 +9,7 @@ import { LogsEditor } from "./LogsEditor";
 import type { LogsTab, LogsTabs } from "./state";
 
 /**
- * Logs in the panel (ARCHITECTURE 4.6): the `logs://` editor of `tabs`,
+ * Logs in the panel (ARCHITECTURE 4.6): the `logs` editor of `tabs`,
  * opened by `l` on a row, in the details and in an object's editor through
  * `k8s.logs.open`, and the keys of a logs tab.
  */

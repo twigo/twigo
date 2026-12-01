@@ -307,8 +307,7 @@ fn kept_forwards() -> crate::forward::Saved {
 const SIZES: &str = r#"{"version":1,"value":{"sidebar":300}}"#;
 const ZOOM: &str = r#"{"version":1,"value":1.1}"#;
 const NAMESPACES_SHOP: &str = r#"{"version":1,"value":["shop"]}"#;
-const RECENT_API: &str =
-    r#"{"version":1,"value":[{"uri":"k8s://kind-b/apps/v1/deployments/shop/api","title":"api"}]}"#;
+const RECENT_API: &str = r#"{"version":1,"value":[{"uri":"twigo://kind-b/object/apps/v1/deployments/shop/api","title":"api"}]}"#;
 
 #[test]
 fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {

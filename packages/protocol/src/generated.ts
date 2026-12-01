@@ -659,7 +659,7 @@ failure: IpcError | null, };
 export type ForwardEvent = { "event": "changed", forward: Forward, } | { "event": "removed", id: ForwardId, };
 
 /**
- * Unique in the app and kept across restarts, as a `pf://` tab names it.
+ * Unique in the app and kept across restarts, as a `forward` tab names it.
  */
 export type ForwardId = number;
 

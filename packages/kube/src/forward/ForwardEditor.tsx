@@ -36,7 +36,7 @@ import {
 const PODS = { group: "", version: "v1", resource: "pods" };
 
 /**
- * A `pf://` editor (ARCHITECTURE 4.3): one forward as the core has it, live:
+ * A `forward` editor (ARCHITECTURE 4.3): one forward as the core has it, live:
  * its state in words with the reason, what it reaches and where, and how it
  * is used. It keeps nothing, since the service has the forward by id.
  */

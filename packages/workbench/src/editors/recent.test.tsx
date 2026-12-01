@@ -86,3 +86,20 @@ test("a space keeps its last twenty editors", async () => {
   expect(recent[0]?.uri).toBe("twigo://prod-eu/note/n24");
   expect(recent[19]?.uri).toBe("twigo://prod-eu/note/n5");
 });
+
+test("a recent editor whose address does not parse is not listed, and the others are", async () => {
+  const { workbench, open } = await mounted();
+  open("twigo://prod-eu/note/a");
+  act(() => {
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      recent: [
+        { uri: "k8s://prod-eu//v1/pods/payments/api-0", title: "api-0" },
+        ...state.recent,
+      ],
+    }));
+  });
+  expect(workbench.recent.list("prod-eu")).toEqual([
+    { uri: "twigo://prod-eu/note/a", title: "a" },
+  ]);
+});

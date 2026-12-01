@@ -24,7 +24,7 @@
       ],
       "missing_since": "2026-11-01T08:00:00Z",
       "state": {
-        "recent": {"version":1,"value":[{"uri":"k8s://kind-b/apps/v1/deployments/shop/api","title":"api"}]}
+        "recent": {"version":1,"value":[{"uri":"twigo://kind-b/object/apps/v1/deployments/shop/api","title":"api"}]}
       }
     }
   ]

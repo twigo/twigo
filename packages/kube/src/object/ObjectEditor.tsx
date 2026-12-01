@@ -49,7 +49,7 @@ import { foundTone } from "./verdict";
 import { Vitals } from "./Vitals";
 
 /**
- * A `k8s://` editor (ARCHITECTURE 4.3): one object, live, as its Overview,
+ * An `object` editor (ARCHITECTURE 4.3): one object, live, as its Overview,
  * its YAML, its events and its related objects, under the same header as the
  * inspector's, whose commands act on this object; Rust always follows its
  * Overview, which holds its events, so that they are watched on every view and

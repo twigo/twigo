@@ -29,7 +29,7 @@ const URI_ARGUMENT = v.object({ uri: v.string() });
 
 /**
  * Terminals on this machine in the panel (ARCHITECTURE 4.6): the
- * `terminal://` editor of `tabs`, each started by `terminal_create` with the
+ * `terminal` editor of `tabs`, each started by `terminal_create` with the
  * space's context.
  */
 export function registerTerminals(

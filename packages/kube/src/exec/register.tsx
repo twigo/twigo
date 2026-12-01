@@ -35,7 +35,7 @@ const REQUEST = v.object({
 const URI_ARGUMENT = v.object({ uri: v.string() });
 
 /**
- * Shells and attaches in the panel (ARCHITECTURE 4.6): the `exec://` editor
+ * Shells and attaches in the panel (ARCHITECTURE 4.6): the `exec` editor
  * of `tabs`, opened by `s` on a pod, in its details and its context menu,
  * and in an object editor's title through `k8s.shell.open`; a status-bar
  * entry lists the open shells.

@@ -8,9 +8,9 @@ import type { EditServices } from "./services";
 import { YamlSurface } from "./YamlSurface";
 
 /**
- * An `twigo://<space>/manifest/n` editor (ARCHITECTURE 4.3): YAML that is
- * not an object's yet, written in the space its URI names. Its first apply
- * asks which context it goes to.
+ * A `manifest` editor (ARCHITECTURE 4.3): YAML that is not an object's yet,
+ * written in the space its address names. Its first apply asks which context
+ * it goes to.
  */
 export function ManifestEditor({
   uri,

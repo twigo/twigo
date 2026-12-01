@@ -9,7 +9,7 @@ import { useReopen } from "../useReopen";
 import { ReleasePage } from "./ReleasePage";
 
 /**
- * A `helm://` editor (ARCHITECTURE 4.3): one release as its overview, values,
+ * A `helm` editor (ARCHITECTURE 4.3): one release as its overview, values,
  * manifest and history, the latest revision followed unless the URI pins one.
  */
 export function ReleaseEditor({

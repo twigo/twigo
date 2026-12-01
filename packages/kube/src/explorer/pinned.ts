@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { viewKey, type Workbench } from "@twigo/workbench";
+import { parseListUri } from "../uri";
 
 /** A list the user pinned to a space's explorer, with its filters in its URI. */
 export interface PinnedList {
@@ -27,7 +28,9 @@ export class PinnedLists {
   }
 
   list(space: string): readonly PinnedList[] {
-    return this.spaces.view(space, PINNED);
+    return this.spaces
+      .view(space, PINNED)
+      .filter(({ uri }) => parseListUri(uri) !== undefined);
   }
 
   has(space: string, uri: string): boolean {
