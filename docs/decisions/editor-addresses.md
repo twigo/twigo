@@ -17,14 +17,14 @@ The owner plans to share links to what Twigo shows, and a link has to be recogni
   The workbench owns it: one function formats an address and one parses it into its space, kind and rest, and the workbench knows no kind of its own.
   Providers register a `kind`; the resolver, `lastClosed` and `reopen` go by it, and the space an editor belongs to is the address's own.
 - **A rest never depends on the space.**
-  The space is in the authority and in no rest, so a link keeps a kind's `<kind>/<rest>` as it is; a diff's nested editors are full addresses.
+  The space is in the authority and in no rest; a diff's nested editors are full addresses.
 - **A list without `ns` follows the scope of the space it opens in.**
-  So a list's or a Helm list's rest with no `ns` is not the same view in another space, the one place where a rest's meaning depends on the space.
+  So a list's or a Helm list's rest with no `ns` is not the same view in another space, the one shareable kind whose rest's meaning depends on the space.
   A shared link will carry the sender's scope in `ns`, which the table's Shared column marks.
 - **An address of no space has an empty authority**, and its first segment is a fixed list the workbench owns: the app's pages `settings`, `keybindings` and `extension` (`twigo:///extension/<id>`; none is built), and `share`.
   No kind is named `share` or as a page, and `twigo:///<kind>/…` of any other kind does not parse.
 - **A shared link is `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>`.**
-  Its rest is a space-bound kind's `<kind>/<rest>` unchanged, with the kind's own query first; the cluster is the API server where a space stood, and the context is a hint.
+  Its rest is a space-bound kind's `<kind>/<rest>`, a list's with the sender's scope written into `ns`, with the kind's own query first; the cluster is the API server where a space stood, and the context is a hint.
   No kind uses the query keys `cluster` and `context`.
   Twigo is to bind such a link to one of the person's spaces when it opens it; nothing does yet, and the resolver gives a shared link no editor.
 - **Links that come from outside the app are accepted only in the `share/` form, and open views only.**

@@ -1020,7 +1020,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
 - **A rest never depends on the space.**
   A diff's editors are full addresses of their own, so the space is in the authority and nowhere else, and a kind's `<kind>/<rest>` is what it is wherever the address is read.
 - **Shared links.**
-  A link made to be shared is `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>`: the kind's `<kind>/<rest>` as it is, and the API server of the cluster where a space stood, which Twigo binds to one of the person's spaces when it opens the link, once it can.
+  A link made to be shared is `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>`: the kind's `<kind>/<rest>`, a list's with the sender's scope in `ns` (below), and the API server of the cluster where a space stood, which Twigo binds to one of the person's spaces when it opens the link, once it can.
   The kind's own query comes first, and no kind uses the keys `cluster` and `context`.
   A link that comes from outside the app is accepted only in this form, and opens views only; the Shared column says which kinds can be shared: what the cluster holds, never a session that would start or a text the person is writing.
   A list or a Helm list without `ns` follows the namespace scope of the space it opens in, so the same rest is not the same view in another space: a link made from one carries the sender's scope in `ns`, which the Shared column marks.
