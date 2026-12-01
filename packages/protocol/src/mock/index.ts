@@ -334,6 +334,9 @@ const FLUSH_MS = 50;
 const CHURN_MS = 1000;
 const RATE_TICK_MS = 100;
 
+/** The keys Rust writes itself, which the webview may neither set nor take away (`RESERVED` in `crates/twigo-core/src/state.rs`). */
+const RESERVED_STATE_KEYS = ["forwards", "forwards/last"];
+
 /** What a look at the person's protection file finds now, by the scenarios under which Twigo could not read it as it started. */
 const UNREAD_PROTECTION: Partial<
   Record<MockScenario, UnreadProtection["now"]>
@@ -768,6 +771,12 @@ export function createMockBackend(
     }),
     state_set: (entries) => {
       for (const { space: id, key, value } of entries) {
+        if (RESERVED_STATE_KEYS.includes(key)) {
+          throw new IpcError(
+            "state.reserved",
+            `${key} is set only through its command`,
+          );
+        }
         if (id !== null) space(id);
         if (value === null) continue;
         try {

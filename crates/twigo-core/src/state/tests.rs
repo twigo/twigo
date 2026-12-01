@@ -389,3 +389,52 @@ fn a_key_set_to_no_value_leaves_the_kept_state_without_it_and_the_rest_as_it_was
     let refused = state.set(vec![removal(Some("kind-gone"), "namespaces")]);
     assert!(matches!(refused, Err(Error::NoSpace(_))));
 }
+
+#[derive(Deserialize)]
+struct Cases {
+    spaces: Vec<String>,
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    sets: Vec<Set>,
+    stored: StateSnapshot,
+}
+
+#[derive(Deserialize)]
+struct Set {
+    entries: Vec<StateEntry>,
+    error: Option<ErrorCode>,
+}
+
+#[test]
+fn a_set_stores_takes_away_and_refuses_as_the_shared_cases_say() {
+    let cases: Cases = serde_json::from_str(include_str!(
+        "../../../../packages/protocol/src/state-cases.json"
+    ))
+    .unwrap();
+    for case in cases.cases {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, state) = store(&dir);
+        for space in &cases.spaces {
+            state.open_space(space);
+        }
+        let errors: Vec<Option<ErrorCode>> = case
+            .sets
+            .iter()
+            .map(|set| {
+                state
+                    .set(set.entries.clone())
+                    .err()
+                    .map(|error| IpcError::from(&error).code)
+            })
+            .collect();
+        let mut stored = state.snapshot();
+        stored.spaces.retain(|_, values| !values.is_empty());
+        let wanted: Vec<Option<ErrorCode>> = case.sets.iter().map(|set| set.error).collect();
+        assert_eq!(errors, wanted, "{}", case.name);
+        assert_eq!(stored, case.stored, "{}", case.name);
+    }
+}
