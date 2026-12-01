@@ -254,7 +254,7 @@ enum Value { Text(String), Time(String), Quantity(String), Ref(ResourceRef), Lab
   Re-reading the object whenever its row's `resourceVersion` changes would cost no watch, since the list's Table watch follows the row already ([meta.rs](../../crates/twigo-cache/src/meta.rs)), but it would be a second way, and objects reached through a link inside the drawer, held by no list, would need the watch anyway.
 - **Events** run an events.k8s.io watch while their section or tab is shown, as 3.6 says, in the drawer too, since a failing pod is watched there as its events arrive.
 - **Moving along rows with the arrows starts no upstream**, thanks to the pause, and each object a person stops on lingers 60 s as a list does.
-  The hub evicts the least recently used idle upstream whenever a watch waits for the budget of 24 ([hub.rs](../../crates/twigo-cache/src/hub.rs)), so the watches a walk through twenty rows leaves behind never keep a list from its own.
+  The hub evicts the least recently used idle upstream whenever a watch waits for the budget of 24 ([registry.rs](../../crates/twigo-cache/src/hub/registry.rs)), so the watches a walk through twenty rows leaves behind never keep a list from its own.
 - **Embedded lists** are query views like any other list, so they follow their rows by construction.
 - **The Object upstream can ask for a Table with `includeObject=Object`.**
   The watch encoder runs every event through the same transform as a GET ([response.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/response.go#L74-L82)), so each event would bring the server's printer columns with the whole object.

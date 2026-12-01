@@ -1,0 +1,465 @@
+//! The registry of upstreams: which are running and who holds them, how they linger, and which
+//! is evicted for a watch that waits for the budget.
+
+use std::any::Any;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, MutexGuard, Weak};
+
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+use tokio_util::task::AbortOnDropHandle;
+use twigo_ipc::ViewState;
+use twigo_kinds::Scope;
+
+use super::subscription::{Part, Subscription, move_off};
+use super::{Hub, Inner, Key, LINGER, failed};
+use crate::decode::Decode;
+use crate::meta::MetaDecoder;
+use crate::object::{Object, ObjectDecoder};
+use crate::request::Format;
+use crate::store::Item;
+use crate::table::{Row, TableDecoder};
+use crate::upstream::{self, Env, Upstream};
+
+#[derive(Default)]
+pub(super) struct Registry {
+    pub(super) entries: HashMap<Key, Entry>,
+    next_borrower: u64,
+    /// Numbers every linger, so the timer of one that ended does nothing,
+    /// in this entry or in one created for the same key since.
+    next_linger: u64,
+    /// Numbers every run, so what an aborted one says when it goes is not
+    /// taken for its successor's.
+    next_run: u64,
+}
+
+impl Registry {
+    fn take(&mut self, key: &Key) {
+        self.entries.remove(key);
+    }
+}
+
+pub(super) struct Entry {
+    upstream: Arc<dyn Running>,
+    state: watch::Receiver<ViewState>,
+    task: AbortOnDropHandle<()>,
+    run: u64,
+    subscribers: usize,
+    /// Subscriptions it serves without being held, each told to move off
+    /// once it has lingered.
+    borrowers: HashMap<u64, Arc<dyn Fn() + Send + Sync>>,
+    /// Since when nothing holds it.
+    idle_since: Option<Instant>,
+    linger: u64,
+    /// It has lingered out while subscriptions borrowed it.
+    expired: bool,
+    /// Since when its watch waits for the budget, and whether an eviction
+    /// was made for it.
+    queued: Option<Instant>,
+    served: bool,
+}
+
+impl Entry {
+    fn failed(&self) -> bool {
+        failed(&self.state.borrow())
+    }
+
+    /// Nothing shows it.
+    fn idle(&self) -> bool {
+        self.subscribers == 0 && self.borrowers.is_empty()
+    }
+
+    /// Evicting it frees a watch.
+    fn evictable(&self) -> bool {
+        self.idle() && self.upstream.watching()
+    }
+
+    pub(super) fn upstream<T: Item>(&self) -> Arc<Upstream<T>> {
+        Arc::clone(&self.upstream)
+            .into_any()
+            .downcast::<Upstream<T>>()
+            .expect("a key's form fixes its upstream's items")
+    }
+}
+
+/// What the registry asks of an upstream, whatever its items.
+trait Running: Send + Sync {
+    fn watching(&self) -> bool;
+    fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
+}
+
+impl<T: Item> Running for Upstream<T> {
+    fn watching(&self) -> bool {
+        Upstream::watching(self)
+    }
+
+    fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
+        self
+    }
+}
+
+impl Hub {
+    /// The scope of the upstream behind each key held, for tests.
+    #[cfg(test)]
+    pub(super) fn scopes(&self) -> Vec<Scope> {
+        let registry = self.inner.registry();
+        let mut scopes: Vec<Scope> = registry
+            .entries
+            .keys()
+            .map(|key| key.scope.clone())
+            .collect();
+        scopes.sort_by_key(|scope| format!("{scope:?}"));
+        scopes
+    }
+
+    /// The subscriptions that hold the upstreams of a resource, by its
+    /// plural, such as `events`, for tests of the hub's users.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn subscribers(&self, resource: &str) -> usize {
+        self.inner
+            .registry()
+            .entries
+            .iter()
+            .filter(|(key, _)| key.resource.resource == resource)
+            .map(|(_, entry)| entry.subscribers)
+            .sum()
+    }
+
+    pub(super) fn per_namespace<T: Item>(&self, key: &Key, namespaces: &[String]) -> Vec<Part<T>>
+    where
+        Self: Spawn<T>,
+    {
+        namespaces
+            .iter()
+            .map(|namespace| self.hold(&key.with_scope(Scope::Namespace(namespace.clone())), None))
+            .collect()
+    }
+
+    /// Holds the upstream of `key`, started if there is none or if its run
+    /// ended, as rejected credentials end it.
+    pub(super) fn hold<T: Item>(&self, key: &Key, filter: Option<Arc<HashSet<String>>>) -> Part<T>
+    where
+        Self: Spawn<T>,
+    {
+        let upstream = {
+            let mut registry = self.inner.registry();
+            registry.next_run += 1;
+            let run = registry.next_run;
+            match registry.entries.get_mut(key) {
+                Some(entry) => {
+                    entry.subscribers += 1;
+                    entry.idle_since = None;
+                    entry.expired = false;
+                    let upstream = entry.upstream::<T>();
+                    if upstream.ended() {
+                        upstream.restart();
+                        entry.run = run;
+                        entry.task =
+                            AbortOnDropHandle::new(self.spawn(key, Arc::clone(&upstream), run));
+                    }
+                    upstream.retry();
+                    upstream
+                }
+                None => {
+                    let upstream = Arc::new(Upstream::<T>::new());
+                    let entry = Entry {
+                        upstream: Arc::clone(&upstream) as Arc<dyn Running>,
+                        state: upstream.state(),
+                        task: AbortOnDropHandle::new(self.spawn(key, Arc::clone(&upstream), run)),
+                        run,
+                        subscribers: 1,
+                        borrowers: HashMap::new(),
+                        idle_since: None,
+                        linger: 0,
+                        expired: false,
+                        queued: None,
+                        served: false,
+                    };
+                    registry.entries.insert(key.clone(), entry);
+                    upstream
+                }
+            }
+        };
+        // Before the feed, which panics on a store a panic poisoned: the
+        // guard then gives the count back as it unwinds.
+        let guard = Guard::Hold {
+            hub: Arc::downgrade(&self.inner),
+            key: key.clone(),
+        };
+        Part {
+            feed: upstream.store.feed(),
+            upstream,
+            filter,
+            guard,
+            showing: true,
+        }
+    }
+
+    /// A part served by the running cluster-wide upstream of `key`, if
+    /// there is one that has not failed or lingered out.
+    pub(super) fn borrow<T: Item>(
+        &self,
+        key: &Key,
+        subscription: &Subscription<T>,
+    ) -> Option<Part<T>>
+    where
+        Self: Spawn<T>,
+    {
+        let mut registry = self.inner.registry();
+        let id = registry.next_borrower;
+        let entry = registry
+            .entries
+            .get_mut(key)
+            .filter(|entry| !entry.failed() && !entry.expired)?;
+        let upstream = entry.upstream::<T>();
+        let moving = Arc::downgrade(&subscription.inner);
+        let hub = Arc::downgrade(&self.inner);
+        let from = key.clone();
+        entry.borrowers.insert(
+            id,
+            Arc::new(move || {
+                if let Some(inner) = hub.upgrade() {
+                    let hub = Hub { inner };
+                    tokio::spawn(move_off(moving.clone(), hub, from.clone()));
+                }
+            }),
+        );
+        registry.next_borrower += 1;
+        drop(registry);
+        Some(Part {
+            feed: upstream.store.feed(),
+            upstream,
+            filter: subscription.filter(),
+            guard: Guard::Borrow {
+                hub: Arc::downgrade(&self.inner),
+                key: key.clone(),
+                id,
+            },
+            showing: true,
+        })
+    }
+}
+
+/// Starts the run of an upstream with the decoder of its items.
+pub(super) trait Spawn<T> {
+    fn spawn(&self, key: &Key, upstream: Arc<Upstream<T>>, run: u64) -> JoinHandle<()>;
+}
+
+impl Spawn<Row> for Hub {
+    fn spawn(&self, key: &Key, upstream: Arc<Upstream<Row>>, run: u64) -> JoinHandle<()> {
+        match key.format {
+            Format::Table => {
+                self.start(key, TableDecoder::new(&key.resource.name()), upstream, run)
+            }
+            Format::Metadata => self.start(key, MetaDecoder, upstream, run),
+            Format::Object => unreachable!("an Object upstream keeps objects"),
+        }
+    }
+}
+
+impl Spawn<Object> for Hub {
+    fn spawn(&self, key: &Key, upstream: Arc<Upstream<Object>>, run: u64) -> JoinHandle<()> {
+        self.start(key, ObjectDecoder::new(), upstream, run)
+    }
+}
+
+impl Hub {
+    fn start<D: Decode>(
+        &self,
+        key: &Key,
+        decoder: D,
+        upstream: Arc<Upstream<D::Item>>,
+        run: u64,
+    ) -> JoinHandle<()>
+    where
+        D::Item: Item,
+    {
+        let hub = Arc::downgrade(&self.inner);
+        let waiting = key.clone();
+        let env = Env {
+            connect: Arc::clone(&self.inner.connect),
+            clock: Arc::clone(&self.inner.clock),
+            cluster: self.inner.cluster(&key.context),
+            waiting: Arc::new(move |queued| {
+                if let Some(hub) = hub.upgrade() {
+                    hub.waiting(&waiting, run, queued);
+                }
+            }),
+        };
+        tokio::spawn(upstream::run(env, key.spec(), decoder, upstream))
+    }
+}
+
+impl Inner {
+    pub(super) fn registry(&self) -> MutexGuard<'_, Registry> {
+        self.registry.lock().expect("hub lock")
+    }
+
+    pub(super) fn expired(&self, key: &Key) -> bool {
+        self.registry()
+            .entries
+            .get(key)
+            .is_some_and(|entry| entry.expired)
+    }
+
+    /// A watch of `key`'s `run` waits for the budget, or stops waiting.
+    fn waiting(&self, key: &Key, run: u64, queued: bool) {
+        let mut registry = self.registry();
+        let Some(entry) = registry
+            .entries
+            .get_mut(key)
+            .filter(|entry| entry.run == run)
+        else {
+            return;
+        };
+        entry.queued = queued.then(Instant::now);
+        entry.served = false;
+        if !queued {
+            return;
+        }
+        if entry.idle() {
+            // Nobody shows it: it would take a watch from one that is shown.
+            registry.take(key);
+        } else {
+            evict(&mut registry, &key.context);
+        }
+    }
+
+    fn release(self: &Arc<Self>, key: &Key) {
+        let mut registry = self.registry();
+        registry.next_linger += 1;
+        let linger = registry.next_linger;
+        let Some(entry) = registry.entries.get_mut(key) else {
+            return;
+        };
+        entry.subscribers -= 1;
+        if entry.subscribers > 0 {
+            return;
+        }
+        if entry.borrowers.is_empty() && entry.queued.is_some() {
+            // Nobody shows it, and it would take the next free watch from
+            // one that is shown.
+            registry.take(key);
+            return;
+        }
+        entry.idle_since = Some(Instant::now());
+        entry.linger = linger;
+        let hub = Arc::downgrade(self);
+        let expiring = key.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(LINGER).await;
+            if let Some(hub) = hub.upgrade() {
+                hub.expire(&expiring, linger);
+            }
+        });
+        make_way(&mut registry, key);
+    }
+
+    fn expire(&self, key: &Key, linger: u64) {
+        let mut registry = self.registry();
+        let Some(entry) = registry.entries.get_mut(key) else {
+            return;
+        };
+        if entry.subscribers > 0 || entry.linger != linger {
+            return;
+        }
+        if entry.borrowers.is_empty() {
+            registry.take(key);
+            return;
+        }
+        entry.expired = true;
+        let moves: Vec<_> = entry.borrowers.values().cloned().collect();
+        drop(registry);
+        for move_off in moves {
+            move_off();
+        }
+    }
+
+    fn unborrow(&self, key: &Key, id: u64) {
+        let mut registry = self.registry();
+        let Some(entry) = registry.entries.get_mut(key) else {
+            return;
+        };
+        entry.borrowers.remove(&id);
+        if entry.idle() && (entry.expired || entry.queued.is_some()) {
+            serve(&mut registry, &key.context, key);
+            registry.take(key);
+        } else {
+            make_way(&mut registry, key);
+        }
+    }
+}
+
+/// For a watch of `context` that waits for the budget, removes the least
+/// recently used idle upstream that holds a watch there.
+fn evict(registry: &mut Registry, context: &str) {
+    let victim = registry
+        .entries
+        .iter()
+        .filter(|(key, entry)| key.context == context && entry.evictable())
+        .min_by_key(|(_, entry)| entry.idle_since)
+        .map(|(key, _)| key.clone());
+    if let Some(victim) = victim {
+        serve(registry, context, &victim);
+        registry.take(&victim);
+    }
+}
+
+/// An upstream that just went idle makes way for a watch of its context
+/// that waits for the budget.
+fn make_way(registry: &mut Registry, key: &Key) {
+    let evictable = registry.entries.get(key).is_some_and(Entry::evictable);
+    if evictable && serve(registry, &key.context, key) {
+        registry.take(key);
+    }
+}
+
+/// Marks the watch of `context` that has waited longest, and no eviction
+/// served yet, as the one the watch `freed` holds goes to: the counter
+/// admits waiters in order. Says whether one waits; nothing does if
+/// `freed` holds no watch.
+fn serve(registry: &mut Registry, context: &str, freed: &Key) -> bool {
+    if !registry
+        .entries
+        .get(freed)
+        .is_some_and(|entry| entry.upstream.watching())
+    {
+        return false;
+    }
+    let first = registry
+        .entries
+        .iter_mut()
+        .filter(|(key, entry)| key.context == context && entry.queued.is_some() && !entry.served)
+        .min_by_key(|(_, entry)| entry.queued);
+    match first {
+        Some((_, entry)) => {
+            entry.served = true;
+            true
+        }
+        None => false,
+    }
+}
+
+/// What a subscription's part holds of its upstream.
+pub(super) enum Guard {
+    Hold { hub: Weak<Inner>, key: Key },
+    Borrow { hub: Weak<Inner>, key: Key, id: u64 },
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        match self {
+            Guard::Hold { hub, key } => {
+                if let Some(hub) = hub.upgrade() {
+                    hub.release(key);
+                }
+            }
+            Guard::Borrow { hub, key, id } => {
+                if let Some(hub) = hub.upgrade() {
+                    hub.unborrow(key, *id);
+                }
+            }
+        }
+    }
+}

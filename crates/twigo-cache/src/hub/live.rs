@@ -18,7 +18,9 @@ use twigo_kube::client::{Clients, Gate, Options};
 use super::*;
 use crate::decode::{Decode, Event};
 use crate::request::{self, Collection, Format, WatchFrom};
-use crate::upstream::{self, Upstream};
+use crate::store::Item;
+use crate::table::TableDecoder;
+use crate::upstream::{self, Env, Upstream};
 
 const POD_COLUMNS: [&str; 9] = [
     "Name",
