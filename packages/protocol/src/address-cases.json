@@ -356,6 +356,10 @@
       "address": "twigo://prod-eu/object/apps//deployments/payments/api"
     },
     {
+      "name": "an object whose namespace is empty",
+      "address": "twigo://prod-eu/object/apps/v1/deployments//api"
+    },
+    {
       "name": "a list with a segment too many",
       "address": "twigo://prod-eu/list/a/b/c/d"
     },

@@ -215,10 +215,11 @@ const OBJECT: Kind<Fields<ObjectInput>> = {
     if (parts.length !== 4 && parts.length !== 5) return undefined;
     const [group = "", version = "", resource = ""] = parts;
     const name = parts[parts.length - 1] ?? "";
-    if (!version || !resource || !name) return undefined;
+    const namespace = parts.length === 5 ? parts[3] : undefined;
+    if (!version || !resource || !name || namespace === "") return undefined;
     return {
       gvr: { group, version, resource },
-      ...(parts.length === 5 && { namespace: parts[3] }),
+      ...(namespace !== undefined && { namespace }),
       name,
     };
   },
