@@ -8,6 +8,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
+import { parseAddress } from "@twigo/workbench";
 import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
 import { Discovery } from "../discovery";
 import { ManifestEditor } from "./ManifestEditor";
@@ -105,13 +106,16 @@ test("a schema is asked only of a kind the cluster serves, not of each prefix of
   ]);
 });
 
-test("a schema's id names its space, since two clusters serve different ones for a kind", async () => {
+test("a schema's id names its space, since two clusters serve different ones for a kind, and is no editor address", async () => {
   await typing(["Deployment"]);
   await vi.waitFor(() => {
     expect(screen.getByTestId("schema").textContent).toBe(
-      "twigo://schema/prod-eu/apps/v1/Deployment",
+      "twigo-schema:/prod-eu/apps/v1/Deployment",
     );
   });
+  expect(
+    parseAddress(screen.getByTestId("schema").textContent),
+  ).toBeUndefined();
 });
 
 test("what is typed belongs to the space the URI names, whichever space is shown", async () => {
