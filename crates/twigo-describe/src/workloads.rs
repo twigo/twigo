@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 use twigo_ipc::{Block, Finding, Section, Span, Tone, Value as Shown, Vital};
+use twigo_kinds::REPLICA_SETS;
 
 use crate::show::{
     Fields, REPLICA_SET, SERVICE, Summary, code, counted, link, list, plain, said, section, toned,
@@ -22,10 +23,7 @@ const REVISION: &str = "deployment.kubernetes.io/revision";
 /// The ReplicaSets of a Deployment's namespace, to find its own.
 fn replica_sets(object: &Value) -> Vec<Need> {
     vec![Need {
-        group: "apps".to_owned(),
-        version: "v1".to_owned(),
-        resource: "replicasets".to_owned(),
-        namespaced: true,
+        resource: REPLICA_SETS.resource(),
         namespace: text(&object["metadata"]["namespace"]),
         field_selector: None,
     }]

@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 use twigo_ipc::{Block, Finding, Section, Span, Tone, Value as Shown};
+use twigo_kinds::{ENDPOINT_SLICES, Kind, SERVICES};
 
 use crate::layout::worst;
 use crate::show::{
@@ -20,23 +21,20 @@ const SHOWN: usize = 3;
 /// What a port without a ready endpoint lists.
 const NONE: &str = "none";
 
-fn namespaced(object: &Value, group: &str, resource: &str) -> Need {
+fn namespaced(object: &Value, kind: &Kind) -> Need {
     Need {
-        group: group.to_owned(),
-        version: "v1".to_owned(),
-        resource: resource.to_owned(),
-        namespaced: true,
+        resource: kind.resource(),
         namespace: text(&object["metadata"]["namespace"]),
         field_selector: None,
     }
 }
 
 fn slices_need(object: &Value) -> Need {
-    namespaced(object, "discovery.k8s.io", "endpointslices")
+    namespaced(object, &ENDPOINT_SLICES)
 }
 
 fn services_need(object: &Value) -> Need {
-    namespaced(object, "", "services")
+    namespaced(object, &SERVICES)
 }
 
 pub(crate) fn service_needs(object: &Value) -> Vec<Need> {

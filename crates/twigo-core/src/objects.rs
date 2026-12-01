@@ -23,7 +23,7 @@ use twigo_ipc::{
     Block, ErrorCode, EventList, IpcError, MetricsState, ObjectBatch, ObjectEvent, ObjectParts,
     ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
-use twigo_kinds::{EVENTS, Resource};
+use twigo_kinds::EVENTS;
 use twigo_panic::contain;
 
 use crate::usage::{absent, usage, waiting};
@@ -855,12 +855,7 @@ fn needs_of(hub: &Hub, target: &Target, needs: Vec<Need>) -> Vec<Held> {
         .map(|need| {
             let objects = hub.selected(
                 &target.context,
-                Resource {
-                    group: need.group.clone(),
-                    version: need.version.clone(),
-                    resource: need.resource.clone(),
-                    namespaced: need.namespaced,
-                },
+                need.resource.clone(),
                 need.namespace.clone(),
                 Selectors {
                     field: need.field_selector.clone(),
@@ -981,7 +976,7 @@ async fn owned_of(
     target: &Target,
     object: &Value,
 ) -> Vec<(&'static twigo_kinds::Kind, Subscription<Row>)> {
-    let (group, _) = twigo_describe::group_version(object);
+    let (group, _) = twigo_kinds::group_version(object);
     let kind = object["kind"].as_str().unwrap_or_default();
     let Some(namespace) = &target.namespace else {
         return Vec::new();
@@ -1009,7 +1004,7 @@ fn owners(object: &Value, namespace: Option<&str>) -> Vec<RelatedObject> {
         .into_iter()
         .flatten()
         .filter_map(|owner| {
-            let (group, version) = twigo_describe::group_version(owner);
+            let (group, version) = twigo_kinds::group_version(owner);
             Some(RelatedObject {
                 target: ObjectRef {
                     group: group.to_owned(),
@@ -1338,10 +1333,7 @@ mod tests {
             namespace: None,
         };
         let need = Need {
-            group: "apps".to_owned(),
-            version: "v1".to_owned(),
-            resource: "replicasets".to_owned(),
-            namespaced: true,
+            resource: twigo_kinds::REPLICA_SETS.resource(),
             namespace: Some("a/b".to_owned()),
             field_selector: None,
         };

@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 use twigo_ipc::{Block, Finding, ObjectEvent, Section, Span, Tone, Value as Shown};
+use twigo_kinds::PODS;
 
 use crate::show::{Fields, POD, PV, Summary, link, list, plain, section, toned};
 use crate::workloads::fact;
@@ -16,10 +17,7 @@ const WAITING: &[&str] = &["WaitForFirstConsumer", "WaitForPodScheduled"];
 
 fn pods_need(claim: &Value) -> Need {
     Need {
-        group: String::new(),
-        version: "v1".to_owned(),
-        resource: "pods".to_owned(),
-        namespaced: true,
+        resource: PODS.resource(),
         namespace: text(&claim["metadata"]["namespace"]),
         field_selector: None,
     }

@@ -2,9 +2,10 @@
 
 use serde_json::Value;
 use twigo_ipc::{Block, Field, Label, ObjectRef, Section, Value as Shown};
+use twigo_kinds::group_version;
 
 use crate::show::{Summary, section as shown_section};
-use crate::{group_version, text};
+use crate::text;
 
 /// Holds the whole object again, a Secret's values in clear among them, so
 /// no view shows it (ARCHITECTURE 3.6).

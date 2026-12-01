@@ -182,7 +182,7 @@ async fn main() {
             let mut objects = hub
                 .selected(
                     &context,
-                    resource(&need.group, &need.version, &need.resource, need.namespaced),
+                    need.resource.clone(),
                     need.namespace.clone(),
                     Selectors {
                         field: need.field_selector.clone(),

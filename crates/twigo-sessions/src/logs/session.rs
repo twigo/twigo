@@ -559,7 +559,7 @@ impl Run {
                 LogPod {
                     name: pod.name.to_string(),
                     generated: pod.generated,
-                    tone: twigo_describe::status_tone(&pod.status),
+                    tone: twigo_kinds::pod::status_tone(&pod.status),
                     status: pod.status.clone(),
                     containers,
                 }
@@ -629,7 +629,7 @@ fn controller(pod: &Value) -> Option<ObjectRef> {
         .as_array()?
         .iter()
         .find(|owner| owner["controller"] == true)?;
-    let (group, version) = twigo_describe::group_version(owner);
+    let (group, version) = twigo_kinds::group_version(owner);
     Some(ObjectRef {
         group: group.to_owned(),
         version: version.to_owned(),

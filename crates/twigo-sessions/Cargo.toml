@@ -34,7 +34,6 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"
 tokio-util = { workspace = true, features = ["io"] }
 tracing.workspace = true
 twigo-cache.workspace = true
-twigo-describe.workspace = true
 twigo-ipc.workspace = true
 twigo-kinds.workspace = true
 twigo-kube.workspace = true

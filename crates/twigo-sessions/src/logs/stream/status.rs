@@ -65,7 +65,7 @@ impl<'a> Status<'a> {
     pub fn restarting(&self, finished: &str) -> Option<String> {
         let waiting = &self.0["state"]["waiting"];
         (waiting["reason"] == "CrashLoopBackOff")
-            .then(|| twigo_describe::next_start(finished, waiting["message"].as_str()?))
+            .then(|| twigo_kinds::pod::next_start(finished, waiting["message"].as_str()?))
             .flatten()
     }
 }

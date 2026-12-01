@@ -1,6 +1,7 @@
 ---
 paths:
   - "crates/twigo-describe/**"
+  - "crates/twigo-kinds/src/pod.rs"
   - "crates/twigo-ipc/src/object.rs"
   - "packages/kube/src/object/**"
   - "packages/kube/src/Details.tsx"

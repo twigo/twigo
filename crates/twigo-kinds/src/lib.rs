@@ -1,12 +1,22 @@
 //! What Twigo knows of Kubernetes' resources whatever the cluster: the
 //! kinds it names, what their controllers make and how their pods are
-//! reached, a resource and the paths of its collections and objects, and
-//! resource quantities. Pure, as `twigo-describe` is: no I/O, and no tokio.
+//! reached, a resource and the paths of its collections and objects, what a
+//! pod's status says, and resource quantities. Pure, as `twigo-describe` is:
+//! no I/O, and no tokio.
 
+pub mod pod;
 pub mod quantity;
 mod resource;
 
+use serde_json::Value;
+
 pub use resource::{Resource, Scope, is_segment, segment};
+
+/// The group and version of an object's `apiVersion`, the core group empty.
+pub fn group_version(object: &Value) -> (&str, &str) {
+    let api_version = object["apiVersion"].as_str().unwrap_or_default();
+    api_version.split_once('/').unwrap_or(("", api_version))
+}
 
 /// A kind as the API serves it, and what its controller makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -206,6 +216,24 @@ pub const EVENTS: Kind = Kind {
     makes: &[],
     retention: &[],
 };
+pub const LEASES: Kind = Kind {
+    group: "coordination.k8s.io",
+    version: "v1",
+    plural: "leases",
+    kind: "Lease",
+    namespaced: true,
+    makes: &[],
+    retention: &[],
+};
+pub const RESOURCE_SLICES: Kind = Kind {
+    group: "resource.k8s.io",
+    version: "v1",
+    plural: "resourceslices",
+    kind: "ResourceSlice",
+    namespaced: false,
+    makes: &[],
+    retention: &[],
+};
 pub const CUSTOM_RESOURCE_DEFINITIONS: Kind = Kind {
     group: "apiextensions.k8s.io",
     version: "v1",
@@ -241,6 +269,8 @@ const KINDS: &[Kind] = &[
     NAMESPACES,
     SECRETS,
     EVENTS,
+    LEASES,
+    RESOURCE_SLICES,
     CUSTOM_RESOURCE_DEFINITIONS,
     API_SERVICES,
 ];
