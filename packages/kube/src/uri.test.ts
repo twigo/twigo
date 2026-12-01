@@ -8,25 +8,25 @@ import {
   parseHelmUri,
   listUri,
   objectUri,
-  pfUri,
+  forwardUri,
   parseExecUri,
   parseListUri,
   parseObjectUri,
-  parsePfUri,
+  parseForwardUri,
   parseTerminalUri,
-  parseUntitledUri,
+  parseManifestUri,
   terminalUri,
-  untitledUri,
+  manifestUri,
 } from "./uri";
 
 const PODS = { group: "", version: "v1", resource: "pods" };
 const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
 
 test.each([
-  [{ space: "prod-eu", gvr: PODS }, "k8s-list://prod-eu/v1/pods"],
+  [{ space: "prod-eu", gvr: PODS }, "twigo://prod-eu/list/v1/pods"],
   [
     { space: "dev+qa", gvr: DEPLOYMENTS },
-    "k8s-list://dev%2Bqa/apps/v1/deployments",
+    "twigo://dev%2Bqa/list/apps/v1/deployments",
   ],
   [
     {
@@ -36,7 +36,7 @@ test.each([
       text: "api",
       labels: "app=web",
     },
-    "k8s-list://prod-eu/v1/pods?ns=auth%2Cpayments&q=api&l=app%3Dweb",
+    "twigo://prod-eu/list/v1/pods?ns=auth%2Cpayments&q=api&l=app%3Dweb",
   ],
 ])("%o round-trips through %s", (input, uri) => {
   expect(listUri(input)).toBe(uri);
@@ -44,13 +44,13 @@ test.each([
 });
 
 test("a core-group resource keeps an empty group", () => {
-  expect(parseListUri("k8s-list://prod-eu/v1/pods")?.gvr).toEqual(PODS);
+  expect(parseListUri("twigo://prod-eu/list/v1/pods")?.gvr).toEqual(PODS);
 });
 
 test.each([
-  "k8s://prod-eu/v1/pods",
-  "k8s-list://prod-eu/pods",
-  "k8s-list://prod-eu/a/b/c/d",
+  "twigo://prod-eu/object/v1/pods",
+  "twigo://prod-eu/list/pods",
+  "twigo://prod-eu/list/a/b/c/d",
 ])("%s is no list", (uri) => {
   expect(parseListUri(uri)).toBeUndefined();
 });
@@ -64,15 +64,15 @@ const STAGES = {
 test.each([
   [
     { space: "prod-eu", gvr: PODS, namespace: "payments", name: "api-0" },
-    "k8s://prod-eu//v1/pods/payments/api-0",
+    "twigo://prod-eu/object//v1/pods/payments/api-0",
   ],
   [
     { space: "prod-eu", gvr: STAGES, name: "pod-ready" },
-    "k8s://prod-eu/kwok.x-k8s.io/v1alpha1/stages/pod-ready",
+    "twigo://prod-eu/object/kwok.x-k8s.io/v1alpha1/stages/pod-ready",
   ],
   [
     { space: "prod-eu", gvr: { ...PODS, resource: "nodes" }, name: "node-1" },
-    "k8s://prod-eu//v1/nodes/node-1",
+    "twigo://prod-eu/object//v1/nodes/node-1",
   ],
 ])("the object %o round-trips through %s", (input, uri) => {
   expect(objectUri(input)).toBe(uri);
@@ -80,38 +80,38 @@ test.each([
 });
 
 test("a core object in a namespace and a grouped cluster-scoped one differ", () => {
-  expect(parseObjectUri("k8s://s//v1/pods/payments/api-0")?.namespace).toBe(
-    "payments",
-  );
   expect(
-    parseObjectUri("k8s://s/kwok.x-k8s.io/v1alpha1/stages/pod-ready")
+    parseObjectUri("twigo://s/object//v1/pods/payments/api-0")?.namespace,
+  ).toBe("payments");
+  expect(
+    parseObjectUri("twigo://s/object/kwok.x-k8s.io/v1alpha1/stages/pod-ready")
       ?.namespace,
   ).toBeUndefined();
 });
 
 test.each([
-  [{ space: "dev", n: 1 }, "untitled://dev/manifest-1"],
-  [{ space: "dev+qa", n: 12 }, "untitled://dev%2Bqa/manifest-12"],
+  [{ space: "dev", n: 1 }, "twigo://dev/manifest/1"],
+  [{ space: "dev+qa", n: 12 }, "twigo://dev%2Bqa/manifest/12"],
 ])("%o round-trips through %s", (input, uri) => {
-  expect(untitledUri(input)).toBe(uri);
-  expect(parseUntitledUri(uri)).toEqual(input);
+  expect(manifestUri(input)).toBe(uri);
+  expect(parseManifestUri(uri)).toEqual(input);
 });
 
 test.each([
-  "untitled://manifest-1",
-  "untitled:///manifest-1",
-  "untitled://dev/manifest-0",
-  "untitled://dev/manifest-1/2",
-  "untitled://dev/other-1",
-  "k8s://dev/manifest-1",
+  "twigo:///manifest/1",
+  "untitled://dev/manifest-1",
+  "twigo://dev/manifest/0",
+  "twigo://dev/manifest/1/2",
+  "twigo://dev/manifest/manifest-1",
+  "twigo://dev/object/manifest-1",
 ])("%s is no new manifest", (uri) => {
-  expect(parseUntitledUri(uri)).toBeUndefined();
+  expect(parseManifestUri(uri)).toBeUndefined();
 });
 
 test.each([
   [
     { space: "prod-eu", namespace: "auth", pod: "api-0", container: "api" },
-    "exec://prod-eu/auth/api-0/api",
+    "twigo://prod-eu/exec/auth/api-0/api",
   ],
   [
     {
@@ -121,7 +121,7 @@ test.each([
       container: "istio proxy",
       n: 2,
     },
-    "exec://dev%2Bqa/auth/api-0/istio%20proxy?n=2",
+    "twigo://dev%2Bqa/exec/auth/api-0/istio%20proxy?n=2",
   ],
   [
     {
@@ -132,7 +132,7 @@ test.each([
       n: 13,
       attach: true,
     },
-    "exec://prod-eu/auth/api-0/api?n=13&attach=1",
+    "twigo://prod-eu/exec/auth/api-0/api?n=13&attach=1",
   ],
 ])("%o round-trips through %s", (input, uri) => {
   expect(execUri(input)).toBe(uri);
@@ -140,16 +140,16 @@ test.each([
 });
 
 test.each([
-  "exec://prod-eu/auth/api-0",
-  "exec://prod-eu/auth/api-0/api/extra",
-  "exec://prod-eu//api-0/api",
-  "logs://prod-eu/auth/api-0/api",
+  "twigo://prod-eu/exec/auth/api-0",
+  "twigo://prod-eu/exec/auth/api-0/api/extra",
+  "twigo://prod-eu/exec//api-0/api",
+  "twigo://prod-eu/logs/auth/api-0/api",
 ])("%s is no shell", (uri) => {
   expect(parseExecUri(uri)).toBeUndefined();
 });
 
 test("a shell's number is 2 or more, and anything else is the first", () => {
-  const base = "exec://prod-eu/auth/api-0/api";
+  const base = "twigo://prod-eu/exec/auth/api-0/api";
   expect(parseExecUri(`${base}?n=1`)?.n).toBeUndefined();
   expect(parseExecUri(`${base}?n=0`)?.n).toBeUndefined();
   expect(parseExecUri(`${base}?n=x`)?.n).toBeUndefined();
@@ -158,64 +158,64 @@ test("a shell's number is 2 or more, and anything else is the first", () => {
 });
 
 test.each([
-  [{ space: "dev", n: 1 }, "terminal://dev/1"],
-  [{ space: "dev+qa", n: 12 }, "terminal://dev%2Bqa/12"],
+  [{ space: "dev", n: 1 }, "twigo://dev/terminal/1"],
+  [{ space: "dev+qa", n: 12 }, "twigo://dev%2Bqa/terminal/12"],
 ])("%o round-trips through %s", (input, uri) => {
   expect(terminalUri(input)).toBe(uri);
   expect(parseTerminalUri(uri)).toEqual(input);
 });
 
 test.each([
-  "terminal://1",
-  "terminal:///1",
-  "terminal://dev/0",
-  "terminal://dev/01",
-  "terminal://dev/1/2",
-  "terminal://dev/one",
-  "exec://dev/1",
+  "twigo:///terminal/1",
+  "terminal://dev/1",
+  "twigo://dev/terminal/0",
+  "twigo://dev/terminal/01",
+  "twigo://dev/terminal/1/2",
+  "twigo://dev/terminal/one",
+  "twigo://dev/exec/1",
 ])("%s is no terminal", (uri) => {
   expect(parseTerminalUri(uri)).toBeUndefined();
 });
 
 test.each([
-  [{ space: "prod-eu", id: 7 }, "pf://prod-eu/7"],
-  [{ space: "dev+qa", id: 12 }, "pf://dev%2Bqa/12"],
+  [{ space: "prod-eu", id: 7 }, "twigo://prod-eu/forward/7"],
+  [{ space: "dev+qa", id: 12 }, "twigo://dev%2Bqa/forward/12"],
 ])("%o round-trips through %s", (input, uri) => {
-  expect(pfUri(input)).toBe(uri);
-  expect(parsePfUri(uri)).toEqual(input);
+  expect(forwardUri(input)).toBe(uri);
+  expect(parseForwardUri(uri)).toEqual(input);
 });
 
 test.each([
-  "pf://prod-eu/",
-  "pf://prod-eu/web",
-  "pf://prod-eu/07",
-  "pf://prod-eu/7/8",
-  "pf:///7",
-  "k8s://prod-eu/7",
-])("%s is not a port-forward's URI", (uri) => {
-  expect(parsePfUri(uri)).toBeUndefined();
+  "twigo://prod-eu/forward/",
+  "twigo://prod-eu/forward/web",
+  "twigo://prod-eu/forward/07",
+  "twigo://prod-eu/forward/7/8",
+  "pf://prod-eu/7",
+  "twigo://prod-eu/object/7",
+])("%s is not a port-forward's address", (uri) => {
+  expect(parseForwardUri(uri)).toBeUndefined();
 });
 
 test("a Helm list and a release are their own URIs, which read back as written", () => {
   const list = { space: "prod-eu", gvr: HELM_RELEASES, namespaces: ["a", "b"] };
-  expect(listUri(list)).toBe("helm-list://prod-eu?ns=a%2Cb");
+  expect(listUri(list)).toBe("twigo://prod-eu/helm-list?ns=a%2Cb");
   expect(parseListUri(listUri(list))).toEqual(list);
   expect(listUri({ space: "dev+qa", gvr: HELM_RELEASES })).toBe(
-    "helm-list://dev%2Bqa",
+    "twigo://dev%2Bqa/helm-list",
   );
   const release = { space: "prod-eu", namespace: "payments", name: "api" };
-  expect(helmUri(release)).toBe("helm://prod-eu/payments/api");
+  expect(helmUri(release)).toBe("twigo://prod-eu/helm/payments/api");
   expect(helmUri({ ...release, revision: 4 })).toBe(
-    "helm://prod-eu/payments/api?revision=4",
+    "twigo://prod-eu/helm/payments/api?revision=4",
   );
   expect(parseHelmUri(helmUri({ ...release, revision: 4 }))).toEqual({
     ...release,
     revision: 4,
   });
-  expect(parseHelmUri("helm://prod-eu/payments/api?revision=0")).toEqual(
+  expect(parseHelmUri("twigo://prod-eu/helm/payments/api?revision=0")).toEqual(
     release,
   );
-  expect(parseHelmUri("helm://prod-eu/payments")).toBeUndefined();
+  expect(parseHelmUri("twigo://prod-eu/helm/payments")).toBeUndefined();
   const diff = {
     kind: "release" as const,
     release,
@@ -225,6 +225,6 @@ test("a Helm list and a release are their own URIs, which read back as written",
   };
   expect(parseDiffUri(diffUri(diff))).toEqual(diff);
   expect(
-    parseDiffUri("diff://prod-eu/release?namespace=a&name=b&from=1&to=2"),
+    parseDiffUri("twigo://prod-eu/diff/release?namespace=a&name=b&from=1&to=2"),
   ).toBe(undefined);
 });

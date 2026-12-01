@@ -130,7 +130,7 @@ test("a list that opens takes the focus when its grid mounts with the data", asy
   const { backend, arrive } = withLateDiscovery();
   const workbench = await mountKube(backend);
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle();
   expect(screen.queryByRole("grid")).toBeNull();
@@ -143,7 +143,7 @@ test("a grid that mounts after the focus moved on leaves it where it is", async 
   const { backend, arrive } = withLateDiscovery();
   const workbench = await mountKube(backend);
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle();
   const elsewhere = document.body.appendChild(document.createElement("button"));
@@ -191,7 +191,7 @@ test("a health shows only its rows while every count stays, All counting every r
 test("All on a list whose URI picks a health shows every row", async () => {
   await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/v1/pods?h=warn",
+    "twigo://prod-eu/list/v1/pods?h=warn",
   );
   expect(health("Pending").getAttribute("aria-pressed")).toBe("true");
   expect(rows().length).toBeGreaterThan(0);
@@ -222,13 +222,13 @@ test("/ in the list focuses the filter field, and its text filters the rows", as
 
 test("the filter field takes the focus when / asks for it, not each time the list shows again", async () => {
   const workbench = await openList();
-  const pods = "k8s-list://prod-eu/v1/pods";
-  const object = `k8s://prod-eu//v1/pods/${cellOf(rows()[0], "Namespace")}/${nameOf(rows()[0])}`;
+  const pods = "twigo://prod-eu/list/v1/pods";
+  const object = `twigo://prod-eu/object//v1/pods/${cellOf(rows()[0], "Namespace")}/${nameOf(rows()[0])}`;
   focusGrid();
   key("Slash");
   expect(document.activeElement).toBe(filterField());
 
-  for (const other of ["k8s-list://prod-eu/v1/nodes", object]) {
+  for (const other of ["twigo://prod-eu/list/v1/nodes", object]) {
     act(() => {
       workbench.editors.open(other, { preview: false });
     });
@@ -349,7 +349,7 @@ test("two lists of a space keep their own selected row for the details and the r
   expect(all).not.toBe("");
   fireEvent.click(rows()[0] ?? document.body);
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods?ns=payments");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods?ns=payments");
   });
   await settle();
   const payments = nameOf(rows()[1]);
@@ -358,7 +358,7 @@ test("two lists of a space keep their own selected row for the details and the r
   expect(details()?.textContent).toContain(payments);
 
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle();
   expect(details()?.textContent).toContain(all);
@@ -457,7 +457,7 @@ test("a list subscribes with the scope discovery gives, and waits for it", async
 test("a kind the cluster does not serve says so instead of a list", async () => {
   const workbench = await openList();
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/example.com/v1/widgets");
+    workbench.editors.open("twigo://prod-eu/list/example.com/v1/widgets");
   });
   await settle();
   expect(
@@ -479,7 +479,7 @@ test("a list of a version discovery does not prefer subscribes with that resourc
   queries.length = 0;
   act(() => {
     workbench.editors.open(
-      "k8s-list://prod-eu/autoscaling/v1/horizontalpodautoscalers",
+      "twigo://prod-eu/list/autoscaling/v1/horizontalpodautoscalers",
     );
   });
   await settle();
@@ -556,10 +556,10 @@ test("the details open the object once the selection rests on a row, not while i
 test("opening the object from the details keeps the list in a tab of its own", async () => {
   const workbench = await openList();
   act(() => {
-    workbench.editors.close("k8s-list://prod-eu/v1/pods");
+    workbench.editors.close("twigo://prod-eu/list/v1/pods");
   });
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods", { preview: true });
+    workbench.editors.open("twigo://prod-eu/list/v1/pods", { preview: true });
   });
   await settle();
   const [first] = rows();
@@ -576,7 +576,9 @@ test("opening the object from the details keeps the list in a tab of its own", a
     .map((tab) => tab.textContent.trim());
   expect(tabs[0]).toBe("Pods");
   expect(tabs).toHaveLength(2);
-  expect(workbench.editors.active).toMatch(/^k8s:\/\/prod-eu\/\/v1\/pods\//);
+  expect(workbench.editors.active).toMatch(
+    /^twigo:\/\/prod-eu\/object\/\/v1\/pods\//,
+  );
 });
 
 test.each([
@@ -590,10 +592,10 @@ test.each([
   async (way) => {
     const workbench = await openList();
     act(() => {
-      workbench.editors.close("k8s-list://prod-eu/v1/pods");
+      workbench.editors.close("twigo://prod-eu/list/v1/pods");
     });
     act(() => {
-      workbench.editors.open("k8s-list://prod-eu/v1/pods", { preview: true });
+      workbench.editors.open("twigo://prod-eu/list/v1/pods", { preview: true });
     });
     await settle();
     const [row] = rows();
@@ -661,9 +663,12 @@ test("⌘Enter in quick access opens the pick to the side and not the row of a l
   });
   await settle(2);
   expect(open).toHaveBeenCalledTimes(1);
-  expect(open).toHaveBeenCalledWith("k8s-list://prod-eu/apps/v1/deployments", {
-    side: true,
-  });
+  expect(open).toHaveBeenCalledWith(
+    "twigo://prod-eu/list/apps/v1/deployments",
+    {
+      side: true,
+    },
+  );
 });
 
 test("opening a pod and then a Deployment from the details leaves both in tabs of their own", async () => {
@@ -679,7 +684,7 @@ test("opening a pod and then a Deployment from the details leaves both in tabs o
   fireEvent.click(screen.getByRole("button", { name: "Open in an editor" }));
   await settle();
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/apps/v1/deployments");
+    workbench.editors.open("twigo://prod-eu/list/apps/v1/deployments");
   });
   await settle();
   const [deployment] = rows();
@@ -714,10 +719,10 @@ test("a double click on a row opens its object in a tab of its own, keeps the li
   doubleClick(first);
   await settle();
   expect(workbench.editors.active).toMatch(
-    new RegExp(`^k8s://prod-eu//v1/pods/.*/${podOne}$`),
+    new RegExp(`^twigo://prod-eu/object//v1/pods/.*/${podOne}$`),
   );
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle();
   const [again, other] = rows();
@@ -888,7 +893,7 @@ const explorer = () => screen.getByRole("tree", { name: "Resources" });
 
 test("a cluster-scoped list keeps its marks as the namespace scope changes", async () => {
   vi.setSystemTime(Math.ceil(Date.now() / SCRAPE_MS) * SCRAPE_MS - 1000);
-  const workbench = await openList(undefined, "k8s-list://prod-eu/v1/nodes");
+  const workbench = await openList(undefined, "twigo://prod-eu/list/v1/nodes");
   const before = rows().map(nameOf);
   fireEvent.click(
     within(rows()[0] ?? document.body).getByRole("checkbox", {
@@ -952,7 +957,7 @@ test("the pin keeps the list with its namespaces, text and health, opens it so, 
 });
 
 test("a list opens with the text and health of its URI, and keeps what is picked in it while it stays open", async () => {
-  const uri = "k8s-list://prod-eu/v1/pods?q=api&h=error";
+  const uri = "twigo://prod-eu/list/v1/pods?q=api&h=error";
   const workbench = await openList(createMockBackend("ready"), uri);
   fireEvent.click(pinButton("Pin to the explorer"));
   await settle(1);
@@ -960,7 +965,7 @@ test("a list opens with the text and health of its URI, and keeps what is picked
   fireEvent.change(filterField(), { target: { value: "web" } });
   await settle();
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/nodes", { preview: false });
+    workbench.editors.open("twigo://prod-eu/list/v1/nodes", { preview: false });
   });
   await settle();
   act(() => {
@@ -985,7 +990,7 @@ test("a list opens with the text and health of its URI, and keeps what is picked
 });
 
 test("under StrictMode a list keeps what is picked in it as its space comes back, and takes its URI's once closed", async () => {
-  const uri = "k8s-list://prod-eu/v1/pods?h=error";
+  const uri = "twigo://prod-eu/list/v1/pods?h=error";
   configure({ reactStrictMode: true });
   try {
     const workbench = await openList(createMockBackend("ready"), uri);

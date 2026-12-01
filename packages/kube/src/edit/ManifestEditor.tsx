@@ -2,13 +2,13 @@ import { useMemo } from "react";
 import { EmptyState } from "@twigo/ui";
 import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
 import { useResources, type Discovery } from "../discovery";
-import { parseUntitledUri } from "../uri";
+import { parseManifestUri } from "../uri";
 import { kindOf, parseManifest } from "./object";
 import type { EditServices } from "./services";
 import { YamlSurface } from "./YamlSurface";
 
 /**
- * An `untitled://<space>/manifest-n` editor (ARCHITECTURE 4.3): YAML that is
+ * An `twigo://<space>/manifest/n` editor (ARCHITECTURE 4.3): YAML that is
  * not an object's yet, written in the space its URI names. Its first apply
  * asks which context it goes to.
  */
@@ -23,7 +23,7 @@ export function ManifestEditor({
   useChanges(spaces.changes);
   const copy = copies.get(uri);
   const text = copy?.text ?? "";
-  const home = parseUntitledUri(uri)?.space;
+  const home = parseManifestUri(uri)?.space;
   const target = copy?.target;
   const resources = useResources(discovery, target ?? home ?? "");
   // The schema is asked of a kind the cluster serves, not of each prefix of one being typed.

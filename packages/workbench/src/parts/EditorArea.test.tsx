@@ -12,7 +12,7 @@ import { createMockBackend } from "@twigo/protocol/testing";
 import { Changes } from "../changes";
 import type { SessionState } from "../editors/registry";
 import { useActionRoom } from "../react";
-import { testWorkbench } from "../testing";
+import { nameOf, testWorkbench } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 import { STRIP_KEPT, TAB_MAX, TITLE_FLOOR } from "./strip";
 
@@ -29,7 +29,11 @@ const BROKEN = {
       data: [
         {
           type: "leaf",
-          data: { id: "1", views: ["note://a"], activeView: "note://a" },
+          data: {
+            id: "1",
+            views: ["twigo://prod-eu/note/a"],
+            activeView: "twigo://prod-eu/note/a",
+          },
           size: 100,
         },
       ],
@@ -39,7 +43,9 @@ const BROKEN = {
     height: 100,
     orientation: "HORIZONTAL",
   },
-  panels: { "note://a": { id: "note://a", view: {} } },
+  panels: {
+    "twigo://prod-eu/note/a": { id: "twigo://prod-eu/note/a", view: {} },
+  },
 } as unknown as SerializedDockview;
 
 test("a saved layout that does not load is reported and leaves an empty area that works", async () => {
@@ -48,8 +54,8 @@ test("a saved layout that does not load is reported and leaves an empty area tha
   const report = vi.spyOn(workbench, "report");
   workbench.editors.register({
     id: "test.note",
-    scheme: "note",
-    title: (uri) => uri.host,
+    kind: "note",
+    title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
   });
   workbench.spaces.update("prod-eu", (state) => ({
@@ -60,12 +66,12 @@ test("a saved layout that does not load is reported and leaves an empty area tha
   expect(report).toHaveBeenCalledOnce();
   expect(document.querySelectorAll(".dv-tab")).toHaveLength(0);
   act(() => {
-    workbench.editors.open("note://b");
+    workbench.editors.open("twigo://prod-eu/note/b");
   });
   expect(
     [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
   ).toEqual(["b"]);
-  expect(screen.getByText("body of note://b")).toBeTruthy();
+  expect(screen.getByText("body of twigo://prod-eu/note/b")).toBeTruthy();
 });
 
 const GRID = {
@@ -74,7 +80,11 @@ const GRID = {
     data: [
       {
         type: "leaf",
-        data: { id: "1", views: ["note://a"], activeView: "note://a" },
+        data: {
+          id: "1",
+          views: ["twigo://prod-eu/note/a"],
+          activeView: "twigo://prod-eu/note/a",
+        },
         size: 100,
       },
     ],
@@ -94,7 +104,12 @@ test.each([
         ...GRID,
         root: {
           ...GRID.root,
-          data: [{ type: "leaf", data: { id: "1", views: "note://a" } }],
+          data: [
+            {
+              type: "leaf",
+              data: { id: "1", views: "twigo://prod-eu/note/a" },
+            },
+          ],
         },
       },
       panels: {},
@@ -107,7 +122,7 @@ test.each([
   ["panels that are no record", { grid: GRID, panels: [] }],
   [
     "a panel with no id",
-    { grid: GRID, panels: { "note://a": { title: "a" } } },
+    { grid: GRID, panels: { "twigo://prod-eu/note/a": { title: "a" } } },
   ],
 ])(
   "a stored layout with %s is left out, and the space opens on the default area",
@@ -124,8 +139,8 @@ test.each([
     const report = vi.spyOn(workbench, "report");
     workbench.editors.register({
       id: "test.note",
-      scheme: "note",
-      title: (uri) => uri.host,
+      kind: "note",
+      title: nameOf,
       component: ({ uri }) => <p>body of {uri}</p>,
     });
     expect(workbench.spaces.state("prod-eu").editors).toBeUndefined();
@@ -133,7 +148,7 @@ test.each([
     expect(report).not.toHaveBeenCalled();
     expect(document.querySelectorAll(".dv-tab")).toHaveLength(0);
     act(() => {
-      workbench.editors.open("note://b");
+      workbench.editors.open("twigo://prod-eu/note/b");
     });
     expect(
       [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
@@ -141,85 +156,91 @@ test.each([
   },
 );
 
-test("a saved editor whose URI does not parse is left out of the restored layout and of what the space keeps, and the log is told", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
-  vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const workbench = await testWorkbench();
-  const invoke = vi.spyOn(workbench.backend, "invoke");
-  workbench.editors.register({
-    id: "test.note",
-    scheme: "note",
-    title: (uri) => uri.host,
-    component: ({ uri }) => <p>body of {uri}</p>,
-    actions: () => <p>note actions</p>,
-  });
-  const first = render(<WorkbenchView workbench={workbench} />);
-  act(() => {
-    workbench.editors.open("note://a", { preview: false });
-    workbench.editors.open("note://b", { preview: false });
-  });
-  first.unmount();
-  const saved = JSON.parse(
-    JSON.stringify(workbench.spaces.state("prod-eu").editors)
-      .split("note://b")
-      .join("stale"),
-  ) as SerializedDockview;
-  workbench.spaces.update("prod-eu", (state) => ({
-    ...state,
-    editors: saved,
-  }));
-  render(<WorkbenchView workbench={workbench} />);
-  expect(screen.queryByText("Editor area crashed")).toBeNull();
-  expect(
-    [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
-  ).toEqual(["a"]);
-  expect(screen.getByText("body of note://a")).toBeTruthy();
-  expect(screen.getByText("note actions")).toBeTruthy();
-  expect(
-    JSON.stringify(workbench.spaces.state("prod-eu").editors),
-  ).not.toContain("stale");
-  expect(
-    invoke.mock.calls.filter(([command]) => command === "diagnostics_log"),
-  ).toEqual([
-    [
-      "diagnostics_log",
-      {
-        level: "warn",
-        message: "left out a saved editor whose URI does not parse",
-        stack: null,
-        source: "layout",
-      },
-    ],
-  ]);
-});
+test.each(["stale", "note://b"])(
+  "a saved editor whose address is %s, which does not parse, is left out of the restored layout and of what the space keeps, and the log is told",
+  async (stale) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const workbench = await testWorkbench();
+    const invoke = vi.spyOn(workbench.backend, "invoke");
+    workbench.editors.register({
+      id: "test.note",
+      kind: "note",
+      title: nameOf,
+      component: ({ uri }) => <p>body of {uri}</p>,
+      actions: () => <p>note actions</p>,
+    });
+    const first = render(<WorkbenchView workbench={workbench} />);
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/note/a", { preview: false });
+      workbench.editors.open("twigo://prod-eu/note/b", { preview: false });
+    });
+    first.unmount();
+    const saved = JSON.parse(
+      JSON.stringify(workbench.spaces.state("prod-eu").editors)
+        .split("twigo://prod-eu/note/b")
+        .join(stale),
+    ) as SerializedDockview;
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      editors: saved,
+    }));
+    render(<WorkbenchView workbench={workbench} />);
+    expect(screen.queryByText("Editor area crashed")).toBeNull();
+    expect(
+      [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
+    ).toEqual(["a"]);
+    expect(screen.getByText("body of twigo://prod-eu/note/a")).toBeTruthy();
+    expect(screen.getByText("note actions")).toBeTruthy();
+    expect(
+      JSON.stringify(workbench.spaces.state("prod-eu").editors),
+    ).not.toContain(stale);
+    expect(
+      invoke.mock.calls.filter(([command]) => command === "diagnostics_log"),
+    ).toEqual([
+      [
+        "diagnostics_log",
+        {
+          level: "warn",
+          message: "left out a saved editor whose URI does not parse",
+          stack: null,
+          source: "layout",
+        },
+      ],
+    ]);
+  },
+);
 
 test("a tab whose title ends in what tells tabs apart cuts it in the middle past the floor, unless the middle measures 2em or less, and keeps the last part of its name, any other title is left whole for the end to cut", async () => {
   const workbench = await testWorkbench();
   workbench.editors.register({
     id: "test.note",
-    scheme: "note",
-    title: (uri) => uri.host,
+    kind: "note",
+    title: nameOf,
     titleEndTells: true,
     component: ({ uri }) => <p>body of {uri}</p>,
   });
   workbench.editors.register({
     id: "test.list",
-    scheme: "list",
-    title: (uri) => uri.host,
+    kind: "list",
+    title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
   });
   render(<WorkbenchView workbench={workbench} />);
   act(() => {
-    workbench.editors.open("note://auth-api-1tvckat-tszk7", {
+    workbench.editors.open("twigo://prod-eu/note/auth-api-1tvckat-tszk7", {
       preview: false,
     });
-    workbench.editors.open("note://auth-api-1tv-tszk7", {
+    workbench.editors.open("twigo://prod-eu/note/auth-api-1tv-tszk7", {
       preview: false,
     });
-    workbench.editors.open("list://validating-webhook-configurations", {
-      preview: false,
-    });
-    workbench.editors.open("note://pods", { preview: false });
+    workbench.editors.open(
+      "twigo://prod-eu/list/validating-webhook-configurations",
+      {
+        preview: false,
+      },
+    );
+    workbench.editors.open("twigo://prod-eu/note/pods", { preview: false });
   });
   const title = (text: string) => {
     const found = [...document.querySelectorAll(".dv-tab [data-preview]")].find(
@@ -252,15 +273,15 @@ test("a session's tab says how the session stands: nothing while it runs, a puls
   const changes = new Changes();
   workbench.editors.register({
     id: "test.job",
-    scheme: "job",
-    title: (uri) => uri.host,
+    kind: "job",
+    title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
-    session: { changes, state: (uri) => states.get(new URL(uri).host) },
+    session: { changes, state: (uri) => states.get(nameOf(new URL(uri))) },
   });
   render(<WorkbenchView workbench={workbench} />);
   act(() => {
     for (const host of states.keys()) {
-      workbench.editors.open(`job://${host}`, { preview: false });
+      workbench.editors.open(`twigo://prod-eu/job/${host}`, { preview: false });
     }
   });
   const tab = (host: string) => {
@@ -310,8 +331,8 @@ test("an empty editor area shows the first watermark whose when holds, else its 
   const workbench = await testWorkbench();
   workbench.editors.register({
     id: "test.note",
-    scheme: "note",
-    title: (uri) => uri.host,
+    kind: "note",
+    title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
   });
   render(<WorkbenchView workbench={workbench} />);
@@ -337,11 +358,11 @@ test("an empty editor area shows the first watermark whose when holds, else its 
   expect(screen.queryByText("Go to resource")).toBeNull();
 
   act(() => {
-    workbench.editors.open("note://a");
+    workbench.editors.open("twigo://prod-eu/note/a");
   });
   expect(screen.queryByText("home of prod-eu")).toBeNull();
   act(() => {
-    workbench.editors.close("note://a");
+    workbench.editors.close("twigo://prod-eu/note/a");
   });
   expect(screen.getByText("home of prod-eu")).toBeTruthy();
 });
@@ -392,7 +413,10 @@ function fakeResizes() {
 test("a group's actions get the strip's width less its tabs, the space before and between them, the overflow button and the space after them, as the tabs come and go and the strip resizes", async () => {
   const resizes = fakeResizes();
   let strip = 900;
-  const tabs: Record<string, number> = { "note://a": 120, "note://b": 220 };
+  const tabs: Record<string, number> = {
+    "twigo://prod-eu/note/a": 120,
+    "twigo://prod-eu/note/b": 220,
+  };
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get(this: HTMLElement) {
@@ -411,20 +435,20 @@ test("a group's actions get the strip's width less its tabs, the space before an
     const workbench = await testWorkbench();
     workbench.editors.register({
       id: "test.note",
-      scheme: "note",
-      title: (uri) => uri.host,
+      kind: "note",
+      title: nameOf,
       component: ({ uri }) => <p>body of {uri}</p>,
       actions: Room,
     });
     render(<WorkbenchView workbench={workbench} />);
     act(() => {
-      workbench.editors.open("note://a", { preview: false });
+      workbench.editors.open("twigo://prod-eu/note/a", { preview: false });
     });
     await act(() => Promise.resolve());
     expect(screen.getByText("room 742")).toBeTruthy();
 
     act(() => {
-      workbench.editors.open("note://b", { preview: false });
+      workbench.editors.open("twigo://prod-eu/note/b", { preview: false });
     });
     await act(() => Promise.resolve());
     expect(screen.getByText("room 520")).toBeTruthy();
@@ -434,7 +458,7 @@ test("a group's actions get the strip's width less its tabs, the space before an
     expect(screen.getByText("room 320")).toBeTruthy();
 
     act(() => {
-      workbench.editors.close("note://b");
+      workbench.editors.close("twigo://prod-eu/note/b");
     });
     await act(() => Promise.resolve());
     expect(screen.getByText("room 542")).toBeTruthy();
@@ -464,14 +488,14 @@ test("a strip as wide as what it keeps besides its actions, and a stage of their
     const workbench = await testWorkbench();
     workbench.editors.register({
       id: "test.note",
-      scheme: "note",
-      title: (uri) => uri.host,
+      kind: "note",
+      title: nameOf,
       component: ({ uri }) => <p>body of {uri}</p>,
       actions: Room,
     });
     render(<WorkbenchView workbench={workbench} />);
     act(() => {
-      workbench.editors.open("note://a", { preview: false });
+      workbench.editors.open("twigo://prod-eu/note/a", { preview: false });
     });
     await act(() => Promise.resolve());
     expect(screen.getByText("room 300")).toBeTruthy();
@@ -490,29 +514,32 @@ test("a group's actions belong to the editor they are for: another editor of the
   const workbench = await testWorkbench();
   workbench.editors.register({
     id: "test.note",
-    scheme: "note",
-    title: (uri) => uri.host,
+    kind: "note",
+    title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
     actions: OwnState,
   });
   render(<WorkbenchView workbench={workbench} />);
   act(() => {
-    workbench.editors.open("note://a", { preview: false });
+    workbench.editors.open("twigo://prod-eu/note/a", { preview: false });
   });
   await act(() => Promise.resolve());
-  expect(screen.getByText("actions of note://a")).toBeTruthy();
+  expect(screen.getByText("actions of twigo://prod-eu/note/a")).toBeTruthy();
   act(() => {
-    workbench.editors.open("note://b", { preview: false });
+    workbench.editors.open("twigo://prod-eu/note/b", { preview: false });
   });
   await act(() => Promise.resolve());
-  expect(screen.getByText("actions of note://b")).toBeTruthy();
-  expect(screen.queryByText("actions of note://a")).toBeNull();
+  expect(screen.getByText("actions of twigo://prod-eu/note/b")).toBeTruthy();
+  expect(screen.queryByText("actions of twigo://prod-eu/note/a")).toBeNull();
 });
 
 test("each measure brings the active tab back into view by the tab list's own scroll, and scrolls nothing else", async () => {
   const resizes = fakeResizes();
   const into = vi.spyOn(Element.prototype, "scrollIntoView");
-  const left: Record<string, number> = { "note://a": 0, "note://b": 400 };
+  const left: Record<string, number> = {
+    "twigo://prod-eu/note/a": 0,
+    "twigo://prod-eu/note/b": 400,
+  };
   Object.defineProperty(HTMLElement.prototype, "offsetLeft", {
     configurable: true,
     get(this: HTMLElement) {
@@ -535,15 +562,15 @@ test("each measure brings the active tab back into view by the tab list's own sc
     const workbench = await testWorkbench();
     workbench.editors.register({
       id: "test.note",
-      scheme: "note",
-      title: (uri) => uri.host,
+      kind: "note",
+      title: nameOf,
       component: ({ uri }) => <p>body of {uri}</p>,
       actions: Room,
     });
     render(<WorkbenchView workbench={workbench} />);
     act(() => {
-      workbench.editors.open("note://a", { preview: false });
-      workbench.editors.open("note://b", { preview: false });
+      workbench.editors.open("twigo://prod-eu/note/a", { preview: false });
+      workbench.editors.open("twigo://prod-eu/note/b", { preview: false });
     });
     await act(() => Promise.resolve());
     const list = document.querySelector(".dv-tabs-container");
@@ -574,19 +601,23 @@ test("a tab's tooltip is what its editor says now, asked each time it opens, and
     let scope = "payments";
     workbench.editors.register({
       id: "test.note",
-      scheme: "note",
-      title: (uri) => uri.host,
-      tooltip: (uri) => (uri.host === "a" ? `prod-eu › ${scope}` : undefined),
+      kind: "note",
+      title: nameOf,
+      tooltip: (uri) =>
+        nameOf(uri) === "a" ? `prod-eu › ${scope}` : undefined,
       component: ({ uri }) => <p>body of {uri}</p>,
     });
     render(<WorkbenchView workbench={workbench} />);
     act(() => {
-      workbench.editors.open("note://a");
-      workbench.editors.open("note://b");
+      workbench.editors.open("twigo://prod-eu/note/a");
+      workbench.editors.open("twigo://prod-eu/note/b");
     });
     const hover = async (uri: string) => {
       const tab = [...document.querySelectorAll(".dv-tab")]
-        .find((each) => each.textContent === uri.slice("note://".length))
+        .find(
+          (each) =>
+            each.textContent === uri.slice("twigo://prod-eu/note/".length),
+        )
         ?.querySelector("[data-slot=tooltip-trigger]");
       if (!tab) throw new Error(`no tab for ${uri}`);
       fireEvent.pointerMove(tab, { pointerType: "mouse" });
@@ -606,17 +637,17 @@ test("a tab's tooltip is what its editor says now, asked each time it opens, and
       await act(() => vi.advanceTimersByTimeAsync(400));
     };
 
-    await hover("note://a");
+    await hover("twigo://prod-eu/note/a");
     expect(shown()).toEqual(["prod-eu › payments"]);
     await dismiss();
     expect(shown()).toEqual([]);
 
     scope = "checkout";
-    await hover("note://a");
+    await hover("twigo://prod-eu/note/a");
     expect(shown()).toEqual(["prod-eu › checkout"]);
     await dismiss();
 
-    await hover("note://b");
+    await hover("twigo://prod-eu/note/b");
     expect(shown()).toEqual([]);
   } finally {
     vi.useRealTimers();
@@ -630,14 +661,14 @@ async function tabWithTooltip() {
   vi.useFakeTimers();
   workbench.editors.register({
     id: "test.note",
-    scheme: "note",
-    title: (uri) => uri.host,
+    kind: "note",
+    title: nameOf,
     tooltip: () => "prod-eu › payments",
     component: ({ uri }) => <p>body of {uri}</p>,
   });
   render(<WorkbenchView workbench={workbench} />);
   act(() => {
-    workbench.editors.open("note://a");
+    workbench.editors.open("twigo://prod-eu/note/a");
   });
   const tab = document.querySelector(".dv-tab [data-slot=tooltip-trigger]");
   if (!tab) throw new Error("no tab");

@@ -3,7 +3,7 @@ import * as v from "valibot";
 import type { LogTarget } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
-import { LOGS_SCHEME, logsUri, parseLogsUri } from "../uri";
+import { LOGS_KIND, logsUri, parseLogsUri } from "../uri";
 import { logsKind } from "./entries";
 import { LogsEditor } from "./LogsEditor";
 import type { LogsTab, LogsTabs } from "./state";
@@ -25,9 +25,8 @@ export function registerLogs(
 
   editors.register({
     id: "kube.logs",
-    scheme: LOGS_SCHEME,
+    kind: LOGS_KIND,
     area: "panel",
-    space: (uri) => parseLogsUri(uri.href)?.space,
     title: (uri) => {
       const input = parseLogsUri(uri.href);
       return input
@@ -53,7 +52,7 @@ export function registerLogs(
     keys.set(
       "logsReopenable",
       space !== undefined &&
-        editors.lastClosed(space.id, LOGS_SCHEME) !== undefined,
+        editors.lastClosed(space.id, LOGS_KIND) !== undefined,
     );
   };
   editors.changes.subscribe(syncReopenable);
@@ -66,7 +65,7 @@ export function registerLogs(
     enablement: "logsReopenable",
     run: () => {
       const space = spaces.active;
-      if (space) editors.reopen(space.id, LOGS_SCHEME);
+      if (space) editors.reopen(space.id, LOGS_KIND);
     },
   });
   menus.append("panel/empty", {

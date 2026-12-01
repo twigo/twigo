@@ -20,7 +20,7 @@ import {
 } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
 import { notify, Toaster } from "@twigo/ui";
-import { inWorkbench, testWorkbench, toastWords } from "../testing";
+import { inWorkbench, nameOf, testWorkbench, toastWords } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 import { COUNTING_DOWN, UNDOABLE, type Outcome } from "./service";
 
@@ -175,8 +175,8 @@ test("a dialog's close gives the focus back to what held it, else to the active 
   const { workbench } = asked;
   workbench.editors.register({
     id: "test.field",
-    scheme: "field",
-    title: (uri) => uri.host,
+    kind: "field",
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
     focus: (uri) => {
       document.querySelector<HTMLElement>(`[aria-label="${uri}"]`)?.focus();
@@ -195,7 +195,7 @@ test("a dialog's close gives the focus back to what held it, else to the active 
   expect(document.activeElement).toBe(before);
 
   act(() => {
-    workbench.editors.open("field://a");
+    workbench.editors.open("twigo://prod-eu/field/a");
   });
   before.focus();
   vi.spyOn(workbench.backend, "invoke").mockResolvedValueOnce({
@@ -210,7 +210,9 @@ test("a dialog's close gives the focus back to what held it, else to the active 
   });
   await act(() => vi.advanceTimersByTimeAsync(0));
   await next;
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 
   before.disabled = false;
   vi.spyOn(workbench.backend, "invoke").mockResolvedValueOnce({

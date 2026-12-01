@@ -4,7 +4,7 @@ import type { ShellKind, ShellTarget } from "@twigo/protocol";
 import type { QuickPickItem, StatusEntry, Workbench } from "@twigo/workbench";
 import { useChanges } from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
-import { EXEC_SCHEME, execUri, parseExecUri, type ExecInput } from "../uri";
+import { EXEC_KIND, execUri, parseExecUri, type ExecInput } from "../uri";
 import { ExecActions } from "./ExecActions";
 import { ExecEditor } from "./ExecEditor";
 import { watchClose } from "../xterm/closed";
@@ -52,9 +52,8 @@ export function registerExec(
   });
   editors.register({
     id: "kube.exec",
-    scheme: EXEC_SCHEME,
+    kind: EXEC_KIND,
     area: "panel",
-    space: (uri) => parseExecUri(uri.href)?.space,
     title: (uri) => {
       const input = parseExecUri(uri.href);
       return input ? execTitle(input) : uri.href;

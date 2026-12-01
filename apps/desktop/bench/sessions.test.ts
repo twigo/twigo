@@ -255,7 +255,7 @@ function fake({
       driveSessions(workbench as never, probe, {
         space: "s",
         context: CONTEXT,
-        list: "k8s-list://s/v1/pods",
+        list: "twigo://s/list/v1/pods",
         rows: ROWS,
         target,
         write: (name, value) => {
@@ -275,7 +275,7 @@ test("the sessions open in the order a person opens them, through the friction t
     "k8s.forward.open",
     "pick 8080",
     "k8s.terminal.new",
-    "open k8s-list://s/v1/pods",
+    "open twigo://s/list/v1/pods",
   ]);
   expect(bench.confirmed()).toBeUndefined();
   expect(bench.written[0]).toEqual([

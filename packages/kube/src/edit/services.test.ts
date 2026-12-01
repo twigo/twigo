@@ -10,7 +10,7 @@ test("an editor that closes loses its buffer and keeps its copy", async () => {
   const listener = onClose.mock.calls[0]?.[0];
   if (!listener) throw new Error("the edits do not listen for a close");
 
-  const uri = "k8s://dev//v1/configmaps/default/settings";
+  const uri = "twigo://dev/object//v1/configmaps/default/settings";
   const dispose = vi.fn();
   edits.copies.edit(uri, "data: {}\n", {
     space: "dev",

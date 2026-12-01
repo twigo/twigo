@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import type { DockviewApi, IDockviewPanel } from "dockview-react";
 import { Changes } from "../changes";
 import { isTypingTarget, type ContextKeys } from "../contextkey/service";
+import { parseAddress, SHARE } from "./address";
 
 export interface EditorProps {
   readonly uri: string;
@@ -21,13 +22,14 @@ export interface SessionStates {
 }
 
 /**
- * An editor pane for a URI scheme (ARCHITECTURE 4.3). The resolver takes the
- * provider with the highest priority, as VS Code's editor resolver does.
+ * An editor pane for a kind of address (ARCHITECTURE 4.3). The resolver takes
+ * the provider with the highest priority, as VS Code's editor resolver does.
  */
 export interface EditorProvider {
   /** Also the `editor.type` context key. */
   readonly id: string;
-  readonly scheme: string;
+  /** The `<kind>` of the addresses it opens; `share` is the workbench's own. */
+  readonly kind: string;
   readonly priority?: number;
   /** Where its editors open; the editor area by default. */
   readonly area?: Area;
@@ -36,12 +38,6 @@ export interface EditorProvider {
   readonly titleEndTells?: boolean;
   /** What the tab's tooltip says: where the editor's subject is, from its context down. */
   readonly tooltip?: (uri: URL) => string | undefined;
-  /**
-   * The space whose dock the editor belongs in, if it belongs to one: an
-   * editor of another space than the one shown waits for that space's dock
-   * rather than land in this one's.
-   */
-  readonly space?: (uri: URL) => string | undefined;
   /** For an editor that is a session, such as logs or a shell: what its tab says of how the session stands. */
   readonly session?: SessionStates;
   /** The tab's icon, which may depend on the URI (the kind of a list). */
@@ -104,7 +100,7 @@ const LAYERS =
 /** An editor the person closed, as {@link Editors.dismiss} remembers it. */
 interface Closed {
   readonly uri: string;
-  readonly scheme: string;
+  readonly kind: string;
   readonly space: string | undefined;
   readonly reopen: (() => void) | undefined;
 }
@@ -160,6 +156,7 @@ export class Editors {
   ) {}
 
   register(provider: EditorProvider): () => void {
+    if (provider.kind === SHARE) throw new Error(`${SHARE} is not a kind`);
     this.#providers.add(provider);
     this.changes.emit();
     return () => {
@@ -169,11 +166,11 @@ export class Editors {
   }
 
   resolve(uri: string): EditorProvider | undefined {
-    if (!URL.canParse(uri)) return undefined;
-    const scheme = new URL(uri).protocol.slice(0, -1);
+    const address = parseAddress(uri);
+    if (!address || address.shared) return undefined;
     let best: EditorProvider | undefined;
     for (const provider of this.#providers) {
-      if (provider.scheme !== scheme) continue;
+      if (provider.kind !== address.kind) continue;
       if (!best || (provider.priority ?? 0) > (best.priority ?? 0))
         best = provider;
     }
@@ -289,7 +286,7 @@ export class Editors {
     if (!provider) throw new Error(`no editor opens ${uri}`);
     this.#leaving.delete(uri);
     const area = provider.area ?? "editor";
-    const space = provider.space?.(new URL(uri));
+    const space = parseAddress(uri)?.space;
     if (space !== undefined && this.#spaces.get(area) !== space) {
       this.#waiting.set(uri, { space, area, options });
       return;
@@ -419,7 +416,7 @@ export class Editors {
       return;
     }
     const provider = this.resolve(uri);
-    const space = provider?.space?.(new URL(uri));
+    const space = provider && parseAddress(uri)?.space;
     const area = provider?.area ?? "editor";
     if (space !== undefined && this.#spaces.get(area) !== space) {
       this.#leaving.set(uri, { space, area });
@@ -446,8 +443,8 @@ export class Editors {
         ...this.#closing.filter((closed) => closed.uri !== uri),
         {
           uri,
-          scheme: provider.scheme,
-          space: provider.space?.(new URL(uri)),
+          kind: provider.kind,
+          space: parseAddress(uri)?.space,
           reopen: provider.keep?.(uri),
         },
       ].slice(-CLOSED_LIMIT);
@@ -473,16 +470,16 @@ export class Editors {
   }
 
   /**
-   * The editor the person closed last in a space, whose scheme is `scheme`
-   * when one is given, unless it is open again.
+   * The editor the person closed last in a space, whose kind is `kind` when
+   * one is given, unless it is open again.
    */
-  lastClosed(space: string, scheme?: string): string | undefined {
-    return this.#lastClosed(space, scheme)?.uri;
+  lastClosed(space: string, kind?: string): string | undefined {
+    return this.#lastClosed(space, kind)?.uri;
   }
 
   /** Brings back what {@link lastClosed} tells of, if there is one. */
-  reopen(space: string, scheme?: string): void {
-    const closed = this.#lastClosed(space, scheme);
+  reopen(space: string, kind?: string): void {
+    const closed = this.#lastClosed(space, kind);
     if (!closed) return;
     this.#closing.splice(this.#closing.indexOf(closed), 1);
     if (closed.reopen) closed.reopen();
@@ -607,11 +604,11 @@ export class Editors {
     return false;
   }
 
-  #lastClosed(space: string, scheme?: string): Closed | undefined {
+  #lastClosed(space: string, kind?: string): Closed | undefined {
     const found = this.#closing.filter(
       (closed) =>
         (closed.space === undefined || closed.space === space) &&
-        (scheme === undefined || closed.scheme === scheme) &&
+        (kind === undefined || closed.kind === kind) &&
         !this.#find(closed.uri),
     );
     return found[found.length - 1];

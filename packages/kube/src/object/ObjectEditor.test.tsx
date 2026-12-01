@@ -34,8 +34,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const DEPLOYMENT = "k8s://prod-eu/apps/v1/deployments/payments/payments-api";
-const POD = "k8s://prod-eu//v1/pods/payments/payments-api-7f9c8d6b5-h8lbx";
+const DEPLOYMENT =
+  "twigo://prod-eu/object/apps/v1/deployments/payments/payments-api";
+const POD =
+  "twigo://prod-eu/object//v1/pods/payments/payments-api-7f9c8d6b5-h8lbx";
 
 async function openEditor(
   uri: string,
@@ -109,7 +111,9 @@ describe("from 900 px of the editor's own width", () => {
       .find(({ pod, at }) => at !== null && pod.name.length > at);
     if (!generated) throw new Error("prod-eu has a pod with a generated name");
     const { pod, at } = generated;
-    await openEditor(`k8s://prod-eu//v1/pods/${pod.namespace}/${pod.name}`);
+    await openEditor(
+      `twigo://prod-eu/object//v1/pods/${pod.namespace}/${pod.name}`,
+    );
     narrowHeaderCopies(layout, page("Pod"));
     const name = within(page("Pod")).getByRole("heading");
     expect(name.textContent).toContain(pod.name);
@@ -211,7 +215,7 @@ describe("in the full page", () => {
     );
     await settle(2);
     expect(workbench.editors.active).toMatch(
-      /^k8s:\/\/prod-eu\/apps\/v1\/deployments\//,
+      /^twigo:\/\/prod-eu\/object\/apps\/v1\/deployments\//,
     );
   });
 
@@ -497,7 +501,7 @@ describe("one header on every view", () => {
     const job = cluster.cronJobs[0];
     if (!node || !job) throw new Error("prod-eu has a node and a cron job");
     const nodes = changing();
-    await openEditor(`k8s://prod-eu//v1/nodes/${node}`, nodes.backend);
+    await openEditor(`twigo://prod-eu/object//v1/nodes/${node}`, nodes.backend);
     expect(verbs("Node")).toContain("Cordon");
     nodes.change((overview) =>
       printing(overview, { Status: "Ready,SchedulingDisabled" }),
@@ -511,7 +515,7 @@ describe("one header on every view", () => {
     cleanup();
     const jobs = changing();
     await openEditor(
-      `k8s://prod-eu/batch/v1/cronjobs/${job.namespace}/${job.name}`,
+      `twigo://prod-eu/object/batch/v1/cronjobs/${job.namespace}/${job.name}`,
       jobs.backend,
     );
     expect(verbs("CronJob")).toContain("Suspend");

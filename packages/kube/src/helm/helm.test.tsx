@@ -47,7 +47,7 @@ const rowOf = (name: string, namespace: string) => {
 };
 
 test("the list draws each release as a row of Helm's columns, and says why one cannot be read in place of its status", async () => {
-  await openList(createMockBackend("ready"), "helm-list://prod-eu");
+  await openList(createMockBackend("ready"), "twigo://prod-eu/helm-list");
   const headers = screen
     .getAllByRole("columnheader")
     .map((header) => header.textContent);
@@ -75,7 +75,7 @@ test("the list draws each release as a row of Helm's columns, and says why one c
 });
 
 test("a pending status is cut at its last dash where its column narrows: the tail stays whole, and the word is in its tooltip", async () => {
-  await openList(createMockBackend("ready"), "helm-list://prod-eu");
+  await openList(createMockBackend("ready"), "twigo://prod-eu/helm-list");
   const word = within(rowOf("stuck", "auth")).getByTitle("pending-upgrade");
   const [head, tail] = [...word.children];
   expect(head?.textContent).toBe("pending-");
@@ -121,7 +121,7 @@ function failingRequests(...names: readonly string[]): Backend {
 test("a release whose request failed keeps the label's status and tone, with a mark that says the request failed", async () => {
   await openList(
     failingRequests("payments/alpha", "payments/epsilon"),
-    "helm-list://prod-eu",
+    "twigo://prod-eu/helm-list",
   );
   for (const [name, status] of [
     ["alpha", "deployed"],
@@ -142,7 +142,7 @@ test("a release whose request failed keeps the label's status and tone, with a m
 });
 
 test("a release that cannot be read counts as failing in the health filter and the status bar, and its filter shows it", async () => {
-  await openList(createMockBackend("ready"), "helm-list://prod-eu");
+  await openList(createMockBackend("ready"), "twigo://prod-eu/helm-list");
   const health = (name: string) =>
     screen.getByRole("button", { name: new RegExp(`^${name}`) });
   expect(health("Failing").textContent).toBe("Failing2");
@@ -159,7 +159,7 @@ test("a release that cannot be read counts as failing in the health filter and t
 });
 
 test("a refused list names the Secrets Helm keeps its releases in, and offers to choose namespaces", async () => {
-  await openList(createMockBackend("forbidden"), "helm-list://prod-eu");
+  await openList(createMockBackend("forbidden"), "twigo://prod-eu/helm-list");
   expect(document.body.textContent).toContain(
     "These credentials may not list Secrets in every namespace at once, which Helm keeps its releases in.",
   );
@@ -243,29 +243,29 @@ test("what a person revealed belongs to one epoch of a view and goes with anothe
   const states = new ReleaseStates();
   const part = { kind: "notes" } as const;
   const answer = { part, value: "secret", binary: false };
-  states.reveal("helm://a", 2, answer);
-  expect([...states.shown("helm://a", 2).values()]).toEqual([answer]);
-  expect(states.shown("helm://a", 3).size).toBe(0);
-  expect(states.shown("helm://b", 2).size).toBe(0);
-  states.hide("helm://a", 2, [JSON.stringify(part)]);
-  expect(states.shown("helm://a", 2).size).toBe(0);
+  states.reveal("twigo://a/helm", 2, answer);
+  expect([...states.shown("twigo://a/helm", 2).values()]).toEqual([answer]);
+  expect(states.shown("twigo://a/helm", 3).size).toBe(0);
+  expect(states.shown("twigo://b/helm", 2).size).toBe(0);
+  states.hide("twigo://a/helm", 2, [JSON.stringify(part)]);
+  expect(states.shown("twigo://a/helm", 2).size).toBe(0);
 
-  states.reveal("helm://a", 2, answer);
-  states.leave("helm://a", 2);
-  expect(states.shown("helm://a", 2).size).toBe(0);
-  states.reveal("helm://a", 2, answer);
-  states.leave("helm://a", 3);
-  expect(states.shown("helm://a", 2).size).toBe(1);
-  states.closed("helm://a");
-  expect(states.shown("helm://a", 2).size).toBe(0);
+  states.reveal("twigo://a/helm", 2, answer);
+  states.leave("twigo://a/helm", 2);
+  expect(states.shown("twigo://a/helm", 2).size).toBe(0);
+  states.reveal("twigo://a/helm", 2, answer);
+  states.leave("twigo://a/helm", 3);
+  expect(states.shown("twigo://a/helm", 2).size).toBe(1);
+  states.closed("twigo://a/helm");
+  expect(states.shown("twigo://a/helm", 2).size).toBe(0);
 
-  states.mark("helm://a", 7, [1, 2], true);
-  expect([...states.marks("helm://a", 7)]).toEqual([1, 2]);
-  expect(states.marks("helm://a", 8).size).toBe(0);
-  states.leave("helm://a", 7);
-  expect([...states.marks("helm://a", 7)]).toEqual([1, 2]);
-  states.closed("helm://a");
-  expect(states.marks("helm://a", 7).size).toBe(0);
+  states.mark("twigo://a/helm", 7, [1, 2], true);
+  expect([...states.marks("twigo://a/helm", 7)]).toEqual([1, 2]);
+  expect(states.marks("twigo://a/helm", 8).size).toBe(0);
+  states.leave("twigo://a/helm", 7);
+  expect([...states.marks("twigo://a/helm", 7)]).toEqual([1, 2]);
+  states.closed("twigo://a/helm");
+  expect(states.marks("twigo://a/helm", 7).size).toBe(0);
 });
 
 test("Copy helm Command prints what helm prints for the view shown, with the context and the namespace", () => {
@@ -340,7 +340,10 @@ test("a comparison of two revisions asks the core once, however often the editor
   });
   await settle(6);
   expect(compares).toBe(1);
-  for (const other of ["helm-list://prod-eu", "k8s-list://prod-eu/v1/pods"]) {
+  for (const other of [
+    "twigo://prod-eu/helm-list",
+    "twigo://prod-eu/list/v1/pods",
+  ]) {
     act(() => {
       workbench.editors.open(other, { preview: false });
     });

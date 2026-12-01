@@ -219,7 +219,7 @@ async function openEditor(workbench: Workbench, uri: string): Promise<number> {
 }
 
 export function podsUri(space: string): string {
-  return `k8s-list://${space}/v1/pods`;
+  return `twigo://${space}/list/v1/pods`;
 }
 
 /** Opens the space's pod list: from the click to its first rows painted. */

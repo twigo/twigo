@@ -33,8 +33,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const POD = "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
-const OTHER_POD = "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-x";
+const POD = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
+const OTHER_POD = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-x";
 
 async function stopped(uri: string, scenario: MockScenario = "objectPanicked") {
   const mock = createMockBackend(scenario);

@@ -8,9 +8,9 @@ import {
   listUri,
   logsUri,
   objectUri,
-  pfUri,
+  forwardUri,
   terminalUri,
-  untitledUri,
+  manifestUri,
 } from "./uri";
 
 beforeEach(() => {
@@ -42,12 +42,12 @@ test("a tab's title is cut in the middle where its end is a name or a port, and 
       }),
     ),
   ).toBe(true);
-  expect(endTells(pfUri({ space, id: 1 }))).toBe(true);
+  expect(endTells(forwardUri({ space, id: 1 }))).toBe(true);
   expect(endTells(diffUri({ kind: "server", editor: objectUri(pod) }))).toBe(
     true,
   );
 
   expect(endTells(listUri({ space, gvr: PODS }))).toBe(false);
   expect(endTells(terminalUri({ space, n: 1 }))).toBe(false);
-  expect(endTells(untitledUri({ space, n: 1 }))).toBe(false);
+  expect(endTells(manifestUri({ space, n: 1 }))).toBe(false);
 });

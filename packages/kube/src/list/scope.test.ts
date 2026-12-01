@@ -3,7 +3,7 @@ import { testWorkbench } from "@twigo/workbench/testing";
 import { parseListUri } from "../uri";
 import { namespacesOf, whereWords } from "./scope";
 
-const PODS = "k8s-list://prod-eu/v1/pods";
+const PODS = "twigo://prod-eu/list/v1/pods";
 
 function input(uri: string) {
   const parsed = parseListUri(uri);

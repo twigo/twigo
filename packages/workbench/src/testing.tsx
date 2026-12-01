@@ -43,6 +43,11 @@ export function inWorkbench(workbench: Workbench) {
   );
 }
 
+/** The title a test editor takes: the last segment of its address's path. */
+export function nameOf(uri: URL): string {
+  return uri.pathname.slice(uri.pathname.lastIndexOf("/") + 1);
+}
+
 /** The URIs of the editors whose tabs an area shows, by the panel id dockview gives each tab. */
 export function tabsIn(area: Area): string[] {
   const panel = document.querySelector('[aria-label="Panel"]');

@@ -7,7 +7,14 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { click, stripOf, tabOf, tabsIn, testWorkbench } from "../testing";
+import {
+  click,
+  nameOf,
+  stripOf,
+  tabOf,
+  tabsIn,
+  testWorkbench,
+} from "../testing";
 import type { Workbench } from "../services";
 import { WorkbenchView } from "../WorkbenchView";
 
@@ -17,9 +24,8 @@ async function mounted() {
   const workbench = await testWorkbench();
   const unregister = workbench.editors.register({
     id: "test.note",
-    scheme: "note",
-    title: (uri) => uri.host,
-    space: (uri) => uri.searchParams.get("space") ?? undefined,
+    kind: "note",
+    title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
   });
   render(
@@ -40,28 +46,28 @@ async function mounted() {
 test("opening a URI shows its editor and makes it the active one", async () => {
   const { workbench, editors, tabs } = await mounted();
   act(() => {
-    editors.open("note://first");
+    editors.open("twigo://prod-eu/note/first");
   });
   expect(tabs()).toEqual([{ title: "first", preview: "false" }]);
-  expect(screen.getByText("body of note://first")).toBeTruthy();
-  expect(editors.active).toBe("note://first");
+  expect(screen.getByText("body of twigo://prod-eu/note/first")).toBeTruthy();
+  expect(editors.active).toBe("twigo://prod-eu/note/first");
   expect(workbench.keys.lookup(null)("editor.type")).toBe("test.note");
 });
 
 test("a preview replaces the previous preview, and pinning keeps it", async () => {
   const { editors, tabs } = await mounted();
   act(() => {
-    editors.open("note://a", { preview: true });
+    editors.open("twigo://prod-eu/note/a", { preview: true });
   });
   act(() => {
-    editors.open("note://b", { preview: true });
+    editors.open("twigo://prod-eu/note/b", { preview: true });
   });
   expect(tabs()).toEqual([{ title: "b", preview: "true" }]);
   act(() => {
-    editors.pin("note://b");
+    editors.pin("twigo://prod-eu/note/b");
   });
   act(() => {
-    editors.open("note://c", { preview: true });
+    editors.open("twigo://prod-eu/note/c", { preview: true });
   });
   expect(tabs()).toEqual([
     { title: "b", preview: "false" },
@@ -72,13 +78,13 @@ test("a preview replaces the previous preview, and pinning keeps it", async () =
 test("opening an open URI focuses it; opening it for good pins it", async () => {
   const { editors, tabs } = await mounted();
   act(() => {
-    editors.open("note://a", { preview: true });
-    editors.open("note://b");
+    editors.open("twigo://prod-eu/note/a", { preview: true });
+    editors.open("twigo://prod-eu/note/b");
   });
   act(() => {
-    editors.open("note://a");
+    editors.open("twigo://prod-eu/note/a");
   });
-  expect(editors.active).toBe("note://a");
+  expect(editors.active).toBe("twigo://prod-eu/note/a");
   expect(tabs()).toEqual([
     { title: "a", preview: "false" },
     { title: "b", preview: "false" },
@@ -91,23 +97,23 @@ test("an editor with changes of its own is pinned and marked, also when it opens
     document.querySelectorAll('[role="img"][aria-label="Unsaved changes"]')
       .length;
   act(() => {
-    editors.open("note://a", { preview: true });
+    editors.open("twigo://prod-eu/note/a", { preview: true });
   });
   act(() => {
-    editors.setDirty("note://a", true);
+    editors.setDirty("twigo://prod-eu/note/a", true);
   });
   expect(tabs()).toEqual([{ title: "a", preview: "false" }]);
   expect(marks()).toBe(1);
   act(() => {
-    editors.open("note://b", { preview: true });
+    editors.open("twigo://prod-eu/note/b", { preview: true });
   });
   expect(tabs().map(({ title }) => title)).toEqual(["a", "b"]);
   act(() => {
-    editors.close("note://a");
+    editors.close("twigo://prod-eu/note/a");
   });
   expect(marks()).toBe(0);
   act(() => {
-    editors.open("note://a", { preview: true });
+    editors.open("twigo://prod-eu/note/a", { preview: true });
   });
   expect(tabs()).toEqual([
     { title: "b", preview: "true" },
@@ -115,7 +121,7 @@ test("an editor with changes of its own is pinned and marked, also when it opens
   ]);
   expect(marks()).toBe(1);
   act(() => {
-    editors.setDirty("note://a", false);
+    editors.setDirty("twigo://prod-eu/note/a", false);
   });
   expect(marks()).toBe(0);
 });
@@ -123,7 +129,7 @@ test("an editor with changes of its own is pinned and marked, also when it opens
 test("each space keeps its own editors", async () => {
   const { workbench, editors, tabs } = await mounted();
   act(() => {
-    editors.open("note://prod");
+    editors.open("twigo://prod-eu/note/prod");
   });
   act(() => {
     workbench.spaces.select("staging");
@@ -139,17 +145,17 @@ test("each space keeps its own editors", async () => {
 test("an editor of another space never lands in the dock of the one shown, and opens once its space is", async () => {
   const { workbench, editors, tabs } = await mounted();
   act(() => {
-    editors.open("note://later?space=staging");
-    editors.open("note://here?space=prod-eu");
+    editors.open("twigo://staging/note/later");
+    editors.open("twigo://prod-eu/note/here");
   });
   expect(tabs()).toEqual([{ title: "here", preview: "false" }]);
-  expect(editors.active).toBe("note://here?space=prod-eu");
+  expect(editors.active).toBe("twigo://prod-eu/note/here");
 
   act(() => {
     workbench.spaces.select("staging");
   });
   expect(tabs()).toEqual([{ title: "later", preview: "false" }]);
-  expect(editors.active).toBe("note://later?space=staging");
+  expect(editors.active).toBe("twigo://staging/note/later");
 
   act(() => {
     workbench.spaces.select("prod-eu");
@@ -160,7 +166,7 @@ test("an editor of another space never lands in the dock of the one shown, and o
 test("an editor waiting for a space that does not come next is forgotten", async () => {
   const { workbench, editors, tabs } = await mounted();
   act(() => {
-    editors.open("note://later?space=staging");
+    editors.open("twigo://staging/note/later");
   });
   act(() => {
     workbench.spaces.select("dev");
@@ -180,13 +186,13 @@ test("an editor that waited for a space and is forgotten is reported closed, and
   const closed: string[] = [];
   editors.onClose((uri) => closed.push(uri));
   act(() => {
-    editors.open("note://opens?space=staging");
-    editors.open("note://forgotten?space=dev");
+    editors.open("twigo://staging/note/opens");
+    editors.open("twigo://dev/note/forgotten");
   });
   act(() => {
     workbench.spaces.select("staging");
   });
-  expect(closed).toEqual(["note://forgotten?space=dev"]);
+  expect(closed).toEqual(["twigo://dev/note/forgotten"]);
 });
 
 test("an editor that waited for a space and is forgotten is reported closed only if that space's layout does not hold it", async () => {
@@ -197,19 +203,19 @@ test("an editor that waited for a space and is forgotten is reported closed only
     workbench.spaces.select("staging");
   });
   act(() => {
-    editors.open("note://kept?space=staging");
+    editors.open("twigo://staging/note/kept");
   });
   act(() => {
     workbench.spaces.select("prod-eu");
   });
   act(() => {
-    editors.open("note://kept?space=staging");
-    editors.open("note://gone?space=staging");
+    editors.open("twigo://staging/note/kept");
+    editors.open("twigo://staging/note/gone");
   });
   act(() => {
     workbench.spaces.select("dev");
   });
-  expect(closed).toEqual(["note://gone?space=staging"]);
+  expect(closed).toEqual(["twigo://staging/note/gone"]);
 
   act(() => {
     workbench.spaces.select("staging");
@@ -225,14 +231,14 @@ test("a close for an editor of another space reaches its dock when that space is
     workbench.spaces.select("staging");
   });
   act(() => {
-    editors.open("note://dead?space=staging");
-    editors.open("note://kept?space=staging");
+    editors.open("twigo://staging/note/dead");
+    editors.open("twigo://staging/note/kept");
   });
   act(() => {
     workbench.spaces.select("prod-eu");
   });
   act(() => {
-    editors.close("note://dead?space=staging");
+    editors.close("twigo://staging/note/dead");
   });
   expect(closed).toEqual([]);
 
@@ -243,7 +249,7 @@ test("a close for an editor of another space reaches its dock when that space is
     workbench.spaces.select("staging");
   });
   expect(tabs()).toEqual([{ title: "kept", preview: "false" }]);
-  expect(closed).toEqual(["note://dead?space=staging"]);
+  expect(closed).toEqual(["twigo://staging/note/dead"]);
 });
 
 test("opening an editor again withdraws a close that waits for its space, and closing one withdraws an open", async () => {
@@ -252,16 +258,16 @@ test("opening an editor again withdraws a close that waits for its space, and cl
     workbench.spaces.select("staging");
   });
   act(() => {
-    editors.open("note://again?space=staging");
+    editors.open("twigo://staging/note/again");
   });
   act(() => {
     workbench.spaces.select("prod-eu");
   });
   act(() => {
-    editors.close("note://again?space=staging");
-    editors.open("note://again?space=staging");
-    editors.open("note://never?space=staging");
-    editors.close("note://never?space=staging");
+    editors.close("twigo://staging/note/again");
+    editors.open("twigo://staging/note/again");
+    editors.open("twigo://staging/note/never");
+    editors.close("twigo://staging/note/never");
   });
   act(() => {
     workbench.spaces.select("staging");
@@ -273,31 +279,35 @@ test("closing the editor that holds the keyboard focus gives it to the editor th
   const { workbench, editors } = await mounted();
   workbench.editors.register({
     id: "test.field",
-    scheme: "field",
-    title: (uri) => uri.host,
+    kind: "field",
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
   });
   act(() => {
-    editors.open("field://a");
-    editors.open("field://b");
-    editors.open("field://c");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/field/b");
+    editors.open("twigo://prod-eu/field/c");
   });
   act(() => {
-    screen.getByLabelText("field://c").focus();
+    screen.getByLabelText("twigo://prod-eu/field/c").focus();
   });
 
   act(() => {
-    editors.close("field://a");
+    editors.close("twigo://prod-eu/field/a");
   });
-  expect(document.activeElement).toBe(screen.getByLabelText("field://c"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/c"),
+  );
 
   act(() => {
-    editors.close("field://c");
+    editors.close("twigo://prod-eu/field/c");
   });
-  expect(editors.active).toBe("field://b");
+  expect(editors.active).toBe("twigo://prod-eu/field/b");
   expect(document.activeElement).not.toBe(document.body);
   expect(
-    document.activeElement?.contains(screen.getByLabelText("field://b")),
+    document.activeElement?.contains(
+      screen.getByLabelText("twigo://prod-eu/field/b"),
+    ),
   ).toBe(true);
 });
 
@@ -305,14 +315,14 @@ test("closing a tab by its X or a middle click gives the focus to the editor tha
   const { workbench, editors } = await mounted();
   workbench.editors.register({
     id: "test.field",
-    scheme: "field",
-    title: (uri) => uri.host,
+    kind: "field",
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
   });
   act(() => {
-    editors.open("field://a");
-    editors.open("field://b");
-    editors.open("field://c");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/field/b");
+    editors.open("twigo://prod-eu/field/c");
   });
   const inGroup = (uri: string) =>
     document.activeElement !== document.body &&
@@ -325,19 +335,19 @@ test("closing a tab by its X or a middle click gives the focus to the editor tha
   act(() => {
     fireEvent.click(x);
   });
-  expect(editors.active).toBe("field://b");
-  expect(inGroup("field://b")).toBe(true);
+  expect(editors.active).toBe("twigo://prod-eu/field/b");
+  expect(inGroup("twigo://prod-eu/field/b")).toBe(true);
 
   act(() => {
-    screen.getByLabelText("field://b").focus();
+    screen.getByLabelText("twigo://prod-eu/field/b").focus();
   });
   const tab = screen.getByRole("button", { name: "Close b" }).parentElement;
   if (!tab) throw new Error("no tab");
   act(() => {
     fireEvent(tab, new MouseEvent("auxclick", { button: 1, bubbles: true }));
   });
-  expect(editors.active).toBe("field://a");
-  expect(inGroup("field://a")).toBe(true);
+  expect(editors.active).toBe("twigo://prod-eu/field/a");
+  expect(inGroup("twigo://prod-eu/field/a")).toBe(true);
 });
 
 async function elapse() {
@@ -349,8 +359,8 @@ async function elapse() {
 function withFields(workbench: Workbench) {
   workbench.editors.register({
     id: "test.field",
-    scheme: "field",
-    title: (uri) => uri.host,
+    kind: "field",
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
     focus: (uri) => {
       document.querySelector<HTMLElement>(`[aria-label="${uri}"]`)?.focus();
@@ -362,54 +372,60 @@ test("a click on a tab shows its editor and gives it the focus through the edito
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("field://b");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/field/b");
   });
   act(() => {
-    screen.getByLabelText("field://b").focus();
+    screen.getByLabelText("twigo://prod-eu/field/b").focus();
   });
 
-  click(tabOf("field://a"));
+  click(tabOf("twigo://prod-eu/field/a"));
   await elapse();
-  expect(editors.active).toBe("field://a");
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(editors.active).toBe("twigo://prod-eu/field/a");
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 
   act(() => {
-    screen.getByLabelText("field://a").blur();
+    screen.getByLabelText("twigo://prod-eu/field/a").blur();
   });
-  click(tabOf("field://b"));
+  click(tabOf("twigo://prod-eu/field/b"));
   await elapse();
-  expect(editors.active).toBe("field://b");
-  expect(document.activeElement).toBe(screen.getByLabelText("field://b"));
+  expect(editors.active).toBe("twigo://prod-eu/field/b");
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/b"),
+  );
 });
 
 test("a click on the tab of the active editor gives it the focus it lost", async () => {
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   act(() => {
-    screen.getByLabelText("field://a").focus();
+    screen.getByLabelText("twigo://prod-eu/field/a").focus();
   });
   act(() => {
-    screen.getByLabelText("field://a").blur();
+    screen.getByLabelText("twigo://prod-eu/field/a").blur();
   });
   expect(document.activeElement).toBe(document.body);
-  click(tabOf("field://a"));
+  click(tabOf("twigo://prod-eu/field/a"));
   await elapse();
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 });
 
 test("a click on a tab whose editor holds no focus of its own leaves the focus on its group", async () => {
   const { editors } = await mounted();
   act(() => {
-    editors.open("note://a");
-    editors.open("note://b");
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/note/b");
   });
-  click(tabOf("note://a"));
+  click(tabOf("twigo://prod-eu/note/a"));
   await elapse();
-  expect(editors.active).toBe("note://a");
+  expect(editors.active).toBe("twigo://prod-eu/note/a");
   const group = document.querySelector(".dv-groupview");
   expect(group?.contains(document.activeElement)).toBe(true);
 });
@@ -418,21 +434,25 @@ test("pressing a tab's X does not activate its tab before the click closes it", 
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("field://b");
-    editors.open("field://c");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/field/b");
+    editors.open("twigo://prod-eu/field/c");
   });
   act(() => {
-    screen.getByLabelText("field://c").focus();
+    screen.getByLabelText("twigo://prod-eu/field/c").focus();
   });
   const x = screen.getByRole("button", { name: "Close a" });
   fireEvent.pointerDown(x, { button: 0 });
   fireEvent.mouseDown(x, { button: 0 });
   await elapse();
-  expect(editors.active).toBe("field://c");
-  expect(document.activeElement).toBe(screen.getByLabelText("field://c"));
+  expect(editors.active).toBe("twigo://prod-eu/field/c");
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/c"),
+  );
   fireEvent.click(x);
-  expect(document.querySelector('[data-tab-panel-id="field://a"]')).toBeNull();
+  expect(
+    document.querySelector('[data-tab-panel-id="twigo://prod-eu/field/a"]'),
+  ).toBeNull();
 });
 
 const NATIVE_CONTROLS = "button, select, input, textarea, [contenteditable]";
@@ -450,28 +470,33 @@ test("an accessibility press on a tab shows its editor like a click and closes n
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("field://b");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/field/b");
   });
   act(() => {
-    screen.getByLabelText("field://b").focus();
+    screen.getByLabelText("twigo://prod-eu/field/b").focus();
   });
-  pressByAccessibility(tabOf("field://a"));
+  pressByAccessibility(tabOf("twigo://prod-eu/field/a"));
   await elapse();
-  expect(tabsIn("editor")).toEqual(["field://a", "field://b"]);
-  expect(editors.active).toBe("field://a");
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(tabsIn("editor")).toEqual([
+    "twigo://prod-eu/field/a",
+    "twigo://prod-eu/field/b",
+  ]);
+  expect(editors.active).toBe("twigo://prod-eu/field/a");
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 });
 
 test("a click on a preview tab shows its editor and leaves it a preview", async () => {
   const { editors, tabs } = await mounted();
   act(() => {
-    editors.open("note://a", { preview: true });
-    editors.open("note://b");
+    editors.open("twigo://prod-eu/note/a", { preview: true });
+    editors.open("twigo://prod-eu/note/b");
   });
-  click(tabOf("note://a"));
+  click(tabOf("twigo://prod-eu/note/a"));
   await elapse();
-  expect(editors.active).toBe("note://a");
+  expect(editors.active).toBe("twigo://prod-eu/note/a");
   expect(tabs()).toEqual([
     { title: "a", preview: "true" },
     { title: "b", preview: "false" },
@@ -482,32 +507,36 @@ test("a click with another button than the left does not activate the tab", asyn
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("field://b");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/field/b");
   });
   act(() => {
-    screen.getByLabelText("field://b").focus();
+    screen.getByLabelText("twigo://prod-eu/field/b").focus();
   });
-  fireEvent.mouseDown(tabOf("field://a"), { button: 2 });
+  fireEvent.mouseDown(tabOf("twigo://prod-eu/field/a"), { button: 2 });
   await elapse();
-  expect(editors.active).toBe("field://b");
-  expect(document.activeElement).toBe(screen.getByLabelText("field://b"));
+  expect(editors.active).toBe("twigo://prod-eu/field/b");
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/b"),
+  );
 });
 
 test("a click on the empty part of the tab strip keeps the focus in the editor that holds it", async () => {
   const { workbench, editors } = await mounted();
   withFields(workbench);
   act(() => {
-    editors.open("field://a");
-    editors.open("field://b");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/field/b");
   });
   act(() => {
-    screen.getByLabelText("field://b").focus();
+    screen.getByLabelText("twigo://prod-eu/field/b").focus();
   });
   click(stripOf("editor"));
   await elapse();
-  expect(document.activeElement).toBe(screen.getByLabelText("field://b"));
-  expect(editors.active).toBe("field://b");
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/b"),
+  );
+  expect(editors.active).toBe("twigo://prod-eu/field/b");
 });
 
 test("a click on the empty part of a group's tab strip gives the focus to that group's active editor, as VS Code's title does", async () => {
@@ -516,7 +545,7 @@ test("a click on the empty part of a group's tab strip gives the focus to that g
   const outside = document.createElement("input");
   document.body.append(outside);
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   act(() => {
     outside.focus();
@@ -524,7 +553,9 @@ test("a click on the empty part of a group's tab strip gives the focus to that g
   expect(document.activeElement).toBe(outside);
   click(stripOf("editor"));
   await elapse();
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
   outside.remove();
 });
 
@@ -533,33 +564,40 @@ test("opening, moving or a space shown gives the active group the focus that fel
   const focused: string[] = [];
   workbench.editors.register({
     id: "test.field",
-    scheme: "field",
-    title: (uri) => uri.host,
+    kind: "field",
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
     focus: (uri) => {
       focused.push(uri);
     },
   });
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   act(() => {
-    screen.getByLabelText("field://a").focus();
+    screen.getByLabelText("twigo://prod-eu/field/a").focus();
   });
   act(() => {
-    editors.open("field://b");
+    editors.open("twigo://prod-eu/field/b");
   });
   expect(document.activeElement).not.toBe(document.body);
-  expect(focused).toEqual(["field://a", "field://b"]);
+  expect(focused).toEqual([
+    "twigo://prod-eu/field/a",
+    "twigo://prod-eu/field/b",
+  ]);
 
   act(() => {
     (document.activeElement as HTMLElement).blur();
   });
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   expect(document.activeElement).not.toBe(document.body);
-  expect(focused).toEqual(["field://a", "field://b", "field://a"]);
+  expect(focused).toEqual([
+    "twigo://prod-eu/field/a",
+    "twigo://prod-eu/field/b",
+    "twigo://prod-eu/field/a",
+  ]);
 
   act(() => {
     editors.moveActive("right");
@@ -589,16 +627,16 @@ test("a focus that fell to a group, as after a diff tab took it, goes to the edi
   const focused: string[] = [];
   workbench.editors.register({
     id: "test.field",
-    scheme: "field",
-    title: (uri) => uri.host,
+    kind: "field",
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
     focus: (uri) => {
       focused.push(uri);
     },
   });
   act(() => {
-    editors.open("field://a");
-    editors.open("field://b");
+    editors.open("twigo://prod-eu/field/a");
+    editors.open("twigo://prod-eu/field/b");
   });
   focused.length = 0;
   const group = document.querySelector<HTMLElement>(".dv-groupview");
@@ -606,28 +644,28 @@ test("a focus that fell to a group, as after a diff tab took it, goes to the edi
   expect(document.activeElement).toBe(group);
 
   act(() => {
-    editors.close("field://b");
+    editors.close("twigo://prod-eu/field/b");
   });
-  expect(focused).toEqual(["field://a"]);
+  expect(focused).toEqual(["twigo://prod-eu/field/a"]);
 });
 
 test("a field outside the editors keeps its focus when an editor opens, whether the person asked or not", async () => {
   const { workbench, editors } = await mounted();
   workbench.editors.register({
     id: "test.field",
-    scheme: "field",
-    title: (uri) => uri.host,
+    kind: "field",
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
   });
   const outside = document.createElement("input");
   document.body.append(outside);
   outside.focus();
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   expect(document.activeElement).toBe(outside);
   act(() => {
-    editors.open("field://b", { preserveFocus: true });
+    editors.open("twigo://prod-eu/field/b", { preserveFocus: true });
   });
   expect(document.activeElement).toBe(outside);
   outside.remove();
@@ -638,16 +676,16 @@ async function apart() {
   const focused: string[] = [];
   mount.workbench.editors.register({
     id: "test.field",
-    scheme: "field",
-    title: (uri) => uri.host,
+    kind: "field",
+    title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
     focus: (uri) => {
       focused.push(uri);
     },
   });
   act(() => {
-    mount.editors.open("field://a");
-    mount.editors.open("field://b");
+    mount.editors.open("twigo://prod-eu/field/a");
+    mount.editors.open("twigo://prod-eu/field/b");
   });
   act(() => {
     void mount.workbench.commands.execute(
@@ -656,10 +694,10 @@ async function apart() {
     );
   });
   act(() => {
-    mount.editors.open("field://c");
+    mount.editors.open("twigo://prod-eu/field/c");
   });
   act(() => {
-    screen.getByLabelText("field://a").focus();
+    screen.getByLabelText("twigo://prod-eu/field/a").focus();
   });
   focused.length = 0;
   return { ...mount, focused };
@@ -668,20 +706,22 @@ async function apart() {
 test("an open the person asked for gives its editor the focus an editor on screen held", async () => {
   const { editors, focused } = await apart();
   act(() => {
-    editors.open("field://b");
+    editors.open("twigo://prod-eu/field/b");
   });
-  expect(editors.active).toBe("field://b");
-  expect(focused).toEqual(["field://b"]);
+  expect(editors.active).toBe("twigo://prod-eu/field/b");
+  expect(focused).toEqual(["twigo://prod-eu/field/b"]);
 });
 
 test("an open that comes on its own leaves the focus of an editor on screen where it is", async () => {
   const { editors, focused } = await apart();
   act(() => {
-    editors.open("field://b", { preserveFocus: true });
+    editors.open("twigo://prod-eu/field/b", { preserveFocus: true });
   });
-  expect(editors.active).toBe("field://b");
+  expect(editors.active).toBe("twigo://prod-eu/field/b");
   expect(focused).toEqual([]);
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 });
 
 test("an open that comes on its own takes a focus that fell to the dock's own elements, such as a click on a bar's button in WebKit", async () => {
@@ -692,18 +732,20 @@ test("an open that comes on its own takes a focus that fell to the dock's own el
   container?.focus();
   expect(document.activeElement).toBe(container);
   act(() => {
-    editors.open("field://b", { preserveFocus: true });
+    editors.open("twigo://prod-eu/field/b", { preserveFocus: true });
   });
-  expect(focused).toEqual(["field://b"]);
+  expect(focused).toEqual(["twigo://prod-eu/field/b"]);
 });
 
 test("an open of an editor that already holds the focus leaves it where it is", async () => {
   const { editors, focused } = await apart();
   act(() => {
-    editors.open("field://a");
+    editors.open("twigo://prod-eu/field/a");
   });
   expect(focused).toEqual([]);
-  expect(document.activeElement).toBe(screen.getByLabelText("field://a"));
+  expect(document.activeElement).toBe(
+    screen.getByLabelText("twigo://prod-eu/field/a"),
+  );
 });
 
 test("a pick that quick access gave the focus back to before the editor opened still gives the editor the focus", async () => {
@@ -714,14 +756,14 @@ test("a pick that quick access gave the focus back to before the editor opened s
     help: "Go",
     items: () => [{ id: "b", label: "b" }],
     accept: (item) => {
-      editors.open(`field://${item.id}`);
+      editors.open(`twigo://prod-eu/field/${item.id}`);
     },
   });
   act(() => {
     workbench.quickAccess.show("go ");
   });
   await act(() => workbench.quickAccess.accept({ id: "b", label: "b" }));
-  expect(focused).toEqual(["field://b"]);
+  expect(focused).toEqual(["twigo://prod-eu/field/b"]);
 });
 
 test("closing an editor says so, while moving it or switching spaces does not", async () => {
@@ -729,8 +771,8 @@ test("closing an editor says so, while moving it or switching spaces does not", 
   const closed: string[] = [];
   editors.onClose((uri) => closed.push(uri));
   act(() => {
-    editors.open("note://a");
-    editors.open("note://b");
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/note/b");
   });
   act(() => {
     void workbench.commands.execute(
@@ -751,26 +793,85 @@ test("closing an editor says so, while moving it or switching spaces does not", 
   });
   expect(closed).toEqual([]);
   act(() => {
-    editors.close("note://b");
+    editors.close("twigo://prod-eu/note/b");
   });
-  expect(closed).toEqual(["note://b"]);
+  expect(closed).toEqual(["twigo://prod-eu/note/b"]);
 });
 
 test("a URI nothing opens, or one that does not parse, fails loudly", async () => {
   const { editors } = await mounted();
   expect(() => {
-    editors.open("nowhere://x");
-  }).toThrow("no editor opens nowhere://x");
+    editors.open("twigo://prod-eu/nowhere/x");
+  }).toThrow("no editor opens twigo://prod-eu/nowhere/x");
   expect(editors.resolve("stale")).toBeUndefined();
   expect(() => {
     editors.open("stale");
   }).toThrow("no editor opens stale");
 });
 
+test("an editor of no space opens in whichever space is shown, and a shared link opens nothing", async () => {
+  const { workbench, editors } = await mounted();
+  workbench.editors.register({
+    id: "test.extension",
+    kind: "extension",
+    title: nameOf,
+    component: ({ uri }) => <p>body of {uri}</p>,
+  });
+  act(() => {
+    workbench.spaces.select("staging");
+  });
+  act(() => {
+    editors.open("twigo:///extension/acme");
+  });
+  expect(editors.active).toBe("twigo:///extension/acme");
+  const shared = "twigo:///share/note/a?cluster=https%3A%2F%2Fapi.example.com";
+  expect(editors.resolve(shared)).toBeUndefined();
+  expect(() => {
+    editors.open(shared);
+  }).toThrow(`no editor opens ${shared}`);
+});
+
+test("share is no kind an editor can register", async () => {
+  const { workbench } = await mounted();
+  expect(() =>
+    workbench.editors.register({
+      id: "test.share",
+      kind: "share",
+      title: nameOf,
+      component: () => null,
+    }),
+  ).toThrow("share is not a kind");
+});
+
+test("the editor closed last is looked up and reopened by its kind", async () => {
+  const { workbench, editors } = await mounted();
+  workbench.editors.register({
+    id: "test.field",
+    kind: "field",
+    title: nameOf,
+    component: ({ uri }) => <p>body of {uri}</p>,
+  });
+  act(() => {
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/field/b");
+  });
+  act(() => {
+    editors.dismiss("twigo://prod-eu/note/a");
+    editors.dismiss("twigo://prod-eu/field/b");
+  });
+  expect(editors.lastClosed("prod-eu")).toBe("twigo://prod-eu/field/b");
+  expect(editors.lastClosed("prod-eu", "note")).toBe("twigo://prod-eu/note/a");
+  act(() => {
+    editors.reopen("prod-eu", "note");
+  });
+  expect(editors.active).toBe("twigo://prod-eu/note/a");
+  expect(editors.lastClosed("prod-eu", "note")).toBeUndefined();
+});
+
 test("the editor commands work on a restored editor nothing opens", async () => {
   const { workbench, editors, tabs, unregister } = await mounted();
   act(() => {
-    editors.open("note://a", { preview: true });
+    editors.open("twigo://prod-eu/note/a", { preview: true });
   });
   act(() => {
     workbench.spaces.select("staging");
@@ -797,8 +898,8 @@ test("a title an editor sets as it mounts in a restored layout reaches its tab",
   let renamed = false;
   workbench.editors.register({
     id: "test.late",
-    scheme: "late",
-    title: (uri) => uri.host,
+    kind: "late",
+    title: nameOf,
     component: function Late({ uri }) {
       useEffect(() => {
         if (renamed) workbench.editors.setTitle(uri, "Renamed");
@@ -808,12 +909,12 @@ test("a title an editor sets as it mounts in a restored layout reaches its tab",
   });
   render(<WorkbenchView workbench={workbench} />);
   act(() => {
-    workbench.editors.open("late://a");
+    workbench.editors.open("twigo://prod-eu/late/a");
   });
   await act(() => Promise.resolve());
   cleanup();
   renamed = true;
   render(<WorkbenchView workbench={workbench} />);
-  expect(workbench.editors.title("late://a")).toBe("Renamed");
+  expect(workbench.editors.title("twigo://prod-eu/late/a")).toBe("Renamed");
   expect(document.querySelector(".dv-tab")?.textContent).toBe("Renamed");
 });

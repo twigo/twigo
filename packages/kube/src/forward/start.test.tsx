@@ -18,7 +18,7 @@ import type { Workbench } from "@twigo/workbench";
 import { confirmAsking } from "@twigo/workbench/testing";
 import { openList, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { pfUri } from "../uri";
+import { forwardUri } from "../uri";
 
 withScreenSize(1400);
 
@@ -148,7 +148,9 @@ test("f on a pod with one port asks which, and its pick starts the forward and o
     { target: asked, port: 8080, local: null },
   ]);
   await settle(6);
-  expect(workbench.editors.active).toBe(pfUri({ space: "prod-eu", id: 1 }));
+  expect(workbench.editors.active).toBe(
+    forwardUri({ space: "prod-eu", id: 1 }),
+  );
   expect(live()).toEqual([]);
 });
 
@@ -166,7 +168,9 @@ test("f on a Service with several ports asks which, the default first, each line
   expect(calls("forward_start")).toEqual([
     { target: GATEWAY, port: 9090, local: null },
   ]);
-  expect(workbench.editors.active).toBe(pfUri({ space: "prod-eu", id: 1 }));
+  expect(workbench.editors.active).toBe(
+    forwardUri({ space: "prod-eu", id: 1 }),
+  );
   expect(live()).toEqual([]);
 });
 
@@ -188,7 +192,7 @@ test("a port that is forwarded already goes to its forward, never to a second", 
   await first;
   await act(() => vi.advanceTimersByTimeAsync(READY_AFTER_MS + 100));
   act(() => {
-    workbench.editors.close(pfUri({ space: "prod-eu", id: 1 }));
+    workbench.editors.close(forwardUri({ space: "prod-eu", id: 1 }));
   });
   await settle(4);
 
@@ -199,7 +203,9 @@ test("a port that is forwarded already goes to its forward, never to a second", 
   await pick(workbench, "80");
   await again;
   expect(calls("forward_start")).toHaveLength(1);
-  expect(workbench.editors.active).toBe(pfUri({ space: "prod-eu", id: 1 }));
+  expect(workbench.editors.active).toBe(
+    forwardUri({ space: "prod-eu", id: 1 }),
+  );
 });
 
 test("f on a pod whose port is forwarded asks, shows it forwarded, and its pick goes to that forward, never a second", async () => {
@@ -209,7 +215,7 @@ test("f on a pod whose port is forwarded asks, shows it forwarded, and its pick 
   await settle(10);
   await pick(workbench, "8080");
   act(() => {
-    workbench.editors.close(pfUri({ space: "prod-eu", id: 1 }));
+    workbench.editors.close(forwardUri({ space: "prod-eu", id: 1 }));
   });
   await settle(4);
   act(() => {
@@ -220,7 +226,9 @@ test("f on a pod whose port is forwarded asks, shows it forwarded, and its pick 
   expect(workbench.quickAccess.session?.pick?.items[0]?.state).toBeDefined();
   await pick(workbench, "8080");
   expect(calls("forward_start")).toHaveLength(1);
-  expect(workbench.editors.active).toBe(pfUri({ space: "prod-eu", id: 1 }));
+  expect(workbench.editors.active).toBe(
+    forwardUri({ space: "prod-eu", id: 1 }),
+  );
 });
 
 test("⇧F is no key and Forward Port… no command, so a pod's key asks once and no other does", async () => {
@@ -238,10 +246,10 @@ test("⇧F is no key and Forward Port… no command, so a pod's key asks once an
 });
 
 test.each([
-  ["pods", "k8s-list://prod-eu/v1/pods", true],
-  ["deployments", "k8s-list://prod-eu/apps/v1/deployments", true],
-  ["jobs", "k8s-list://prod-eu/batch/v1/jobs", false],
-  ["events", "k8s-list://prod-eu/v1/events", false],
+  ["pods", "twigo://prod-eu/list/v1/pods", true],
+  ["deployments", "twigo://prod-eu/list/apps/v1/deployments", true],
+  ["jobs", "twigo://prod-eu/list/batch/v1/jobs", false],
+  ["events", "twigo://prod-eu/list/v1/events", false],
 ])(
   "f on the %s list is offered as its kind says, in the row's menu and on the key",
   async (_kind, uri, forwardable) => {
@@ -322,7 +330,9 @@ test.each([
     expect(calls("forward_ports")).toEqual([target]);
     expect(calls("forward_start")).toHaveLength(starts ? 1 : 0);
     if (starts) {
-      expect(workbench.editors.active).toBe(pfUri({ space: "prod-eu", id: 1 }));
+      expect(workbench.editors.active).toBe(
+        forwardUri({ space: "prod-eu", id: 1 }),
+      );
     } else {
       expect(live().join("\n")).toContain(
         `${kind} ${name} declares no TCP port to forward`,
@@ -363,22 +373,28 @@ test("the object editors of a Service and a workload offer Forward in their head
     return screen.queryByRole("button", { name: "Forward" }) !== null;
   };
   expect(
-    await titleHas("k8s://prod-eu//v1/services/payments/payments-gateway"),
+    await titleHas(
+      "twigo://prod-eu/object//v1/services/payments/payments-gateway",
+    ),
   ).toBe(true);
   expect(
-    await titleHas("k8s://prod-eu/apps/v1/deployments/payments/payments-api"),
+    await titleHas(
+      "twigo://prod-eu/object/apps/v1/deployments/payments/payments-api",
+    ),
   ).toBe(true);
-  expect(await titleHas("k8s://prod-eu//v1/configmaps/payments/settings")).toBe(
-    false,
-  );
-  expect(await titleHas("k8s://prod-eu//v1/nodes/prod-eu-node-1")).toBe(false);
+  expect(
+    await titleHas("twigo://prod-eu/object//v1/configmaps/payments/settings"),
+  ).toBe(false);
+  expect(
+    await titleHas("twigo://prod-eu/object//v1/nodes/prod-eu-node-1"),
+  ).toBe(false);
 });
 
 test("Forward in an object editor's header asks which port, and its pick starts that one", async () => {
   const { workbench, calls } = await listed();
   act(() => {
     workbench.editors.open(
-      "k8s://prod-eu/apps/v1/deployments/payments/payments-api",
+      "twigo://prod-eu/object/apps/v1/deployments/payments/payments-api",
     );
   });
   await settle(8);
@@ -421,7 +437,9 @@ test("a local port that is in use is not replaced: the toast offers the next, an
     { target: GATEWAY, port: 80, local: null },
     { target: GATEWAY, port: 80, local: 8081 },
   ]);
-  expect(workbench.editors.active).toBe(pfUri({ space: "prod-eu", id: 1 }));
+  expect(workbench.editors.active).toBe(
+    forwardUri({ space: "prod-eu", id: 1 }),
+  );
 });
 
 test("a start that fails opens its tab and says the target's own failure", async () => {
@@ -431,7 +449,9 @@ test("a start that fails opens its tab and says the target's own failure", async
   await pick(workbench, "80");
   await run;
   await act(() => vi.advanceTimersByTimeAsync(FAILS_AFTER_MS + 100));
-  expect(workbench.editors.active).toBe(pfUri({ space: "prod-eu", id: 1 }));
+  expect(workbench.editors.active).toBe(
+    forwardUri({ space: "prod-eu", id: 1 }),
+  );
   expect(live()[0]).toMatch(
     /^PEpayments-gateway:http → 8080 failed: pod \S+ refused the connection to port 8080: nothing listens on it/,
   );
@@ -600,7 +620,9 @@ test("two invocations at once ask once, and the pick makes one forward and one t
     () => undefined,
   );
   expect(forwards.map(({ id }) => id)).toEqual([1]);
-  expect(workbench.editors.active).toBe(pfUri({ space: "prod-eu", id: 1 }));
+  expect(workbench.editors.active).toBe(
+    forwardUri({ space: "prod-eu", id: 1 }),
+  );
   expect(
     document.querySelectorAll('[role="tab"][aria-label*="http → 8080"]'),
   ).toHaveLength(1);

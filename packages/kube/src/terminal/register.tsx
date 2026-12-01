@@ -4,7 +4,7 @@ import { spaceMark, type Workbench } from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
 import {
   parseTerminalUri,
-  TERMINAL_SCHEME,
+  TERMINAL_KIND,
   terminalUri,
   type TerminalInput,
 } from "../uri";
@@ -50,9 +50,8 @@ export function registerTerminals(
   });
   editors.register({
     id: "kube.terminal",
-    scheme: TERMINAL_SCHEME,
+    kind: TERMINAL_KIND,
     area: "panel",
-    space: (uri) => parseTerminalUri(uri.href)?.space,
     title: (uri) => {
       const input = parseTerminalUri(uri.href);
       return input ? terminalTitle(input) : uri.href;

@@ -159,7 +159,7 @@ afterEach(() => {
   fake.options.length = 0;
 });
 
-const URI = "k8s://dev//v1/configmaps/default/settings";
+const URI = "twigo://dev/object//v1/configmaps/default/settings";
 
 async function buffers() {
   const workbench = await testWorkbench("ready");
@@ -257,7 +257,7 @@ test("a focus asked of the editor goes to its view now, or to the one it gets, a
 
 test("an editor that is not on screen has no view, so a key typed into the one that is cannot reach its text", async () => {
   const copies = await buffers();
-  const OTHER = "k8s://dev//v1/configmaps/default/other";
+  const OTHER = "twigo://dev/object//v1/configmaps/default/other";
   const shown = (uri: string, on: boolean) => (
     <EditorShownContext.Provider value={on}>
       <YamlEditor uri={uri} text="a: 1" buffers={copies} />

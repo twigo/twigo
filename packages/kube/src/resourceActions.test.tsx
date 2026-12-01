@@ -34,7 +34,7 @@ afterEach(() => {
 test("l on a row opens its logs through k8s.logs.open", async () => {
   const workbench = await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/apps/v1/deployments",
+    "twigo://prod-eu/list/apps/v1/deployments",
   );
   const execute = vi.spyOn(workbench.commands, "execute");
   const main = screen.getAllByRole("grid")[0];
@@ -55,14 +55,14 @@ test("l on a row opens its logs through k8s.logs.open", async () => {
     }),
   );
   expect(tabsIn("panel")).toEqual([
-    expect.stringMatching(/^logs:\/\/prod-eu\/apps\/v1\/deployments\//),
+    expect.stringMatching(/^twigo:\/\/prod-eu\/logs\/apps\/v1\/deployments\//),
   ]);
 });
 
 test("s on a pod's row opens its shell through k8s.shell.open, and means nothing on a deployment's", async () => {
   const pods = await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/v1/pods",
+    "twigo://prod-eu/list/v1/pods",
   );
   const execute = vi.spyOn(pods.commands, "execute");
   const grid = screen.getAllByRole("grid")[0];
@@ -87,7 +87,7 @@ test("s on a pod's row opens its shell through k8s.shell.open, and means nothing
 
   const deployments = await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/apps/v1/deployments",
+    "twigo://prod-eu/list/apps/v1/deployments",
   );
   const other = vi.spyOn(deployments.commands, "execute");
   const list = screen.getAllByRole("grid")[0];
@@ -111,7 +111,7 @@ test("⌘⌫ on a row asks the bus to delete it, and its dialog names the cluste
   });
   await settle(2);
   act(() => {
-    workbench.editors.open("k8s-list://staging/v1/pods");
+    workbench.editors.open("twigo://staging/list/v1/pods");
   });
   await settle();
   const run = vi.spyOn(workbench.operations, "run");
@@ -196,7 +196,7 @@ test("a person RBAC lets only read sees the writes disabled", async () => {
   ] as const) {
     const workbench = await openInStaging(
       scenario,
-      "k8s-list://staging/apps/v1/deployments",
+      "twigo://staging/list/apps/v1/deployments",
     );
     const main = await selectFirst();
     const lookup = workbench.keys.lookup(main);
@@ -217,7 +217,7 @@ test("a person RBAC lets only read sees the writes disabled", async () => {
 test("⇧S asks for the replicas in quick access and scales to what is typed", async () => {
   const workbench = await openInStaging(
     "ready",
-    "k8s-list://staging/apps/v1/deployments",
+    "twigo://staging/list/apps/v1/deployments",
   );
   const run = vi
     .spyOn(workbench.operations, "run")
@@ -240,7 +240,10 @@ test("⇧S asks for the replicas in quick access and scales to what is typed", a
 });
 
 test("⌘⌫ with marked rows deletes those rows", async () => {
-  const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
+  const workbench = await openInStaging(
+    "ready",
+    "twigo://staging/list/v1/pods",
+  );
   const run = vi
     .spyOn(workbench.operations, "run")
     .mockResolvedValue({ state: "done" });
@@ -295,7 +298,10 @@ const INITIAL_REPEAT_MS = 500;
 const KEY_REPEAT_MS = 90;
 
 test("a held key asks about the row it moves to first, the row of its first repeat and the row it stops on, and about each row that it rests on", async () => {
-  const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
+  const workbench = await openInStaging(
+    "ready",
+    "twigo://staging/list/v1/pods",
+  );
   const invoke = vi.spyOn(workbench.backend, "invoke");
   const main = await selectFirst();
   invoke.mockClear();
@@ -339,7 +345,7 @@ test("a held key asks about the row it moves to first, the row of its first repe
 test("a move after the cursor rested asks at once, so a delete the cluster refuses is disabled before ⌘⌫ can send it", async () => {
   const workbench = await openInStaging(
     "viewer",
-    "k8s-list://staging/apps/v1/deployments",
+    "twigo://staging/list/apps/v1/deployments",
   );
   const run = vi
     .spyOn(workbench.operations, "run")
@@ -367,7 +373,7 @@ test("a move after the cursor rested asks at once, so a delete the cluster refus
 test("a list asks for its capability keys again when the catalog lists the contexts anew", async () => {
   const workbench = await openInStaging(
     "ready",
-    "k8s-list://staging/apps/v1/deployments",
+    "twigo://staging/list/apps/v1/deployments",
   );
   const invoke = vi.spyOn(workbench.backend, "invoke");
   await selectFirst();
@@ -388,7 +394,7 @@ test("a list asks for its capability keys again when the catalog lists the conte
 test("a Job that ended offers neither Suspend nor Resume", async () => {
   const workbench = await openInStaging(
     "ready",
-    "k8s-list://staging/batch/v1/jobs",
+    "twigo://staging/list/batch/v1/jobs",
   );
   const job = (state: Record<string, boolean>) => (key: string) =>
     ({
@@ -413,7 +419,10 @@ test("a Job that ended offers neither Suspend nor Resume", async () => {
 });
 
 test("the delete of marked rows asks for those rows, not the selected one", async () => {
-  const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
+  const workbench = await openInStaging(
+    "ready",
+    "twigo://staging/list/v1/pods",
+  );
   const asked: AccessQuery[] = [];
   let refused: string | null = null;
   reviews(workbench, (query) => {
@@ -439,7 +448,10 @@ test("the delete of marked rows asks for those rows, not the selected one", asyn
 });
 
 test("a row moved onto from one whose delete was refused may be deleted while its own review is out", async () => {
-  const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
+  const workbench = await openInStaging(
+    "ready",
+    "twigo://staging/list/v1/pods",
+  );
   let refused: string | null = null;
   let held = false;
   reviews(workbench, (query) => {
@@ -465,7 +477,10 @@ test("a row moved onto from one whose delete was refused may be deleted while it
 });
 
 test("marked rows marked again after their marks were cleared are asked about again", async () => {
-  const workbench = await openInStaging("ready", "k8s-list://staging/v1/pods");
+  const workbench = await openInStaging(
+    "ready",
+    "twigo://staging/list/v1/pods",
+  );
   const invoke = vi.spyOn(workbench.backend, "invoke");
   const main = await selectFirst();
   const marked = () =>
@@ -610,7 +625,7 @@ test("a write the context's mode holds, clicked in the details' row, reaches the
   const error = vi.spyOn(notify, "error");
   const workbench = await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/apps/v1/deployments",
+    "twigo://prod-eu/list/apps/v1/deployments",
   );
   const invoke = vi.spyOn(workbench.backend, "invoke");
   const subscribe = vi.spyOn(workbench.backend, "subscribe");
@@ -659,7 +674,7 @@ function twoOfANamespace(): [HTMLElement, HTMLElement] {
 test("a hovered row asks RBAC for itself: its refused verb draws enabled until the answer, then disabled with the reason, does not run, and draws no row of its namespace disabled", async () => {
   const workbench = await openInStaging(
     "ready",
-    "k8s-list://staging/apps/v1/deployments",
+    "twigo://staging/list/apps/v1/deployments",
   );
   const held: (() => void)[] = [];
   const asked: AccessQuery[] = [];
@@ -709,7 +724,7 @@ test("a hovered row asks RBAC for itself: its refused verb draws enabled until t
 test("a hovered row's refused verb is enabled again once the review asked again fails, as the details' is", async () => {
   const workbench = await openInStaging(
     "ready",
-    "k8s-list://staging/apps/v1/deployments",
+    "twigo://staging/list/apps/v1/deployments",
   );
   let answers = true;
   reviews(workbench, (query) =>
@@ -732,7 +747,7 @@ test("a hovered row's refused verb is enabled again once the review asked again 
 test("a hovered row's verb that another resource as a whole refuses is enabled again once the review asked again fails, as the details' is", async () => {
   const workbench = await openInStaging(
     "ready",
-    "k8s-list://staging/batch/v1/cronjobs",
+    "twigo://staging/list/batch/v1/cronjobs",
   );
   let answers = true;
   reviews(workbench, (query) =>
@@ -762,7 +777,7 @@ test("a hovered row's verb that another resource as a whole refuses is enabled a
 test("a hovered row's verb that another resource as a whole refuses draws disabled at once on a row of the same namespace", async () => {
   const workbench = await openInStaging(
     "ready",
-    "k8s-list://staging/batch/v1/cronjobs",
+    "twigo://staging/list/batch/v1/cronjobs",
   );
   const held: (() => void)[] = [];
   reviews(
@@ -801,7 +816,7 @@ test("a hovered row's verb that another resource as a whole refuses draws disabl
 async function askedDeployments() {
   const workbench = await openInStaging(
     "ready",
-    "k8s-list://staging/apps/v1/deployments",
+    "twigo://staging/list/apps/v1/deployments",
   );
   const asked: AccessQuery[] = [];
   reviews(workbench, (query) => {
@@ -871,7 +886,7 @@ test("a hovered row's verb the context's mode holds runs on that row and meets t
   const error = vi.spyOn(notify, "error");
   const workbench = await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/apps/v1/deployments",
+    "twigo://prod-eu/list/apps/v1/deployments",
   );
   const invoke = vi.spyOn(workbench.backend, "invoke");
   const subscribe = vi.spyOn(workbench.backend, "subscribe");
@@ -903,7 +918,7 @@ test("a hovered row's verb the context's mode holds runs on that row and meets t
 });
 
 test("a press that moves no focus, on a hover icon, in the details or on the marked rows' bar of the list beside the active one, acts on that list's rows", async () => {
-  const active = "k8s-list://staging/apps/v1/deployments";
+  const active = "twigo://staging/list/apps/v1/deployments";
   const workbench = await openInStaging("ready", active);
   act(() => {
     workbench.editors.open(`${active}?q=auth`, { side: true });
@@ -983,7 +998,7 @@ test("a press that moves no focus, on a hover icon, in the details or on the mar
 });
 
 test("a resource command whose lookup names no list acts on nothing, though a list with a selected row is active", async () => {
-  const uri = "k8s-list://staging/apps/v1/deployments";
+  const uri = "twigo://staging/list/apps/v1/deployments";
   const workbench = await openInStaging("ready", uri);
   const grid = screen.getByRole("grid");
   const row = within(grid).getAllByRole("row")[1];

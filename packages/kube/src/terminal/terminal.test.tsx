@@ -16,6 +16,7 @@ import {
 import { WorkbenchView, type Platform, type Workbench } from "@twigo/workbench";
 import {
   click,
+  nameOf,
   stripOf,
   tabOf as tabElement,
   tabsIn,
@@ -396,9 +397,9 @@ test("Toggle Terminal shows the panel with the terminal that was last in use, an
 function withNote(workbench: Workbench) {
   workbench.editors.register({
     id: "test.note",
-    scheme: "note",
+    kind: "note",
     area: "panel",
-    title: (uri) => uri.host,
+    title: nameOf,
     component: ({ uri }) => <p>note {uri}</p>,
   });
 }
@@ -409,20 +410,20 @@ test("Toggle Terminal shows a terminal the layout restored behind another tab, a
   const invoke = vi.spyOn(backend, "invoke");
   act(() => {
     workbench.editors.open(uriOf(1));
-    workbench.editors.open("note://a");
+    workbench.editors.open("twigo://qa/note/a");
   });
   await settle(6);
   act(() => {
     workbench.spaces.setPart("qa", "panel", { visible: false });
   });
   await settle(4);
-  expect(workbench.editors.activeIn("panel")).toBe("note://a");
+  expect(workbench.editors.activeIn("panel")).toBe("twigo://qa/note/a");
 
   await press(document.body, TOGGLE);
   expect(invoke.mock.calls.map(([command]) => command)).not.toContain(
     "terminal_create",
   );
-  expect(panelTabs().sort()).toEqual(["note://a", uriOf(1)]);
+  expect(panelTabs().sort()).toEqual(["twigo://qa/note/a", uriOf(1)]);
   expect(panelShown(workbench)).toBe(true);
   expect(workbench.editors.activeIn("panel")).toBe(uriOf(1));
   expect(tabs.has(uriOf(2))).toBe(false);
@@ -717,7 +718,7 @@ test("after a restart the terminals restored behind another panel tab are in the
   act(() => {
     first.workbench.editors.open(uriOf(1));
     first.workbench.editors.open(uriOf(2));
-    first.workbench.editors.open("note://a");
+    first.workbench.editors.open("twigo://qa/note/a");
   });
   await settle(6);
   const layout = first.workbench.spaces.state("qa").panelEditors;
@@ -725,7 +726,7 @@ test("after a restart the terminals restored behind another panel tab are in the
 
   const { workbench, tabs } = await restarted(layout);
   expect(panelShown(workbench)).toBe(false);
-  expect(workbench.editors.activeIn("panel")).toBe("note://a");
+  expect(workbench.editors.activeIn("panel")).toBe("twigo://qa/note/a");
   expect(tabs.list().map(([uri]) => uri)).toEqual([uriOf(1), uriOf(2)]);
   expect(tabs.get(uriOf(1))?.getStatus().state).toBe("restored");
 

@@ -112,7 +112,7 @@ test("a space whose discovery failed shows an error dot, active or not", async (
 test("an editor of another space waits for its space instead of opening in the one shown", async () => {
   const workbench = await mountKube();
   act(() => {
-    workbench.editors.open("k8s-list://staging/v1/pods");
+    workbench.editors.open("twigo://staging/list/v1/pods");
   });
   await settle();
   expect(workbench.editors.active).toBeUndefined();
@@ -120,19 +120,19 @@ test("an editor of another space waits for its space instead of opening in the o
     workbench.spaces.select("staging");
   });
   await settle();
-  expect(workbench.editors.active).toBe("k8s-list://staging/v1/pods");
+  expect(workbench.editors.active).toBe("twigo://staging/list/v1/pods");
 });
 
 test("the tab of a diff names a new manifest as its own tab does, and an object by its name", async () => {
   const workbench = await mountKube();
   act(() => {
     workbench.editors.open(
-      diffUri({ kind: "apply", editor: "untitled://prod-eu/manifest-2" }),
+      diffUri({ kind: "apply", editor: "twigo://prod-eu/manifest/2" }),
     );
     workbench.editors.open(
       diffUri({
         kind: "server",
-        editor: "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-r2bkk",
+        editor: "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk",
       }),
     );
   });
@@ -149,8 +149,8 @@ test("the tab of a diff names a new manifest as its own tab does, and an object 
 test("a new manifest, and an object on its YAML tab, ask for the focus of the view they are about to get; an object on another tab asks for none", async () => {
   const focus = vi.spyOn(WorkingCopies.prototype, "focus");
   const workbench = await mountKube();
-  const manifest = "untitled://prod-eu/manifest-1";
-  const object = "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
+  const manifest = "twigo://prod-eu/manifest/1";
+  const object = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
   const asked = () => focus.mock.calls.map(([uri]) => uri);
   act(() => {
     workbench.editors.open(manifest);
@@ -172,7 +172,7 @@ test("a new manifest, and an object on its YAML tab, ask for the focus of the vi
   expect(asked()).toEqual([manifest, object]);
 });
 
-const OBJECT = "k8s://prod-eu//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
+const OBJECT = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
 const filterField = () =>
   screen.getByRole("textbox", { name: "Filter this page" });
 const slash = () => {

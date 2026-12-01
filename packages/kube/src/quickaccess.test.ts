@@ -94,7 +94,7 @@ test(": opens the list that the query names", async () => {
   ]);
   await query.accept();
   expect(open).toHaveBeenCalledWith(
-    "k8s-list://prod-eu/v1/pods?ns=payments&q=api&l=app%3Dweb",
+    "twigo://prod-eu/list/v1/pods?ns=payments&q=api&l=app%3Dweb",
     { side: false },
   );
 });
@@ -109,9 +109,12 @@ test(":helm opens the list of releases, with the namespace and text words of any
     { label: "Helm Releases", description: "in payments /api" },
   ]);
   await query.accept();
-  expect(open).toHaveBeenCalledWith("helm-list://prod-eu?ns=payments&q=api", {
-    side: false,
-  });
+  expect(open).toHaveBeenCalledWith(
+    "twigo://prod-eu/helm-list?ns=payments&q=api",
+    {
+      side: false,
+    },
+  );
   expect((await run(":helm payments app=web")).items).toEqual([]);
 });
 
@@ -141,7 +144,7 @@ test(": several namespaces split on commas, described as typed and opened as one
   ]);
   await query.accept();
   expect(open).toHaveBeenCalledWith(
-    "k8s-list://prod-eu/v1/pods?ns=auth%2Cpayments",
+    "twigo://prod-eu/list/v1/pods?ns=auth%2Cpayments",
     { side: false },
   );
 });
@@ -154,7 +157,7 @@ test(": all opens every namespace, and a word that is no namespace gives nothing
   const all = await run(":po all");
   expect(all.items).toMatchObject([{ description: "in all" }]);
   await all.accept();
-  expect(open).toHaveBeenCalledWith("k8s-list://prod-eu/v1/pods", {
+  expect(open).toHaveBeenCalledWith("twigo://prod-eu/list/v1/pods", {
     side: false,
   });
 
@@ -172,7 +175,7 @@ test(": with @context opens that context's space first", async () => {
   await (await run(":deploy @kind-local")).accept();
   expect(workbench.spaces.active?.id).toBe("kind-local");
   expect(open).toHaveBeenCalledWith(
-    "k8s-list://kind-local/apps/v1/deployments",
+    "twigo://kind-local/list/apps/v1/deployments",
     { side: false },
   );
 });
@@ -337,7 +340,7 @@ test("no prefix finds pods by name and opens the pick's list with its details", 
   const [first] = found.items;
   await found.accept();
   expect(open).toHaveBeenCalledWith(
-    `k8s-list://prod-eu/v1/pods?q=${first?.label ?? ""}`,
+    `twigo://prod-eu/list/v1/pods?q=${first?.label ?? ""}`,
     { preview: true, side: false },
   );
 });
@@ -357,7 +360,7 @@ test("no prefix opens the pick of an earlier query that resolved first", async (
   if (!first) throw new Error("no auth pods");
   await act(() => provider.accept(first, "auth-api-1a4", NOWHERE));
   expect(open).toHaveBeenCalledWith(
-    `k8s-list://prod-eu/v1/pods?q=${first.label}`,
+    `twigo://prod-eu/list/v1/pods?q=${first.label}`,
     { preview: true, side: false },
   );
 });
@@ -370,9 +373,12 @@ test(": opens a list to the side", async () => {
   const query = await run(":deploy");
   expect(query.provider).toMatchObject({ hint: "Lists", toSide: true });
   await query.accept(0, true);
-  expect(open).toHaveBeenCalledWith("k8s-list://prod-eu/apps/v1/deployments", {
-    side: true,
-  });
+  expect(open).toHaveBeenCalledWith(
+    "twigo://prod-eu/list/apps/v1/deployments",
+    {
+      side: true,
+    },
+  );
 });
 
 test("no prefix shows a pod's kind, namespace, what matched and only an abnormal status, in its tone", async () => {
@@ -462,7 +468,7 @@ test("no prefix shows the recent editors that match, best first, and opens one",
   const pod = found.items.findIndex((item) => item.group === "Pods");
   await found.accept(pod, true);
   expect(open).toHaveBeenLastCalledWith(
-    `k8s-list://prod-eu/v1/pods?q=${found.items[pod]?.label ?? ""}`,
+    `twigo://prod-eu/list/v1/pods?q=${found.items[pod]?.label ?? ""}`,
     { preview: true, side: true },
   );
 });

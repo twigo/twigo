@@ -21,7 +21,7 @@ import {
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
-import { objectUri, parsePfUri } from "../uri";
+import { objectUri, parseForwardUri } from "../uri";
 import { isPod } from "./kinds";
 import type { Forwards } from "./service";
 import {
@@ -46,7 +46,7 @@ export function ForwardEditor({
 }: EditorProps & { forwards: Forwards }) {
   const { editors } = useWorkbench();
   useChanges(forwards.changes);
-  const input = useMemo(() => parsePfUri(uri), [uri]);
+  const input = useMemo(() => parseForwardUri(uri), [uri]);
   const forward = input && forwards.find(input);
   const title = forward && forwardTitle(forward);
   useEffect(() => {

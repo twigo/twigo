@@ -37,7 +37,7 @@ export async function mountKube(
 
 export async function openList(
   backend: Backend = createMockBackend("ready"),
-  uri = "k8s-list://prod-eu/v1/pods",
+  uri = "twigo://prod-eu/list/v1/pods",
 ): Promise<Workbench> {
   const workbench = await mountKube(backend);
   act(() => {

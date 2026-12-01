@@ -7,6 +7,16 @@ export {
 } from "./commands/nativeMenu";
 export type { Scope } from "./contextkey/service";
 export type { ContextValue, Lookup } from "./contextkey/when";
+export {
+  formatAddress,
+  PAGES,
+  parseAddress,
+  SHARE,
+  type Address,
+  type Page,
+  type Rest,
+  type Shared,
+} from "./editors/address";
 export type {
   EditorProps,
   EditorProvider,

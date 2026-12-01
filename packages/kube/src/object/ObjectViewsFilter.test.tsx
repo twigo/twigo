@@ -21,7 +21,7 @@ const size = withScreenSize(1280);
 
 afterEach(cleanup);
 
-const URI = "k8s://dev//v1/pods/web";
+const URI = "twigo://dev/object//v1/pods/web";
 
 const snapshot: ObjectSnapshot = {
   ...INITIAL_OBJECT,

@@ -38,7 +38,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const URI = "k8s://dev//v1/configmaps/default/settings";
+const URI = "twigo://dev/object//v1/configmaps/default/settings";
 
 test("an applied edit never shows the object as it was, though the object comes after the plan is done", async () => {
   const workbench = await mountKube(createMockBackend("applyLate"));

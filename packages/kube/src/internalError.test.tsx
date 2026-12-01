@@ -106,7 +106,7 @@ test("an object page that Twigo stopped is opened again by Reopen, which subscri
   const workbench = await mountKube(backend);
   act(() => {
     workbench.editors.open(
-      "k8s://prod-eu/apps/v1/deployments/payments/payments-api",
+      "twigo://prod-eu/object/apps/v1/deployments/payments/payments-api",
     );
   });
   await settle(12);
@@ -131,7 +131,7 @@ test("an object that Twigo stopped after its manifest came keeps the edit under 
   const workbench = await mountKube(backend);
   act(() => {
     workbench.editors.open(
-      "k8s://prod-eu/apps/v1/deployments/payments/payments-api",
+      "twigo://prod-eu/object/apps/v1/deployments/payments/payments-api",
     );
   });
   await settle(12);

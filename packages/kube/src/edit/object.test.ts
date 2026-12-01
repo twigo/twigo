@@ -133,7 +133,7 @@ test("nothing that reads text throws, whatever the nesting", () => {
     }
     expect(() => statusLines(flow)).not.toThrow();
     expect(() =>
-      mayHoldSecret("untitled://prod-eu/manifest-1", flow),
+      mayHoldSecret("twigo://prod-eu/manifest/1", flow),
     ).not.toThrow();
   }
   expect(parseManifest(`a: ${"[".repeat(12000)}\n`)).toMatchObject({
@@ -293,7 +293,7 @@ test("no text throws, whatever it holds", () => {
     expect(() => parseManifest(text), JSON.stringify(text)).not.toThrow();
     expect(() => statusLines(text), JSON.stringify(text)).not.toThrow();
     expect(
-      () => mayHoldSecret("untitled://prod-eu/manifest-1", text),
+      () => mayHoldSecret("twigo://prod-eu/manifest/1", text),
       JSON.stringify(text),
     ).not.toThrow();
   }

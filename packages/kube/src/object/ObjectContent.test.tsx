@@ -4,7 +4,11 @@ import { INITIAL_OBJECT, type ObjectSnapshot } from "@twigo/protocol";
 import { ObjectContent, RelatedView } from "./ObjectContent";
 import { PageStates } from "./pageStates";
 
-const PAGE = { pages: new PageStates(), uri: "k8s://test", object: "a" };
+const PAGE = {
+  pages: new PageStates(),
+  uri: "twigo://test/object",
+  object: "a",
+};
 
 afterEach(() => {
   cleanup();

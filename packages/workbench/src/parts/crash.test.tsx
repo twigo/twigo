@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { EditorProvider } from "../editors/registry";
-import { testWorkbench } from "../testing";
+import { nameOf, testWorkbench } from "../testing";
 import type { Workbench } from "../services";
 import { WorkbenchView } from "../WorkbenchView";
 
@@ -113,8 +113,8 @@ function registerNote(
 ) {
   workbench.editors.register({
     id: "test.note",
-    scheme: "note",
-    title: (uri) => uri.host,
+    kind: "note",
+    title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
     ...provider,
   });
@@ -157,25 +157,25 @@ test("a crashed group's actions leave their tab, the editor and the next editor'
   });
   workbench.editors.register({
     id: "test.fine",
-    scheme: "fine",
-    title: (uri) => uri.host,
+    kind: "fine",
+    title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
     actions: () => <p>fine actions</p>,
   });
   render(<WorkbenchView workbench={workbench} />);
   act(() => {
-    workbench.editors.open("note://a", { preview: false });
+    workbench.editors.open("twigo://prod-eu/note/a", { preview: false });
   });
   standing();
   expect(alerts()).toContain("Actions crashed: actions broke");
-  expect(screen.getByText("body of note://a")).toBeTruthy();
+  expect(screen.getByText("body of twigo://prod-eu/note/a")).toBeTruthy();
   expect(
     [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
   ).toEqual(["a"]);
   stillWorks(workbench);
 
   act(() => {
-    workbench.editors.open("fine://b", { preview: false });
+    workbench.editors.open("twigo://prod-eu/fine/b", { preview: false });
   });
   expect(screen.getByText("fine actions")).toBeTruthy();
   expect(alerts()).not.toContain("Actions crashed: actions broke");
@@ -185,22 +185,22 @@ test("a crashed tab leaves its editor and the other tabs working", async () => {
   const workbench = await testWorkbench();
   registerNote(workbench, {
     icon: ({ uri }) => {
-      if (uri === "note://a") throw new Error("icon broke");
+      if (uri === "twigo://prod-eu/note/a") throw new Error("icon broke");
       return <span>icon of {uri}</span>;
     },
   });
   render(<WorkbenchView workbench={workbench} />);
   act(() => {
-    workbench.editors.open("note://a", { preview: false });
-    workbench.editors.open("note://b", { preview: false });
+    workbench.editors.open("twigo://prod-eu/note/a", { preview: false });
+    workbench.editors.open("twigo://prod-eu/note/b", { preview: false });
   });
   standing();
   expect(alerts()).toContain("a crashed: icon broke");
-  expect(screen.getByText("icon of note://b")).toBeTruthy();
+  expect(screen.getByText("icon of twigo://prod-eu/note/b")).toBeTruthy();
   act(() => {
-    workbench.editors.open("note://a");
+    workbench.editors.open("twigo://prod-eu/note/a");
   });
-  expect(screen.getByText("body of note://a")).toBeTruthy();
+  expect(screen.getByText("body of twigo://prod-eu/note/a")).toBeTruthy();
   stillWorks(workbench);
 });
 
@@ -210,19 +210,19 @@ test("an editor whose title breaks after it opened stays open", async () => {
   registerNote(workbench, {
     title: (uri) => {
       if (broken) throw new Error("title broke");
-      return uri.host;
+      return nameOf(uri);
     },
   });
   render(<WorkbenchView workbench={workbench} />);
   act(() => {
-    workbench.editors.open("note://a");
+    workbench.editors.open("twigo://prod-eu/note/a");
   });
   broken = true;
   act(() => {
     workbench.editors.changes.emit();
   });
   standing();
-  expect(screen.getByText("body of note://a")).toBeTruthy();
+  expect(screen.getByText("body of twigo://prod-eu/note/a")).toBeTruthy();
   stillWorks(workbench);
 });
 
@@ -240,7 +240,7 @@ test("a crashed watermark leaves the editor area working", async () => {
   expect(screen.getByText("test.home crashed")).toBeTruthy();
   stillWorks(workbench);
   act(() => {
-    workbench.editors.open("note://a");
+    workbench.editors.open("twigo://prod-eu/note/a");
   });
-  expect(screen.getByText("body of note://a")).toBeTruthy();
+  expect(screen.getByText("body of twigo://prod-eu/note/a")).toBeTruthy();
 });

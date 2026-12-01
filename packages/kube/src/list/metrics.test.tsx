@@ -358,12 +358,12 @@ describe("the main list", () => {
     const workbench = await openList(backend);
     expect(sent.reading()).toBe(true);
     act(() => {
-      workbench.editors.open("k8s-list://prod-eu/apps/v1/deployments");
+      workbench.editors.open("twigo://prod-eu/list/apps/v1/deployments");
     });
     await settle();
     expect(sent.reading()).toBe(false);
     act(() => {
-      workbench.editors.open("k8s-list://prod-eu/v1/pods");
+      workbench.editors.open("twigo://prod-eu/list/v1/pods");
     });
     await settle();
     expect(sent.reading()).toBe(true);
@@ -376,12 +376,12 @@ describe("the main list", () => {
     await settle(30);
     expect(header("CPU").getAttribute("aria-describedby")).not.toBeNull();
     act(() => {
-      workbench.editors.open("k8s-list://prod-eu/apps/v1/deployments");
+      workbench.editors.open("twigo://prod-eu/list/apps/v1/deployments");
     });
     await settle();
     expect(sent.reading()).toBe(false);
     act(() => {
-      workbench.editors.open("k8s-list://prod-eu/v1/pods");
+      workbench.editors.open("twigo://prod-eu/list/v1/pods");
     });
     for (let step = 0; step < 20; step++) {
       await act(() => vi.advanceTimersByTimeAsync(10));
@@ -592,7 +592,7 @@ describe("a poll", () => {
 describe("a column named like a measure", () => {
   withScreenSize(1000);
 
-  const POOLS = "k8s-list://prod-eu/kwok.x-k8s.io/v1alpha1/stages";
+  const POOLS = "twigo://prod-eu/list/kwok.x-k8s.io/v1alpha1/stages";
 
   function pools(): ListBatch {
     return {
@@ -662,12 +662,12 @@ describe("a column named like a measure", () => {
         .filter((query) => query.text === text)
         .map((query) => query.columns);
     act(() => {
-      workbench.editors.open("k8s-list://prod-eu/v1/pods?q=auth");
+      workbench.editors.open("twigo://prod-eu/list/v1/pods?q=auth");
     });
     await settle(30);
     expect(asked("auth")).toEqual([{ CPU: false }, null]);
     act(() => {
-      workbench.editors.open("k8s-list://prod-eu/v1/pods?q=payments");
+      workbench.editors.open("twigo://prod-eu/list/v1/pods?q=payments");
     });
     await settle(30);
     expect(asked("payments")).toEqual([null]);
@@ -722,7 +722,7 @@ describe("a kind whose first batches do not know the columns", () => {
   test("asks one more query once its columns come, in ten seconds, and never another", async () => {
     const sent = await filtered(
       lateColumns(),
-      "k8s-list://prod-eu/v1/pods?q=auth",
+      "twigo://prod-eu/list/v1/pods?q=auth",
     );
     expect(asked(sent)).toEqual([{ CPU: false }, null]);
     expect(rows().length).toBe(2);
@@ -731,7 +731,7 @@ describe("a kind whose first batches do not know the columns", () => {
   test("on the mock, a pod list with a text filter and a stored choice for CPU, opened before its kind has synced, loads its rows", async () => {
     const sent = await filtered(
       createMockBackend("live"),
-      "k8s-list://prod-eu/v1/pods?q=auth",
+      "twigo://prod-eu/list/v1/pods?q=auth",
     );
     expect(asked(sent).length).toBeLessThanOrEqual(2);
     expect(rows().length).toBeGreaterThan(0);
@@ -741,8 +741,8 @@ describe("a kind whose first batches do not know the columns", () => {
 describe("a list whose columns are not known yet", () => {
   const layout = withScreenSize(1000);
 
-  const PODS = "k8s-list://prod-eu/v1/pods";
-  const DEPLOYMENTS = "k8s-list://prod-eu/apps/v1/deployments";
+  const PODS = "twigo://prod-eu/list/v1/pods";
+  const DEPLOYMENTS = "twigo://prod-eu/list/apps/v1/deployments";
 
   function plain(seq: number): ListBatch {
     return {
@@ -825,7 +825,7 @@ describe("a list whose columns are not known yet", () => {
     });
     await settle();
     act(() => {
-      workbench.editors.open("k8s-list://staging/v1/pods");
+      workbench.editors.open("twigo://staging/list/v1/pods");
     });
     await settle();
     await script.send(plain(1));

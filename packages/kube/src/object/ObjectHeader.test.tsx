@@ -42,7 +42,7 @@ function drawn(
     now,
     toFake: ticking ? ["Date", "setInterval", "clearInterval"] : ["Date"],
   });
-  let object = "k8s://prod-eu//v1/pods/payments/auth-billing";
+  let object = "twigo://prod-eu/object//v1/pods/payments/auth-billing";
   let created = now - age;
   const ui = () => (
     <div style={{ fontSize: "12px" }}>

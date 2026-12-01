@@ -5,7 +5,7 @@ import type {
   ForwardTarget,
 } from "@twigo/protocol";
 import type { QuickPickItem, Workbench } from "@twigo/workbench";
-import { pfUri } from "../uri";
+import { forwardUri } from "../uri";
 import { tellBind, tellFailure, unlessRefused } from "./busy";
 import type { Forwards } from "./service";
 import { stateOf } from "./words";
@@ -52,7 +52,7 @@ export function startForward(
   const told = tellFailure(workbench, forwards);
 
   const reveal = (target: ForwardTarget, id: Forward["id"]) => {
-    editors.open(pfUri({ space: target.space, id }));
+    editors.open(forwardUri({ space: target.space, id }));
   };
 
   return async (target: ForwardTarget): Promise<void> => {

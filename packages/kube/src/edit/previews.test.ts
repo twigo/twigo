@@ -48,20 +48,20 @@ test("a text that does not parse stays with where it goes wrong, and nothing is 
   const { backend, sent } = recording("live");
   const previews = new Previews(backend);
   const result = await previews.run(
-    "k8s://dev//v1/configmaps/default/settings",
+    "twigo://dev/object//v1/configmaps/default/settings",
     subject("data:\n  a: [1, 2\n"),
   );
   expect(result).toMatchObject({ state: "failed", at: { line: 3 } });
   expect(sent).toEqual([]);
-  expect(previews.get("k8s://dev//v1/configmaps/default/settings")).toBe(
-    result,
-  );
+  expect(
+    previews.get("twigo://dev/object//v1/configmaps/default/settings"),
+  ).toBe(result);
 });
 
 test("a manifest of two documents stays with the line of the second, and nothing is sent", async () => {
   const { backend, sent } = recording("live");
   const previews = new Previews(backend);
-  const editor = "k8s://dev//v1/configmaps/default/settings";
+  const editor = "twigo://dev/object//v1/configmaps/default/settings";
   const result = await previews.run(
     editor,
     subject("kind: ConfigMap\n---\nkind: ConfigMap\n"),
@@ -78,7 +78,7 @@ test("a manifest of two documents stays with the line of the second, and nothing
 test("the engine's answer is kept with what it was asked of, and Force and Drop ask again with their choice", async () => {
   const { backend, sent } = recording("applyConflicts");
   const previews = new Previews(backend);
-  const editor = "k8s://dev//v1/configmaps/default/settings";
+  const editor = "twigo://dev/object//v1/configmaps/default/settings";
   const first = await previews.run(editor, subject(EDITED));
   expect(first).toMatchObject({
     state: "answered",

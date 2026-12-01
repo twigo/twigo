@@ -42,7 +42,7 @@ test("the list keys move through the tree, left and right close and open section
   press("ArrowDown");
   expect(focused()).toBe("Pods");
   press("Enter");
-  expect(workbench.editors.active).toBe("k8s-list://prod-eu/v1/pods");
+  expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods");
 
   press("ArrowLeft");
   expect(focused()).toBe("Workloads");
@@ -63,11 +63,11 @@ test("a kind opened from the tree leaves the focus in the tree, whose keys go on
   tree().focus();
   press("ArrowDown");
   press("Enter");
-  expect(workbench.editors.active).toBe("k8s-list://prod-eu/v1/pods");
+  expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods");
   expect(document.activeElement).toBe(tree());
   fireEvent.doubleClick(item("Deployments"));
   expect(workbench.editors.active).toBe(
-    "k8s-list://prod-eu/apps/v1/deployments",
+    "twigo://prod-eu/list/apps/v1/deployments",
   );
   expect(document.activeElement).toBe(tree());
 });
@@ -107,7 +107,7 @@ test("a kind whose list is open shows every row it has, and an error dot while s
   const workbench = await mountKube();
   expect(item("Pods").textContent).toBe("Pods");
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle();
   expect(item(/^Pods/).textContent).toBe("Pods5,000");
@@ -129,7 +129,7 @@ test("a kind whose list is open shows every row it has, and an error dot while s
 test("a pinned list shows the rows its filters keep", async () => {
   const workbench = await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/v1/pods?h=error",
+    "twigo://prod-eu/list/v1/pods?h=error",
   );
   fireEvent.click(screen.getByRole("button", { name: "Pin to the explorer" }));
   await settle(1);
@@ -139,7 +139,7 @@ test("a pinned list shows the rows its filters keep", async () => {
   expect(failing).toMatch(/^[\d,]+$/);
   const pinned = item(/^PodsFailing/);
   expect(pinned.textContent).toBe(`PodsFailing${failing ?? ""}`);
-  expect(workbench.editors.active).toBe("k8s-list://prod-eu/v1/pods?h=error");
+  expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods?h=error");
 });
 
 test("a kind whose open list shows no rows counts nothing", async () => {

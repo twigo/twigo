@@ -116,7 +116,7 @@ test("a space without pods shows the empty state, not an error", async () => {
   });
   await settle();
   act(() => {
-    workbench.editors.open("k8s-list://dev/v1/pods");
+    workbench.editors.open("twigo://dev/list/v1/pods");
   });
   await settle(30);
   expect(screen.getByText("No pods in dev")).toBeTruthy();
@@ -130,7 +130,7 @@ test("an empty list names its space, then the namespaces it is narrowed to", asy
       ...state,
       namespaces: ["payments", "auth"],
     }));
-    workbench.editors.open("k8s-list://dev/v1/pods");
+    workbench.editors.open("twigo://dev/list/v1/pods");
   });
   await settle(30);
   expect(screen.getByText("No pods in dev · payments, auth")).toBeTruthy();
@@ -139,7 +139,7 @@ test("an empty list names its space, then the namespaces it is narrowed to", asy
   ).toBeTruthy();
 
   act(() => {
-    workbench.editors.open("k8s-list://dev/v1/pods?q=api");
+    workbench.editors.open("twigo://dev/list/v1/pods?q=api");
   });
   await settle(30);
   expect(
@@ -147,13 +147,13 @@ test("an empty list names its space, then the namespaces it is narrowed to", asy
   ).toBeTruthy();
 
   act(() => {
-    workbench.editors.open("k8s-list://dev/v1/pods?ns=checkout");
+    workbench.editors.open("twigo://dev/list/v1/pods?ns=checkout");
   });
   await settle(30);
   expect(screen.getByText("No pods in dev · checkout")).toBeTruthy();
 
   act(() => {
-    workbench.editors.open("k8s-list://dev/v1/nodes");
+    workbench.editors.open("twigo://dev/list/v1/nodes");
   });
   await settle(30);
   expect(screen.getByText("No nodes in dev")).toBeTruthy();
@@ -167,7 +167,7 @@ test("an empty list that leaves namespaces out speaks of the ones shown, not of 
       ...state,
       namespaces: ["a", "b", "c", "d", "e"],
     }));
-    workbench.editors.open("k8s-list://dev/v1/pods");
+    workbench.editors.open("twigo://dev/list/v1/pods");
   });
   await settle(30);
   expect(screen.getByText("No pods in the namespaces shown")).toBeTruthy();
@@ -178,7 +178,7 @@ test("an empty list that leaves namespaces out speaks of the ones shown, not of 
   ).toBeTruthy();
 
   act(() => {
-    workbench.editors.open("k8s-list://dev/v1/pods?q=api");
+    workbench.editors.open("twigo://dev/list/v1/pods?q=api");
   });
   await settle(30);
   expect(
@@ -190,7 +190,7 @@ test("an empty list of all namespaces that leaves some out speaks of the ones th
   const workbench = await mountKube(createMockBackend("rbacNamespaces"));
   act(() => {
     workbench.spaces.select("dev");
-    workbench.editors.open("k8s-list://dev/v1/pods");
+    workbench.editors.open("twigo://dev/list/v1/pods");
   });
   await settle(30);
   expect(
@@ -203,7 +203,7 @@ test("an empty list of all namespaces that leaves some out speaks of the ones th
   ).toBeTruthy();
 
   act(() => {
-    workbench.editors.open("k8s-list://dev/v1/pods?q=api");
+    workbench.editors.open("twigo://dev/list/v1/pods?q=api");
   });
   await settle(30);
   expect(
@@ -214,7 +214,7 @@ test("an empty list of all namespaces that leaves some out speaks of the ones th
 test("a list of all namespaces that is refused says so and offers to choose namespaces, and a selection that is refused keeps its words", async () => {
   const workbench = await mountKube(createMockBackend("rbacTypedNamespaces"));
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle(30);
   expect(
@@ -226,7 +226,7 @@ test("a list of all namespaces that is refused says so and offers to choose name
 
   act(() => {
     workbench.quickAccess.hide();
-    workbench.editors.open("k8s-list://prod-eu/v1/pods?ns=auth");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods?ns=auth");
   });
   await settle(30);
   expect(screen.getByText("You may not watch pods.")).toBeTruthy();
@@ -236,7 +236,7 @@ test("a list of all namespaces that is refused says so and offers to choose name
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/nodes");
+    workbench.editors.open("twigo://prod-eu/list/v1/nodes");
   });
   await settle(30);
   expect(screen.getByText("You may not watch nodes.")).toBeTruthy();
@@ -546,13 +546,13 @@ test("the name takes the free width until an edge's drag sizes it, and the kind 
 const GRID_WIDTH_AT_1280_WITH_EXPLORER = 972;
 
 test.each([
-  ["the pods of every namespace", "prod-eu", "k8s-list://prod-eu/v1/pods"],
+  ["the pods of every namespace", "prod-eu", "twigo://prod-eu/list/v1/pods"],
   [
     "the pods of one namespace",
     "prod-eu",
-    "k8s-list://prod-eu/v1/pods?ns=auth",
+    "twigo://prod-eu/list/v1/pods?ns=auth",
   ],
-  ["the nodes", "staging", "k8s-list://staging/v1/nodes"],
+  ["the nodes", "staging", "twigo://staging/list/v1/nodes"],
 ])(
   "%s need no horizontal scroll at 1280 px with the explorer open, Age whole",
   async (_, space, uri) => {
@@ -637,7 +637,7 @@ test("a list gives up columns as it narrows and takes back the same ones in the 
 test("the last column to give way is Status, and Ready joins it first", async () => {
   await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/v1/pods?q=CrashLoopBackOff",
+    "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
   );
   expect(textOf(rows()[0], "Status")).toBe("CrashLoopBackOff");
   expect(shownAt(420)).toEqual(["", "Name", "Status", ""]);
@@ -658,7 +658,7 @@ const trackOf = (name: string) => {
 test("Status keeps the room that Ready's value takes when the person sized it, and what the person's drag keeps is the width without that room, never below a column's minimum", async () => {
   await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/v1/pods?q=CrashLoopBackOff",
+    "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
   );
   const drag = async (by: number) => {
     const edge = screen.getByRole("separator", { name: "Resize Status" });
@@ -720,8 +720,8 @@ test("a width change renders the grid once, for every row at once, and the same 
 });
 
 test.each([
-  ["every namespace", "k8s-list://prod-eu/v1/pods", true],
-  ["one namespace", "k8s-list://prod-eu/v1/pods?ns=auth", false],
+  ["every namespace", "twigo://prod-eu/list/v1/pods", true],
+  ["one namespace", "twigo://prod-eu/list/v1/pods?ns=auth", false],
 ])(
   "Namespace is a column of a list of %s only when it says more",
   async (_, uri, has) => {
@@ -781,7 +781,7 @@ test("a double click on a header's edge fits the column to its widest text or it
 test("filters that match nothing say so and offer to clear them", async () => {
   await openList(
     createMockBackend("ready"),
-    "k8s-list://prod-eu/v1/pods?q=no-such-pod",
+    "twigo://prod-eu/list/v1/pods?q=no-such-pod",
   );
   expect(screen.getByText("No matching pods in prod-eu")).toBeTruthy();
   expect(screen.queryByText("No pods in prod-eu")).toBeNull();
@@ -929,7 +929,7 @@ async function waitOnE() {
 
 test("j waiting for its row lands though the picked health's values refresh meanwhile", async () => {
   const script = scriptedBackend();
-  await openList(script.backend, "k8s-list://prod-eu/v1/pods?h=warn");
+  await openList(script.backend, "twigo://prod-eu/list/v1/pods?h=warn");
   act(() => {
     script.send(warnBatch(1, IDS.slice(0, 5), 1));
   });
@@ -952,7 +952,7 @@ test("j waiting for its row lands though the picked health's values refresh mean
 
 test("j pressed while a URI's health still shows every row is dropped once its rows arrive", async () => {
   const script = scriptedBackend();
-  await openList(script.backend, "k8s-list://prod-eu/v1/pods?h=warn");
+  await openList(script.backend, "twigo://prod-eu/list/v1/pods?h=warn");
   act(() => {
     script.send(warnBatch(1, IDS.slice(0, 5), 1));
   });
@@ -1021,7 +1021,7 @@ test("the first subscription already carries the column choices the text filter 
   await choose("IP");
   const subscribe = vi.spyOn(backend, "subscribe");
   act(() => {
-    workbench.editors.open("k8s-list://prod-eu/v1/pods?q=10.244.");
+    workbench.editors.open("twigo://prod-eu/list/v1/pods?q=10.244.");
   });
   await settle();
   const queries = subscribe.mock.calls.flatMap(([command, request]) =>
@@ -1237,7 +1237,7 @@ test("a hovered row's verbs read that row's own state, not the selected row's", 
   });
   await settle(2);
   act(() => {
-    workbench.editors.open("k8s-list://dev/v1/nodes");
+    workbench.editors.open("twigo://dev/list/v1/nodes");
   });
   await settle();
   act(() => {

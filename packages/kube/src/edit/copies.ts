@@ -8,7 +8,7 @@ import {
   yamlOfJson,
 } from "./object";
 import { applyEdit, type TextEdit } from "./namespace";
-import { parseObjectUri, parseUntitledUri, untitledUri } from "../uri";
+import { parseObjectUri, parseManifestUri, manifestUri } from "../uri";
 
 /**
  * An edit that nothing has applied yet (ARCHITECTURE 4.3, "Working copies"):
@@ -265,7 +265,7 @@ export class WorkingCopies {
     this.#load(space);
     const n = (this.#manifests.get(space) ?? 0) + 1;
     this.#manifests.set(space, n);
-    return untitledUri({ space, n });
+    return manifestUri({ space, n });
   }
 
   see(uri: string, live: string, statusSubresource: boolean): void {
@@ -396,7 +396,7 @@ export class WorkingCopies {
       if (this.#copies.has(uri)) continue;
       this.#copies.set(uri, { space, base, lock, locked, target, text });
       this.editors.setDirty(uri, true);
-      const manifest = parseUntitledUri(uri);
+      const manifest = parseManifestUri(uri);
       if (manifest) {
         this.#manifests.set(
           space,
