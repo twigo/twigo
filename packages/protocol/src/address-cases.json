@@ -1,0 +1,428 @@
+{
+  "about": "What an editor address says, as the table of kinds (packages/kube/src/uri.ts) reads it and writes it from the kind's fields, and as Rust's readers of the names a person's recent editors carry (crates/twigo-core/src/state.rs: object_of, compared, list_scope) read it. A case holds the address, the space it is bound to (null for none), its kind, the kind's fields without the space (null for an app page, which is no row of the table), and, for a link from outside the app, the cluster it names and its context hint. TypeScript runs every case both ways and every refused address; Rust takes the names from the cases bound to a space and finds none in the others, a shared link among them, which no recent editor is. An address of the shape `twigo://<space>/<kind>/<rest>` is bound to a space, `twigo:///<page>` is an app page and `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>` is a shared link, whose kind can be shared.",
+  "cases": [
+    {
+      "name": "a pod in a namespace, the core group an empty segment",
+      "address": "twigo://prod-eu/object//v1/pods/payments/api-0",
+      "space": "prod-eu",
+      "kind": "object",
+      "fields": {
+        "gvr": { "group": "", "version": "v1", "resource": "pods" },
+        "namespace": "payments",
+        "name": "api-0"
+      }
+    },
+    {
+      "name": "a deployment, its group a segment",
+      "address": "twigo://prod-eu/object/apps/v1/deployments/payments/payments-api",
+      "space": "prod-eu",
+      "kind": "object",
+      "fields": {
+        "gvr": { "group": "apps", "version": "v1", "resource": "deployments" },
+        "namespace": "payments",
+        "name": "payments-api"
+      }
+    },
+    {
+      "name": "a cluster-scoped object of a group has four segments",
+      "address": "twigo://prod-eu/object/kwok.x-k8s.io/v1alpha1/stages/pod-ready",
+      "space": "prod-eu",
+      "kind": "object",
+      "fields": {
+        "gvr": {
+          "group": "kwok.x-k8s.io",
+          "version": "v1alpha1",
+          "resource": "stages"
+        },
+        "name": "pod-ready"
+      }
+    },
+    {
+      "name": "a cluster-scoped core object keeps the empty group",
+      "address": "twigo://prod-eu/object//v1/nodes/node-1",
+      "space": "prod-eu",
+      "kind": "object",
+      "fields": {
+        "gvr": { "group": "", "version": "v1", "resource": "nodes" },
+        "name": "node-1"
+      }
+    },
+    {
+      "name": "a name with a colon is percent-encoded",
+      "address": "twigo://prod-eu/object/rbac.authorization.k8s.io/v1/clusterroles/system%3Anode-proxier",
+      "space": "prod-eu",
+      "kind": "object",
+      "fields": {
+        "gvr": {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "resource": "clusterroles"
+        },
+        "name": "system:node-proxier"
+      }
+    },
+    {
+      "name": "a space id with colons and a slash, as a context named like an EKS ARN has, is percent-encoded in the authority",
+      "address": "twigo://arn%3Aaws%3Aeks%3Aeu-west-1%3A111122223333%3Acluster%2Fprod/object//v1/pods/payments/api-0",
+      "space": "arn:aws:eks:eu-west-1:111122223333:cluster/prod",
+      "kind": "object",
+      "fields": {
+        "gvr": { "group": "", "version": "v1", "resource": "pods" },
+        "namespace": "payments",
+        "name": "api-0"
+      }
+    },
+    {
+      "name": "a core-group list has no empty segment",
+      "address": "twigo://prod-eu/list/v1/pods",
+      "space": "prod-eu",
+      "kind": "list",
+      "fields": {
+        "gvr": { "group": "", "version": "v1", "resource": "pods" }
+      }
+    },
+    {
+      "name": "a list with its filters, the namespaces sorted and joined by a comma",
+      "address": "twigo://prod-eu/list/apps/v1/deployments?ns=auth%2Cpayments&q=api+gateway&l=app%3Dweb&h=error",
+      "space": "prod-eu",
+      "kind": "list",
+      "fields": {
+        "gvr": { "group": "apps", "version": "v1", "resource": "deployments" },
+        "namespaces": ["auth", "payments"],
+        "text": "api gateway",
+        "labels": "app=web",
+        "health": "error"
+      }
+    },
+    {
+      "name": "a list of the space whose id holds a colon",
+      "address": "twigo://kind%3Adev/list/v1/nodes?h=warn",
+      "space": "kind:dev",
+      "kind": "list",
+      "fields": {
+        "gvr": { "group": "", "version": "v1", "resource": "nodes" },
+        "health": "warn"
+      }
+    },
+    {
+      "name": "the Helm releases of a space as a list, with the namespaces and a text",
+      "address": "twigo://prod-eu/helm-list?ns=a%2Cb&q=api",
+      "space": "prod-eu",
+      "kind": "helm-list",
+      "fields": { "namespaces": ["a", "b"], "text": "api" }
+    },
+    {
+      "name": "the Helm releases of a space with no filter",
+      "address": "twigo://prod-eu/helm-list",
+      "space": "prod-eu",
+      "kind": "helm-list",
+      "fields": {}
+    },
+    {
+      "name": "a Helm release, the latest revision followed",
+      "address": "twigo://prod-eu/helm/payments/api",
+      "space": "prod-eu",
+      "kind": "helm",
+      "fields": { "namespace": "payments", "name": "api" }
+    },
+    {
+      "name": "a Helm release pinned to a revision",
+      "address": "twigo://prod-eu/helm/payments/api?revision=4",
+      "space": "prod-eu",
+      "kind": "helm",
+      "fields": { "namespace": "payments", "name": "api", "revision": 4 }
+    },
+    {
+      "name": "the logs of a workload's pods",
+      "address": "twigo://prod-eu/logs/apps/v1/deployments/payments/payments-api",
+      "space": "prod-eu",
+      "kind": "logs",
+      "fields": {
+        "gvr": { "group": "apps", "version": "v1", "resource": "deployments" },
+        "namespace": "payments",
+        "name": "payments-api"
+      }
+    },
+    {
+      "name": "the logs of a pod, the core group an empty segment",
+      "address": "twigo://prod-eu/logs//v1/pods/auth/api-0",
+      "space": "prod-eu",
+      "kind": "logs",
+      "fields": {
+        "gvr": { "group": "", "version": "v1", "resource": "pods" },
+        "namespace": "auth",
+        "name": "api-0"
+      }
+    },
+    {
+      "name": "the first shell on a container",
+      "address": "twigo://prod-eu/exec/auth/api-0/api",
+      "space": "prod-eu",
+      "kind": "exec",
+      "fields": { "namespace": "auth", "pod": "api-0", "container": "api" }
+    },
+    {
+      "name": "a second shell that attaches to the main process",
+      "address": "twigo://prod-eu/exec/auth/api-0/api?n=2&attach=1",
+      "space": "prod-eu",
+      "kind": "exec",
+      "fields": {
+        "namespace": "auth",
+        "pod": "api-0",
+        "container": "api",
+        "n": 2,
+        "attach": true
+      }
+    },
+    {
+      "name": "a terminal, numbered within its space",
+      "address": "twigo://prod-eu/terminal/3",
+      "space": "prod-eu",
+      "kind": "terminal",
+      "fields": { "n": 3 }
+    },
+    {
+      "name": "a port-forward by the id the core gave it",
+      "address": "twigo://prod-eu/forward/7",
+      "space": "prod-eu",
+      "kind": "forward",
+      "fields": { "id": 7 }
+    },
+    {
+      "name": "a new manifest, numbered within its space",
+      "address": "twigo://prod-eu/manifest/2",
+      "space": "prod-eu",
+      "kind": "manifest",
+      "fields": { "n": 2 }
+    },
+    {
+      "name": "the dry-run of an object's edit names the editor as a full address",
+      "address": "twigo://prod-eu/diff/apply?editor=twigo%3A%2F%2Fprod-eu%2Fobject%2F%2Fv1%2Fconfigmaps%2Fdefault%2Fsettings",
+      "space": "prod-eu",
+      "kind": "diff",
+      "fields": {
+        "kind": "apply",
+        "editor": "twigo://prod-eu/object//v1/configmaps/default/settings"
+      }
+    },
+    {
+      "name": "the dry-run of a new manifest",
+      "address": "twigo://prod-eu/diff/apply?editor=twigo%3A%2F%2Fprod-eu%2Fmanifest%2F1",
+      "space": "prod-eu",
+      "kind": "diff",
+      "fields": { "kind": "apply", "editor": "twigo://prod-eu/manifest/1" }
+    },
+    {
+      "name": "an opened object against the server's now",
+      "address": "twigo://prod-eu/diff/server?editor=twigo%3A%2F%2Fprod-eu%2Fobject%2Fapps%2Fv1%2Fdeployments%2Fpayments%2Fpayments-api",
+      "space": "prod-eu",
+      "kind": "diff",
+      "fields": {
+        "kind": "server",
+        "editor": "twigo://prod-eu/object/apps/v1/deployments/payments/payments-api"
+      }
+    },
+    {
+      "name": "any two objects, each a full address",
+      "address": "twigo://prod-eu/diff/objects?left=twigo%3A%2F%2Fprod-eu%2Fobject%2F%2Fv1%2Fpods%2Fpayments%2Fapi-0&right=twigo%3A%2F%2Fprod-eu%2Fobject%2F%2Fv1%2Fpods%2Fpayments%2Fapi-1",
+      "space": "prod-eu",
+      "kind": "diff",
+      "fields": {
+        "kind": "objects",
+        "left": "twigo://prod-eu/object//v1/pods/payments/api-0",
+        "right": "twigo://prod-eu/object//v1/pods/payments/api-1"
+      }
+    },
+    {
+      "name": "two revisions of a Helm release",
+      "address": "twigo://prod-eu/diff/release?namespace=payments&name=api&from=3&to=4&part=defaults",
+      "space": "prod-eu",
+      "kind": "diff",
+      "fields": {
+        "kind": "release",
+        "namespace": "payments",
+        "name": "api",
+        "from": 3,
+        "to": 4,
+        "part": "defaults"
+      }
+    },
+    {
+      "name": "the settings page is bound to no space",
+      "address": "twigo:///settings",
+      "space": null,
+      "kind": "settings",
+      "fields": null
+    },
+    {
+      "name": "the keybindings page is bound to no space",
+      "address": "twigo:///keybindings",
+      "space": null,
+      "kind": "keybindings",
+      "fields": null
+    },
+    {
+      "name": "an extension's page names the extension in its rest",
+      "address": "twigo:///extension/acme.tools",
+      "space": null,
+      "kind": "extension",
+      "fields": null
+    },
+    {
+      "name": "a shared object carries its cluster's API server and a context hint, and no space",
+      "address": "twigo:///share/object//v1/pods/payments/api-0?cluster=https%3A%2F%2Fapi.prod.example.com%3A6443&context=prod-eu",
+      "space": null,
+      "kind": "object",
+      "fields": {
+        "gvr": { "group": "", "version": "v1", "resource": "pods" },
+        "namespace": "payments",
+        "name": "api-0"
+      },
+      "shared": {
+        "cluster": "https://api.prod.example.com:6443",
+        "context": "prod-eu"
+      }
+    },
+    {
+      "name": "a shared list keeps its filters, which come before the cluster, and needs no context hint",
+      "address": "twigo:///share/list/apps/v1/deployments?ns=payments&q=api&cluster=https%3A%2F%2Fapi.prod.example.com%3A6443",
+      "space": null,
+      "kind": "list",
+      "fields": {
+        "gvr": { "group": "apps", "version": "v1", "resource": "deployments" },
+        "namespaces": ["payments"],
+        "text": "api"
+      },
+      "shared": { "cluster": "https://api.prod.example.com:6443" }
+    },
+    {
+      "name": "a shared Helm release",
+      "address": "twigo:///share/helm/payments/api?revision=4&cluster=https%3A%2F%2F10.0.0.1%3A6443",
+      "space": null,
+      "kind": "helm",
+      "fields": { "namespace": "payments", "name": "api", "revision": 4 },
+      "shared": { "cluster": "https://10.0.0.1:6443" }
+    },
+    {
+      "name": "shared logs",
+      "address": "twigo:///share/logs//v1/pods/auth/api-0?cluster=https%3A%2F%2F10.0.0.1%3A6443&context=eks",
+      "space": null,
+      "kind": "logs",
+      "fields": {
+        "gvr": { "group": "", "version": "v1", "resource": "pods" },
+        "namespace": "auth",
+        "name": "api-0"
+      },
+      "shared": { "cluster": "https://10.0.0.1:6443", "context": "eks" }
+    },
+    {
+      "name": "a shared Helm list",
+      "address": "twigo:///share/helm-list?cluster=https%3A%2F%2F10.0.0.1%3A6443",
+      "space": null,
+      "kind": "helm-list",
+      "fields": {},
+      "shared": { "cluster": "https://10.0.0.1:6443" }
+    }
+  ],
+  "refused": [
+    {
+      "name": "an earlier build's scheme",
+      "address": "k8s://prod-eu//v1/pods/payments/api-0"
+    },
+    {
+      "name": "another scheme",
+      "address": "https://prod-eu/object//v1/pods/payments/api-0"
+    },
+    { "name": "no kind", "address": "twigo://prod-eu" },
+    { "name": "no kind after the slash", "address": "twigo://prod-eu/" },
+    {
+      "name": "an empty authority is for an app page or share only",
+      "address": "twigo:///object//v1/pods/payments/api-0"
+    },
+    {
+      "name": "an object with no name",
+      "address": "twigo://prod-eu/object//v1/pods"
+    },
+    {
+      "name": "an object whose name is empty",
+      "address": "twigo://prod-eu/object//v1/pods/payments/"
+    },
+    {
+      "name": "an object with a segment too many",
+      "address": "twigo://prod-eu/object//v1/pods/payments/api-0/extra"
+    },
+    {
+      "name": "an object whose version is empty",
+      "address": "twigo://prod-eu/object/apps//deployments/payments/api"
+    },
+    {
+      "name": "a list with a segment too many",
+      "address": "twigo://prod-eu/list/a/b/c/d"
+    },
+    {
+      "name": "a list with no version",
+      "address": "twigo://prod-eu/list/pods"
+    },
+    {
+      "name": "a Helm list has no path",
+      "address": "twigo://prod-eu/helm-list/payments"
+    },
+    {
+      "name": "a Helm release with no name",
+      "address": "twigo://prod-eu/helm/payments"
+    },
+    {
+      "name": "a shell with no container",
+      "address": "twigo://prod-eu/exec/auth/api-0"
+    },
+    { "name": "terminal 0", "address": "twigo://prod-eu/terminal/0" },
+    {
+      "name": "a forward id with a leading zero",
+      "address": "twigo://prod-eu/forward/07"
+    },
+    {
+      "name": "a manifest named as the earlier scheme named it",
+      "address": "twigo://prod-eu/manifest/manifest-1"
+    },
+    {
+      "name": "a diff of an edit names no editor",
+      "address": "twigo://prod-eu/diff/apply"
+    },
+    {
+      "name": "a diff of something nothing compares",
+      "address": "twigo://prod-eu/diff/other?editor=twigo%3A%2F%2Fprod-eu%2Fmanifest%2F1"
+    },
+    {
+      "name": "share is no kind of a space",
+      "address": "twigo://prod-eu/share/object//v1/pods/payments/api-0"
+    },
+    {
+      "name": "a shared link names no cluster",
+      "address": "twigo:///share/object//v1/pods/payments/api-0?context=prod-eu"
+    },
+    {
+      "name": "a shared link to a terminal, which would start a session",
+      "address": "twigo:///share/terminal/1?cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    },
+    {
+      "name": "a shared link to a port-forward",
+      "address": "twigo:///share/forward/7?cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    },
+    {
+      "name": "a shared link to a shell",
+      "address": "twigo:///share/exec/auth/api-0/api?cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    },
+    {
+      "name": "a shared link to a new manifest",
+      "address": "twigo:///share/manifest/1?cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    },
+    {
+      "name": "a shared link to a diff",
+      "address": "twigo:///share/diff/apply?editor=twigo%3A%2F%2Fprod-eu%2Fmanifest%2F1&cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    },
+    {
+      "name": "a shared link to an app page",
+      "address": "twigo:///share/settings?cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    }
+  ]
+}

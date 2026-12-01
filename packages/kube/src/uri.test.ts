@@ -1,6 +1,15 @@
 import { expect, test } from "vitest";
 import { HELM_RELEASES } from "@twigo/protocol";
-import { PAGES, SHARE } from "@twigo/workbench";
+import {
+  formatAddress,
+  PAGES,
+  parseAddress,
+  SHARE,
+  type Address,
+  type Rest,
+  type Shared,
+} from "@twigo/workbench";
+import CASES from "../../protocol/src/address-cases.json";
 import {
   diffUri,
   execUri,
@@ -286,4 +295,66 @@ test("a shared link is read through its kind's row, and only where the kind can 
   expect(parseObjectUri(`twigo:///share/object//v1/pods/a/b?${cluster}`)).toBe(
     undefined,
   );
+});
+
+interface Case {
+  readonly name: string;
+  readonly address: string;
+  readonly space: string | null;
+  readonly kind: string;
+  readonly fields: object | null;
+  readonly shared?: Shared;
+}
+
+const { cases, refused } = CASES as {
+  readonly cases: readonly Case[];
+  readonly refused: readonly {
+    readonly name: string;
+    readonly address: string;
+  }[];
+};
+
+const [tabled, pages] = [
+  cases.filter(({ fields }) => fields !== null),
+  cases.filter(({ fields }) => fields === null),
+];
+
+test.each(tabled)("the shared cases: $name reads to its fields", (each) => {
+  const read = readAddress(each.address);
+  expect(read?.address.space ?? null).toBe(each.space);
+  expect(read?.address.kind).toBe(each.kind);
+  expect(read?.address.shared).toEqual(each.shared);
+  expect(read?.fields).toEqual(each.fields);
+});
+
+function addressOf(each: Case, rest: Rest): Address {
+  if (each.space !== null) return { space: each.space, kind: each.kind, rest };
+  if (!each.shared) throw new Error(`${each.name} has no space and no cluster`);
+  return { kind: each.kind, rest, shared: each.shared };
+}
+
+test.each(tabled)("the shared cases: $name writes from its fields", (each) => {
+  const row = KINDS.find(({ name }) => name === each.kind);
+  if (!row) throw new Error(`no row for ${each.kind}`);
+  const rest = row.format(each.fields as never);
+  expect(formatAddress(addressOf(each, rest))).toBe(each.address);
+});
+
+test.each(pages)("the shared cases: $name is the workbench's own", (each) => {
+  const address = parseAddress(each.address);
+  expect(address?.space).toBeUndefined();
+  expect(address?.kind).toBe(each.kind);
+  expect(KINDS.map(({ name }) => name)).not.toContain(each.kind);
+  expect(address && formatAddress(address)).toBe(each.address);
+});
+
+test.each(refused)("the shared cases: $name does not read", ({ address }) => {
+  expect(readAddress(address)).toBeUndefined();
+});
+
+test("every kind of the table has a case, and every case that is no page has a row", () => {
+  expect([...new Set(tabled.map(({ kind }) => kind))].sort()).toEqual(
+    KINDS.map(({ name }) => name).sort(),
+  );
+  expect(pages.map(({ kind }) => kind).sort()).toEqual([...PAGES].sort());
 });
