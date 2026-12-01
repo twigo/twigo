@@ -187,9 +187,7 @@ export function registerKube(workbench: Workbench): void {
         const manifest = parseManifestUri(editor);
         return (
           parseObjectUri(editor)?.name ??
-          (manifest
-            ? `Manifest ${String(manifest.n)}`
-            : editor.replace(/^\w+:\/\//, ""))
+          (manifest ? `Manifest ${String(manifest.n)}` : editor)
         );
       };
       switch (input.kind) {

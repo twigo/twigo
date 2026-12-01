@@ -1,3 +1,4 @@
+import { listUri } from "@twigo/kube";
 import type { Sort } from "@twigo/protocol";
 import type { Workbench } from "@twigo/workbench";
 import type { ListProbe, Probe } from "./probe";
@@ -219,7 +220,10 @@ async function openEditor(workbench: Workbench, uri: string): Promise<number> {
 }
 
 export function podsUri(space: string): string {
-  return `twigo://${space}/list/v1/pods`;
+  return listUri({
+    space,
+    gvr: { group: "", version: "v1", resource: "pods" },
+  });
 }
 
 /** Opens the space's pod list: from the click to its first rows painted. */
