@@ -357,6 +357,51 @@ test("a Secret's manifest typed into another object's editor never reaches the s
   expect(sent.join("")).toContain("unfinished");
 });
 
+test.each([
+  [
+    "an object's editor, once its text is a Secret's manifest",
+    "twigo://prod-eu/object//v1/configmaps/default/settings",
+    "data: typed-before-the-secret\n",
+    "apiVersion: v1\nkind: Secret\nstringData:\n  password: hunter2\n",
+  ],
+  [
+    "a new manifest, once its kind may become Secret",
+    MANIFEST,
+    "password: hunter2\nkind: ConfigMap\n",
+    "password: hunter2\nkind: Sec\n",
+  ],
+])(
+  "the stored copy of %s goes from the state, so the text typed before it does not come back after a restart",
+  async (_, uri, safe, secret) => {
+    const { backend, copies, state } = await services();
+    const settings = JSON.stringify({
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: {
+        name: "settings",
+        namespace: "default",
+        resourceVersion: "3",
+      },
+    });
+    const write = (text: string) => {
+      if (uri === MANIFEST) copies.write(uri, "prod-eu", text);
+      else
+        copies.edit(uri, text, { space: "prod-eu", base: settings, lock: "3" });
+    };
+
+    write(safe);
+    await backedUp(state);
+    expect(storedEdits((await stateOf(backend)).spaces["prod-eu"])).toEqual([
+      uri,
+    ]);
+
+    write(secret);
+    await backedUp(state);
+    expect(copies.get(uri)?.text).toBe(secret);
+    expect(storedEdits((await stateOf(backend)).spaces["prod-eu"])).toEqual([]);
+  },
+);
+
 test("a new manifest whose kind may still become Secret stays out of the state while it is typed, a kind that cannot stays in", () => {
   const values = "apiVersion: v1\ndata:\n  password: aHVudGVyMg==\n";
   const manifest = "twigo://prod-eu/manifest/1";
