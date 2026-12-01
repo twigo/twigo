@@ -1831,6 +1831,7 @@ A toast has one button beside Dismiss, and `more` after it where a message comes
     It goes as the app starts, before the webview reads any space; VS Code's per-workspace state grew without bound.
   - A file that cannot be read, or has another version, moves aside as `state.json.unreadable`, and the app starts with nothing remembered, which `problems_watch` lists as `state.set-aside` (4.10).
     Every file Twigo keeps for a person, this one, `protection.json` and `trust.json`, has a version and a fixture its test reads and writes back byte for byte, so a rename of a wire type that goes to disk fails it ([decision](decisions/kept-files.md)).
+    The webview's keys in this one have versions too, and `packages/workbench/test/kept/state.json` holds a stored value of each, which the tests of the workbench and kube read and write back, so a key's schema changed without a new version, or a key declared without a value there, fails them.
     Before the first release a change of format changes the fixture with it, and there are no migrations; from the first release on a change keeps reading each released version through a migration and that version's fixture, and only then does a struct for disk split from the wire's.
   - Secrets never go into the state: they stay in Rust and the keychain (6.2).
   - A space's port-forwards (4.6) live here under a key `state_set` refuses as well, with the id the last forward got in the app's scope, since only the manager changes them.
