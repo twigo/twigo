@@ -1,7 +1,7 @@
 //! Records what the OpenAPI tests read from a kind cluster that has kwok's
 //! CRDs (`bench/cluster.sh`): the index and the documents of `apis/apps/v1`
 //! and of kwok's group, as the server sent them, into
-//! `crates/twigo-kube/tests/fixtures/openapi`, and the JSON Schema that
+//! `crates/twigo-apply/tests/fixtures/openapi`, and the JSON Schema that
 //! `schema_get` answers for a few kinds into the mock backend's
 //! `packages/protocol/src/mock/schemas.json`.
 //!
@@ -14,9 +14,8 @@ use http::Request;
 use http_body_util::BodyExt;
 use kube::Client;
 use kube::client::Body;
-use kube::core::GroupVersionKind;
 use serde_json::{Map, Value};
-use twigo_kube::openapi::{Cache, Document};
+use twigo_kube::openapi::{self, Cache};
 
 const DOCUMENTS: [&str; 2] = ["apis/apps/v1", "apis/kwok.x-k8s.io/v1alpha1"];
 
@@ -51,7 +50,8 @@ async fn get(client: &Client, path: &str) -> Vec<u8> {
 async fn main() {
     let clients = twigo_kube::testing::cluster().await.clients();
 
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openapi");
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../twigo-apply/tests/fixtures/openapi");
     std::fs::create_dir_all(&fixtures).unwrap();
     let index = get(&clients.api, "/openapi/v3").await;
     std::fs::write(fixtures.join("index.json"), &index).unwrap();
@@ -69,11 +69,11 @@ async fn main() {
     let cache = Cache::new(dir.path());
     let mut schemas = Map::new();
     for (group, version, kind) in KINDS {
-        let document = Document::load(&clients.api, &cache, group, version)
+        let document = openapi::load(&clients.api, &cache, group, version)
             .await
             .unwrap();
         let schema = document
-            .json_schema(&GroupVersionKind::gvk(group, version, kind))
+            .json_schema(group, version, kind)
             .unwrap_or_else(|| panic!("the cluster has no {kind}"));
         let api_version = if group.is_empty() {
             version.to_owned()

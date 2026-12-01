@@ -1,5 +1,5 @@
 //! Records the objects whose managedFields the apply tests read, from a kind
-//! cluster with kwok, into `crates/twigo-kube/tests/fixtures/apply`: a
+//! cluster with kwok, into `crates/twigo-apply/tests/fixtures/apply`: a
 //! Deployment another manager created, with what Twigo took and added, and
 //! a ConfigMap whose keys are Twigo's alone, shared and another's. The
 //! namespace `record-apply` is left behind.
@@ -121,7 +121,8 @@ async fn main() {
     settings("twigo", json!({ "only": "1", "shared": "2" })).await;
     settings("other", json!({ "shared": "2", "theirs": "3" })).await;
 
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/apply");
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../twigo-apply/tests/fixtures/apply");
     std::fs::create_dir_all(&fixtures).unwrap();
     record(
         &client,

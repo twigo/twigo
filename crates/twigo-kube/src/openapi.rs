@@ -1,7 +1,6 @@
 //! OpenAPI v3 (ARCHITECTURE 3.6): the document of one group/version, fetched
-//! when something first needs it, kept on disk, and read as the JSON Schema
-//! of a kind for the YAML editor ([`Document::json_schema`]) or as the shapes
-//! the server merges a kind by ([`Document::shape`]).
+//! when something first needs it and kept on disk ([`load`]), then parsed
+//! into the [`Document`] that `twigo-apply` reads.
 //!
 //! # What the hash covers
 //!
@@ -32,7 +31,7 @@
 //! or a file that was damaged, is never used.
 //!
 //! The index changes whenever a document does, so it is asked for on each
-//! [`Document::load`] and never kept: a CRD's change gives its group a new
+//! [`load`] and never kept: a CRD's change gives its group a new
 //! hash, and the next load sees it.
 //!
 //! [`computeETag`]: https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad05f5da435abbb7c5929cb713ac56/pkg/handler3/handler.go#L121-L126
@@ -41,20 +40,8 @@
 //! [`getOpenAPIV3Root`]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/controllers/openapiv3/aggregator/aggregator.go#L237-L255
 //! [`handleGroupVersion`]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/controllers/openapiv3/aggregator/aggregator.go#L270-L295
 //! [`updateAPIServiceSpecLocked`]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kube-aggregator/pkg/controllers/openapiv3/aggregator/aggregator.go#L165-L196
-//!
-//! # Memory
-//!
-//! A [`Document`] keeps only the schemas of its `components`, not the paths,
-//! which make 58 % of the bytes of `apis/apps/v1` and 72 % of `api/v1` (kind
-//! 1.37, 2026-11-08), and whoever loads one drops it when its answer is made:
-//! the core's memory budget (ARCHITECTURE 3.8) has no room for the documents
-//! of every group/version a person has edited.
 
 mod cache;
-mod schema;
-mod shape;
-#[cfg(test)]
-mod tests;
 
 use std::collections::BTreeMap;
 
@@ -64,23 +51,15 @@ use http::{Request, StatusCode, Uri};
 use http_body_util::BodyExt;
 use kube::Client;
 use kube::client::Body;
-use kube::core::GroupVersionKind;
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use twigo_apply::openapi::Document;
 use twigo_ipc::{ErrorCode, IpcError};
 
 use crate::errors;
 
 pub use cache::Cache;
-pub use shape::{ListType, Node};
 
 const INDEX: &str = "/openapi/v3";
-
-/// The schemas of one group/version's OpenAPI v3 document.
-#[derive(Debug)]
-pub struct Document {
-    pub(crate) schemas: Map<String, Value>,
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -126,89 +105,33 @@ struct Listed {
     server_relative_url: String,
 }
 
-#[derive(Deserialize)]
-struct Whole {
-    #[serde(default)]
-    components: Components,
-}
-
-#[derive(Default, Deserialize)]
-struct Components {
-    #[serde(default)]
-    schemas: Map<String, Value>,
-}
-
-impl Document {
-    /// The document of a group/version, from `cache` or else from the server,
-    /// which stores it there. `group` is empty for the core group.
-    pub async fn load(
-        client: &Client,
-        cache: &Cache,
-        group: &str,
-        version: &str,
-    ) -> Result<Self, Error> {
-        let path = if group.is_empty() {
-            format!("api/{version}")
-        } else {
-            format!("apis/{group}/{version}")
-        };
-        // The document of a group/version that changes between the index and
-        // its fetch is redirected to its new hash, which the index lists by
-        // then.
-        for _ in 0..2 {
-            let url = listed(client, &path).await?;
-            if let Some(document) = fetch(client, cache, &url).await? {
-                let parsed =
-                    twigo_panic::blocking(move || serde_json::from_slice::<Whole>(&document)).await;
-                return parsed
-                    .map(|whole| Self {
-                        schemas: whole.components.schemas,
-                    })
-                    .map_err(|source| Error::Decode {
-                        document: url,
-                        source,
-                    });
-            }
+/// The document of a group/version, from `cache` or else from the server,
+/// which stores it there. `group` is empty for the core group.
+pub async fn load(
+    client: &Client,
+    cache: &Cache,
+    group: &str,
+    version: &str,
+) -> Result<Document, Error> {
+    let path = if group.is_empty() {
+        format!("api/{version}")
+    } else {
+        format!("apis/{group}/{version}")
+    };
+    // The document of a group/version that changes between the index and
+    // its fetch is redirected to its new hash, which the index lists by
+    // then.
+    for _ in 0..2 {
+        let url = listed(client, &path).await?;
+        if let Some(document) = fetch(client, cache, &url).await? {
+            let parsed = twigo_panic::blocking(move || Document::parse(&document)).await;
+            return parsed.map_err(|source| Error::Decode {
+                document: url,
+                source,
+            });
         }
-        Err(Error::Changing(path))
     }
-
-    /// The JSON Schema (draft-07) of a kind for the YAML editor, or `None`
-    /// when the document has no such kind. The kind is the root, `apiVersion`
-    /// and `kind` are held to its values, and the definitions it reaches
-    /// come under `definitions`.
-    pub fn json_schema(&self, gvk: &GroupVersionKind) -> Option<String> {
-        schema::of(self, gvk)
-    }
-
-    /// A cursor at the kind's root, or `None` when the document has no such
-    /// kind.
-    pub fn shape(&self, gvk: &GroupVersionKind) -> Option<Node<'_>> {
-        let (_, root) = self.kind(gvk)?;
-        Some(Node::definition(self, root))
-    }
-
-    /// The definition that declares the kind, by `x-kubernetes-group-version-kind`.
-    fn kind(&self, gvk: &GroupVersionKind) -> Option<(&str, &Map<String, Value>)> {
-        self.schemas
-            .iter()
-            .filter_map(|(name, schema)| Some((name.as_str(), schema.as_object()?)))
-            .find(|(_, schema)| declares(schema, gvk))
-    }
-}
-
-fn declares(schema: &Map<String, Value>, gvk: &GroupVersionKind) -> bool {
-    let named = |entry: &Value, field: &str, wanted: &str| entry[field].as_str() == Some(wanted);
-    schema
-        .get("x-kubernetes-group-version-kind")
-        .and_then(Value::as_array)
-        .is_some_and(|kinds| {
-            kinds.iter().any(|entry| {
-                named(entry, "group", &gvk.group)
-                    && named(entry, "version", &gvk.version)
-                    && named(entry, "kind", &gvk.kind)
-            })
-        })
+    Err(Error::Changing(path))
 }
 
 /// The address of a group/version's document, from the index.

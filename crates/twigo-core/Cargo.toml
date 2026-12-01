@@ -50,6 +50,7 @@ tokio-rustls.workspace = true
 tokio-util.workspace = true
 tower = { workspace = true, optional = true }
 tracing.workspace = true
+twigo-apply.workspace = true
 twigo-cache.workspace = true
 twigo-describe.workspace = true
 twigo-env.workspace = true

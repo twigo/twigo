@@ -5944,6 +5944,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "twigo-apply"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "twigo-bench"
 version = "0.1.0"
 dependencies = [
@@ -6061,6 +6070,7 @@ dependencies = [
  "tokio-util",
  "tower",
  "tracing",
+ "twigo-apply",
  "twigo-cache",
  "twigo-core",
  "twigo-describe",
@@ -6188,6 +6198,7 @@ dependencies = [
  "tokio-rustls",
  "tower",
  "tracing",
+ "twigo-apply",
  "twigo-env",
  "twigo-ipc",
  "twigo-kube",

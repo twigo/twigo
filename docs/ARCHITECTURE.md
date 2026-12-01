@@ -157,10 +157,11 @@ Everything NATS-specific goes.
 │ twigo-core      spaces · catalog · command bus and its actions · policy proxy ·       │
 │                 approval broker · port-forward manager · state                        │
 │  ├─ twigo-kube      kubeconfig source · client factory · credential runner            │
-│  │                  discovery + OpenAPI cache · the apply configuration of an edit    │
+│  │                  discovery + OpenAPI cache                                         │
 │  │                  └─ policy layer (tower) ◄── twigo-policy: modes · approval · audit│
 │  ├─ twigo-cache     watch hub: upstream watches → row stores → query views → batcher  │
 │  ├─ twigo-sessions  logs · exec/attach · a port-forward's data path · local pty       │
+│  ├─ twigo-apply     the apply configuration of an edit · OpenAPI shapes · pure        │
 │  ├─ twigo-describe  Overview documents of objects · pure                              │
 │  ├─ twigo-helm      Helm releases read from their Secrets · pure                      │
 │  ├─ extension host  planned (7.2): wasmtime, a store per extension · capability gate  │
@@ -234,7 +235,8 @@ twigo/
 ├─ apps/desktop/              Tauri app: thin glue; src-tauri only wires crates into commands/channels
 ├─ crates/
 │  ├─ twigo-core/             app services: spaces, catalog, state store, command bus and its actions, policy proxy and approval broker, open objects and Helm releases, the port-forward manager, the terminals' kubeconfigs and their offers, the problem report; settings layers later (4.8)
-│  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache, the apply configuration of an edit (6.5)
+│  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache
+│  ├─ twigo-apply/            the apply configuration of an edit (6.5) and the parsed OpenAPI document it reads (3.6)
 │  ├─ twigo-cache/            watch hub (upstreams, row stores, query views, batching), the discovery it follows, the metrics poller
 │  ├─ twigo-describe/         describers by GroupKind: an object and its related facts → the Overview document (4.3)
 │  ├─ twigo-sessions/         logs, exec/attach, a port-forward's data path, pty terminal
@@ -269,6 +271,8 @@ Why these crates:
 - `twigo-describe` is pure: describers name the related queries they need and turn the object and the answers into sections, while `twigo-core` runs the queries.
   Its tests run on objects recorded from kind, and the UI and `twigo mcp` describe an object alike.
   `twigo-helm` builds a release's Overview with its `section` and `counted`, so that a release's sections are made as an object's are.
+- `twigo-apply` is pure too: it builds the apply configuration of an edit and parses the OpenAPI document that says how the server merges each field, while `twigo-kube` fetches a document and checks its bytes against the hash in their URL, and `twigo-core` runs the preview.
+  Its tests need no cluster, client or runtime: besides made-up ones, they run on documents and objects recorded from kind.
 - `twigo-policy` sits under everything that can reach a cluster.
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
   What an approval covers is its too, while the policy proxy's server and the approval broker live in `twigo-core`, since they need the context's clients and the windows.
@@ -815,7 +819,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
     A document is cached on disk for good under that URL, and used only while its bytes still hash to it, so a cached copy cannot be stale or another cluster's, and a server that answers something else under a hash writes nothing.
     The module docs of `twigo_kube::openapi` give the source of each step.
     The index is asked for on every load and never cached, since a CRD's change gives its group a new hash.
-  - Rust keeps a document's `components.schemas` only for the call that needs them.
+  - Rust keeps a document's `components.schemas`, parsed by `twigo_apply::openapi::Document`, only for the call that needs them.
     `schema_get` answers the JSON Schema (draft-07) of a kind, with the definitions it reaches under `definitions`, and the apply engine reads from the same schemas how the server merges each field (6.5).
     A first load of `api/v1` (1,604,476 bytes) took a fresh process from 11,456–11,504 KiB resident to 19,024–19,312 KiB, and one of `apis/apps/v1` (719,385 bytes) from 11,472–11,536 KiB to 16,112–16,224 KiB.
     The allocator kept it after the document was dropped, and ten more loads of `api/v1` added 1,792 to 1,968 KiB (`cargo run --release -p twigo-kube --example openapi_memory -- v1 Pod`, three runs each, release build, macOS, kind 1.37, 2026-11-08).

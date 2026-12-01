@@ -33,7 +33,6 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use kube::core::GroupVersionKind;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_cache::batcher::Batcher;
@@ -56,7 +55,7 @@ use twigo_kube::client::{Actor, Clients, ProxyEnv};
 use twigo_kube::credentials::{Exec, ExecError, OidcError, Provider, Registry, Source, Timeouts};
 use twigo_kube::discovery::Cache;
 use twigo_kube::kubeconfig;
-use twigo_kube::openapi::{self, Document};
+use twigo_kube::openapi;
 use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
 use twigo_policy::friction::{covers, friction};
@@ -726,11 +725,16 @@ impl Core {
             .clients(&context)
             .await
             .map_err(|e| IpcError::from(&e))?;
-        let document = Document::load(&clients.api, &self.openapi, &query.group, &query.version)
+        let document = openapi::load(&clients.api, &self.openapi, &query.group, &query.version)
             .await
             .map_err(|e| IpcError::from(&e))?;
-        let gvk = GroupVersionKind::gvk(&query.group, &query.version, &query.kind);
-        let schema = twigo_panic::blocking(move || document.json_schema(&gvk)).await;
+        let (group, version, kind) = (
+            query.group.clone(),
+            query.version.clone(),
+            query.kind.clone(),
+        );
+        let schema =
+            twigo_panic::blocking(move || document.json_schema(&group, &version, &kind)).await;
         schema.ok_or_else(|| {
             IpcError::new(
                 ErrorCode::OpenapiNoKind,

@@ -27,6 +27,7 @@ repository = "https://github.com/twigo/twigo"
 publish = false
 
 [workspace.dependencies]
+twigo-apply = { path = "crates/twigo-apply" }
 twigo-bench-ipc = { path = "bench/ipc" }
 twigo-cache = { path = "crates/twigo-cache" }
 twigo-core = { path = "crates/twigo-core" }

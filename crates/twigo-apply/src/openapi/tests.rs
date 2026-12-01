@@ -1,11 +1,6 @@
-use kube::core::GroupVersionKind;
 use serde_json::{Value, json};
 
 use super::{Document, ListType, Node};
-
-fn gvk() -> GroupVersionKind {
-    GroupVersionKind::gvk("example.com", "v1", "Kind")
-}
 
 fn document(properties: Value, definitions: Value) -> Document {
     let mut schemas = definitions.as_object().cloned().unwrap_or_default();
@@ -23,11 +18,11 @@ fn document(properties: Value, definitions: Value) -> Document {
 }
 
 fn root(document: &Document) -> Node<'_> {
-    document.shape(&gvk()).unwrap()
+    document.shape("example.com", "v1", "Kind").unwrap()
 }
 
 fn json_schema(document: &Document) -> Value {
-    serde_json::from_str(&document.json_schema(&gvk()).unwrap()).unwrap()
+    serde_json::from_str(&document.json_schema("example.com", "v1", "Kind").unwrap()).unwrap()
 }
 
 fn keyed(key: &str) -> ListType {
@@ -461,9 +456,8 @@ fn a_definition_that_holds_itself_is_defined_once() {
 #[test]
 fn a_kind_the_document_does_not_declare_has_no_schema_and_no_shape() {
     let document = document(json!({}), json!({}));
-    let other = GroupVersionKind::gvk("example.com", "v2", "Kind");
-    assert!(document.json_schema(&other).is_none());
-    assert!(document.shape(&other).is_none());
+    assert!(document.json_schema("example.com", "v2", "Kind").is_none());
+    assert!(document.shape("example.com", "v2", "Kind").is_none());
 }
 
 #[test]
