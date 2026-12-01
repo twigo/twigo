@@ -10,7 +10,7 @@ import { registerCore } from "./core";
 import { Workbench } from "./services";
 import { StateStore } from "./state/store";
 
-export { checkKeptState } from "./state/kept";
+export { checkKeptState, checkKeptValues } from "./state/kept";
 
 /**
  * A workbench on the mock backend and the US layout, with the core

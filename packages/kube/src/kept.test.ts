@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { checkKeptState } from "@twigo/workbench/testing";
+import { checkKeptState, checkKeptValues } from "@twigo/workbench/testing";
 import core from "../../../crates/twigo-core/tests/kept/state.json";
 import webview from "../../workbench/test/kept/state.json";
 import "./register";
@@ -7,6 +7,32 @@ import { readAddress } from "./uri";
 
 test("every key the workbench and kube declare has a stored value in the fixture that reads to its value and writes back to the same JSON, and the fixture holds no other", async () => {
   expect((await checkKeptState()).unclaimed).toEqual([]);
+});
+
+const RUSTS = ["forwards", "forwards/last"];
+
+function webviews(values: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(values).filter(([key]) => !RUSTS.includes(key)),
+  );
+}
+
+test("every key of the webview that Rust's fixture holds reads through its declared key at its declared version", async () => {
+  const app = webviews(core.app);
+  const spaces = core.spaces.map((space) => webviews(space.state));
+  expect(Object.keys(app)).toContain("parts/sizes");
+  expect(spaces.flatMap(Object.keys)).toEqual(
+    expect.arrayContaining(["namespaces", "recent"]),
+  );
+  const unclaimed = [
+    ...(await checkKeptValues({ app, spaces: {} })).unclaimed,
+    ...(
+      await Promise.all(
+        spaces.map((values) => checkKeptValues({ app: {}, spaces: values })),
+      )
+    ).flatMap((checked) => checked.unclaimed),
+  ];
+  expect(unclaimed).toEqual([]);
 });
 
 const ADDRESS = /^(?:edits\/)?([a-z][a-z0-9+.-]*:\/\/.*)$/s;

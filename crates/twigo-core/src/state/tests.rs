@@ -390,6 +390,42 @@ fn a_key_set_to_no_value_leaves_the_kept_state_without_it_and_the_rest_as_it_was
     assert!(matches!(refused, Err(Error::NoSpace(_))));
 }
 
+#[test]
+fn a_webview_key_is_read_for_its_names_only_at_the_version_the_core_knows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, state) = store(&dir);
+    state.open_space("kind-a");
+    let set_at = |version: u32| {
+        state
+            .set(vec![
+                entry(
+                    Some("kind-a"),
+                    "namespaces",
+                    &format!(r#"{{"version":{version},"value":["shop"]}}"#),
+                ),
+                entry(
+                    Some("kind-a"),
+                    "recent",
+                    &format!(
+                        r#"{{"version":{version},"value":[{{"uri":"twigo://kind-a/object/apps/v1/deployments/billing/api","title":"api"}}]}}"#
+                    ),
+                ),
+            ])
+            .unwrap();
+        state.named()
+    };
+
+    let known = set_at(1);
+    assert_eq!(
+        known.namespaces,
+        BTreeSet::from(["shop".to_owned(), "billing".to_owned()])
+    );
+    assert_eq!(known.objects, BTreeSet::from(["api".to_owned()]));
+
+    let other = set_at(2);
+    assert!(other.namespaces.is_empty() && other.objects.is_empty());
+}
+
 #[derive(Deserialize)]
 struct Cases {
     spaces: Vec<String>,

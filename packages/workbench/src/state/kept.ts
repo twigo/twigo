@@ -6,11 +6,6 @@ import { StateStore } from "./store";
 
 const SPACE = "kept";
 
-const FIXTURE: Readonly<Record<KeyScope, Record<string, unknown>>> = {
-  app: kept.app,
-  space: kept.spaces,
-};
-
 function declaring(scope: KeyScope, name: string): Declared | undefined {
   return declaredKeys().find(
     (declared) =>
@@ -43,29 +38,31 @@ async function storeOf(
   return StateStore.load(backend, vi.fn());
 }
 
-/**
- * Holds the fixture `test/kept/state.json`, one stored value of every key
- * declared at its version: each reads to the value it names and writes back
- * to the same JSON, and no declared key lacks one. Only the keys of the
- * modules the test has imported are declared, so it returns the names of the
- * fixture's values that none of them claims.
- */
-export async function checkKeptState(): Promise<{ unclaimed: string[] }> {
-  const values = (["app", "space"] as const).flatMap((scope) =>
-    Object.entries(FIXTURE[scope]).map(([name, stored]) => ({
-      scope,
-      name,
-      stored: stored as { version: number; value: unknown },
-      declared: declaring(scope, name),
-    })),
-  );
-  const lacking = declaredKeys()
-    .filter((declared) => !values.some((value) => value.declared === declared))
-    .map((declared) => `${declared.scope} ${declared.name}`);
-  expect(lacking, "keys declared with no stored value in the fixture").toEqual(
-    [],
-  );
+/** Stored values by key name: the app's, and those of the space the check reads them as. */
+export interface KeptValues {
+  readonly app: Readonly<Record<string, unknown>>;
+  readonly spaces: Readonly<Record<string, unknown>>;
+}
 
+/**
+ * Holds each stored value to the key declared under its name: it reads to the
+ * value it names at the key's version and writes back to the same JSON. Only
+ * the keys of the modules the test has imported are declared, so it returns
+ * the names of the values that none of them claims.
+ */
+export async function checkKeptValues(
+  fixture: KeptValues,
+): Promise<{ unclaimed: string[] }> {
+  const values = (["app", "space"] as const).flatMap((scope) =>
+    Object.entries(scope === "app" ? fixture.app : fixture.spaces).map(
+      ([name, stored]) => ({
+        scope,
+        name,
+        stored: stored as { version: number; value: unknown },
+        declared: declaring(scope, name),
+      }),
+    ),
+  );
   for (const { scope, name, stored, declared } of values) {
     if (!declared) continue;
     const key = declared.key(name);
@@ -94,4 +91,26 @@ export async function checkKeptState(): Promise<{ unclaimed: string[] }> {
       .filter((value) => !value.declared)
       .map((value) => `${value.scope} ${value.name}`),
   };
+}
+
+/**
+ * Holds the fixture `test/kept/state.json`, one stored value of every key
+ * declared at its version ({@link checkKeptValues}), and that no declared key
+ * lacks one.
+ */
+export async function checkKeptState(): Promise<{ unclaimed: string[] }> {
+  const values = [
+    ...Object.keys(kept.app).map((name) => ["app", name] as const),
+    ...Object.keys(kept.spaces).map((name) => ["space", name] as const),
+  ];
+  const lacking = declaredKeys()
+    .filter(
+      (declared) =>
+        !values.some(([scope, name]) => declaring(scope, name) === declared),
+    )
+    .map((declared) => `${declared.scope} ${declared.name}`);
+  expect(lacking, "keys declared with no stored value in the fixture").toEqual(
+    [],
+  );
+  return checkKeptValues(kept);
 }
