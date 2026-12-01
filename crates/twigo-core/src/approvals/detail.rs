@@ -17,7 +17,7 @@ use serde_json::Value;
 use twigo_ipc::{ApprovalDetail, IpcError, NoDiff, RequestClass};
 use twigo_kube::client::{ActorClients, Server};
 use twigo_policy::Attributes;
-use twigo_policy::redact::holds_helm_release;
+use twigo_redact::holds_helm_release;
 
 use crate::actions::{send, sides};
 

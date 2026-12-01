@@ -6073,6 +6073,7 @@ dependencies = [
  "twigo-panic",
  "twigo-policy",
  "twigo-quantity",
+ "twigo-redact",
  "twigo-sessions",
 ]
 
@@ -6085,8 +6086,8 @@ dependencies = [
  "serde",
  "serde_json",
  "twigo-ipc",
- "twigo-policy",
  "twigo-quantity",
+ "twigo-redact",
 ]
 
 [[package]]
@@ -6113,7 +6114,7 @@ dependencies = [
  "serde",
  "serde_json",
  "twigo-ipc",
- "twigo-policy",
+ "twigo-redact",
 ]
 
 [[package]]
@@ -6241,7 +6242,6 @@ name = "twigo-policy"
 version = "0.1.0"
 dependencies = [
  "atomic-write-file",
- "base64 0.23.1",
  "form_urlencoded",
  "glob",
  "http",
@@ -6249,7 +6249,6 @@ dependencies = [
  "libc",
  "percent-encoding",
  "serde",
- "serde-saphyr",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -6264,6 +6263,16 @@ dependencies = [
 [[package]]
 name = "twigo-quantity"
 version = "0.1.0"
+
+[[package]]
+name = "twigo-redact"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde-saphyr",
+ "serde_json",
+ "twigo-ipc",
+]
 
 [[package]]
 name = "twigo-sessions"

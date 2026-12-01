@@ -10,8 +10,8 @@ use twigo_ipc::{
     ComparedPart, ComparedRevisions, ErrorCode, HelmPart, IpcError, ReleaseManifest, ReleaseValues,
     Scrubbed,
 };
-use twigo_policy::redact::manifest::{self, Head};
-use twigo_policy::redact::{Held, revealed_text, scrubbed_text, values};
+use twigo_redact::manifest::{self, Head};
+use twigo_redact::{Held, revealed_text, scrubbed_text, values};
 
 use crate::Stored;
 use crate::decode::{PageJson, Summary};

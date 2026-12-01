@@ -2,6 +2,8 @@
 //! (ARCHITECTURE 3.6): managedFields stay in Rust, and so do a Secret's
 //! values, a release's values and the Secrets of its manifest until a
 //! Reveal, while texts that may quote them are scrubbed of them.
+//!
+//! Pure, as `twigo-describe` is: no I/O, no tokio and no Kubernetes client.
 
 use std::borrow::Cow;
 

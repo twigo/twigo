@@ -138,7 +138,7 @@ impl Reading {
 fn values_of(object: &Value, keys: &[String]) -> Result<Vec<Option<String>>, IpcError> {
     if object["apiVersion"] != "v1"
         || object["kind"] != "ConfigMap"
-        || twigo_policy::redact::holds_helm_release(object)
+        || twigo_redact::holds_helm_release(object)
     {
         return Err(IpcError::new(
             ErrorCode::ObjectValuesWithheld,
@@ -768,7 +768,7 @@ impl Shown<'_> {
                 }),
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
-                .map(|object| twigo_policy::redact::for_view(object.clone()).to_string()),
+                .map(|object| twigo_redact::for_view(object.clone()).to_string()),
             events: (parts.events && dirty.events).then(|| (*events).clone()),
             related: (parts.related && dirty.related).then(|| (*related).clone()),
             usage: usage.clone(),

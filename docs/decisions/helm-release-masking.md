@@ -21,7 +21,7 @@ Helm, k9s, Freelens, Headlamp and Rancher show values and manifests in clear; Ar
   Every `kind: Secret`, at a document's root or inside `items` at any depth, is masked as an open Secret is, and every other document goes as it stands.
   A Reveal shows one key of one Secret, one document Twigo could not read, or the whole manifest as `helm get manifest` prints it, every Secret and unread document at once, behind one confirmation.
 - **Held in Rust until a Reveal.**
-  The decoded page holds each secret-grade part in `twigo_policy::redact::Held`, which has no `Serialize` and prints only its size, and gives it out only through the maskers or a Reveal.
+  The decoded page holds each secret-grade part in `twigo_redact::Held`, which has no `Serialize` and prints only its size, and gives it out only through the maskers or a Reveal.
 
 ## Why
 
@@ -50,5 +50,5 @@ Helm, k9s, Freelens, Headlamp and Rancher show values and manifests in clear; Ar
 
 ## Where it is implemented
 
-- `crates/twigo-policy/src/redact/`: `Held`, the values masker, the manifest masker, the comparison, the scrubbing and the Reveals.
+- `crates/twigo-redact/`: `Held`, the values masker, the manifest masker, the comparison, the scrubbing and the Reveals.
 - `crates/twigo-helm/src/page.rs`: the page that holds a revision's parts and gives them out.

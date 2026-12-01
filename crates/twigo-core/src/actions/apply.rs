@@ -62,10 +62,10 @@ use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;
 use twigo_kube::openapi::Document;
 use twigo_policy::friction::Risk;
-use twigo_policy::redact::{
+use twigo_policy::{Actor, Attributes};
+use twigo_redact::{
     Field, entries, for_view_as, holds_helm_release, is_mask, scrub, scrubbed, secret_values,
 };
-use twigo_policy::{Actor, Attributes};
 
 use super::dependents::{Deleted, dependents};
 use super::{
@@ -1895,7 +1895,7 @@ mod tests {
     use serde_json::json;
     use twigo_ipc::ResourceRef;
     use twigo_kube::client::{Budgets, Pipe};
-    use twigo_policy::redact::HIDDEN;
+    use twigo_redact::HIDDEN;
 
     use super::*;
 

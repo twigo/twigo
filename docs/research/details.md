@@ -216,7 +216,7 @@ enum Value { Text(String), Time(String), Quantity(String), Ref(ResourceRef), Lab
 
 - A new crate, `twigo-describe`, maps a GroupKind to a describer and falls back to the generic one, as kubectl does.
 - A describer is pure: `needs(object)` names the related queries it wants, and `describe(object, facts)` returns its sections.
-  `twigo-core` runs the queries against the hub, applies `twigo-policy`'s redaction, and sends the document over a channel through the batcher.
+  `twigo-core` runs the queries against the hub, applies `twigo-redact`'s redaction, and sends the document over a channel through the batcher.
 - The pipeline adds the shared sections itself, so no describer repeats them: metadata first, then the kind's sections, printer columns for kinds without a describer, conditions, extension sections, events last.
 - Workloads share one pod template section, as kubectl's describers do ([describe.go](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/kubectl/pkg/describe/describe.go#L2211-L2238)).
 - Tests describe objects recorded from kind and compare the documents; the same recording feeds the mock, as `record_discovery` feeds `resources.json`.

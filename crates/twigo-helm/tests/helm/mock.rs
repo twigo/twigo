@@ -16,7 +16,7 @@ use twigo_ipc::{
     ComparedPart, ComparedRevisions, HelmPart, IpcError, Overview, Printed, ReleaseManifest,
     ReleaseValues, Resource, RevisionLine, Scrubbed, ValueStep,
 };
-use twigo_policy::redact::is_mask;
+use twigo_redact::is_mask;
 
 /// The releases of the mock, by the namespace of their Secrets: an upgrade
 /// with a password in its values, a Secret in its manifest, notes and a test

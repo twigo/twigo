@@ -7,7 +7,7 @@ use crate::common::{secret, text};
 use serde_json::Value;
 use twigo_helm::{Page, line, page};
 use twigo_ipc::{HelmPart, Scrubbed};
-use twigo_policy::redact::is_mask;
+use twigo_redact::is_mask;
 
 const REVISIONS: [(&str, &str, u32); 4] = [
     ("fmt-a", "alpha", 1),

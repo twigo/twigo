@@ -6,7 +6,7 @@
 use twigo_helm::Page;
 use twigo_ipc::{ErrorCode, HelmPart, IpcError, SubscriptionId, ValueStep};
 use twigo_policy::friction::Risk;
-use twigo_policy::redact::{secret_value, values};
+use twigo_redact::{secret_value, values};
 
 use super::shell_line;
 use crate::Core;

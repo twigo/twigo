@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use twigo_ipc::Hidden;
-use twigo_policy::redact::whole_tokens_replaced;
+use twigo_redact::whole_tokens_replaced;
 
 /// A name this short is aliased where a field carries it, not in free text,
 /// where it would garble the words around it.

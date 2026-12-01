@@ -238,7 +238,8 @@ twigo/
 │  ├─ twigo-cache/            watch hub (upstreams, row stores, query views, batching), the discovery it follows, the metrics poller
 │  ├─ twigo-describe/         describers by GroupKind: an object and its related facts → the Overview document (4.3)
 │  ├─ twigo-sessions/         logs, exec/attach, a port-forward's data path, pty terminal
-│  ├─ twigo-policy/           read-only modes and the person's protection file, authorize(), what an approval covers, audit log, redaction, the writer of a file for the person alone
+│  ├─ twigo-policy/           read-only modes and the person's protection file, authorize(), what an approval covers, audit log, the writer of a file for the person alone
+│  ├─ twigo-redact/           what the webview may see of an object and of a Helm release: a Secret's values, a release's values and its manifest, masked, scrubbed or revealed; pure
 │  ├─ twigo-quantity/         Kubernetes resource quantities: the describers and the metrics poller read them alike
 │  ├─ twigo-env/              login-shell environment resolution, which twigo-core runs and words for the windows; no IPC types
 │  ├─ twigo-log/              the diagnostics log's subscriber, the rotating file the audit log shares, the panic hook, the facts of a run, the problems of Twigo's own files
@@ -271,6 +272,8 @@ Why these crates:
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
   What an approval covers is its too, while the policy proxy's server and the approval broker live in `twigo-core`, since they need the context's clients and the windows.
   `write_private`, which writes a file whole and for the person alone, is its too, as the lowest crate that writes one, so `twigo-kube`'s caches and the files `twigo-core` keeps share it, and so is `write_whole`, the end of each such write, which the kubeconfig's writer shares.
+- `twigo-redact` is pure and holds what the webview may see of a Secret and of a Helm release (3.6): the masks, the scrubbing of texts that may quote a value, the Reveals and `Held`.
+  `twigo-describe` and `twigo-helm` are pure too and take it without the policy's gate, its tokio and its tower, and `twigo-core` takes it for open Secrets, apply, Reveal, approvals and the problem report.
 - `twigo-log` holds what logging needs once, so no crate sets up a subscriber of its own: the rotating file that both the diagnostics log and the audit log write through, the subscriber with its run-time filter, the panic hook, the facts of a run and the list of the problems of Twigo's own files (4.10), which is why it depends on `twigo-ipc` for `IpcError`.
   Every other crate logs through `tracing` and takes from `twigo-log` no more than a repeated failure's count and the problems it reports, except `twigo-policy`, whose audit log writes through the rotating file, and `twigo-core`, whose problem report reads the facts of a run and the places of panics.
 - `twigo-panic` holds what containing a panic needs once, so the crates that spawn an item or join a task do not each write it: it depends on no other crate of Twigo, and `twigo-kube`, `twigo-cache`, `twigo-sessions`, `twigo-core` and the app use it.
@@ -659,7 +662,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - A revision Twigo cannot read says why by its code, `helm.not-a-release`, `helm.truncated` or `helm.too-large`, and its message names the category, for JSON the line and column, and the Secret's type where it is not `helm.sh/release.v1`, never serde's or base64's words, which quote the input.
   - A revision is read as a summary, for its release's row, or as a page, for its editor, History's lines among it; the chart's templates, files and schema, most of the JSON, are never parsed.
   - Secret-grade in a release: the person's values, the chart's defaults, the Secrets of the manifest and of the hooks, at a document's root or inside `items` at any depth, the notes, where a chart may print a password, and a revision's description, which after a failed upgrade quotes the API server's refusal, the patched Secret's values with it (recorded on kind 1.37 with Helm v4.3.2 on 2026-11-22).
-    The page holds them in `twigo_policy::redact::Held`, which has no `Serialize` and prints only its size, so that none can reach IPC unmasked ([decision](decisions/helm-release-masking.md)).
+    The page holds them in `twigo_redact::Held`, which has no `Serialize` and prints only its size, so that none can reach IPC unmasked ([decision](decisions/helm-release-masking.md)).
   - The values, the person's and the chart's defaults alike, leave as JSON text in their stored order: keys, booleans and nulls as stored, every string and number as `<N bytes>`, N the length of its text in UTF-8.
   - The manifest leaves as `helm get manifest` prints it, split as Helm splits it, each document read alone, the last of a repeated key kept, as Helm's reader keeps it.
     A document that holds a Secret is written again from its value, the Secret masked as an open Secret is and only its `# Source:` line kept; every other document goes byte for byte, and one Twigo cannot read becomes its `# Source:` line and a line that says so and where its reader stopped.

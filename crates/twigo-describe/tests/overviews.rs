@@ -106,7 +106,7 @@ fn the_mock_reveals_the_recorded_secrets_values_as_rust_does() {
             let values = keys
                 .map(|key| {
                     let (value, binary) =
-                        twigo_policy::redact::secret_value(&recorded.object, key).unwrap();
+                        twigo_redact::secret_value(&recorded.object, key).unwrap();
                     (key.clone(), Revealed { value, binary })
                 })
                 .collect();
@@ -125,7 +125,7 @@ fn the_mock_answers_with_the_recorded_objects() {
         .into_iter()
         .map(|(name, recorded)| {
             let overview = described.remove(&name).unwrap();
-            let manifest = twigo_policy::redact::for_view(recorded.object).to_string();
+            let manifest = twigo_redact::for_view(recorded.object).to_string();
             (name, Mocked { overview, manifest })
         })
         .collect();

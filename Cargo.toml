@@ -41,6 +41,7 @@ twigo-netmon = { path = "crates/twigo-netmon" }
 twigo-panic = { path = "crates/twigo-panic" }
 twigo-policy = { path = "crates/twigo-policy" }
 twigo-quantity = { path = "crates/twigo-quantity" }
+twigo-redact = { path = "crates/twigo-redact" }
 twigo-sessions = { path = "crates/twigo-sessions" }
 
 aho-corasick = "1.1.5"

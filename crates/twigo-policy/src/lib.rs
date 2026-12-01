@@ -1,8 +1,8 @@
-//! Read-only modes, authorization, approvals, the audit log and redaction
+//! Read-only modes, authorization, approvals and the audit log
 //! (ARCHITECTURE 6.4): modes and the person's protection file that keeps
 //! their choices, the gate every client carries, the approval a proxied
-//! request carries through it, the friction a command asks for, the audit
-//! log and redaction.
+//! request carries through it, the friction a command asks for and the
+//! audit log.
 
 mod actor;
 mod approval;
@@ -14,7 +14,6 @@ mod gate;
 mod policy;
 mod private;
 mod protection;
-pub mod redact;
 mod served;
 
 pub use actor::Actor;
