@@ -1,6 +1,6 @@
 [package]
 name = "twigo-kinds"
-description = "Kubernetes resources and their paths, and resource quantities"
+description = "The kinds Twigo names and what their controllers make, resources and their paths, quantities"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -701,7 +701,7 @@ async fn a_workload_the_hub_still_holds_listed_has_its_pods_asked_for_at_once() 
     let (hub, _clients) = fake.hub(Budgets::default());
     let target = || {
         crate::pods::Target::new(
-            crate::pods::Reach::Through("apps", "replicasets"),
+            twigo_kinds::Reach::Through(&twigo_kinds::REPLICA_SETS),
             gvr_resource("deployments"),
             NAMESPACE.to_owned(),
             "api".to_owned(),
@@ -770,7 +770,7 @@ fn cronjob(fake: &Fake) {
 async fn listed_cronjob(fake: &Fake) -> (Hub, crate::pods::Subscriptions) {
     let (hub, _clients) = fake.hub(Budgets::default());
     let target = crate::pods::Target::new(
-        crate::pods::Reach::Through("batch", "jobs"),
+        twigo_kinds::Reach::Through(&twigo_kinds::JOBS),
         gvr_resource("cronjobs"),
         NAMESPACE.to_owned(),
         "nightly".to_owned(),
@@ -848,7 +848,7 @@ async fn a_job_whose_manual_selector_is_empty_has_the_pods_it_controls_among_the
     );
     let (hub, _clients) = fake.hub(Budgets::default());
     let target = crate::pods::Target::new(
-        crate::pods::Reach::Owns,
+        twigo_kinds::Reach::Owns,
         gvr_resource("jobs"),
         NAMESPACE.to_owned(),
         "report".to_owned(),
@@ -942,7 +942,7 @@ async fn a_cronjob_that_makes_a_job_with_every_watch_taken_lets_its_old_pods_go_
         ..Budgets::default()
     });
     let target = crate::pods::Target::new(
-        crate::pods::Reach::Through("batch", "jobs"),
+        twigo_kinds::Reach::Through(&twigo_kinds::JOBS),
         gvr_resource("cronjobs"),
         NAMESPACE.to_owned(),
         "nightly".to_owned(),

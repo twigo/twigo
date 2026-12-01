@@ -345,7 +345,7 @@ mod tests {
     use crate::fake::Fake;
     use crate::hub::{Hub, Query, RowFormat};
     use crate::request::Selectors;
-    use twigo_kinds::Resource;
+    use twigo_kinds::PODS;
 
     struct Rig {
         fake: Fake,
@@ -384,12 +384,7 @@ mod tests {
         let subscription = hub
             .rows(Query {
                 context: "kind-test".to_owned(),
-                resource: Resource {
-                    group: String::new(),
-                    version: "v1".to_owned(),
-                    resource: "pods".to_owned(),
-                    namespaced: true,
-                },
+                resource: PODS.resource(),
                 format,
                 namespaces: namespaces.clone(),
                 selectors: Selectors::default(),

@@ -36,7 +36,7 @@ Findings that belong to no step yet.
   - The server converts a CRD that has `spec.preserveUnknownFields: true` as preserving unknown fields everywhere ([`NewTypeConverter`'s flag](https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_handler.go#L695)); the merge shapes read every schema as if it were false, and not verified whether the document says otherwise.
   - The first load of a group/version leaves the process 4,576 to 7,808 KiB larger for good (ARCHITECTURE 3.6), against a core footprint budget of 70 MB that the bench's runs of 2026-11-26 read 51 to 59 MB of ([bench](docs/bench.md#why-the-targets-moved)); not measured with the editor open under the bench's churn.
 - Open objects (`twigo_core::objects`, ARCHITECTURE 4.3):
-  - The Related tab lists the objects that the core controllers own (`twigo_describe::owned`); a custom resource's owned objects need an owner index across kinds.
+  - The Related tab lists the objects that the core controllers own (`twigo_kinds::Kind::makes`); a custom resource's owned objects need an owner index across kinds.
 - Overviews (`twigo_describe`, ARCHITECTURE 4.3):
   - A CronJob shows its last schedule and last success but not its next run, which needs its schedule read in its time zone.
   - A claim's Used By follows the whole objects of every pod in its namespace while its page is open on any view, as kubectl lists them; a projection watch (3.3) that keeps only their volumes would cost less (decision 8 of M1).

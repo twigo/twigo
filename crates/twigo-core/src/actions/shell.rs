@@ -9,11 +9,12 @@ use std::sync::Arc;
 use futures::FutureExt;
 use serde_json::Value;
 use twigo_ipc::{ErrorCode, IpcError, ShellContainers, ShellKind, ShellPod, ShellTarget};
+use twigo_kinds::PODS;
 use twigo_policy::friction::Risk;
 use twigo_policy::{Actor, Attributes, Policy};
 use twigo_sessions::shell::{Join, SHELL, Session, Spec};
 
-use super::{Target, clients_for, get, namespaced, shell_line};
+use super::{Target, clients_for, get, shell_line};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
 use crate::terminal::Shell;
@@ -21,7 +22,7 @@ use crate::terminal::Shell;
 const DEFAULT_CONTAINER: &str = "kubectl.kubernetes.io/default-container";
 
 fn pods(context: String, namespace: String, name: String) -> Result<Target, IpcError> {
-    Target::in_context(context, namespaced("", "v1", "pods"), Some(namespace), name)
+    Target::in_context(context, PODS.resource(), Some(namespace), name)
 }
 
 /// The words a plan of `kind` reads in.

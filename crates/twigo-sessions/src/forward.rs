@@ -37,10 +37,11 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior, sleep_until};
 use twigo_cache::hub::{Hub, backoff};
 use twigo_ipc::{ErrorCode, ForwardState, Gvr, IpcError};
-use twigo_kinds::Resource;
+use twigo_kinds::{
+    DAEMON_SETS, DEPLOYMENTS, PODS, REPLICA_SETS, Reach, Resource, SERVICES, STATEFUL_SETS,
+};
 use twigo_panic::contain;
 
-use crate::pods::Reach;
 use cause::{Cause, Lift};
 use connect::{Connect, Kube};
 use connection::Fault;
@@ -80,33 +81,25 @@ enum Kind {
     Workload(Reach),
 }
 
-const KINDS: &[(&str, &str, &str, Kind)] = &[
-    ("", "pods", "Pod", Kind::Pod),
-    ("", "services", "Service", Kind::Service),
-    (
-        "apps",
-        "deployments",
-        "Deployment",
-        Kind::Workload(Reach::Through("apps", "replicasets")),
-    ),
-    (
-        "apps",
-        "replicasets",
-        "ReplicaSet",
-        Kind::Workload(Reach::Owns),
-    ),
-    (
-        "apps",
-        "statefulsets",
-        "StatefulSet",
-        Kind::Workload(Reach::Owns),
-    ),
-    (
-        "apps",
-        "daemonsets",
-        "DaemonSet",
-        Kind::Workload(Reach::Owns),
-    ),
+impl Kind {
+    /// How a forward reaches the pods of one of its kinds: a Service owns
+    /// none, its pods are behind its EndpointSlices.
+    fn of(kind: &twigo_kinds::Kind) -> Self {
+        match kind.reach() {
+            Some(Reach::Pod) => Kind::Pod,
+            Some(reach) => Kind::Workload(reach),
+            None => Kind::Service,
+        }
+    }
+}
+
+const KINDS: &[twigo_kinds::Kind] = &[
+    PODS,
+    SERVICES,
+    DEPLOYMENTS,
+    REPLICA_SETS,
+    STATEFUL_SETS,
+    DAEMON_SETS,
 ];
 
 #[derive(Debug, Clone)]
@@ -123,9 +116,9 @@ impl Target {
     /// Refuses the kinds a forward cannot reach.
     pub fn new(gvr: &Gvr, namespace: String, name: String) -> Result<Self, IpcError> {
         let resource = Resource::new(gvr.clone(), true);
-        let (_, _, label, kind) = KINDS
+        let forwarded = KINDS
             .iter()
-            .find(|(group, plural, ..)| *group == gvr.group && *plural == gvr.resource)
+            .find(|kind| kind.group == gvr.group && kind.plural == gvr.resource)
             .ok_or_else(|| {
                 IpcError::new(
                     ErrorCode::ForwardUnsupportedTarget,
@@ -142,9 +135,9 @@ impl Target {
             ));
         }
         Ok(Self {
-            kind: *kind,
+            kind: Kind::of(forwarded),
             resource,
-            label,
+            label: forwarded.kind,
             namespace,
             name,
         })

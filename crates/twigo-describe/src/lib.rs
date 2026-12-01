@@ -22,7 +22,6 @@ mod layout;
 mod metadata;
 mod network;
 mod node;
-mod owned;
 mod pod;
 mod show;
 mod storage;
@@ -43,7 +42,6 @@ use layout::Layout;
 use show::{Summary, named};
 
 pub use events::{event, newest_first};
-pub use owned::{Owned, owned};
 pub use pod::{next_start, status_tone};
 pub use show::{counted, section};
 

@@ -11,7 +11,7 @@ use std::sync::Weak;
 use http::Method;
 use serde_json::{Value, json};
 use twigo_ipc::{ErrorCode, IpcError};
-use twigo_kinds::Resource;
+use twigo_kinds::NODES;
 use twigo_policy::friction::Risk;
 
 use super::undo::{Asks, Revert, Unchanged};
@@ -20,13 +20,7 @@ use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
 
 pub(crate) fn node(context: String, name: String) -> Result<Target, IpcError> {
-    let nodes = Resource {
-        group: String::new(),
-        version: "v1".to_owned(),
-        resource: "nodes".to_owned(),
-        namespaced: false,
-    };
-    Target::in_context(context, nodes, None, name)
+    Target::in_context(context, NODES.resource(), None, name)
 }
 
 /// What sets `spec.unschedulable` to `unschedulable`.

@@ -18,12 +18,12 @@ use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;
 use twigo_cache::request::{Selectors, field_value};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
-use twigo_describe::{Fact, Found, Input, Need, Owned, Printed};
+use twigo_describe::{Fact, Found, Input, Need, Printed};
 use twigo_ipc::{
     Block, ErrorCode, EventList, IpcError, MetricsState, ObjectBatch, ObjectEvent, ObjectParts,
     ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
-use twigo_kinds::Resource;
+use twigo_kinds::{EVENTS, Resource};
 use twigo_panic::contain;
 
 use crate::usage::{absent, usage, waiting};
@@ -310,7 +310,7 @@ impl Used {
 struct Around {
     uid: Box<str>,
     events: Option<Subscription<Object>>,
-    owned: Option<Vec<(Owned, Subscription<Row>)>>,
+    owned: Option<Vec<(&'static twigo_kinds::Kind, Subscription<Row>)>>,
     /// What its describer needs, while the Overview part is asked, which the page
     /// does on every view.
     facts: Option<Vec<Held>>,
@@ -713,7 +713,7 @@ async fn last_line(
         timestamps: true,
         ..kube::api::LogParams::default()
     };
-    let pods = crate::actions::namespaced("", "v1", "pods");
+    let pods = twigo_kinds::PODS.resource();
     let request =
         kube::core::Request::new(pods.path(&twigo_kinds::Scope::Namespace(namespace.to_owned())))
             .logs(pod, &params)
@@ -826,12 +826,7 @@ fn events_of(
 ) -> Result<Subscription<Object>, IpcError> {
     hub.selected(
         &target.context,
-        Resource {
-            group: "events.k8s.io".to_owned(),
-            version: "v1".to_owned(),
-            resource: "events".to_owned(),
-            namespaced: true,
-        },
+        EVENTS.resource(),
         target.namespace.clone(),
         Selectors {
             field: Some(events_selector(object, uid)),
@@ -981,28 +976,28 @@ fn by_name(mut objects: Vec<Value>) -> Vec<Value> {
 }
 
 /// The metadata of the kinds the object's kind owns, in its namespace.
-async fn owned_of(hub: &Hub, target: &Target, object: &Value) -> Vec<(Owned, Subscription<Row>)> {
+async fn owned_of(
+    hub: &Hub,
+    target: &Target,
+    object: &Value,
+) -> Vec<(&'static twigo_kinds::Kind, Subscription<Row>)> {
     let (group, _) = twigo_describe::group_version(object);
     let kind = object["kind"].as_str().unwrap_or_default();
     let Some(namespace) = &target.namespace else {
         return Vec::new();
     };
     let mut held = Vec::new();
-    for owned in twigo_describe::owned(group, kind) {
+    let owned = twigo_kinds::by_kind(group, kind).map_or(&[][..], |kind| kind.makes);
+    for owned in owned {
         let query = Query {
             context: target.context.clone(),
-            resource: Resource {
-                group: owned.group.to_owned(),
-                version: owned.version.to_owned(),
-                resource: owned.resource.to_owned(),
-                namespaced: true,
-            },
+            resource: owned.resource(),
             format: RowFormat::Metadata,
             namespaces: vec![namespace.clone()],
             selectors: Selectors::default(),
         };
         if let Ok(subscription) = hub.rows(query).await {
-            held.push((*owned, subscription));
+            held.push((owned, subscription));
         }
     }
     held
@@ -1030,7 +1025,7 @@ fn owners(object: &Value, namespace: Option<&str>) -> Vec<RelatedObject> {
 }
 
 fn owned_by(
-    held: &[(Owned, Subscription<Row>)],
+    held: &[(&'static twigo_kinds::Kind, Subscription<Row>)],
     uid: &str,
     namespace: Option<&str>,
 ) -> Vec<RelatedObject> {
@@ -1074,12 +1069,7 @@ mod tests {
         let object = hub
             .object(
                 "kind-test",
-                twigo_kinds::Resource {
-                    group: String::new(),
-                    version: "v1".to_owned(),
-                    resource: "pods".to_owned(),
-                    namespaced: true,
-                },
+                twigo_kinds::PODS.resource(),
                 Some("a".to_owned()),
                 "p1",
             )
@@ -1132,12 +1122,7 @@ mod tests {
         let object = hub
             .object(
                 "kind-test",
-                twigo_kinds::Resource {
-                    group: String::new(),
-                    version: "v1".to_owned(),
-                    resource: "pods".to_owned(),
-                    namespaced: true,
-                },
+                twigo_kinds::PODS.resource(),
                 Some("a".to_owned()),
                 "p1",
             )

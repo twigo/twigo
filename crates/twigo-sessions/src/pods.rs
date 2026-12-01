@@ -20,17 +20,7 @@ use twigo_cache::request::Selectors;
 use twigo_cache::store::Item;
 use twigo_cache::table::{Column, Row};
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
-use twigo_kinds::Resource;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reach {
-    /// The target is the pod.
-    Pod,
-    /// Its pods are the ones it controls.
-    Owns,
-    /// Its pods are those of the objects of this resource it controls.
-    Through(&'static str, &'static str),
-}
+use twigo_kinds::{PODS, Reach, Resource};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Target {
@@ -48,15 +38,6 @@ impl Target {
             namespace,
             name,
         }
-    }
-}
-
-pub(crate) fn v1(group: &str, resource: &str) -> Resource {
-    Resource {
-        group: group.to_owned(),
-        version: "v1".to_owned(),
-        resource: resource.to_owned(),
-        namespaced: true,
     }
 }
 
@@ -104,10 +85,10 @@ impl Subscriptions {
         )?;
         let reach = target.reach;
         let controlled = match reach {
-            Reach::Through(group, resource) => Some(
+            Reach::Through(kind) => Some(
                 hub.rows(Query {
                     context: context.to_owned(),
-                    resource: v1(group, resource),
+                    resource: kind.resource(),
                     format: RowFormat::Metadata,
                     namespaces: vec![target.namespace.clone()],
                     selectors: Selectors::default(),
@@ -191,7 +172,7 @@ impl Subscriptions {
         }
         let Ok(pods) = self.hub.selected(
             &self.context,
-            v1("", "pods"),
+            PODS.resource(),
             Some(self.target.namespace.clone()),
             Selectors {
                 field: None,

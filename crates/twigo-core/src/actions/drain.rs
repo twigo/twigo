@@ -21,13 +21,12 @@ use serde_json::json;
 use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::{Selectors, field_value};
 use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ObjectRef};
+use twigo_kinds::{DAEMON_SETS, PODS};
 use twigo_kube::client::Clients;
 use twigo_policy::friction::Risk;
 
 use super::cordon::{node, patch};
-use super::{
-    STRATEGIC_MERGE_PATCH, Target, attributes, clients_for, counted, get, namespaced, same, write,
-};
+use super::{STRATEGIC_MERGE_PATCH, Target, attributes, clients_for, counted, get, same, write};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned, Progress};
 
@@ -143,7 +142,7 @@ pub(crate) async fn drain(core: &Core, space: &str, name: String) -> Result<Plan
         }
     }
     affected.retain(|group| !group.objects.is_empty());
-    let resource = namespaced("", "v1", "pods");
+    let resource = PODS.resource();
     let mut writes = vec![cordon];
     for pod in &evicted {
         let path = resource.object_path(pod.namespace.as_deref(), &pod.name)?;
@@ -226,7 +225,7 @@ fn pod_ref(pod: &Pod) -> ObjectRef {
 /// The node's pods, each with what a drain does with it.
 async fn sorted(clients: &Clients, node: &str) -> Result<Vec<(Pod, Fate)>, IpcError> {
     let pods = pods_on(clients, node).await?;
-    let resource = namespaced("apps", "v1", "daemonsets");
+    let resource = DAEMON_SETS.resource();
     let mut daemon_sets: HashMap<(String, String), bool> = HashMap::new();
     let mut sorted = Vec::with_capacity(pods.len());
     for pod in pods {
@@ -425,7 +424,7 @@ impl Run {
             .hub
             .rows(Query {
                 context: target.context.clone(),
-                resource: namespaced("", "v1", "pods"),
+                resource: PODS.resource(),
                 format: RowFormat::Metadata,
                 namespaces: Vec::new(),
                 selectors: Selectors {
@@ -537,7 +536,7 @@ fn pod_name(pod: &Pod) -> String {
 async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool, IpcError> {
     let namespace = pod.metadata.namespace.as_deref().unwrap_or_default();
     let name = pod.metadata.name.as_deref().unwrap_or_default();
-    let object = namespaced("", "v1", "pods").object_path(Some(namespace), name)?;
+    let object = PODS.resource().object_path(Some(namespace), name)?;
     let path = format!("{object}/eviction");
     let eviction = json!({
         "apiVersion": "policy/v1",

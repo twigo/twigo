@@ -322,12 +322,7 @@ impl Hub {
         let clients = (self.inner.connect)(context.to_owned())
             .await
             .map_err(unconnected)?;
-        let resource = Resource {
-            group: String::new(),
-            version: "v1".to_owned(),
-            resource: "namespaces".to_owned(),
-            namespaced: false,
-        };
+        let resource = twigo_kinds::NAMESPACES.resource();
         let path = resource.path(&Scope::Cluster);
         let collection = Collection {
             path: &path,

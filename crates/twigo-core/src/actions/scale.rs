@@ -15,13 +15,13 @@ use std::sync::Weak;
 use http::Method;
 use serde_json::json;
 use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ObjectRef, ResourceRef};
+use twigo_kinds::PERSISTENT_VOLUME_CLAIMS;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
 use super::undo::{Asks, Revert, Unchanged};
 use super::{
-    ATTEMPTS, MERGE_PATCH, Target, clients_for, get, kind_words, lost, namespaced, patch_as_of,
-    same, sentence,
+    ATTEMPTS, MERGE_PATCH, Target, clients_for, get, kind_words, lost, patch_as_of, same, sentence,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
@@ -215,7 +215,7 @@ async fn claims(
         .flatten()
         .filter_map(|template| template["metadata"]["name"].as_str())
         .collect();
-    let resource = namespaced("", "v1", "persistentvolumeclaims");
+    let resource = PERSISTENT_VOLUME_CLAIMS.resource();
     let (mut claims, mut unread) = (Vec::new(), Vec::new());
     for ordinal in start + to..start + from {
         for template in &templates {

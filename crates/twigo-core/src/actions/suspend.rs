@@ -13,14 +13,13 @@ use http::Method;
 use serde_json::Value;
 use serde_json::json;
 use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
-use twigo_kinds::Scope;
+use twigo_kinds::{PODS, Scope};
 use twigo_kube::client::Clients;
 use twigo_policy::friction::Risk;
 
 use super::undo::{Asks, Revert, Unchanged};
 use super::{
-    ATTEMPTS, MERGE_PATCH, Target, clients_for, get, kind_words, lost, namespaced, patch_as_of,
-    same, sentence,
+    ATTEMPTS, MERGE_PATCH, Target, clients_for, get, kind_words, lost, patch_as_of, same, sentence,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
@@ -194,7 +193,9 @@ pub(crate) async fn stopping(
     }
     let uid = object["metadata"]["uid"].as_str().unwrap_or_default();
     let namespace = target.namespace.as_deref().unwrap_or_default();
-    let collection = namespaced("", "v1", "pods").path(&Scope::Namespace(namespace.to_owned()));
+    let collection = PODS
+        .resource()
+        .path(&Scope::Namespace(namespace.to_owned()));
     // The API server labels a Job's pods with its uid unless its selector
     // is the person's own (`manualSelector`); its pods are those it owns.
     let query = {

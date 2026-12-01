@@ -3,29 +3,17 @@
 //! CronJob's through its Jobs.
 
 use twigo_ipc::{ErrorCode, IpcError, LogTarget};
-use twigo_kinds::Resource;
+use twigo_kinds::{Kind, Resource};
 
-use crate::pods::{Reach, Target};
+use crate::pods::Target;
 
-/// The kinds a logs tab follows, by group and resource.
-const KINDS: &[(&str, &str, Reach)] = &[
-    ("", "pods", Reach::Pod),
-    ("apps", "deployments", Reach::Through("apps", "replicasets")),
-    ("apps", "replicasets", Reach::Owns),
-    ("apps", "statefulsets", Reach::Owns),
-    ("apps", "daemonsets", Reach::Owns),
-    ("batch", "jobs", Reach::Owns),
-    ("batch", "cronjobs", Reach::Through("batch", "jobs")),
-];
-
-/// Refuses the kinds that have no pods of their own to follow.
+/// Refuses the kinds that have no pods of their own to follow: a logs tab
+/// follows every kind whose pods are reached.
 pub fn target(target: &LogTarget) -> Result<Target, IpcError> {
     let gvr = &target.gvr;
     let resource = Resource::new(gvr.clone(), true);
-    let reach = KINDS
-        .iter()
-        .find(|(group, plural, _)| *group == gvr.group && *plural == gvr.resource)
-        .map(|(_, _, reach)| *reach)
+    let reach = twigo_kinds::by_plural(&gvr.group, &gvr.resource)
+        .and_then(Kind::reach)
         .ok_or_else(|| {
             IpcError::new(
                 ErrorCode::LogsUnsupportedTarget,
@@ -52,6 +40,9 @@ pub fn target(target: &LogTarget) -> Result<Target, IpcError> {
 #[cfg(test)]
 mod tests {
     use twigo_ipc::Gvr;
+    use twigo_kinds::{
+        CRON_JOBS, DAEMON_SETS, DEPLOYMENTS, JOBS, PODS, REPLICA_SETS, STATEFUL_SETS,
+    };
 
     use super::*;
 
@@ -70,8 +61,16 @@ mod tests {
 
     #[test]
     fn a_pod_or_a_workload_has_logs() {
-        for (group, resource, _) in KINDS {
-            assert!(target(group, resource).is_ok(), "{resource}");
+        for kind in [
+            PODS,
+            DEPLOYMENTS,
+            REPLICA_SETS,
+            STATEFUL_SETS,
+            DAEMON_SETS,
+            JOBS,
+            CRON_JOBS,
+        ] {
+            assert!(target(kind.group, kind.plural).is_ok(), "{}", kind.plural);
         }
         let refused = target("", "services").unwrap_err();
         assert_eq!(refused.code, ErrorCode::LogsUnsupportedTarget);

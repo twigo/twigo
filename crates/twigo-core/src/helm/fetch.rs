@@ -19,6 +19,7 @@ use twigo_cache::encoding;
 use twigo_cache::hub::Hub;
 use twigo_helm::Stored;
 use twigo_ipc::{ErrorCode, IpcError};
+use twigo_kinds::SECRETS;
 use twigo_kube::client::Clients;
 
 /// The seam of one revision's decode, as `TWIGO_PANIC` names it.
@@ -86,7 +87,8 @@ async fn fetched(
     namespace: &str,
     name: &str,
 ) -> Result<(HeaderMap, Bytes), Failed> {
-    let path = super::secret_resource()
+    let path = SECRETS
+        .resource()
         .object_path(Some(namespace), name)
         .map_err(Failed::Read)?;
     let request = Request::get(path)

@@ -2040,12 +2040,7 @@ mod tests {
     fn deployment_target() -> Target {
         Target::in_context(
             "kind-a".to_owned(),
-            Resource {
-                group: "apps".to_owned(),
-                version: "v1".to_owned(),
-                resource: "deployments".to_owned(),
-                namespaced: true,
-            },
+            twigo_kinds::DEPLOYMENTS.resource(),
             Some("n".to_owned()),
             "web".to_owned(),
         )

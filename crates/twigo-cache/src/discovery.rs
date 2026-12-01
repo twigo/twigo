@@ -18,7 +18,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use twigo_ipc::{Discovered, ErrorKind, IpcError, ViewState};
-use twigo_kinds::Resource;
+use twigo_kinds::{API_SERVICES, CUSTOM_RESOURCE_DEFINITIONS, Kind};
 use twigo_kube::client::cluster_url;
 use twigo_kube::discovery::{Cache, Discovery, Error};
 use twigo_kube::kubeconfig::Fingerprint;
@@ -402,16 +402,11 @@ impl Index {
 /// The CRDs and the APIServices of the context, as the hub lists their
 /// metadata.
 async fn indexes(hub: &Hub, context: &str) -> [Index; 2] {
-    let index = async |group: &str, resource: &str| {
+    let index = async |kind: Kind| {
         let rows = hub
             .rows(Query {
                 context: context.to_owned(),
-                resource: Resource {
-                    group: group.to_owned(),
-                    version: "v1".to_owned(),
-                    resource: resource.to_owned(),
-                    namespaced: false,
-                },
+                resource: kind.resource(),
                 format: RowFormat::Metadata,
                 namespaces: Vec::new(),
                 selectors: Selectors::default(),
@@ -421,8 +416,8 @@ async fn indexes(hub: &Hub, context: &str) -> [Index; 2] {
         Index::new(rows)
     };
     [
-        index("apiextensions.k8s.io", "customresourcedefinitions").await,
-        index("apiregistration.k8s.io", "apiservices").await,
+        index(CUSTOM_RESOURCE_DEFINITIONS).await,
+        index(API_SERVICES).await,
     ]
 }
 
