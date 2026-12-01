@@ -696,7 +696,7 @@ contexts:
     let entry = |key: &str, value: &str| twigo_ipc::StateEntry {
         space: Some("gone-context".to_owned()),
         key: key.to_owned(),
-        value: value.to_owned(),
+        value: Some(value.to_owned()),
     };
     core.state
         .set(vec![

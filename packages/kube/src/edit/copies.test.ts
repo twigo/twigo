@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend } from "@twigo/protocol";
+import type { Backend, StateEntry } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
 import { Changes, StateStore } from "@twigo/workbench";
 import { mayHoldSecret, WorkingCopies, type EditorBuffer } from "./copies";
@@ -67,6 +67,14 @@ async function stateOf(backend: Backend) {
   await vi.advanceTimersByTimeAsync(0);
   return loading;
 }
+
+function storedEdits(values: Record<string, string> = {}): string[] {
+  return Object.keys(values)
+    .filter((key) => key.startsWith("edits/"))
+    .map((key) => key.slice("edits/".length));
+}
+
+const MANIFEST = "untitled://prod-eu/manifest-1";
 
 test("the first change makes a copy based on the opened object, and the object's own text ends it", async () => {
   const { copies, dirty } = await services();
@@ -172,6 +180,50 @@ test("copies survive a restart in their space, and mark their editors again", as
   expect(last.copies.get("untitled://prod-eu/manifest-1")).toBeDefined();
 });
 
+test("a change writes only the copy it changed, and a copy that ends takes its key away", async () => {
+  const first = await services();
+  first.copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
+  first.copies.write(MANIFEST, "prod-eu", "kind: ConfigMap\n");
+  await backedUp(first.state);
+  const invoke = vi.spyOn(first.backend, "invoke");
+  const sent = () =>
+    invoke.mock.calls.flatMap(([command, request]) =>
+      command === "state_set" ? (request as StateEntry[]) : [],
+    );
+
+  first.copies.edit(DEPLOYMENT, "replicas: 3\n", opened);
+  await backedUp(first.state);
+  expect(sent().map(({ key }) => key)).toEqual([`edits/${DEPLOYMENT}`]);
+
+  invoke.mockClear();
+  first.copies.drop(DEPLOYMENT);
+  await backedUp(first.state);
+  expect(sent()).toEqual([
+    { space: "prod-eu", key: `edits/${DEPLOYMENT}`, value: null },
+  ]);
+  expect(storedEdits((await stateOf(first.backend)).spaces["prod-eu"])).toEqual(
+    [MANIFEST],
+  );
+});
+
+test("a copy that does not read is left out, and the space's other copies are still taken up", async () => {
+  const backend = createMockBackend("ready");
+  const at = (value: unknown) => JSON.stringify({ version: 1, value });
+  const loading = backend.invoke("state_set", [
+    {
+      space: "prod-eu",
+      key: `edits/${DEPLOYMENT}`,
+      value: at({ text: "replicas: 2\n" }),
+    },
+    { space: "prod-eu", key: `edits/${MANIFEST}`, value: at({ text: 3 }) },
+  ]);
+  await vi.advanceTimersByTimeAsync(0);
+  await loading;
+  const { copies } = await services(backend);
+  expect(copies.get(DEPLOYMENT)?.text).toBe("replicas: 2\n");
+  expect(copies.get(MANIFEST)).toBeUndefined();
+});
+
 test("a space missing from the list at the start has its copies taken up when it appears, before its first edit stores anything", async () => {
   const web = "k8s://staging/apps/v1/deployments/default/web";
   const api = "k8s://staging/apps/v1/deployments/default/api";
@@ -262,10 +314,7 @@ test("what the person typed into a Secret never reaches the state", async () => 
   expect(copies.get(SECRET)?.text).toBe(typed);
   expect(sent.join("")).not.toContain("hunter2");
   const stored = await stateOf(backend);
-  const { value: edits } = JSON.parse(
-    stored.spaces["prod-eu"]?.edits ?? '{"value":{}}',
-  ) as { value: Record<string, unknown> };
-  expect(Object.keys(edits).sort()).toEqual([
+  expect(storedEdits(stored.spaces["prod-eu"]).sort()).toEqual([
     DEPLOYMENT,
     "untitled://prod-eu/manifest-3",
   ]);
@@ -367,10 +416,7 @@ test("a manifest that cannot be read is left out of the backup and does not stop
   );
   await backedUp(state);
   const stored = await stateOf(backend);
-  const { value: edits } = JSON.parse(
-    stored.spaces["prod-eu"]?.edits ?? '{"value":{}}',
-  ) as { value: Record<string, unknown> };
-  expect(Object.keys(edits)).toEqual([DEPLOYMENT]);
+  expect(storedEdits(stored.spaces["prod-eu"])).toEqual([DEPLOYMENT]);
 });
 
 function fakeBuffer() {
@@ -544,7 +590,5 @@ test("a hold is told to those who follow the copies, and is never written to the
   expect(told).toHaveBeenCalledTimes(1);
   await backedUp(state);
   const stored = await stateOf(backend);
-  expect(stored.spaces["prod-eu"]?.edits ?? '{"version":1,"value":{}}').toBe(
-    '{"version":1,"value":{}}',
-  );
+  expect(storedEdits(stored.spaces["prod-eu"])).toEqual([]);
 });

@@ -2215,7 +2215,11 @@ export type StateEntry = {
 /**
  * The space it belongs to; none for the whole app.
  */
-space: string | null, key: string, value: string, };
+space: string | null, key: string, 
+/**
+ * The JSON to store under the key; none takes the key away.
+ */
+value: string | null, };
 
 /**
  * Every stored value, read once as the webview starts.

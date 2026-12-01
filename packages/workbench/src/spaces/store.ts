@@ -128,7 +128,6 @@ const ACTIVE = appKey<string | undefined>("spaces/active", {
   fallback: undefined,
 });
 
-/** The key a view keeps its own state under in each space. */
 export function viewKey<T>(
   view: string,
   declaration: Declaration<T>,

@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { expect, test, vi } from "vitest";
 import type { Backend, StateEntry } from "@twigo/protocol";
-import { appKey, spaceKey } from "./keys";
+import { appKey, spaceKey, spaceKeys } from "./keys";
 import { StateStore } from "./store";
 
 const KEPT = appKey("kept", {
@@ -174,5 +174,46 @@ test("a value is stored at the key's current version", async () => {
         value: at({ name: "Ada", loud: true }, 3),
       },
     ],
+  ]);
+});
+
+const EDITS = spaceKeys("edits/", {
+  version: 1,
+  schema: v.string(),
+  fallback: "",
+});
+
+test("a removed key is no longer read and goes to the backend as no value, once, after a change in the same task", async () => {
+  const { backend, sets } = slowBackend();
+  const state = await StateStore.load(backend, vi.fn());
+  state.set(null, A, 1);
+  state.remove(null, A);
+  state.remove(null, ABSENT);
+  state.remove("prod-eu", NAMESPACES);
+  await Promise.resolve();
+  expect(sets).toEqual([
+    [
+      { space: null, key: "a", value: null },
+      { space: "prod-eu", key: "namespaces", value: null },
+    ],
+  ]);
+  expect(state.get(null, A)).toBe(0);
+  expect(state.has("prod-eu", NAMESPACES)).toBe(false);
+});
+
+test("the keys of a family stored in a scope are listed by what follows their prefix", async () => {
+  const { backend } = slowBackend();
+  const state = await StateStore.load(backend, vi.fn());
+  state.set("prod-eu", EDITS.of("k8s://prod-eu/a"), "one");
+  state.set("prod-eu", EDITS.of("untitled://prod-eu/manifest-1"), "two");
+  state.set("prod-eu", B, [1]);
+  state.set("staging", EDITS.of("k8s://staging/a"), "three");
+  expect(state.suffixes("prod-eu", EDITS)).toEqual([
+    "k8s://prod-eu/a",
+    "untitled://prod-eu/manifest-1",
+  ]);
+  state.remove("prod-eu", EDITS.of("k8s://prod-eu/a"));
+  expect(state.suffixes("prod-eu", EDITS)).toEqual([
+    "untitled://prod-eu/manifest-1",
   ]);
 });

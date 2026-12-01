@@ -335,17 +335,21 @@ impl State {
         ForwardId(next)
     }
 
-    /// Stores the entries, all or none.
+    /// Stores the entries, and takes away the keys of those with no value, all or none.
     pub fn set(&self, entries: Vec<StateEntry>) -> Result<(), Error> {
         let mut parsed = Vec::with_capacity(entries.len());
         for StateEntry { space, key, value } in entries {
             if RESERVED.contains(&key.as_str()) {
                 return Err(Error::Reserved(key));
             }
-            let value = RawValue::from_string(value).map_err(|source| Error::NotJson {
-                key: key.clone(),
-                source,
-            })?;
+            let value = value
+                .map(|value| {
+                    RawValue::from_string(value).map_err(|source| Error::NotJson {
+                        key: key.clone(),
+                        source,
+                    })
+                })
+                .transpose()?;
             parsed.push((space, key, value));
         }
         let mut data = self.inner.lock();
@@ -364,7 +368,14 @@ impl State {
                     &mut record.expect("checked above").state
                 }
             };
-            values.insert(key, value);
+            match value {
+                Some(value) => {
+                    values.insert(key, value);
+                }
+                None => {
+                    values.remove(&key);
+                }
+            }
         }
         self.changed(&mut data);
         Ok(())

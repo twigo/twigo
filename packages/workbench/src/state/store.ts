@@ -1,5 +1,11 @@
 import type { Backend, StateEntry, StateSnapshot } from "@twigo/protocol";
-import { readStored, writeStored, type KeyScope, type StateKey } from "./keys";
+import {
+  readStored,
+  writeStored,
+  type KeyFamily,
+  type KeyScope,
+  type StateKey,
+} from "./keys";
 
 /** Where a value lives: a space's id, or `null` for the whole app (ARCHITECTURE 4.8). */
 export type StateScope = string | null;
@@ -62,12 +68,22 @@ export class StateStore {
     const values = this.#values(scope);
     if (values.get(key.name) === text) return;
     values.set(key.name, text);
-    this.#pending.set(JSON.stringify([scope, key.name]), {
-      space: scope,
-      key: key.name,
-      value: text,
-    });
-    this.#sending ??= this.#send();
+    this.#queue({ space: scope, key: key.name, value: text });
+  }
+
+  remove<T, S extends KeyScope>(scope: ScopeOf<S>, key: StateKey<T, S>): void {
+    if (!this.#values(scope).delete(key.name)) return;
+    this.#queue({ space: scope, key: key.name, value: null });
+  }
+
+  /** What follows the family's prefix in the name of each key it has stored in the scope. */
+  suffixes<T, S extends KeyScope>(
+    scope: ScopeOf<S>,
+    family: KeyFamily<T, S>,
+  ): string[] {
+    return [...this.#values(scope).keys()]
+      .filter((name) => name.startsWith(family.prefix))
+      .map((name) => name.slice(family.prefix.length));
   }
 
   /** Resolves once every change so far has reached the backend or failed. */
@@ -91,6 +107,11 @@ export class StateStore {
   ): { readonly value: T } | undefined {
     const text = this.#values(scope).get(key.name);
     return text === undefined ? undefined : readStored(key, JSON.parse(text));
+  }
+
+  #queue(entry: StateEntry): void {
+    this.#pending.set(JSON.stringify([entry.space, entry.key]), entry);
+    this.#sending ??= this.#send();
   }
 
   async #send(): Promise<void> {

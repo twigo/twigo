@@ -1182,7 +1182,8 @@ A resolver maps a URI pattern to an editor pane by priority, as VS Code's editor
   - When the plan of an apply is done the copy ends, but its text stays the editor's until the live object differs from the one the copy was based on, or locked to, compared as "changed on server" is, so that the editor never shows the object as it was while the new one comes by its watch.
     A status write does not end it, as it moves the `resourceVersion` without changing the object; the object equal to the `result` of the preview that was applied does, so that an apply that changes nothing in the object holds nothing for good; typing or closing the editor does, and it is never written to the state.
     A Secret's text is not held at all: its values are masked to their sizes, so a value rotated to one of the same size would leave the object looking as it was, and the typed plaintext on show.
-  - Unsaved working copies survive a restart (backups per space, the `edits` key of the space's state), written a pause of 300 ms after the last change.
+  - Unsaved working copies survive a restart (backups per space, one key `edits/<URI>` of the space's state for each copy), each written a pause of 300 ms after its last change, so a save writes the one copy that changed, and a copy that ends takes its key away.
+    A copy that does not read is left out and costs the space's other copies nothing.
     A space's backups are taken up when the space appears and before the first copy is made in it, so one that was hidden when the app started (its context missing from the catalog for a while) keeps them.
     A Secret's never is: not an object of the `secrets` resource, not the text of any editor that mentions a Secret, since a Secret's manifest can be pasted into another object's editor, and not a new manifest that does not parse, or whose kind is empty or any prefix of `Secret` in any case, since the values may be typed before the kind, which is `Sec` on its way to `Secret`.
   - Closing an editor keeps its copy, which the tab shows again when the object opens anew.
@@ -1824,6 +1825,7 @@ A toast has one button beside Dismiss, and `more` after it where a message comes
     Extensions (M3) get keys in the same scopes.
   - The webview reads everything once as it starts (`state_load`), so its reads are synchronous.
     It sends each change at once (`state_set`), one call in flight, and the changes made meanwhile go together in the next, so a quit loses at most what changed during the last call's round trip.
+    An entry with no value takes its key away.
   - `twigo-core` holds the state in memory and in `state.json` in the app-data directory, mode 0600.
     It rewrites the file atomically (temporary file, fsync, rename) a second after a change, and at once on `RunEvent::Exit`.
     macOS delivers ⌘Q, the Dock's Quit and logout as `terminate:`, which ends the app without `ExitRequested` but still with `Exit`, so nothing waits for the webview at quit.

@@ -97,19 +97,20 @@
         "activeGroup": "1"
       }
     },
-    "edits": {
+    "edits/k8s://prod-eu/apps/v1/deployments/shop/api": {
       "version": 1,
       "value": {
-        "k8s://prod-eu/apps/v1/deployments/shop/api": {
-          "base": "{\"kind\":\"Deployment\"}",
-          "lock": "10",
-          "locked": "{\"kind\":\"Deployment\",\"spec\":{\"replicas\":3}}",
-          "text": "spec:\n  replicas: 2\n"
-        },
-        "untitled://prod-eu/manifest-1": {
-          "target": "staging",
-          "text": "kind: ConfigMap\n"
-        }
+        "base": "{\"kind\":\"Deployment\"}",
+        "lock": "10",
+        "locked": "{\"kind\":\"Deployment\",\"spec\":{\"replicas\":3}}",
+        "text": "spec:\n  replicas: 2\n"
+      }
+    },
+    "edits/untitled://prod-eu/manifest-1": {
+      "version": 1,
+      "value": {
+        "target": "staging",
+        "text": "kind: ConfigMap\n"
       }
     },
     "namespaces": {

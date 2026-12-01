@@ -769,6 +769,7 @@ export function createMockBackend(
     state_set: (entries) => {
       for (const { space: id, key, value } of entries) {
         if (id !== null) space(id);
+        if (value === null) continue;
         try {
           JSON.parse(value);
         } catch {
@@ -780,7 +781,8 @@ export function createMockBackend(
       }
       for (const { space: id, key, value } of entries) {
         if (id === null) {
-          appState.set(key, value);
+          if (value === null) appState.delete(key);
+          else appState.set(key, value);
           continue;
         }
         let values = spaceState.get(id);
@@ -788,7 +790,8 @@ export function createMockBackend(
           values = new Map();
           spaceState.set(id, values);
         }
-        values.set(key, value);
+        if (value === null) values.delete(key);
+        else values.set(key, value);
       }
       return null;
     },

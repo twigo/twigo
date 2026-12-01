@@ -1752,7 +1752,7 @@ test("a schema comes recorded for a few kinds and is not found for the others", 
   }
 });
 
-test("state loads what was stored, all of a set or none", async () => {
+test("state loads what was stored, all of a set or none, and a key given no value is taken away", async () => {
   const backend = createMockBackend();
   expect(await call(backend.invoke("state_load", null))).toEqual({
     app: {},
@@ -1775,6 +1775,16 @@ test("state loads what was stored, all of a set or none", async () => {
   expect(await call(backend.invoke("state_load", null))).toEqual({
     app: { history: "[]" },
     spaces: { "prod-eu": { namespaces: '["default"]' } },
+  });
+  await call(
+    backend.invoke("state_set", [
+      { space: null, key: "history", value: null },
+      { space: "prod-eu", key: "namespaces", value: null },
+    ]),
+  );
+  expect(await call(backend.invoke("state_load", null))).toEqual({
+    app: {},
+    spaces: { "prod-eu": {} },
   });
 });
 

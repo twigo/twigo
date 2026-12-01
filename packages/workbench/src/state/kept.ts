@@ -85,7 +85,7 @@ export async function checkKeptState(): Promise<{ unclaimed: string[] }> {
     writing.set(where, key, value);
     await writing.settled();
     expect(
-      sent.map((entry) => JSON.parse(entry.value) as unknown),
+      sent.map((entry) => JSON.parse(entry.value ?? "null") as unknown),
       `${name}: written back`,
     ).toStrictEqual([stored]);
   }

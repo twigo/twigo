@@ -1,6 +1,5 @@
 import * as v from "valibot";
 
-/** Whether a key lives in the whole app's state or in one space's (ARCHITECTURE 4.8). */
 export type KeyScope = "app" | "space";
 
 /** Each turns a value stored at the version it is listed under into one of the next version. */
@@ -120,7 +119,6 @@ export function readStored<T>(
   return read.success ? { value: read.output } : undefined;
 }
 
-/** The text `key` stores `value` as. */
 export function writeStored<T>(key: StateKey<T>, value: T): string {
   return JSON.stringify({ version: key.version, value: value ?? null });
 }

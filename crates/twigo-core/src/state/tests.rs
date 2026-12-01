@@ -7,7 +7,15 @@ fn entry(space: Option<&str>, key: &str, value: &str) -> StateEntry {
     StateEntry {
         space: space.map(str::to_owned),
         key: key.into(),
-        value: value.into(),
+        value: Some(value.into()),
+    }
+}
+
+fn removal(space: Option<&str>, key: &str) -> StateEntry {
+    StateEntry {
+        space: space.map(str::to_owned),
+        key: key.into(),
+        value: None,
     }
 }
 
@@ -203,6 +211,7 @@ fn the_webview_cannot_write_the_forwards_and_they_go_with_their_space() {
     for entry in [
         entry(Some("kind-a"), FORWARDS, "{}"),
         entry(None, LAST_FORWARD, "7"),
+        removal(Some("kind-a"), FORWARDS),
     ] {
         let refused = state.set(vec![entry]).unwrap_err();
         assert!(matches!(refused, Error::Reserved(_)), "{refused:?}");
@@ -344,4 +353,40 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     written.saw(&listed, saw);
     written.flush().unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), KEPT);
+}
+
+#[test]
+fn a_key_set_to_no_value_leaves_the_kept_state_without_it_and_the_rest_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    std::fs::write(&path, KEPT).unwrap();
+    let state = State::open_with(path.clone(), Duration::from_secs(3600));
+    state
+        .set(vec![
+            removal(None, "window/zoom"),
+            removal(Some("kind-a"), "namespaces"),
+            removal(Some("kind-b"), "never-set"),
+        ])
+        .unwrap();
+    state.flush().unwrap();
+
+    let mut expected: serde_json::Value = serde_json::from_str(KEPT).unwrap();
+    expected["app"]
+        .as_object_mut()
+        .unwrap()
+        .remove("window/zoom");
+    expected["spaces"][0]["state"]
+        .as_object_mut()
+        .unwrap()
+        .remove("namespaces");
+    let written = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&written).unwrap(),
+        expected
+    );
+    assert!(!state.snapshot().app.contains_key("window/zoom"));
+    assert_eq!(state.forwards("kind-a"), kept_forwards());
+
+    let refused = state.set(vec![removal(Some("kind-gone"), "namespaces")]);
+    assert!(matches!(refused, Err(Error::NoSpace(_))));
 }

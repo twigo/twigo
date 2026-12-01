@@ -11,7 +11,8 @@ pub struct StateEntry {
     /// The space it belongs to; none for the whole app.
     pub space: Option<String>,
     pub key: String,
-    pub value: String,
+    /// The JSON to store under the key; none takes the key away.
+    pub value: Option<String>,
 }
 
 /// Every stored value, read once as the webview starts.
