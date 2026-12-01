@@ -204,16 +204,16 @@ test("a removed key is no longer read and goes to the backend as no value, once,
 test("the keys of a family stored in a scope are listed by what follows their prefix", async () => {
   const { backend } = slowBackend();
   const state = await StateStore.load(backend, vi.fn());
-  state.set("prod-eu", EDITS.of("k8s://prod-eu/a"), "one");
-  state.set("prod-eu", EDITS.of("untitled://prod-eu/manifest-1"), "two");
+  state.set("prod-eu", EDITS.of("twigo://prod-eu/terminal/1"), "one");
+  state.set("prod-eu", EDITS.of("twigo://prod-eu/manifest/1"), "two");
   state.set("prod-eu", B, [1]);
-  state.set("staging", EDITS.of("k8s://staging/a"), "three");
+  state.set("staging", EDITS.of("twigo://staging/terminal/1"), "three");
   expect(state.suffixes("prod-eu", EDITS)).toEqual([
-    "k8s://prod-eu/a",
-    "untitled://prod-eu/manifest-1",
+    "twigo://prod-eu/terminal/1",
+    "twigo://prod-eu/manifest/1",
   ]);
-  state.remove("prod-eu", EDITS.of("k8s://prod-eu/a"));
+  state.remove("prod-eu", EDITS.of("twigo://prod-eu/terminal/1"));
   expect(state.suffixes("prod-eu", EDITS)).toEqual([
-    "untitled://prod-eu/manifest-1",
+    "twigo://prod-eu/manifest/1",
   ]);
 });

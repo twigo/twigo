@@ -57,10 +57,10 @@
                 "type": "leaf",
                 "data": {
                   "views": [
-                    "k8s://prod-eu/apps/v1/deployments/shop/api",
-                    "k8s://prod-eu/apps/v1/deployments/shop/web"
+                    "twigo://prod-eu/object/apps/v1/deployments/shop/api",
+                    "twigo://prod-eu/object/apps/v1/deployments/shop/web"
                   ],
-                  "activeView": "k8s://prod-eu/apps/v1/deployments/shop/web",
+                  "activeView": "twigo://prod-eu/object/apps/v1/deployments/shop/web",
                   "id": "1"
                 },
                 "size": 100
@@ -73,22 +73,22 @@
           "orientation": "HORIZONTAL"
         },
         "panels": {
-          "k8s://prod-eu/apps/v1/deployments/shop/api": {
-            "id": "k8s://prod-eu/apps/v1/deployments/shop/api",
+          "twigo://prod-eu/object/apps/v1/deployments/shop/api": {
+            "id": "twigo://prod-eu/object/apps/v1/deployments/shop/api",
             "contentComponent": "editor",
             "tabComponent": "editor-tab",
             "params": {
-              "uri": "k8s://prod-eu/apps/v1/deployments/shop/api",
+              "uri": "twigo://prod-eu/object/apps/v1/deployments/shop/api",
               "preview": false
             },
             "title": "api"
           },
-          "k8s://prod-eu/apps/v1/deployments/shop/web": {
-            "id": "k8s://prod-eu/apps/v1/deployments/shop/web",
+          "twigo://prod-eu/object/apps/v1/deployments/shop/web": {
+            "id": "twigo://prod-eu/object/apps/v1/deployments/shop/web",
             "contentComponent": "editor",
             "tabComponent": "editor-tab",
             "params": {
-              "uri": "k8s://prod-eu/apps/v1/deployments/shop/web",
+              "uri": "twigo://prod-eu/object/apps/v1/deployments/shop/web",
               "preview": true
             },
             "title": "web"
@@ -97,7 +97,7 @@
         "activeGroup": "1"
       }
     },
-    "edits/k8s://prod-eu/apps/v1/deployments/shop/api": {
+    "edits/twigo://prod-eu/object/apps/v1/deployments/shop/api": {
       "version": 1,
       "value": {
         "base": "{\"kind\":\"Deployment\"}",
@@ -106,7 +106,7 @@
         "text": "spec:\n  replicas: 2\n"
       }
     },
-    "edits/untitled://prod-eu/manifest-1": {
+    "edits/twigo://prod-eu/manifest/1": {
       "version": 1,
       "value": {
         "target": "staging",
@@ -127,8 +127,8 @@
               {
                 "type": "leaf",
                 "data": {
-                  "views": ["logs://prod-eu//v1/pods/shop/api-5d4f"],
-                  "activeView": "logs://prod-eu//v1/pods/shop/api-5d4f",
+                  "views": ["twigo://prod-eu/logs//v1/pods/shop/api-5d4f"],
+                  "activeView": "twigo://prod-eu/logs//v1/pods/shop/api-5d4f",
                   "id": "1"
                 },
                 "size": 100
@@ -141,12 +141,12 @@
           "orientation": "HORIZONTAL"
         },
         "panels": {
-          "logs://prod-eu//v1/pods/shop/api-5d4f": {
-            "id": "logs://prod-eu//v1/pods/shop/api-5d4f",
+          "twigo://prod-eu/logs//v1/pods/shop/api-5d4f": {
+            "id": "twigo://prod-eu/logs//v1/pods/shop/api-5d4f",
             "contentComponent": "editor",
             "tabComponent": "editor-tab",
             "params": {
-              "uri": "logs://prod-eu//v1/pods/shop/api-5d4f",
+              "uri": "twigo://prod-eu/logs//v1/pods/shop/api-5d4f",
               "preview": false
             },
             "title": "api logs"
@@ -181,7 +181,7 @@
       "version": 1,
       "value": [
         {
-          "uri": "k8s://prod-eu/apps/v1/deployments/shop/api",
+          "uri": "twigo://prod-eu/object/apps/v1/deployments/shop/api",
           "title": "api"
         }
       ]
@@ -190,7 +190,7 @@
       "version": 1,
       "value": [
         {
-          "uri": "k8s-list://prod-eu/v1/pods?ns=shop",
+          "uri": "twigo://prod-eu/list/v1/pods?ns=shop",
           "title": "Pods",
           "detail": "shop"
         }
