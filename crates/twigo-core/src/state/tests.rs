@@ -306,8 +306,8 @@ fn kept_forwards() -> crate::forward::Saved {
 
 const SIZES: &str = r#"{"version":1,"value":{"sidebar":300}}"#;
 const ZOOM: &str = r#"{"version":1,"value":1.1}"#;
-const NAMESPACES_SHOP: &str = r#"{"version":1,"value":["shop"]}"#;
-const RECENT_API: &str = r#"{"version":1,"value":[{"uri":"twigo://kind-b/object/apps/v1/deployments/shop/api","title":"api"}]}"#;
+const NAMESPACES_BILLING: &str = r#"{"version":1,"value":["billing"]}"#;
+const RECENT_BOOKS: &str = r#"{"version":1,"value":[{"uri":"twigo://kind-b/object/apps/v1/deployments/ledger/books","title":"books"}]}"#;
 
 #[test]
 fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
@@ -320,8 +320,8 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     let snapshot = read.snapshot();
     assert_eq!(snapshot.app["parts/sizes"], SIZES);
     assert_eq!(snapshot.app["window/zoom"], ZOOM);
-    assert_eq!(snapshot.spaces["kind-a"]["namespaces"], NAMESPACES_SHOP);
-    assert_eq!(snapshot.spaces["kind-b"]["recent"], RECENT_API);
+    assert_eq!(snapshot.spaces["kind-a"]["namespaces"], NAMESPACES_BILLING);
+    assert_eq!(snapshot.spaces["kind-b"]["recent"], RECENT_BOOKS);
     let ids: Vec<String> = read.spaces().into_iter().map(|s| s.id).collect();
     assert_eq!(ids, ["kind-a", "kind-b"]);
     {
@@ -332,6 +332,15 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     }
     assert_eq!(read.forwards("kind-a"), kept_forwards());
     assert_eq!(read.next_forward_id(0), twigo_ipc::ForwardId(8));
+    let named = read.named();
+    assert_eq!(
+        named.namespaces,
+        BTreeSet::from(["billing", "ledger", "shop"].map(str::to_owned))
+    );
+    assert_eq!(
+        named.objects,
+        BTreeSet::from(["api", "books"].map(str::to_owned))
+    );
 
     let path = dir.path().join("written.json");
     let written = State::open_with(path.clone(), Duration::from_secs(3600));
@@ -341,8 +350,8 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
         .set(vec![
             entry(None, "parts/sizes", SIZES),
             entry(None, "window/zoom", ZOOM),
-            entry(Some("kind-a"), "namespaces", NAMESPACES_SHOP),
-            entry(Some("kind-b"), "recent", RECENT_API),
+            entry(Some("kind-a"), "namespaces", NAMESPACES_BILLING),
+            entry(Some("kind-b"), "recent", RECENT_BOOKS),
         ])
         .unwrap();
     written.set_forwards("kind-a", &kept_forwards()).unwrap();
