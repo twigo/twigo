@@ -247,7 +247,7 @@ twigo/
 │  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); channel framing
 │  ├─ twigo-keyboard/         active keyboard layout and its changes, from TIS, xkbcommon and ToUnicodeEx
 │  ├─ twigo-netmon/           wake from sleep and network changes, from IOKit, SystemConfiguration, logind and rtnetlink
-│  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described, their secret-grade parts masked; CLI bridge later
+│  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described with `twigo-describe`'s section builders, their secret-grade parts masked; CLI bridge later
 ├─ packages/
 │  ├─ ui/                     design system (from legacy libs/ui)
 │  ├─ workbench/              parts, registries, commands, keybindings, context keys, quick access, settings UI
@@ -268,6 +268,7 @@ Why these crates:
 - `twigo mcp` reuses the IPC types.
 - `twigo-describe` is pure: describers name the related queries they need and turn the object and the answers into sections, while `twigo-core` runs the queries.
   Its tests run on objects recorded from kind, and the UI and `twigo mcp` describe an object alike.
+  `twigo-helm` builds a release's Overview with its `section` and `counted`, so that a release's sections are made as an object's are.
 - `twigo-policy` sits under everything that can reach a cluster.
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
   What an approval covers is its too, while the policy proxy's server and the approval broker live in `twigo-core`, since they need the context's clients and the windows.

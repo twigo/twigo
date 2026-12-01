@@ -6113,6 +6113,7 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "twigo-describe",
  "twigo-ipc",
  "twigo-redact",
 ]

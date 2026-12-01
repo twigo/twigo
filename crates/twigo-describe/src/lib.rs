@@ -40,11 +40,12 @@ use twigo_ipc::{
 };
 
 use layout::Layout;
-use show::{Summary, named, section};
+use show::{Summary, named};
 
 pub use events::{event, newest_first};
 pub use owned::{Owned, owned};
 pub use pod::{next_start, status_tone};
+pub use show::{counted, section};
 
 /// What an object is described from.
 #[derive(Debug, Clone, Copy)]
