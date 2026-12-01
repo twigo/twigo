@@ -770,14 +770,13 @@ export function createMockBackend(
       ),
     }),
     state_set: (entries) => {
-      for (const { space: id, key, value } of entries) {
+      for (const { key, value } of entries) {
         if (RESERVED_STATE_KEYS.includes(key)) {
           throw new IpcError(
             "state.reserved",
             `${key} is set only through its command`,
           );
         }
-        if (id !== null) space(id);
         if (value === null) continue;
         try {
           JSON.parse(value);
@@ -787,6 +786,9 @@ export function createMockBackend(
             `the value of ${key} is not JSON`,
           );
         }
+      }
+      for (const { space: id } of entries) {
+        if (id !== null) space(id);
       }
       for (const { space: id, key, value } of entries) {
         if (id === null) {
