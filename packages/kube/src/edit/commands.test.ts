@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { notify } from "@twigo/ui";
 import { diffUri } from "../uri";
 import { editLookup } from "./services";
-import { base, EDITED, setupEdit } from "../../test/edits";
+import { BARE, base, EDITED, setupEdit, setupManifest } from "../../test/edits";
 
 test("Apply… dry-runs the edit and opens its diff, and Apply applies it and ends the edit", async () => {
   const { edits, open, close, uri, run } = await setupEdit("live");
@@ -305,6 +305,92 @@ test("another target context ends the preview and its diff, which named the old 
   pick.mockClear();
   await execute("k8s.manifest.target");
   expect(edits.previews.get(manifest)).toMatchObject({ state: "answered" });
+});
+
+test("a new manifest of a namespaced kind takes the one namespace its target shows, in its text and in the preview", async () => {
+  const { edits, sent, manifest, execute } = await setupManifest(["payments"]);
+  await execute("k8s.edit.apply");
+
+  const filled = BARE.replace(
+    "  name: fresh\n",
+    "  name: fresh\n  namespace: payments\n",
+  );
+  expect(edits.copies.get(manifest)?.text).toBe(filled);
+  expect(edits.previews.get(manifest)).toMatchObject({
+    state: "answered",
+    subject: { space: "dev", text: filled },
+    answer: { state: "ready" },
+  });
+  expect(sent[0]?.edited).toMatchObject({
+    metadata: { name: "fresh", namespace: "payments" },
+  });
+});
+
+test("a target that shows all the namespaces or several leaves the manifest to the core's refusal", async () => {
+  for (const namespaces of [[], ["payments", "search"]]) {
+    const { edits, manifest, execute } = await setupManifest(namespaces);
+    await execute("k8s.edit.apply");
+    expect(edits.copies.get(manifest)?.text, namespaces.join()).toBe(BARE);
+    expect(edits.previews.get(manifest), namespaces.join()).toMatchObject({
+      state: "failed",
+      error: { code: "apply.no-namespace" },
+    });
+  }
+});
+
+test("a cluster-scoped kind and a kind the target does not list are not filled", async () => {
+  const { edits, manifest, execute } = await setupManifest(["payments"]);
+  const scoped = "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: fresh\n";
+  edits.copies.write(manifest, "dev", scoped);
+  await execute("k8s.edit.apply");
+  expect(edits.copies.get(manifest)?.text).toBe(scoped);
+  expect(edits.previews.get(manifest)).toMatchObject({
+    answer: { state: "ready" },
+  });
+
+  const unknown = "apiVersion: v1\nkind: Gadget\nmetadata:\n  name: fresh\n";
+  edits.copies.write(manifest, "dev", unknown);
+  await execute("k8s.edit.apply");
+  expect(edits.copies.get(manifest)?.text).toBe(unknown);
+  expect(edits.previews.get(manifest)).toMatchObject({
+    state: "failed",
+    error: { code: "apply.kind-not-served" },
+  });
+});
+
+test("a target whose discovery has no list, as one not shown has none, is not filled and the core answers", async () => {
+  const { edits, manifest, execute } = await setupManifest(
+    ["payments"],
+    "staging",
+  );
+  await execute("k8s.edit.apply");
+  expect(edits.copies.get(manifest)?.text).toBe(BARE);
+  expect(edits.previews.get(manifest)).toMatchObject({
+    state: "failed",
+    error: { code: "apply.no-namespace" },
+  });
+});
+
+test("a retarget after the fill keeps the namespace written, whatever the new target shows", async () => {
+  const { workbench, edits, discovery, sent, manifest, pick, execute } =
+    await setupManifest(["payments"]);
+  await execute("k8s.edit.apply");
+  const filled = edits.copies.get(manifest)?.text;
+  expect(filled).toContain("namespace: payments\n");
+
+  workbench.spaces.update("staging", (state) => ({
+    ...state,
+    namespaces: ["search"],
+  }));
+  workbench.spaces.select("staging");
+  await discovery.resources("staging");
+  pick.mockResolvedValue({ id: "staging", label: "staging" });
+  await execute("k8s.manifest.target");
+  await execute("k8s.edit.apply");
+  expect(edits.copies.get(manifest)?.text).toBe(filled);
+  expect(sent[sent.length - 1]?.edited).toMatchObject({
+    metadata: { namespace: "payments" },
+  });
 });
 
 test("an empty manifest has no target context to change, a manifest with text has", async () => {

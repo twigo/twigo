@@ -1010,7 +1010,7 @@ A resolver maps a URI pattern to an editor pane by priority, as VS Code's editor
 | `pf://<space>/<forward-id>`                                         | Port-forward tab: state, target and resolved pod, local address, open connections, bytes, errors; Open in browser and Copy address (a quick HTTP request tester later) |
 | `diff://edit/apply?editor=<uri>`, `diff://<space>/objects?…`        | Monaco diff: the apply dry-run of an editor's edit, its opened object against the server's now (`edit/server`), Compare with…, any two objects                         |
 | `diff://<space>/release?namespace=…&name=…&from=N&to=M&part=…`      | Monaco diff of two revisions of a Helm release: their values, the chart's defaults or their manifests, a masked value that changed marked on both sides                |
-| `untitled://<space>/manifest-n`                                     | New manifest of a space, numbered within it; its first Apply asks for the target context and, once applied, opens the object it made                                   |
+| `untitled://<space>/manifest-n`                                     | New manifest of a space, numbered within it; its first Apply asks for the target context, fills the one namespace it shows and, once applied, opens the object it made |
 | `twigo://settings`, `twigo://keybindings`, `twigo://extension/<id>` | Later: the settings UI, the keybindings UI and extension details; no editor opens them yet                                                                             |
 
 - **Details.**
@@ -2848,6 +2848,8 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
    The plan takes the preview when it is made, once the gate has allowed it: a cancelled confirmation, a failed run and a stopped one end the preview and close its diff, while a plan the gate refuses, as in `read-only`, leaves it for an Apply after an unlock.
    The edit ends only if its text is still what the plan sent, so what was typed while it ran stays.
    An answer that arrives after the person went to another space, or that a newer preview or a clear replaced, opens no tab; the first stays with its editor, which offers to show it.
+   A new manifest of a namespaced kind that names no namespace takes the one its target space shows when that is exactly one, written after `name` before the preview as one step of the editor's undo, as OpenShift's console takes the active namespace ([edit-yaml.tsx](https://github.com/openshift/console/blob/773b8f5392638910c9081ac5bf7fd73317c8bbb6/frontend/public/components/edit-yaml.tsx#L577-L583)); from then on it is the person's text, and another target leaves it alone.
+   A space that shows several namespaces or all of them, a target with no list of kinds (discovery follows the space shown only) and a kind the list lacks leave the text as it is, and the core refuses with `apply.no-namespace`.
    A new manifest applied to another context than its own space's stays, as the person may apply it elsewhere too, and a toast names the kind and the name from the manifest, says whether the object was created or updated (the preview's `live` tells), and where.
    Its action selects that space, waits for its discovery, which follows the space shown only, and opens the object, or says that the context does not serve the kind.
    A manifest applied to its own space opens the object it made and closes its own tab, and the tabs of a plan that ended while the person was in another space close when that space is shown again.
