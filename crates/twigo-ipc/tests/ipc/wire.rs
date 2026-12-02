@@ -271,6 +271,22 @@ fn only_a_blocked_request_s_error_carries_its_rule() {
 }
 
 #[test]
+fn a_write_no_plan_listed_is_blocked_as_unplanned() {
+    let blocked = Blocked {
+        context: "kind-a".to_owned(),
+        mode: Mode::ReadWrite,
+        source: ModeSource::User { overrides: None },
+        class: RequestClass::Write,
+        reason: BlockReason::Unplanned,
+        verb: "delete".to_owned(),
+        target: "configmaps/m in a".to_owned(),
+    };
+    let error = wire(&IpcError::from(blocked));
+    assert_eq!(error["code"], "policy.blocked");
+    assert_eq!(error["blocked"]["reason"], "unplanned");
+}
+
+#[test]
 fn the_servers_status_travels_as_data_beside_the_code() {
     let status = ServerStatus {
         reason: "Invalid".to_owned(),

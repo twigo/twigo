@@ -12,7 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use tower::{ServiceBuilder, ServiceExt};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
 use twigo_policy::{
-    Actor, Approval, Attributes, Audit, Connection, Metadata, Policy, PolicyFile, Protection,
+    Actor, Approval, Attributes, Audit, Connection, Gate, Metadata, Policy, PolicyFile, Protection,
     Server, Steward,
 };
 
@@ -930,6 +930,78 @@ fn every_row_has_its_class_and_each_mode_its_answer() {
             let got = column.policy().blocked("c", &attributes, Actor::Ui);
             let got = if got.is_none() { Pass } else { Block };
             assert_eq!(got, answer, "{} in {column:?}", row.what);
+        }
+    }
+}
+
+async fn through(gate: &Gate, request: Request<()>) -> (Answer, usize, Option<BlockReason>) {
+    let reached = Arc::new(Mutex::new(0));
+    let server = {
+        let reached = Arc::clone(&reached);
+        tower::service_fn(move |_: Request<()>| {
+            *reached.lock().unwrap() += 1;
+            async { Ok::<_, Infallible>(()) }
+        })
+    };
+    let service = ServiceBuilder::new()
+        .layer(gate.layer())
+        .layer(gate.recheck())
+        .service(server);
+    let answered = service.oneshot(request).await;
+    let reason = answered
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<twigo_ipc::Blocked>())
+        .map(|blocked| blocked.reason);
+    let got = if answered.is_ok() { Pass } else { Block };
+    let reached = *reached.lock().unwrap();
+    (got, reached, reason)
+}
+
+#[tokio::test]
+async fn the_ui_writes_and_execs_only_through_a_plan_that_lists_the_request_and_as_the_mode_lets_it()
+ {
+    for row in table() {
+        let changes = matches!(row.class, RequestClass::Write | RequestClass::Exec);
+        for (column, answer) in COLUMNS.into_iter().zip(row.answers) {
+            let policy = column.policy();
+            let ui = policy.gate("c", Actor::Ui);
+            if let (Some(server), Some((group, version))) =
+                (row.served, Attributes::dry_run_group(&request(&row)))
+            {
+                ui.keep(&group, &version, server);
+            }
+            let listed = ui.attributes(&request(&row));
+            assert_eq!(listed.class, row.class, "{} in {column:?}", row.what);
+            let mut other = listed.clone();
+            other.path.push_str("-other");
+            let steward = Steward::of(&policy);
+            for (gate, lists_it, named) in [
+                (ui.clone(), false, "with no plan"),
+                (
+                    steward.planned(&ui, &[other]),
+                    false,
+                    "for a plan of another",
+                ),
+                (
+                    steward.planned(&ui, &[listed]),
+                    true,
+                    "for a plan that lists it",
+                ),
+            ] {
+                let what = format!("{} {named} in {column:?}", row.what);
+                let unplanned = changes && !lists_it;
+                let wanted = if unplanned { Block } else { answer };
+                let reason = match column {
+                    _ if unplanned => BlockReason::Unplanned,
+                    Column::In(Mode::ReadOnly) => BlockReason::Mode,
+                    _ => BlockReason::Unmarked,
+                };
+                let (got, reached, why) = through(&gate, request(&row)).await;
+                assert_eq!(got, wanted, "{what}");
+                assert_eq!(reached, usize::from(wanted == Pass), "{what}");
+                assert_eq!(why, (wanted == Block).then_some(reason), "{what}");
+            }
         }
     }
 }

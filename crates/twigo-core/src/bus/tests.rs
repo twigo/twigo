@@ -6,7 +6,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use twigo_ipc::{
     BlockReason, Discovered, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode,
-    ModeSource, OperationEvent, PlanId, PlanRequest, ShellEnd, ShellEvent, ShellKind, ShellTarget,
+    ModeSource, OperationEvent, PlanId, PlanRequest, RequestClass, ShellEnd, ShellEvent, ShellKind,
+    ShellTarget,
 };
 use twigo_kinds::NODES;
 use twigo_kube::client::{Clients, Options};
@@ -441,6 +442,61 @@ async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing(
     };
     assert_eq!(error.code, ErrorCode::ActionClusterChanged);
     assert_eq!(server.lines(), Vec::<String>::new());
+}
+
+const LISTED: &str = "/api/v1/namespaces/a/configmaps/m";
+const UNLISTED: &str = "/api/v1/namespaces/a/configmaps/other";
+
+async fn deleted(clients: &Clients, path: &str) -> Option<BlockReason> {
+    let request = http::Request::delete(path).body(Vec::new()).unwrap();
+    let sent = clients.api.request_text(request).await;
+    sent.err()
+        .map(|error| twigo_kube::errors::request(&error).blocked.unwrap().reason)
+}
+
+fn deleting(
+    policy: &Arc<Policy>,
+    paths: &'static [&'static str],
+    read_only_from: usize,
+) -> (Planned, Arc<Mutex<Vec<Option<BlockReason>>>>) {
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let mut planned = planned(Risk::Lasting, &Runs::default());
+    let on = on_context(&mut planned);
+    on.writes = vec![crate::actions::attributes(http::Method::DELETE, LISTED)];
+    on.run = Run::Sends(Box::new({
+        let (policy, answers) = (Arc::clone(policy), Arc::clone(&answers));
+        move |cx: RunCx| {
+            Box::pin(async move {
+                let clients = cx.clients("deleted nothing").await?;
+                for (sent, path) in paths.iter().enumerate() {
+                    if sent == read_only_from {
+                        policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
+                    }
+                    let answer = deleted(&clients, path).await;
+                    answers.lock().unwrap().push(answer);
+                }
+                Ok(Finished::Done("Deleted".to_owned()))
+            })
+        }
+    }));
+    (planned, answers)
+}
+
+#[tokio::test]
+async fn a_run_s_clients_send_what_its_plan_listed_as_the_mode_lets_them_and_nothing_else() {
+    let server = Script::new(|_, _| (200, CONFIG_MAP.to_owned()));
+    let kit = Kit::serving(server.clone());
+    let window = kit.page();
+    let (planned, answers) = deleting(&kit.policy, &[LISTED, UNLISTED, LISTED], 2);
+    let plan = kit.bus.keep(kit.bus.plan(&window), planned).unwrap();
+    kit.execute(&window, plan.id, None).unwrap();
+
+    until("the run ends", || answers.lock().unwrap().len() == 3).await;
+    assert_eq!(
+        *answers.lock().unwrap(),
+        [None, Some(BlockReason::Unplanned), Some(BlockReason::Mode)]
+    );
+    assert_eq!(server.lines(), [format!("DELETE {LISTED}")]);
 }
 
 #[tokio::test]
@@ -1120,13 +1176,203 @@ fn object(group: &str, resource: &str, name: &str) -> twigo_ipc::ResourceRef {
     }
 }
 
+fn run_end(told: &Mutex<Vec<OperationEvent>>) -> Option<OperationEvent> {
+    let told = told.lock().unwrap();
+    told.iter()
+        .find(|event| !matches!(event, OperationEvent::Running { .. }))
+        .cloned()
+}
+
 async fn ran(core: &Core, window: &Window, plan: PlanId) -> Vec<OperationEvent> {
     let (told, send) = events();
     core.command_execute(window, Execute { plan, typed: None }, send)
         .await
         .unwrap();
-    until("the run ends", || !told.lock().unwrap().is_empty()).await;
+    until("the run ends", || run_end(&told).is_some()).await;
     told.lock().unwrap().clone()
+}
+
+fn drained_pod(name: &str, owner: &str, phase: &str) -> String {
+    format!(
+        r#"{{"metadata":{{"name":"{name}","namespace":"a","uid":"u-{name}","ownerReferences":[{{"apiVersion":"apps/v1","kind":"{owner}","name":"o","uid":"o","controller":true}}]}},"spec":{{"nodeName":"n","containers":[{{"name":"app","image":"x"}}]}},"status":{{"phase":"{phase}"}}}}"#
+    )
+}
+
+#[tokio::test]
+async fn a_drain_evicts_no_pod_that_came_on_its_node_after_the_plan() {
+    const NODE: &str = "GET /api/v1/nodes/n";
+    let pod = |name| drained_pod(name, "ReplicaSet", "Running");
+    let server = Script::new(move |line, before| match line {
+        NODE | "PATCH /api/v1/nodes/n" => (
+            200,
+            r#"{"apiVersion":"v1","kind":"Node","metadata":{"name":"n","uid":"u-n"},"spec":{}}"#
+                .to_owned(),
+        ),
+        _ if line.starts_with("GET /api/v1/pods?") => {
+            let pods = match before {
+                0 => pod("web-1"),
+                _ => [pod("web-1"), pod("web-2")].join(","),
+            };
+            (
+                200,
+                format!(r#"{{"kind":"PodList","metadata":{{}},"items":[{pods}]}}"#),
+            )
+        }
+        _ => (
+            404,
+            r#"{"kind":"Status","apiVersion":"v1","code":404}"#.to_owned(),
+        ),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    let told = ran(&core, &window, plan.id).await;
+
+    let [OperationEvent::Failed { error }] = told.as_slice() else {
+        panic!("the run failed: {told:?}");
+    };
+    assert_eq!(error.code, ErrorCode::ActionDrainRefused);
+    assert_eq!(
+        error.message,
+        "Node n stays cordoned: 1 pod came that the plan did not take: a/web-2; drain the node again to take it"
+    );
+    let changed: Vec<String> = server
+        .lines()
+        .into_iter()
+        .filter(|line| !line.starts_with("GET "))
+        .collect();
+    assert_eq!(changed, ["PATCH /api/v1/nodes/n"]);
+}
+
+const LATE_EVICTION: &str = "POST /api/v1/namespaces/a/pods/web-1/eviction";
+const LATE_FINISHED_LEFT: &str =
+    "1 pod came after the plan and finished, so Twigo left it: a/job-1";
+
+fn late_finished_drain(eviction: (u16, &'static str), web_goes: bool) -> Script {
+    const NODE: &str = "GET /api/v1/nodes/n";
+    Script::holding(
+        move |line, before| {
+            match line {
+            NODE | "PATCH /api/v1/nodes/n" => (
+                200,
+                r#"{"apiVersion":"v1","kind":"Node","metadata":{"name":"n","uid":"u-n"},"spec":{}}"#
+                    .to_owned(),
+            ),
+            LATE_EVICTION => (eviction.0, eviction.1.to_owned()),
+            _ if line.contains("sendInitialEvents=true") => (
+                400,
+                r#"{"kind":"Status","apiVersion":"v1","code":400}"#.to_owned(),
+            ),
+            _ if line.starts_with("GET /api/v1/pods?") => {
+                let web = drained_pod("web-1", "ReplicaSet", "Running");
+                let job = drained_pod("job-1", "Job", "Succeeded");
+                let pods = match before {
+                    0 => web,
+                    _ if before > 1 && web_goes => job,
+                    _ => [web, job].join(","),
+                };
+                (
+                    200,
+                    format!(
+                        r#"{{"kind":"PodList","metadata":{{"resourceVersion":"1"}},"items":[{pods}]}}"#
+                    ),
+                )
+            }
+            _ => (
+                404,
+                r#"{"kind":"Status","apiVersion":"v1","code":404}"#.to_owned(),
+            ),
+        }
+        },
+        |line| line.contains("watch=true") && !line.contains("sendInitialEvents=true"),
+    )
+}
+
+async fn late_finished_drain_ends(server: &Script, stop: bool) -> OperationEvent {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    if !stop {
+        return ran(&core, &window, plan.id).await.pop().unwrap();
+    }
+    let (told, send) = events();
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(&window, execute, send).await.unwrap();
+    until("it waits for the evicted pod to go", || {
+        told.lock().unwrap().iter().any(|event| {
+            matches!(event, OperationEvent::Running { text } if text.starts_with("Waiting for 1 of"))
+        })
+    })
+    .await;
+    core.command_cancel(&window, plan.id);
+    until("the run ends", || run_end(&told).is_some()).await;
+    run_end(&told).unwrap()
+}
+
+#[tokio::test]
+async fn a_drain_leaves_a_pod_that_came_on_its_node_after_the_plan_and_finished_and_names_it() {
+    let server = late_finished_drain((201, r#"{"kind":"Status","apiVersion":"v1"}"#), true);
+    let ended = late_finished_drain_ends(&server, false).await;
+
+    let OperationEvent::Done { text, .. } = ended else {
+        panic!("the run ended otherwise: {ended:?}");
+    };
+    assert_eq!(text, format!("Drained node n; {LATE_FINISHED_LEFT}"));
+    let changed: Vec<String> = server
+        .lines()
+        .into_iter()
+        .filter(|line| !line.starts_with("GET ") && !line.contains("selfsubjectaccessreviews"))
+        .collect();
+    assert_eq!(changed, ["PATCH /api/v1/nodes/n", LATE_EVICTION]);
+}
+
+#[tokio::test]
+async fn a_stopped_drain_names_the_pods_that_came_after_the_plan_and_finished() {
+    let server = late_finished_drain((201, r#"{"kind":"Status","apiVersion":"v1"}"#), false);
+    let ended = late_finished_drain_ends(&server, true).await;
+
+    let OperationEvent::Stopped { text } = ended else {
+        panic!("the run ended otherwise: {ended:?}");
+    };
+    assert_eq!(
+        text,
+        format!(
+            "Stopped draining node n, which stays cordoned; it evicted 1 of 1 pod; {LATE_FINISHED_LEFT}"
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_drain_whose_eviction_failed_names_the_pods_that_came_after_the_plan_and_finished() {
+    let server = late_finished_drain(
+        (
+            500,
+            r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"InternalError","code":500}"#,
+        ),
+        true,
+    );
+    let ended = late_finished_drain_ends(&server, false).await;
+
+    let OperationEvent::Failed { error } = ended else {
+        panic!("the run ended otherwise: {ended:?}");
+    };
+    assert_eq!(
+        error.message,
+        format!(
+            "Node n stays cordoned: evicting pod a/web-1 failed: InternalError; {LATE_FINISHED_LEFT}"
+        )
+    );
 }
 
 #[tokio::test]
@@ -1512,6 +1758,32 @@ async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
         read(&server, "GET /apis/example.com/v1/namespaces/a/gadgets/m"),
         "{answer:?}"
     );
+}
+
+#[tokio::test]
+async fn a_preview_s_clients_send_the_dry_run_they_were_made_for_and_not_the_same_request_without_it()
+ {
+    const GADGET: &str = "/apis/example.com/v1/namespaces/a/gadgets/m";
+    let server = Script::new(|_, _| (200, "{}".to_owned()));
+    let kit = Kit::serving(server.clone());
+    let config = kube::Config::new(http::Uri::from_static("https://fake.invalid"));
+    let gate = kit.policy.gate("kind-a", Actor::Ui);
+    let ui = Clients::piped(&config, gate, Options::default(), server.pipe()).unwrap();
+    let patch = |uri: &str| http::Request::patch(uri).body(b"{}".to_vec()).unwrap();
+    let dry = format!("{GADGET}?dryRun=All");
+    let write = Attributes::of(&patch(&dry));
+    assert_eq!(write.class, RequestClass::Write);
+    let previewing = kit.bus.previewing(&ui, "kind-a", &write).unwrap();
+
+    previewing.api.request_text(patch(&dry)).await.unwrap();
+    let refused = previewing
+        .api
+        .request_text(patch(GADGET))
+        .await
+        .unwrap_err();
+    let error = twigo_kube::errors::request(&refused);
+    assert_eq!(error.blocked.unwrap().reason, BlockReason::Unplanned);
+    assert_eq!(server.lines(), [format!("PATCH {dry}")]);
 }
 
 #[tokio::test]

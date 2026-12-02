@@ -10,11 +10,12 @@ use http::{Request, Response};
 use http_body_util::Full;
 use jiff::SignedDuration;
 use tokio::sync::Notify;
-use twigo_ipc::{BlockReason, ErrorKind, Mode, ModeSource, RequestClass};
-use twigo_policy::{Audit, Metadata, Policy, PolicyFile, Protection, Steward};
+use twigo_ipc::{BlockReason, ErrorCode, ErrorKind, Mode, ModeSource, RequestClass};
+use twigo_policy::{Audit, Metadata, Policy, PolicyFile, Protection};
 
 use super::*;
 use crate::errors;
+use crate::testing::planned;
 
 #[derive(Clone, Default)]
 struct Server {
@@ -83,17 +84,6 @@ async fn send(client: &Client, method: &str, uri: &str) -> Result<String, kube::
 const CONFIGMAPS: &str = "/api/v1/namespaces/a/configmaps";
 const EXEC: &str = "/api/v1/namespaces/a/pods/p/exec";
 
-fn planned(clients: &Clients, policy: &Arc<Policy>, writes: &[(&str, &str)]) -> Clients {
-    let writes: Vec<Attributes> = writes
-        .iter()
-        .map(|(method, uri)| {
-            let request = Request::builder().method(*method).uri(*uri);
-            Attributes::of(&request.body(()).unwrap())
-        })
-        .collect();
-    clients.planned(&Steward::of(policy), &writes).unwrap()
-}
-
 #[tokio::test]
 async fn a_write_in_a_read_only_context_never_reaches_the_server() {
     let server = Server::default();
@@ -119,6 +109,48 @@ async fn a_write_in_a_read_only_context_never_reaches_the_server() {
     let refused = send(&clients.sessions, "POST", EXEC).await.unwrap_err();
     assert_eq!(errors::request(&refused).kind, ErrorKind::Permissions);
     assert_eq!(server.seen(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_ui_s_own_clients_send_no_write_or_exec_and_the_log_notes_the_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let policy = audited(Mode::ReadWrite, Audit::open(&path));
+    let server = Server::default();
+    let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
+    let usage = clients.usage();
+
+    for (client, uri) in [(&clients.api, CONFIGMAPS), (&clients.sessions, EXEC)] {
+        let refused = send(client, "POST", uri).await.unwrap_err();
+        let error = errors::request(&refused);
+        assert_eq!(error.code, ErrorCode::PolicyBlocked, "{uri}");
+        assert_eq!(
+            error.blocked.unwrap().reason,
+            BlockReason::Unplanned,
+            "{uri}"
+        );
+    }
+    assert_eq!(server.seen(), Vec::<String>::new());
+    assert_eq!(*usage.borrow(), Usage::default(), "they took no stream");
+
+    let logged = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<serde_json::Value> = logged
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let [line] = lines.as_slice() else {
+        panic!("{logged}");
+    };
+    let mut line = line.clone();
+    line.as_object_mut().unwrap().remove("at");
+    assert_eq!(
+        line,
+        serde_json::json!({
+            "event": "request", "context": "c", "actor": "ui", "verb": "create",
+            "target": "configmaps in a", "class": "write", "mode": "read-write",
+            "blocked": "unplanned",
+        })
+    );
 }
 
 #[tokio::test]
@@ -294,6 +326,22 @@ async fn each_actor_has_its_own_clients_with_its_own_answers_over_the_same_budge
     server.release.notify_one();
     holder.await.unwrap().unwrap();
     second.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn another_actor_s_clients_made_from_a_run_s_pass_none_of_its_plan_s_writes() {
+    let server = Server::default();
+    let policy = in_mode(Mode::Guarded);
+    let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
+    let run = planned(&clients, &policy, &[("POST", CONFIGMAPS)]);
+    let terminal = run.actor(Actor::Terminal).unwrap();
+
+    let refused = send(&terminal.api, "POST", CONFIGMAPS).await.unwrap_err();
+    let blocked = errors::request(&refused).blocked.unwrap();
+    assert_eq!(blocked.reason, BlockReason::NoApproval);
+    assert_eq!(server.seen(), Vec::<String>::new());
+    send(&run.api, "POST", CONFIGMAPS).await.unwrap();
+    assert_eq!(server.seen(), [format!("POST {CONFIGMAPS}")]);
 }
 
 #[tokio::test]
