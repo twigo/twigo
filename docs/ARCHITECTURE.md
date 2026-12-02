@@ -1689,7 +1689,7 @@ Extensions add commands, not prefixes.
     Such a terminal reaches every context with real credentials, read-only ones included, as any terminal app would, and it keeps running when its context stops being `read-write`: ending it would protect little and lose local work, so its tab warns that it holds real credentials and offers a restart through the proxy.
   - **Terminals of every other context**, including one temporarily unlocked and one nobody marked, get only a generated policy-proxy kubeconfig (6.4), a process of the terminal's actor, label and window that ends when its shell does, so a job the shell left, its file and its tokens gone, reaches nothing.
     In a shell other than zsh, bash, fish and pwsh a startup file that sets `KUBECONFIG` replaces that file, and in those four what runs after their startup files still can (6.4).
-    So do terminals of contexts that come from a provider, whatever their mode, because those have no kubeconfig entry to point at; no source lists such contexts yet.
+    So will terminals of contexts that come from a provider, whatever their mode, because those have no kubeconfig entry to point at, once a source lists such contexts (5.5, 6.4).
     It holds one proxy entry per catalog context, each with its own token and that context's mode, and none of the user's files.
     Its own entries reach nothing but the proxy, so `--context`, k9s `:ctx` or `config use-context` to any of them cannot reach real credentials by accident; entries a tool writes into it can (6.4).
     The proxy follows the current mode, so a relock applies to terminals that are already open.
@@ -2632,10 +2632,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     The class is decided by actor, not by mode:
     - the UI, which masks values until the user reveals them, and whose Helm view reads through its own clients, as the Explorer reads Secrets, the metadata of the release Secrets by `owner=helm`, and, with one `GET` each, the whole Secrets it decodes: each listed release's newest revision, the revision an open release shows and, where it shows an older one, the newest, each revision History shows and a comparison's two; `read-only` shows releases, and no audit line is written for the reads, as for any read by the UI;
     - terminals, which read Secrets without a Reveal confirmation on purpose, since they are the user's own shell;
-    - `helm`, whose release storage is Secrets, and which stays the actor of its CLI (7.2): a read by Twigo's own view as that actor would write an audit line for every page, watch and `GET` and tell the cluster's audit log that the CLI made them;
-    - Twigo's MCP tools, which read inside the core only to return keys and sizes;
-    - extensions, only with the named `secrets` grant;
-    - agents, never yet: the gate refuses an agent's read of a Secret whatever approval it carries, a `403` with no ask (below); a scope for the session and namespace, and a fresh one per call after untrusted content, are to come with agents (6.6).
+    - a principal that comes later, by the rule it comes with, and its rows in the gate's table ([decision](decisions/policy-names-what-exists.md)): `helm`, whose release storage is Secrets, stays the actor of its CLI (7.2), as a read by Twigo's own view as that actor would write an audit line for every page, watch and `GET` and tell the cluster's audit log that the CLI made them; Twigo's MCP tools read inside the core only to return keys and sizes; extensions read Secrets only with the named `secrets` grant; agents get a scope for the session and namespace, and a fresh one per call after untrusted content (6.6).
   - forward: `pods/portforward`, and GET without `Upgrade` on `pods/*/proxy` and `services/*/proxy`;
   - exec: `pods/exec`, `pods/attach`, every `nodes/*/proxy` request (it reaches the kubelet, including its exec), and any other request that carries an `Upgrade` header or uses a proxy subresource.
     A `CONNECT` counts too, and so does a path with an empty, `.` or `..` segment, which a server or a proxy in front of it may clean into another.
@@ -2647,13 +2644,13 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   Confirmations, typed context names and diffs belong to the commands above the layer, because at the HTTP level a scale is one PATCH and a drain is many requests.
 
 - **Actors.**
-  Each actor (the UI, a terminal, `helm`, an MCP client, an extension, an agent session) gets its own two kube clients, which carry its policy layer over the context's two shared hyper-util clients and the context's stream counter (3.2).
+  Each actor, the UI and a terminal, and later `helm`, an MCP client, an extension and an agent session, gets its own two kube clients, which carry its policy layer over the context's two shared hyper-util clients and the context's stream counter (3.2).
   The hub, commands and discovery use the UI's.
   A hyper-util client clone shares its pool, so every actor uses the same HTTP/2 connection, and the layer knows who is asking without per-call plumbing.
   Each request of an actor's clients carries `User-Agent: twigo/<version> (<actor>)`, the actor as the audit log names it, so the cluster's own audit log tells Twigo's requests, and whose they are, from another client's: neither kube nor hyper sets one (kube-client 5.1.0, hyper 1.12.0, hyper-util 0.1.21).
 - **Child processes go through a policy proxy.**
-  `helm` for release actions, kubectl in actions, the `kubectl port-forward` fallback, agent sessions and terminals of every context that is not `read-write` get a generated kubeconfig.
-  Provider contexts always use it in terminals, and so do the contexts the policy file's `terminal.usePolicyProxy` matches (4.6, 4.8).
+  Terminals of every context that is not `read-write` get a generated kubeconfig, and so do terminals of the contexts the policy file's `terminal.usePolicyProxy` matches, whatever their mode (4.6, 4.8).
+  `helm` for release actions, kubectl in actions, the `kubectl port-forward` fallback and agent sessions will get one as the actors they come with, and so will terminals of a provider's contexts, which have no kubeconfig entry to point at.
   - It points at a loopback endpoint in the core (`crates/twigo-core/src/proxy`): HTTP/1.1 over TLS on `127.0.0.1`, on a port the OS picks when the core gives its first process a token, kept for the app's life.
     TLS guards nothing the token does not, but clientcmd reads a user's credentials only for an https server ([`ClientConfig`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/client-go/tools/clientcmd/client_config.go#L230-L249)), so kubectl sends no token to `http://`; a CA made in memory per run signs the endpoint's certificate for `127.0.0.1`, and each kubeconfig trusts that CA alone.
   - Each process gets a kubeconfig of its own in `proxy/` under the app-data directory (0700, the file 0600), deleted with the process's handle and, should the app end first, at the next start.
@@ -2661,7 +2658,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     `<id>` is `[a-z0-9]+`, from the context's name and its connection, so kubectl's discovery cache, a directory per server URL, never answers for another context or for another cluster the name moves to ([`computeDiscoverCacheDir`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/cli-runtime/pkg/genericclioptions/config_flags.go#L514-L522)).
   - A token is 32 random bytes, one per process and context, kept only by its SHA-256 digest.
     It maps to the process, its context and the context's connection when it was given, an actor, the window that may ask, and the process's label; nothing writes it to stderr or the audit log.
-    The actor is a terminal, `helm` or an agent, and the core gives no other a kubeconfig: the gate lets the UI's writes through `guarded` unasked, Twigo's MCP tools read Secrets on the premise that they return only keys and sizes, and an extension reaches clusters through `host-kube`.
+    The actor is a terminal, and the core gives no other a kubeconfig, as the gate lets the UI's writes through `guarded` unasked; `helm` and agents get one when they come, Twigo's MCP tools never, as they read Secrets on the premise that they return only keys and sizes, nor an extension, which reaches clusters through `host-kube`.
   - What a request meets, in order: a `Host` other than the endpoint's or any `Origin`, `403`, as kubectl proxy guards against DNS rebinding; no token, an unknown one or another context's path prefix, `401`; an empty, `.` or `..` segment, `400`; a context that names another cluster than when the token was given, `403`, so a token never reaches the new one; an `Upgrade` header on anything but an upgrade (below), `400`; then the gate's decision.
     Every refusal is a Kubernetes `Status` whose message starts with `Twigo: `, in the gate's words where the gate refused, which kubectl prints.
     Nothing goes out once the process's handle has dropped: every send races the process's end, the read of the APIService that says whether a dry run is one and the reads an ask makes to show what a request would do included, so a request accepted before it, its body still coming or its ask answered at that moment, gets a `403` instead of the server's answer, and no ask is shown for a process that has ended.
@@ -2679,9 +2676,9 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     The raw upgraded stream passes through whatever the protocol: WebSocket, SPDY, or SPDY over WebSocket.
     Either direction's end ends both, as kube-apiserver's own proxy does, and so do the process's handle dropping, its context naming another cluster, and a mode that now refuses its class whatever any approval says: a terminal's `kubectl exec` ends when its context turns `read-only` (within 3 ms of the relock in two runs of `crates/twigo-core/tests/live/proxy.rs` on kind 1.37, 2026-11-10), while `guarded` ends none.
   - **Pre-approved tokens** for a process started by a confirmed command (a Helm release action, an action with `confirm`), for exactly the verbs and objects the command listed, come with their first callers (7.2); a request outside that set would go to the approval broker.
-  - **Other processes in `guarded` contexts** (terminals, unconfirmed actions, agents): writes and exec-class requests go to the approval broker (`crates/twigo-core/src/approvals.rs`).
+  - **Other processes in `guarded` contexts** (terminals, and unconfirmed actions and agents once they come): writes and exec-class requests go to the approval broker (`crates/twigo-core/src/approvals.rs`).
     - The proxy asks the gate first with no approval, only to know whether to ask; the request then meets the gate with the approval the broker attached, a `twigo_policy::Approval` request extension, which the gate reads with the attributes at the top and keeps for the recheck above the socket, so a relock still stops an approved request that waited.
-      It asks only when an approval of exactly that request would let it through: anything else the gate refuses for want of an approval, such as an agent's read of a Secret or its write to one in any mode, is a `403` at once, with no ask.
+      It asks only when an approval of exactly that request would let it through: anything else the gate refuses for want of an approval is a `403` at once, with no ask.
     - An approval names its context and actor and covers either exactly the verb, decoded path and class the person saw ("once", a pod's exec, attach or port-forward by its `get` or its `create` alike), or every write and exec of that process on that context until a wall-clock time, deletes and a pod's evictions excepted ("for 15 minutes").
       `read-only` refuses whatever approval a request carries, and `read-write` needs none.
     - The ask goes to the window the token names, which follows asks with `approvals_watch`; with no such window the answer is deny.
@@ -2698,8 +2695,8 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     - The audit log notes how each ask ended in an `approval` line: `once`, `lasting`, `denied`, `nobody` when no window could ask, or `withdrawn`.
       An unmarked ask answered with a type has no `approval` line, only the `protection` line of the change it made (below), and one denied is noted `denied` as any other.
       An answer counts only when its waiting request takes it: one that comes after the request went, or after its process ended, is refused and grants nothing, and the window gets the withdrawal.
-    - Agents may use the scope "this process" for the rest of one run, except for deletes, which comes with them (M3).
-      Terminals get only "once" and "for 15 minutes", because a terminal's token lives as long as the shell, and only terminals are offered "for 15 minutes": until their own scopes come, an agent's and `helm`'s asks are answered once.
+    - Terminals get only "once" and "for 15 minutes", because a terminal's token lives as long as the shell, and only terminals are offered "for 15 minutes".
+      Agents may use the scope "this process" for the rest of one run, except for deletes, which comes with them (M3).
   - For agents, the Rule of Two (6.6) also applies in `read-write` contexts: after untrusted content, their writes, exec-class requests and Secret reads go to the broker one call at a time.
   - The proxy has its own cap on concurrent streams per context (default 16, 3.2).
     Over the cap it answers `429` with `Retry-After: 1`, because client-go retries a 429 only when that header holds whole seconds, ten times at most.
@@ -2736,11 +2733,11 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   4. the person's choice for the context, which wins both ways: where it is less strict than the strictest lock below, its source names that lock as set aside (`user` with `overrides`);
   5. the strictest of the locks, each of which can only tighten, and of equal ones the first listed:
      - kubeconfig metadata, `twigo.readOnly` there and anything but `false`: `read-only`, while `false` says nothing;
-     - the provider (Segla can mark production clusters), whose lock is `guarded` or `read-only`, never `read-write`;
      - the default of its environment type, the person's, else its kubeconfig's (`twigo.environment`) where that tightens: `read-only` for Production, `guarded` for Staging and `read-write` for Development and Local, which a kubeconfig cannot give, so Development or Local there is no lock and no mark;
   6. nothing marks it: `guarded`, source `unmarked`, until someone says what it is.
 
   The mode is read for every request, so a change reaches clients already built.
+  A provider's lock (Segla can mark production clusters), `guarded` or `read-only` and never `read-write`, joins these locks when a provider lists contexts (5.5); until then the policy has no code for it ([decision](decisions/policy-names-what-exists.md)).
   The person's "no type" holds whatever the kubeconfig says, and with no other lock leaves the context unmarked again.
 
 - **A context nobody marked** lets through what `guarded` does, reads, dry runs, Secret reads and port-forwards, and no actor's write or exec, the UI's included, whatever approval it carries: the gate refuses it as `unmarked`, and so a dry run to a group-version kube-apiserver may not serve itself, which the classification above takes for a write.
@@ -2756,7 +2753,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   Where the policy file sets the context's mode, a mode and an unlock are refused at plan time, and a type plans.
   While the person's protection file cannot be read, every change is refused at plan time and again as it runs, the type a process's ask gives included, so nothing writes over that file (4.8).
   Starting over from it is a plan too, the one that acts on no context: it has no context, connection, writes or kubectl command, looks at the file again at plan time and as it runs, and is refused at both while the policy reads the file and where the file reads by then, and as it runs where its move aside fails (4.8).
-  The person's mode and type outlive every lock that can go: the policy file's entry, a kubeconfig's `readOnly`, a kubeconfig's type and a provider's lock, each of which an edit or the provider can take away on its own.
+  The person's mode and type outlive every lock that can go: the policy file's entry, a kubeconfig's `readOnly` and a kubeconfig's type, each of which an edit can take away on its own.
   So a lasting change is weighed under every set of those locks taken away, the person's choices kept and the empty set being the change as it is, a context unmarked under a set counting as `guarded` there.
   No lock then hides a lowering from the friction: neither a kubeconfig's type beneath its `readOnly` nor the person's mode cleared beneath a kubeconfig's type.
   The plan says what the change gives once locks go.
@@ -2766,7 +2763,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   - a lasting change that leaves the context less strict under any set asks for the context's name typed, weighed against the mode it keeps, so an unlocked context counts as `read-only`;
   - a change that leaves the context unmarked weighs as one to `read-write`, since from there any change runs at once: from `read-only` or `guarded` it asks for the name typed;
   - an unlock asks in a dialog, as it ends by itself and leaves every write asking for the context's name;
-  - starting over is weighed as unmarking every context the protection file held `read-only`, which from there asks for the name typed, the file's, `protection.json`, as it acts on no context: with the person's choices gone a context an admin's entry sets keeps that mode, and any other is `read-only` or `guarded` by its kubeconfig, its type there or its provider, or unmarked, which asks what it is before its first write or exec, a kubeconfig's Development or Local included, but lets a port-forward through as `guarded` does, one that `read-only` refused under an admin's `readOnly.allowPortForward: false`;
+  - starting over is weighed as unmarking every context the protection file held `read-only`, which from there asks for the name typed, the file's, `protection.json`, as it acts on no context: with the person's choices gone a context an admin's entry sets keeps that mode, and any other is `read-only` or `guarded` by its kubeconfig or its type there, or unmarked, which asks what it is before its first write or exec, a kubeconfig's Development or Local included, but lets a port-forward through as `guarded` does, one that `read-only` refused under an admin's `readOnly.allowPortForward: false`;
   - a change that tightens or keeps the mode, and any change of a context nobody marked, runs at once: the question an unmarked context answers is its friction.
 
   A plan holds only while the context's access stays as it was planned: a choice, an unlock or its end, or a change of what the catalog says of the context meanwhile refuses it as a conflict and changes nothing.
@@ -2796,7 +2793,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     A name typed wrong, a countdown not ended, a context that names another cluster than when planned, and a plan that is gone leave no line.
   - `approval`: how a process's ask through the policy proxy ended (above).
   - `protection`: a change of protection a plan made or an unmarked ask's answer gave, with what changed, the context's access before and after, a lock the person's mode sets aside in its source, and the friction it went through or the process, as an approval names it; that line alone, in place of the bus's `confirmed` and `ended`.
-  - `catalog`: a change of a context's mode, source or type that no command made, with its access before and after, as the catalog publishes the read that made it, before anything reads that read: a kubeconfig edited, a provider's lock that came or went, a source that listed the context or stopped listing it.
+  - `catalog`: a change of a context's mode, source or type that no command made, with its access before and after, as the catalog publishes the read that made it, before anything reads that read: a kubeconfig edited, or a source that listed the context or stopped listing it.
     The catalog's first read is no change, and the policy file, read once as the app starts (4.8), changes nothing while it runs; a context that moves to another cluster keeps its mode, source and type, so only the end of its unlock is noted.
   - `relocked`: an unlock that ended by a relock, by its time, as the context named another cluster or none, or as Twigo met an error it cannot go on from (2.1).
   - `startedOver`: a start over from the person's protection file, with the file, why it could not be read, where it moved, none where it was gone, and the friction it went through; that line alone, in place of the bus's `confirmed` and `ended`.
@@ -2817,7 +2814,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     Where the bar is too narrow the chip folds to its icon, its words in its tooltip, after the search and before the crumbs (4.1).
     The mockup's third, a 2 px line of its colour along the title bar's top, was dropped on 2026-11-07: the chip, the tint and the bar's left end in the context's colour already say it.
     The chip opens what set the mode, in words, with the choices the person has; while the person's protection file cannot be read it offers none but Start Over… for a context that file holds `read-only`, and a type it offers under an admin's policy file entry is refused when planned, with the protection file named.
-    Where the person's choice sets a stricter lock aside, a kubeconfig's `twigo.readOnly`, a provider's or the type's default, the words say which: `You set this, over its kubeconfig's read-only.`
+    Where the person's choice sets a stricter lock aside, a kubeconfig's `twigo.readOnly` or the type's default, the words say which: `You set this, over its kubeconfig's read-only.`
   - The person lowers protection only through the command bus (5.1): the chip's choices, Set Context Mode…, Set Environment Type… and the toast's Unlock for 15 minutes plan a `setMode`, `setEnvironment` or `unlock`, Start Over… in the popover and in the problem's notification a `startOver`, and the operations service draws the friction the plan names and runs it.
     A lasting change that leaves the context less strict under any set of the locks that can go taken away asks for its name typed, clearing a type counting as a change to `read-write`, an unlock asks in a dialog, and a change that no such set shows lowering, or that starts from a context nobody marked, runs at once, with a toast that says what it did; a plan with no kubectl command shows no such line.
   - A write or an exec that meets a context nobody marked is refused with `unmarked`, and the operations service asks what the context is: a dialog of Production, Staging, Development and Local, each with what its type gives, and Cancel, which sends nothing.
