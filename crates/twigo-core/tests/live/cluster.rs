@@ -11,7 +11,7 @@ use twigo_log::Facts;
 async fn cluster() -> (Started, String, tempfile::TempDir) {
     let twigo_kube::testing::Cluster { path, context, .. } = twigo_kube::testing::cluster().await;
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, _) = TestCore::new(dir.path()).core();
     let env = ShellEnv::from_iter(Vec::<(OsString, OsString)>::new());
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(env)));
     let core = core.start_for_tests(followed, Some(path));

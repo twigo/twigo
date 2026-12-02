@@ -691,7 +691,7 @@ contexts:
 ",
     )
     .unwrap();
-    let core = TestCore::new(directory.path()).core();
+    let (core, _) = TestCore::new(directory.path()).core();
     core.state.open_space("gone-context");
     let entry = |key: &str, value: &str| twigo_ipc::StateEntry {
         space: Some("gone-context".to_owned()),
@@ -785,7 +785,7 @@ contexts:
 #[tokio::test]
 async fn only_the_facts_left_ticked_go_in_the_link() {
     let directory = tempfile::tempdir().unwrap();
-    let core = TestCore::new(directory.path()).core();
+    let (core, _) = TestCore::new(directory.path()).core();
     let run = facts(None);
     let ask = |ticked: Vec<FactId>| core.report_issue(&run, &[], OpenIssue { facts: ticked });
     let url = ask(vec![FactId::Engine, FactId::Kubernetes]).await;

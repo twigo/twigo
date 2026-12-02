@@ -13,7 +13,7 @@ use kube::config::Kubeconfig;
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use twigo_core::testing::TestCore;
-use twigo_core::{ShellFrame, Started};
+use twigo_core::{ShellFrame, Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     AnswerApproval, AnswerKubeconfigOffer, ApprovalAnswer, ApprovalEvent, Environment,
@@ -37,6 +37,7 @@ fn unique() -> String {
 struct Live {
     dir: tempfile::TempDir,
     core: Started,
+    window: Arc<Window>,
     context: String,
     alias: String,
     server: String,
@@ -112,7 +113,7 @@ impl Live {
         .collect();
         let data = dir.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
-        let core = TestCore::new(&data).policy(policy).core();
+        let (core, windows) = TestCore::new(&data).policy(policy).core();
         core.set_terminal_zdotdir(None);
         let (status, followed) = watch::channel(Status::Resolved(Arc::new(env)));
         let core = core.start_for_tests(followed, None);
@@ -125,6 +126,7 @@ impl Live {
         Self {
             dir,
             core,
+            window: windows.open("main"),
             context,
             alias,
             server,
@@ -208,7 +210,7 @@ echo "Added new context $name to $f"
         let session = self
             .core
             .terminal_create(
-                "main",
+                &self.window,
                 NewTerminal {
                     context: context.to_owned(),
                     label: "Terminal 1".to_owned(),
@@ -218,9 +220,8 @@ echo "Added new context $name to $f"
             .unwrap();
         let id = session.id;
         let (frames, mut received) = mpsc::unbounded_channel();
-        self.core
+        self.window
             .shell_open(
-                "main",
                 OpenShell {
                     id,
                     cols: 200,
@@ -232,8 +233,8 @@ echo "Added new context $name to $f"
             .unwrap();
         if !typed.is_empty() {
             let data = typed.as_bytes().to_vec();
-            self.core
-                .shell_input("main", ShellInput { id, data })
+            self.window
+                .shell_input(ShellInput { id, data })
                 .await
                 .unwrap();
         }
@@ -254,14 +255,14 @@ echo "Added new context $name to $f"
                         id,
                         bytes: bytes.len() as u32,
                     };
-                    self.core.shell_ack("main", acked).unwrap();
+                    self.window.shell_ack(acked).unwrap();
                     output.extend(bytes);
                 }
                 ShellFrame::Event(ShellEvent::Ended { end }) => break end,
                 ShellFrame::Event(_) => {}
             }
         };
-        self.core.shell_close("main", id).unwrap();
+        self.window.shell_close(id).unwrap();
         let output = String::from_utf8_lossy(&output).replace("\r\n", "\n");
         (session, output, end)
     }
@@ -356,7 +357,7 @@ async fn a_context_kubectl_writes_into_a_proxy_terminal_s_file_goes_direct_until
     let live = Live::new(&json!({"terminal": {"usePolicyProxy": ["kind-*"]}}).to_string()).await;
     let (events, mut followed) = mpsc::unbounded_channel();
     live.core
-        .follow_kubeconfig_offers("main", move |event| events.send(event).is_ok());
+        .follow_kubeconfig_offers(&live.window, move |event| events.send(event).is_ok());
     let script = format!(
         "kubectl config set-cluster {ARN} --server=https://ABCDEF.gr7.eu-west-1.eks.amazonaws.com \
          && kubectl config set-credentials {ARN} --token=theirs \
@@ -436,7 +437,7 @@ async fn what_a_cloud_cli_writes_is_offered_and_a_move_keeps_the_user_s_comments
     let (events, mut followed) = mpsc::unbounded_channel();
     let waiting = live
         .core
-        .follow_kubeconfig_offers("main", move |event| events.send(event).is_ok());
+        .follow_kubeconfig_offers(&live.window, move |event| events.send(event).is_ok());
     assert!(waiting.is_empty());
     let (_, output, end) = live
         .terminal(
@@ -461,7 +462,7 @@ async fn what_a_cloud_cli_writes_is_offered_and_a_move_keeps_the_user_s_comments
     let id = offer.id;
     live.core
         .answer_kubeconfig_offer(
-            "main",
+            &live.window,
             AnswerKubeconfigOffer {
                 id,
                 revision: offer.revision,
@@ -503,7 +504,7 @@ async fn what_a_cloud_cli_writes_is_offered_and_a_move_keeps_the_user_s_comments
         assert_eq!(later.contexts, [LATER]);
         live.core
             .answer_kubeconfig_offer(
-                "main",
+                &live.window,
                 AnswerKubeconfigOffer {
                     id: later.id,
                     revision: later.revision,
@@ -550,9 +551,13 @@ async fn a_write_from_a_guarded_terminal_asks_and_a_denial_leaves_the_server_unt
     let asked = Arc::new(AtomicUsize::new(0));
     let (asks, mut events) = mpsc::unbounded_channel();
     live.core
-        .follow_approvals("main", move |event| asks.send(event).is_ok());
+        .follow_approvals(&live.window, move |event| asks.send(event).is_ok());
     let answering = {
-        let (core, asked) = (Arc::clone(&live.core), Arc::clone(&asked));
+        let (core, window, asked) = (
+            Arc::clone(&live.core),
+            Arc::clone(&live.window),
+            Arc::clone(&asked),
+        );
         tokio::spawn(async move {
             while let Some(event) = events.recv().await {
                 if let ApprovalEvent::Asked { ask } = event {
@@ -562,7 +567,7 @@ async fn a_write_from_a_guarded_terminal_asks_and_a_denial_leaves_the_server_unt
                         answer: ApprovalAnswer::Deny,
                         typed: None,
                     };
-                    core.answer_approval("main", answer).unwrap();
+                    core.answer_approval(&window, answer).unwrap();
                 }
             }
         })

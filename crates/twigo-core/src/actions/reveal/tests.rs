@@ -171,7 +171,7 @@ async fn a_reveal_names_its_place_and_prints_helm_s_command_only_where_it_prints
             revision: 2,
             part,
         };
-        let plan = over.core.command_plan("main", request).await.unwrap();
+        let plan = over.core.command_plan(&over.window, request).await.unwrap();
         assert_eq!(plan.question, question);
         assert_eq!(plan.command_line.as_deref(), line, "{question}");
         let told = over.run(&plan).await;
@@ -223,7 +223,7 @@ async fn a_reveal_asks_for_a_confirmation_outside_read_write() {
         (Mode::ReadOnly, Friction::Confirm),
         (Mode::ReadWrite, Friction::AtOnce),
     ] {
-        let planned = super::reveal_helm(&over.core, "main", id, 1, HelmPart::Notes).unwrap();
+        let planned = super::reveal_helm(&over.window, id, 1, HelmPart::Notes).unwrap();
         let Acts::OnContext(on) = &planned.acts else {
             panic!("a Reveal acts on its context");
         };
@@ -260,17 +260,20 @@ async fn a_reveal_of_a_revision_the_release_no_longer_shows_is_refused() {
         },
     };
 
-    let other = over.core.command_plan("main", reveal(3, Vec::new())).await;
+    let other = over
+        .core
+        .command_plan(&over.window, reveal(3, Vec::new()))
+        .await;
     assert_eq!(other.unwrap_err().code, ErrorCode::ActionObjectChanged);
     let nothing = over
         .core
-        .command_plan("main", reveal(1, vec![key("nope")]))
+        .command_plan(&over.window, reveal(1, vec![key("nope")]))
         .await;
     assert_eq!(nothing.unwrap_err().code, ErrorCode::HelmNoValue);
 
     let plan = over
         .core
-        .command_plan("main", reveal(1, vec![key("auth"), key("password")]))
+        .command_plan(&over.window, reveal(1, vec![key("auth"), key("password")]))
         .await
         .unwrap();
     revision(&fake, 2, "deployed");
@@ -308,7 +311,7 @@ async fn a_reveal_of_a_page_whose_rewrite_s_request_fails_is_refused_while_it_fa
         revision: 1,
         part: HelmPart::Notes,
     };
-    let plan = over.core.command_plan("main", notes).await.unwrap();
+    let plan = over.core.command_plan(&over.window, notes).await.unwrap();
 
     fake.state()
         .forbidden
@@ -343,7 +346,11 @@ async fn a_reveal_planned_before_an_uninstall_and_an_install_is_refused_while_th
             path: vec![key("auth"), key("password")],
         },
     };
-    let plan = over.core.command_plan("main", password).await.unwrap();
+    let plan = over
+        .core
+        .command_plan(&over.window, password)
+        .await
+        .unwrap();
 
     fake.state().gets_take = Duration::from_secs(2);
     for version in [1, 2] {
@@ -387,8 +394,8 @@ async fn another_secret_at_the_shown_revision_takes_its_page_at_once_and_refuses
         revision: 1,
         part: HelmPart::Notes,
     };
-    let early = over.core.command_plan("main", notes()).await.unwrap();
-    let late = over.core.command_plan("main", notes()).await.unwrap();
+    let early = over.core.command_plan(&over.window, notes()).await.unwrap();
+    let late = over.core.command_plan(&over.window, notes()).await.unwrap();
 
     fake.state().gets_take = Duration::from_secs(2);
     let mut again = testing::release("a", "db", 1, "deployed");
@@ -414,7 +421,7 @@ async fn another_secret_at_the_shown_revision_takes_its_page_at_once_and_refuses
         refused(&over.run(&late).await),
         ErrorCode::ActionObjectChanged
     );
-    let now = over.core.command_plan("main", notes()).await.unwrap();
+    let now = over.core.command_plan(&over.window, notes()).await.unwrap();
     assert_eq!(
         over.run(&now).await,
         [OperationEvent::Revealed {

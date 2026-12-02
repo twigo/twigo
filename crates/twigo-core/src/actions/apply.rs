@@ -70,8 +70,8 @@ use super::dependents::{Deleted, dependents};
 use super::{
     ATTEMPTS, Found, Target, attributes, find, get, kind_words, lost, sentence, shell_line, write,
 };
-use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Previewed, RunCx};
+use crate::{Core, Window};
 
 /// What a preview prepared, sent by the plan of its id.
 pub(crate) struct Prepared {
@@ -662,7 +662,7 @@ fn inexact(paths: &[String]) -> IpcError {
 /// landed between the read and the dry-run, up to [`ATTEMPTS`] times.
 pub(crate) async fn preview(
     core: &Core,
-    window: &str,
+    window: &Window,
     request: ApplyRequest,
 ) -> Result<ApplyPreviewed, IpcError> {
     let ApplyRequest {
@@ -672,10 +672,10 @@ pub(crate) async fn preview(
         force,
         drop: dropped,
     } = request;
-    let ticket = core.bus.ticket(window);
+    let ticket = core.bus.ticket(window.label());
     let context = core.context(&space)?;
     let object = previewed(&context, opened.as_ref(), &edited);
-    let started = core.bus.start_preview(window, &object);
+    let started = core.bus.start_preview(window.label(), &object);
     let opened_target = opened
         .as_ref()
         .map(|opened| Target::in_ref(context.clone(), opened.target.clone()))

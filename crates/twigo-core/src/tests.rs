@@ -8,7 +8,10 @@ use twigo_env::{Failure, Reason, ShellEnv, Status};
 
 use super::*;
 use crate::testing::TestCore;
-use twigo_ipc::{BlockReason, Environment, ErrorKind, Friction, Mode, ModeSource, Sort, ViewState};
+use twigo_ipc::{
+    Ack, BlockReason, Environment, ErrorKind, Friction, Mode, ModeSource, SetView, SetWindow, Sort,
+    ViewState,
+};
 
 fn env(kubeconfig: &Path) -> Arc<ShellEnv> {
     Arc::new(ShellEnv::from_iter([(
@@ -37,7 +40,7 @@ async fn names(core: &Core, wanted: &[&str]) {
 #[tokio::test]
 async fn a_test_s_core_fails_the_test_on_a_panic_nobody_armed() {
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, _) = TestCore::new(dir.path()).core();
     let (_status, followed) = watch::channel(Status::Resolving);
     let started = core.start_for_tests(followed, None);
     core.reporter.panicked("state writer");
@@ -62,7 +65,7 @@ async fn the_catalog_follows_the_login_shell_and_tells_the_store() {
     )
     .unwrap();
     let state_file = dir.path().join("state.json");
-    let core = TestCore::new(dir.path()).core();
+    let (core, _) = TestCore::new(dir.path()).core();
     core.state.open_space("kind-process");
     let (status, followed) = watch::channel(Status::Resolving);
     let _duties = core.start_for_tests(followed, None);
@@ -126,7 +129,7 @@ async fn a_resolution_that_panics_leaves_twigo_s_own_environment_and_a_retry_res
         (OsString::from("KUBECONFIG"), own.into_os_string()),
         (OsString::from("HOME"), dir.path().as_os_str().to_owned()),
     ]);
-    let core = Core::with_environment(dir.path(), twigo_env::Environment::new(login, own_env));
+    let (core, _) = Core::with_environment(dir.path(), twigo_env::Environment::new(login, own_env));
     let fatal = Arc::new(Mutex::new(Vec::new()));
     let duties = tokio::spawn(core.start(None, None, {
         let fatal = Arc::clone(&fatal);
@@ -221,7 +224,7 @@ impl Plugins {
 
     async fn core(&self) -> (Started, tempfile::TempDir) {
         let data = tempfile::tempdir().unwrap();
-        let core = TestCore::new(data.path()).core();
+        let (core, _) = TestCore::new(data.path()).core();
         let env = Arc::new(ShellEnv::from_iter(Vec::<(OsString, OsString)>::new()));
         let (_status, followed) = watch::channel(Status::Resolved(env));
         let explicit = self.kubeconfig();
@@ -493,43 +496,41 @@ fn pods(space: &str) -> ListQuery {
 #[tokio::test]
 async fn a_window_reaches_only_its_own_lists_and_a_reload_drops_them() {
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
+    let other = windows.open("other");
     let space = core.state.open_space("kind-test").id;
     let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
     let id = core
-        .list_subscribe("main", pods(&space), move |batch| {
+        .list_subscribe(&window, pods(&space), move |batch| {
             sender.send(batch).is_ok()
         })
         .await
         .unwrap();
-    let window = SetWindow {
+    let rows = SetWindow {
         id,
         start: 0,
         end: 40,
         metrics: false,
     };
-    core.list_set_window("main", window).unwrap();
+    window.list_set_window(rows).unwrap();
     let first = tokio::time::timeout(Duration::from_secs(5), batches.recv())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(first.status, ViewState::Connecting { cause: None });
     let ack = Ack { id, seq: first.seq };
-    core.list_ack("main", ack).unwrap();
+    window.list_ack(ack).unwrap();
     for refused in [
-        core.list_set_window("other", window),
-        core.list_ack("other", ack),
-        core.list_unsubscribe("other", id),
+        other.list_set_window(rows),
+        other.list_ack(ack),
+        other.list_unsubscribe(id),
     ] {
         assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
     }
 
-    let ticket = core.lists.ticket("main");
-    core.drop_window("main");
-    assert_eq!(
-        core.list_ack("main", ack).unwrap_err().kind,
-        ErrorKind::NotFound
-    );
+    windows.open("main");
+    assert_eq!(window.list_ack(ack).unwrap_err().kind, ErrorKind::NotFound);
     tokio::time::timeout(Duration::from_secs(5), async {
         while batches.recv().await.is_some() {}
     })
@@ -556,7 +557,7 @@ async fn a_window_reaches_only_its_own_lists_and_a_reload_drops_them() {
         move |batch| sender.send(batch).is_ok(),
     );
     assert_eq!(
-        core.lists.keep(ticket, late).unwrap_err().kind,
+        window.keep(late).unwrap_err().kind,
         ErrorKind::Unavailable,
         "asked for before the reload, answered after"
     );
@@ -581,44 +582,41 @@ fn view_of(id: SubscriptionId, view: u32, text: Option<&str>) -> SetView {
 #[tokio::test]
 async fn a_view_change_reaches_its_own_list_and_a_regex_that_does_not_parse_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
+    let other = windows.open("other");
     let space = core.state.open_space("kind-test").id;
     let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
     let id = core
-        .list_subscribe("main", pods(&space), move |batch| {
+        .list_subscribe(&window, pods(&space), move |batch| {
             sender.send(batch).is_ok()
         })
         .await
         .unwrap();
-    core.list_set_window(
-        "main",
-        SetWindow {
+    window
+        .list_set_window(SetWindow {
             id,
             start: 0,
             end: 40,
             metrics: false,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     let first = tokio::time::timeout(Duration::from_secs(5), batches.recv())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(first.view, 0);
-    core.list_ack("main", Ack { id, seq: first.seq }).unwrap();
+    window.list_ack(Ack { id, seq: first.seq }).unwrap();
 
     assert_eq!(
-        core.list_set_view("other", view_of(id, 1, None))
-            .unwrap_err()
-            .kind,
+        other.list_set_view(view_of(id, 1, None)).unwrap_err().kind,
         ErrorKind::NotFound,
         "a window reaches only its own lists"
     );
-    let refused = core.list_set_view("main", view_of(id, 1, Some("/(/")));
+    let refused = window.list_set_view(view_of(id, 1, Some("/(/")));
     assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput);
 
-    core.list_set_view("main", view_of(id, 2, Some("web")))
-        .unwrap();
+    window.list_set_view(view_of(id, 2, Some("web"))).unwrap();
     let second = tokio::time::timeout(Duration::from_secs(5), batches.recv())
         .await
         .unwrap()
@@ -633,13 +631,16 @@ async fn a_view_change_reaches_its_own_list_and_a_regex_that_does_not_parse_is_r
 #[tokio::test]
 async fn a_list_of_an_unknown_space_or_a_bad_selector_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
-    let refused = core.list_subscribe("main", pods("nowhere"), |_| true).await;
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
+    let refused = core
+        .list_subscribe(&window, pods("nowhere"), |_| true)
+        .await;
     assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
     let space = core.state.open_space("kind-test").id;
     let mut bad = pods(&space);
     bad.label_selector = Some("app in web".to_owned());
-    let refused = core.list_subscribe("main", bad, |_| true).await;
+    let refused = core.list_subscribe(&window, bad, |_| true).await;
     assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput);
 }
 
@@ -666,11 +667,15 @@ fn pod(space: &str) -> twigo_ipc::OpenObject {
 #[tokio::test]
 async fn a_window_reaches_only_its_own_objects_and_a_reload_closes_them() {
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
+    let other = windows.open("other");
     let space = core.state.open_space("kind-test").id;
     let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
     let id = core
-        .object_open("main", pod(&space), move |batch| sender.send(batch).is_ok())
+        .object_open(&window, pod(&space), move |batch| {
+            sender.send(batch).is_ok()
+        })
         .await
         .unwrap();
     let first = tokio::time::timeout(Duration::from_secs(5), batches.recv())
@@ -680,7 +685,7 @@ async fn a_window_reaches_only_its_own_objects_and_a_reload_closes_them() {
     assert_eq!(first.status, ViewState::Connecting { cause: None });
     assert!(!first.exists && first.overview.is_none());
     let ack = Ack { id, seq: first.seq };
-    core.object_ack("main", ack).unwrap();
+    window.object_ack(ack).unwrap();
     let parts = twigo_ipc::SetParts {
         id,
         parts: twigo_ipc::ObjectParts::default(),
@@ -690,22 +695,22 @@ async fn a_window_reaches_only_its_own_objects_and_a_reload_closes_them() {
         keys: vec!["mode".to_owned()],
     };
     assert_eq!(
-        core.object_values("main", values.clone()).unwrap_err().kind,
+        window.object_values(values.clone()).unwrap_err().kind,
         ErrorKind::NotFound,
         "nothing is listed yet"
     );
     for refused in [
-        core.object_set_parts("other", parts),
-        core.object_ack("other", ack),
-        core.object_values("other", values).map(drop),
-        core.object_close("other", id),
+        other.object_set_parts(parts),
+        other.object_ack(ack),
+        other.object_values(values).map(drop),
+        other.object_close(id),
     ] {
         assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
     }
 
-    core.drop_window("main");
+    windows.open("main");
     assert_eq!(
-        core.object_ack("main", ack).unwrap_err().kind,
+        window.object_ack(ack).unwrap_err().kind,
         ErrorKind::NotFound
     );
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -718,11 +723,12 @@ async fn a_window_reaches_only_its_own_objects_and_a_reload_closes_them() {
 #[tokio::test]
 async fn a_namespaced_object_without_a_namespace_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
     let space = core.state.open_space("kind-test").id;
     let mut nowhere = pod(&space);
     nowhere.object.namespace = None;
-    let refused = core.object_open("main", nowhere, |_| true).await;
+    let refused = core.object_open(&window, nowhere, |_| true).await;
     assert_eq!(
         refused.unwrap_err().code,
         twigo_ipc::ErrorCode::InternalRequest
@@ -759,20 +765,22 @@ fn logs(space: &str, group: &str, resource: &str) -> twigo_ipc::OpenLogs {
 #[tokio::test]
 async fn a_window_reaches_only_its_own_logs_and_a_reload_closes_them() {
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
+    let other = windows.open("other");
     let space = core.state.open_space("kind-test").id;
     let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
     let id = core
-        .logs_open("main", logs(&space, "", "pods"), move |batch| {
+        .logs_open(&window, logs(&space, "", "pods"), move |batch| {
             sender.send(batch).is_ok()
         })
         .await
         .unwrap();
-    let window = twigo_ipc::SetLogWindow {
+    let tail = twigo_ipc::SetLogWindow {
         id,
         window: twigo_ipc::LogWindow::Tail { count: 100 },
     };
-    core.logs_set_window("main", window).unwrap();
+    window.logs_set_window(tail).unwrap();
     let first = tokio::time::timeout(Duration::from_secs(5), batches.recv())
         .await
         .unwrap()
@@ -781,8 +789,8 @@ async fn a_window_reaches_only_its_own_logs_and_a_reload_closes_them() {
     assert_eq!(first.pods, Some(Vec::new()));
     assert_eq!(first.window.map(|window| window.entries.len()), Some(0));
     let ack = Ack { id, seq: first.seq };
-    core.logs_ack("main", ack).unwrap();
-    assert_eq!(core.logs_file_name("main", id).unwrap(), "web.log");
+    window.logs_ack(ack).unwrap();
+    assert_eq!(window.logs_file_name(id).unwrap(), "web.log");
     let bad = twigo_ipc::SetLogView {
         id,
         view: twigo_ipc::LogView {
@@ -791,26 +799,23 @@ async fn a_window_reaches_only_its_own_logs_and_a_reload_closes_them() {
         },
     };
     assert_eq!(
-        core.logs_set_view("main", bad).unwrap_err().kind,
+        window.logs_set_view(bad).unwrap_err().kind,
         ErrorKind::InvalidInput
     );
     let file = dir.path().join("web.log");
     let download = twigo_ipc::DownloadLogs { id, filtered: true };
-    core.logs_write("main", download, &file).await.unwrap();
+    window.logs_write(download, &file).await.unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"");
     for refused in [
-        core.logs_set_window("other", window),
-        core.logs_ack("other", ack),
-        core.logs_close("other", id),
+        other.logs_set_window(tail),
+        other.logs_ack(ack),
+        other.logs_close(id),
     ] {
         assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
     }
 
-    core.drop_window("main");
-    assert_eq!(
-        core.logs_ack("main", ack).unwrap_err().kind,
-        ErrorKind::NotFound
-    );
+    windows.open("main");
+    assert_eq!(window.logs_ack(ack).unwrap_err().kind, ErrorKind::NotFound);
     tokio::time::timeout(Duration::from_secs(5), async {
         while batches.recv().await.is_some() {}
     })
@@ -819,28 +824,129 @@ async fn a_window_reaches_only_its_own_logs_and_a_reload_closes_them() {
 }
 
 #[tokio::test]
+async fn a_label_without_a_page_answers_window_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_core, windows) = TestCore::new(dir.path()).core();
+    let gone = || windows.current("main").map(drop).unwrap_err().code;
+    assert_eq!(gone(), twigo_ipc::ErrorCode::WindowGone);
+    let first = windows.open("main");
+    assert!(Arc::ptr_eq(&windows.current("main").unwrap(), &first));
+    let second = windows.open("main");
+    assert!(Arc::ptr_eq(&windows.current("main").unwrap(), &second));
+    windows.end("main");
+    assert_eq!(gone(), twigo_ipc::ErrorCode::WindowGone);
+}
+
+#[tokio::test]
+async fn an_id_of_another_kind_is_not_found_and_no_page_reuses_an_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let space = core.state.open_space("kind-test").id;
+    let window = windows.open("main");
+    let list = core
+        .list_subscribe(&window, pods(&space), |_| true)
+        .await
+        .unwrap();
+    let object = core
+        .object_open(&window, pod(&space), |_| true)
+        .await
+        .unwrap();
+    assert_ne!(list, object);
+    let not_found = twigo_ipc::ErrorCode::SubscriptionNotFound;
+    let refused = window.object_ack(Ack { id: list, seq: 1 }).unwrap_err();
+    assert_eq!(refused.code, not_found);
+    assert_eq!(window.object_close(list).unwrap_err().code, not_found);
+    assert_eq!(window.list_unsubscribe(object).unwrap_err().code, not_found);
+    window.list_unsubscribe(list).unwrap();
+    window.object_close(object).unwrap();
+
+    let reloaded = windows.open("main");
+    let next = core
+        .list_subscribe(&reloaded, pods(&space), |_| true)
+        .await
+        .unwrap();
+    assert!(![list, object].contains(&next), "{next:?}");
+}
+
+#[tokio::test]
+async fn a_page_s_end_ends_every_item_it_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let space = core.state.open_space("kind-test").id;
+    let window = windows.open("main");
+    fn follow<T: 'static>(
+        sent: &mut Vec<tokio::sync::mpsc::UnboundedReceiver<()>>,
+    ) -> impl FnMut(T) -> bool + Send + 'static {
+        let (sender, sent_to) = tokio::sync::mpsc::unbounded_channel();
+        sent.push(sent_to);
+        move |_| sender.send(()).is_ok()
+    }
+    let mut sent = Vec::new();
+    core.list_subscribe(&window, pods(&space), follow(&mut sent))
+        .await
+        .unwrap();
+    core.object_open(&window, pod(&space), follow(&mut sent))
+        .await
+        .unwrap();
+    core.logs_open(&window, logs(&space, "", "pods"), follow(&mut sent))
+        .await
+        .unwrap();
+    let release = twigo_ipc::OpenRelease {
+        release: twigo_ipc::ReleaseRef {
+            space: space.clone(),
+            namespace: "default".to_owned(),
+            name: "web".to_owned(),
+        },
+        revision: None,
+        parts: twigo_ipc::ReleaseParts::default(),
+    };
+    core.helm_release_open(&window, release, follow(&mut sent))
+        .await
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(sent.iter().all(|sent_to| !sent_to.is_closed()));
+    windows.end("main");
+    for mut sent_to in sent {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while sent_to.recv().await.is_some() {}
+        })
+        .await
+        .expect("the item ended with its page");
+    }
+    let late = core.list_subscribe(&window, pods(&space), |_| true).await;
+    assert_eq!(
+        late.unwrap_err().code,
+        twigo_ipc::ErrorCode::WindowGone,
+        "kept after the end"
+    );
+}
+
+#[tokio::test]
 async fn logs_of_a_kind_without_pods_or_an_unknown_space_are_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
     let refused = core
-        .logs_open("main", logs("nowhere", "", "pods"), |_| true)
+        .logs_open(&window, logs("nowhere", "", "pods"), |_| true)
         .await;
     assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
     let space = core.state.open_space("kind-test").id;
     let refused = core
-        .logs_open("main", logs(&space, "", "services"), |_| true)
+        .logs_open(&window, logs(&space, "", "services"), |_| true)
         .await;
     assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput);
     let deployment = core
-        .logs_open("main", logs(&space, "apps", "deployments"), |_| true)
+        .logs_open(&window, logs(&space, "apps", "deployments"), |_| true)
         .await;
     assert!(deployment.is_ok(), "{deployment:?}");
 }
 
 /// A running core over the kubeconfig `text`, whose cluster nothing listens
 /// on, so a request that reaches the network fails as unavailable.
-fn running(dir: &Path, text: &str) -> Started {
-    TestCore::new(dir).kubeconfig(text).start()
+fn running(dir: &Path, text: &str) -> (Started, Arc<Window>) {
+    let (core, windows) = TestCore::new(dir).kubeconfig(text).start();
+    (core, windows.open("main"))
 }
 
 const UNREACHABLE: &str = "
@@ -875,8 +981,8 @@ async fn create_a_configmap(core: &Core, context: &str) -> IpcError {
     twigo_kube::errors::request(&error)
 }
 
-async fn protect(core: &Core, request: PlanRequest) -> Result<(), IpcError> {
-    let plan = core.command_plan("main", request).await?;
+async fn protect(core: &Core, window: &Window, request: PlanRequest) -> Result<(), IpcError> {
+    let plan = core.command_plan(window, request).await?;
     let typed = match plan.friction {
         Friction::Typed { text } => Some(text),
         _ => None,
@@ -885,7 +991,7 @@ async fn protect(core: &Core, request: PlanRequest) -> Result<(), IpcError> {
         plan: plan.id,
         typed,
     };
-    core.command_execute("main", execute, |_| true).await
+    core.command_execute(window, execute, |_| true).await
 }
 
 fn access(core: &Core, context: &str) -> twigo_ipc::ContextAccess {
@@ -916,7 +1022,7 @@ async fn the_namespaces_of_a_cluster_that_refuses_the_connection_say_so() {
 #[tokio::test]
 async fn a_context_s_mode_comes_from_its_kubeconfig_and_reaches_its_clients() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, _) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
 
     assert_eq!(access(&core, "kind-locked").mode, Mode::ReadOnly);
@@ -946,7 +1052,7 @@ async fn a_context_s_mode_comes_from_its_kubeconfig_and_reaches_its_clients() {
 #[tokio::test]
 async fn an_edit_of_a_kubeconfig_only_tightens_and_the_log_records_what_it_changed() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, window) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     let mut contexts = core.catalog.subscribe();
     contexts.borrow_and_update();
@@ -973,6 +1079,7 @@ async fn an_edit_of_a_kubeconfig_only_tightens_and_the_log_records_what_it_chang
     }
     protect(
         &core,
+        &window,
         PlanRequest::SetMode {
             context: "kind-prod".to_owned(),
             mode: Some(Mode::ReadOnly),
@@ -1004,7 +1111,7 @@ async fn an_edit_of_a_kubeconfig_only_tightens_and_the_log_records_what_it_chang
 #[tokio::test]
 async fn a_person_s_choice_changes_clients_already_built_and_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, window) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     mark_local(&core);
     let mut changes = core.policy.changes();
@@ -1014,6 +1121,7 @@ async fn a_person_s_choice_changes_clients_already_built_and_survives_a_restart(
 
     protect(
         &core,
+        &window,
         PlanRequest::SetMode {
             context: "kind-local".to_owned(),
             mode: Some(Mode::ReadOnly),
@@ -1030,6 +1138,7 @@ async fn a_person_s_choice_changes_clients_already_built_and_survives_a_restart(
 
     protect(
         &core,
+        &window,
         PlanRequest::SetEnvironment {
             context: "kind-locked".to_owned(),
             environment: Some(Environment::Staging),
@@ -1040,7 +1149,7 @@ async fn a_person_s_choice_changes_clients_already_built_and_survives_a_restart(
     assert!(changes.has_changed().unwrap());
 
     core.state.flush().unwrap();
-    let reopened = running(dir.path(), UNREACHABLE);
+    let (reopened, _) = running(dir.path(), UNREACHABLE);
     reopened.catalog.contexts().await;
     assert_eq!(access(&reopened, "kind-local").mode, Mode::ReadOnly);
     assert_eq!(access(&reopened, "kind-local").source, user);
@@ -1053,10 +1162,11 @@ async fn a_person_s_choice_changes_clients_already_built_and_survives_a_restart(
 #[tokio::test]
 async fn an_unlock_does_not_survive_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, window) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     protect(
         &core,
+        &window,
         PlanRequest::Unlock {
             context: "kind-locked".to_owned(),
         },
@@ -1068,7 +1178,7 @@ async fn an_unlock_does_not_survive_a_restart() {
     assert_eq!(through.kind, ErrorKind::Unavailable);
 
     core.state.flush().unwrap();
-    let reopened = running(dir.path(), UNREACHABLE);
+    let (reopened, _) = running(dir.path(), UNREACHABLE);
     reopened.catalog.contexts().await;
     assert_eq!(access(&reopened, "kind-locked").mode, Mode::ReadOnly);
 }
@@ -1081,7 +1191,7 @@ async fn a_policy_file_entry_refuses_a_mode_and_an_unlock_and_holds_its_mode_und
         r#"{"contexts": {"kind-local": "read-only"}}"#,
     )
     .unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, window) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
 
     let context = || "kind-local".to_owned();
@@ -1092,14 +1202,14 @@ async fn a_policy_file_entry_refuses_a_mode_and_an_unlock_and_holds_its_mode_und
         },
         PlanRequest::Unlock { context: context() },
     ] {
-        let refused = core.command_plan("main", request).await.unwrap_err();
+        let refused = core.command_plan(&window, request).await.unwrap_err();
         assert_eq!(refused.kind, ErrorKind::Permissions);
     }
     let development = PlanRequest::SetEnvironment {
         context: context(),
         environment: Some(Environment::Development),
     };
-    protect(&core, development).await.unwrap();
+    protect(&core, &window, development).await.unwrap();
     let named = access(&core, "kind-local");
     assert_eq!(named.environment, Some(Environment::Development));
     assert_eq!(named.mode, Mode::ReadOnly);
@@ -1145,7 +1255,7 @@ async fn under_a_policy_file_a_type_asks_for_the_name_where_a_set_of_locks_gone_
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("policy.json");
         std::fs::write(&path, entries).unwrap();
-        let core = running(dir.path(), UNREACHABLE);
+        let (core, window) = running(dir.path(), UNREACHABLE);
         core.catalog.contexts().await;
         let file = path.display().to_string();
         for (context, environment, typed, then) in cases {
@@ -1153,7 +1263,7 @@ async fn under_a_policy_file_a_type_asks_for_the_name_where_a_set_of_locks_gone_
                 context: context.to_owned(),
                 environment: Some(environment),
             };
-            let plan = core.command_plan("main", request).await.unwrap();
+            let plan = core.command_plan(&window, request).await.unwrap();
             let friction = if typed {
                 Friction::Typed {
                     text: context.to_owned(),
@@ -1173,7 +1283,7 @@ async fn under_a_policy_file_a_type_asks_for_the_name_where_a_set_of_locks_gone_
                 plan: plan.id,
                 typed,
             };
-            core.command_execute("main", execute, |_| true)
+            core.command_execute(&window, execute, |_| true)
                 .await
                 .unwrap();
             let named = access(&core, context);
@@ -1189,7 +1299,7 @@ async fn clearing_a_choice_beneath_a_lock_asks_for_the_name_and_says_what_it_giv
     let dir = tempfile::tempdir().unwrap();
     let policy = dir.path().join("policy.json");
     std::fs::write(&policy, r#"{"contexts": {"kind-unmarked": "guarded"}}"#).unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, window) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     let file = policy.display().to_string();
     let cases = [
@@ -1227,8 +1337,8 @@ async fn clearing_a_choice_beneath_a_lock_asks_for_the_name_and_says_what_it_giv
         ),
     ];
     for (chosen, cleared, said) in cases {
-        protect(&core, chosen).await.unwrap();
-        let plan = core.command_plan("main", cleared).await.unwrap();
+        protect(&core, &window, chosen).await.unwrap();
+        let plan = core.command_plan(&window, cleared).await.unwrap();
         let typed = Friction::Typed {
             text: plan.context.clone().unwrap().name,
         };
@@ -1240,7 +1350,7 @@ async fn clearing_a_choice_beneath_a_lock_asks_for_the_name_and_says_what_it_giv
 #[tokio::test]
 async fn commands_refuse_a_context_no_source_lists() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, window) = running(dir.path(), UNREACHABLE);
     for request in [
         PlanRequest::SetMode {
             context: "kind-absent".to_owned(),
@@ -1250,7 +1360,7 @@ async fn commands_refuse_a_context_no_source_lists() {
             context: "kind-absent".to_owned(),
         },
     ] {
-        let absent = core.command_plan("main", request).await.unwrap_err();
+        let absent = core.command_plan(&window, request).await.unwrap_err();
         assert_eq!(absent.kind, ErrorKind::NotFound);
     }
 }
@@ -1258,7 +1368,7 @@ async fn commands_refuse_a_context_no_source_lists() {
 #[tokio::test]
 async fn clients_already_built_stop_writing_once_no_source_lists_their_context() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, _) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     mark_local(&core);
     let clients = core.clients("kind-local").await.unwrap();
@@ -1293,7 +1403,7 @@ contexts: [{ name: kind-other, context: { cluster: c, user: u } }]
 #[tokio::test]
 async fn a_wake_retires_the_connections_and_a_network_change_that_moved_no_route_does_not() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, _) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     let clients = core.clients("kind-local").await.unwrap();
     let (retired, network) = (
@@ -1313,10 +1423,11 @@ async fn a_wake_retires_the_connections_and_a_network_change_that_moved_no_route
 #[tokio::test]
 async fn an_unlock_holds_only_for_the_cluster_it_was_given_on() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, window) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     protect(
         &core,
+        &window,
         PlanRequest::Unlock {
             context: "kind-locked".to_owned(),
         },
@@ -1344,7 +1455,7 @@ async fn an_unlock_holds_only_for_the_cluster_it_was_given_on() {
 #[tokio::test]
 async fn clients_built_for_one_cluster_write_nothing_once_their_name_means_another() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path(), UNREACHABLE);
+    let (core, _) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     mark_local(&core);
     let clients = core.clients("kind-local").await.unwrap();

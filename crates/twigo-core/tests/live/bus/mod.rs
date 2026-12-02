@@ -23,7 +23,7 @@ use kube::api::{DeleteParams, PostParams};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use twigo_core::testing::TestCore;
-use twigo_core::{Core, Started};
+use twigo_core::{Core, Started, Window, Windows};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     Environment, Execute, Friction, Gvr, IpcError, OperationEvent, Plan, PlanRequest, ResourceRef,
@@ -105,17 +105,15 @@ impl Cluster {
 
 /// A core that reads only a copy of the test's kubeconfig, which a test may
 /// rewrite, with a space for its context.
-pub async fn core(dir: &Path, cluster: &Cluster) -> (Started, PathBuf) {
+pub async fn core(dir: &Path, cluster: &Cluster) -> (Started, Windows, PathBuf) {
     let kubeconfig = dir.join("config");
     std::fs::copy(&cluster.path, &kubeconfig).unwrap();
-    (
-        core_over(dir, &kubeconfig, &cluster.context).await,
-        kubeconfig,
-    )
+    let (core, windows) = core_over(dir, &kubeconfig, &cluster.context).await;
+    (core, windows, kubeconfig)
 }
 
-pub async fn core_over(dir: &Path, kubeconfig: &Path, context: &str) -> Started {
-    let core = TestCore::new(dir).core();
+pub async fn core_over(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, Windows) {
+    let (core, windows) = TestCore::new(dir).core();
     core.state.open_space(context);
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
@@ -126,7 +124,7 @@ pub async fn core_over(dir: &Path, kubeconfig: &Path, context: &str) -> Started 
     core.policy()
         .set_environment(context, Some(Environment::Local))
         .unwrap();
-    core
+    (core, windows)
 }
 
 pub async fn eventually<F, Done>(what: &str, mut check: F)
@@ -161,8 +159,8 @@ pub fn reference(
     }
 }
 
-pub async fn plan(core: &Core, request: PlanRequest) -> Result<Plan, IpcError> {
-    core.command_plan("main", request).await
+pub async fn plan(core: &Core, window: &Window, request: PlanRequest) -> Result<Plan, IpcError> {
+    core.command_plan(window, request).await
 }
 
 pub fn target(resource: &str, namespace: Option<&str>, name: &str) -> ResourceRef {
@@ -171,6 +169,7 @@ pub fn target(resource: &str, namespace: Option<&str>, name: &str) -> ResourceRe
 
 pub async fn plan_delete(
     core: &Core,
+    window: &Window,
     cluster: &Cluster,
     target: ResourceRef,
 ) -> Result<Plan, IpcError> {
@@ -178,18 +177,19 @@ pub async fn plan_delete(
         space: cluster.context.clone(),
         targets: vec![target],
     };
-    core.command_plan("main", request).await
+    core.command_plan(window, request).await
 }
 
 /// Runs a plan and gathers its events until the last.
 pub async fn run(
     core: &Core,
+    window: &Window,
     plan: &Plan,
     typed: Option<&str>,
 ) -> Result<Vec<OperationEvent>, IpcError> {
     let (sender, mut events) = mpsc::unbounded_channel();
     core.command_execute(
-        "main",
+        window,
         Execute {
             plan: plan.id,
             typed: typed.map(str::to_owned),
@@ -212,13 +212,17 @@ pub async fn run(
     Ok(told)
 }
 
-pub async fn protect(core: &Core, request: PlanRequest) -> Result<Vec<OperationEvent>, IpcError> {
-    let plan = plan(core, request).await?;
+pub async fn protect(
+    core: &Core,
+    window: &Window,
+    request: PlanRequest,
+) -> Result<Vec<OperationEvent>, IpcError> {
+    let plan = plan(core, window, request).await?;
     let typed = match &plan.friction {
         Friction::Typed { text } => Some(text.clone()),
         _ => None,
     };
-    run(core, &plan, typed.as_deref()).await
+    run(core, window, &plan, typed.as_deref()).await
 }
 
 /// The plan's command line, which every plan of a command to the cluster

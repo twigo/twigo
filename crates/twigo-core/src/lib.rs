@@ -18,12 +18,12 @@ mod proxy;
 pub mod report;
 mod shell_environment;
 pub mod state;
-pub mod subscriptions;
 mod terminal;
 #[cfg(feature = "test-util")]
 pub mod testing;
 pub mod trust;
 mod usage;
+mod windows;
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -38,15 +38,14 @@ use twigo_cache::discovery::{Followed, Followers, Resources};
 use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::request::Selectors;
-use twigo_cache::view::{Shape, Spec};
+use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
-    AccessQuery, Ack, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent, ClusterVersion,
-    CompareRevisions, ComparedRevisions, DownloadLogs, ErrorCode, Execute, GetValues, IpcError,
-    ListBatch, ListQuery, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease, OpenShell,
-    OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery,
-    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
-    ShellContainers, ShellInput, ShellPod, ShellResize, SubscriptionId, ViewState,
+    AccessQuery, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent, ClusterVersion,
+    CompareRevisions, ComparedRevisions, ErrorCode, Execute, IpcError, ListBatch, ListQuery,
+    LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease, OperationEvent, Plan, PlanId,
+    PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery, ShellContainers, ShellPod,
+    SubscriptionId, ViewState,
 };
 use twigo_kinds::Resource;
 use twigo_kube::client::{Actor, Clients, ProxyEnv};
@@ -73,9 +72,10 @@ use proxy::Proxy;
 pub use proxy::ProxyProcess;
 pub use shell_environment::ShellFollower;
 use state::State;
-use subscriptions::Subscriptions;
 use trust::Trust;
 pub use twigo_policy::PolicyFile;
+use windows::Pages;
+pub use windows::{Window, Windows};
 
 pub struct Core {
     /// For the runs the bus spawns, which outlive a call.
@@ -90,13 +90,8 @@ pub struct Core {
     policy: Arc<Policy>,
     proxy: Arc<Proxy>,
     approvals: Arc<Approvals>,
-    lists: Subscriptions<Batcher>,
-    objects: Subscriptions<Opened>,
-    releases: Subscriptions<helm::Opened>,
-    logs: Subscriptions<Session>,
-    /// By `Arc`, so a shell opens, and a terminal forks, outside the lock
-    /// every window's shell calls take.
-    shells: Subscriptions<Arc<terminal::Shell>>,
+    /// The pages of the webview windows, which own what each opened.
+    pages: Pages,
     forwards: Forwards,
     terminals: terminal::Terminals,
     bus: Arc<Bus>,
@@ -138,8 +133,8 @@ impl Core {
     /// log, processes' kubeconfigs and terminals' directories live in
     /// `data`, the app's data directory, its clusters' discovery in `cache`,
     /// its cache directory, and whose admin's policy is the file at
-    /// `policy_file`.
-    pub fn new(data: &Path, cache: &Path, policy_file: &Path) -> Arc<Self> {
+    /// `policy_file`; with the only [`Windows`] that opens its pages.
+    pub fn new(data: &Path, cache: &Path, policy_file: &Path) -> (Arc<Self>, Windows) {
         Self::with_hub(data, cache, policy_file, Environment::default(), |core| {
             Hub::new(connect(core))
         })
@@ -147,7 +142,7 @@ impl Core {
 
     /// A core over the fake's hub, whose context needs no catalog.
     #[cfg(test)]
-    pub(crate) fn over(data: &Path, hub: Hub) -> Arc<Self> {
+    pub(crate) fn over(data: &Path, hub: Hub) -> (Arc<Self>, Windows) {
         Self::with_hub(
             data,
             &data.join("cache"),
@@ -159,7 +154,7 @@ impl Core {
 
     /// A core whose login shell's environment is `environment`.
     #[cfg(test)]
-    pub(crate) fn with_environment(data: &Path, environment: Environment) -> Arc<Self> {
+    pub(crate) fn with_environment(data: &Path, environment: Environment) -> (Arc<Self>, Windows) {
         Self::with_hub(
             data,
             &data.join("cache"),
@@ -175,7 +170,7 @@ impl Core {
         policy_file: &Path,
         environment: Environment,
         hub: impl FnOnce(Weak<Core>) -> Hub,
-    ) -> Arc<Self> {
+    ) -> (Arc<Self>, Windows) {
         let shell_env = watch::Sender::new(None);
         let focused = watch::Sender::new(false);
         let (reporter, reports) = twigo_panic::reports();
@@ -195,7 +190,7 @@ impl Core {
         let approvals = Arc::new(Approvals::new(Arc::clone(&steward), catalog.subscribe()));
         let undos = Arc::<Undos>::default();
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
-        Arc::new_cyclic(|core| {
+        let core = Arc::new_cyclic(|core| {
             let hub = hub(core.clone());
             let bus = Arc::new(Bus::new(
                 steward,
@@ -211,11 +206,7 @@ impl Core {
                 policy,
                 proxy: Arc::new(Proxy::new(data.join("proxy"))),
                 approvals,
-                lists: Subscriptions::new("list"),
-                objects: Subscriptions::new("object"),
-                releases: Subscriptions::new("release"),
-                logs: Subscriptions::new("logs"),
-                shells: Subscriptions::new("shell"),
+                pages: Pages::default(),
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,
                 undos,
@@ -236,7 +227,9 @@ impl Core {
                 reporter,
                 reports: Mutex::new(Some(reports)),
             }
-        })
+        });
+        let windows = Windows::new(Arc::clone(&core));
+        (core, windows)
     }
 
     pub fn set_focused(&self, focused: bool) {
@@ -248,7 +241,9 @@ impl Core {
     /// drops them then. What the state says ran stays.
     pub fn shutdown(&self) {
         self.credentials.shutdown();
-        self.shells.each(|shell| shell.quit());
+        for shell in self.pages.shells() {
+            shell.quit();
+        }
         self.forwards.shutdown();
     }
 
@@ -430,8 +425,12 @@ impl Core {
 
     /// What a command will do and the friction it asks for (ARCHITECTURE
     /// 5.1, 6.4), refused by the policy before anything is asked.
-    pub async fn command_plan(&self, window: &str, request: PlanRequest) -> Result<Plan, IpcError> {
-        let mut cx = self.bus.plan(window);
+    pub async fn command_plan(
+        &self,
+        window: &Window,
+        request: PlanRequest,
+    ) -> Result<Plan, IpcError> {
+        let mut cx = self.bus.plan(window.label());
         let planned = match request {
             PlanRequest::Delete { space, targets } => {
                 actions::delete(self, &mut cx, &space, targets).await?
@@ -463,12 +462,12 @@ impl Core {
                 suspend,
             } => actions::suspend(self, &mut cx, &space, target, suspend).await?,
             PlanRequest::Undo { space } => actions::undo(self, &mut cx, &space).await?,
-            PlanRequest::Reveal { object, key } => actions::reveal(self, window, object, key)?,
+            PlanRequest::Reveal { object, key } => actions::reveal(window, object, key)?,
             PlanRequest::RevealHelm {
                 release,
                 revision,
                 part,
-            } => actions::reveal_helm(self, window, release, revision, part)?,
+            } => actions::reveal_helm(window, release, revision, part)?,
             PlanRequest::Apply { space, preview } => {
                 actions::apply(&mut cx, space, preview).await?
             }
@@ -495,18 +494,18 @@ impl Core {
     /// command on the main thread, outside it.
     pub async fn command_execute(
         &self,
-        window: &str,
+        window: &Window,
         request: Execute,
         send: impl FnMut(OperationEvent) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
-        self.bus.execute(window, request, send)
+        self.bus.execute(window.label(), request, send)
     }
 
     /// Builds an edit's apply configuration and dry-runs it (ARCHITECTURE
     /// 6.5), keeping what it prepared for this window; it writes nothing.
     pub async fn apply_preview(
         &self,
-        window: &str,
+        window: &Window,
         request: ApplyRequest,
     ) -> Result<ApplyPreviewed, IpcError> {
         actions::preview(self, window, request).await
@@ -529,8 +528,8 @@ impl Core {
     }
 
     /// Drops a plan that has not run, or stops one that runs.
-    pub fn command_cancel(&self, window: &str, id: PlanId) {
-        self.bus.cancel(window, id);
+    pub fn command_cancel(&self, window: &Window, id: PlanId) {
+        self.bus.cancel(window.label(), id);
     }
 
     pub async fn cluster_version(&self, context: &str) -> Result<ClusterVersion, IpcError> {
@@ -614,16 +613,15 @@ impl Core {
             .map_err(namespaces_unavailable)
     }
 
-    /// A list of a space's resource for a window, filtered, sorted and
+    /// A list of a space's resource for a page, filtered, sorted and
     /// windowed in Rust (ARCHITECTURE 3.4), whose batches go through `send`
-    /// until it says the window is gone.
+    /// until it says the page is gone.
     pub async fn list_subscribe(
         &self,
-        window: &str,
+        window: &Window,
         query: ListQuery,
         send: impl FnMut(ListBatch) -> bool + Send + 'static,
     ) -> Result<SubscriptionId, IpcError> {
-        let ticket = self.lists.ticket(window);
         let context = self.context(&query.space)?;
         let spec = Spec::new(&context, &query)?;
         let metrics = spec
@@ -642,58 +640,36 @@ impl Core {
                 },
             })
             .await?;
-        self.lists
-            .keep(ticket, Batcher::spawn("list", rows, spec, metrics, send))
+        window.keep(Batcher::spawn("list", rows, spec, metrics, send))
     }
 
     /// The Helm releases of a space's namespaces as a list, whose batches go through `send` until
-    /// it says the window is gone, and which `list_set_window`, `list_ack` and `list_unsubscribe`
+    /// it says the page is gone, and which `list_set_window`, `list_ack` and `list_unsubscribe`
     /// serve as any list (ARCHITECTURE 3.6).
     pub async fn helm_list_subscribe(
         &self,
-        window: &str,
+        window: &Window,
         query: ReleaseListQuery,
         send: impl FnMut(ListBatch) -> bool + Send + 'static,
     ) -> Result<SubscriptionId, IpcError> {
-        let ticket = self.lists.ticket(window);
         let context = self.context(&query.space)?;
         let list = helm::list(&self.hub, context, query, send).await?;
-        self.lists.keep(ticket, list)
+        window.keep(list)
     }
 
-    /// A Helm release of a space for a window (ARCHITECTURE 3.6): the revisions
+    /// A Helm release of a space for a page (ARCHITECTURE 3.6): the revisions
     /// its namespace's release Secrets hold, the shown one decoded, whose
-    /// batches go through `send` until it says the window is gone.
+    /// batches go through `send` until it says the page is gone.
     pub async fn helm_release_open(
         &self,
-        window: &str,
+        window: &Window,
         request: OpenRelease,
         send: impl FnMut(ReleaseBatch) -> bool + Send + 'static,
     ) -> Result<SubscriptionId, IpcError> {
-        let ticket = self.releases.ticket(window);
         let context = self.context(&request.release.space)?;
         let discovery = self.discovery(&context);
         let opened = helm::open(&self.hub, context, request, discovery, send).await?;
-        self.releases.keep(ticket, opened)
-    }
-
-    pub fn helm_release_set_view(
-        &self,
-        window: &str,
-        request: SetReleaseView,
-    ) -> Result<(), IpcError> {
-        self.releases.with(window, request.id, |release| {
-            release.set_view(request.revision, request.parts);
-        })
-    }
-
-    pub fn helm_release_ack(&self, window: &str, request: Ack) -> Result<(), IpcError> {
-        self.releases
-            .with(window, request.id, |release| release.ack(request.seq))
-    }
-
-    pub fn helm_release_close(&self, window: &str, id: SubscriptionId) -> Result<(), IpcError> {
-        self.releases.remove(window, id)
+        window.keep(opened)
     }
 
     /// Two revisions of a release, masked so that a value that differs
@@ -731,39 +707,15 @@ impl Core {
         })
     }
 
-    pub fn list_set_window(&self, window: &str, request: SetWindow) -> Result<(), IpcError> {
-        self.lists.with(window, request.id, |list| {
-            list.set_window(request.start, request.end, request.metrics);
-        })
-    }
-
-    /// Serves a list of Helm releases as well (ARCHITECTURE 3.4).
-    pub fn list_set_view(&self, window: &str, request: SetView) -> Result<(), IpcError> {
-        let shape = Shape::new(&request)?;
-        self.lists.with(window, request.id, |list| {
-            list.set_view(request.view, shape);
-        })
-    }
-
-    pub fn list_ack(&self, window: &str, request: Ack) -> Result<(), IpcError> {
-        self.lists
-            .with(window, request.id, |list| list.ack(request.seq))
-    }
-
-    pub fn list_unsubscribe(&self, window: &str, id: SubscriptionId) -> Result<(), IpcError> {
-        self.lists.remove(window, id)
-    }
-
-    /// An object of a space for a window: its Object upstream, and its
+    /// An object of a space for a page: its Object upstream, and its
     /// events and owned objects while the parts that show them do, whose
-    /// batches go through `send` until it says the window is gone.
+    /// batches go through `send` until it says the page is gone.
     pub async fn object_open(
         &self,
-        window: &str,
+        window: &Window,
         request: OpenObject,
         send: impl FnMut(ObjectBatch) -> bool + Send + 'static,
     ) -> Result<SubscriptionId, IpcError> {
-        let ticket = self.objects.ticket(window);
         let query = request.object;
         let context = self.context(&query.space)?;
         let kind = Kind::of(&query.gvr.group, &query.gvr.version, &query.gvr.resource);
@@ -780,106 +732,28 @@ impl Core {
             .object(&context, resource, namespace.clone(), &query.name)?;
         let metrics = kind.map(|kind| self.metrics_opening(&context, kind));
         let target = Target { context, namespace };
-        self.objects.keep(
-            ticket,
-            Opened::spawn(
-                self.hub.clone(),
-                target,
-                object,
-                request.parts,
-                metrics,
-                send,
-            ),
-        )
+        window.keep(Opened::spawn(
+            self.hub.clone(),
+            target,
+            object,
+            request.parts,
+            metrics,
+            send,
+        ))
     }
 
-    pub fn object_set_parts(&self, window: &str, request: SetParts) -> Result<(), IpcError> {
-        self.objects
-            .with(window, request.id, |object| object.set_parts(request.parts))
-    }
-
-    pub fn object_ack(&self, window: &str, request: Ack) -> Result<(), IpcError> {
-        self.objects
-            .with(window, request.id, |object| object.ack(request.seq))
-    }
-
-    pub fn object_values(
-        &self,
-        window: &str,
-        request: GetValues,
-    ) -> Result<Vec<Option<String>>, IpcError> {
-        self.objects
-            .with(window, request.id, |object| object.values(&request.keys))?
-    }
-
-    pub fn object_close(&self, window: &str, id: SubscriptionId) -> Result<(), IpcError> {
-        self.objects.remove(window, id)
-    }
-
-    /// A logs tab's session for a window (ARCHITECTURE 4.6): a pod, or a
+    /// A logs tab's session for a page (ARCHITECTURE 4.6): a pod, or a
     /// workload's pods, followed through the hub, whose batches go through
-    /// `send` until it says the window is gone.
+    /// `send` until it says the page is gone.
     pub async fn logs_open(
         &self,
-        window: &str,
+        window: &Window,
         request: OpenLogs,
         send: impl FnMut(LogBatch) -> bool + Send + 'static,
     ) -> Result<SubscriptionId, IpcError> {
-        let ticket = self.logs.ticket(window);
         let context = self.context(&request.target.space)?;
         let session = Session::open(self.hub.clone(), context, request, send).await?;
-        self.logs.keep(ticket, session)
-    }
-
-    pub fn logs_set_source(&self, window: &str, request: SetLogSource) -> Result<(), IpcError> {
-        self.logs.with(window, request.id, |session| {
-            session.set_source(request.source)
-        })
-    }
-
-    /// Refuses a view whose filter, search or range does not parse.
-    pub fn logs_set_view(&self, window: &str, request: SetLogView) -> Result<(), IpcError> {
-        self.logs.with(window, request.id, |session| {
-            session.set_view(&request.view)
-        })?
-    }
-
-    pub fn logs_set_window(&self, window: &str, request: SetLogWindow) -> Result<(), IpcError> {
-        self.logs.with(window, request.id, |session| {
-            session.set_window(request.window)
-        })
-    }
-
-    pub fn logs_ack(&self, window: &str, request: Ack) -> Result<(), IpcError> {
-        self.logs
-            .with(window, request.id, |session| session.ack(request.seq))
-    }
-
-    pub fn logs_close(&self, window: &str, id: SubscriptionId) -> Result<(), IpcError> {
-        self.logs.remove(window, id)
-    }
-
-    /// The file name a session's lines are offered under: its target's.
-    pub fn logs_file_name(&self, window: &str, id: SubscriptionId) -> Result<String, IpcError> {
-        self.logs
-            .with(window, id, |session| format!("{}.log", session.name()))
-    }
-
-    /// Writes a session's lines to `path`, as `<pod> <container> <time>
-    /// <text>` each: those its view keeps, or every one it holds.
-    pub async fn logs_write(
-        &self,
-        window: &str,
-        request: DownloadLogs,
-        path: &Path,
-    ) -> Result<(), IpcError> {
-        let lines = self.logs.with(window, request.id, |session| {
-            session.lines(request.filtered)
-        })?;
-        let lines = lines
-            .await
-            .map_err(|_| IpcError::new(ErrorCode::WindowGone, "the logs tab closed"))??;
-        report::write(&lines, path).await
+        window.keep(session)
     }
 
     /// The containers of a pod a shell can reach (ARCHITECTURE 4.6), refused
@@ -888,78 +762,24 @@ impl Core {
         actions::containers(self, request).await
     }
 
-    /// Starts a session a plan's run answered with, whose output and events
-    /// go through `send` until it ends. Async, as it spawns: Tauri runs a
-    /// plain command on the main thread, outside the runtime.
-    pub async fn shell_open(
-        &self,
-        window: &str,
-        request: OpenShell,
-        send: impl FnMut(ShellFrame) -> bool + Send + 'static,
-    ) -> Result<(), IpcError> {
-        let session = self.shells.with(window, request.id, Arc::clone)?;
-        session.open(request.cols, request.rows, send)
-    }
-
-    /// Queues what the person typed, waiting while the session's queue is
-    /// full.
-    pub async fn shell_input(&self, window: &str, request: ShellInput) -> Result<(), IpcError> {
-        let queued = self
-            .shells
-            .with(window, request.id, |session| session.input(request.data))?;
-        queued.await;
-        Ok(())
-    }
-
-    pub fn shell_resize(&self, window: &str, request: ShellResize) -> Result<(), IpcError> {
-        self.shells.with(window, request.id, |session| {
-            session.resize(request.cols, request.rows);
-        })
-    }
-
-    pub fn shell_ack(&self, window: &str, request: ShellAck) -> Result<(), IpcError> {
-        self.shells
-            .with(window, request.id, |session| session.ack(request.bytes))
-    }
-
-    pub fn shell_close(&self, window: &str, id: SubscriptionId) -> Result<(), IpcError> {
-        self.shells.remove(window, id)
-    }
-
     /// The asks of the processes whose window is `window` (ARCHITECTURE
     /// 6.4): `send` gets each one waiting, then each new one and each one
     /// withdrawn, until it says the window is gone, and in place of what the
     /// window followed before. It must not call back into the core.
     pub fn follow_approvals(
         &self,
-        window: &str,
+        window: &Window,
         send: impl FnMut(ApprovalEvent) -> bool + Send + 'static,
     ) {
-        self.approvals.follow_window(window, send);
+        self.approvals.follow_window(window.label(), send);
     }
 
     /// The person's answer to an ask of `window`'s, refused for one that is
     /// gone or another window's, for a delete's without the context's name
     /// typed, and for one that does not fit the ask; a type given to an
     /// unmarked context's ask is kept with the person's choices.
-    pub fn answer_approval(&self, window: &str, answer: AnswerApproval) -> Result<(), IpcError> {
-        self.approvals.answer(window, answer)
-    }
-
-    /// Ends the lists, open objects and releases, logs sessions, shells and
-    /// terminals, plans, asks and offers of a window that reloads or closes:
-    /// its asks are denied. The forwards stay, and the window stops following
-    /// them.
-    pub fn drop_window(&self, window: &str) {
-        self.lists.drop_window(window);
-        self.objects.drop_window(window);
-        self.releases.drop_window(window);
-        self.logs.drop_window(window);
-        self.shells.drop_window(window);
-        self.bus.drop_window(window);
-        self.approvals.drop_window(window);
-        self.terminals.drop_window(window);
-        self.forwards.unfollow(window);
+    pub fn answer_approval(&self, window: &Window, answer: AnswerApproval) -> Result<(), IpcError> {
+        self.approvals.answer(window.label(), answer)
     }
 
     /// Retires every connection on wake, and those whose route moved on a

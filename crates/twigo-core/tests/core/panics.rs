@@ -45,7 +45,7 @@ fn write(dir: &Path, text: &str) {
 }
 
 fn core(dir: &Path) -> Arc<Core> {
-    TestCore::new(dir).core()
+    TestCore::new(dir).core().0
 }
 
 fn resolved() -> (watch::Sender<Status>, watch::Receiver<Status>) {

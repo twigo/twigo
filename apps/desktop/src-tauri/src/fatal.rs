@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn with_no_window_left_the_fatal_path_fails_closed_writes_the_state_and_asks_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::new(
+        let (core, _) = Core::new(
             dir.path(),
             &dir.path().join("cache"),
             &dir.path().join("policy.json"),
@@ -256,7 +256,7 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
     #[test]
     fn the_answer_to_the_sheet_is_logged_and_the_state_written_unless_twigo_is_ending() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::new(
+        let (core, _) = Core::new(
             dir.path(),
             &dir.path().join("cache"),
             &dir.path().join("policy.json"),

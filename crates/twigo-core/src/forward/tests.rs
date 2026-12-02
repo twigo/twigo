@@ -14,9 +14,9 @@ use twigo_env::ShellEnv;
 use twigo_ipc::{ErrorCode, ErrorKind, Gvr, Mode};
 
 use super::*;
-use crate::Started;
 use crate::state::State;
 use crate::testing::TestCore;
+use crate::{Started, Windows};
 
 const KUBECONFIG: &str = "
 clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]
@@ -138,12 +138,17 @@ fn resolved() -> (
     ))))
 }
 
-fn running(dir: &Path) -> Started {
+fn running(dir: &Path) -> (Started, Windows) {
     TestCore::new(dir).kubeconfig(KUBECONFIG).start()
 }
 
 fn listed(core: &Core) -> Vec<Forward> {
-    core.follow_forwards("poll", |_| false)
+    core.forwards
+        .table()
+        .entries
+        .values()
+        .map(Entry::forward)
+        .collect()
 }
 
 async fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
@@ -370,7 +375,7 @@ impl Api {
     }
 }
 
-fn running_over(dir: &Path, api: &Api) -> Started {
+fn running_over(dir: &Path, api: &Api) -> (Started, Windows) {
     TestCore::new(dir)
         .kubeconfig(&KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", api.port)))
         .start()
@@ -389,7 +394,7 @@ async fn a_forward_restored_on_a_busy_port_leaves_one_event_with_its_code() {
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     forward_state(&core, 1).await;
 
     let lines: Vec<_> = logged
@@ -420,7 +425,7 @@ async fn forwards_that_ran_listen_again_at_a_start_and_wait_for_their_first_conn
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
 
     forward_state(&core, 3).await;
     let forwards = listed(&core);
@@ -464,7 +469,7 @@ async fn a_forward_keeps_its_ports_app_protocol_across_a_restart() {
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     forward_state(&core, 1).await;
     assert_eq!(
         listed(&core)[0].app_protocol.as_deref(),
@@ -489,7 +494,7 @@ async fn the_clients_of_a_forwards_context_start_it_over() {
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
@@ -525,7 +530,7 @@ async fn a_forward_of_a_context_the_catalog_lacks_fails_naming_it() {
         .unwrap();
     state.flush().unwrap();
     drop(state);
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     core.catalog.contexts().await;
     let failed = until("the forward fails", || {
         let now = listed(&core).first()?.state.clone();
@@ -543,7 +548,7 @@ async fn a_busy_port_answers_with_a_free_one_and_keeps_nothing() {
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
     let api = Api::start(false).await;
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     let taken = std::net::TcpListener::bind(("127.0.0.1", free())).unwrap();
     let held = taken.local_addr().unwrap().port();
@@ -582,7 +587,7 @@ async fn a_mode_that_refuses_forwards_refuses_a_start_before_it_binds_and_fails_
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
 
@@ -655,7 +660,7 @@ async fn a_start_and_a_resume_the_mode_refuses_leave_a_refused_line_each() {
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Stopped);
     set_the_mode(&core, Mode::ReadOnly).await;
@@ -719,10 +724,11 @@ async fn a_stop_keeps_a_forward_a_remove_forgets_it_and_a_quit_changes_what_ran_
             ports: vec![remembered],
         },
     );
-    let core = running(dir.path());
+    let (core, windows) = running(dir.path());
+    let window = windows.open("main");
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
     let (events, seen) = mpsc::channel();
-    let before = core.follow_forwards("main", move |event| events.send(event).is_ok());
+    let before = core.follow_forwards(&window, move |event| events.send(event).is_ok());
     assert_eq!(before.len(), 2);
 
     core.forward_stop(ForwardId(1)).await.unwrap();
@@ -756,7 +762,7 @@ async fn a_stop_keeps_a_forward_a_remove_forgets_it_and_a_quit_changes_what_ran_
     assert!(core.state.forwards("kind-plain").forwards[0].runs);
     core.state.flush().unwrap();
     drop(core);
-    let reopened = running(dir.path());
+    let (reopened, _) = running(dir.path());
     assert_eq!(forward_state(&reopened, 2).await, ForwardState::Restored);
 }
 
@@ -771,7 +777,7 @@ async fn a_port_that_has_a_forward_answers_with_it_started_again_and_moved_when_
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Stopped);
     let start = |local| StartForward {
@@ -833,7 +839,7 @@ async fn a_resume_leaves_a_forward_that_waits_for_its_first_connection_as_it_is(
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
 
@@ -866,12 +872,13 @@ async fn a_later_follower_of_a_window_replaces_the_earlier() {
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, windows) = running(dir.path());
+    let window = windows.open("main");
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
     let (earlier, earlier_sees) = mpsc::channel();
     let (later, later_sees) = mpsc::channel();
-    core.follow_forwards("main", move |event| earlier.send(event).is_ok());
-    let current = core.follow_forwards("main", move |event| later.send(event).is_ok());
+    core.follow_forwards(&window, move |event| earlier.send(event).is_ok());
+    let current = core.follow_forwards(&window, move |event| later.send(event).is_ok());
     assert_eq!(current.len(), 1);
 
     core.forward_stop(ForwardId(1)).await.unwrap();
@@ -881,7 +888,7 @@ async fn a_later_follower_of_a_window_replaces_the_earlier() {
     ));
     assert!(earlier_sees.try_recv().is_err());
 
-    core.drop_window("main");
+    windows.end("main");
     core.forward_remove(ForwardId(1)).await.unwrap();
     assert!(later_sees.recv_timeout(Duration::from_millis(200)).is_err());
 }
@@ -896,7 +903,7 @@ async fn a_mode_that_turns_while_a_start_reads_its_target_refuses_the_start_and_
     )
     .unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     let local = free();
     let starting = start_of(&core, Some(local));
@@ -920,7 +927,7 @@ async fn a_forward_on_a_detour_is_never_remembered_not_even_by_a_stop_and_a_resu
     let api = Api::start(false).await;
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     let taken = std::net::TcpListener::bind(("127.0.0.1", free())).unwrap();
     let held = taken.local_addr().unwrap().port();
@@ -965,7 +972,7 @@ async fn port_0_is_not_a_local_port_to_start_or_resume_on() {
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Stopped);
 
@@ -999,7 +1006,7 @@ async fn a_forward_goes_back_to_waiting_when_its_context_is_back_in_the_catalog(
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
 
     std::fs::write(dir.path().join("config"), "contexts: []").unwrap();
@@ -1045,7 +1052,7 @@ async fn stays_restored(core: &Core) {
     assert_eq!(listed(core)[0].state, ForwardState::Restored);
 }
 
-async fn restored_without_its_context(dir: &Path) -> Started {
+async fn restored_without_its_context(dir: &Path) -> (Started, Windows) {
     keep(
         dir,
         &Saved {
@@ -1053,23 +1060,24 @@ async fn restored_without_its_context(dir: &Path) -> Started {
             ports: Vec::new(),
         },
     );
-    let core = running(dir);
+    let (core, windows) = running(dir);
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
     lose_the_context(dir);
     until("the catalog loses the context", || {
         failed_with(&core, |error| error.code == ErrorCode::ContextNotListed)
     })
     .await;
-    core
+    (core, windows)
 }
 
 #[tokio::test]
 async fn a_resume_and_a_move_while_the_catalog_lacks_the_context_answer_the_refusal_and_the_forward_waits_after()
  {
     let dir = tempfile::tempdir().unwrap();
-    let core = restored_without_its_context(dir.path()).await;
+    let (core, windows) = restored_without_its_context(dir.path()).await;
+    let window = windows.open("main");
     let (events, seen) = mpsc::channel();
-    core.follow_forwards("main", move |event| events.send(event).is_ok());
+    core.follow_forwards(&window, move |event| events.send(event).is_ok());
     let local = listed(&core)[0].local;
 
     let refused = core
@@ -1115,7 +1123,7 @@ async fn without_its_context_and_not_yet_checked(dir: &Path) -> Arc<Core> {
         },
     );
     std::fs::write(dir.join("config"), KUBECONFIG).unwrap();
-    let core = TestCore::new(dir).core();
+    let (core, _) = TestCore::new(dir).core();
     core.catalog.follow(crate::catalog::sources(
         Some(dir.join("config")),
         None,
@@ -1178,7 +1186,7 @@ async fn a_move_of_a_forward_that_waits_leaves_it_waiting_on_the_new_port_and_as
             ports: Vec::new(),
         },
     );
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
 
@@ -1218,7 +1226,7 @@ async fn a_forward_restored_under_a_refusal_is_failed_from_its_first_instant_and
             ports: Vec::new(),
         },
     );
-    let core = TestCore::new(dir.path()).core();
+    let (core, _) = TestCore::new(dir.path()).core();
     std::fs::write(dir.path().join("config"), KUBECONFIG).unwrap();
     core.catalog.follow(crate::catalog::sources(
         Some(dir.path().join("config")),
@@ -1270,7 +1278,7 @@ async fn the_refusal_s_words_follow_a_change_of_cause() {
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     until("the mode refuses it", || {
         failed_with(&core, |error| error.kind == ErrorKind::Permissions)
     })
@@ -1293,7 +1301,7 @@ async fn the_refusal_s_words_follow_a_change_of_cause() {
 async fn the_state_keeps_what_the_table_holds_when_two_commands_race() {
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     core.catalog.contexts().await;
     for round in 0..2_000u32 {
         {
@@ -1342,7 +1350,7 @@ async fn a_forward_that_carried_bytes() -> (tempfile::TempDir, Started, Forward,
     let api = Api::serving_pod().await;
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     let local = free();
     let ForwardStarted::Started { forward } = core
@@ -1401,7 +1409,8 @@ fn a_run(core: &Core, id: u32, local: u16, listeners: Listeners) -> (Forward, Ru
 async fn a_run_the_forward_has_left_says_nothing_older_after_a_stop_and_nothing_after_a_remove() {
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running(dir.path());
+    let (core, windows) = running(dir.path());
+    let window = windows.open("main");
     core.catalog.contexts().await;
     let local = free();
     let (base, run) = a_run(&core, 7, local, listen(local).await.unwrap());
@@ -1417,7 +1426,7 @@ async fn a_run_the_forward_has_left_says_nothing_older_after_a_stop_and_nothing_
         },
     );
     let (events, seen) = mpsc::channel();
-    core.follow_forwards("main", move |event| events.send(event).is_ok());
+    core.follow_forwards(&window, move |event| events.send(event).is_ok());
     let old = core
         .forwards
         .table()
@@ -1465,9 +1474,10 @@ async fn a_follower_that_came_before_the_restore_learns_of_the_forwards() {
     );
     let kubeconfig = dir.path().join("config");
     std::fs::write(&kubeconfig, KUBECONFIG).unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
     let (events, seen) = mpsc::channel();
-    let before = core.follow_forwards("main", move |event| events.send(event).is_ok());
+    let before = core.follow_forwards(&window, move |event| events.send(event).is_ok());
     assert!(before.is_empty());
     let (_status, followed) = resolved();
     let _duties = core.start_for_tests(followed, Some(kubeconfig));
@@ -1496,7 +1506,7 @@ async fn a_forward_whose_port_another_forward_of_twigo_holds_says_so() {
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     let failed = until("the second forward fails", || {
         let now = listed(&core).get(1)?.state.clone();
         matches!(now, ForwardState::Failed { .. }).then_some(now)
@@ -1649,7 +1659,7 @@ async fn unattended(dir: &Path, api: &Api) -> Arc<Core> {
         KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", api.port)),
     )
     .unwrap();
-    let core = TestCore::new(dir).core();
+    let (core, _) = TestCore::new(dir).core();
     core.catalog
         .follow(crate::catalog::sources(Some(kubeconfig), None, None));
     core.proxy_env
@@ -1849,7 +1859,7 @@ async fn a_start_waits_for_no_other_start_s_read_of_the_target_and_the_later_one
     let api = Api::start(true).await;
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     let (first, second) = (free(), free());
 
@@ -2014,7 +2024,7 @@ async fn two_starts_of_one_port_at_once_answer_with_one_forward_on_one_port() {
                 }],
             },
         );
-        let core = running_over(dir.path(), &api);
+        let (core, _) = running_over(dir.path(), &api);
         core.catalog.contexts().await;
 
         let first = start_of(&core, asked);
@@ -2035,7 +2045,8 @@ async fn a_move_of_a_forward_that_works_asks_for_no_proof_and_keeps_its_connecti
     let api = Api::serving_pod().await;
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, windows) = running_over(dir.path(), &api);
+    let window = windows.open("main");
     core.catalog.contexts().await;
     let local = free();
     let ForwardStarted::Started { forward } = core
@@ -2058,7 +2069,7 @@ async fn a_move_of_a_forward_that_works_asks_for_no_proof_and_keeps_its_connecti
     let mut echoed = [0; 5];
     open.read_exact(&mut echoed).await.unwrap();
     let (events, seen) = mpsc::channel();
-    core.follow_forwards("main", move |event| events.send(event).is_ok());
+    core.follow_forwards(&window, move |event| events.send(event).is_ok());
 
     let moved = free();
     core.forward_resume(ResumeForward {
@@ -2099,7 +2110,7 @@ fn states_of(seen: &mpsc::Receiver<ForwardEvent>) -> Vec<ForwardState> {
 
 async fn failed_for_a_credential(api: &Api, dir: &Path) -> (Started, ForwardId) {
     keep(dir, &Saved::default());
-    let core = running_over(dir, api);
+    let (core, _) = running_over(dir, api);
     core.catalog.contexts().await;
     api.refuse_upgrades(401);
     let ForwardStarted::Started { forward } = core
@@ -2152,7 +2163,7 @@ async fn a_forward_whose_data_path_panics_fails_and_a_resume_starts_it_as_a_new_
     let api = Api::serving_pod().await;
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     let local = free();
     let ForwardStarted::Started { forward } = core
@@ -2199,7 +2210,7 @@ async fn a_refused_resume_leaves_a_forward_whose_data_path_panicked_as_it_was() 
     )
     .unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     let ForwardStarted::Started { forward } = core
         .forward_start(StartForward {
@@ -2248,7 +2259,8 @@ async fn a_resume_or_a_start_of_a_stopped_forward_whose_context_the_catalog_lack
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, windows) = running(dir.path());
+    let window = windows.open("main");
     assert_eq!(forward_state(&core, 1).await, ForwardState::Stopped);
     lose_the_context(dir.path());
     until("the catalog loses the context", || {
@@ -2261,7 +2273,7 @@ async fn a_resume_or_a_start_of_a_stopped_forward_whose_context_the_catalog_lack
     })
     .await;
     let (events, seen) = mpsc::channel();
-    core.follow_forwards("main", move |event| events.send(event).is_ok());
+    core.follow_forwards(&window, move |event| events.send(event).is_ok());
     let _held = std::net::TcpListener::bind(("127.0.0.1", local)).unwrap();
 
     let refused = core
@@ -2310,7 +2322,7 @@ async fn a_stop_and_a_remove_wait_for_the_command_that_changes_the_forward() {
             ports: Vec::new(),
         },
     );
-    let core = running(dir.path());
+    let (core, _) = running(dir.path());
     assert_eq!(forward_state(&core, 2).await, ForwardState::Restored);
 
     for (id, name, port) in [(1, "api", 8080), (2, "db", 5432)] {
@@ -2349,7 +2361,7 @@ async fn a_start_and_a_resume_wait_for_the_claim_of_their_port_once_the_target_i
             ports: Vec::new(),
         },
     );
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Stopped);
 
@@ -2403,7 +2415,7 @@ async fn a_stop_waits_for_the_resume_of_its_forward_until_the_resume_has_answere
             ports: Vec::new(),
         },
     );
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Stopped);
 
@@ -2440,7 +2452,7 @@ async fn a_start_that_waited_for_a_remove_reads_the_target_and_makes_a_forward()
             ports: Vec::new(),
         },
     );
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Stopped);
     let key = Key::of(&target("kind-plain", "api"), 8080);
@@ -2468,10 +2480,11 @@ async fn a_window_learns_of_a_forward_a_start_made_as_the_start_answered_it() {
     let api = Api::serving_pod().await;
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, windows) = running_over(dir.path(), &api);
+    let window = windows.open("main");
     core.catalog.contexts().await;
     let (events, seen) = mpsc::channel();
-    core.follow_forwards("main", move |event| events.send(event).is_ok());
+    core.follow_forwards(&window, move |event| events.send(event).is_ok());
 
     let made = started(start_of(&core, Some(free())).await);
     assert_eq!(made.state, ForwardState::Starting);
@@ -2490,7 +2503,7 @@ async fn two_starts_whose_reads_return_together_make_one_forward() {
     let api = Api::start(false).await;
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     for round in 0..200 {
         let barrier = Arc::new(tokio::sync::Barrier::new(2));
@@ -2537,7 +2550,7 @@ async fn after_the_shutdown_no_command_saves_binds_or_starts() {
             ports: Vec::new(),
         },
     );
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
     let claim = core
@@ -2657,7 +2670,7 @@ async fn a_sign_in_that_gets_a_credential_proves_a_forward_failed_for_its_creden
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
     let kubeconfig = signing_in(dir.path(), &api);
-    let core = TestCore::new(dir.path()).core();
+    let (core, _) = TestCore::new(dir.path()).core();
     let (_status, followed) = resolved();
     let _duties = core.start_for_tests(followed, Some(kubeconfig));
     core.catalog.contexts().await;
@@ -2701,7 +2714,7 @@ async fn a_start_whose_read_outlasts_the_shutdown_binds_nothing() {
     let api = Api::start(true).await;
     let dir = tempfile::tempdir().unwrap();
     keep(dir.path(), &Saved::default());
-    let core = running_over(dir.path(), &api);
+    let (core, _) = running_over(dir.path(), &api);
     core.catalog.contexts().await;
     let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let busy = held.local_addr().unwrap().port();
@@ -2740,7 +2753,7 @@ async fn before_the_catalog_has_loaded_a_start_and_a_resume_wait_for_it() {
         KUBECONFIG.replace("127.0.0.1:1", &format!("127.0.0.1:{}", api.port)),
     )
     .unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, _) = TestCore::new(dir.path()).core();
     core.proxy_env
         .send_replace(Some(twigo_kube::client::ProxyEnv::default()));
     core.restore_forwards().await;
@@ -2795,7 +2808,7 @@ async fn a_forward_restored_before_the_catalog_has_loaded_waits_and_the_check_af
     );
     let kubeconfig = dir.path().join("config");
     std::fs::write(&kubeconfig, KUBECONFIG).unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, _) = TestCore::new(dir.path()).core();
     let (status, followed) = watch::channel(twigo_env::Status::Resolving);
     let _duties = core.start_for_tests(followed, None);
     assert_eq!(forward_state(&core, 1).await, ForwardState::Restored);
@@ -2914,7 +2927,7 @@ async fn signing_in_to(dir: &Path, api: &Api, contexts: &[(&str, &str)]) -> Star
         ),
     )
     .unwrap();
-    let core = TestCore::new(dir).core();
+    let (core, _) = TestCore::new(dir).core();
     let (_status, followed) = resolved();
     let core = core.start_for_tests(followed, Some(kubeconfig));
     core.catalog.contexts().await;
@@ -3020,7 +3033,7 @@ async fn a_sign_in_that_fails_proves_nothing() {
 async fn given_up(dir: &Path, duty: &str) -> Arc<Core> {
     let kubeconfig = dir.join("config");
     std::fs::write(&kubeconfig, KUBECONFIG).unwrap();
-    let core = TestCore::new(dir).core();
+    let (core, _) = TestCore::new(dir).core();
     let (_status, followed) = resolved();
     let (told, mut fatal) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(

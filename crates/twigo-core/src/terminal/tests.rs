@@ -14,7 +14,7 @@ use twigo_policy::{Audit, Choices, Connection, Metadata, Policy, PolicyFile, Pro
 
 use super::kind;
 use crate::testing::TestCore;
-use crate::{ShellFrame, Started};
+use crate::{ShellFrame, Started, Window, Windows};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -78,6 +78,8 @@ const ARN: &str = "arn:aws:eks:eu-west-1:1:cluster/new";
 struct Setup {
     dir: tempfile::TempDir,
     core: Started,
+    windows: Windows,
+    window: Arc<Window>,
     _status: watch::Sender<Status>,
 }
 
@@ -93,7 +95,8 @@ impl Setup {
         std::fs::write(home.join(".kube").join("config"), MINE).unwrap();
         std::fs::create_dir_all(dir.path().join("data").join("terminals").join("stale")).unwrap();
         let data = dir.path().join("data");
-        let core = TestCore::new(&data).core();
+        let (core, windows) = TestCore::new(&data).core();
+        let window = windows.open("main");
         let env: ShellEnv = [
             ("HOME", home.clone().into_os_string()),
             ("PATH", "/usr/bin:/bin".into()),
@@ -120,6 +123,8 @@ impl Setup {
         Self {
             dir,
             core,
+            windows,
+            window,
             _status: status,
         }
     }
@@ -151,7 +156,7 @@ impl Setup {
         self.core.set_terminal_program(PathBuf::from(program), args);
         self.core
             .terminal_create(
-                "main",
+                &self.window,
                 NewTerminal {
                     context: context.to_owned(),
                     label: "Terminal 1".to_owned(),
@@ -167,9 +172,8 @@ impl Setup {
 
     async fn run_typed(&self, id: SubscriptionId, typed: &str) -> (String, ShellEnd) {
         let (frames, mut received) = mpsc::unbounded_channel();
-        self.core
+        self.window
             .shell_open(
-                "main",
                 OpenShell {
                     id,
                     cols: 80,
@@ -181,8 +185,8 @@ impl Setup {
             .unwrap();
         if !typed.is_empty() {
             let data = typed.as_bytes().to_vec();
-            self.core
-                .shell_input("main", ShellInput { id, data })
+            self.window
+                .shell_input(ShellInput { id, data })
                 .await
                 .unwrap();
         }
@@ -198,7 +202,7 @@ impl Setup {
                         id,
                         bytes: bytes.len() as u32,
                     };
-                    self.core.shell_ack("main", acked).unwrap();
+                    self.window.shell_ack(acked).unwrap();
                     output.extend(bytes);
                 }
                 ShellFrame::Event(ShellEvent::Ended { end }) => {
@@ -219,7 +223,7 @@ impl Setup {
         let (events, received) = mpsc::unbounded_channel();
         let waiting = self
             .core
-            .follow_kubeconfig_offers("main", move |event| events.send(event).is_ok());
+            .follow_kubeconfig_offers(&self.window, move |event| events.send(event).is_ok());
         (waiting, received)
     }
 
@@ -227,7 +231,7 @@ impl Setup {
         let (id, revision) = (offer.id, offer.revision);
         self.core
             .answer_kubeconfig_offer(
-                "main",
+                &self.window,
                 AnswerKubeconfigOffer {
                     id,
                     revision,
@@ -342,7 +346,7 @@ async fn a_kubeconfig_terminal_has_twigo_s_file_first_and_its_directory_goes_wit
         (entry.cluster.as_str(), entry.namespace.as_deref()),
         ("kind-a", Some("apps"))
     );
-    setup.core.shell_close("main", session.id).unwrap();
+    setup.window.shell_close(session.id).unwrap();
     assert!(!file.parent().unwrap().exists());
 }
 
@@ -390,7 +394,7 @@ async fn a_terminal_of_a_guarded_context_has_the_proxy_s_file_alone() {
         .clone()
         .unwrap();
     assert!(server.starts_with("https://127.0.0.1:"), "{server}");
-    setup.core.shell_close("main", session.id).unwrap();
+    setup.window.shell_close(session.id).unwrap();
     assert!(!Path::new(path).exists());
 }
 
@@ -439,7 +443,7 @@ async fn only_zsh_bash_fish_and_pwsh_keep_the_terminal_s_kubeconfig() {
     ] {
         let session = setup.create_running("kind-a", program, &[]).await;
         assert_eq!(session.kubeconfig_kept, kept, "{program}");
-        setup.core.shell_close("main", session.id).unwrap();
+        setup.window.shell_close(session.id).unwrap();
     }
 }
 
@@ -549,7 +553,7 @@ async fn a_proxy_terminal_keeps_the_proxy_s_file_over_a_bashrc_and_its_directory
         "{kubeconfig}: {output}"
     );
     assert!(dir.exists(), "gone with the shell");
-    setup.core.shell_close("main", session.id).unwrap();
+    setup.window.shell_close(session.id).unwrap();
     assert!(!dir.exists());
 }
 
@@ -558,7 +562,8 @@ async fn a_terminal_waits_for_the_login_environment_and_takes_its_kind_after() {
     let dir = tempfile::tempdir().unwrap();
     let mine = dir.path().join("config");
     std::fs::write(&mine, MINE).unwrap();
-    let core = TestCore::new(&dir.path().join("data")).core();
+    let (core, windows) = TestCore::new(&dir.path().join("data")).core();
+    let window = windows.open("main");
     let (status, followed) = watch::channel(Status::Resolving);
     let _duties = core.start_for_tests(followed, Some(mine));
     core.catalog.contexts().await;
@@ -567,7 +572,7 @@ async fn a_terminal_waits_for_the_login_environment_and_takes_its_kind_after() {
         let core = Arc::clone(&core);
         async move {
             core.terminal_create(
-                "main",
+                &window,
                 NewTerminal {
                     context: "kind-a".to_owned(),
                     label: "Terminal 1".to_owned(),
@@ -599,6 +604,19 @@ async fn a_terminal_waits_for_the_login_environment_and_takes_its_kind_after() {
 
 #[tokio::test]
 async fn shutdown_hangs_up_every_terminal() {
+    let ended =
+        every_terminal_hangs_up(|setup| setup.core.shutdown(), Duration::from_secs(2)).await;
+    assert!(ended, "a shell outlived the shutdown");
+}
+
+#[tokio::test]
+async fn a_page_s_end_hangs_up_its_terminals() {
+    let ended =
+        every_terminal_hangs_up(|setup| setup.windows.end("main"), Duration::from_secs(5)).await;
+    assert!(ended, "a shell outlived its page");
+}
+
+async fn every_terminal_hangs_up(end: impl FnOnce(&Setup), within: Duration) -> bool {
     let setup = Setup::new().await;
     let mut pids = Vec::new();
     for n in 0..2 {
@@ -614,7 +632,7 @@ async fn shutdown_hangs_up_every_terminal() {
             cols: 80,
             rows: 24,
         };
-        setup.core.shell_open("main", open, |_| true).await.unwrap();
+        setup.window.shell_open(open, |_| true).await.unwrap();
         pids.push(file);
     }
     let mut running = Vec::new();
@@ -633,7 +651,7 @@ async fn shutdown_hangs_up_every_terminal() {
         .unwrap();
         running.push(pid);
     }
-    setup.core.shutdown();
+    end(&setup);
     let alive = |pid: &str| {
         std::process::Command::new("kill")
             .args(["-0", pid])
@@ -642,7 +660,7 @@ async fn shutdown_hangs_up_every_terminal() {
             .unwrap()
             .success()
     };
-    let ended = tokio::time::timeout(Duration::from_secs(2), async {
+    let ended = tokio::time::timeout(within, async {
         while running.iter().any(|pid| alive(pid)) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -653,7 +671,7 @@ async fn shutdown_hangs_up_every_terminal() {
             .args(["-KILL", pid])
             .status();
     }
-    assert!(ended.is_ok(), "a shell outlived the shutdown");
+    ended.is_ok()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -662,10 +680,11 @@ async fn a_shell_slow_to_open_holds_up_no_other_window() {
     let slow = setup
         .create_running("kind-a", "/nonexistent/shell", &[])
         .await;
-    let other = setup
+    let other = setup.windows.open("other");
+    let second = setup
         .core
         .terminal_create(
-            "other",
+            &other,
             NewTerminal {
                 context: "kind-a".to_owned(),
                 label: "Terminal 2".to_owned(),
@@ -675,31 +694,31 @@ async fn a_shell_slow_to_open_holds_up_no_other_window() {
         .unwrap();
     let (opening, mut opened) = mpsc::unbounded_channel();
     let (release, released) = std::sync::mpsc::channel::<()>();
-    let core = Arc::clone(&setup.core);
+    let window = Arc::clone(&setup.window);
     let open = tokio::spawn(async move {
         let request = OpenShell {
             id: slow.id,
             cols: 80,
             rows: 24,
         };
-        core.shell_open("main", request, move |_| {
-            let _ = opening.send(());
-            released.recv().is_ok()
-        })
-        .await
+        window
+            .shell_open(request, move |_| {
+                let _ = opening.send(());
+                released.recv().is_ok()
+            })
+            .await
     });
     tokio::time::timeout(WAIT, opened.recv())
         .await
         .expect("the failed start is sent while the shell opens");
 
-    let core = Arc::clone(&setup.core);
     let resized = tokio::task::spawn_blocking(move || {
         let request = ShellResize {
-            id: other.id,
+            id: second.id,
             cols: 100,
             rows: 30,
         };
-        core.shell_resize("other", request)
+        other.shell_resize(request)
     });
     let answered = tokio::time::timeout(Duration::from_secs(1), resized).await;
     release.send(()).unwrap();
@@ -716,7 +735,7 @@ async fn a_context_no_source_lists_has_no_terminal() {
     let refused = setup
         .core
         .terminal_create(
-            "main",
+            &setup.window,
             NewTerminal {
                 context: "gone".to_owned(),
                 label: "Terminal 1".to_owned(),
@@ -795,7 +814,7 @@ async fn a_move_appends_what_the_user_s_files_lack_and_the_catalog_lists_it() {
         .await;
     setup.run(session.id).await;
     let offer = offered(&mut events).await;
-    setup.core.shell_close("main", session.id).unwrap();
+    setup.window.shell_close(session.id).unwrap();
     setup.answer(&offer, KubeconfigOfferAnswer::Move).await;
     assert_eq!(
         next(&mut events).await,
@@ -1018,11 +1037,12 @@ async fn offers_outlive_their_terminal_and_end_with_their_window() {
         .await;
     setup.run(session.id).await;
     let offer = offered(&mut events).await;
-    setup.core.shell_close("main", session.id).unwrap();
+    setup.window.shell_close(session.id).unwrap();
+    let other = setup.windows.open("other");
     let elsewhere = setup
         .core
         .answer_kubeconfig_offer(
-            "other",
+            &other,
             AnswerKubeconfigOffer {
                 id: offer.id,
                 revision: offer.revision,
@@ -1034,17 +1054,17 @@ async fn offers_outlive_their_terminal_and_end_with_their_window() {
     assert_eq!(elsewhere.kind, ErrorKind::Forbidden);
     let (waiting, mut followed) = setup.follow();
     assert_eq!(waiting, std::slice::from_ref(&offer));
-    setup.core.drop_window("main");
+    let reloaded = setup.windows.open("main");
     assert_eq!(
         next(&mut followed).await,
         KubeconfigOfferEvent::Withdrawn { id: offer.id }
     );
-    let (waiting, _) = setup.follow();
+    let waiting = setup.core.follow_kubeconfig_offers(&reloaded, |_| true);
     assert!(waiting.is_empty());
     let gone = setup
         .core
         .answer_kubeconfig_offer(
-            "main",
+            &reloaded,
             AnswerKubeconfigOffer {
                 id: offer.id,
                 revision: offer.revision,
@@ -1402,7 +1422,7 @@ async fn an_entry_a_tool_rewrote_goes_direct_by_its_name_and_a_later_follower_ge
         directs(&mut later, session.id).await,
         [vec!["kind-a".to_owned()]]
     );
-    setup.core.shell_close("main", session.id).unwrap();
+    setup.window.shell_close(session.id).unwrap();
     nothing_more(&mut later).await;
     let (_, mut after) = setup.follow();
     nothing_more(&mut after).await;

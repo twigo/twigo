@@ -9,7 +9,7 @@ use kube::api::PostParams;
 use kube::config::Kubeconfig;
 use kube::{Api, Config};
 use serde_json::{Value, json};
-use twigo_core::{Core, Started};
+use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
     ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, ErrorKind, Mode,
     OpenedEdit, Plan, PlanRequest, PreviewId, ResourceRef,
@@ -147,8 +147,8 @@ fn edit(
     }
 }
 
-async fn preview(core: &Core, request: ApplyRequest) -> ApplyPreviewed {
-    core.apply_preview("main", request).await.unwrap()
+async fn preview(core: &Core, window: &Window, request: ApplyRequest) -> ApplyPreviewed {
+    core.apply_preview(window, request).await.unwrap()
 }
 
 fn ready(answer: ApplyPreviewed) -> (PreviewId, Value, Vec<String>, Vec<String>) {
@@ -164,9 +164,9 @@ fn ready(answer: ApplyPreviewed) -> (PreviewId, Value, Vec<String>, Vec<String>)
     }
 }
 
-async fn plan(core: &Core, cluster: &Cluster, id: PreviewId) -> Plan {
+async fn plan(core: &Core, window: &Window, cluster: &Cluster, id: PreviewId) -> Plan {
     core.command_plan(
-        "main",
+        window,
         PlanRequest::Apply {
             space: cluster.context.clone(),
             preview: id,
@@ -176,9 +176,9 @@ async fn plan(core: &Core, cluster: &Cluster, id: PreviewId) -> Plan {
     .unwrap()
 }
 
-async fn applied(core: &Core, cluster: &Cluster, id: PreviewId) {
-    let plan = plan(core, cluster, id).await;
-    let events = run(core, &plan, None).await.unwrap();
+async fn applied(core: &Core, window: &Window, cluster: &Cluster, id: PreviewId) {
+    let plan = plan(core, window, cluster, id).await;
+    let events = run(core, window, &plan, None).await.unwrap();
     assert!(
         matches!(events.last(), Some(twigo_ipc::OperationEvent::Done { .. })),
         "{events:?}"
@@ -204,7 +204,8 @@ async fn a_second_edit_keeps_the_first_and_twigo_owns_only_what_it_should() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-keep").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
 
@@ -214,6 +215,7 @@ async fn a_second_edit_keeps_the_first_and_twigo_owns_only_what_it_should() {
     let (id, result, removals, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -229,7 +231,7 @@ async fn a_second_edit_keeps_the_first_and_twigo_owns_only_what_it_should() {
     assert!(removals.is_empty());
     assert_eq!(result["metadata"].get("managedFields"), None);
     assert_eq!(result["metadata"].get("resourceVersion"), None);
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let live = settled(&cluster.admin, &path).await;
     assert_eq!(live["spec"]["replicas"], 5);
@@ -243,6 +245,7 @@ async fn a_second_edit_keeps_the_first_and_twigo_owns_only_what_it_should() {
     let (id, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -254,7 +257,7 @@ async fn a_second_edit_keeps_the_first_and_twigo_owns_only_what_it_should() {
         )
         .await,
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let live = settled(&cluster.admin, &path).await;
     assert_eq!(live["spec"]["replicas"], 5, "a forced replicas: 5 stayed");
@@ -275,7 +278,8 @@ async fn a_conflict_answers_its_field_and_manager_and_force_and_drop_both_work()
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-conflict").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -286,6 +290,7 @@ async fn a_conflict_answers_its_field_and_manager_and_force_and_drop_both_work()
     let target = deployment_ref(&namespace, "web");
     let answer = preview(
         &core,
+        &window,
         edit(
             &cluster,
             target.clone(),
@@ -310,6 +315,7 @@ async fn a_conflict_answers_its_field_and_manager_and_force_and_drop_both_work()
     let (id, result, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 target.clone(),
@@ -322,7 +328,7 @@ async fn a_conflict_answers_its_field_and_manager_and_force_and_drop_both_work()
         .await,
     );
     assert_eq!(result["spec"]["replicas"], 1);
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after_drop = settled(&cluster.admin, &path).await;
     assert_eq!(after_drop["spec"]["replicas"], 1);
     assert_eq!(after_drop["metadata"]["annotations"]["mine"], "1");
@@ -334,12 +340,13 @@ async fn a_conflict_answers_its_field_and_manager_and_force_and_drop_both_work()
     let (id, result, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(&cluster, target, &after_drop, edited, true, vec![]),
         )
         .await,
     );
     assert_eq!(result["spec"]["replicas"], 3);
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let forced = read(&cluster.admin, &path).await;
     assert_eq!(forced["spec"]["replicas"], 3);
     assert!(
@@ -356,7 +363,8 @@ async fn a_field_another_manager_owns_goes_by_the_merge_patch_inside_a_list_too(
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-merge").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -371,8 +379,14 @@ async fn a_field_another_manager_owns_goes_by_the_merge_patch_inside_a_list_too(
         .unwrap()
         .remove("workingDir");
     let target = deployment_ref(&namespace, "web");
-    let (id, result, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, false, vec![])).await);
+    let (id, result, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, false, vec![]),
+        )
+        .await,
+    );
     let container_field = ".spec.template.spec.containers[name=\"app\"].workingDir";
     assert_eq!(
         removals,
@@ -383,14 +397,14 @@ async fn a_field_another_manager_owns_goes_by_the_merge_patch_inside_a_list_too(
         result["spec"]["template"]["spec"]["containers"][0].get("workingDir"),
         None
     );
-    let plan = plan(&core, &cluster, id).await;
+    let plan = plan(&core, &window, &cluster, id).await;
     assert!(
         line(&plan).contains("patch deployments.apps web") && line(&plan).contains("--type=merge"),
         "{}",
         line(&plan)
     );
     assert!(!line(&plan).contains(" apply "), "{}", line(&plan));
-    let events = run(&core, &plan, None).await.unwrap();
+    let events = run(&core, &window, &plan, None).await.unwrap();
     assert!(
         matches!(events.last(), Some(twigo_ipc::OperationEvent::Done { .. })),
         "{events:?}"
@@ -415,7 +429,8 @@ async fn a_field_only_twigo_owns_goes_without_a_merge_patch() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-sole").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("/api/v1/namespaces/{namespace}/configmaps/settings");
     server_apply(
         &cluster.admin,
@@ -437,13 +452,19 @@ async fn a_field_only_twigo_owns_goes_without_a_merge_patch() {
         .unwrap()
         .remove("mine");
     let target = reference("", "v1", "configmaps", Some(&namespace), "settings");
-    let (id, result, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, false, vec![])).await);
+    let (id, result, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, false, vec![]),
+        )
+        .await,
+    );
     assert!(removals.is_empty(), "{removals:?}");
     assert_eq!(result["data"], json!({ "a": "1" }));
-    let plan = plan(&core, &cluster, id).await;
+    let plan = plan(&core, &window, &cluster, id).await;
     assert!(!line(&plan).contains(" patch "), "{}", line(&plan));
-    let events = run(&core, &plan, None).await.unwrap();
+    let events = run(&core, &window, &plan, None).await.unwrap();
     assert!(matches!(
         events.last(),
         Some(twigo_ipc::OperationEvent::Done { .. })
@@ -470,7 +491,8 @@ async fn a_plan_s_kubectl_line_does_what_the_plan_does_with_its_merge_patch() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-kubectl").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -481,10 +503,16 @@ async fn a_plan_s_kubectl_line_does_what_the_plan_does_with_its_merge_patch() {
         .remove("theirs");
     edited["spec"]["replicas"] = json!(4);
     let target = deployment_ref(&namespace, "web");
-    let (id, _, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await);
+    let (id, _, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, true, vec![]),
+        )
+        .await,
+    );
     assert_eq!(removals, vec![".metadata.annotations.theirs"]);
-    let plan = plan(&core, &cluster, id).await;
+    let plan = plan(&core, &window, &cluster, id).await;
     assert!(line(&plan).contains("--force-conflicts"), "{}", line(&plan));
     assert!(
         line(&plan).contains("--field-manager=twigo"),
@@ -509,7 +537,8 @@ async fn a_port_without_protocol_and_an_edited_one_pair_by_key() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-port").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -519,10 +548,16 @@ async fn a_port_without_protocol_and_an_edited_one_pair_by_key() {
         { "containerPort": 8080 },
     ]);
     let target = deployment_ref(&namespace, "web");
-    let (id, _, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await);
+    let (id, _, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, true, vec![]),
+        )
+        .await,
+    );
     assert!(removals.is_empty(), "{removals:?}");
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let after = read(&cluster.admin, &path).await;
     assert_eq!(
@@ -552,7 +587,8 @@ async fn a_stale_lock_answers_stale_and_keep_mine_does_not_revert_the_other_writ
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-stale").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let opened = settled(&cluster.admin, &path).await;
@@ -569,6 +605,7 @@ async fn a_stale_lock_answers_stale_and_keep_mine_does_not_revert_the_other_writ
     let target = deployment_ref(&namespace, "web");
     match preview(
         &core,
+        &window,
         edit(
             &cluster,
             target.clone(),
@@ -590,9 +627,9 @@ async fn a_stale_lock_answers_stale_and_keep_mine_does_not_revert_the_other_writ
     let current = read(&cluster.admin, &path).await;
     let mut keep = edit(&cluster, target, &opened, edited, false, vec![]);
     keep.opened.as_mut().unwrap().lock = rv(&current);
-    let (id, result, _, _) = ready(preview(&core, keep).await);
+    let (id, result, _, _) = ready(preview(&core, &window, keep).await);
     assert_eq!(result["metadata"]["labels"]["other"], "writer");
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["labels"]["other"], "writer");
@@ -606,7 +643,8 @@ async fn an_immutable_field_is_caught_at_the_dry_run_and_only_a_pod_or_a_job_off
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-immutable").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -614,7 +652,13 @@ async fn an_immutable_field_is_caught_at_the_dry_run_and_only_a_pod_or_a_job_off
     edited["spec"]["selector"] = json!({ "matchLabels": { "app": "other" } });
     edited["spec"]["template"]["metadata"]["labels"] = json!({ "app": "other" });
     let target = deployment_ref(&namespace, "web");
-    match preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await {
+    match preview(
+        &core,
+        &window,
+        edit(&cluster, target, &live, edited, true, vec![]),
+    )
+    .await
+    {
         ApplyPreviewed::Immutable { message, recreate } => {
             assert!(message.contains("immutable"), "{message}");
             assert_eq!(recreate, None);
@@ -630,7 +674,13 @@ async fn an_immutable_field_is_caught_at_the_dry_run_and_only_a_pod_or_a_job_off
     let mut edited = view(&live);
     edited["spec"]["containers"][0]["command"] = json!(["sh"]);
     let target = reference("", "v1", "pods", Some(&namespace), "web");
-    let recreate = match preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await {
+    let recreate = match preview(
+        &core,
+        &window,
+        edit(&cluster, target, &live, edited, true, vec![]),
+    )
+    .await
+    {
         ApplyPreviewed::Immutable {
             message,
             recreate: Some(recreate),
@@ -640,9 +690,9 @@ async fn an_immutable_field_is_caught_at_the_dry_run_and_only_a_pod_or_a_job_off
         }
         other => panic!("expected a recreate, got {other:?}"),
     };
-    let pod_plan = plan(&core, &cluster, recreate).await;
+    let pod_plan = plan(&core, &window, &cluster, recreate).await;
     assert!(pod_plan.destructive);
-    let events = run(&core, &pod_plan, None).await.unwrap();
+    let events = run(&core, &window, &pod_plan, None).await.unwrap();
     assert!(
         matches!(events.last(), Some(twigo_ipc::OperationEvent::Done { .. })),
         "{events:?}"
@@ -678,15 +728,21 @@ async fn an_immutable_field_is_caught_at_the_dry_run_and_only_a_pod_or_a_job_off
     let mut edited = view(&live);
     edited["spec"]["template"]["spec"]["containers"][0]["image"] = json!("fake:2");
     let target = reference("batch", "v1", "jobs", Some(&namespace), "migrate");
-    let recreate = match preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await {
+    let recreate = match preview(
+        &core,
+        &window,
+        edit(&cluster, target, &live, edited, true, vec![]),
+    )
+    .await
+    {
         ApplyPreviewed::Immutable {
             recreate: Some(recreate),
             ..
         } => recreate,
         other => panic!("expected a recreate, got {other:?}"),
     };
-    let plan = plan(&core, &cluster, recreate).await;
-    let events = run(&core, &plan, None).await.unwrap();
+    let plan = plan(&core, &window, &cluster, recreate).await;
+    let events = run(&core, &window, &plan, None).await.unwrap();
     assert!(
         matches!(events.last(), Some(twigo_ipc::OperationEvent::Done { .. })),
         "{events:?}"
@@ -725,7 +781,8 @@ async fn a_recreate_s_kubectl_line_does_what_the_plan_does() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-recreate-line").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let pods = format!("/api/v1/namespaces/{namespace}/pods");
     post(&cluster.admin, &pods, &pod("web", None)).await;
     let path = format!("{pods}/web");
@@ -733,14 +790,20 @@ async fn a_recreate_s_kubectl_line_does_what_the_plan_does() {
     let mut edited = view(&live);
     edited["spec"]["containers"][0]["command"] = json!(["sh"]);
     let target = reference("", "v1", "pods", Some(&namespace), "web");
-    let recreate = match preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await {
+    let recreate = match preview(
+        &core,
+        &window,
+        edit(&cluster, target, &live, edited, true, vec![]),
+    )
+    .await
+    {
         ApplyPreviewed::Immutable {
             recreate: Some(recreate),
             ..
         } => recreate,
         other => panic!("expected a recreate, got {other:?}"),
     };
-    let plan = plan(&core, &cluster, recreate).await;
+    let plan = plan(&core, &window, &cluster, recreate).await;
     kubectl(&plan, &kubeconfig);
     let recreated = read(&cluster.admin, &path).await;
     assert_ne!(recreated["metadata"]["uid"], live["metadata"]["uid"]);
@@ -789,7 +852,8 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-secret").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let (path, live) = secret_kept(&cluster, &namespace).await;
     let target = reference("", "v1", "secrets", Some(&namespace), "db");
 
@@ -808,11 +872,11 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
         force: false,
         drop: vec![],
     };
-    let answer = preview(&core, request).await;
+    let answer = preview(&core, &window, request).await;
     secret_text_free("the preview", &serde_json::to_string(&answer).unwrap());
     let (id, result, _, _) = ready(answer);
     assert_eq!(result["data"]["password"], "<12 bytes>");
-    let plan = plan(&core, &cluster, id).await;
+    let plan = plan(&core, &window, &cluster, id).await;
     secret_text_free("the plan", &serde_json::to_string(&plan).unwrap());
     assert!(
         line(&plan).ends_with(&format!("-f - -n {namespace}")),
@@ -820,7 +884,7 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
         line(&plan)
     );
     assert!(!line(&plan).contains("printf"), "{}", line(&plan));
-    let events = run(&core, &plan, None).await.unwrap();
+    let events = run(&core, &window, &plan, None).await.unwrap();
     secret_text_free("the events", &serde_json::to_string(&events).unwrap());
 
     let after = read(&cluster.admin, &path).await;
@@ -835,7 +899,7 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
     edited["data"]["fresh"] = json!("<12 bytes>");
     let refused = core
         .apply_preview(
-            "main",
+            &window,
             ApplyRequest {
                 space: cluster.context.clone(),
                 opened: Some(OpenedEdit {
@@ -861,7 +925,7 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
     edited["data"]["broken"] = json!(format!("{SECRET}!!not base64"));
     let error = core
         .apply_preview(
-            "main",
+            &window,
             ApplyRequest {
                 space: cluster.context.clone(),
                 opened: Some(OpenedEdit {
@@ -893,7 +957,8 @@ async fn an_edit_of_a_config_map_that_holds_a_helm_release_names_none_of_it() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-release").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let name = "sh.helm.release.v1.app.v1";
     let path = format!("/api/v1/namespaces/{namespace}/configmaps/{name}");
     server_apply(
@@ -941,10 +1006,10 @@ async fn an_edit_of_a_config_map_that_holds_a_helm_release_names_none_of_it() {
     };
     let free = |context: &str, text: &str| assert!(!text.contains(RELEASE), "{context}: {text}");
 
-    let answer = preview(&core, annotated("note")).await;
+    let answer = preview(&core, &window, annotated("note")).await;
     free("the preview", &serde_json::to_string(&answer).unwrap());
     let (id, _, _, _) = ready(answer);
-    let plan = plan(&core, &cluster, id).await;
+    let plan = plan(&core, &window, &cluster, id).await;
     free("the plan", &serde_json::to_string(&plan).unwrap());
     assert!(
         line(&plan).ends_with(&format!("-f - -n {namespace}")),
@@ -959,7 +1024,7 @@ async fn an_edit_of_a_config_map_that_holds_a_helm_release_names_none_of_it() {
             Some(owner) => labels.insert("owner".to_owned(), json!(owner)),
             None => labels.remove("owner"),
         };
-        let answer = preview(&core, request(edited)).await;
+        let answer = preview(&core, &window, request(edited)).await;
         free(
             &format!("the preview of owner {owner:?}"),
             &serde_json::to_string(&answer).unwrap(),
@@ -989,7 +1054,7 @@ async fn an_edit_of_a_config_map_that_holds_a_helm_release_names_none_of_it() {
     .await;
     let refused = tokio::time::timeout(std::time::Duration::from_secs(60), async {
         loop {
-            if let Err(refused) = core.apply_preview("main", annotated("refuse")).await {
+            if let Err(refused) = core.apply_preview(&window, annotated("refuse")).await {
                 break refused;
             }
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -1040,7 +1105,7 @@ async fn count_requests(cluster: &Cluster, user: &str, rule: Value) {
     .await;
 }
 
-async fn acting_as(cluster: &Cluster, dir: &Path, user: &str) -> (Started, kube::Client) {
+async fn acting_as(cluster: &Cluster, dir: &Path, user: &str) -> (Started, Windows, kube::Client) {
     let mut kubeconfig = Kubeconfig::read_from(&cluster.path).unwrap();
     for named in &mut kubeconfig.auth_infos {
         if let Some(info) = &mut named.auth_info {
@@ -1049,11 +1114,11 @@ async fn acting_as(cluster: &Cluster, dir: &Path, user: &str) -> (Started, kube:
     }
     let config = dir.join("config");
     std::fs::write(&config, serde_json::to_string(&kubeconfig).unwrap()).unwrap();
-    let core = core_over(dir, &config, &cluster.context).await;
+    let (core, windows) = core_over(dir, &config, &cluster.context).await;
     let as_user = Config::from_custom_kubeconfig(kubeconfig, &Default::default())
         .await
         .unwrap();
-    (core, kube::Client::try_from(as_user).unwrap())
+    (core, windows, kube::Client::try_from(as_user).unwrap())
 }
 
 #[tokio::test]
@@ -1080,7 +1145,8 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
     });
     count_requests(&cluster, &user, rule).await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, as_user) = acting_as(&cluster, dir.path(), &user).await;
+    let (core, windows, as_user) = acting_as(&cluster, dir.path(), &user).await;
+    let window = windows.open("main");
     eventually("the API server takes up the FlowSchema", || {
         let (admin, as_user, user) = (cluster.admin.clone(), as_user.clone(), user.clone());
         async move {
@@ -1121,7 +1187,7 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
         preview,
     };
     let reads = dispatched(&cluster.admin, &user).await;
-    let answer = core.apply_preview("main", request()).await;
+    let answer = core.apply_preview(&window, request()).await;
     assert_eq!(
         dispatched(&cluster.admin, &user).await,
         reads,
@@ -1129,14 +1195,14 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
     );
     let (id, result, _, _) = ready(answer.unwrap());
     assert_eq!(result["metadata"]["annotations"]["mine"], "1");
-    let refused = core.command_plan("main", apply(id)).await.unwrap_err();
+    let refused = core.command_plan(&window, apply(id)).await.unwrap_err();
     assert_eq!(refused.blocked.unwrap().reason, BlockReason::Unmarked);
 
     core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
     let reads = dispatched(&cluster.admin, &user).await;
-    let answer = core.apply_preview("main", request()).await;
+    let answer = core.apply_preview(&window, request()).await;
     assert_eq!(
         dispatched(&cluster.admin, &user).await,
         reads,
@@ -1144,7 +1210,7 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
     );
     let (id, result, _, _) = ready(answer.unwrap());
     assert_eq!(result["metadata"]["annotations"]["mine"], "1");
-    let refused = core.command_plan("main", apply(id)).await.unwrap_err();
+    let refused = core.command_plan(&window, apply(id)).await.unwrap_err();
     assert_eq!(refused.blocked.unwrap().reason, BlockReason::Mode);
     let after = read(&cluster.admin, &path).await;
     assert_eq!(rv(&after), rv(&live), "the server saw no write");
@@ -1153,7 +1219,7 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
     core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadWrite))
         .unwrap();
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["annotations"]["mine"], "1");
     let schema = format!("{FLOW_SCHEMAS}/{user}");
@@ -1167,7 +1233,8 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
 async fn read_only_and_a_context_nobody_marked_preview_no_edit_of_a_group_another_server_serves() {
     let cluster = Cluster::connect().await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let live = json!({
         "apiVersion": "metrics.k8s.io/v1beta1",
         "kind": "PodMetrics",
@@ -1195,7 +1262,7 @@ async fn read_only_and_a_context_nobody_marked_preview_no_edit_of_a_group_anothe
             vec![],
         )
     };
-    let refused = core.apply_preview("main", request()).await.unwrap_err();
+    let refused = core.apply_preview(&window, request()).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Permissions, "{refused:?}");
     assert_eq!(
         refused.message,
@@ -1206,7 +1273,7 @@ async fn read_only_and_a_context_nobody_marked_preview_no_edit_of_a_group_anothe
     core.policy()
         .set_mode(context, Some(Mode::ReadOnly))
         .unwrap();
-    let refused = core.apply_preview("main", request()).await.unwrap_err();
+    let refused = core.apply_preview(&window, request()).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Permissions, "{refused:?}");
     assert_eq!(
         refused.message,
@@ -1243,7 +1310,8 @@ async fn read_only_previews_no_edit_of_a_group_whose_api_service_it_cannot_read(
     });
     count_requests(&cluster, &user, rule).await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, as_user) = acting_as(&cluster, dir.path(), &user).await;
+    let (core, windows, as_user) = acting_as(&cluster, dir.path(), &user).await;
+    let window = windows.open("main");
     let path = format!("{STAGES}/pod-ready");
     eventually("the API server takes up the FlowSchema", || {
         let (admin, as_user, user, path) = (
@@ -1276,7 +1344,10 @@ async fn read_only_previews_no_edit_of_a_group_whose_api_service_it_cannot_read(
     let target = reference("kwok.x-k8s.io", "v1alpha1", "stages", None, "pod-ready");
     let sent = dispatched(&cluster.admin, &user).await;
     let refused = core
-        .apply_preview("main", edit(&cluster, target, &live, edited, false, vec![]))
+        .apply_preview(
+            &window,
+            edit(&cluster, target, &live, edited, false, vec![]),
+        )
         .await
         .unwrap_err();
     assert_eq!(
@@ -1306,7 +1377,9 @@ async fn a_preview_applies_once_and_belongs_to_its_window() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-once").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let other = windows.open("other");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -1316,6 +1389,7 @@ async fn a_preview_applies_once_and_belongs_to_its_window() {
     let (id, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 target.clone(),
@@ -1330,7 +1404,7 @@ async fn a_preview_applies_once_and_belongs_to_its_window() {
     let not_found = |error: twigo_ipc::IpcError| assert_eq!(error.kind, ErrorKind::NotFound);
     not_found(
         core.command_plan(
-            "other",
+            &other,
             PlanRequest::Apply {
                 space: cluster.context.clone(),
                 preview: id,
@@ -1339,10 +1413,10 @@ async fn a_preview_applies_once_and_belongs_to_its_window() {
         .await
         .unwrap_err(),
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     not_found(
         core.command_plan(
-            "main",
+            &window,
             PlanRequest::Apply {
                 space: cluster.context.clone(),
                 preview: id,
@@ -1355,12 +1429,18 @@ async fn a_preview_applies_once_and_belongs_to_its_window() {
     let live = settled(&cluster.admin, &path).await;
     let mut edited = view(&live);
     edited["metadata"]["annotations"]["mine"] = json!("2");
-    let (again, _, _, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await);
-    core.drop_window("main");
+    let (again, _, _, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, true, vec![]),
+        )
+        .await,
+    );
+    let reloaded = windows.open("main");
     not_found(
         core.command_plan(
-            "main",
+            &reloaded,
             PlanRequest::Apply {
                 space: cluster.context.clone(),
                 preview: again,
@@ -1378,7 +1458,8 @@ async fn a_manifest_without_a_base_is_its_whole_object_and_comes_from_discovery(
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-manifest").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("/api/v1/namespaces/{namespace}/configmaps/fresh");
     let manifest = json!({
         "apiVersion": "v1",
@@ -1388,6 +1469,7 @@ async fn a_manifest_without_a_base_is_its_whole_object_and_comes_from_discovery(
     });
     let answer = preview(
         &core,
+        &window,
         ApplyRequest {
             space: cluster.context.clone(),
             opened: None,
@@ -1410,7 +1492,7 @@ async fn a_manifest_without_a_base_is_its_whole_object_and_comes_from_discovery(
     assert_eq!(live, Value::Null);
     assert_eq!(ignored, vec![".metadata.uid"]);
     assert_eq!(result["data"], json!({ "a": "1" }));
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["data"], json!({ "a": "1" }));
     assert_eq!(
@@ -1420,10 +1502,10 @@ async fn a_manifest_without_a_base_is_its_whole_object_and_comes_from_discovery(
     cluster.delete(&namespace).await;
 }
 
-async fn wait_served(core: &Core, request: &ApplyRequest) -> ApplyPreviewed {
+async fn wait_served(core: &Core, window: &Window, request: &ApplyRequest) -> ApplyPreviewed {
     tokio::time::timeout(super::WAIT, async {
         loop {
-            match core.apply_preview("main", request.clone()).await {
+            match core.apply_preview(window, request.clone()).await {
                 Ok(found) => return found,
                 Err(error) if error.kind == ErrorKind::NotFound => {
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -1499,7 +1581,8 @@ async fn a_crd_with_a_list_map_pairs_by_key_and_a_preserved_field_is_taken_as_it
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-crd").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let group = format!("g{}.twigo.test", unique());
     let crd_name = with_crd(
         &cluster,
@@ -1572,11 +1655,11 @@ async fn a_crd_with_a_list_map_pairs_by_key_and_a_preserved_field_is_taken_as_it
     edited["spec"]["free"]["edit"] = json!(2);
     let target = reference(&group, "v1", "widgets", Some(&namespace), "one");
     let request = edit(&cluster, target, &live, edited, true, vec![]);
-    let answer = wait_served(&core, &request).await;
+    let answer = wait_served(&core, &window, &request).await;
     let (id, result, removals, _) = ready(answer);
     assert!(removals.is_empty(), "{removals:?}");
     assert_eq!(result["spec"]["free"]["keep"], json!({ "deep": 1 }));
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let after = read(&cluster.admin, &path).await;
     assert_eq!(
@@ -1609,7 +1692,8 @@ async fn an_entry_at_another_version_is_carried_when_its_paths_still_reach_the_o
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-versions").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let group = format!("v{}.twigo.test", unique());
     let schema = json!({
         "type": "object",
@@ -1668,13 +1752,13 @@ async fn an_entry_at_another_version_is_carried_when_its_paths_still_reach_the_o
     edited["spec"]["second"] = json!("added");
     let target = reference(&group, "v1", "widgets", Some(&namespace), "one");
     let request = edit(&cluster, target, &live, edited, true, vec![]);
-    let answer = wait_served(&core, &request).await;
+    let answer = wait_served(&core, &window, &request).await;
     let (id, result, _, _) = ready(answer);
     assert_eq!(
         result["spec"],
         json!({ "first": "kept", "second": "added" })
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let after = read(&cluster.admin, &stable).await;
     assert_eq!(after["spec"], json!({ "first": "kept", "second": "added" }));
@@ -1695,7 +1779,8 @@ async fn an_apply_and_its_merge_patch_land_together_through_the_bus() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-both").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -1706,12 +1791,18 @@ async fn an_apply_and_its_merge_patch_land_together_through_the_bus() {
         .unwrap()
         .remove("theirs");
     let target = deployment_ref(&namespace, "web");
-    let (id, result, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, false, vec![])).await);
+    let (id, result, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, false, vec![]),
+        )
+        .await,
+    );
     assert_eq!(removals, vec![".metadata.annotations.theirs"]);
     assert_eq!(result["metadata"]["annotations"].get("theirs"), None);
     assert_eq!(result["metadata"]["annotations"]["mine"], "1");
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["annotations"]["mine"], "1");
@@ -1729,7 +1820,8 @@ async fn what_the_server_refuses_shows_at_the_dry_run_and_sends_nothing() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-refused").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -1739,6 +1831,7 @@ async fn what_the_server_refuses_shows_at_the_dry_run_and_sends_nothing() {
     removal["spec"].as_object_mut().unwrap().remove("selector");
     match preview(
         &core,
+        &window,
         edit(&cluster, target.clone(), &live, removal, false, vec![]),
     )
     .await
@@ -1754,7 +1847,7 @@ async fn what_the_server_refuses_shows_at_the_dry_run_and_sends_nothing() {
     invalid["spec"]["replicas"] = json!(-1);
     let refused = core
         .apply_preview(
-            "main",
+            &window,
             edit(&cluster, target.clone(), &live, invalid, true, vec![]),
         )
         .await
@@ -1766,7 +1859,7 @@ async fn what_the_server_refuses_shows_at_the_dry_run_and_sends_nothing() {
     unknown["spec"]["bogus"] = json!(true);
     let refused = core
         .apply_preview(
-            "main",
+            &window,
             edit(&cluster, target, &live, unknown, false, vec![]),
         )
         .await
@@ -1783,9 +1876,10 @@ async fn a_warning_of_the_dry_run_reaches_the_preview() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-warning").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let answer = preview(
-        &core,
+        &core, &window,
         ApplyRequest {
             space: cluster.context.clone(),
             opened: None,
@@ -1837,7 +1931,8 @@ async fn a_status_write_at_the_preview_and_at_the_run_still_applies() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-status").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -1849,13 +1944,14 @@ async fn a_status_write_at_the_preview_and_at_the_run_still_applies() {
     let (id, result, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &live, edited, false, vec![]),
         )
         .await,
     );
     assert_eq!(result["metadata"]["annotations"]["mine"], "1");
     status_write(&cluster.admin, &path, 2).await;
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["annotations"]["mine"], "1");
 
@@ -1865,11 +1961,17 @@ async fn a_status_write_at_the_preview_and_at_the_run_still_applies() {
         .as_object_mut()
         .unwrap()
         .remove("theirs");
-    let (id, _, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, false, vec![])).await);
+    let (id, _, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, false, vec![]),
+        )
+        .await,
+    );
     assert_eq!(removals, vec![".metadata.annotations.theirs"]);
     status_write(&cluster.admin, &path, 3).await;
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["annotations"].get("theirs"), None);
     cluster.delete(&namespace).await;
@@ -1881,7 +1983,8 @@ async fn a_spec_or_a_metadata_change_between_the_preview_and_the_run_does_not_ap
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-changed").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let target = deployment_ref(&namespace, "web");
@@ -1898,13 +2001,14 @@ async fn a_spec_or_a_metadata_change_between_the_preview_and_the_run_does_not_ap
         let (id, _, _, _) = ready(
             preview(
                 &core,
+                &window,
                 edit(&cluster, target.clone(), &live, edited, false, vec![]),
             )
             .await,
         );
         merge_patch(&cluster.admin, &path, &change, "other").await;
-        let plan = plan(&core, &cluster, id).await;
-        let events = run(&core, &plan, None).await.unwrap();
+        let plan = plan(&core, &window, &cluster, id).await;
+        let events = run(&core, &window, &plan, None).await.unwrap();
         let error = failed(&events);
         assert_eq!(error.kind, ErrorKind::Conflict, "{name}: {error:?}");
         assert!(error.message.contains("changed since"), "{error:?}");
@@ -1915,6 +2019,7 @@ async fn a_spec_or_a_metadata_change_between_the_preview_and_the_run_does_not_ap
         edited["metadata"]["annotations"]["mine"] = json!(name);
         match preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &live, edited, false, vec![]),
         )
         .await
@@ -1973,7 +2078,8 @@ async fn an_edit_an_apply_cannot_express_goes_by_one_merge_patch_and_owns_nothin
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-strategy").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let collection = deployments(&namespace);
     let target = |name: &str| deployment_ref(&namespace, name);
     for name in ["web", "line"] {
@@ -1987,6 +2093,7 @@ async fn an_edit_an_apply_cannot_express_goes_by_one_merge_patch_and_owns_nothin
     edited["spec"]["strategy"] = json!({ "type": "Recreate" });
     match preview(
         &core,
+        &window,
         edit(
             &cluster,
             target("web"),
@@ -2005,12 +2112,13 @@ async fn an_edit_an_apply_cannot_express_goes_by_one_merge_patch_and_owns_nothin
     let (id, result) = by_patch(
         preview(
             &core,
+            &window,
             edit(&cluster, target("web"), &live, edited, true, vec![]),
         )
         .await,
     );
     assert_eq!(result["spec"]["strategy"], json!({ "type": "Recreate" }));
-    let plan_of = plan(&core, &cluster, id).await;
+    let plan_of = plan(&core, &window, &cluster, id).await;
     assert!(
         line(&plan_of).contains("patch deployments.apps web")
             && line(&plan_of).contains("--type=merge")
@@ -2019,7 +2127,7 @@ async fn an_edit_an_apply_cannot_express_goes_by_one_merge_patch_and_owns_nothin
         line(&plan_of)
     );
     assert!(!line(&plan_of).contains(" apply "), "{}", line(&plan_of));
-    let events = run(&core, &plan_of, None).await.unwrap();
+    let events = run(&core, &window, &plan_of, None).await.unwrap();
     assert!(
         matches!(events.last(), Some(twigo_ipc::OperationEvent::Done { .. })),
         "{events:?}"
@@ -2039,11 +2147,12 @@ async fn an_edit_an_apply_cannot_express_goes_by_one_merge_patch_and_owns_nothin
     let (id, _) = by_patch(
         preview(
             &core,
+            &window,
             edit(&cluster, target("line"), &live, edited, true, vec![]),
         )
         .await,
     );
-    let plan_of = plan(&core, &cluster, id).await;
+    let plan_of = plan(&core, &window, &cluster, id).await;
     kubectl(&plan_of, &kubeconfig);
     let after = read(&cluster.admin, &line_path).await;
     assert_eq!(after["spec"]["strategy"], json!({ "type": "Recreate" }));
@@ -2057,7 +2166,8 @@ async fn the_one_merge_patch_changes_value_to_value_from_and_a_bad_edit_keeps_it
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-env").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let collection = deployments(&namespace);
     post(&cluster.admin, &collection, &strategy_deployment("web")).await;
     let path = format!("{collection}/web");
@@ -2072,6 +2182,7 @@ async fn the_one_merge_patch_changes_value_to_value_from_and_a_bad_edit_keeps_it
     let (id, result) = by_patch(
         preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &live, edited, true, vec![]),
         )
         .await,
@@ -2080,7 +2191,7 @@ async fn the_one_merge_patch_changes_value_to_value_from_and_a_bad_edit_keeps_it
         result["spec"]["template"]["spec"]["containers"][0]["env"][0].get("value"),
         None
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     let env = &after["spec"]["template"]["spec"]["containers"][0]["env"][0];
     assert_eq!(env.get("value"), None);
@@ -2091,7 +2202,7 @@ async fn the_one_merge_patch_changes_value_to_value_from_and_a_bad_edit_keeps_it
     let mut edited = view(&live);
     edited["spec"]["strategy"] = json!({ "type": "Bogus" });
     let refused = core
-        .apply_preview("main", edit(&cluster, target, &live, edited, true, vec![]))
+        .apply_preview(&window, edit(&cluster, target, &live, edited, true, vec![]))
         .await
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidInput, "{refused:?}");
@@ -2106,7 +2217,8 @@ async fn a_reorder_and_a_touched_duplicate_go_by_the_patch_and_an_untouched_dupl
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-order").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let collection = deployments(&namespace);
     let mut object = deployment("web");
     object["spec"]["template"]["spec"]["containers"][0]["env"] = json!([
@@ -2126,11 +2238,12 @@ async fn a_reorder_and_a_touched_duplicate_go_by_the_patch_and_an_untouched_dupl
     let (id, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &live, edited, true, vec![]),
         )
         .await,
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = settled(&cluster.admin, &path).await;
     assert_eq!(
         env_of(&after),
@@ -2147,11 +2260,12 @@ async fn a_reorder_and_a_touched_duplicate_go_by_the_patch_and_an_untouched_dupl
     let (id, _) = by_patch(
         preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &after, edited, false, vec![]),
         )
         .await,
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = settled(&cluster.admin, &path).await;
     assert_eq!(
         env_of(&after),
@@ -2170,11 +2284,12 @@ async fn a_reorder_and_a_touched_duplicate_go_by_the_patch_and_an_untouched_dupl
     let (id, _) = by_patch(
         preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &after, edited, false, vec![]),
         )
         .await,
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(
         env_of(&after),
@@ -2304,8 +2419,8 @@ fn pod(name: &str, finalizer: Option<&str>) -> Value {
     object
 }
 
-async fn recreate_of(core: &Core, request: ApplyRequest) -> PreviewId {
-    match preview(core, request).await {
+async fn recreate_of(core: &Core, window: &Window, request: ApplyRequest) -> PreviewId {
+    match preview(core, window, request).await {
         ApplyPreviewed::Immutable {
             recreate: Some(recreate),
             ..
@@ -2326,7 +2441,8 @@ async fn a_merge_patch_refused_after_its_apply_says_what_is_left() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-after").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let configmaps = format!("/api/v1/namespaces/{namespace}/configmaps");
     let with_theirs = |name: &str| {
         json!({
@@ -2385,11 +2501,17 @@ async fn a_merge_patch_refused_after_its_apply_says_what_is_left() {
         .unwrap()
         .remove("theirs");
     let target = reference("", "v1", "configmaps", Some(&namespace), "settings");
-    let (id, _, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, false, vec![])).await);
+    let (id, _, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, false, vec![]),
+        )
+        .await,
+    );
     assert_eq!(removals, vec![".metadata.annotations.theirs"]);
-    let plan = plan(&core, &cluster, id).await;
-    let events = run(&core, &plan, None).await.unwrap();
+    let plan = plan(&core, &window, &cluster, id).await;
+    let events = run(&core, &window, &plan, None).await.unwrap();
     let error = failed(&events);
     assert!(
         error.message.contains("Applied config map settings")
@@ -2410,7 +2532,8 @@ async fn a_recreate_stopped_while_its_object_lingers_creates_nothing() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-finalizer").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let pods = format!("/api/v1/namespaces/{namespace}/pods");
     let finalizer = "twigo.test/hold";
     post(&cluster.admin, &pods, &pod("held", Some(finalizer))).await;
@@ -2419,15 +2542,16 @@ async fn a_recreate_stopped_while_its_object_lingers_creates_nothing() {
     let target = reference("", "v1", "pods", Some(&namespace), "held");
     let id = recreate_of(
         &core,
+        &window,
         edit(&cluster, target, &live, changed_pod(&live), true, vec![]),
     )
     .await;
-    let plan_of = plan(&core, &cluster, id).await;
+    let plan_of = plan(&core, &window, &cluster, id).await;
     assert!(plan_of.destructive);
 
     let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
     core.command_execute(
-        "main",
+        &window,
         twigo_ipc::Execute {
             plan: plan_of.id,
             typed: None,
@@ -2440,7 +2564,7 @@ async fn a_recreate_stopped_while_its_object_lingers_creates_nothing() {
         while let Some(event) = events.recv().await {
             match event {
                 twigo_ipc::OperationEvent::Running { text } if text.starts_with("Waiting") => {
-                    core.command_cancel("main", plan_of.id);
+                    core.command_cancel(&window, plan_of.id);
                 }
                 twigo_ipc::OperationEvent::Stopped { text } => return text,
                 twigo_ipc::OperationEvent::Running { .. } => {}
@@ -2472,7 +2596,8 @@ async fn a_recreate_holds_to_the_uid_it_previewed() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-uid").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let pods = format!("/api/v1/namespaces/{namespace}/pods");
     post(&cluster.admin, &pods, &pod("web", None)).await;
     let path = format!("{pods}/web");
@@ -2480,10 +2605,11 @@ async fn a_recreate_holds_to_the_uid_it_previewed() {
     let target = reference("", "v1", "pods", Some(&namespace), "web");
     let id = recreate_of(
         &core,
+        &window,
         edit(&cluster, target, &live, changed_pod(&live), true, vec![]),
     )
     .await;
-    let plan_of = plan(&core, &cluster, id).await;
+    let plan_of = plan(&core, &window, &cluster, id).await;
 
     let _: Value = cluster
         .admin
@@ -2510,7 +2636,7 @@ async fn a_recreate_holds_to_the_uid_it_previewed() {
     post(&cluster.admin, &pods, &pod("web", None)).await;
     let replacement = settled(&cluster.admin, &path).await;
 
-    let events = run(&core, &plan_of, None).await.unwrap();
+    let events = run(&core, &window, &plan_of, None).await.unwrap();
     let error = failed(&events);
     assert_eq!(error.kind, ErrorKind::Conflict, "{error:?}");
     assert!(error.message.contains("replaced since"), "{error:?}");
@@ -2525,7 +2651,8 @@ async fn a_recreate_is_offered_only_for_what_can_be_created_and_is_not_a_control
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-offer").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
 
     let replica_sets = format!("/apis/apps/v1/namespaces/{namespace}/replicasets");
     post(
@@ -2575,6 +2702,7 @@ async fn a_recreate_is_offered_only_for_what_can_be_created_and_is_not_a_control
     let target = reference("", "v1", "pods", Some(&namespace), &name);
     match preview(
         &core,
+        &window,
         edit(&cluster, target, &live, changed_pod(&live), true, vec![]),
     )
     .await
@@ -2613,7 +2741,13 @@ async fn a_recreate_is_offered_only_for_what_can_be_created_and_is_not_a_control
     edited["spec"]["template"]["spec"]["containers"][0]["image"] = json!("fake:2");
     edited["spec"]["template"]["spec"]["restartPolicy"] = json!("Always");
     let target = reference("batch", "v1", "jobs", Some(&namespace), "migrate");
-    match preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await {
+    match preview(
+        &core,
+        &window,
+        edit(&cluster, target, &live, edited, true, vec![]),
+    )
+    .await
+    {
         ApplyPreviewed::Immutable {
             message,
             recreate: None,
@@ -2634,7 +2768,8 @@ async fn a_recreate_checks_its_body_again_before_it_deletes() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-recheck").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let pods = format!("/api/v1/namespaces/{namespace}/pods");
     post(&cluster.admin, &pods, &pod("web", None)).await;
     let path = format!("{pods}/web");
@@ -2642,10 +2777,11 @@ async fn a_recreate_checks_its_body_again_before_it_deletes() {
     let target = reference("", "v1", "pods", Some(&namespace), "web");
     let id = recreate_of(
         &core,
+        &window,
         edit(&cluster, target, &live, changed_pod(&live), true, vec![]),
     )
     .await;
-    let plan_of = plan(&core, &cluster, id).await;
+    let plan_of = plan(&core, &window, &cluster, id).await;
 
     let policy = admission_policy(
         &cluster,
@@ -2673,7 +2809,7 @@ async fn a_recreate_checks_its_body_again_before_it_deletes() {
     })
     .await;
 
-    let events = run(&core, &plan_of, None).await.unwrap();
+    let events = run(&core, &window, &plan_of, None).await.unwrap();
     let error = failed(&events);
     assert!(error.message.contains("deleted nothing"), "{error:?}");
     let after = read(&cluster.admin, &path).await;
@@ -2689,7 +2825,8 @@ async fn a_job_s_recreate_lists_its_pods_and_says_it_runs_again() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-job-plan").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let jobs = format!("/apis/batch/v1/namespaces/{namespace}/jobs");
     post(
         &cluster.admin,
@@ -2726,8 +2863,13 @@ async fn a_job_s_recreate_lists_its_pods_and_says_it_runs_again() {
     let mut edited = view(&live);
     edited["spec"]["template"]["spec"]["containers"][0]["image"] = json!("fake:2");
     let target = reference("batch", "v1", "jobs", Some(&namespace), "migrate");
-    let id = recreate_of(&core, edit(&cluster, target, &live, edited, true, vec![])).await;
-    let plan_of = plan(&core, &cluster, id).await;
+    let id = recreate_of(
+        &core,
+        &window,
+        edit(&cluster, target, &live, edited, true, vec![]),
+    )
+    .await;
+    let plan_of = plan(&core, &window, &cluster, id).await;
     let listed = read(&cluster.admin, &pods).await;
     let name = listed["items"][0]["metadata"]["name"].as_str().unwrap();
     assert_eq!(plan_of.affected.len(), 1, "{:?}", plan_of.affected);
@@ -2754,7 +2896,8 @@ async fn drop_my_change_clears_a_manifest_s_conflict() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-manifest-drop").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("/api/v1/namespaces/{namespace}/configmaps/settings");
     post(
         &cluster.admin,
@@ -2780,7 +2923,7 @@ async fn drop_my_change_clears_a_manifest_s_conflict() {
         force: false,
         drop,
     };
-    let answer = preview(&core, request(vec![], manifest.clone())).await;
+    let answer = preview(&core, &window, request(vec![], manifest.clone())).await;
     assert_eq!(
         answer,
         ApplyPreviewed::Conflicts {
@@ -2791,9 +2934,10 @@ async fn drop_my_change_clears_a_manifest_s_conflict() {
         }
     );
     let dropped = vec![".data.a".to_owned()];
-    let (id, result, _, _) = ready(preview(&core, request(dropped.clone(), manifest)).await);
+    let (id, result, _, _) =
+        ready(preview(&core, &window, request(dropped.clone(), manifest)).await);
     assert_eq!(result["data"], json!({ "a": "1", "b": "1" }));
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["data"], json!({ "a": "1", "b": "1" }));
     assert_eq!(
@@ -2808,7 +2952,7 @@ async fn drop_my_change_clears_a_manifest_s_conflict() {
         "data": { "a": "2" },
     });
     assert_eq!(
-        preview(&core, request(dropped, lone)).await,
+        preview(&core, &window, request(dropped, lone)).await,
         ApplyPreviewed::Unchanged { ignored: vec![] },
         "a manifest whose every change was given up sends nothing"
     );
@@ -2821,7 +2965,8 @@ async fn a_preview_is_replaced_by_a_newer_one_whatever_that_answers() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-newer").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -2831,6 +2976,7 @@ async fn a_preview_is_replaced_by_a_newer_one_whatever_that_answers() {
     let (older, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 target.clone(),
@@ -2852,6 +2998,7 @@ async fn a_preview_is_replaced_by_a_newer_one_whatever_that_answers() {
     .await;
     match preview(
         &core,
+        &window,
         edit(
             &cluster,
             target.clone(),
@@ -2870,7 +3017,7 @@ async fn a_preview_is_replaced_by_a_newer_one_whatever_that_answers() {
     }
     let refused = core
         .command_plan(
-            "main",
+            &window,
             PlanRequest::Apply {
                 space: cluster.context.clone(),
                 preview: older,
@@ -2886,17 +3033,24 @@ async fn a_preview_is_replaced_by_a_newer_one_whatever_that_answers() {
     let (older, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &live, edited, true, vec![]),
         )
         .await,
     );
     let mut newer = view(&live);
     newer["metadata"]["annotations"]["mine"] = json!("3");
-    let (latest, _, _, _) =
-        ready(preview(&core, edit(&cluster, target, &live, newer, true, vec![])).await);
+    let (latest, _, _, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, newer, true, vec![]),
+        )
+        .await,
+    );
     let refused = core
         .command_plan(
-            "main",
+            &window,
             PlanRequest::Apply {
                 space: cluster.context.clone(),
                 preview: older,
@@ -2905,7 +3059,7 @@ async fn a_preview_is_replaced_by_a_newer_one_whatever_that_answers() {
         .await
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::NotFound, "{refused:?}");
-    applied(&core, &cluster, latest).await;
+    applied(&core, &window, &cluster, latest).await;
     assert_eq!(
         read(&cluster.admin, &path).await["metadata"]["annotations"]["mine"],
         "3"
@@ -2919,7 +3073,8 @@ async fn an_api_version_written_slash_v1_is_still_a_secret() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-slash").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let request = |data: Value| ApplyRequest {
         space: cluster.context.clone(),
         opened: None,
@@ -2933,14 +3088,17 @@ async fn an_api_version_written_slash_v1_is_still_a_secret() {
         drop: vec![],
     };
     let refused = core
-        .apply_preview("main", request(json!({ "password": "<12 bytes>" })))
+        .apply_preview(&window, request(json!({ "password": "<12 bytes>" })))
         .await
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidInput, "{refused:?}");
     assert!(refused.message.contains("masked"), "{}", refused.message);
 
     let answer = core
-        .apply_preview("main", request(json!({ "broken": format!("{SECRET}!!!") })))
+        .apply_preview(
+            &window,
+            request(json!({ "broken": format!("{SECRET}!!!") })),
+        )
         .await;
     match answer {
         Ok(answer) => secret_text_free("the preview", &serde_json::to_string(&answer).unwrap()),
@@ -2955,7 +3113,8 @@ async fn a_warning_that_echoes_what_the_answer_holds_is_scrubbed_and_a_merge_pat
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-warnings").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let policy = admission_policy(
         &cluster,
         &namespace,
@@ -2982,7 +3141,7 @@ async fn a_warning_that_echoes_what_the_answer_holds_is_scrubbed_and_a_merge_pat
     let mut warned = None;
     let wait = tokio::time::timeout(super::WAIT, async {
         loop {
-            match preview(&core, request()).await {
+            match preview(&core, &window, request()).await {
                 ApplyPreviewed::Ready { warnings, .. } if !warnings.is_empty() => {
                     warned = Some(warnings);
                     return;
@@ -3035,6 +3194,7 @@ async fn a_warning_that_echoes_what_the_answer_holds_is_scrubbed_and_a_merge_pat
             let (_, _, _, warnings) = ready(
                 preview(
                     &core,
+                    &window,
                     edit(&cluster, target.clone(), &live, edited, false, vec![]),
                 )
                 .await,
@@ -3060,7 +3220,8 @@ async fn deleting_an_object_s_only_label_map_removes_it_and_its_kubectl_line_is_
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-labels").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let configmaps = format!("/api/v1/namespaces/{namespace}/configmaps");
     for name in ["c1", "c2"] {
         post(
@@ -3087,6 +3248,7 @@ async fn deleting_an_object_s_only_label_map_removes_it_and_its_kubectl_line_is_
     let (id, _, removals, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 target("c1"),
@@ -3099,7 +3261,7 @@ async fn deleting_an_object_s_only_label_map_removes_it_and_its_kubectl_line_is_
         .await,
     );
     assert_eq!(removals, vec![".metadata.labels"]);
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     assert_eq!(
         read(&cluster.admin, &path).await["metadata"].get("labels"),
         None
@@ -3110,6 +3272,7 @@ async fn deleting_an_object_s_only_label_map_removes_it_and_its_kubectl_line_is_
     let (id, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 target("c2"),
@@ -3121,7 +3284,7 @@ async fn deleting_an_object_s_only_label_map_removes_it_and_its_kubectl_line_is_
         )
         .await,
     );
-    let plan_of = plan(&core, &cluster, id).await;
+    let plan_of = plan(&core, &window, &cluster, id).await;
     assert!(
         line(&plan_of).contains("\"labels\":null")
             && line(&plan_of).contains(&format!("\"resourceVersion\":\"{}\"", rv(&live))),
@@ -3142,7 +3305,8 @@ async fn twigo_s_only_field_removed_leaves_no_claim_that_keeps_another_appliers_
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-claim").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     let gitops = |containers: Value| {
         json!({
@@ -3190,10 +3354,16 @@ async fn twigo_s_only_field_removed_leaves_no_claim_that_keeps_another_appliers_
         .unwrap()
         .remove("workingDir");
     let target = deployment_ref(&namespace, "web");
-    let (id, _, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, false, vec![])).await);
+    let (id, _, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, false, vec![]),
+        )
+        .await,
+    );
     assert_eq!(removals, Vec::<String>::new());
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let after = read(&cluster.admin, &path).await;
     assert_eq!(
@@ -3226,7 +3396,8 @@ async fn a_null_a_person_left_is_no_value_on_the_server() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-null").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -3235,10 +3406,16 @@ async fn a_null_a_person_left_is_no_value_on_the_server() {
     edited["spec"]["template"]["spec"]["containers"][0]["ports"][0]["protocol"] = Value::Null;
     edited["spec"]["template"]["spec"]["containers"][0]["ports"][0]["name"] = json!("web");
     let target = deployment_ref(&namespace, "web");
-    let (id, _, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await);
+    let (id, _, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, true, vec![]),
+        )
+        .await,
+    );
     assert_eq!(removals, Vec::<String>::new());
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["annotations"].get("note"), None);
     assert_eq!(
@@ -3254,7 +3431,8 @@ async fn a_co_owner_of_an_element_keeps_it_for_the_patch_on_the_server() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-coowner").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let group = format!("o{}.twigo.test", unique());
     let crd_name = with_crd(
         &cluster,
@@ -3311,10 +3489,10 @@ async fn a_co_owner_of_an_element_keeps_it_for_the_patch_on_the_server() {
     edited["spec"]["items"] = json!([]);
     let target = reference(&group, "v1", "widgets", Some(&namespace), "one");
     let request = edit(&cluster, target, &live, edited, false, vec![]);
-    let (id, result, removals, _) = ready(wait_served(&core, &request).await);
+    let (id, result, removals, _) = ready(wait_served(&core, &window, &request).await);
     assert_eq!(removals, vec![".spec.items[name=\"x\"]"]);
     assert_eq!(result["spec"]["items"], json!([]), "{result}");
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["spec"]["items"], json!([]), "{after}");
     delete_crd(&cluster, &crd_name).await;
@@ -3327,7 +3505,8 @@ async fn the_one_merge_patch_adds_no_field_to_what_twigo_applied() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-owns").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     let mut object = deployment("web");
     object["spec"]["template"]["spec"]["containers"][0]["env"] = json!([
@@ -3358,9 +3537,15 @@ async fn the_one_merge_patch_adds_no_field_to_what_twigo_applied() {
         .reverse();
     edited["metadata"]["annotations"]["mine"] = json!("1");
     let target = deployment_ref(&namespace, "web");
-    let (id, _) =
-        by_patch(preview(&core, edit(&cluster, target, &live, edited, false, vec![])).await);
-    applied(&core, &cluster, id).await;
+    let (id, _) = by_patch(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, false, vec![]),
+        )
+        .await,
+    );
+    applied(&core, &window, &cluster, id).await;
 
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["annotations"]["mine"], "1");
@@ -3414,7 +3599,8 @@ async fn an_edit_leaves_a_list_in_the_order_the_server_holds_it() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-order").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(
         &cluster.admin,
@@ -3449,13 +3635,14 @@ async fn an_edit_leaves_a_list_in_the_order_the_server_holds_it() {
     let (id, result, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &live, edited, true, vec![]),
         )
         .await,
     );
     assert_eq!(names(containers(&result)), ["app", "sidecar"], "{result}");
     assert_eq!(names(&containers(&result)[0]["env"]), ["BASE", "DERIVED"]);
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = settled(&cluster.admin, &path).await;
     assert_eq!(names(containers(&after)), ["app", "sidecar"]);
     assert_eq!(names(&containers(&after)[0]["env"]), ["BASE", "DERIVED"]);
@@ -3466,14 +3653,20 @@ async fn an_edit_leaves_a_list_in_the_order_the_server_holds_it() {
         .as_array_mut()
         .unwrap()
         .push(json!({ "name": "extra", "image": "fake:4" }));
-    let (id, result, _, _) =
-        ready(preview(&core, edit(&cluster, target, &after, edited, false, vec![])).await);
+    let (id, result, _, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &after, edited, false, vec![]),
+        )
+        .await,
+    );
     assert_eq!(
         names(containers(&result)),
         ["app", "sidecar", "extra"],
         "a new one goes after them"
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     cluster.delete(&namespace).await;
 }
 
@@ -3492,7 +3685,8 @@ async fn an_element_put_before_the_end_stands_there_on_the_server() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-insert").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(
         &cluster.admin,
@@ -3509,6 +3703,7 @@ async fn an_element_put_before_the_end_stands_there_on_the_server() {
     let (id, result) = by_patch(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -3521,7 +3716,7 @@ async fn an_element_put_before_the_end_stands_there_on_the_server() {
         .await,
     );
     assert_eq!(names(&containers(&result)[0]["env"]), ["A", "C", "B"]);
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(names(&containers(&after)[0]["env"]), ["A", "C", "B"]);
     cluster.delete(&namespace).await;
@@ -3533,7 +3728,8 @@ async fn a_new_duplicate_key_keeps_the_element_it_copies_on_the_server() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-dup").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(
         &cluster.admin,
@@ -3550,6 +3746,7 @@ async fn a_new_duplicate_key_keeps_the_element_it_copies_on_the_server() {
     let (id, _) = by_patch(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -3561,7 +3758,7 @@ async fn a_new_duplicate_key_keeps_the_element_it_copies_on_the_server() {
         )
         .await,
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(
         containers(&after)[0]["env"],
@@ -3576,7 +3773,8 @@ async fn a_reversed_set_reaches_the_server() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-set").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let configmaps = format!("/api/v1/namespaces/{namespace}/configmaps");
     let path = format!("{configmaps}/held");
     post(
@@ -3598,6 +3796,7 @@ async fn a_reversed_set_reaches_the_server() {
     let (id, _) = by_patch(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 reference("", "v1", "configmaps", Some(&namespace), "held"),
@@ -3609,7 +3808,7 @@ async fn a_reversed_set_reaches_the_server() {
         )
         .await,
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(
         after["metadata"]["finalizers"],
@@ -3631,7 +3830,8 @@ async fn a_changed_owner_reference_stays_whole_as_its_items_are_atomic() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-owners").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let configmaps = format!("/api/v1/namespaces/{namespace}/configmaps");
     let path = format!("{configmaps}/owned");
     let owner = post(
@@ -3662,6 +3862,7 @@ async fn a_changed_owner_reference_stays_whole_as_its_items_are_atomic() {
     let (id, result, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 reference("", "v1", "configmaps", Some(&namespace), "owned"),
@@ -3681,7 +3882,7 @@ async fn a_changed_owner_reference_stays_whole_as_its_items_are_atomic() {
         result["metadata"]["ownerReferences"][0]["blockOwnerDeletion"],
         false
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     cluster.delete(&namespace).await;
 }
 
@@ -3691,7 +3892,8 @@ async fn a_crd_s_atomic_items_stay_whole_and_a_null_in_a_preserved_field_stays()
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-crd2").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let group = format!("a{}.twigo.test", unique());
     let crd_name = with_crd(
         &cluster,
@@ -3778,6 +3980,7 @@ async fn a_crd_s_atomic_items_stay_whole_and_a_null_in_a_preserved_field_stays()
     edited["spec"]["refs"][0]["ns"] = json!("n9");
     let answer = wait_served(
         &core,
+        &window,
         &edit(&cluster, target.clone(), &live, edited, true, vec![]),
     )
     .await;
@@ -3788,21 +3991,27 @@ async fn a_crd_s_atomic_items_stay_whole_and_a_null_in_a_preserved_field_stays()
         "{result}"
     );
     assert_eq!(result["spec"]["refs"][1]["kind"], "L");
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["spec"]["refs"][0]["kind"], "K");
     assert_eq!(after["spec"]["refs"][0]["ns"], "n9");
 
     let mut edited = view(&after);
     edited["spec"]["note"] = json!("other");
-    let (id, result, _, _) =
-        ready(preview(&core, edit(&cluster, target, &after, edited, true, vec![])).await);
+    let (id, result, _, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &after, edited, true, vec![]),
+        )
+        .await,
+    );
     assert_eq!(
         result["spec"]["free"]["hosts"][0].get("tls"),
         Some(&Value::Null),
         "{result}"
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(
         after["spec"]["free"]["hosts"][0].get("tls"),
@@ -3819,7 +4028,8 @@ async fn keep_mine_with_a_list_sent_whole_is_stale_when_the_server_holds_it_othe
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-keepall").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(
         &cluster.admin,
@@ -3854,7 +4064,7 @@ async fn keep_mine_with_a_list_sent_whole_is_stale_when_the_server_holds_it_othe
         vec![],
     );
     keep_mine.opened.as_mut().unwrap().lock = rv(&current);
-    let answer = preview(&core, keep_mine).await;
+    let answer = preview(&core, &window, keep_mine).await;
     assert!(
         matches!(
             answer,
@@ -3878,7 +4088,7 @@ async fn keep_mine_with_a_list_sent_whole_is_stale_when_the_server_holds_it_othe
     let current = settled(&cluster.admin, &path).await;
     let mut keep_mine = edit(&cluster, target, &opened, edited, false, vec![]);
     keep_mine.opened.as_mut().unwrap().lock = rv(&current);
-    let answer = preview(&core, keep_mine).await;
+    let answer = preview(&core, &window, keep_mine).await;
     assert!(
         matches!(
             answer,
@@ -3900,7 +4110,8 @@ async fn a_newer_preview_drops_the_plan_of_an_older_one_on_the_cluster() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-waiting").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
@@ -3913,6 +4124,7 @@ async fn a_newer_preview_drops_the_plan_of_an_older_one_on_the_cluster() {
     let (older, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 target.clone(),
@@ -3924,17 +4136,18 @@ async fn a_newer_preview_drops_the_plan_of_an_older_one_on_the_cluster() {
         )
         .await,
     );
-    let waiting = plan(&core, &cluster, older).await;
+    let waiting = plan(&core, &window, &cluster, older).await;
     let (newer, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(&cluster, target, &live, with_note("newer"), false, vec![]),
         )
         .await,
     );
-    let refused = run(&core, &waiting, None).await.unwrap_err();
+    let refused = run(&core, &window, &waiting, None).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::NotFound, "{refused:?}");
-    applied(&core, &cluster, newer).await;
+    applied(&core, &window, &cluster, newer).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["annotations"]["note"], "newer");
     cluster.delete(&namespace).await;
@@ -3946,7 +4159,8 @@ async fn a_co_owner_arriving_after_the_preview_stops_a_removal_it_would_defeat()
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-coowner").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let target = deployment_ref(&namespace, "web");
@@ -3956,11 +4170,12 @@ async fn a_co_owner_arriving_after_the_preview_stops_a_removal_it_would_defeat()
     let (id, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &live, edited, false, vec![]),
         )
         .await,
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let live = settled(&cluster.admin, &path).await;
     let mut edited = view(&live);
@@ -3968,8 +4183,14 @@ async fn a_co_owner_arriving_after_the_preview_stops_a_removal_it_would_defeat()
         .as_object_mut()
         .unwrap()
         .remove("mine");
-    let (id, _, removals, _) =
-        ready(preview(&core, edit(&cluster, target, &live, edited, false, vec![])).await);
+    let (id, _, removals, _) = ready(
+        preview(
+            &core,
+            &window,
+            edit(&cluster, target, &live, edited, false, vec![]),
+        )
+        .await,
+    );
     assert!(removals.is_empty(), "Twigo alone holds it: {removals:?}");
     server_apply(
         &cluster.admin,
@@ -3982,8 +4203,8 @@ async fn a_co_owner_arriving_after_the_preview_stops_a_removal_it_would_defeat()
         "third",
     )
     .await;
-    let planned = plan(&core, &cluster, id).await;
-    let events = run(&core, &planned, None).await.unwrap();
+    let planned = plan(&core, &window, &cluster, id).await;
+    let events = run(&core, &window, &planned, None).await.unwrap();
     assert_eq!(failed(&events).kind, ErrorKind::Conflict, "{events:?}");
     assert!(
         failed(&events).message.contains("changed since the diff"),
@@ -3998,7 +4219,8 @@ async fn a_valid_edit_refused_by_the_patch_s_dry_run_goes_by_the_one_merge_patch
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-volume").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     let mut object = deployment("web");
     object["spec"]["template"]["spec"]["volumes"] = json!([{ "name": "data", "emptyDir": {} }]);
@@ -4011,6 +4233,7 @@ async fn a_valid_edit_refused_by_the_patch_s_dry_run_goes_by_the_one_merge_patch
     let (id, result) = by_patch(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -4026,7 +4249,7 @@ async fn a_valid_edit_refused_by_the_patch_s_dry_run_goes_by_the_one_merge_patch
         names(&result["spec"]["template"]["spec"]["volumes"]),
         ["other"]
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(
         names(&after["spec"]["template"]["spec"]["volumes"]),
@@ -4042,7 +4265,8 @@ async fn a_status_write_during_a_preview_does_not_answer_stale() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-storm").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     settled(&cluster.admin, &path).await;
@@ -4057,6 +4281,7 @@ async fn a_status_write_during_a_preview_does_not_answer_stale() {
         let (answer, ()) = tokio::join!(
             preview(
                 &core,
+                &window,
                 edit(&cluster, target.clone(), &live, edited, false, vec![]),
             ),
             async {
@@ -4081,7 +4306,8 @@ async fn keep_mine_holds_through_a_status_write_by_the_view_it_locked_to() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-keepstatus").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let target = deployment_ref(&namespace, "web");
@@ -4101,9 +4327,9 @@ async fn keep_mine_holds_through_a_status_write_by_the_view_it_locked_to() {
     let held = keep_mine.opened.as_mut().unwrap();
     held.lock = rv(&current);
     held.locked = Some(view(&current));
-    let (id, result, _, _) = ready(preview(&core, keep_mine).await);
+    let (id, result, _, _) = ready(preview(&core, &window, keep_mine).await);
     assert_eq!(result["metadata"]["labels"]["other"], "writer");
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["labels"]["other"], "writer");
     assert_eq!(after["metadata"]["annotations"]["mine"], "1");
@@ -4116,7 +4342,8 @@ async fn a_namespace_at_its_quota_gets_no_recreate_and_the_message_says_why() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-quota").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let pods = format!("/api/v1/namespaces/{namespace}/pods");
     let path = format!("{pods}/only");
     post(&cluster.admin, &pods, &pod("only", None)).await;
@@ -4144,6 +4371,7 @@ async fn a_namespace_at_its_quota_gets_no_recreate_and_the_message_says_why() {
     let uid = live["metadata"]["uid"].clone();
     match preview(
         &core,
+        &window,
         edit(
             &cluster,
             reference("", "v1", "pods", Some(&namespace), "only"),
@@ -4171,7 +4399,8 @@ async fn the_one_merge_patch_lists_what_the_apply_alone_would_have_taken_too() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-fallback").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(
         &cluster.admin,
@@ -4186,11 +4415,12 @@ async fn the_one_merge_patch_lists_what_the_apply_alone_would_have_taken_too() {
     let (id, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(&cluster, target.clone(), &live, edited, false, vec![]),
         )
         .await,
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
 
     let live = settled(&cluster.admin, &path).await;
     let mut edited = view(&live);
@@ -4199,7 +4429,12 @@ async fn the_one_merge_patch_lists_what_the_apply_alone_would_have_taken_too() {
         .as_object_mut()
         .unwrap()
         .remove("mine");
-    let answer = preview(&core, edit(&cluster, target, &live, edited, true, vec![])).await;
+    let answer = preview(
+        &core,
+        &window,
+        edit(&cluster, target, &live, edited, true, vec![]),
+    )
+    .await;
     let ApplyPreviewed::Ready {
         strategy: ApplyStrategy::MergePatch,
         removals,
@@ -4222,7 +4457,8 @@ async fn a_name_with_the_word_immutable_is_no_immutable_field() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-name").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/immutable-web", deployments(&namespace));
     post(
         &cluster.admin,
@@ -4235,7 +4471,7 @@ async fn a_name_with_the_word_immutable_is_no_immutable_field() {
     edited["spec"]["replicas"] = json!(-1);
     let refused = core
         .apply_preview(
-            "main",
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "immutable-web"),
@@ -4257,7 +4493,8 @@ async fn a_value_deleted_from_an_env_element_keeps_the_element_on_the_server() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-env").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     server_apply(
         &cluster.admin,
@@ -4282,6 +4519,7 @@ async fn a_value_deleted_from_an_env_element_keeps_the_element_on_the_server() {
     let (id, result, removals, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -4296,7 +4534,7 @@ async fn a_value_deleted_from_an_env_element_keeps_the_element_on_the_server() {
     let expected = json!([{ "name": "A" }, { "name": "B", "value": "2" }]);
     assert_eq!(removals, Vec::<String>::new());
     assert_eq!(containers(&result)[0]["env"], expected);
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     assert_eq!(
         containers(&read(&cluster.admin, &path).await)[0]["env"],
         expected
@@ -4310,7 +4548,8 @@ async fn a_target_port_deleted_from_a_service_s_only_port_keeps_the_port() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-port").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("/api/v1/namespaces/{namespace}/services/s");
     server_apply(
         &cluster.admin,
@@ -4336,6 +4575,7 @@ async fn a_target_port_deleted_from_a_service_s_only_port_keeps_the_port() {
     let (id, result, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 reference("", "v1", "services", Some(&namespace), "s"),
@@ -4349,7 +4589,7 @@ async fn a_target_port_deleted_from_a_service_s_only_port_keeps_the_port() {
     );
     let expected = json!([{ "port": 80, "protocol": "TCP", "targetPort": 80 }]);
     assert_eq!(result["spec"]["ports"], expected);
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     assert_eq!(read(&cluster.admin, &path).await["spec"]["ports"], expected);
     cluster.delete(&namespace).await;
 }
@@ -4360,7 +4600,8 @@ async fn a_map_emptied_by_an_edit_that_keeps_it_stays_on_the_server() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-emptied").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     let mut object = with_containers("web", json!([{ "name": "app", "image": "fake:1" }]));
     object["spec"]["template"]["spec"]["volumes"] =
@@ -4372,6 +4613,7 @@ async fn a_map_emptied_by_an_edit_that_keeps_it_stays_on_the_server() {
     let (id, result, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -4385,7 +4627,7 @@ async fn a_map_emptied_by_an_edit_that_keeps_it_stays_on_the_server() {
     );
     let expected = json!([{ "name": "cache", "emptyDir": {} }]);
     assert_eq!(result["spec"]["template"]["spec"]["volumes"], expected);
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     assert_eq!(
         read(&cluster.admin, &path).await["spec"]["template"]["spec"]["volumes"],
         expected
@@ -4399,7 +4641,8 @@ async fn a_field_nobody_owns_stays_when_twigo_s_last_field_in_its_map_goes() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-unowned").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let group = format!("a{}.twigo.test", unique());
     let crd_name = with_crd(
         &cluster,
@@ -4485,9 +4728,9 @@ async fn a_field_nobody_owns_stays_when_twigo_s_last_field_in_its_map_goes() {
         false,
         vec![],
     );
-    let (id, result, _, _) = ready(wait_served(&core, &request).await);
+    let (id, result, _, _) = ready(wait_served(&core, &window, &request).await);
     assert_eq!(result["spec"], json!({ "settings": { "theirs": "2" } }));
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     assert_eq!(
         read(&cluster.admin, &path).await["spec"],
         json!({ "settings": { "theirs": "2" } })
@@ -4502,7 +4745,8 @@ async fn a_co_owner_s_field_stays_when_twigo_s_last_field_in_the_element_goes() 
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-coowner").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     let port = json!({ "name": "http", "containerPort": 80, "protocol": "TCP" });
     server_apply(
@@ -4540,6 +4784,7 @@ async fn a_co_owner_s_field_stays_when_twigo_s_last_field_in_the_element_goes() 
     let (id, _, removals, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -4552,7 +4797,7 @@ async fn a_co_owner_s_field_stays_when_twigo_s_last_field_in_the_element_goes() 
         .await,
     );
     assert_eq!(removals, Vec::<String>::new());
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     assert_eq!(
         containers(&read(&cluster.admin, &path).await)[0]["ports"],
         json!([{ "containerPort": 80, "protocol": "TCP", "hostPort": 8080 }]),
@@ -4566,7 +4811,8 @@ async fn a_null_on_a_nullable_field_reaches_the_server() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-null").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let group = format!("a{}.twigo.test", unique());
     let crd_name = with_crd(
         &cluster,
@@ -4620,10 +4866,10 @@ async fn a_null_on_a_nullable_field_reaches_the_server() {
         false,
         vec![],
     );
-    let (id, result, removals, _) = ready(wait_served(&core, &request).await);
+    let (id, result, removals, _) = ready(wait_served(&core, &window, &request).await);
     assert_eq!(removals, Vec::<String>::new());
     assert_eq!(result["spec"], json!({ "note": null }));
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     assert_eq!(
         read(&cluster.admin, &path).await["spec"],
         json!({ "note": null })
@@ -4638,7 +4884,8 @@ async fn a_config_map_deleted_after_its_preview_does_not_come_back() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-gone-cm").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     cluster.config_map(&namespace, "m").await;
     let path = format!("/api/v1/namespaces/{namespace}/configmaps/m");
     let live = settled(&cluster.admin, &path).await;
@@ -4647,6 +4894,7 @@ async fn a_config_map_deleted_after_its_preview_does_not_come_back() {
     let (id, _, _, _) = ready(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 reference("", "v1", "configmaps", Some(&namespace), "m"),
@@ -4661,8 +4909,8 @@ async fn a_config_map_deleted_after_its_preview_does_not_come_back() {
     let maps = Api::<ConfigMap>::namespaced(cluster.admin.clone(), &namespace);
     maps.delete("m", &Default::default()).await.unwrap();
 
-    let plan = plan(&core, &cluster, id).await;
-    let events = run(&core, &plan, None).await.unwrap();
+    let plan = plan(&core, &window, &cluster, id).await;
+    let events = run(&core, &window, &plan, None).await.unwrap();
     let error = failed(&events);
     assert_eq!(error.kind, ErrorKind::Conflict, "{error:?}");
     assert!(error.message.contains("changed since"), "{error:?}");
@@ -4676,7 +4924,8 @@ async fn a_secret_deleted_after_its_preview_does_not_come_back_with_real_values(
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-gone-secret").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let (_, live) = secret_kept(&cluster, &namespace).await;
     let mut edited = masked_base(&live);
     edited["metadata"]["annotations"] = json!({ "note": "1" });
@@ -4692,12 +4941,12 @@ async fn a_secret_deleted_after_its_preview_does_not_come_back_with_real_values(
         force: false,
         drop: vec![],
     };
-    let (id, _, _, _) = ready(preview(&core, request).await);
+    let (id, _, _, _) = ready(preview(&core, &window, request).await);
     let secrets = Api::<Secret>::namespaced(cluster.admin.clone(), &namespace);
     secrets.delete("db", &Default::default()).await.unwrap();
 
-    let plan = plan(&core, &cluster, id).await;
-    let events = run(&core, &plan, None).await.unwrap();
+    let plan = plan(&core, &window, &cluster, id).await;
+    let events = run(&core, &window, &plan, None).await.unwrap();
     let error = failed(&events);
     assert_eq!(error.kind, ErrorKind::Conflict, "{error:?}");
     secret_text_free("the failure", &error.message);
@@ -4715,7 +4964,8 @@ async fn a_typo_on_the_merge_patch_route_is_refused_rather_than_lost() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-strict").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     post(
         &cluster.admin,
@@ -4739,7 +4989,7 @@ async fn a_typo_on_the_merge_patch_route_is_refused_rather_than_lost() {
     edited["spec"]["typoField"] = json!(1);
     let refused = core
         .apply_preview(
-            "main",
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -4792,7 +5042,8 @@ async fn an_edit_that_leaves_a_map_or_a_list_empty_goes_by_the_one_merge_patch()
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-empty").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let group = format!("e{}.twigo.test", unique());
     let crd_name = with_crd(
         &cluster,
@@ -4969,14 +5220,14 @@ async fn an_edit_that_leaves_a_map_or_a_list_empty_goes_by_the_one_merge_patch()
             false,
             vec![],
         );
-        let answer = wait_served(&core, &request).await;
+        let answer = wait_served(&core, &window, &request).await;
         let (id, result) = if by_merge_patch {
             by_patch(answer)
         } else {
             by_apply(answer)
         };
         assert_eq!(result["spec"], edited_spec, "{name}: the preview");
-        applied(&core, &cluster, id).await;
+        applied(&core, &window, &cluster, id).await;
         let after = read(&cluster.admin, &path).await;
         assert_eq!(after["spec"], edited_spec, "{name}: the server");
     }
@@ -4991,7 +5242,8 @@ async fn a_built_in_s_emptied_map_goes_by_the_patch_and_its_element_stays() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-emptydir").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let path = format!("{}/web", deployments(&namespace));
     let mut body = with_containers("web", json!([{ "name": "app", "image": "fake:1" }]));
     body["spec"]["template"]["spec"]["volumes"] =
@@ -5003,6 +5255,7 @@ async fn a_built_in_s_emptied_map_goes_by_the_patch_and_its_element_stays() {
     let (id, result) = by_patch(
         preview(
             &core,
+            &window,
             edit(
                 &cluster,
                 deployment_ref(&namespace, "web"),
@@ -5018,7 +5271,7 @@ async fn a_built_in_s_emptied_map_goes_by_the_patch_and_its_element_stays() {
         result["spec"]["template"]["spec"]["volumes"],
         json!([{ "name": "cache", "emptyDir": {} }]),
     );
-    applied(&core, &cluster, id).await;
+    applied(&core, &window, &cluster, id).await;
     assert_eq!(
         read(&cluster.admin, &path).await["spec"]["template"]["spec"]["volumes"],
         json!([{ "name": "cache", "emptyDir": {} }]),
@@ -5032,7 +5285,8 @@ async fn a_refusal_quoting_a_secret_s_patched_object_shows_none_of_its_values() 
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("apply-quoted").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let (path, _) = secret_kept(&cluster, &namespace).await;
     merge_patch(
         &cluster.admin,
@@ -5058,7 +5312,7 @@ async fn a_refusal_quoting_a_secret_s_patched_object_shows_none_of_its_values() 
         force: false,
         drop: vec![],
     };
-    let refused = core.apply_preview("main", request).await.unwrap_err();
+    let refused = core.apply_preview(&window, request).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidInput, "{refused:?}");
     assert!(
         refused.message.contains("illegal base64"),

@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde_json::json;
 use tokio::sync::watch;
 use twigo_core::testing::TestCore;
-use twigo_core::{Core, Started};
+use twigo_core::{Core, Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{ForwardId, ForwardState, ForwardTarget, Gvr, ResumeForward};
 
@@ -105,20 +105,21 @@ fn keep(dir: &Path, forwards: &[(u32, &str, u16, u16)]) {
     std::fs::write(dir.join("state.json"), state.to_string()).unwrap();
 }
 
-fn running(dir: &Path) -> Started {
+fn running(dir: &Path) -> (Started, Arc<Window>) {
     let kubeconfig = dir.join("config");
     std::fs::write(&kubeconfig, KUBECONFIG).unwrap();
-    let core = TestCore::new(dir).core();
+    let (core, windows) = TestCore::new(dir).core();
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));
-    core.start_for_tests(followed, Some(kubeconfig))
+    let core = core.start_for_tests(followed, Some(kubeconfig));
+    (core, windows.open("poll"))
 }
 
-async fn restored(core: &Core, id: u32) {
+async fn restored(core: &Core, poll: &Window, id: u32) {
     let waited = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            let listed = core.follow_forwards("poll", |_| false);
+            let listed = core.follow_forwards(poll, |_| false);
             if listed.iter().any(|forward| {
                 forward.id == ForwardId(id) && forward.state == ForwardState::Restored
             }) {
@@ -140,10 +141,10 @@ async fn a_stop_a_move_and_a_shutdown_leave_the_port_free_when_they_return() {
         dir.path(),
         &[(1, "api", 8080, first), (2, "db", 9090, second)],
     );
-    let core = running(dir.path());
+    let (core, poll) = running(dir.path());
     core.catalog.contexts().await;
-    restored(&core, 1).await;
-    restored(&core, 2).await;
+    restored(&core, &poll, 1).await;
+    restored(&core, &poll, 2).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     core.forward_stop(ForwardId(1)).await.unwrap();

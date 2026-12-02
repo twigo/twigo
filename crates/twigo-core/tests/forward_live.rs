@@ -25,7 +25,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use twigo_core::testing::TestCore;
-use twigo_core::{Core, Started};
+use twigo_core::{Core, Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     BusyWhy, ErrorCode, ErrorKind, Forward, ForwardId, ForwardStarted, ForwardState, ForwardTarget,
@@ -318,36 +318,43 @@ impl Cluster {
     }
 }
 
-async fn core(dir: &Path, cluster: &Cluster) -> Started {
+async fn core(dir: &Path, cluster: &Cluster) -> (Started, Arc<Window>) {
     std::fs::copy(&cluster.path, dir.join("config")).unwrap();
-    let core = running(dir);
+    let (core, poll) = running(dir);
     core.catalog.contexts().await;
     core.state.open_space(&cluster.context);
-    core
+    (core, poll)
 }
 
-fn running(dir: &Path) -> Started {
-    let core = TestCore::new(dir).core();
+fn running(dir: &Path) -> (Started, Arc<Window>) {
+    let (core, windows) = TestCore::new(dir).core();
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));
     let kubeconfig = dir.join("config");
-    core.start_for_tests(followed, Some(kubeconfig))
+    let core = core.start_for_tests(followed, Some(kubeconfig));
+    (core, windows.open("poll"))
 }
 
-fn forwards(core: &Core) -> Vec<Forward> {
-    core.follow_forwards("poll", |_| false)
+fn forwards(core: &Core, poll: &Window) -> Vec<Forward> {
+    core.follow_forwards(poll, |_| false)
 }
 
-fn forward(core: &Core, id: ForwardId) -> Forward {
-    forwards(core)
+fn forward(core: &Core, poll: &Window, id: ForwardId) -> Forward {
+    forwards(core, poll)
         .into_iter()
         .find(|forward| forward.id == id)
         .expect("the forward is listed")
 }
 
-async fn state(core: &Core, id: ForwardId, what: &str, wanted: impl Fn(&ForwardState) -> bool) {
-    eventually(what, || async { wanted(&forward(core, id).state) }).await;
+async fn state(
+    core: &Core,
+    poll: &Window,
+    id: ForwardId,
+    what: &str,
+    wanted: impl Fn(&ForwardState) -> bool,
+) {
+    eventually(what, || async { wanted(&forward(core, poll, id).state) }).await;
 }
 
 async fn start(core: &Core, target: ForwardTarget, port: u16, local: Option<u16>) -> Forward {
@@ -412,7 +419,7 @@ async fn a_service_answers_and_the_next_connection_reaches_the_other_pod_on_the_
     let cluster = Cluster::connect("service").await;
     cluster.serve_web().await;
     let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path(), &cluster).await;
+    let (core, poll) = core(dir.path(), &cluster).await;
 
     let ports = core.forward_ports(cluster.service()).await.unwrap();
     assert_eq!(ports.kind, "Service");
@@ -426,12 +433,12 @@ async fn a_service_answers_and_the_next_connection_reaches_the_other_pod_on_the_
     assert_eq!(started.local, local);
     assert_eq!(started.app_protocol.as_deref(), Some("http"));
     assert_eq!(started.kind, "Service");
-    state(&core, started.id, "the forward is ready", |state| {
+    state(&core, &poll, started.id, "the forward is ready", |state| {
         *state == ForwardState::Ready
     })
     .await;
     answered(local).await;
-    let first = forward(&core, started.id);
+    let first = forward(&core, &poll, started.id);
     let first_pod = first.pod.clone().expect("a pod is chosen");
     assert_eq!(first.pod_port, Some(8080), "the named targetPort");
 
@@ -460,7 +467,7 @@ async fn a_service_answers_and_the_next_connection_reaches_the_other_pod_on_the_
         .await
         .unwrap();
     eventually("the other pod is the forward's", || async {
-        let now = forward(&core, started.id);
+        let now = forward(&core, &poll, started.id);
         now.pod.as_deref().is_some_and(|pod| pod != first_pod) && now.local == local
     })
     .await;
@@ -471,7 +478,7 @@ async fn a_service_answers_and_the_next_connection_reaches_the_other_pod_on_the_
         TcpStream::connect(("127.0.0.1", local)).await.is_ok(),
         "the listener stayed"
     );
-    let now = forward(&core, started.id);
+    let now = forward(&core, &poll, started.id);
     assert_eq!(now.local, local);
     assert_ne!(now.pod.as_deref(), Some(first_pod.as_str()));
     assert!(now.sent > 0 && now.received > 0, "{now:?}");
@@ -486,18 +493,22 @@ async fn a_pod_and_a_deployment_answer_too() {
     cluster.serve_web().await;
     cluster.serve_solo().await;
     let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path(), &cluster).await;
+    let (core, poll) = core(dir.path(), &cluster).await;
 
     let ports = core.forward_ports(cluster.pod()).await.unwrap();
     assert_eq!(ports.kind, "Pod");
     assert_eq!(ports.ports[0].container.as_deref(), Some("dns"));
     let pod = start(&core, cluster.pod(), 8080, Some(free())).await;
-    state(&core, pod.id, "the pod's forward is ready", |state| {
-        *state == ForwardState::Ready
-    })
+    state(
+        &core,
+        &poll,
+        pod.id,
+        "the pod's forward is ready",
+        |state| *state == ForwardState::Ready,
+    )
     .await;
     answered(pod.local).await;
-    assert_eq!(forward(&core, pod.id).pod.as_deref(), Some("solo"));
+    assert_eq!(forward(&core, &poll, pod.id).pod.as_deref(), Some("solo"));
 
     let ports = core.forward_ports(cluster.deployment()).await.unwrap();
     assert_eq!(ports.kind, "Deployment");
@@ -505,6 +516,7 @@ async fn a_pod_and_a_deployment_answer_too() {
     let deployment = start(&core, cluster.deployment(), 8080, Some(free())).await;
     state(
         &core,
+        &poll,
         deployment.id,
         "the Deployment's forward is ready",
         |state| *state == ForwardState::Ready,
@@ -512,7 +524,7 @@ async fn a_pod_and_a_deployment_answer_too() {
     .await;
     answered(deployment.local).await;
     assert!(
-        forward(&core, deployment.id)
+        forward(&core, &poll, deployment.id)
             .pod
             .is_some_and(|pod| pod.starts_with("web-"))
     );
@@ -526,7 +538,7 @@ async fn a_taken_local_port_answers_busy_with_a_free_one_and_a_start_on_it_works
     let cluster = Cluster::connect("busy").await;
     cluster.serve_solo().await;
     let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path(), &cluster).await;
+    let (core, poll) = core(dir.path(), &cluster).await;
 
     let taken = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let held = taken.local_addr().unwrap().port();
@@ -543,13 +555,13 @@ async fn a_taken_local_port_answers_busy_with_a_free_one_and_a_start_on_it_works
     };
     assert_eq!((local, why), (held, BusyWhy::InUse));
     assert!(free > held);
-    assert!(forwards(&core).is_empty(), "nothing was kept");
+    assert!(forwards(&core, &poll).is_empty(), "nothing was kept");
     let ports = core.forward_ports(cluster.pod()).await.unwrap();
     assert_eq!(ports.ports[0].local, 8080);
 
     let started = start(&core, cluster.pod(), 8080, Some(free)).await;
     assert_eq!(started.local, free);
-    state(&core, started.id, "the forward is ready", |state| {
+    state(&core, &poll, started.id, "the forward is ready", |state| {
         *state == ForwardState::Ready
     })
     .await;
@@ -571,9 +583,9 @@ async fn the_bytes_count_since_the_app_started_and_a_stopped_port_binds_again_at
     let cluster = Cluster::connect("bytes").await;
     cluster.serve_solo().await;
     let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path(), &cluster).await;
+    let (core, poll) = core(dir.path(), &cluster).await;
     let started = start(&core, cluster.pod(), 8080, Some(free())).await;
-    state(&core, started.id, "the forward is ready", |state| {
+    state(&core, &poll, started.id, "the forward is ready", |state| {
         *state == ForwardState::Ready
     })
     .await;
@@ -581,11 +593,11 @@ async fn the_bytes_count_since_the_app_started_and_a_stopped_port_binds_again_at
         answered(started.local).await;
     }
     eventually("the bytes are shown", || async {
-        let now = forward(&core, started.id);
+        let now = forward(&core, &poll, started.id);
         now.sent > 0 && now.received > 0
     })
     .await;
-    let counted = forward(&core, started.id);
+    let counted = forward(&core, &poll, started.id);
 
     core.forward_stop(started.id).await.unwrap();
     let resumed = match core
@@ -605,13 +617,17 @@ async fn the_bytes_count_since_the_app_started_and_a_stopped_port_binds_again_at
         resumed.sent >= counted.sent && resumed.received >= counted.received,
         "{counted:?} then {resumed:?}"
     );
-    state(&core, started.id, "the forward is ready again", |state| {
-        *state == ForwardState::Ready
-    })
+    state(
+        &core,
+        &poll,
+        started.id,
+        "the forward is ready again",
+        |state| *state == ForwardState::Ready,
+    )
     .await;
     answered(started.local).await;
     eventually("more bytes are counted", || async {
-        let now = forward(&core, started.id);
+        let now = forward(&core, &poll, started.id);
         now.sent > counted.sent && now.received > counted.received
     })
     .await;
@@ -665,9 +681,9 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
         .expect("the cluster has a server");
     let to = real.trim_start_matches("https://").to_owned();
 
-    let core = core(dir.path(), &cluster).await;
+    let (core, poll) = core(dir.path(), &cluster).await;
     let started = start(&core, cluster.pod(), 8080, Some(free())).await;
-    state(&core, started.id, "the forward is ready", |state| {
+    state(&core, &poll, started.id, "the forward is ready", |state| {
         *state == ForwardState::Ready
     })
     .await;
@@ -686,14 +702,14 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
     .await;
 
     let (port, connections) = relay(to).await;
-    let second = core_over(dir.path(), &real, port).await;
+    let (second, poll) = core_over(dir.path(), &real, port).await;
     eventually("the forward is back", || async {
-        forwards(&second)
+        forwards(&second, &poll)
             .iter()
             .any(|forward| forward.id == started.id)
     })
     .await;
-    let restored = forward(&second, started.id);
+    let restored = forward(&second, &poll, started.id);
     assert_eq!(restored.state, ForwardState::Restored);
     assert_eq!(restored.local, started.local);
     let ForwardStarted::Started { forward: resumed } = second
@@ -712,7 +728,10 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
         "a resume, which waits for the restore to end, leaves it waiting"
     );
     tokio::time::sleep(OBSERVED).await;
-    assert_eq!(forward(&second, started.id).state, ForwardState::Restored);
+    assert_eq!(
+        forward(&second, &poll, started.id).state,
+        ForwardState::Restored
+    );
     assert_eq!(
         connections.load(Ordering::SeqCst),
         0,
@@ -762,11 +781,11 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
     let mut client = TcpStream::connect(("127.0.0.1", started.local))
         .await
         .unwrap();
-    state(&second, started.id, "the target is gone", |state| {
+    state(&second, &poll, started.id, "the target is gone", |state| {
         matches!(state, ForwardState::Failed { error } if error.kind == ErrorKind::NotFound)
     })
     .await;
-    let ForwardState::Failed { error } = forward(&second, started.id).state else {
+    let ForwardState::Failed { error } = forward(&second, &poll, started.id).state else {
         unreachable!("waited for");
     };
     assert_eq!(error.code, ErrorCode::TargetGone);
@@ -779,14 +798,14 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
     cluster.delete().await;
 }
 
-async fn core_over(dir: &Path, real: &str, relay: u16) -> Started {
+async fn core_over(dir: &Path, real: &str, relay: u16) -> (Started, Arc<Window>) {
     let text = std::fs::read_to_string(dir.join("config"))
         .unwrap()
         .replace(real, &format!("https://127.0.0.1:{relay}"));
     std::fs::write(dir.join("config"), text).unwrap();
-    let core = running(dir);
+    let (core, poll) = running(dir);
     core.catalog.contexts().await;
-    core
+    (core, poll)
 }
 
 #[tokio::test]
@@ -796,9 +815,9 @@ async fn sixty_four_connections_fill_the_budget_and_the_sixty_fifth_is_queued() 
     let cluster = Cluster::connect("budget").await;
     cluster.serve_solo().await;
     let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path(), &cluster).await;
+    let (core, poll) = core(dir.path(), &cluster).await;
     let started = start(&core, cluster.pod(), 8080, Some(free())).await;
-    state(&core, started.id, "the forward is ready", |state| {
+    state(&core, &poll, started.id, "the forward is ready", |state| {
         *state == ForwardState::Ready
     })
     .await;
@@ -815,7 +834,7 @@ async fn sixty_four_connections_fill_the_budget_and_the_sixty_fifth_is_queued() 
         open.push(stream);
     }
     eventually("64 connections are placed", || async {
-        let now = forward(&core, started.id);
+        let now = forward(&core, &poll, started.id);
         now.connections == 64 && now.queued == 0
     })
     .await;
@@ -826,7 +845,7 @@ async fn sixty_four_connections_fill_the_budget_and_the_sixty_fifth_is_queued() 
         .await
         .unwrap();
     eventually("the 65th is queued", || async {
-        let now = forward(&core, started.id);
+        let now = forward(&core, &poll, started.id);
         now.connections == 65 && now.queued == 1
     })
     .await;
@@ -839,7 +858,7 @@ async fn sixty_four_connections_fill_the_budget_and_the_sixty_fifth_is_queued() 
         .unwrap();
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer:?}");
     eventually("none waits", || async {
-        forward(&core, started.id).queued == 0
+        forward(&core, &poll, started.id).queued == 0
     })
     .await;
     cluster.delete().await;
@@ -857,9 +876,9 @@ async fn a_mode_that_refuses_forwards_ends_them_and_sends_nothing() {
         r#"{"readOnly": {"allowPortForward": false}}"#,
     )
     .unwrap();
-    let core = core(dir.path(), &cluster).await;
+    let (core, poll) = core(dir.path(), &cluster).await;
     let started = start(&core, cluster.pod(), 8080, Some(free())).await;
-    state(&core, started.id, "the forward is ready", |state| {
+    state(&core, &poll, started.id, "the forward is ready", |state| {
         *state == ForwardState::Ready
     })
     .await;
@@ -881,7 +900,7 @@ async fn a_mode_that_refuses_forwards_ends_them_and_sends_nothing() {
         reply.push_str(&String::from_utf8_lossy(&chunk[..read]));
     }
     eventually("it is ready with one connection", || async {
-        let now = forward(&core, started.id);
+        let now = forward(&core, &poll, started.id);
         now.state == ForwardState::Ready && now.connections == 1
     })
     .await;
@@ -890,7 +909,7 @@ async fn a_mode_that_refuses_forwards_ends_them_and_sends_nothing() {
     core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
-    state(&core, started.id, "the forward fails", |state| {
+    state(&core, &poll, started.id, "the forward fails", |state| {
         matches!(state, ForwardState::Failed { error } if error.kind == ErrorKind::Permissions)
     })
     .await;
@@ -938,13 +957,14 @@ async fn a_mode_that_refuses_forwards_ends_them_and_sends_nothing() {
         .unwrap();
     state(
         &core,
+        &poll,
         started.id,
         "the lifted refusal leaves it waiting",
         |state| *state == ForwardState::Restored,
     )
     .await;
     answered(started.local).await;
-    assert_eq!(forward(&core, started.id).state, ForwardState::Ready);
+    assert_eq!(forward(&core, &poll, started.id).state, ForwardState::Ready);
     let (ended, under_way) = cluster.portforwards().await;
     assert!(ended + under_way > before, "it sends again once allowed");
     cluster.delete().await;

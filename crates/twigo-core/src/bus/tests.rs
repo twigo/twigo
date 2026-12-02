@@ -23,7 +23,7 @@ use super::{
 use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
 use crate::testing::{Script, TestCore};
-use crate::{Core, ShellFrame, Started};
+use crate::{Core, ShellFrame, Started, Window, Windows};
 
 const KUBECONFIG: &str = "
 clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]
@@ -33,15 +33,15 @@ contexts:
   context: { cluster: c, user: u }
 ";
 
-async fn running(dir: &Path) -> Started {
+async fn running(dir: &Path) -> (Started, Windows) {
     marked(TestCore::new(dir).kubeconfig(KUBECONFIG)).await
 }
 
-async fn marked(core: TestCore) -> Started {
+async fn marked(core: TestCore) -> (Started, Windows) {
     core.mark("kind-a", Environment::Local).started().await
 }
 
-fn running_with(dir: &Path, text: &str) -> Started {
+fn running_with(dir: &Path, text: &str) -> (Started, Windows) {
     TestCore::new(dir).kubeconfig(text).start()
 }
 
@@ -106,7 +106,7 @@ fn events() -> (
 
 async fn execute(
     core: &Core,
-    window: &str,
+    window: &Window,
     plan: PlanId,
     typed: Option<&str>,
 ) -> Result<(), ErrorCode> {
@@ -850,14 +850,15 @@ const CONFIG_MAP: &str =
 #[tokio::test]
 async fn a_namespace_that_makes_no_uri_is_escaped_into_its_segment() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let (core, windows) = running(dir.path()).await;
+    let window = windows.open("main");
     let space = core.state.open_space("kind-a").id;
     let request = PlanRequest::Trigger {
         space,
         namespace: "a b".to_owned(),
         name: "backup".to_owned(),
     };
-    let refused = core.command_plan("main", request).await.unwrap_err();
+    let refused = core.command_plan(&window, request).await.unwrap_err();
     assert_eq!(
         refused.code,
         ErrorCode::ConnectRefused,
@@ -869,12 +870,13 @@ async fn a_namespace_that_makes_no_uri_is_escaped_into_its_segment() {
 #[tokio::test]
 async fn a_reload_drops_the_plans_the_core_kept_for_its_page() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let (core, windows) = running(dir.path()).await;
+    let _first = windows.open("main");
     core.catalog.contexts().await;
     let plan = new_plan(&core.bus, "main", Risk::Lasting, &Runs::default());
-    core.drop_window("main");
+    let reloaded = windows.open("main");
     assert_eq!(
-        execute(&core, "main", plan.id, None).await,
+        execute(&core, &reloaded, plan.id, None).await,
         Err(ErrorCode::BusNotWaiting)
     );
 }
@@ -887,16 +889,18 @@ async fn a_delete_whose_read_waited_across_an_edit_of_its_context_never_runs() {
         |line| line.starts_with("GET "),
     );
     let kubeconfig = KUBECONFIG;
-    let core = marked(
+    let (core, windows) = marked(
         TestCore::new(dir.path())
             .kubeconfig(kubeconfig)
             .serving(server.pipe()),
     )
     .await;
+    let window = windows.open("main");
     let mut contexts = core.catalog.subscribe();
     let space = core.state.open_space("kind-a").id;
     let planning = tokio::spawn({
         let core = Arc::clone(&core);
+        let window = Arc::clone(&window);
         async move {
             let target = twigo_ipc::ResourceRef {
                 gvr: twigo_ipc::Gvr {
@@ -912,7 +916,7 @@ async fn a_delete_whose_read_waited_across_an_edit_of_its_context_never_runs() {
                 space,
                 targets: vec![target],
             };
-            core.command_plan("main", request).await
+            core.command_plan(&window, request).await
         }
     });
     until("the plan's read reaches the server", || {
@@ -939,7 +943,7 @@ async fn a_delete_whose_read_waited_across_an_edit_of_its_context_never_runs() {
     let plan = planning.await.unwrap().unwrap();
 
     assert_eq!(
-        execute(&core, "main", plan.id, None).await,
+        execute(&core, &window, plan.id, None).await,
         Err(ErrorCode::ActionClusterChanged)
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -986,12 +990,13 @@ async fn a_scale_that_lost_to_another_write_reads_again_and_its_undo_holds_to_it
         _ => (404, r#"{"kind":"Status","apiVersion":"v1","code":404}"#),
     });
     let dir = tempfile::tempdir().unwrap();
-    let core = marked(
+    let (core, windows) = marked(
         TestCore::new(dir.path())
             .kubeconfig(KUBECONFIG)
             .serving(server.pipe()),
     )
     .await;
+    let window = windows.open("main");
     let space = core.state.open_space("kind-a").id;
     let target = twigo_ipc::ResourceRef {
         gvr: twigo_ipc::Gvr {
@@ -1008,11 +1013,11 @@ async fn a_scale_that_lost_to_another_write_reads_again_and_its_undo_holds_to_it
         target,
         replicas: 3,
     };
-    let plan = core.command_plan("main", request).await.unwrap();
+    let plan = core.command_plan(&window, request).await.unwrap();
     assert_eq!(plan.friction, Friction::AtOnce);
     let (told, send) = events();
     core.command_execute(
-        "main",
+        &window,
         Execute {
             plan: plan.id,
             typed: None,
@@ -1045,10 +1050,10 @@ async fn a_scale_that_lost_to_another_write_reads_again_and_its_undo_holds_to_it
     );
 
     let undo = twigo_ipc::PlanRequest::Undo { space };
-    let plan = core.command_plan("main", undo).await.unwrap();
+    let plan = core.command_plan(&window, undo).await.unwrap();
     let (told, send) = events();
     core.command_execute(
-        "main",
+        &window,
         Execute {
             plan: plan.id,
             typed: None,
@@ -1067,15 +1072,15 @@ async fn a_scale_that_lost_to_another_write_reads_again_and_its_undo_holds_to_it
     );
 }
 
-async fn scripted_core(server: &Script, dir: &Path) -> (Started, String) {
-    let core = marked(
+async fn scripted_core(server: &Script, dir: &Path) -> (Started, Arc<Window>, String) {
+    let (core, windows) = marked(
         TestCore::new(dir)
             .kubeconfig(KUBECONFIG)
             .serving(server.pipe()),
     )
     .await;
     let space = core.state.open_space("kind-a").id;
-    (core, space)
+    (core, windows.open("main"), space)
 }
 
 fn object(group: &str, resource: &str, name: &str) -> twigo_ipc::ResourceRef {
@@ -1091,9 +1096,9 @@ fn object(group: &str, resource: &str, name: &str) -> twigo_ipc::ResourceRef {
     }
 }
 
-async fn ran(core: &Core, plan: PlanId) -> Vec<OperationEvent> {
+async fn ran(core: &Core, window: &Window, plan: PlanId) -> Vec<OperationEvent> {
     let (told, send) = events();
-    core.command_execute("main", Execute { plan, typed: None }, send)
+    core.command_execute(window, Execute { plan, typed: None }, send)
         .await
         .unwrap();
     until("the run ends", || !told.lock().unwrap().is_empty()).await;
@@ -1121,13 +1126,13 @@ async fn a_custom_resource_that_left_its_replicas_unset_is_scaled_without_an_und
         _ => (404, r#"{"kind":"Status","apiVersion":"v1","code":404}"#),
     });
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = scripted_core(&server, dir.path()).await;
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
     let request = twigo_ipc::PlanRequest::Scale {
         space: space.clone(),
         target: object("example.com", "widgets", "w"),
         replicas: 3,
     };
-    let plan = core.command_plan("main", request).await.unwrap();
+    let plan = core.command_plan(&window, request).await.unwrap();
     assert_eq!(plan.friction, Friction::Confirm);
     assert!(!plan.destructive);
     assert_eq!(
@@ -1135,7 +1140,7 @@ async fn a_custom_resource_that_left_its_replicas_unset_is_scaled_without_an_und
         ["Twigo cannot tell its replicas at 0 from replicas left unset, so it offers no undo."]
     );
     assert_eq!(
-        ran(&core, plan.id).await,
+        ran(&core, &window, plan.id).await,
         [OperationEvent::Done {
             text: "Scaled widget w to 3".to_owned(),
             undo_until: None,
@@ -1146,10 +1151,10 @@ async fn a_custom_resource_that_left_its_replicas_unset_is_scaled_without_an_und
         target: object("example.com", "widgets", "w"),
         replicas: 0,
     };
-    let plan = core.command_plan("main", request).await.unwrap();
+    let plan = core.command_plan(&window, request).await.unwrap();
     assert_eq!(plan.friction, Friction::Confirm);
     assert_eq!(
-        ran(&core, plan.id).await,
+        ran(&core, &window, plan.id).await,
         [OperationEvent::Done {
             text: "Scaled widget w to 0".to_owned(),
             undo_until: None,
@@ -1186,15 +1191,18 @@ async fn a_job_that_ended_since_its_plan_is_neither_suspended_nor_put_back() {
         _ => (404, r#"{"kind":"Status","apiVersion":"v1","code":404}"#),
     });
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = scripted_core(&server, dir.path()).await;
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
     let suspend = |name: &str, suspend| twigo_ipc::PlanRequest::Suspend {
         space: space.clone(),
         target: object("batch", "jobs", name),
         suspend,
     };
 
-    let plan = core.command_plan("main", suspend("j", true)).await.unwrap();
-    let told = ran(&core, plan.id).await;
+    let plan = core
+        .command_plan(&window, suspend("j", true))
+        .await
+        .unwrap();
+    let told = ran(&core, &window, plan.id).await;
     let [OperationEvent::Failed { error }] = told.as_slice() else {
         panic!("{told:?}");
     };
@@ -1208,10 +1216,10 @@ async fn a_job_that_ended_since_its_plan_is_neither_suspended_nor_put_back() {
     );
 
     let plan = core
-        .command_plan("main", suspend("r", false))
+        .command_plan(&window, suspend("r", false))
         .await
         .unwrap();
-    let told = ran(&core, plan.id).await;
+    let told = ran(&core, &window, plan.id).await;
     assert!(
         matches!(
             told.as_slice(),
@@ -1225,7 +1233,7 @@ async fn a_job_that_ended_since_its_plan_is_neither_suspended_nor_put_back() {
     let undo = twigo_ipc::PlanRequest::Undo {
         space: space.clone(),
     };
-    let refused = core.command_plan("main", undo).await.unwrap_err();
+    let refused = core.command_plan(&window, undo).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::ActionObjectChanged);
 }
 
@@ -1282,7 +1290,8 @@ fn revert() -> Revert {
 #[tokio::test]
 async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_preview_and_its_plan() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let (core, windows) = running(dir.path()).await;
+    let window = windows.open("main");
     core.catalog.contexts().await;
     core.state.open_space("kind-a");
     let object = previewed("m");
@@ -1298,7 +1307,7 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
 
     let refused = core
         .apply_preview(
-            "main",
+            &window,
             twigo_ipc::ApplyRequest {
                 space: "kind-a".to_owned(),
                 opened: None,
@@ -1319,11 +1328,11 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
         "the older preview is gone"
     );
     assert_eq!(
-        execute(&core, "main", waiting_after.id, None).await,
+        execute(&core, &window, waiting_after.id, None).await,
         Err(ErrorCode::BusNotWaiting)
     );
     assert_eq!(
-        execute(&core, "main", waiting.id, None).await,
+        execute(&core, &window, waiting.id, None).await,
         Err(ErrorCode::BusNotWaiting)
     );
 }
@@ -1335,13 +1344,16 @@ const SERVES_NO_GROUP: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"a
 const SERVES_GADGETS: &str = r#"{"kind":"APIGroupDiscoveryList","apiVersion":"apidiscovery.k8s.io/v2","metadata":{},"items":[{"metadata":{"name":"example.com"},"versions":[{"version":"v1","freshness":"Current","resources":[{"resource":"gadgets","responseKind":{"group":"example.com","version":"v1","kind":"Gadget"},"scope":"Namespaced","verbs":["get","list","patch"]}]}]}]}"#;
 const NOT_FOUND: &str = r#"{"kind":"Status","apiVersion":"v1","code":404}"#;
 
-async fn followed(server: &Script, dir: &Path) -> (Started, String, Resources, Discovered) {
-    let (core, space) = scripted_core(server, dir).await;
+async fn followed(
+    server: &Script,
+    dir: &Path,
+) -> (Started, Arc<Window>, String, Resources, Discovered) {
+    let (core, window, space) = scripted_core(server, dir).await;
     let mut followed = core.follow_resources(&space).await.unwrap();
     loop {
         match followed.next().await.expect("the follower answers") {
             Discovered::Pending { .. } => {}
-            answer => return (core, space, followed, answer),
+            answer => return (core, window, space, followed, answer),
         }
     }
 }
@@ -1380,13 +1392,13 @@ async fn a_preview_of_a_kind_its_space_follows_fetches_no_discovery_of_its_own()
         _ => (404, NOT_FOUND),
     });
     let dir = tempfile::tempdir().unwrap();
-    let (core, space, _followed, answer) = followed(&server, dir.path()).await;
+    let (core, window, space, _followed, answer) = followed(&server, dir.path()).await;
     assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
     let before = discovered(&server);
     assert_eq!(before, 2);
 
     let answer = core
-        .apply_preview("main", manifest(&space, "v1", "ConfigMap"))
+        .apply_preview(&window, manifest(&space, "v1", "ConfigMap"))
         .await;
     assert!(
         read(&server, "GET /api/v1/namespaces/a/configmaps/m"),
@@ -1404,11 +1416,11 @@ async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
         _ => (404, NOT_FOUND),
     });
     let dir = tempfile::tempdir().unwrap();
-    let (core, space, _followed, answer) = followed(&server, dir.path()).await;
+    let (core, window, space, _followed, answer) = followed(&server, dir.path()).await;
     assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
 
     let answer = core
-        .apply_preview("main", manifest(&space, "example.com/v1", "Gadget"))
+        .apply_preview(&window, manifest(&space, "example.com/v1", "Gadget"))
         .await;
     assert!(
         read(&server, "GET /apis/example.com/v1/namespaces/a/gadgets/m"),
@@ -1429,14 +1441,14 @@ async fn the_first_preview_after_a_sign_in_answers_from_the_cluster_and_not_the_
         _ => (404, NOT_FOUND),
     });
     let dir = tempfile::tempdir().unwrap();
-    let (core, space, _followed, answer) = followed(&server, dir.path()).await;
+    let (core, window, space, _followed, answer) = followed(&server, dir.path()).await;
     let Discovered::Failed { error } = answer else {
         panic!("{answer:?}");
     };
     assert_eq!(error.kind, ErrorKind::Unauthorized);
 
     let answer = core
-        .apply_preview("main", manifest(&space, "v1", "ConfigMap"))
+        .apply_preview(&window, manifest(&space, "v1", "ConfigMap"))
         .await;
     assert!(
         read(&server, "GET /api/v1/namespaces/a/configmaps/m"),
@@ -1471,7 +1483,7 @@ fn sessions(server: &Script) -> Vec<String> {
         .collect()
 }
 
-fn over_server(dir: &Path, server: &Script) -> Started {
+fn over_server(dir: &Path, server: &Script) -> (Started, Windows) {
     TestCore::new(dir)
         .kubeconfig(
             "
@@ -1504,20 +1516,28 @@ fn shell_of(kind: ShellKind) -> PlanRequest {
     }
 }
 
-async fn plan_shell(core: &Core, kind: ShellKind) -> Result<twigo_ipc::Plan, ErrorKind> {
-    core.command_plan("main", shell_of(kind))
+async fn plan_shell(
+    core: &Core,
+    window: &Window,
+    kind: ShellKind,
+) -> Result<twigo_ipc::Plan, ErrorKind> {
+    core.command_plan(window, shell_of(kind))
         .await
         .map_err(|error| error.kind)
 }
 
-async fn parked(core: &Core, plan: PlanId) -> twigo_ipc::SubscriptionId {
-    answered(core, plan).await.0
+async fn parked(core: &Core, window: &Window, plan: PlanId) -> twigo_ipc::SubscriptionId {
+    answered(core, window, plan).await.0
 }
 
-async fn answered(core: &Core, plan: PlanId) -> (twigo_ipc::SubscriptionId, bool, bool) {
+async fn answered(
+    core: &Core,
+    window: &Window,
+    plan: PlanId,
+) -> (twigo_ipc::SubscriptionId, bool, bool) {
     let (told, send) = events();
     let request = Execute { plan, typed: None };
-    core.command_execute("main", request, send).await.unwrap();
+    core.command_execute(window, request, send).await.unwrap();
     let mut session = None;
     until("the run answers a session", || {
         session = told.lock().unwrap().iter().find_map(|event| match event {
@@ -1530,25 +1550,25 @@ async fn answered(core: &Core, plan: PlanId) -> (twigo_ipc::SubscriptionId, bool
     session.unwrap()
 }
 
-async fn opened(core: &Core, id: twigo_ipc::SubscriptionId) -> Arc<Mutex<Vec<ShellEvent>>> {
+async fn opened(window: &Window, id: twigo_ipc::SubscriptionId) -> Arc<Mutex<Vec<ShellEvent>>> {
     let told = Arc::new(Mutex::new(Vec::new()));
     let sent = Arc::clone(&told);
-    core.shell_open(
-        "main",
-        twigo_ipc::OpenShell {
-            id,
-            cols: 80,
-            rows: 24,
-        },
-        move |frame| {
-            if let ShellFrame::Event(event) = frame {
-                sent.lock().unwrap().push(event);
-            }
-            true
-        },
-    )
-    .await
-    .unwrap();
+    window
+        .shell_open(
+            twigo_ipc::OpenShell {
+                id,
+                cols: 80,
+                rows: 24,
+            },
+            move |frame| {
+                if let ShellFrame::Event(event) = frame {
+                    sent.lock().unwrap().push(event);
+                }
+                true
+            },
+        )
+        .await
+        .unwrap();
     told
 }
 
@@ -1580,9 +1600,10 @@ fn set_mode(mode: Mode) -> PlanRequest {
 #[tokio::test]
 async fn lowering_protection_asks_for_the_name_and_the_log_records_the_change_once() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     let plan = core
-        .command_plan("main", set_mode(Mode::ReadWrite))
+        .command_plan(&window, set_mode(Mode::ReadWrite))
         .await
         .unwrap();
     let typed = Friction::Typed {
@@ -1598,12 +1619,12 @@ async fn lowering_protection_asks_for_the_name_and_the_log_records_the_change_on
     assert!(plan.affected.is_empty());
 
     assert_eq!(
-        execute(&core, "main", plan.id, None).await,
+        execute(&core, &window, plan.id, None).await,
         Err(ErrorCode::ConfirmNameMismatch)
     );
     assert_eq!(core.policy.access("kind-prod").mode, Mode::ReadOnly);
     let plan = core
-        .command_plan("main", set_mode(Mode::ReadWrite))
+        .command_plan(&window, set_mode(Mode::ReadWrite))
         .await
         .unwrap();
     let (events, send) = events();
@@ -1611,7 +1632,7 @@ async fn lowering_protection_asks_for_the_name_and_the_log_records_the_change_on
         plan: plan.id,
         typed: Some("kind-prod".to_owned()),
     };
-    core.command_execute("main", request, send).await.unwrap();
+    core.command_execute(&window, request, send).await.unwrap();
     assert_eq!(
         *events.lock().unwrap(),
         [OperationEvent::Done {
@@ -1634,15 +1655,15 @@ async fn lowering_protection_asks_for_the_name_and_the_log_records_the_change_on
     );
 
     let tighten = core
-        .command_plan("main", set_mode(Mode::ReadOnly))
+        .command_plan(&window, set_mode(Mode::ReadOnly))
         .await
         .unwrap();
     assert_eq!(tighten.friction, Friction::AtOnce);
-    execute(&core, "main", tighten.id, None).await.unwrap();
+    execute(&core, &window, tighten.id, None).await.unwrap();
     let unlock = PlanRequest::Unlock {
         context: "kind-prod".to_owned(),
     };
-    let unlock = core.command_plan("main", unlock).await.unwrap();
+    let unlock = core.command_plan(&window, unlock).await.unwrap();
     assert_eq!(unlock.friction, Friction::Confirm);
     assert_eq!(unlock.confirm, "Unlock for 15 minutes");
 }
@@ -1651,13 +1672,14 @@ async fn lowering_protection_asks_for_the_name_and_the_log_records_the_change_on
 async fn clearing_a_mark_asks_for_the_name_so_two_steps_lower_no_more_than_one() {
     let dir = tempfile::tempdir().unwrap();
     let staging = PRODUCTION.replace("environment: production", "environment: staging");
-    let core = running_with(dir.path(), &staging);
+    let (core, windows) = running_with(dir.path(), &staging);
+    let window = windows.open("main");
     core.catalog.contexts().await;
     let clear = || PlanRequest::SetEnvironment {
         context: "kind-prod".to_owned(),
         environment: None,
     };
-    let plan = core.command_plan("main", clear()).await.unwrap();
+    let plan = core.command_plan(&window, clear()).await.unwrap();
     assert_eq!(
         plan.context.as_ref().map(|context| context.mode),
         Some(Mode::Guarded)
@@ -1669,7 +1691,7 @@ async fn clearing_a_mark_asks_for_the_name_so_two_steps_lower_no_more_than_one()
         }
     );
     assert_eq!(
-        execute(&core, "main", plan.id, None).await,
+        execute(&core, &window, plan.id, None).await,
         Err(ErrorCode::ConfirmNameMismatch)
     );
     assert_eq!(
@@ -1679,13 +1701,13 @@ async fn clearing_a_mark_asks_for_the_name_so_two_steps_lower_no_more_than_one()
         }
     );
 
-    let plan = core.command_plan("main", clear()).await.unwrap();
-    execute(&core, "main", plan.id, Some("kind-prod"))
+    let plan = core.command_plan(&window, clear()).await.unwrap();
+    execute(&core, &window, plan.id, Some("kind-prod"))
         .await
         .unwrap();
     assert_eq!(core.policy.access("kind-prod").source, ModeSource::Unmarked);
     let open = core
-        .command_plan("main", set_mode(Mode::ReadWrite))
+        .command_plan(&window, set_mode(Mode::ReadWrite))
         .await
         .unwrap();
     assert_eq!(open.friction, Friction::AtOnce);
@@ -1694,12 +1716,13 @@ async fn clearing_a_mark_asks_for_the_name_so_two_steps_lower_no_more_than_one()
 #[tokio::test]
 async fn the_line_of_a_change_of_protection_keeps_its_bytes() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     let plan = core
-        .command_plan("main", set_mode(Mode::ReadWrite))
+        .command_plan(&window, set_mode(Mode::ReadWrite))
         .await
         .unwrap();
-    execute(&core, "main", plan.id, Some("kind-prod"))
+    execute(&core, &window, plan.id, Some("kind-prod"))
         .await
         .unwrap();
     let production = r#"{"kind":"environment","environment":"production"}"#;
@@ -1714,15 +1737,16 @@ async fn the_line_of_a_change_of_protection_keeps_its_bytes() {
 #[tokio::test]
 async fn a_protection_plan_runs_only_while_the_context_stands_as_it_was_planned() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     let plan = core
-        .command_plan("main", set_mode(Mode::ReadWrite))
+        .command_plan(&window, set_mode(Mode::ReadWrite))
         .await
         .unwrap();
     core.policy.unlock("kind-prod").unwrap();
     let unlocked = core.policy.access("kind-prod");
     assert_eq!(
-        execute(&core, "main", plan.id, Some("kind-prod")).await,
+        execute(&core, &window, plan.id, Some("kind-prod")).await,
         Err(ErrorCode::PolicyChanged)
     );
     assert_eq!(core.policy.access("kind-prod"), unlocked);
@@ -1750,12 +1774,13 @@ fn kept(dir: &Path) -> Value {
 #[tokio::test]
 async fn a_choice_is_kept_in_the_protection_file_through_a_restart_and_a_state_set_aside() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     let plan = core
-        .command_plan("main", set_mode(Mode::ReadWrite))
+        .command_plan(&window, set_mode(Mode::ReadWrite))
         .await
         .unwrap();
-    execute(&core, "main", plan.id, Some("kind-prod"))
+    execute(&core, &window, plan.id, Some("kind-prod"))
         .await
         .unwrap();
     core.state.open_space("kind-prod");
@@ -1773,7 +1798,7 @@ async fn a_choice_is_kept_in_the_protection_file_through_a_restart_and_a_state_s
         let access = core.policy.access("kind-prod");
         (access.mode, access.source)
     };
-    let restarted = running_with(dir.path(), PRODUCTION);
+    let (restarted, _) = running_with(dir.path(), PRODUCTION);
     restarted.catalog.contexts().await;
     let held = chosen(&restarted);
     assert_eq!(held.0, Mode::ReadWrite);
@@ -1781,7 +1806,7 @@ async fn a_choice_is_kept_in_the_protection_file_through_a_restart_and_a_state_s
     drop(restarted);
 
     std::fs::write(dir.path().join("state.json"), "{ not json").unwrap();
-    let set_aside = running_with(dir.path(), PRODUCTION);
+    let (set_aside, _) = running_with(dir.path(), PRODUCTION);
     set_aside.catalog.contexts().await;
     assert!(set_aside.state.spaces().is_empty());
     assert!(dir.path().join("state.json.unreadable").exists());
@@ -1802,7 +1827,8 @@ async fn a_protection_file_that_cannot_be_read_refuses_a_plan_with_its_code_and_
     let _unreadable = UNREADABLE.lock().await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("protection.json"), "{ not json").unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     core.catalog.contexts().await;
     let access = core.policy.access("kind-prod");
     assert_eq!(access.mode, Mode::ReadOnly);
@@ -1811,7 +1837,7 @@ async fn a_protection_file_that_cannot_be_read_refuses_a_plan_with_its_code_and_
         "{access:?}"
     );
     let refused = core
-        .command_plan("main", set_mode(Mode::ReadOnly))
+        .command_plan(&window, set_mode(Mode::ReadOnly))
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::ProtectionUnreadable);
@@ -1832,7 +1858,8 @@ async fn starting_over_asks_for_the_file_s_name_on_no_context_and_its_run_record
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("protection.json");
     std::fs::write(&path, "{ not json").unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     core.catalog.contexts().await;
     let ModeSource::ProtectionUnreadable { reason, .. } = core.policy.access("kind-prod").source
     else {
@@ -1841,7 +1868,7 @@ async fn starting_over_asks_for_the_file_s_name_on_no_context_and_its_run_record
     assert!(listed());
 
     let plan = core
-        .command_plan("main", PlanRequest::StartOver)
+        .command_plan(&window, PlanRequest::StartOver)
         .await
         .unwrap();
     let typed = Friction::Typed {
@@ -1855,14 +1882,14 @@ async fn starting_over_asks_for_the_file_s_name_on_no_context_and_its_run_record
         typed: Some("kind-prod".to_owned()),
     };
     let refused = core
-        .command_execute("main", request, send)
+        .command_execute(&window, request, send)
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::ConfirmNameMismatch);
     assert!(told.lock().unwrap().is_empty());
     assert!(path.exists());
     let plan = core
-        .command_plan("main", PlanRequest::StartOver)
+        .command_plan(&window, PlanRequest::StartOver)
         .await
         .unwrap();
     let file = path.display().to_string();
@@ -1883,7 +1910,7 @@ async fn starting_over_asks_for_the_file_s_name_on_no_context_and_its_run_record
         plan: plan.id,
         typed: Some("protection.json".to_owned()),
     };
-    core.command_execute("main", request, send).await.unwrap();
+    core.command_execute(&window, request, send).await.unwrap();
     assert!(matches!(
         told.lock().unwrap().as_slice(),
         [OperationEvent::Done { .. }]
@@ -1922,7 +1949,7 @@ async fn starting_over_asks_for_the_file_s_name_on_no_context_and_its_run_record
     );
 
     let refused = core
-        .command_plan("main", PlanRequest::StartOver)
+        .command_plan(&window, PlanRequest::StartOver)
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::ProtectionReadable);
@@ -1944,19 +1971,20 @@ async fn a_protection_file_restored_by_hand_refuses_a_start_over_at_plan_and_at_
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("protection.json");
     std::fs::write(&path, "{ not json").unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     core.catalog.contexts().await;
     let restored = r#"{"version": 1, "modes": {"kind-prod": "guarded"}, "environments": {}}"#;
 
     std::fs::write(&path, restored).unwrap();
     let refused = core
-        .command_plan("main", PlanRequest::StartOver)
+        .command_plan(&window, PlanRequest::StartOver)
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::ProtectionRestored);
     std::fs::write(&path, "{ not json").unwrap();
     let plan = core
-        .command_plan("main", PlanRequest::StartOver)
+        .command_plan(&window, PlanRequest::StartOver)
         .await
         .unwrap();
     std::fs::write(&path, restored).unwrap();
@@ -1966,7 +1994,7 @@ async fn a_protection_file_restored_by_hand_refuses_a_start_over_at_plan_and_at_
         typed: Some("protection.json".to_owned()),
     };
     let refused = core
-        .command_execute("main", request, send)
+        .command_execute(&window, request, send)
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::ProtectionRestored);
@@ -1994,7 +2022,8 @@ async fn a_protection_file_removed_by_hand_is_started_over_from_with_nothing_mov
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("protection.json");
     std::fs::write(&path, "{ not json").unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     core.catalog.contexts().await;
     let ModeSource::ProtectionUnreadable { reason, .. } = core.policy.access("kind-prod").source
     else {
@@ -2003,7 +2032,7 @@ async fn a_protection_file_removed_by_hand_is_started_over_from_with_nothing_mov
 
     std::fs::remove_file(&path).unwrap();
     let plan = core
-        .command_plan("main", PlanRequest::StartOver)
+        .command_plan(&window, PlanRequest::StartOver)
         .await
         .unwrap();
     assert!(
@@ -2019,7 +2048,7 @@ async fn a_protection_file_removed_by_hand_is_started_over_from_with_nothing_mov
         plan: plan.id,
         typed: Some("protection.json".to_owned()),
     };
-    core.command_execute("main", request, send).await.unwrap();
+    core.command_execute(&window, request, send).await.unwrap();
 
     assert!(matches!(
         told.lock().unwrap().as_slice(),
@@ -2048,9 +2077,10 @@ async fn a_protection_file_removed_by_hand_is_started_over_from_with_nothing_mov
 #[tokio::test]
 async fn a_choice_that_cannot_be_saved_is_refused_with_its_code_and_the_log_says_why() {
     let dir = tempfile::tempdir().unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     let plan = core
-        .command_plan("main", set_mode(Mode::ReadOnly))
+        .command_plan(&window, set_mode(Mode::ReadOnly))
         .await
         .unwrap();
     std::fs::create_dir(dir.path().join("protection.json")).unwrap();
@@ -2061,7 +2091,7 @@ async fn a_choice_that_cannot_be_saved_is_refused_with_its_code_and_the_log_says
         typed: None,
     };
     let refused = core
-        .command_execute("main", request, send)
+        .command_execute(&window, request, send)
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::ProtectionUnsaved);
@@ -2113,14 +2143,15 @@ fn configmap(name: &str) -> twigo_ipc::ResourceRef {
 async fn a_delete_in_read_only_leaves_a_refused_line_and_sends_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let server = pod_server(POD, false);
-    let core = over_server(dir.path(), &server);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
     in_mode(&core, Mode::ReadOnly).await;
     let space = core.state.open_space("kind-a").id;
     let request = PlanRequest::Delete {
         space,
         targets: vec![configmap("m")],
     };
-    let refused = core.command_plan("main", request).await.unwrap_err();
+    let refused = core.command_plan(&window, request).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Permissions);
     assert_eq!(server.lines(), Vec::<String>::new());
     assert_eq!(
@@ -2141,7 +2172,8 @@ async fn a_delete_in_read_only_leaves_a_refused_line_and_sends_nothing() {
 async fn a_command_on_a_context_nobody_marked_leaves_one_refused_line() {
     let dir = tempfile::tempdir().unwrap();
     let server = pod_server(POD, false);
-    let core = over_server(dir.path(), &server);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
     core.catalog.contexts().await;
     let space = core.state.open_space("kind-a").id;
     let several = PlanRequest::Delete {
@@ -2154,7 +2186,7 @@ async fn a_command_on_a_context_nobody_marked_leaves_one_refused_line() {
         unschedulable: true,
     };
     for request in [several, cordon] {
-        let refused = core.command_plan("main", request).await.unwrap_err();
+        let refused = core.command_plan(&window, request).await.unwrap_err();
         assert_eq!(refused.blocked.unwrap().reason, BlockReason::Unmarked);
     }
     assert_eq!(server.lines(), Vec::<String>::new());
@@ -2183,9 +2215,10 @@ async fn a_mode_the_policy_file_sets_leaves_a_refused_line() {
         r#"{"contexts": {"kind-prod": "read-only"}}"#,
     )
     .unwrap();
-    let core = running_with(dir.path(), PRODUCTION);
+    let (core, windows) = running_with(dir.path(), PRODUCTION);
+    let window = windows.open("main");
     let refused = core
-        .command_plan("main", set_mode(Mode::ReadWrite))
+        .command_plan(&window, set_mode(Mode::ReadWrite))
         .await
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Permissions);
@@ -2203,11 +2236,15 @@ async fn a_mode_the_policy_file_sets_leaves_a_refused_line() {
 async fn a_shell_on_a_context_nobody_marked_is_refused_before_anything_is_asked() {
     let dir = tempfile::tempdir().unwrap();
     let server = pod_server(POD, false);
-    let core = over_server(dir.path(), &server);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
     core.catalog.contexts().await;
     core.state.open_space("kind-a");
     for kind in [ShellKind::Shell, ShellKind::Attach] {
-        let refused = core.command_plan("main", shell_of(kind)).await.unwrap_err();
+        let refused = core
+            .command_plan(&window, shell_of(kind))
+            .await
+            .unwrap_err();
         assert_eq!(
             refused.blocked.unwrap().reason,
             twigo_ipc::BlockReason::Unmarked,
@@ -2222,14 +2259,19 @@ async fn a_shell_on_a_context_nobody_marked_is_refused_before_anything_is_asked(
 async fn read_only_refuses_a_shell_before_anything_is_asked_and_nothing_reaches_the_server() {
     let dir = tempfile::tempdir().unwrap();
     let server = pod_server(POD, false);
-    let core = over_server(dir.path(), &server);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
     in_mode(&core, Mode::ReadOnly).await;
     assert_eq!(
-        plan_shell(&core, ShellKind::Shell).await.unwrap_err(),
+        plan_shell(&core, &window, ShellKind::Shell)
+            .await
+            .unwrap_err(),
         ErrorKind::Permissions
     );
     assert_eq!(
-        plan_shell(&core, ShellKind::Attach).await.unwrap_err(),
+        plan_shell(&core, &window, ShellKind::Attach)
+            .await
+            .unwrap_err(),
         ErrorKind::Permissions
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2241,9 +2283,10 @@ async fn guarded_needs_the_confirmation_and_connects_only_once_opened() {
     let events = twigo_log::capture();
     let dir = tempfile::tempdir().unwrap();
     let server = pod_server(POD, false);
-    let core = over_server(dir.path(), &server);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
     in_mode(&core, Mode::Guarded).await;
-    let plan = plan_shell(&core, ShellKind::Shell).await.unwrap();
+    let plan = plan_shell(&core, &window, ShellKind::Shell).await.unwrap();
     assert_eq!(plan.friction, Friction::Confirm);
     assert_eq!(
         plan.command_line.as_deref(),
@@ -2257,14 +2300,14 @@ async fn guarded_needs_the_confirmation_and_connects_only_once_opened() {
         "nothing before the run"
     );
 
-    let id = parked(&core, plan.id).await;
+    let id = parked(&core, &window, plan.id).await;
     assert_eq!(
         server.lines(),
         Vec::<String>::new(),
         "parked, not connected"
     );
 
-    let told = opened(&core, id).await;
+    let told = opened(&window, id).await;
     until("the upgrade is refused", || ended(&told).is_some()).await;
     let exec = sessions(&server);
     assert_eq!(exec.len(), 1, "{exec:?}");
@@ -2276,7 +2319,7 @@ async fn guarded_needs_the_confirmation_and_connects_only_once_opened() {
         panic!("{:?}", told.lock().unwrap());
     };
     assert_eq!(error.code, ErrorCode::ServerForbidden);
-    core.shell_close("main", id).unwrap();
+    window.shell_close(id).unwrap();
 
     let lines = events.lines();
     let [event] = lines
@@ -2293,21 +2336,25 @@ async fn guarded_needs_the_confirmation_and_connects_only_once_opened() {
 async fn read_write_runs_a_shell_at_once_and_attach_takes_the_containers_stdin_and_tty() {
     let dir = tempfile::tempdir().unwrap();
     let server = pod_server(POD, false);
-    let core = over_server(dir.path(), &server);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
     in_mode(&core, Mode::ReadWrite).await;
     assert_eq!(
-        plan_shell(&core, ShellKind::Shell).await.unwrap().friction,
+        plan_shell(&core, &window, ShellKind::Shell)
+            .await
+            .unwrap()
+            .friction,
         Friction::AtOnce
     );
 
-    let attach = plan_shell(&core, ShellKind::Attach).await.unwrap();
+    let attach = plan_shell(&core, &window, ShellKind::Attach).await.unwrap();
     assert_eq!(attach.friction, Friction::AtOnce);
     assert_eq!(
         attach.command_line.as_deref(),
         Some("kubectl --context kind-a attach -it web-1 -n shop -c app"),
     );
-    let id = parked(&core, attach.id).await;
-    let told = opened(&core, id).await;
+    let id = parked(&core, &window, attach.id).await;
+    let told = opened(&window, id).await;
     until("the attach is refused", || ended(&told).is_some()).await;
     let sessions = sessions(&server);
     assert_eq!(sessions.len(), 1, "{sessions:?}");
@@ -2323,9 +2370,10 @@ async fn an_attach_plan_says_whether_what_you_type_reaches_the_process() {
     let consequences = |pod: &'static str| async move {
         let dir = tempfile::tempdir().unwrap();
         let _server = pod_server(pod, false);
-        let core = over_server(dir.path(), &_server);
+        let (core, windows) = over_server(dir.path(), &_server);
+        let window = windows.open("main");
         in_mode(&core, Mode::ReadWrite).await;
-        plan_shell(&core, ShellKind::Attach)
+        plan_shell(&core, &window, ShellKind::Attach)
             .await
             .unwrap()
             .consequences
@@ -2345,10 +2393,11 @@ async fn a_run_answers_whether_its_session_has_a_terminal_and_takes_stdin() {
     let shape = |pod: &'static str, kind: ShellKind| async move {
         let dir = tempfile::tempdir().unwrap();
         let _server = pod_server(pod, false);
-        let core = over_server(dir.path(), &_server);
+        let (core, windows) = over_server(dir.path(), &_server);
+        let window = windows.open("main");
         in_mode(&core, Mode::ReadWrite).await;
-        let plan = plan_shell(&core, kind).await.unwrap();
-        let (_, tty, stdin) = answered(&core, plan.id).await;
+        let plan = plan_shell(&core, &window, kind).await.unwrap();
+        let (_, tty, stdin) = answered(&core, &window, plan.id).await;
         (tty, stdin)
     };
     assert_eq!(shape(POD, ShellKind::Attach).await, (true, true));
@@ -2360,15 +2409,16 @@ async fn a_run_answers_whether_its_session_has_a_terminal_and_takes_stdin() {
 async fn a_shell_never_starts_a_context_turned_read_only_after_its_plan_ran() {
     let dir = tempfile::tempdir().unwrap();
     let server = pod_server(POD, false);
-    let core = over_server(dir.path(), &server);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
     in_mode(&core, Mode::Guarded).await;
-    let plan = plan_shell(&core, ShellKind::Shell).await.unwrap();
-    let id = parked(&core, plan.id).await;
+    let plan = plan_shell(&core, &window, ShellKind::Shell).await.unwrap();
+    let id = parked(&core, &window, plan.id).await;
     core.policy
         .set_mode("kind-a", Some(Mode::ReadOnly))
         .unwrap();
 
-    let told = opened(&core, id).await;
+    let told = opened(&window, id).await;
     until("it ends visibly", || ended(&told).is_some()).await;
     assert_eq!(ended(&told), Some(ShellEnd::Relocked));
     assert_eq!(sessions(&server), Vec::<String>::new());
@@ -2378,11 +2428,12 @@ async fn a_shell_never_starts_a_context_turned_read_only_after_its_plan_ran() {
 async fn a_relock_ends_a_session_whose_upgrade_is_under_way() {
     let dir = tempfile::tempdir().unwrap();
     let server = pod_server(POD, true);
-    let core = over_server(dir.path(), &server);
+    let (core, windows) = over_server(dir.path(), &server);
+    let window = windows.open("main");
     in_mode(&core, Mode::Guarded).await;
-    let plan = plan_shell(&core, ShellKind::Shell).await.unwrap();
-    let id = parked(&core, plan.id).await;
-    let told = opened(&core, id).await;
+    let plan = plan_shell(&core, &window, ShellKind::Shell).await.unwrap();
+    let id = parked(&core, &window, plan.id).await;
+    let told = opened(&window, id).await;
     until("it asks for the upgrade", || !sessions(&server).is_empty()).await;
     assert_eq!(ended(&told), None);
 
@@ -2397,23 +2448,26 @@ async fn a_relock_ends_a_session_whose_upgrade_is_under_way() {
 async fn a_session_goes_with_its_window_and_with_shell_close() {
     let dir = tempfile::tempdir().unwrap();
     let _server = pod_server(POD, false);
-    let core = over_server(dir.path(), &_server);
+    let (core, windows) = over_server(dir.path(), &_server);
+    let window = windows.open("main");
     in_mode(&core, Mode::ReadWrite).await;
-    let plan = plan_shell(&core, ShellKind::Shell).await.unwrap();
-    let id = parked(&core, plan.id).await;
-    core.shell_close("main", id).unwrap();
+    let plan = plan_shell(&core, &window, ShellKind::Shell).await.unwrap();
+    let id = parked(&core, &window, plan.id).await;
+    window.shell_close(id).unwrap();
     assert_eq!(
-        core.shell_ack("main", twigo_ipc::ShellAck { id, bytes: 1 })
+        window
+            .shell_ack(twigo_ipc::ShellAck { id, bytes: 1 })
             .unwrap_err()
             .kind,
         ErrorKind::NotFound
     );
 
-    let plan = plan_shell(&core, ShellKind::Shell).await.unwrap();
-    let id = parked(&core, plan.id).await;
-    core.drop_window("main");
+    let plan = plan_shell(&core, &window, ShellKind::Shell).await.unwrap();
+    let id = parked(&core, &window, plan.id).await;
+    windows.open("main");
     assert_eq!(
-        core.shell_ack("main", twigo_ipc::ShellAck { id, bytes: 1 })
+        window
+            .shell_ack(twigo_ipc::ShellAck { id, bytes: 1 })
             .unwrap_err()
             .kind,
         ErrorKind::NotFound
@@ -2448,12 +2502,12 @@ async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_a
         _ => (404, r#"{"kind":"Status","apiVersion":"v1","code":404}"#),
     });
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = scripted_core(&server, dir.path()).await;
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
     let request = PlanRequest::Delete {
         space,
         targets: vec![configmap("m1"), configmap("m2")],
     };
-    let plan = core.command_plan("main", request).await.unwrap();
+    let plan = core.command_plan(&window, request).await.unwrap();
     let typed = match &plan.friction {
         Friction::Typed { text } => Some(text.clone()),
         _ => None,
@@ -2463,14 +2517,14 @@ async fn a_stopped_delete_s_ended_line_holds_its_sentence_and_the_failed_codes_a
         plan: plan.id,
         typed,
     };
-    core.command_execute("main", execute, send).await.unwrap();
+    core.command_execute(&window, execute, send).await.unwrap();
     until("it waits for the second to go", || {
         told.lock().unwrap().iter().any(|event| {
             matches!(event, OperationEvent::Running { text } if text.starts_with("Waiting for 1 of"))
         })
     })
     .await;
-    core.command_cancel("main", plan.id);
+    core.command_cancel(&window, plan.id);
     until("the run's end is logged", || {
         dir.path().join("audit.jsonl").exists()
             && audit(dir.path())

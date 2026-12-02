@@ -20,7 +20,7 @@ use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, State, Webview, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use twigo_core::{Core, PolicyFile, ShellFrame};
+use twigo_core::{Core, PolicyFile, ShellFrame, Window, Windows};
 use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed, ApplyRequest,
     ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions, ContextAuth,
@@ -160,10 +160,11 @@ async fn shell_environment_retry(app: State<'_, App>) -> Result<(), IpcError> {
     .await
 }
 
-/// The core and the followers of its catalog, of the active context's
-/// credentials and of the active space's resources.
+/// The core, the pages of its windows, and the followers of its catalog,
+/// of the active context's credentials and of the active space's resources.
 struct App {
     core: Arc<Core>,
+    windows: Windows,
     contexts: Followers,
     problems: Followers,
     auth: Followers,
@@ -174,9 +175,14 @@ struct App {
 }
 
 impl App {
-    /// A window is gone: its subscriptions and its followers end with it.
+    /// The page the webview shows now, which answers its commands.
+    fn page(&self, webview: &Webview) -> Result<Arc<Window>, IpcError> {
+        self.windows.current(webview.label())
+    }
+
+    /// A window is gone: its page and its followers end with it.
     fn close(&self, window: &str) {
-        self.core.drop_window(window);
+        self.windows.end(window);
         for followers in [&self.contexts, &self.problems, &self.auth, &self.resources] {
             followers.remove(window);
         }
@@ -267,7 +273,11 @@ async fn command_plan(
     app: State<'_, App>,
     request: PlanRequest,
 ) -> Result<Plan, IpcError> {
-    contained(async { app.core.command_plan(webview.label(), request).await }).await
+    contained(async {
+        let window = app.page(&webview)?;
+        app.core.command_plan(&window, request).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -278,8 +288,9 @@ async fn command_execute(
     channel: Channel<OperationEvent>,
 ) -> Result<(), IpcError> {
     contained(async {
+        let window = app.page(&webview)?;
         app.core
-            .command_execute(webview.label(), request, move |event| {
+            .command_execute(&window, request, move |event| {
                 sent("an operation's event", channel.send(event))
             })
             .await
@@ -293,12 +304,18 @@ async fn apply_preview(
     app: State<'_, App>,
     request: ApplyRequest,
 ) -> Result<ApplyPreviewed, IpcError> {
-    contained(async { app.core.apply_preview(webview.label(), request).await }).await
+    contained(async {
+        let window = app.page(&webview)?;
+        app.core.apply_preview(&window, request).await
+    })
+    .await
 }
 
 #[tauri::command]
-fn command_cancel(webview: Webview, app: State<'_, App>, request: PlanId) {
-    app.core.command_cancel(webview.label(), request);
+fn command_cancel(webview: Webview, app: State<'_, App>, request: PlanId) -> Result<(), IpcError> {
+    let window = app.page(&webview)?;
+    app.core.command_cancel(&window, request);
+    Ok(())
 }
 
 #[tauri::command]
@@ -400,8 +417,9 @@ async fn list_subscribe(
     channel: Channel<ListBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
+        let window = app.page(&webview)?;
         app.core
-            .list_subscribe(webview.label(), request, move |batch| {
+            .list_subscribe(&window, request, move |batch| {
                 sent("a list batch", channel.send(batch))
             })
             .await
@@ -415,7 +433,7 @@ fn list_set_window(
     app: State<'_, App>,
     request: SetWindow,
 ) -> Result<(), IpcError> {
-    app.core.list_set_window(webview.label(), request)
+    app.page(&webview)?.list_set_window(request)
 }
 
 #[tauri::command]
@@ -424,12 +442,12 @@ async fn list_set_view(
     app: State<'_, App>,
     request: SetView,
 ) -> Result<(), IpcError> {
-    contained(async { app.core.list_set_view(webview.label(), request) }).await
+    contained(async { app.page(&webview)?.list_set_view(request) }).await
 }
 
 #[tauri::command]
 fn list_ack(webview: Webview, app: State<'_, App>, request: Ack) -> Result<(), IpcError> {
-    app.core.list_ack(webview.label(), request)
+    app.page(&webview)?.list_ack(request)
 }
 
 #[tauri::command]
@@ -438,7 +456,7 @@ fn list_unsubscribe(
     app: State<'_, App>,
     request: SubscriptionId,
 ) -> Result<(), IpcError> {
-    app.core.list_unsubscribe(webview.label(), request)
+    app.page(&webview)?.list_unsubscribe(request)
 }
 
 #[tauri::command]
@@ -449,8 +467,9 @@ async fn helm_list_subscribe(
     channel: Channel<ListBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
+        let window = app.page(&webview)?;
         app.core
-            .helm_list_subscribe(webview.label(), request, move |batch| {
+            .helm_list_subscribe(&window, request, move |batch| {
                 sent("a list batch", channel.send(batch))
             })
             .await
@@ -466,8 +485,9 @@ async fn helm_release_open(
     channel: Channel<ReleaseBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
+        let window = app.page(&webview)?;
         app.core
-            .helm_release_open(webview.label(), request, move |batch| {
+            .helm_release_open(&window, request, move |batch| {
                 sent("a release batch", channel.send(batch))
             })
             .await
@@ -481,12 +501,12 @@ fn helm_release_set_view(
     app: State<'_, App>,
     request: SetReleaseView,
 ) -> Result<(), IpcError> {
-    app.core.helm_release_set_view(webview.label(), request)
+    app.page(&webview)?.helm_release_set_view(request)
 }
 
 #[tauri::command]
 fn helm_release_ack(webview: Webview, app: State<'_, App>, request: Ack) -> Result<(), IpcError> {
-    app.core.helm_release_ack(webview.label(), request)
+    app.page(&webview)?.helm_release_ack(request)
 }
 
 #[tauri::command]
@@ -495,7 +515,7 @@ fn helm_release_close(
     app: State<'_, App>,
     request: SubscriptionId,
 ) -> Result<(), IpcError> {
-    app.core.helm_release_close(webview.label(), request)
+    app.page(&webview)?.helm_release_close(request)
 }
 
 #[tauri::command]
@@ -514,8 +534,9 @@ async fn object_open(
     channel: Channel<ObjectBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
+        let window = app.page(&webview)?;
         app.core
-            .object_open(webview.label(), request, move |batch| {
+            .object_open(&window, request, move |batch| {
                 sent("an object batch", channel.send(batch))
             })
             .await
@@ -529,12 +550,12 @@ fn object_set_parts(
     app: State<'_, App>,
     request: SetParts,
 ) -> Result<(), IpcError> {
-    app.core.object_set_parts(webview.label(), request)
+    app.page(&webview)?.object_set_parts(request)
 }
 
 #[tauri::command]
 fn object_ack(webview: Webview, app: State<'_, App>, request: Ack) -> Result<(), IpcError> {
-    app.core.object_ack(webview.label(), request)
+    app.page(&webview)?.object_ack(request)
 }
 
 #[tauri::command]
@@ -543,7 +564,7 @@ fn object_values(
     app: State<'_, App>,
     request: GetValues,
 ) -> Result<Vec<Option<String>>, IpcError> {
-    app.core.object_values(webview.label(), request)
+    app.page(&webview)?.object_values(request)
 }
 
 #[tauri::command]
@@ -552,7 +573,7 @@ fn object_close(
     app: State<'_, App>,
     request: SubscriptionId,
 ) -> Result<(), IpcError> {
-    app.core.object_close(webview.label(), request)
+    app.page(&webview)?.object_close(request)
 }
 
 #[tauri::command]
@@ -568,8 +589,9 @@ async fn logs_open(
     channel: Channel<LogBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
+        let window = app.page(&webview)?;
         app.core
-            .logs_open(webview.label(), request, move |batch| {
+            .logs_open(&window, request, move |batch| {
                 sent("a logs batch", channel.send(batch))
             })
             .await
@@ -583,7 +605,7 @@ fn logs_set_source(
     app: State<'_, App>,
     request: SetLogSource,
 ) -> Result<(), IpcError> {
-    app.core.logs_set_source(webview.label(), request)
+    app.page(&webview)?.logs_set_source(request)
 }
 
 #[tauri::command]
@@ -592,7 +614,7 @@ fn logs_set_view(
     app: State<'_, App>,
     request: SetLogView,
 ) -> Result<(), IpcError> {
-    app.core.logs_set_view(webview.label(), request)
+    app.page(&webview)?.logs_set_view(request)
 }
 
 #[tauri::command]
@@ -601,12 +623,12 @@ fn logs_set_window(
     app: State<'_, App>,
     request: SetLogWindow,
 ) -> Result<(), IpcError> {
-    app.core.logs_set_window(webview.label(), request)
+    app.page(&webview)?.logs_set_window(request)
 }
 
 #[tauri::command]
 fn logs_ack(webview: Webview, app: State<'_, App>, request: Ack) -> Result<(), IpcError> {
-    app.core.logs_ack(webview.label(), request)
+    app.page(&webview)?.logs_ack(request)
 }
 
 /// Asks where to save a session's lines, then has the core write them
@@ -618,11 +640,12 @@ async fn logs_download(
     request: DownloadLogs,
 ) -> Result<Option<String>, IpcError> {
     contained(async {
-        let name = app.core.logs_file_name(webview.label(), request.id)?;
+        let window = app.page(&webview)?;
+        let name = window.logs_file_name(request.id)?;
         let Some(path) = save_path(&webview, name, ("Logs", &["log", "txt"])).await? else {
             return Ok(None);
         };
-        app.core.logs_write(webview.label(), request, &path).await?;
+        window.logs_write(request, &path).await?;
         Ok(Some(path.display().to_string()))
     })
     .await
@@ -669,7 +692,7 @@ fn logs_close(
     app: State<'_, App>,
     request: SubscriptionId,
 ) -> Result<(), IpcError> {
-    app.core.logs_close(webview.label(), request)
+    app.page(&webview)?.logs_close(request)
 }
 
 #[tauri::command]
@@ -688,8 +711,8 @@ async fn shell_open(
     channel: Channel<InvokeResponseBody>,
 ) -> Result<(), IpcError> {
     contained(async {
-        app.core
-            .shell_open(webview.label(), request, move |frame| {
+        app.page(&webview)?
+            .shell_open(request, move |frame| {
                 let body = match frame {
                     ShellFrame::Output(bytes) => Ok(InvokeResponseBody::Raw(bytes)),
                     ShellFrame::Event(event) => event.body(),
@@ -707,7 +730,7 @@ async fn shell_input(
     app: State<'_, App>,
     request: ShellInput,
 ) -> Result<(), IpcError> {
-    contained(async { app.core.shell_input(webview.label(), request).await }).await
+    contained(async { app.page(&webview)?.shell_input(request).await }).await
 }
 
 #[tauri::command]
@@ -716,12 +739,12 @@ fn shell_resize(
     app: State<'_, App>,
     request: ShellResize,
 ) -> Result<(), IpcError> {
-    app.core.shell_resize(webview.label(), request)
+    app.page(&webview)?.shell_resize(request)
 }
 
 #[tauri::command]
 fn shell_ack(webview: Webview, app: State<'_, App>, request: ShellAck) -> Result<(), IpcError> {
-    app.core.shell_ack(webview.label(), request)
+    app.page(&webview)?.shell_ack(request)
 }
 
 #[tauri::command]
@@ -730,7 +753,11 @@ async fn terminal_create(
     app: State<'_, App>,
     request: NewTerminal,
 ) -> Result<TerminalSession, IpcError> {
-    contained(async { app.core.terminal_create(webview.label(), request).await }).await
+    contained(async {
+        let window = app.page(&webview)?;
+        app.core.terminal_create(&window, request).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -738,11 +765,11 @@ fn kubeconfig_offers_watch(
     webview: Webview,
     app: State<'_, App>,
     channel: Channel<KubeconfigOfferEvent>,
-) -> Vec<KubeconfigOffer> {
-    app.core
-        .follow_kubeconfig_offers(webview.label(), move |event| {
-            sent("a kubeconfig offer", channel.send(event))
-        })
+) -> Result<Vec<KubeconfigOffer>, IpcError> {
+    let window = app.page(&webview)?;
+    Ok(app.core.follow_kubeconfig_offers(&window, move |event| {
+        sent("a kubeconfig offer", channel.send(event))
+    }))
 }
 
 #[tauri::command]
@@ -752,9 +779,8 @@ async fn kubeconfig_offer_answer(
     request: AnswerKubeconfigOffer,
 ) -> Result<(), IpcError> {
     contained(async {
-        app.core
-            .answer_kubeconfig_offer(webview.label(), request)
-            .await
+        let window = app.page(&webview)?;
+        app.core.answer_kubeconfig_offer(&window, request).await
     })
     .await
 }
@@ -765,7 +791,7 @@ fn shell_close(
     app: State<'_, App>,
     request: SubscriptionId,
 ) -> Result<(), IpcError> {
-    app.core.shell_close(webview.label(), request)
+    app.page(&webview)?.shell_close(request)
 }
 
 #[tauri::command]
@@ -789,10 +815,16 @@ fn exec_trust(app: State<'_, App>, request: Vec<String>) -> Result<(), IpcError>
 }
 
 #[tauri::command]
-fn approvals_watch(webview: Webview, app: State<'_, App>, channel: Channel<ApprovalEvent>) {
-    app.core.follow_approvals(webview.label(), move |event| {
+fn approvals_watch(
+    webview: Webview,
+    app: State<'_, App>,
+    channel: Channel<ApprovalEvent>,
+) -> Result<(), IpcError> {
+    let window = app.page(&webview)?;
+    app.core.follow_approvals(&window, move |event| {
         sent("an approval's ask", channel.send(event))
     });
+    Ok(())
 }
 
 #[tauri::command]
@@ -801,7 +833,8 @@ fn approval_answer(
     app: State<'_, App>,
     request: AnswerApproval,
 ) -> Result<(), IpcError> {
-    app.core.answer_approval(webview.label(), request)
+    let window = app.page(&webview)?;
+    app.core.answer_approval(&window, request)
 }
 
 #[tauri::command]
@@ -843,10 +876,11 @@ fn forwards_watch(
     webview: Webview,
     app: State<'_, App>,
     channel: Channel<ForwardEvent>,
-) -> Vec<Forward> {
-    app.core.follow_forwards(webview.label(), move |event| {
+) -> Result<Vec<Forward>, IpcError> {
+    let window = app.page(&webview)?;
+    Ok(app.core.follow_forwards(&window, move |event| {
         sent("a forward's change", channel.send(event))
-    })
+    }))
 }
 
 #[tauri::command]
@@ -1038,7 +1072,7 @@ fn main() {
                     watch: LayoutWatch::start(main),
                     subscriptions: Mutex::default(),
                 });
-                let core = Core::new(
+                let (core, windows) = Core::new(
                     &app.path().app_data_dir()?,
                     &app.path().app_cache_dir()?,
                     &PolicyFile::default_path(),
@@ -1049,6 +1083,7 @@ fn main() {
                 });
                 app.manage(App {
                     core: Arc::clone(&core),
+                    windows,
                     contexts: Followers::default(),
                     problems: Followers::default(),
                     auth: Followers::default(),
@@ -1142,14 +1177,14 @@ fn main() {
             report_open_issue,
             report_save,
         ]))
-        // A page that starts to load, as on a reload, has none of the
-        // subscriptions of the one it replaces.
+        // A page that starts to load, as on a reload, is a new page, which
+        // has nothing of the one it replaces.
         .on_page_load({
             let fatal = fatal.clone();
             move |webview, payload| {
                 fatal.guarded("a page load panicked", || {
                     if payload.event() == PageLoadEvent::Started {
-                        webview.state::<App>().core.drop_window(webview.label());
+                        webview.state::<App>().windows.open(webview.label());
                     }
                 });
             }
@@ -1185,8 +1220,8 @@ fn main() {
     });
 }
 
-/// A window's focus, and a window gone: its subscriptions and its followers
-/// end with it.
+/// A window's focus, and a window gone: its page and its followers end
+/// with it.
 fn window_event(window: &tauri::Window, event: &WindowEvent) {
     let focused = match event {
         WindowEvent::Focused(focused) => *focused,

@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_core::testing::TestCore;
-use twigo_core::{Core, ProxyProcess, Started};
+use twigo_core::{Core, ProxyProcess, Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{AnswerApproval, ApprovalAnswer, ApprovalEvent, Environment, Mode, ViewState};
 use twigo_kinds::Resource;
@@ -205,11 +205,12 @@ where
 }
 
 /// A core over a copy of the test's kubeconfig, and a terminal's process on
-/// its context with the window `main` to ask.
-async fn core(dir: &Path, cluster: &Cluster) -> (Started, ProxyProcess) {
+/// its context with the page of the window `main` to ask.
+async fn core(dir: &Path, cluster: &Cluster) -> (Started, Arc<Window>, ProxyProcess) {
     let kubeconfig = dir.join("config");
     std::fs::copy(&cluster.path, &kubeconfig).unwrap();
-    let core = TestCore::new(dir).core();
+    let (core, windows) = TestCore::new(dir).core();
+    let window = windows.open("main");
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));
@@ -227,7 +228,7 @@ async fn core(dir: &Path, cluster: &Cluster) -> (Started, ProxyProcess) {
         )
         .await
         .unwrap();
-    (core, process)
+    (core, window, process)
 }
 
 /// kubectl over the process's kubeconfig only, with a discovery cache of the
@@ -362,19 +363,24 @@ async fn until_line(child: &mut Child, wanted: &str) -> String {
     .unwrap_or_else(|_| panic!("{wanted:?} within 60 s"))
 }
 
-/// Answers every ask of the window `main` with `answer`, the context's name
-/// typed, and counts them.
-fn window(core: &Arc<Core>, answer: ApprovalAnswer) -> watch::Receiver<usize> {
+/// Answers every ask of `window` with `answer`, the context's name typed,
+/// and counts them.
+fn answer_every(
+    core: &Arc<Core>,
+    window: &Arc<Window>,
+    answer: ApprovalAnswer,
+) -> watch::Receiver<usize> {
     let (asks, mut events) = tokio::sync::mpsc::unbounded_channel();
-    core.follow_approvals("main", move |event| asks.send(event).is_ok());
+    core.follow_approvals(window, move |event| asks.send(event).is_ok());
     let (count, counted) = watch::channel(0);
     let core = Arc::clone(core);
+    let window = Arc::clone(window);
     tokio::spawn(async move {
         while let Some(event) = events.recv().await {
             if let ApprovalEvent::Asked { ask } = event {
                 let typed = Some(ask.context.clone());
                 core.answer_approval(
-                    "main",
+                    &window,
                     AnswerApproval {
                         id: ask.id,
                         answer,
@@ -438,7 +444,7 @@ fn strs(args: &[String]) -> Vec<&str> {
 async fn read_write_lets_every_command_through() {
     let cluster = Cluster::connect("rw").await;
     let dir = tempfile::tempdir().unwrap();
-    let (_core, process) = core(dir.path(), &cluster).await;
+    let (_core, _, process) = core(dir.path(), &cluster).await;
     let kubectl = Kubectl::new(&process, dir.path(), &cluster);
     cluster.running("sleeper", SLEEPS, false).await;
     cluster.running("ticker", TICKS, false).await;
@@ -507,7 +513,7 @@ async fn read_write_lets_every_command_through() {
 async fn read_only_lets_reads_and_port_forwards_through_and_nothing_else() {
     let cluster = Cluster::connect("ro").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, process) = core(dir.path(), &cluster).await;
+    let (core, _, process) = core(dir.path(), &cluster).await;
     let kubectl = Kubectl::new(&process, dir.path(), &cluster);
     cluster.running("sleeper", SLEEPS, false).await;
     cluster.reading("reader").await;
@@ -572,13 +578,13 @@ async fn read_only_lets_reads_and_port_forwards_through_and_nothing_else() {
 async fn guarded_applies_what_the_window_allows_once_and_nothing_it_denies() {
     let cluster = Cluster::connect("guarded").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, process) = core(dir.path(), &cluster).await;
+    let (core, window, process) = core(dir.path(), &cluster).await;
     let kubectl = Kubectl::new(&process, dir.path(), &cluster);
     core.policy()
         .set_mode(&cluster.context, Some(Mode::Guarded))
         .unwrap();
 
-    let asked = window(&core, ApprovalAnswer::Once);
+    let asked = answer_every(&core, &window, ApprovalAnswer::Once);
     kubectl
         .passes(&["apply", "-f", "-"], &manifest("allowed", "1"))
         .await;
@@ -588,7 +594,7 @@ async fn guarded_applies_what_the_window_allows_once_and_nothing_it_denies() {
     );
     assert_eq!(*asked.borrow(), 1);
 
-    let asked = window(&core, ApprovalAnswer::Deny);
+    let asked = answer_every(&core, &window, ApprovalAnswer::Deny);
     let refusal = kubectl
         .refused(&["apply", "-f", "-"], &manifest("denied", "1"))
         .await;
@@ -603,13 +609,13 @@ async fn guarded_applies_what_the_window_allows_once_and_nothing_it_denies() {
 async fn an_exec_held_open_in_guarded_ends_soon_after_the_context_turns_read_only() {
     let cluster = Cluster::connect("relock").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, process) = core(dir.path(), &cluster).await;
+    let (core, window, process) = core(dir.path(), &cluster).await;
     let kubectl = Kubectl::new(&process, dir.path(), &cluster);
     cluster.running("sleeper", SLEEPS, false).await;
     core.policy()
         .set_mode(&cluster.context, Some(Mode::Guarded))
         .unwrap();
-    let _window = window(&core, ApprovalAnswer::Once);
+    let _answering = answer_every(&core, &window, ApprovalAnswer::Once);
 
     let echo = "while read line; do echo got:$line; done";
     let mut exec = kubectl
@@ -639,7 +645,7 @@ async fn an_exec_held_open_in_guarded_ends_soon_after_the_context_turns_read_onl
 async fn sixteen_watches_fill_the_proxy_and_a_get_waits_on_429s_until_one_ends() {
     let cluster = Cluster::connect("budget").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, process) = core(dir.path(), &cluster).await;
+    let (core, _, process) = core(dir.path(), &cluster).await;
     let kubectl = Kubectl::new(&process, dir.path(), &cluster);
     cluster.running("sleeper", SLEEPS, false).await;
     let mut ui = core

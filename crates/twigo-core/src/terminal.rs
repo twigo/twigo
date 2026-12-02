@@ -30,8 +30,8 @@ use twigo_policy::Policy;
 use twigo_sessions::shell::Frame;
 use twigo_sessions::terminal::{Spec, Terminal};
 
-use crate::Core;
 use crate::proxy::ProxyProcess;
+use crate::{Core, Window};
 use directory::Directory;
 pub(crate) use offers::Offers;
 use offers::Source;
@@ -184,10 +184,9 @@ impl Core {
     /// environment.
     pub async fn terminal_create(
         &self,
-        window: &str,
+        window: &Window,
         request: NewTerminal,
     ) -> Result<TerminalSession, IpcError> {
-        let ticket = self.shells.ticket(window);
         let NewTerminal { context, label } = request;
         let login = self
             .shell_env
@@ -225,7 +224,7 @@ impl Core {
         let (proxy, file, kubeconfig) = match kind {
             TerminalKind::Proxy { .. } => {
                 let process = self
-                    .proxy_process(Actor::Terminal, &label, Some(window), &context)
+                    .proxy_process(Actor::Terminal, &label, Some(window.label()), &context)
                     .await?;
                 let file = process.kubeconfig().to_owned();
                 let kubeconfig = file.clone().into_os_string();
@@ -272,7 +271,7 @@ impl Core {
         };
         let chained = kind == TerminalKind::Kubeconfig;
         let (watcher, source) = self
-            .watch_offers(window, &label, &context, &file, sources, chained)?
+            .watch_offers(window.label(), &label, &context, &file, sources, chained)?
             .unzip();
         let env =
             environment::environment(&login, &kubeconfig, &startup_env, twigo_env::utf8_locale);
@@ -295,7 +294,7 @@ impl Core {
             proxy,
             _directory: directory,
         };
-        let id = self.shells.keep(ticket, Arc::new(Shell::Local(local)))?;
+        let id = window.keep(Shell::Local(local))?;
         if let Some(source) = source {
             source.session.set(id).expect("set once");
         }
@@ -375,10 +374,10 @@ impl Core {
     /// before. It must not call back into the core.
     pub fn follow_kubeconfig_offers(
         &self,
-        window: &str,
+        window: &Window,
         send: impl FnMut(KubeconfigOfferEvent) -> bool + Send + 'static,
     ) -> Vec<KubeconfigOffer> {
-        self.terminals.offers.follow(window, send)
+        self.terminals.offers.follow(window.label(), send)
     }
 
     /// Moves an offer's entries into the user's kubeconfig, or dismisses
@@ -390,11 +389,11 @@ impl Core {
     /// kubectl's lock.
     pub async fn answer_kubeconfig_offer(
         &self,
-        window: &str,
+        window: &Window,
         answer: AnswerKubeconfigOffer,
     ) -> Result<(), IpcError> {
         let offers = &self.terminals.offers;
-        let answering = offers.take(window, answer)?;
+        let answering = offers.take(window.label(), answer)?;
         if answer.answer == KubeconfigOfferAnswer::Dismiss {
             offers.withdraw(answering);
             return Ok(());

@@ -30,7 +30,7 @@ pub(crate) use saved::{Remembered, Saved, SavedForward};
 
 use crate::catalog::Contexts;
 use crate::proxy::Changes;
-use crate::{Core, actions, errors};
+use crate::{Core, Window, actions, errors};
 
 /// A forward's `Changed` goes out at most four times a second, unless its
 /// state changed.
@@ -917,10 +917,10 @@ impl Core {
 
     pub fn follow_forwards(
         &self,
-        window: &str,
+        window: &Window,
         send: impl FnMut(ForwardEvent) -> bool + Send + 'static,
     ) -> Vec<Forward> {
-        self.forwards.follow_window(window, send)
+        self.forwards.follow_window(window.label(), send)
     }
 
     /// Stores the space's forwards as the table has them now, unless it is

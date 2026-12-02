@@ -230,26 +230,24 @@ async fn no_canary_leaves_rust_before_a_reveal_and_each_reveal_answers_its_own()
         values: None,
     };
     let list = core
-        .helm_list_subscribe("main", query, move |batch| sender.send(batch).is_ok())
+        .helm_list_subscribe(&over.window, query, move |batch| sender.send(batch).is_ok())
         .await
         .unwrap();
-    let window = SetWindow {
+    let rows = SetWindow {
         id: list,
         start: 0,
         end: 10,
         metrics: false,
     };
-    core.list_set_window("main", window).unwrap();
+    over.window.list_set_window(rows).unwrap();
     loop {
         let batch = batches.recv().await.unwrap();
-        core.list_ack(
-            "main",
-            Ack {
+        over.window
+            .list_ack(Ack {
                 id: list,
                 seq: batch.seq,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         let text = serde_json::to_string(&batch).unwrap();
         let decoded = text.contains("demo-1.2.0");
         sent.push(("a list batch".to_owned(), text));
@@ -260,15 +258,13 @@ async fn no_canary_leaves_rust_before_a_reveal_and_each_reveal_answers_its_own()
 
     let (id, mut watched) = over.open("a", "app", None, ALL).await;
     for version in [2, 1, 2] {
-        core.helm_release_set_view(
-            "main",
-            twigo_ipc::SetReleaseView {
+        over.window
+            .helm_release_set_view(twigo_ipc::SetReleaseView {
                 id,
                 revision: Some(version),
                 parts: ALL,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         watched
             .until(over.ack(id), "every part", |shown| {
                 shown.revision == Some(version)
@@ -287,7 +283,7 @@ async fn no_canary_leaves_rust_before_a_reveal_and_each_reveal_answers_its_own()
                 revision: version,
                 part,
             };
-            let plan = core.command_plan("main", request).await.unwrap();
+            let plan = core.command_plan(&over.window, request).await.unwrap();
             sent.push((
                 format!("the plan of a Reveal of revision {version}"),
                 serde_json::to_string(&plan).unwrap(),
@@ -335,15 +331,13 @@ async fn no_canary_leaves_rust_before_a_reveal_and_each_reveal_answers_its_own()
     }
 
     for version in [2, 1] {
-        core.helm_release_set_view(
-            "main",
-            twigo_ipc::SetReleaseView {
+        over.window
+            .helm_release_set_view(twigo_ipc::SetReleaseView {
                 id,
                 revision: Some(version),
                 parts: ALL,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         watched
             .until(over.ack(id), "the revision", |shown| {
                 shown.revision == Some(version) && shown.overview.is_some()
@@ -358,7 +352,7 @@ async fn no_canary_leaves_rust_before_a_reveal_and_each_reveal_answers_its_own()
                 revision: version,
                 part,
             };
-            let plan = core.command_plan("main", request).await.unwrap();
+            let plan = core.command_plan(&over.window, request).await.unwrap();
             let told = over.run(&plan).await;
             let [OperationEvent::Revealed { value, binary }] = told.as_slice() else {
                 panic!("{} of revision {version} was not revealed", place.name());
@@ -389,7 +383,7 @@ async fn no_canary_leaves_rust_before_a_reveal_and_each_reveal_answers_its_own()
             revision: version,
             part: HelmPart::Manifest,
         };
-        let plan = core.command_plan("main", request).await.unwrap();
+        let plan = core.command_plan(&over.window, request).await.unwrap();
         let told = over.run(&plan).await;
         let [OperationEvent::Revealed { value, binary }] = told.as_slice() else {
             panic!("the manifest of revision {version} was not revealed");
