@@ -6,6 +6,7 @@ Decided 2026-12-02 (ARCHITECTURE 2.1 "Multiple windows", 5.1, 6.4).
 
 - A page of a webview window is a `Window` of the core: a reload ends it and the next page is a new one, as closing the window ends it.
 - A page owns what it asked for: its items, lists, open objects and releases, logs sessions, shells and terminals, in one table with one id counter for every kind; its plans and previews; and its followers, one slot per kind, each holding what removes the follower as it drops.
+  A follow takes its turn from the page before it awaits anything, or, for a registry's follower, as it enters the registry under the registry's lock, and the page keeps the follower of the later turn, so two follows of a kind that interleave leave the later one followed.
 - Every follower of a watched value is the page's: a `Core::follow_*` that takes the page and a sink, answers the value now, and keeps its follower in the page's slot of its kind.
   The shell keeps nothing per window; a watch binds its channel to a sink, and the keyboard layout's watch, which starts on the main thread, is handed to `Core::new`.
 - Its end is one function, which takes everything out under the page's lock and drops it outside: its items end, its runs stop and its followers go; then its asks are denied and its offers withdrawn, with nothing sent to the page that went.

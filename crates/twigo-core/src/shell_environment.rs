@@ -38,6 +38,7 @@ impl Core {
         window: &Window,
         mut send: impl FnMut(ShellEnvironment) -> bool + Send + 'static,
     ) -> ShellEnvironment {
+        let turn = window.id().turn();
         let mut status = self.environment.subscribe();
         let current = shown(&status.borrow_and_update());
         let follower = tokio::spawn(async move {
@@ -48,7 +49,7 @@ impl Core {
                 }
             }
         });
-        window.follow(Follows::Environment, Unfollow::task(follower));
+        window.follow(Follows::Environment, Unfollow::task(turn, follower));
         current
     }
 }

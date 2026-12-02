@@ -17,15 +17,15 @@ use crate::windows::{Follows, Unfollow, Window};
 
 impl Core {
     /// How the context gets its credentials; then `send` gets each change,
-    /// until it says the page is gone. The page holds the follower once
-    /// this answers, so its follower is that of the watch that answered
-    /// last, as the page waits for each answer before its next watch.
+    /// until it says the page is gone. The page's follower is that of the
+    /// watch it asked for last, whichever answers first.
     pub async fn follow_auth(
         self: &Arc<Self>,
         window: &Window,
         context: String,
         mut send: impl FnMut(ContextAuth) -> bool + Send + 'static,
     ) -> ContextAuth {
+        let turn = window.id().turn();
         let mut auth = AuthFollower {
             contexts: self.catalog.subscribe(),
             trust: self.trust.subscribe(),
@@ -44,7 +44,7 @@ impl Core {
                 }
             }
         });
-        window.follow(Follows::Auth, Unfollow::task(follower));
+        window.follow(Follows::Auth, Unfollow::task(turn, follower));
         current
     }
 

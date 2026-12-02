@@ -452,12 +452,12 @@ impl Forwards {
             return (Vec::new(), None);
         }
         let forwards = table.entries.values().map(Entry::forward).collect();
-        let serial = table.followers.insert(window, Box::new(send));
+        let turn = table.followers.insert(window, Box::new(send));
         let (held, window) = (Arc::downgrade(&self.table), window.clone());
-        let unfollow = Unfollow::new(move || {
+        let unfollow = Unfollow::new(turn, move || {
             if let Some(table) = held.upgrade() {
                 let mut table = table.lock().expect("forwards lock");
-                table.followers.remove(&window, serial);
+                table.followers.remove(&window, turn);
             }
         });
         (forwards, Some(unfollow))

@@ -1,7 +1,8 @@
 //! What a page follows of the app's values as they change (ARCHITECTURE 2.1,
 //! "Multiple windows"): the contexts, Twigo's own problems, a space's
 //! resources and the keyboard layout, each in the page's slot of its kind,
-//! where the next of the kind replaces it and the page's end drops it.
+//! where the later follow of the kind replaces it, whichever finishes first,
+//! and the page's end drops it.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -22,6 +23,7 @@ impl Core {
         window: &Window,
         mut send: impl FnMut(Catalog) -> bool + Send + 'static,
     ) -> Catalog {
+        let turn = window.id().turn();
         let mut contexts = self.catalog.subscribe();
         let mut access = self.policy.changes();
         // Marks what it answers with as seen, so the follower sends only what
@@ -51,7 +53,7 @@ impl Core {
                 }
             }
         });
-        window.follow(Follows::Contexts, Unfollow::task(follower));
+        window.follow(Follows::Contexts, Unfollow::task(turn, follower));
         current
     }
 
@@ -63,6 +65,7 @@ impl Core {
         window: &Window,
         mut send: impl FnMut(Vec<IpcError>) -> bool + Send + 'static,
     ) -> Vec<IpcError> {
+        let turn = window.id().turn();
         let mut problems = twigo_log::problems::watch();
         let current = problems.borrow_and_update().clone();
         let follower = tokio::spawn(async move {
@@ -73,21 +76,21 @@ impl Core {
                 }
             }
         });
-        window.follow(Follows::Problems, Unfollow::task(follower));
+        window.follow(Follows::Problems, Unfollow::task(turn, follower));
         current
     }
 
     /// The resources a space's context serves: `send` gets them, or why
     /// they cannot be read, then each change, until it says the page is
-    /// gone. The page holds the follower before this returns, so the page's
-    /// follower is that of the space it asked for last, as it waits for
-    /// each answer. Async, as it spawns.
+    /// gone. The page's follower is that of the space it asked for last.
+    /// Async, as it spawns.
     pub async fn follow_resources(
         self: &Arc<Self>,
         window: &Window,
         space: &str,
         mut send: impl FnMut(Discovered) -> bool + Send + 'static,
     ) {
+        let turn = window.id().turn();
         let (core, space) = (Arc::clone(self), space.to_owned());
         let follower = tokio::spawn(async move {
             let mut resources = match core.resources(&space).await {
@@ -101,7 +104,7 @@ impl Core {
                 && send(next)
             {}
         });
-        window.follow(Follows::Resources, Unfollow::task(follower));
+        window.follow(Follows::Resources, Unfollow::task(turn, follower));
     }
 
     async fn resources(&self, space: &str) -> Result<Resources, IpcError> {
@@ -117,6 +120,7 @@ impl Core {
         window: &Window,
         send: impl FnMut(KeyboardLayout) -> bool + Send + 'static,
     ) -> Result<KeyboardLayout, IpcError> {
+        let turn = window.id().turn();
         let watch = self.keyboard.as_ref().map_err(IpcError::from)?;
         let send = Mutex::new(Some(send));
         let (layout, subscription) = watch.subscribe(move |layout| {
@@ -125,7 +129,10 @@ impl Core {
                 *send = None;
             }
         });
-        window.follow(Follows::Keyboard, Unfollow::new(move || drop(subscription)));
+        window.follow(
+            Follows::Keyboard,
+            Unfollow::new(turn, move || drop(subscription)),
+        );
         Ok(layout)
     }
 }

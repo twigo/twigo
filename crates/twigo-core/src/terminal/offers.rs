@@ -117,7 +117,7 @@ impl Offers {
             .filter(|held| held.shown && held.source.window == *window)
             .map(|held| held.offer.clone())
             .collect();
-        let serial = state.followers.insert(window, Box::new(send));
+        let turn = state.followers.insert(window, Box::new(send));
         let now: Vec<KubeconfigOfferEvent> = state
             .direct
             .iter()
@@ -131,9 +131,9 @@ impl Offers {
             state.followers.tell(window, event);
         }
         let (offers, window) = (Arc::downgrade(self), window.clone());
-        let unfollow = Unfollow::new(move || {
+        let unfollow = Unfollow::new(turn, move || {
             if let Some(offers) = offers.upgrade() {
-                offers.state().followers.remove(&window, serial);
+                offers.state().followers.remove(&window, turn);
             }
         });
         (waiting, Some(unfollow))

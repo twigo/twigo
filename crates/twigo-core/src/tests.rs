@@ -8,6 +8,7 @@ use twigo_env::{Failure, Reason, ShellEnv, Status};
 
 use super::*;
 use crate::testing::TestCore;
+use crate::windows::{Unfollow, WindowId};
 use twigo_ipc::{
     Ack, BlockReason, Environment, ErrorKind, Friction, Mode, ModeSource, SetView, SetWindow, Sort,
     ViewState,
@@ -916,6 +917,113 @@ async fn a_page_that_ended_keeps_no_follower() {
     assert!(asked.is_closed() && asked.is_empty());
     assert!(offered.is_closed() && offered.is_empty());
     assert!(forwarded.is_closed() && forwarded.is_empty());
+}
+
+fn keeps_the_later_follow<E: Send + 'static>(
+    windows: &Windows,
+    kind: Follows,
+    later_first: bool,
+    register: impl Fn(&WindowId, Box<dyn FnMut(E) -> bool + Send>) -> Option<Unfollow>,
+) {
+    let page = windows.open("main");
+    let (mut sinks, mut unfollows) = (Vec::new(), Vec::new());
+    for _ in 0..2 {
+        let (sent, got) = tokio::sync::mpsc::unbounded_channel();
+        let send = Box::new(move |event| sent.send(event).is_ok());
+        unfollows.push(register(page.id(), send).unwrap());
+        sinks.push(got);
+    }
+    if later_first {
+        unfollows.reverse();
+    }
+    for unfollow in unfollows {
+        page.follow(kind, unfollow);
+    }
+    let (earlier, later) = (&sinks[0], &sinks[1]);
+    let case = format!("{kind:?}, the later follow's slot filled first: {later_first}");
+    assert!(earlier.is_closed(), "the earlier follower stayed: {case}");
+    assert!(!later.is_closed(), "the page follows nothing: {case}");
+    windows.end("main");
+    assert!(later.is_closed(), "the end kept the follower: {case}");
+}
+
+#[test]
+fn the_later_of_two_follows_of_a_kind_is_the_one_its_page_keeps_whatever_order_their_steps_come_in()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    for later_first in [true, false] {
+        keeps_the_later_follow(&windows, Follows::Approvals, later_first, |window, send| {
+            core.approvals.follow(window, send)
+        });
+        keeps_the_later_follow(&windows, Follows::Offers, later_first, |window, send| {
+            core.terminals.offers.follow(window, send).1
+        });
+        keeps_the_later_follow(&windows, Follows::Forwards, later_first, |window, send| {
+            core.forwards.follow(window, send).1
+        });
+    }
+}
+
+async fn ends<T>(sent: &mut tokio::sync::mpsc::UnboundedReceiver<T>) -> bool {
+    let closing = async { while sent.recv().await.is_some() {} };
+    tokio::time::timeout(Duration::from_secs(5), closing)
+        .await
+        .is_ok()
+}
+
+#[tokio::test]
+async fn the_later_follow_of_a_value_is_the_one_its_page_keeps_though_the_earlier_answers_last() {
+    use std::pin::Pin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).kubeconfig(UNREACHABLE).core();
+    let (contexts, auth) = (windows.open("contexts"), windows.open("auth"));
+    let context = || "kind-local".to_owned();
+    let (earlier_contexts, mut earlier_contexts_sees) = sink();
+    let (earlier_auth, mut earlier_auth_sees) = sink();
+    let (later_contexts, mut later_contexts_sees) = sink();
+    let (later_auth, mut later_auth_sees) = sink();
+    let mut follows: Vec<Pin<Box<dyn Future<Output = ()> + '_>>> = vec![
+        Box::pin(async {
+            core.follow_contexts(&contexts, earlier_contexts).await;
+        }),
+        Box::pin(async {
+            core.follow_auth(&auth, context(), earlier_auth).await;
+        }),
+        Box::pin(async {
+            core.follow_contexts(&contexts, later_contexts).await;
+        }),
+        Box::pin(async {
+            core.follow_auth(&auth, context(), later_auth).await;
+        }),
+    ];
+    std::future::poll_fn(|cx| {
+        for follow in &mut follows {
+            assert!(
+                follow.as_mut().poll(cx).is_pending(),
+                "waits for the catalog"
+            );
+        }
+        std::task::Poll::Ready(())
+    })
+    .await;
+    core.catalog.follow(crate::catalog::sources(
+        Some(dir.path().join("config")),
+        None,
+        None,
+    ));
+    for follow in follows.iter_mut().rev() {
+        follow.as_mut().await;
+    }
+
+    assert!(ends(&mut earlier_contexts_sees).await);
+    assert!(ends(&mut earlier_auth_sees).await);
+    assert!(!later_contexts_sees.is_closed() && !later_auth_sees.is_closed());
+    windows.end("contexts");
+    windows.end("auth");
+    assert!(ends(&mut later_contexts_sees).await);
+    assert!(ends(&mut later_auth_sees).await);
 }
 
 #[test]

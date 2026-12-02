@@ -61,7 +61,16 @@ pub(crate) struct WindowId {
     number: PageId,
     /// Set at its end, under its page's lock.
     ended: Arc<AtomicBool>,
+    /// Numbers the follows of the page.
+    turns: Arc<AtomicU64>,
 }
+
+/// The place of a follow among those of its page, taken before the follow
+/// awaits or, for a registry's follower, as the registry keeps it: the page
+/// keeps the follower of the later turn of a kind, whatever order the steps
+/// of two follows come in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Turn(u64);
 
 #[derive(Default)]
 pub(crate) struct Page {
@@ -84,15 +93,18 @@ pub(crate) enum Follows {
     Keyboard,
 }
 
-/// Ends a follower as it drops: what a page holds of each.
-pub(crate) struct Unfollow(Option<Box<dyn FnOnce() + Send>>);
+/// Ends a follower as it drops: what a page holds of each, of the turn of
+/// the follow that made it.
+pub(crate) struct Unfollow {
+    turn: Turn,
+    unfollow: Option<Box<dyn FnOnce() + Send>>,
+}
 
 /// The followers of one kind, one per page, a new one in place of the one
 /// before, each until its page drops its [`Unfollow`]; nothing is told to a
 /// page that ended.
 pub(crate) struct Followers<E> {
-    by_page: HashMap<WindowId, (u64, Follower<E>)>,
-    next: u64,
+    by_page: HashMap<WindowId, (Turn, Follower<E>)>,
 }
 
 /// A follower, which says whether its page is still there.
@@ -222,6 +234,7 @@ impl Pages {
         let id = WindowId {
             number: PageId(self.numbers.fetch_add(1, Ordering::Relaxed)),
             ended: Arc::default(),
+            turns: Arc::default(),
         };
         Arc::new_cyclic(|this| Window {
             id,
@@ -304,11 +317,16 @@ impl Window {
     }
 
     /// Holds `unfollow` for the page's follower of `kind`, in place of the
-    /// one before, which goes; at once where the page has ended.
+    /// one before, which goes; at once where the page has ended or holds the
+    /// follower of a later turn.
     pub(crate) fn follow(&self, kind: Follows, unfollow: Unfollow) {
         let gone = {
             let mut page = self.page();
-            if self.ended() {
+            let later = page
+                .followers
+                .get(&kind)
+                .is_some_and(|held| held.turn > unfollow.turn);
+            if self.ended() || later {
                 Some(unfollow)
             } else {
                 page.followers.insert(kind, unfollow)
@@ -471,6 +489,10 @@ impl WindowId {
     pub(crate) fn ended(&self) -> bool {
         self.ended.load(Ordering::Acquire)
     }
+
+    pub(crate) fn turn(&self) -> Turn {
+        Turn(self.turns.fetch_add(1, Ordering::Relaxed))
+    }
 }
 
 impl PartialEq for WindowId {
@@ -488,19 +510,22 @@ impl Hash for WindowId {
 }
 
 impl Unfollow {
-    pub(crate) fn new(unfollow: impl FnOnce() + Send + 'static) -> Self {
-        Self(Some(Box::new(unfollow)))
+    pub(crate) fn new(turn: Turn, unfollow: impl FnOnce() + Send + 'static) -> Self {
+        Self {
+            turn,
+            unfollow: Some(Box::new(unfollow)),
+        }
     }
 
     /// Aborts the follower's `task` as it drops.
-    pub(crate) fn task(task: JoinHandle<()>) -> Self {
-        Self::new(move || task.abort())
+    pub(crate) fn task(turn: Turn, task: JoinHandle<()>) -> Self {
+        Self::new(turn, move || task.abort())
     }
 }
 
 impl Drop for Unfollow {
     fn drop(&mut self) {
-        if let Some(unfollow) = self.0.take() {
+        if let Some(unfollow) = self.unfollow.take() {
             unfollow();
         }
     }
@@ -510,26 +535,27 @@ impl<E> Default for Followers<E> {
     fn default() -> Self {
         Self {
             by_page: HashMap::new(),
-            next: 0,
         }
     }
 }
 
 impl<E> Followers<E> {
     /// Keeps `send` as `window`'s follower, in place of the one before;
-    /// returns what [`Followers::remove`] takes.
-    pub(crate) fn insert(&mut self, window: &WindowId, send: Follower<E>) -> u64 {
-        self.next += 1;
-        self.by_page.insert(window.clone(), (self.next, send));
-        self.next
+    /// returns its turn, which [`Followers::remove`] takes. The caller holds
+    /// the registry's lock, so the follower kept is the one of the latest
+    /// turn.
+    pub(crate) fn insert(&mut self, window: &WindowId, send: Follower<E>) -> Turn {
+        let turn = window.turn();
+        self.by_page.insert(window.clone(), (turn, send));
+        turn
     }
 
-    /// Removes `window`'s follower `serial`, unless a later one replaced it.
-    pub(crate) fn remove(&mut self, window: &WindowId, serial: u64) {
+    /// Removes `window`'s follower of `turn`, unless a later one replaced it.
+    pub(crate) fn remove(&mut self, window: &WindowId, turn: Turn) {
         if self
             .by_page
             .get(window)
-            .is_some_and(|(kept, _)| *kept == serial)
+            .is_some_and(|(kept, _)| *kept == turn)
         {
             self.by_page.remove(window);
         }

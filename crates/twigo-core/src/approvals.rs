@@ -427,11 +427,11 @@ impl Approvals {
                 return None;
             }
         }
-        let serial = state.followers.insert(window, follower);
+        let turn = state.followers.insert(window, follower);
         let (approvals, window) = (Arc::downgrade(self), window.clone());
-        Some(Unfollow::new(move || {
+        Some(Unfollow::new(turn, move || {
             if let Some(approvals) = approvals.upgrade() {
-                approvals.state().followers.remove(&window, serial);
+                approvals.state().followers.remove(&window, turn);
             }
         }))
     }
