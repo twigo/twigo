@@ -22,7 +22,6 @@ pub(crate) fn reveal(
     let (context, reading) = core.objects.with(window, object, |opened| {
         (opened.context().to_owned(), opened.reading())
     })?;
-    let connection = core.policy.connection(&context);
     let secret = reading.json()?;
     let (this, window) = (core.this.clone(), window.to_owned());
     let (_, binary) = secret_value(&secret, &key)?;
@@ -63,7 +62,6 @@ pub(crate) fn reveal(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: Vec::new(),
             context,
-            connection,
             space: None,
             risk: Risk::Reveal,
             previewed: None,
@@ -101,7 +99,6 @@ pub(crate) fn reveal_helm(
             opened.shown(),
         )
     })?;
-    let connection = core.policy.connection(&context);
     let ShownPage { page, secret, .. } = shown(shown_page, revision)?;
     let (value, binary) = page.revealed(&part)?;
     let words = Words::of(&part, &page);
@@ -158,7 +155,6 @@ pub(crate) fn reveal_helm(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: Vec::new(),
             context,
-            connection,
             space: None,
             risk: Risk::Reveal,
             previewed: None,

@@ -17,8 +17,6 @@ mod suspend;
 mod trigger;
 pub(crate) mod undo;
 
-use std::sync::{Arc, Weak};
-
 pub(crate) use apply::{Prepared, apply, preview, send, sides};
 pub(crate) use cordon::cordon;
 pub(crate) use delete::delete;
@@ -38,7 +36,7 @@ use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
 use twigo_kube::errors::Class;
-use twigo_policy::{Attributes, Connection};
+use twigo_policy::Attributes;
 pub(crate) use undo::undo;
 
 use crate::Core;
@@ -236,30 +234,6 @@ pub(crate) fn write(
         .header(CONTENT_TYPE, content_type)
         .body(serde_json::to_vec(body).expect("JSON serializes"))
         .expect("an object's path makes a request")
-}
-
-/// The clients a run sends with, refused once its context names another
-/// cluster than when it was planned.
-pub(crate) async fn clients_for(
-    core: &Weak<Core>,
-    context: &str,
-    connection: Option<Connection>,
-    sent: &str,
-) -> Result<(Arc<Core>, Arc<Clients>), IpcError> {
-    let core = core
-        .upgrade()
-        .ok_or_else(|| IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting"))?;
-    let clients = core
-        .clients(context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
-    if clients.connection() != connection {
-        return Err(IpcError::new(
-            ErrorCode::ActionClusterChanged,
-            format!("{context} names another cluster now than when Twigo asked, so it {sent}"),
-        ));
-    }
-    Ok((core, clients))
 }
 
 /// An object as a plan lists it.

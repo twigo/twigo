@@ -6,19 +6,16 @@
 //! its own write changed: a node someone cordoned meanwhile is cordoned
 //! already, as kubectl says, and offers no undo.
 
-use std::sync::Weak;
-
 use http::Method;
 use serde_json::{Value, json};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kinds::NODES;
-use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::undo::{Asks, Revert, Unchanged};
-use super::{ATTEMPTS, STRATEGIC_MERGE_PATCH, Target, clients_for, get, lost, patch_as_of, same};
+use super::{ATTEMPTS, STRATEGIC_MERGE_PATCH, Target, get, lost, patch_as_of, same};
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
 pub(crate) fn node(context: String, name: String) -> Result<Target, IpcError> {
     Target::in_context(context, NODES.resource(), None, name)
@@ -77,6 +74,7 @@ fn words(unschedulable: bool) -> Words {
 
 pub(crate) async fn cordon(
     core: &Core,
+    cx: &mut PlanCx<'_>,
     space: &str,
     name: String,
     unschedulable: bool,
@@ -87,16 +85,13 @@ pub(crate) async fn cordon(
     let Words {
         verb, doing, done, ..
     } = words(unschedulable);
-    core.authorize(
+    cx.authorize(
         &target.context,
         verb,
         &named,
         std::slice::from_ref(&attributes),
     )?;
-    let clients = core
-        .clients(&target.context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
+    let clients = cx.clients(&target.context).await?;
     let object = get(&clients, &target.path).await?;
     let name = &target.name;
     if is(&object, unschedulable) {
@@ -106,14 +101,12 @@ pub(crate) async fn cordon(
         ));
     }
     let context = target.context.clone();
-    let connection = clients.connection();
     let consequence = if unschedulable {
         "No new pods are scheduled on it; those on it stay."
     } else {
         "New pods can be scheduled on it again."
     };
     let kubectl = target.kubectl(&[verb, name])?;
-    let this = core.this.clone();
     let uid = object["metadata"]["uid"]
         .as_str()
         .unwrap_or_default()
@@ -132,33 +125,24 @@ pub(crate) async fn cordon(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![attributes],
             context,
-            connection,
             space: Some(space.to_owned()),
             risk: Risk::Reversible,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| {
-                Box::pin(send(
-                    this,
-                    connection,
-                    target,
-                    uid,
-                    unschedulable,
-                    format!("{done} node"),
-                ))
+            run: bus::Run::Sends(Box::new(move |cx| {
+                Box::pin(send(cx, target, uid, unschedulable, format!("{done} node")))
             })),
         })),
     })
 }
 
 async fn send(
-    core: Weak<Core>,
-    connection: Option<Connection>,
+    cx: RunCx,
     target: Target,
     uid: String,
     unschedulable: bool,
     done: String,
 ) -> Result<Finished, IpcError> {
-    let (_, clients) = clients_for(&core, &target.context, connection, "changed nothing").await?;
+    let clients = cx.clients("changed nothing").await?;
     let name = target.name.clone();
     let mut answer = None;
     for attempt in 0..ATTEMPTS {

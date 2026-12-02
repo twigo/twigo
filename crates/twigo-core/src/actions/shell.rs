@@ -14,10 +14,10 @@ use twigo_policy::friction::Risk;
 use twigo_policy::{Actor, Attributes, Connection, Ended, Policy};
 use twigo_sessions::shell::{Join, SHELL, Session, Spec};
 
-use super::{Target, clients_for, get, shell_line};
-use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use super::{Target, get, shell_line};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned};
 use crate::terminal::Shell;
+use crate::{Core, errors};
 
 const DEFAULT_CONTAINER: &str = "kubectl.kubernetes.io/default-container";
 
@@ -112,6 +112,7 @@ async fn relocked(
 
 pub(crate) async fn shell(
     core: &Core,
+    cx: &mut PlanCx<'_>,
     window: &str,
     target: ShellTarget,
     kind: ShellKind,
@@ -140,18 +141,14 @@ pub(crate) async fn shell(
         ShellKind::Attach => "attach",
     };
     let named = format!("{}, container {}", writes[0].target(), spec.container);
-    core.authorize(&context, command, &named, &writes)?;
+    cx.authorize(&context, command, &named, &writes)?;
     if kind == ShellKind::Attach {
-        let clients = core
-            .clients(&context)
-            .await
-            .map_err(|error| IpcError::from(&error))?;
+        let clients = cx.clients(&context).await?;
         let live = get(&clients, &object.path).await?;
         (spec.stdin, spec.tty) = attach_settings(&live, &spec.container)?;
     }
     let read = words(kind, &spec, &context);
     let kubectl = kubectl_line(kind, &spec, &context)?;
-    let connection = core.policy.connection(&context);
     let ticket = core.shells.ticket(window);
     let this = core.this.clone();
     let run_context = context.clone();
@@ -162,16 +159,16 @@ pub(crate) async fn shell(
         acts: Acts::OnContext(Box::new(OnContext {
             writes,
             context,
-            connection,
             space: None,
             risk: Risk::Shell,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| {
+            run: bus::Run::Sends(Box::new(move |cx| {
                 Box::pin(async move {
-                    let (core, clients) =
-                        clients_for(&this, &run_context, connection, "opened nothing").await?;
+                    let clients = cx.clients("opened nothing").await?;
+                    let core = this.upgrade().ok_or_else(errors::quitting)?;
                     let policy = Arc::clone(&core.policy);
-                    let relocked = relocked(policy, run_context.clone(), connection, exec).boxed();
+                    let relocked =
+                        relocked(policy, run_context, clients.connection(), exec).boxed();
                     let id = core.shells.keep(
                         ticket,
                         Arc::new(Shell::Pod(Session::park(clients, spec, relocked))),

@@ -17,9 +17,9 @@ use twigo_ipc::{ErrorCode, IpcError};
 use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
-use super::{ATTEMPTS, Target, clients_for, get, lost, patch_as_of, sentence};
+use super::{ATTEMPTS, Target, get, lost, patch_as_of, sentence};
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
 /// How long an action's undo lasts after it ends, by the wall clock, which
 /// runs on while the machine sleeps, as the approvals' does.
@@ -165,7 +165,13 @@ impl Undos {
         Some(until.as_millisecond())
     }
 
-    fn get(&self, space: &str, now: Timestamp) -> Option<(u64, Option<Connection>, Revert)> {
+    /// The space's undo at `now`, with the connection of the clients the
+    /// action it puts back was made on.
+    pub(crate) fn get(
+        &self,
+        space: &str,
+        now: Timestamp,
+    ) -> Option<(u64, Option<Connection>, Revert)> {
         let inner = self.inner();
         let slot = inner.slots.get(space).filter(|slot| now < slot.until)?;
         Some((slot.id, slot.connection, slot.revert.clone()))
@@ -186,8 +192,12 @@ impl Undos {
     }
 }
 
-pub(crate) async fn undo(core: &Core, space: &str) -> Result<Planned, IpcError> {
-    let (id, connection, revert) = core.undos.get(space, Timestamp::now()).ok_or_else(|| {
+pub(crate) async fn undo(
+    core: &Core,
+    cx: &mut PlanCx<'_>,
+    space: &str,
+) -> Result<Planned, IpcError> {
+    let (id, connection, revert) = cx.undo(space).ok_or_else(|| {
         IpcError::new(
             ErrorCode::UndoNothing,
             "nothing in this space can be undone now",
@@ -199,16 +209,13 @@ pub(crate) async fn undo(core: &Core, space: &str) -> Result<Planned, IpcError> 
         Asks::Resume => (Risk::Lasting, revert.said.clone(), Vec::new()),
         asks => {
             let target = &revert.target;
-            core.authorize(
+            cx.authorize(
                 &target.context,
                 "undo",
                 &attributes.target(),
                 std::slice::from_ref(&attributes),
             )?;
-            let clients = core
-                .clients(&target.context)
-                .await
-                .map_err(|error| IpcError::from(&error))?;
+            let clients = cx.clients(&target.context).await?;
             if clients.connection() != connection {
                 return Err(IpcError::new(
                     ErrorCode::ActionClusterChanged,
@@ -246,14 +253,13 @@ pub(crate) async fn undo(core: &Core, space: &str) -> Result<Planned, IpcError> 
         doing: revert.doing.clone(),
         acts: Acts::OnContext(Box::new(OnContext {
             context: revert.target.context.clone(),
-            connection,
             // It takes its own undo as it runs, and leaves a later one standing.
             space: None,
             risk,
             writes: vec![attributes],
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| {
-                Box::pin(run(this, space, id, connection, revert))
+            run: bus::Run::Sends(Box::new(move |cx| {
+                Box::pin(run(cx, this, space, id, revert))
             })),
         })),
     })
@@ -278,13 +284,12 @@ fn ended_since(revert: &Revert, object: &Value) -> Option<IpcError> {
 }
 
 async fn run(
+    cx: RunCx,
     core: Weak<Core>,
     space: String,
     id: u64,
-    connection: Option<Connection>,
     revert: Revert,
 ) -> Result<Finished, IpcError> {
-    let context = &revert.target.context;
     // Taken as its run starts, as the webview takes it once the run was
     // accepted, so a run that cannot reach the cluster leaves none behind.
     let taken = core
@@ -296,7 +301,7 @@ async fn run(
             "the undo ended before it ran, so Twigo put nothing back",
         ));
     }
-    let (_, clients) = clients_for(&core, context, connection, "put nothing back").await?;
+    let clients = cx.clients("put nothing back").await?;
     let (what, past) = (sentence(&revert.what), revert.past);
     let left = |why: String| {
         IpcError::new(
@@ -465,7 +470,8 @@ mod tests {
         action(&core.undos, "s", Some("kwok-node-5"));
         let (id, connection, revert) = core.undos.get("s", Timestamp::now()).unwrap();
         let weak = std::sync::Arc::downgrade(&core);
-        let Err(error) = super::run(weak, "s".to_owned(), id, connection, revert).await else {
+        let cx = core.bus.run_cx(&revert.target.context, connection);
+        let Err(error) = super::run(cx, weak, "s".to_owned(), id, revert).await else {
             panic!("an undo without its cluster ran");
         };
         assert_eq!(

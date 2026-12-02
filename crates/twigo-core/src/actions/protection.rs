@@ -37,7 +37,6 @@ pub(crate) async fn protection(
         command_line: None,
         doing,
         acts: Acts::OnContext(Box::new(OnContext {
-            connection: core.policy.connection(&context),
             space: None,
             risk: planned.risk(),
             writes: Vec::new(),

@@ -10,27 +10,24 @@
 //! own write changed, and it scales nothing once the replicas moved from
 //! those its plan was made from.
 
-use std::sync::Weak;
-
 use http::Method;
 use serde_json::json;
 use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::PERSISTENT_VOLUME_CLAIMS;
-use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
 use super::undo::{Asks, Revert, Unchanged};
 use super::{
-    ATTEMPTS, Found, MERGE_PATCH, Target, clients_for, find, get, kind_words, lost, patch_as_of,
-    same, sentence,
+    ATTEMPTS, Found, MERGE_PATCH, Target, find, get, kind_words, lost, patch_as_of, same, sentence,
 };
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 use twigo_kube::client::Clients;
 
 pub(crate) async fn scale(
     core: &Core,
+    cx: &mut PlanCx<'_>,
     space: &str,
     target: ResourceRef,
     replicas: u32,
@@ -38,16 +35,13 @@ pub(crate) async fn scale(
     let target = Target::of(core, space, target)?;
     let attributes = target.attributes(Method::PATCH, Some("scale"));
     let named = attributes.target();
-    core.authorize(
+    cx.authorize(
         &target.context,
         "scale",
         &named,
         std::slice::from_ref(&attributes),
     )?;
-    let clients = core
-        .clients(&target.context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
+    let clients = cx.clients(&target.context).await?;
     let object = get(&clients, &target.path).await?;
     let current = get(&clients, &target.subpath(Some("scale"))).await?;
     let kind = kind_words(object["kind"].as_str().unwrap_or(&target.resource.resource));
@@ -85,10 +79,7 @@ pub(crate) async fn scale(
     ])?;
     let place = target.place();
     let context = target.context.clone();
-    let connection = clients.connection();
     let run = Run {
-        core: core.this.clone(),
-        connection,
         uid: object["metadata"]["uid"]
             .as_str()
             .unwrap_or_default()
@@ -112,11 +103,10 @@ pub(crate) async fn scale(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![attributes],
             context,
-            connection,
             space: Some(space.to_owned()),
             risk,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| Box::pin(run.run()))),
+            run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
         })),
     })
 }
@@ -298,8 +288,6 @@ async fn emptied(
 }
 
 struct Run {
-    core: Weak<Core>,
-    connection: Option<Connection>,
     target: Target,
     /// The object its plan read.
     uid: String,
@@ -313,15 +301,9 @@ struct Run {
 }
 
 impl Run {
-    async fn run(self) -> Result<Finished, IpcError> {
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let target = &self.target;
-        let (_, clients) = clients_for(
-            &self.core,
-            &target.context,
-            self.connection,
-            "scaled nothing",
-        )
-        .await?;
+        let clients = cx.clients("scaled nothing").await?;
         let scale = target.subpath(Some("scale"));
         let what = &self.what;
         let (from, to) = (self.from, u64::from(self.replicas));

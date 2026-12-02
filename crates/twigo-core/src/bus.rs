@@ -14,17 +14,27 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
     Affected, ContextAccess, ErrorCode, Execute, Friction, IpcError, OperationEvent, Plan,
     PlanContext, PlanId, PreviewId, SubscriptionId,
 };
+use twigo_kube::client::Clients;
 use twigo_policy::friction::{self, Risk, covers};
 use twigo_policy::{Actor, Attributes, Connection, Entry as Line, On, PlannedChange, Policy, Why};
 
 use crate::actions::undo::{Revert, Undos};
 use crate::actions::{self, Prepared};
+
+mod cx;
+
+pub(crate) use cx::{PlanCx, RunCx};
+
+/// How the bus gets a context's clients.
+pub(crate) type ContextClients =
+    Arc<dyn Fn(&str) -> BoxFuture<'static, Result<Arc<Clients>, IpcError>> + Send + Sync>;
 
 /// The object previews are of, by what a request names, as a manifest's
 /// resource is known only once discovery answers, and that may fail.
@@ -78,10 +88,6 @@ pub(crate) enum Acts {
 /// What a plan does on its context.
 pub(crate) struct OnContext {
     pub context: String,
-    /// The context's connection it planned for, so it runs there only: a
-    /// delete's, that of the clients it read the object with; a Reveal's,
-    /// the context's as it planned.
-    pub connection: Option<Connection>,
     /// The space whose last action it is once it starts, which holds its
     /// undo; none for a Reveal, which changes nothing, and for an undo,
     /// which takes its own.
@@ -98,7 +104,7 @@ pub(crate) struct OnContext {
 }
 
 pub(crate) type Sends = Box<
-    dyn FnOnce(Progress) -> Pin<Box<dyn Future<Output = Result<Finished, IpcError>> + Send>> + Send,
+    dyn FnOnce(RunCx) -> Pin<Box<dyn Future<Output = Result<Finished, IpcError>> + Send>> + Send,
 >;
 
 pub(crate) enum Run {
@@ -262,6 +268,11 @@ pub(crate) struct Waiting {
     pub planned: Planned,
     pub friction: Friction,
     pub since: Instant,
+    /// The connection of its context it was planned for, so it runs there
+    /// only: that of the clients it read with, of the preview it was made
+    /// from or of the action its undo puts back; the context's as it planned
+    /// where it read nothing.
+    pub connection: Option<Connection>,
 }
 
 enum Entry {
@@ -271,11 +282,12 @@ enum Entry {
 
 /// Every window's plans, keyed by the window and the plan, so a window runs
 /// only its own and a reload drops its own, and what keeps and runs them:
-/// the policy, which decides on each and records them in the audit log, and
-/// each space's undo.
+/// the policy, which decides on each and records them in the audit log, the
+/// clients of each context, and each space's undo.
 pub(crate) struct Bus {
     inner: Mutex<Inner>,
     policy: Arc<Policy>,
+    clients: ContextClients,
     undos: Arc<Undos>,
 }
 
@@ -308,10 +320,11 @@ pub(crate) struct Ticket {
 }
 
 impl Bus {
-    pub(crate) fn new(policy: Arc<Policy>, undos: Arc<Undos>) -> Self {
+    pub(crate) fn new(policy: Arc<Policy>, clients: ContextClients, undos: Arc<Undos>) -> Self {
         Self {
             inner: Mutex::default(),
             policy,
+            clients,
             undos,
         }
     }
@@ -332,15 +345,30 @@ impl Bus {
         }
     }
 
-    /// Keeps a plan to run once the policy lets its whole list, which may
-    /// hold writes its reads added, with the friction it asks for: on its
-    /// context, what its risk asks for in what the context lets through now.
-    pub(crate) fn keep(&self, ticket: Ticket, planned: Planned) -> Result<Plan, IpcError> {
+    /// What a plan a window asks for is made with, from where the window
+    /// stands now, since planning may wait on the network.
+    pub(crate) fn plan(&self, window: &str) -> PlanCx<'_> {
+        PlanCx {
+            bus: self,
+            ticket: self.ticket(window),
+            connection: None,
+        }
+    }
+
+    /// Keeps a plan made with `cx` to run once the policy lets its whole
+    /// list, which may hold writes its reads added, with the friction it asks
+    /// for: on its context, what its risk asks for in what the context lets
+    /// through now.
+    pub(crate) fn keep(&self, cx: PlanCx<'_>, planned: Planned) -> Result<Plan, IpcError> {
+        let PlanCx {
+            ticket, connection, ..
+        } = cx;
         if let Acts::OnContext(on) = &planned.acts {
             self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
         }
-        let (context, friction) = match &planned.acts {
+        let (context, friction, connection) = match &planned.acts {
             Acts::OnContext(on) => {
+                let connection = connection.unwrap_or_else(|| self.policy.connection(&on.context));
                 let access = self.policy.access(&on.context);
                 let friction = friction::friction(&on.risk, &on.context, &access);
                 let context = PlanContext {
@@ -348,9 +376,9 @@ impl Bus {
                     environment: access.environment,
                     mode: access.mode,
                 };
-                (Some(context), friction)
+                (Some(context), friction, connection)
             }
-            Acts::StartsOver { name, .. } => (None, friction::start_over(name)),
+            Acts::StartsOver { name, .. } => (None, friction::start_over(name), None),
         };
         let mut inner = self.inner();
         inner.next += 1;
@@ -388,6 +416,7 @@ impl Bus {
                 planned,
                 friction,
                 since: Instant::now(),
+                connection,
             })),
         );
         Ok(plan)
@@ -562,6 +591,7 @@ impl Bus {
             planned,
             friction: planned_friction,
             since,
+            connection,
         } = *waiting;
         let on = match planned.acts {
             Acts::OnContext(on) => *on,
@@ -572,12 +602,17 @@ impl Bus {
                 return Ok(());
             }
         };
-        let access = self.stands(&on, planned.command, &planned.target, &planned_friction)?;
+        let access = self.stands(
+            &on,
+            connection,
+            planned.command,
+            &planned.target,
+            &planned_friction,
+        )?;
         met(&planned_friction, since, request.typed.as_deref())?;
         self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
         let OnContext {
             context,
-            connection,
             space,
             run,
             ..
@@ -603,11 +638,17 @@ impl Bus {
         let (bus, window) = (Arc::clone(self), window.to_owned());
         let (command, target) = (planned.command, planned.target);
         let ticket = space.as_deref().map(|space| self.undos.started(space));
+        let cx = RunCx {
+            progress: progress.clone(),
+            context: context.clone(),
+            connection,
+            clients: Arc::clone(&self.clients),
+        };
         tokio::spawn(async move {
             // A panic ends the plan as failed here, with the undo and the bus
             // entry freed. A plan is never retried: a write must not go out
             // twice.
-            let ended = twigo_panic::contain("plan run", run(progress.clone()))
+            let ended = twigo_panic::contain("plan run", run(cx))
                 .await
                 .unwrap_or_else(|_| Err(IpcError::panicked("this run")));
             let undo_until = space.zip(ticket).and_then(|(space, ticket)| {
@@ -643,17 +684,19 @@ impl Bus {
     }
 
     /// What a plan's context lets through now, as `on` runs there: refused
-    /// where it names another cluster than when the plan was made, or asks
-    /// for more than `planned_friction` now, which the audit log records.
+    /// where it names another cluster than `connection`, the one the plan was
+    /// made for, or asks for more than `planned_friction` now, which the
+    /// audit log records.
     fn stands(
         &self,
         on: &OnContext,
+        connection: Option<Connection>,
         command: &str,
         target: &str,
         planned_friction: &Friction,
     ) -> Result<ContextAccess, IpcError> {
         let context = &on.context;
-        if self.policy.connection(context) != on.connection {
+        if self.policy.connection(context) != connection {
             return Err(IpcError::new(
                 ErrorCode::ActionClusterChanged,
                 format!(
@@ -713,7 +756,7 @@ impl Bus {
 
     /// Whether the UI may send `writes` on `context` now. A command the gate
     /// refuses leaves one `refused` line in the audit log, not one per write.
-    pub(crate) fn authorize(
+    fn authorize(
         &self,
         context: &str,
         command: &str,

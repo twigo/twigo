@@ -6,27 +6,24 @@
 //! pods that strategy replaces: none under `OnDelete`, and only those from
 //! a StatefulSet's partition up.
 
-use std::sync::Weak;
-
 use http::Method;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
-use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    ATTEMPTS, STRATEGIC_MERGE_PATCH, Target, clients_for, get, kind_words, lost, patch_as_of, same,
-    sentence,
+    ATTEMPTS, STRATEGIC_MERGE_PATCH, Target, get, kind_words, lost, patch_as_of, same, sentence,
 };
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
 const RESTARTED_AT: &str = "kubectl.kubernetes.io/restartedAt";
 
 pub(crate) async fn restart(
     core: &Core,
+    cx: &mut PlanCx<'_>,
     space: &str,
     target: ResourceRef,
 ) -> Result<Planned, IpcError> {
@@ -39,16 +36,13 @@ pub(crate) async fn restart(
     }
     let attributes = target.attributes(Method::PATCH, None);
     let named = attributes.target();
-    core.authorize(
+    cx.authorize(
         &target.context,
         "restart",
         &named,
         std::slice::from_ref(&attributes),
     )?;
-    let clients = core
-        .clients(&target.context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
+    let clients = cx.clients(&target.context).await?;
     let object = get(&clients, &target.path).await?;
     let kind = kind_words(object["kind"].as_str().unwrap_or_default());
     let what = format!("{kind} {}", target.name);
@@ -90,8 +84,7 @@ pub(crate) async fn restart(
     let kubectl = target.kubectl(&["rollout", "restart", &workload])?;
     let place = target.place();
     let context = target.context.clone();
-    let connection = clients.connection();
-    let (this, done) = (core.this.clone(), format!("Restarted {what}"));
+    let done = format!("Restarted {what}");
     let run = target.clone();
     let uid = uid.to_owned();
     Ok(Planned {
@@ -107,13 +100,10 @@ pub(crate) async fn restart(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![attributes],
             context,
-            connection,
             space: Some(space.to_owned()),
             risk: Risk::Lasting,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| {
-                Box::pin(send(this, connection, run, uid, what, done))
-            })),
+            run: bus::Run::Sends(Box::new(move |cx| Box::pin(send(cx, run, uid, what, done)))),
         })),
     })
 }
@@ -173,14 +163,13 @@ fn replaced(target: &Target, object: &Value, pods: Vec<ObjectRef>) -> (String, V
 }
 
 async fn send(
-    core: Weak<Core>,
-    connection: Option<Connection>,
+    cx: RunCx,
     target: Target,
     uid: String,
     what: String,
     done: String,
 ) -> Result<Finished, IpcError> {
-    let (_, clients) = clients_for(&core, &target.context, connection, "restarted nothing").await?;
+    let clients = cx.clients("restarted nothing").await?;
     let now = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
     let patch = json!({
         "spec": { "template": { "metadata": { "annotations": { RESTARTED_AT: now } } } }

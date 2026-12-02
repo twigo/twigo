@@ -3,18 +3,15 @@
 //! template, marked `cronjob.kubernetes.io/instantiate: manual` and owned by
 //! it, under a name the plan picks so its kubectl command names the same.
 
-use std::sync::Weak;
-
 use http::Method;
 use serde_json::{Map, Value, json};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kinds::{CRON_JOBS, JOBS, Scope};
-use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
-use super::{Target, attributes, clients_for, get, write};
+use super::{Target, attributes, get, write};
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
 /// What a Job's name may hold: a label carries it, so 63 characters.
 const NAME_LENGTH: usize = 63;
@@ -25,6 +22,7 @@ const SUFFIX: &[u8] = b"bcdfghjklmnpqrstvwxz2456789";
 
 pub(crate) async fn trigger(
     core: &Core,
+    cx: &mut PlanCx<'_>,
     space: &str,
     namespace: String,
     name: String,
@@ -36,16 +34,13 @@ pub(crate) async fn trigger(
     let create = attributes(Method::POST, &jobs);
     let job = job_name(&target.name);
     let named = format!("cronjobs/{} in {namespace}, job {job}", target.name);
-    core.authorize(
+    cx.authorize(
         &target.context,
         "trigger",
         &named,
         std::slice::from_ref(&create),
     )?;
-    let clients = core
-        .clients(&target.context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
+    let clients = cx.clients(&target.context).await?;
     let cronjob = get(&clients, &target.path).await?;
     let uid = cronjob["metadata"]["uid"]
         .as_str()
@@ -54,10 +49,7 @@ pub(crate) async fn trigger(
     let from = format!("cronjob/{}", target.name);
     let kubectl = target.kubectl(&["create", "job", &job, "--from", &from])?;
     let (cronjob_name, context) = (target.name.clone(), target.context.clone());
-    let connection = clients.connection();
     let run = Run {
-        core: core.this.clone(),
-        connection,
         target,
         uid,
         jobs,
@@ -78,11 +70,10 @@ pub(crate) async fn trigger(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![create],
             context,
-            connection,
             space: Some(space.to_owned()),
             risk: Risk::Lasting,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| Box::pin(run.run()))),
+            run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
         })),
     })
 }
@@ -132,8 +123,6 @@ fn job_of(cronjob: &Value, name: &str) -> Value {
 }
 
 struct Run {
-    core: Weak<Core>,
-    connection: Option<Connection>,
     target: Target,
     /// The CronJob's, as planned.
     uid: String,
@@ -142,14 +131,8 @@ struct Run {
 }
 
 impl Run {
-    async fn run(self) -> Result<Finished, IpcError> {
-        let (_, clients) = clients_for(
-            &self.core,
-            &self.target.context,
-            self.connection,
-            "created nothing",
-        )
-        .await?;
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
+        let clients = cx.clients("created nothing").await?;
         let cronjob = get(&clients, &self.target.path).await?;
         if cronjob["metadata"]["uid"].as_str() != Some(self.uid.as_str()) {
             return Err(IpcError::new(

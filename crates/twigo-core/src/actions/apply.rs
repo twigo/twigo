@@ -37,7 +37,6 @@
 //! Deployment controller's revision annotation, and it rebuilds from what
 //! the server holds now.
 
-use std::sync::Weak;
 use std::time::Duration;
 
 use http::Method;
@@ -69,18 +68,18 @@ use twigo_redact::{
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    ATTEMPTS, Found, Target, attributes, clients_for, find, get, kind_words, lost, sentence,
-    shell_line, write,
+    ATTEMPTS, Found, Target, attributes, find, get, kind_words, lost, sentence, shell_line, write,
 };
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned, Previewed, Progress};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Previewed, RunCx};
 
 /// What a preview prepared, sent by the plan of its id.
 pub(crate) struct Prepared {
     pub context: String,
     pub object: Previewed,
     pub writes: Vec<Attributes>,
-    connection: Option<Connection>,
+    /// That of the clients the preview read with, which its plan runs on.
+    pub connection: Option<Connection>,
     target: Target,
     /// `deployment web`.
     what: String,
@@ -90,7 +89,7 @@ pub(crate) struct Prepared {
 
 impl Prepared {
     /// As the audit log names the command that sends it, and its object.
-    fn audited(&self) -> (&'static str, String) {
+    pub(crate) fn audited(&self) -> (&'static str, String) {
         let command = match self.step {
             Step::Recreate(_) => "recreate",
             Step::Apply(_) | Step::Patch(_) => "apply",
@@ -1372,28 +1371,23 @@ fn answer_patch(
 
 /// The plan of a preview, by its id, which takes it.
 pub(crate) async fn apply(
-    core: &Core,
-    window: &str,
+    cx: &mut PlanCx<'_>,
     space: String,
     preview: PreviewId,
 ) -> Result<Planned, IpcError> {
-    let (prepared, started) = core.bus.take_preview(window, preview, |prepared| {
-        let (command, target) = prepared.audited();
-        core.authorize(&prepared.context, command, &target, &prepared.writes)
-    })?;
+    let (prepared, started) = cx.take_preview(preview)?;
     let (command, audit_target) = prepared.audited();
     let Prepared {
         context,
-        connection,
         target,
         what,
         kubectl,
         writes,
         step,
         object,
+        ..
     } = prepared;
     let preview_of = (object, started);
-    let this = core.this.clone();
     let place = target.place();
     Ok(match step {
         Step::Apply(step) => {
@@ -1410,9 +1404,6 @@ pub(crate) async fn apply(
                 )]
             };
             let run = Run {
-                core: this,
-                context: context.clone(),
-                connection,
                 target,
                 what: what.clone(),
                 step,
@@ -1430,19 +1421,15 @@ pub(crate) async fn apply(
                 acts: Acts::OnContext(Box::new(OnContext {
                     writes,
                     context,
-                    connection,
                     space: Some(space),
                     risk: Risk::Reviewed,
                     previewed: Some(preview_of.clone()),
-                    run: bus::Run::Sends(Box::new(move |_| Box::pin(run.run()))),
+                    run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
                 })),
             }
         }
         Step::Patch(step) => {
             let run = PatchRun {
-                core: this,
-                context: context.clone(),
-                connection,
                 target,
                 what: what.clone(),
                 step,
@@ -1462,19 +1449,15 @@ pub(crate) async fn apply(
                 acts: Acts::OnContext(Box::new(OnContext {
                     writes,
                     context,
-                    connection,
                     space: Some(space),
                     risk: Risk::Reviewed,
                     previewed: Some(preview_of.clone()),
-                    run: bus::Run::Sends(Box::new(move |_| Box::pin(run.run()))),
+                    run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
                 })),
             }
         }
         Step::Recreate(step) => {
-            let clients = core
-                .clients(&context)
-                .await
-                .map_err(|error| IpcError::from(&error))?;
+            let clients = cx.clients(&context).await?;
             let following = dependents(
                 &clients,
                 &[Deleted {
@@ -1500,9 +1483,6 @@ pub(crate) async fn apply(
                 }]
             };
             let run = Recreate {
-                core: this,
-                context: context.clone(),
-                connection,
                 target,
                 what: what.clone(),
                 step,
@@ -1522,11 +1502,10 @@ pub(crate) async fn apply(
                 acts: Acts::OnContext(Box::new(OnContext {
                     writes,
                     context,
-                    connection,
                     space: Some(space),
                     risk: Risk::Lasting,
                     previewed: Some(preview_of),
-                    run: bus::Run::Sends(Box::new(move |progress| Box::pin(run.run(progress)))),
+                    run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
                 })),
             }
         }
@@ -1534,23 +1513,14 @@ pub(crate) async fn apply(
 }
 
 struct Run {
-    core: Weak<Core>,
-    context: String,
-    connection: Option<Connection>,
     target: Target,
     what: String,
     step: Box<ApplyStep>,
 }
 
 impl Run {
-    async fn run(self) -> Result<Finished, IpcError> {
-        let (_, clients) = clients_for(
-            &self.core,
-            &self.context,
-            self.connection,
-            "applied nothing",
-        )
-        .await?;
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
+        let clients = cx.clients("applied nothing").await?;
         let step = &self.step;
         let what = &self.what;
         let target = &self.target;
@@ -1677,23 +1647,14 @@ async fn remove_after_apply(
 }
 
 struct PatchRun {
-    core: Weak<Core>,
-    context: String,
-    connection: Option<Connection>,
     target: Target,
     what: String,
     step: Box<PatchStep>,
 }
 
 impl PatchRun {
-    async fn run(self) -> Result<Finished, IpcError> {
-        let (_, clients) = clients_for(
-            &self.core,
-            &self.context,
-            self.connection,
-            "applied nothing",
-        )
-        .await?;
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
+        let clients = cx.clients("applied nothing").await?;
         let step = &self.step;
         let what = &self.what;
         let target = &self.target;
@@ -1742,23 +1703,15 @@ fn removals_text(removals: &[Path]) -> String {
 }
 
 struct Recreate {
-    core: Weak<Core>,
-    context: String,
-    connection: Option<Connection>,
     target: Target,
     what: String,
     step: Box<RecreateStep>,
 }
 
 impl Recreate {
-    async fn run(self, progress: Progress) -> Result<Finished, IpcError> {
-        let (_, clients) = clients_for(
-            &self.core,
-            &self.context,
-            self.connection,
-            "deleted nothing",
-        )
-        .await?;
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
+        let clients = cx.clients("deleted nothing").await?;
+        let progress = &cx.progress;
         let (target, what, step) = (&self.target, &self.what, &self.step);
         if let Err(refused) = can_create(&clients, target, &step.body).await {
             return Err(IpcError::new(

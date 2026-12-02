@@ -1,0 +1,111 @@
+//! What the bus gives an action: a context to plan with, and one for its
+//! run (ARCHITECTURE 5.1).
+
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use twigo_ipc::{ErrorCode, IpcError, PreviewId};
+use twigo_kube::client::Clients;
+use twigo_policy::{Attributes, Connection};
+
+use super::{Bus, ContextClients, Progress, Ticket};
+use crate::actions::Prepared;
+use crate::actions::undo::Revert;
+
+/// What an action plans with: the policy refuses the writes it knows of
+/// before it reads anything, and the clients it reads with are bound to
+/// their connection, the one the plan then runs on.
+pub(crate) struct PlanCx<'a> {
+    pub(super) bus: &'a Bus,
+    pub(super) ticket: Ticket,
+    /// What the plan stands on once it took a preview or an undo, or read
+    /// with clients: the first of them, as a preview's read and the action an
+    /// undo puts back came before any read of the plan's own.
+    pub(super) connection: Option<Option<Connection>>,
+}
+
+impl PlanCx<'_> {
+    /// Refuses `writes`, which `command` on `target` is known to send, before
+    /// anything is read: a command the gate refuses leaves one `refused` line
+    /// in the audit log, not one per write.
+    pub(crate) fn authorize(
+        &self,
+        context: &str,
+        command: &str,
+        target: &str,
+        writes: &[Attributes],
+    ) -> Result<(), IpcError> {
+        self.bus.authorize(context, command, target, writes)
+    }
+
+    /// The context's clients, whose connection the plan runs on unless it
+    /// stands on one already.
+    pub(crate) async fn clients(&mut self, context: &str) -> Result<Arc<Clients>, IpcError> {
+        let clients = (self.bus.clients)(context).await?;
+        self.connection.get_or_insert(clients.connection());
+        Ok(clients)
+    }
+
+    /// Takes what a preview prepared, with what `start_preview` answered it,
+    /// once the policy lets its writes, so a refused one stays for its window;
+    /// the plan stands on the connection the preview read with.
+    pub(crate) fn take_preview(&mut self, id: PreviewId) -> Result<(Prepared, u64), IpcError> {
+        let (prepared, started) = self.bus.take_preview(&self.ticket.window, id, |prepared| {
+            let (command, target) = prepared.audited();
+            self.authorize(&prepared.context, command, &target, &prepared.writes)
+        })?;
+        self.connection.get_or_insert(prepared.connection);
+        Ok((prepared, started))
+    }
+
+    /// The space's undo while it lasts, with the connection of the action it
+    /// puts back, which the plan stands on.
+    pub(crate) fn undo(&mut self, space: &str) -> Option<(u64, Option<Connection>, Revert)> {
+        let (id, connection, revert) = self.bus.undos.get(space, Timestamp::now())?;
+        self.connection.get_or_insert(connection);
+        Some((id, connection, revert))
+    }
+}
+
+/// What a plan's run sends with: how it tells the webview how it goes and
+/// hears to stop, and the clients of its context once the bus checked that
+/// they reach the cluster the plan was made for.
+pub(crate) struct RunCx {
+    pub progress: Progress,
+    pub(super) context: String,
+    pub(super) connection: Option<Connection>,
+    pub(super) clients: ContextClients,
+}
+
+impl RunCx {
+    /// The clients of the plan's context, refused once it names another
+    /// cluster than when the plan was made: the run then `sent` nothing, as
+    /// in `scaled nothing`.
+    pub(crate) async fn clients(&self, sent: &str) -> Result<Arc<Clients>, IpcError> {
+        let clients = (self.clients)(&self.context).await?;
+        if clients.connection() != self.connection {
+            return Err(IpcError::new(
+                ErrorCode::ActionClusterChanged,
+                format!(
+                    "{} names another cluster now than when Twigo asked, so it {sent}",
+                    self.context
+                ),
+            ));
+        }
+        Ok(clients)
+    }
+}
+
+#[cfg(test)]
+impl Bus {
+    /// What a run of a plan made on `context` for `connection` sends with,
+    /// its events dropped.
+    pub(crate) fn run_cx(&self, context: &str, connection: Option<Connection>) -> RunCx {
+        RunCx {
+            progress: Progress::new(|_| true).0,
+            context: context.to_owned(),
+            connection,
+            clients: Arc::clone(&self.clients),
+        }
+    }
+}

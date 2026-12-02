@@ -64,7 +64,7 @@ pub use twigo_sessions::shell::Frame as ShellFrame;
 use actions::undo::Undos;
 use approvals::Approvals;
 pub use auth::AuthFollower;
-use bus::Bus;
+use bus::{Bus, ContextClients};
 use catalog::Catalog;
 use connections::Connections;
 use forward::Forwards;
@@ -196,7 +196,11 @@ impl Core {
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
         Arc::new_cyclic(|core| {
             let hub = hub(core.clone());
-            let bus = Arc::new(Bus::new(Arc::clone(&policy), Arc::clone(&undos)));
+            let bus = Arc::new(Bus::new(
+                Arc::clone(&policy),
+                context_clients(core.clone()),
+                Arc::clone(&undos),
+            ));
             Self {
                 this: core.clone(),
                 forwards: Forwards::new(Arc::clone(&policy), catalog.subscribe(), hub.clone()),
@@ -416,36 +420,38 @@ impl Core {
     /// What a command will do and the friction it asks for (ARCHITECTURE
     /// 5.1, 6.4), refused by the policy before anything is asked.
     pub async fn command_plan(&self, window: &str, request: PlanRequest) -> Result<Plan, IpcError> {
-        let ticket = self.bus.ticket(window);
+        let mut cx = self.bus.plan(window);
         let planned = match request {
             PlanRequest::Delete { space, targets } => {
-                actions::delete(self, &space, targets).await?
+                actions::delete(self, &mut cx, &space, targets).await?
             }
             PlanRequest::Scale {
                 space,
                 target,
                 replicas,
-            } => actions::scale(self, &space, target, replicas).await?,
+            } => actions::scale(self, &mut cx, &space, target, replicas).await?,
             PlanRequest::Restart { space, target } => {
-                actions::restart(self, &space, target).await?
+                actions::restart(self, &mut cx, &space, target).await?
             }
             PlanRequest::Cordon {
                 space,
                 node,
                 unschedulable,
-            } => actions::cordon(self, &space, node, unschedulable).await?,
-            PlanRequest::Drain { space, node } => actions::drain(self, &space, node).await?,
+            } => actions::cordon(self, &mut cx, &space, node, unschedulable).await?,
+            PlanRequest::Drain { space, node } => {
+                actions::drain(self, &mut cx, &space, node).await?
+            }
             PlanRequest::Trigger {
                 space,
                 namespace,
                 name,
-            } => actions::trigger(self, &space, namespace, name).await?,
+            } => actions::trigger(self, &mut cx, &space, namespace, name).await?,
             PlanRequest::Suspend {
                 space,
                 target,
                 suspend,
-            } => actions::suspend(self, &space, target, suspend).await?,
-            PlanRequest::Undo { space } => actions::undo(self, &space).await?,
+            } => actions::suspend(self, &mut cx, &space, target, suspend).await?,
+            PlanRequest::Undo { space } => actions::undo(self, &mut cx, &space).await?,
             PlanRequest::Reveal { object, key } => actions::reveal(self, window, object, key)?,
             PlanRequest::RevealHelm {
                 release,
@@ -453,10 +459,10 @@ impl Core {
                 part,
             } => actions::reveal_helm(self, window, release, revision, part)?,
             PlanRequest::Apply { space, preview } => {
-                actions::apply(self, window, space, preview).await?
+                actions::apply(&mut cx, space, preview).await?
             }
             PlanRequest::Shell { target, kind } => {
-                actions::shell(self, window, target, kind).await?
+                actions::shell(self, &mut cx, window, target, kind).await?
             }
             PlanRequest::SetMode { context, mode } => {
                 actions::protection(self, context, Change::Mode { mode }).await?
@@ -470,7 +476,7 @@ impl Core {
             }
             PlanRequest::StartOver => actions::start_over(self)?,
         };
-        self.bus.keep(ticket, planned)
+        self.bus.keep(cx, planned)
     }
 
     /// Runs a plan once its friction is met, whose events go through `send`.
@@ -514,18 +520,6 @@ impl Core {
     /// Drops a plan that has not run, or stops one that runs.
     pub fn command_cancel(&self, window: &str, id: PlanId) {
         self.bus.cancel(window, id);
-    }
-
-    /// Whether the UI may send `writes` on `context` now. A command the gate
-    /// refuses leaves one `refused` line in the audit log, not one per write.
-    pub(crate) fn authorize(
-        &self,
-        context: &str,
-        command: &str,
-        target: &str,
-        writes: &[twigo_policy::Attributes],
-    ) -> Result<(), IpcError> {
-        self.bus.authorize(context, command, target, writes)
     }
 
     pub async fn cluster_version(&self, context: &str) -> Result<ClusterVersion, IpcError> {
@@ -1243,6 +1237,19 @@ fn namespaces_unavailable(state: ViewState) -> IpcError {
         state => state.refusal(),
     }
     .unwrap_or_else(|| IpcError::new(ErrorCode::ConnectOther, "the cluster is unavailable"))
+}
+
+/// How the bus gets a context's clients: through the core while it lives.
+fn context_clients(core: Weak<Core>) -> ContextClients {
+    Arc::new(move |context| {
+        let (core, context) = (core.clone(), context.to_owned());
+        Box::pin(async move {
+            let core = core.upgrade().ok_or_else(errors::quitting)?;
+            core.clients(&context)
+                .await
+                .map_err(|error| IpcError::from(&error))
+        })
+    })
 }
 
 /// How the hub gets a context's clients: through the core, while it lives.

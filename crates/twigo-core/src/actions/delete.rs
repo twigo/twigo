@@ -6,25 +6,21 @@
 //! of one list, so they share a resource.
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Weak;
 
 use futures::future::join_all;
 use http::Method;
 use kube::api::{DeleteParams, Preconditions, PropagationPolicy};
 use serde_json::Value;
-use twigo_cache::hub::{Query, RowFormat};
+use twigo_cache::hub::{Hub, Query, RowFormat};
 use twigo_cache::request::{Selectors, field_value};
 use twigo_ipc::{Affected, ErrorCode, IpcError, ResourceRef};
 use twigo_kinds::Resource;
-use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
-use super::{
-    Found, Target, clients_for, counted, find, kind_words, object_ref, plural, sentence, shell_line,
-};
+use super::{Found, Target, counted, find, kind_words, object_ref, plural, sentence, shell_line};
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned, Progress};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
 /// The controllers that make a new pod for one that goes; a Job's or a
 /// workflow's may not.
@@ -39,6 +35,7 @@ const WIDE: [(&str, &str); 3] = [
 
 pub(crate) async fn delete(
     core: &Core,
+    cx: &mut PlanCx<'_>,
     space: &str,
     targets: Vec<ResourceRef>,
 ) -> Result<Planned, IpcError> {
@@ -79,11 +76,8 @@ pub(crate) async fn delete(
     } else {
         writes[0].target()
     };
-    core.authorize(&context, "delete", &named, &writes)?;
-    let clients = core
-        .clients(&context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
+    cx.authorize(&context, "delete", &named, &writes)?;
+    let clients = cx.clients(&context).await?;
     let read = join_all(targets.iter().map(|target| find(&clients, &target.path))).await;
     let (mut kept, mut gone, mut missing) = (Vec::new(), Vec::new(), None);
     for (target, read) in targets.into_iter().zip(read) {
@@ -193,10 +187,8 @@ pub(crate) async fn delete(
     };
     let place = place(&targets);
     let line = kubectl_lines(&targets, &context, &resource)?;
-    let connection = clients.connection();
     let run = Run {
-        core: core.this.clone(),
-        connection,
+        hub: core.hub.clone(),
         context: context.clone(),
         resource,
         kind: kind.clone(),
@@ -224,11 +216,10 @@ pub(crate) async fn delete(
         acts: Acts::OnContext(Box::new(OnContext {
             writes,
             context,
-            connection,
             space: Some(space.to_owned()),
             risk,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |progress| Box::pin(run.run(progress)))),
+            run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
         })),
     })
 }
@@ -300,9 +291,7 @@ fn wide_consequences(resource: &Resource, objects: &[Value], several: bool) -> V
 
 /// What the run holds of its plan.
 struct Run {
-    core: Weak<Core>,
-    /// The connection of the clients it planned with.
-    connection: Option<Connection>,
+    hub: Hub,
     context: String,
     resource: Resource,
     /// `pod`.
@@ -322,14 +311,9 @@ enum Answer {
 }
 
 impl Run {
-    async fn run(self, progress: Progress) -> Result<Finished, IpcError> {
-        let (core, clients) = clients_for(
-            &self.core,
-            &self.context,
-            self.connection,
-            "deleted nothing",
-        )
-        .await?;
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
+        let clients = cx.clients("deleted nothing").await?;
+        let progress = &cx.progress;
         let sent = join_all(self.targets.iter().map(|(target, uid)| {
             let clients = &clients;
             async move {
@@ -435,7 +419,7 @@ impl Run {
             [(target, _)] => Some(format!("metadata.name={}", field_value(&target.name))),
             _ => None,
         };
-        let watched = core
+        let watched = self
             .hub
             .rows(Query {
                 context: self.context.clone(),

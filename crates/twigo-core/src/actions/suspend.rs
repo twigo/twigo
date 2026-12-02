@@ -7,26 +7,22 @@
 //! neither suspended nor resumed, since its controller leaves it be. The run reads the object first and writes as of
 //! that read, so its undo puts back only what its own write changed.
 
-use std::sync::Weak;
-
 use http::Method;
 use serde_json::Value;
 use serde_json::json;
 use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::{PODS, Scope};
 use twigo_kube::client::Clients;
-use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::undo::{Asks, Revert, Unchanged};
-use super::{
-    ATTEMPTS, MERGE_PATCH, Target, clients_for, get, kind_words, lost, patch_as_of, same, sentence,
-};
+use super::{ATTEMPTS, MERGE_PATCH, Target, get, kind_words, lost, patch_as_of, same, sentence};
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
 pub(crate) async fn suspend(
     core: &Core,
+    cx: &mut PlanCx<'_>,
     space: &str,
     target: ResourceRef,
     suspend: bool,
@@ -41,16 +37,13 @@ pub(crate) async fn suspend(
     let attributes = target.attributes(Method::PATCH, None);
     let named = attributes.target();
     let command = if suspend { "suspend" } else { "resume" };
-    core.authorize(
+    cx.authorize(
         &target.context,
         command,
         &named,
         std::slice::from_ref(&attributes),
     )?;
-    let clients = core
-        .clients(&target.context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
+    let clients = cx.clients(&target.context).await?;
     let object = get(&clients, &target.path).await?;
     let kind = kind_words(object["kind"].as_str().unwrap_or_default());
     let what = format!("{kind} {}", target.name);
@@ -85,10 +78,7 @@ pub(crate) async fn suspend(
     let kubectl = line(&target, suspend)?;
     let place = target.place();
     let context = target.context.clone();
-    let connection = clients.connection();
     let run = Run {
-        core: core.this.clone(),
-        connection,
         uid: object["metadata"]["uid"]
             .as_str()
             .unwrap_or_default()
@@ -111,11 +101,10 @@ pub(crate) async fn suspend(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![attributes],
             context,
-            connection,
             space: Some(space.to_owned()),
             risk,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| Box::pin(run.run()))),
+            run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
         })),
     })
 }
@@ -304,8 +293,6 @@ fn line(target: &Target, suspend: bool) -> Result<String, IpcError> {
 }
 
 struct Run {
-    core: Weak<Core>,
-    connection: Option<Connection>,
     target: Target,
     /// The object its plan read.
     uid: String,
@@ -314,15 +301,9 @@ struct Run {
 }
 
 impl Run {
-    async fn run(self) -> Result<Finished, IpcError> {
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let target = &self.target;
-        let (_, clients) = clients_for(
-            &self.core,
-            &target.context,
-            self.connection,
-            "changed nothing",
-        )
-        .await?;
+        let clients = cx.clients("changed nothing").await?;
         let what = &self.what;
         let patch = json!({ "spec": { "suspend": self.suspend } });
         let mut answer = None;

@@ -19,6 +19,11 @@ pub(crate) fn unlisted(context: &str) -> IpcError {
     )
 }
 
+/// The core is gone, as it is once the app quits.
+pub(crate) fn quitting() -> IpcError {
+    IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting")
+}
+
 /// A file Twigo writes for the person or a process could not be written.
 pub(crate) fn unwritten(path: &Path, error: impl Display) -> IpcError {
     IpcError::new(
