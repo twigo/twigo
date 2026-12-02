@@ -624,6 +624,7 @@ async fn a_list_with_a_field_selector_keeps_what_the_server_selects() {
         field_selector: Some("spec.nodeName=kwok-node-0".to_owned()),
         owners: None,
         text: None,
+        name_only: false,
         columns: None,
         sort: None,
         count_by: None,

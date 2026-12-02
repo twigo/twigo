@@ -39,6 +39,7 @@ export function comparisons(
           namespaced,
           namespaces: [...namespaces],
           text: text === "" ? null : text,
+          nameOnly: true,
         }),
         rows: MATCHES,
       });

@@ -617,13 +617,13 @@ A row's meta-lite (`Meta`) is 128 bytes and the row (`Row`) 144, held by const a
 ### 3.4 Query views: Rust sorts, filters and windows
 
 The frontend never holds the full list.
-A subscription carries a `ListQuery { space, gvr, namespaced, namespaces, labelSelector, fieldSelector, owners, text, columns, sort, countBy, groupBy, values }`.
+A subscription carries a `ListQuery { space, gvr, namespaced, namespaces, labelSelector, fieldSelector, owners, text, nameOnly, columns, sort, countBy, groupBy, values }`.
 The field selector goes to the server with the list's requests, as a node's pods need; `owners` keeps the rows whose controller reference names one of its uids, an empty set none, after the labels and before the text and the counts, as a workload's pods are its ReplicaSets'.
 `namespaced` comes from discovery, which the webview holds already, so a list subscribes once its space's resources are known: Rust needs the scope for the request's path and for the Namespace column, which a cluster-scoped kind never has.
 The webview then sends `setWindow(start, end)` as the user scrolls, covering the visible rows plus about two screens of overscan.
 The view part of the query, `text`, `columns`, `sort`, `countBy`, `groupBy` and `values`, changes in place: the webview sends `setView` with the new fields and a number it counts up from 1, and each batch says in `view` the number of the last change the list had taken when it built the batch, 0 before any.
 The webview keeps the rows on screen until the first batch that names its change, as the first batch of the new order.
-Anything else in the query, the space, the resource, the namespaces, the selectors and the owners, is a new subscription.
+Anything else in the query, the space, the resource, the namespaces, the selectors, the owners and `nameOnly`, is a new subscription.
 
 A caller that needs the first rows of a query once, with no list to keep, sends `list_query { query, rows }` and gets one answer: the total, the columns, the first `rows` rows in the query's order, the counts, the status and the parts, as a batch holds them, with no channel, acknowledgement or window.
 The core subscribes through the hub, so a warm upstream answers at once and a cold one lingers for the list the person opens next, and puts the rows through the query view a list's batcher uses, which reads them in order for a range (`QueryView::ordered`), so the rules of filtering and sorting stay in one place.
@@ -651,7 +651,7 @@ Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscri
   A channel hands its messages to the webview in the order they were sent, since each carries the index it was sent with ([`Channel::send`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/channel.rs#L284), [`Channel`](https://github.com/tauri-apps/tauri/blob/%40tauri-apps/api-v2.12.5/packages/api/src/core.ts#L129-L176)), so a batch of an older view never reaches the list's snapshot after a newer one's, and the webview keeps no guard of its own.
 - Each reader of a row store has a feed of the keys changed since it last read, coalesced, and a key added since then and deleted again leaves it, so it holds no more keys than the reader held and the store holds, however long the reader waits.
   A flush drains it, updates the index row by row and computes what changed **inside the window**; a relist, new columns, new upstreams or a part that starts or stops showing send every row again.
-- Text filter on the columns the table shows, Name always among them: a substring in any case of ASCII letters; `!` before it keeps the rows without one; `/…/` is a case-insensitive regex, and `!/…/` its negation.
+- Text filter on the columns the table shows, Name always among them, or on Name alone where the query says `nameOnly`, whatever its `columns` choose: a substring in any case of ASCII letters; `!` before it keeps the rows without one; `/…/` is a case-insensitive regex, and `!/…/` its negation.
   Until the closing slash the text stays a substring, so typing a regex never turns the list into an error; a closed regex that does not parse is refused.
   In a column that prints a duration the filter reads no age, since the age on screen is no longer the one printed: it reads a pod's Restarts by its count, and nothing of a cell that is only a duration; counts and groups by value read the text as printed.
   Fuzzy matching belongs to Quick Access (4.5), not to tables.
@@ -1464,7 +1464,7 @@ Extensions add commands, not prefixes.
   Where the person takes one row at a time `aria-selected` is on the cursor's row, selection following focus as the [APG's listbox pattern](https://www.w3.org/WAI/ARIA/apg/patterns/listbox/) describes it.
 - **Rows are data** (`QuickPickItem`) that the widget draws alike for every provider: the kind's icon or a space's tile, the label with what matched the filter bold in the brand colour, a description such as the namespace in support, a state only when it is abnormal as its dot and its words in its tone, the kind at the end in quiet, and keys.
   A row that opens something in another space leads with that space's tile, as a `:` list does whose `@` names another space's context (4.2).
-  Filters match as Sublime Text does (fuzzysort), so a row's highlight is what its score came from; the pods of the no-prefix provider are the first rows of a `list_query` (3.4) of the space's namespaces by the text typed, filtered in Rust by substring, and highlight that.
+  Filters match as Sublime Text does (fuzzysort), so a row's highlight is what its score came from; the pods of the no-prefix provider are the first rows of a `list_query` (3.4) of the space's namespaces by the text typed, filtered in Rust by substring of the name alone (`nameOnly`), so that a `1` is not every pod that is `1/1` ready, and highlight that.
 - **Recent first.**
   The no-prefix provider shows the space's recently opened editors that match under Recent, each with its kind and namespace, then the pods; `workbench.recent` keeps them per space (4.8).
   Where Rust refuses the pods' query, as for a text that is no regex, the recent editors stay and a row that cannot be chosen under Pods says why, with the error's code.

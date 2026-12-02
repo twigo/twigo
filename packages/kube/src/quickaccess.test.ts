@@ -526,6 +526,7 @@ test("no prefix asks Rust for the first pods of the space's namespaces by the te
         namespaced: true,
         namespaces: ["auth", "ledger"],
         text: "auth-api",
+        nameOnly: true,
       }),
       rows: 30,
     },

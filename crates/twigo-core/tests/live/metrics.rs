@@ -65,6 +65,7 @@ impl List {
             field_selector: None,
             owners: None,
             text: None,
+            name_only: false,
             columns: None,
             sort,
             count_by: None,

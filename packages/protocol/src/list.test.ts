@@ -78,6 +78,7 @@ test("a query names what it sets, and the rest is none", () => {
     fieldSelector: null,
     owners: null,
     text: null,
+    nameOnly: false,
     columns: null,
     sort: null,
     countBy: null,
@@ -90,6 +91,7 @@ test("a query names what it sets, and the rest is none", () => {
       namespaces: ["a", "b"],
       owners: ["uid"],
       text: undefined,
+      nameOnly: true,
       countBy: "Status",
       sort: { column: "Name", descending: true },
     }),
@@ -97,6 +99,7 @@ test("a query names what it sets, and the rest is none", () => {
     ...QUERY,
     namespaces: ["a", "b"],
     owners: ["uid"],
+    nameOnly: true,
     countBy: "Status",
     sort: { column: "Name", descending: true },
   });

@@ -77,6 +77,7 @@ export function listQuery(init: ListQueryInit): ListQuery {
     fieldSelector: init.fieldSelector ?? null,
     owners: init.owners ?? null,
     text: init.text ?? null,
+    nameOnly: init.nameOnly ?? false,
     columns: init.columns ?? null,
     sort: init.sort ?? null,
     countBy: init.countBy ?? null,

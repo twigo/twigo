@@ -1050,6 +1050,11 @@ owners: Array<string> | null,
  */
 text: string | null, 
 /**
+ * True makes the text filter read the Name column alone, whatever
+ * `columns` says; false reads the shown columns too.
+ */
+nameOnly: boolean, 
+/**
  * The user's column choices by name, which the text filter follows
  * besides Name: true shows a column, false hides it, and the rest show
  * by priority 0. The server resolves them against its own columns, so
@@ -2103,8 +2108,8 @@ revision: number | null, parts: ReleaseParts, };
  * Changes the view of a list in place: the fields of [`ListQuery`] that
  * choose which of the list's rows show, in which order and how they are
  * counted and grouped. A change of anything else in a query, the space, the
- * resource, the namespaces, the selectors or the owners, is a new
- * subscription.
+ * resource, the namespaces, the selectors, the owners or `name_only`, is a
+ * new subscription.
  */
 export type SetView = { id: SubscriptionId, 
 /**

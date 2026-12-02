@@ -39,6 +39,13 @@ test("what is typed reaches Rust as the list's text, so an object past the first
   expect(payments[0]?.matches).toEqual([{ start: 0, end: 8 }]);
 });
 
+test("what is typed matches names alone, so a 1 is not every pod that is 1/1 ready", async () => {
+  const workbench = await testWorkbench("ready");
+  const found = rows(await comparisons(workbench, URI, true)("1"));
+  expect(found.length).toBeGreaterThan(0);
+  expect(found.every(({ label }) => label.includes("1"))).toBe(true);
+});
+
 const POD = "twigo://prod-eu/object//v1/pods/default/source";
 
 test("forbidden cluster-wide falls back to the selected namespaces and the object's own, and the picker says so", async () => {

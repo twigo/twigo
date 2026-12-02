@@ -368,6 +368,7 @@ export function resourceProvider(
             namespaced: true,
             namespaces: [...spaces.state(space.id).namespaces],
             text: filter.trim() === "" ? null : filter.trim(),
+            nameOnly: true,
           }),
           rows: MATCHES,
         });
