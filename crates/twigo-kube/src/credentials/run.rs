@@ -123,6 +123,10 @@ pub(super) async fn run(
             if !closed {
                 // Read to its end, so a helper that writes to it later
                 // gets no broken pipe.
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "drains a pipe that only it owns and nobody reads: a panic ends the drain and nothing else"
+                )]
                 tokio::spawn(async move {
                     let _ = tokio::io::copy(&mut err, &mut tokio::io::sink()).await;
                 });

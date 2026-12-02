@@ -37,15 +37,15 @@ impl Core {
             last: None,
         };
         let current = auth.next().await;
-        let follower = tokio::spawn(async move {
+        let follower = async move {
             loop {
                 let next = auth.next().await;
                 if !send(next) {
                     return;
                 }
             }
-        });
-        window.follow(Follows::Auth, Unfollow::task(turn, follower));
+        };
+        window.follow(Follows::Auth, Unfollow::spawn(turn, follower));
         current
     }
 

@@ -104,6 +104,10 @@ impl Hub {
         };
         if kept.renew {
             let (hub, query) = (self.clone(), query.clone());
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "detached refresh of the kept namespaces: a panic loses it, the next resolve renews again, and the log shows it"
+            )]
             tokio::spawn(async move { hub.renew(&query, &clients, &cluster).await });
         }
         Ok(kept.resolved)

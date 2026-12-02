@@ -364,6 +364,10 @@ impl Board {
         }
         state.requests.retain(|scope, _| needed.contains(scope));
         for scope in needed {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "left to tokio (ARCHITECTURE 2.1): a panic stops this scope's metrics at their last state for good; only the log shows it"
+            )]
             state.requests.entry(scope.clone()).or_insert_with(|| {
                 let (again, heard) = watch::channel(());
                 Request {

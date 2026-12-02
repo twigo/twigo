@@ -204,6 +204,10 @@ impl Hub {
                 key,
             ));
             if futures::poll!(&mut settling).is_pending() {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "uncontained: a panic leaves the list waiting for its clients for good; only the log shows it"
+                )]
                 tokio::spawn(settling);
             }
             return Ok(subscription);
@@ -219,6 +223,10 @@ impl Hub {
             // It may have lingered out before the part was in place.
             if self.inner.expired(&key) {
                 let moving = Arc::downgrade(&subscription.inner);
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "uncontained: a panic leaves the list on the cluster-wide upstream it should have left, which stays open as long as the list lives, with every namespace's rows and one of the context's watches, while the list's rows keep changing; only the log shows it"
+                )]
                 tokio::spawn(move_off(moving, self.clone(), key));
             }
         } else {

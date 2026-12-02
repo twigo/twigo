@@ -8,6 +8,8 @@
 //! Metrics API, which lists whole and cannot be watched, and a `GET` of one
 //! object as it is put.
 
+#![allow(clippy::disallowed_methods)]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::Write;

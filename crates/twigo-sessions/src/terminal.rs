@@ -104,6 +104,10 @@ impl Terminal {
         };
         let spawn::Spawned { pty, slave, hangup } = spawned;
         let hangup = Arc::new(hangup);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an item: the pump runs under contain; a panic hangs the program up and ends the terminal `Failed`"
+        )]
         let task = tokio::spawn({
             let hangup = Arc::clone(&hangup);
             async move {

@@ -123,6 +123,10 @@ pub(super) async fn upgrade(upgrade: Upgrade<'_>, parts: Parts, client: OnUpgrad
             () = ends.refused() => {}
         }
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "left to tokio (ARCHITECTURE 2.1): a panic drops both sides of this connection, which each end sees as closed; the log shows it"
+    )]
     tokio::spawn(splice(client, server, permit, stop));
     Sent {
         response: switched,

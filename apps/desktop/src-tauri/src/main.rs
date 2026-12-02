@@ -931,6 +931,11 @@ fn main() {
     let builder = builder.plugin(bench::plugin());
     #[cfg(all(feature = "bench", target_os = "macos"))]
     let builder = builder.activate_ignoring_other_apps(false);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "joined at once by the macro's own code: a panic of the thread that makes the context ends the process with exit 101"
+    )]
+    let context = tauri::generate_context!();
     let app = builder
         .setup({
             let fatal = fatal.clone();
@@ -959,6 +964,7 @@ fn main() {
                 // Before the duties, so that the fatal path of one that panics
                 // at once finds the window to ask in.
                 main_window::build(app)?;
+                #[expect(clippy::disallowed_methods, reason = "the supervisor's own task: `Core::start` contains its first step and `Supervisor::run` takes the fatal path on its own panic; the exit aborts it")]
                 app.manage(Duties(tauri::async_runtime::spawn(core.start(
                     explicit_kubeconfig(),
                     Some(twigo_netmon::Watch::start),
@@ -1064,7 +1070,7 @@ fn main() {
                 });
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Twigo");
     app.run(move |app, event| match event {
         RunEvent::ExitRequested { .. } => fatal.ending(),

@@ -22,6 +22,8 @@
 //! batch, an object's values, a kubeconfig's text or a server's message for
 //! a failed request.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 #[cfg(feature = "test-util")]
 mod capture;
 mod facts;

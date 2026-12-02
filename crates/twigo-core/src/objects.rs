@@ -645,6 +645,10 @@ impl LastLines {
                 let sent = self.sent.clone();
                 let running = status(pod, &logs.container)
                     .is_some_and(|status| status["state"]["running"].is_object());
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "uncontained: a panic leaves that container's last line empty; only the log shows it"
+                )]
                 tokio::spawn(async move {
                     let line = last_line(&hub, &context, &namespace, &name, &key.1, running).await;
                     // The object may have closed meanwhile.

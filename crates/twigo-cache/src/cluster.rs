@@ -123,6 +123,7 @@ impl Cluster {
                 .entry(asked.clone())
                 .or_insert_with(|| {
                     let (cluster, build, ask) = (Arc::clone(self), clients.build(), ask());
+                    #[expect(clippy::disallowed_methods, reason = "joined by every asker through twigo_panic::joined; the ask's own panic is caught and answered as `internal.panic`")]
                     let review = tokio::spawn(async move {
                         let may = AssertUnwindSafe(ask)
                             .catch_unwind()

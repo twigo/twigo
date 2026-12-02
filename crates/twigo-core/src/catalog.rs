@@ -325,6 +325,10 @@ impl Catalog {
                 .map(|found| found.fingerprint)
         };
         let (sender, receiver) = watch::channel(read(&contexts.borrow_and_update()));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "left to tokio (ARCHITECTURE 2.1): a panic freezes this context's fingerprint, so its discovery never sees the clients' settings change; only the log shows it"
+        )]
         tokio::spawn(async move {
             loop {
                 tokio::select! {

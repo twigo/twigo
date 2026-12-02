@@ -42,6 +42,10 @@ pub(super) async fn bind(core: Weak<Core>) -> std::io::Result<Endpoint> {
     let address = listener.local_addr()?;
     // Its listener goes with it, and the address is in every proxy
     // kubeconfig: nothing starts it again.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the accept loop, under contain: a panic takes the fatal path through `Reporter::fatal`, since its listener goes with it"
+    )]
     tokio::spawn({
         let owner = core.clone();
         async move {
@@ -92,6 +96,10 @@ async fn accept(listener: TcpListener, tls: TlsAcceptor, address: SocketAddr, co
             }
         };
         let (core, tls, builder) = (core.clone(), tls.clone(), builder.clone());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "left to tokio (ARCHITECTURE 2.1): a panic ends this connection, which the process at its other end sees as closed; the log shows it"
+        )]
         tokio::spawn(async move {
             let Ok(Ok(stream)) =
                 tokio::time::timeout(HEADER_READ_TIMEOUT, tls.accept(stream)).await

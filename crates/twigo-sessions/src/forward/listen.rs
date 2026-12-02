@@ -64,6 +64,10 @@ impl Listeners {
             .chain(self.v6)
             .map(|listener| Arc::new(Held(Mutex::new(Some(listener)))))
             .collect();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "uncontained: a panic stops accepting on this port, and what connects waits unaccepted; only the log shows it"
+        )]
         let tasks = held
             .iter()
             .map(|held| tokio::spawn(accept(Arc::clone(held), sockets.clone())))

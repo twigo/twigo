@@ -16,7 +16,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-use tokio::task::JoinHandle;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::view::Shape;
 use twigo_ipc::{
@@ -555,8 +554,13 @@ impl Unfollow {
         }
     }
 
-    /// Aborts the follower's `task` as it drops.
-    pub(crate) fn task(turn: Turn, task: JoinHandle<()>) -> Self {
+    /// Spawns `follower` and aborts it as this drops.
+    pub(crate) fn spawn(turn: Turn, follower: impl Future<Output = ()> + Send + 'static) -> Self {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "left to tokio (ARCHITECTURE 2.1): a panic ends this follower, and its page keeps the last value it was sent; only the log shows it"
+        )]
+        let task = tokio::spawn(follower);
         Self::new(turn, move || task.abort())
     }
 }

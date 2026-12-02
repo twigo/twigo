@@ -41,6 +41,10 @@ pub fn joined<T>(result: Result<T, JoinError>) -> T {
 
 /// What `work` returns when it runs on the blocking pool, its panic raised
 /// again as [`joined`] does.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "joined at once: its panic goes on through `joined`"
+)]
 pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     joined(tokio::task::spawn_blocking(work).await)
 }

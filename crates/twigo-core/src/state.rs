@@ -267,6 +267,10 @@ impl State {
         let (wake, woken) = mpsc::channel();
         let writer = Arc::clone(&inner);
         let scope = inject::Scope::current();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the state writer, a thread of a duty: a write runs under catch_unwind and a panic is told to the supervisor through `Reporter`, which lets the writer go on, or takes the fatal path once the state lock is poisoned"
+        )]
         std::thread::Builder::new()
             .name("state-writer".into())
             .spawn(move || writer.write_after(delay, &woken, scope))

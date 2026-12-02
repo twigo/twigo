@@ -2,6 +2,8 @@
 //! clients, and the policy proxy with its approval broker, which the Tauri
 //! app turns into commands.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 mod actions;
 mod approvals;
 mod auth;
@@ -380,6 +382,10 @@ impl Core {
             .map_err(|e| IpcError::from(&e))?;
         if let Some(run) = plugin.sign_in() {
             let core = self.this.clone();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "left to tokio (ARCHITECTURE 2.1): a panic leaves the forwards that failed for their credential unproven after this sign-in; only the log shows it"
+            )]
             tokio::spawn(async move {
                 if run.await.is_ok()
                     && let Some(core) = core.upgrade()
@@ -927,6 +933,10 @@ impl Core {
         });
         Started {
             core: Arc::clone(self),
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test support: the supervisor's task of a test's core, which `Started` ends and checks"
+            )]
             duties: tokio::spawn(self.supervise(supervisor)),
             failures,
         }

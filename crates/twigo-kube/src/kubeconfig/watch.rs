@@ -69,6 +69,10 @@ impl Watch {
         let mut last = sources.load().unwatched(&sources, &unseen);
         on_change(last.clone());
         let scope = inject::Scope::current();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the kubeconfig watch, a thread of a duty: the loop runs under catch_unwind and a panic calls `on_panic`, which tells the supervisor through `Reporter`, and the supervisor starts the watch again"
+        )]
         std::thread::Builder::new()
             .name("kubeconfig-watch".into())
             .spawn(move || {

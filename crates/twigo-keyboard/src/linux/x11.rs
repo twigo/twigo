@@ -22,6 +22,10 @@ pub(super) fn observe(display: &str, shared: &'static Shared) -> Result<(), Erro
     let display = CString::new(display)
         .map_err(|_| Error::Unavailable(format!("an X display name with a NUL: {display:?}")))?;
     let (ready, started) = mpsc::channel();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "uncontained: a panic ends the X11 thread, so the layout is read no more after it; only the log shows it"
+    )]
     thread::Builder::new()
         .name("keyboard-layout".into())
         .spawn(move || {

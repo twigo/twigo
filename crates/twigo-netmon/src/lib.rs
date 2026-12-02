@@ -2,6 +2,8 @@
 //! on wake the transport retires every connection, and on a network change
 //! the connections whose route moved.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -41,6 +43,10 @@ impl Watch {
     pub fn start() -> Self {
         let (raw, raw_events) = mpsc::unbounded_channel();
         let (events, received) = mpsc::unbounded_channel();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "uncontained: a panic ends the events, so the core's network duty ends, is logged and is not started again; only the log shows the panic"
+        )]
         tokio::spawn(coalesce(raw_events, events));
         Self {
             events: received,

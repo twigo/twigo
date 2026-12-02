@@ -258,6 +258,10 @@ impl Oidc {
 
     /// The id-token while it lasts, else a refreshed one; one refresh at a
     /// time, so a rotated refresh token is never spent twice.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "joined at once through twigo_panic::joined, and runs on when the asker is dropped"
+    )]
     pub async fn credential(self: &Arc<Self>) -> Result<Arc<Credential>, OidcError> {
         let pending = {
             let state = self.state();

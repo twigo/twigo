@@ -129,6 +129,10 @@ impl Session {
             ));
         };
         self.handle.resize(cols, rows);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an item: `serve` runs under contain; a panic ends the shell `Failed`, and dropping it aborts the task"
+        )]
         let task = AbortOnDropHandle::new(tokio::spawn(serve(parked, send)));
         *self._task.lock().expect("shell lock") = Some(task);
         Ok(())

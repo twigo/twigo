@@ -79,6 +79,10 @@ impl<A: Default + Send + 'static> Running<A> {
         send: impl FnMut(B::Batch) -> bool + Send + 'static,
     ) -> Self {
         let asks = Arc::new(Asks::default());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an item: `serve` runs under contain and sends the panic's last batch; dropping `Running` aborts the task"
+        )]
         let task = AbortOnDropHandle::new(tokio::spawn(serve(name, item, Arc::clone(&asks), send)));
         Self { asks, _task: task }
     }

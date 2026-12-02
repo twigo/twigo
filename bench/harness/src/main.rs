@@ -16,6 +16,10 @@
     clippy::print_stdout,
     reason = "the bench's stdout and stderr are its interface"
 )]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a bench tool, not part of the app"
+)]
 
 mod churn;
 mod process;

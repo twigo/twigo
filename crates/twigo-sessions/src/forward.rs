@@ -287,6 +287,10 @@ impl Forward {
             failed_after: 0,
             cut: 0,
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an item: the forward's run is under contain; a panic fails it for good with `fail_for_good`, and dropping it aborts the task"
+        )]
         let task = AbortOnDropHandle::new(tokio::spawn({
             let shared = Arc::clone(&shared);
             async move {

@@ -105,6 +105,10 @@ impl Hangup {
         if let Then::Quit = then {
             return;
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "uncontained: the kill after the grace, the last step of a terminal's close; a panic leaves a program that ignored SIGHUP running with no terminal, and only the log shows it"
+        )]
         self.runtime.spawn(async move {
             tokio::time::sleep(GRACE).await;
             for group in groups {

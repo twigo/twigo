@@ -379,6 +379,10 @@ impl Forwards {
         let status = forward.status();
         let table = Arc::downgrade(&self.table);
         let id = base.id;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "left to tokio (ARCHITECTURE 2.1): a panic stops this forward's changes reaching its page, which keeps the last status; only the log shows it"
+        )]
         let pump = tokio::spawn(pump(status.clone(), base.clone(), move |_| {
             if let Some(table) = table.upgrade() {
                 // What goes out is the forward as it is now, if it still is.
