@@ -67,7 +67,6 @@ pub struct QueryView {
     groups: BTreeMap<GroupKey, Group>,
     window: (u32, u32),
     sent: Sent,
-    seq: u32,
     /// The view the batches reflect, as the webview numbered it.
     view: u32,
     /// None while the context serves no metrics for the list's resource.
@@ -93,7 +92,6 @@ impl QueryView {
             groups: BTreeMap::new(),
             window: (0, 0),
             sent: Sent::default(),
-            seq: 0,
             view: 0,
             metrics: None,
             entered: Vec::new(),

@@ -1,6 +1,7 @@
 //! The lists of pods that read their metrics: what they ask of the poller,
 //! counted on the fake's request log over virtual minutes.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
@@ -16,6 +17,7 @@ use twigo_kube::kubeconfig::Fingerprint;
 use super::*;
 use crate::discovery::{Followed, Followers};
 use crate::fake::{Fake, fingerprint};
+use crate::flush::FLUSH;
 use crate::hub::{Hub, LINGER, Query, RowFormat};
 use crate::metrics::{FIRST_ANSWER, Kind, Poller};
 use crate::request::Selectors;

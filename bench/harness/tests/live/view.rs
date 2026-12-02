@@ -189,7 +189,7 @@ async fn fresh(clients: &Arc<Clients>, context: &str, query: &ListQuery) -> Vec<
         omitted: 0,
         unready: Vec::new(),
     };
-    mirror.apply(view.batch(ViewState::Ready, whole).unwrap());
+    mirror.apply(view.batch(1, ViewState::Ready, whole).unwrap());
     mirror.shown()
 }
 

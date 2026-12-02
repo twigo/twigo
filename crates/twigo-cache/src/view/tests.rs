@@ -161,7 +161,7 @@ impl Rig {
         };
         self.view.apply(delta);
         self.view.sample_entered(held);
-        self.view.batch(ViewState::Ready, ready())
+        self.view.batch(1, ViewState::Ready, ready())
     }
 }
 
@@ -550,13 +550,12 @@ fn a_row_says_where_its_name_was_generated() {
 fn a_status_change_alone_is_a_batch() {
     let mut rig = Rig::new(&query());
     rig.flush().unwrap();
-    assert_eq!(rig.view.batch(ViewState::Ready, ready()), None);
+    assert_eq!(rig.view.batch(1, ViewState::Ready, ready()), None);
     let batch = rig
         .view
-        .batch(ViewState::Stale { cause: None }, ready())
+        .batch(1, ViewState::Stale { cause: None }, ready())
         .unwrap();
     assert_eq!(batch.status, ViewState::Stale { cause: None });
-    assert_eq!(batch.seq, 2);
 }
 
 #[test]
@@ -572,15 +571,15 @@ fn a_view_nothing_changed_computes_no_batch_and_each_change_alone_computes_one()
     rig.view.set_window(0, 100);
     rig.view.set_api(served());
     rig.view.samples(metrics::Update::default());
-    assert!(rig.view.batch(ViewState::Ready, ready()).is_none());
+    assert!(rig.view.batch(1, ViewState::Ready, ready()).is_none());
     assert_eq!(take_computes(), 0);
 
     rig.view.set_window(0, 1);
-    let moved = rig.view.batch(ViewState::Ready, ready()).unwrap();
+    let moved = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
     assert_eq!(ids(&moved), ["kind-test/a/web-1"]);
 
     let stale = ViewState::Stale { cause: None };
-    let status = rig.view.batch(stale.clone(), ready()).unwrap();
+    let status = rig.view.batch(1, stale.clone(), ready()).unwrap();
     assert_eq!(status.status, stale);
 
     let waiting = Parts {
@@ -590,24 +589,24 @@ fn a_view_nothing_changed_computes_no_batch_and_each_change_alone_computes_one()
     };
     let parts = rig
         .view
-        .batch(stale.clone(), waiting.clone())
+        .batch(1, stale.clone(), waiting.clone())
         .unwrap()
         .parts;
     assert!(parts.is_some_and(|parts| parts.count == 2));
 
     rig.view.samples(samples("a", "web-1", used(50, 7)));
-    let sampled = rig.view.batch(stale.clone(), waiting.clone()).unwrap();
+    let sampled = rig.view.batch(1, stale.clone(), waiting.clone()).unwrap();
     assert_eq!(sampled.upserts[0].cells[5], ipc::Cell::Int(50));
 
     rig.view.set_api(Api::Stale { version: "v1beta1" });
-    let unavailable = rig.view.batch(stale.clone(), waiting.clone()).unwrap();
+    let unavailable = rig.view.batch(1, stale.clone(), waiting.clone()).unwrap();
     assert_eq!(unavailable.metrics, Some(MetricsState::Unavailable));
 
     rig.view.samples(metrics::Update {
         state: Some(MetricsState::Forbidden),
         ..metrics::Update::default()
     });
-    let said = rig.view.batch(stale, waiting).unwrap();
+    let said = rig.view.batch(1, stale, waiting).unwrap();
     assert_eq!(said.metrics, Some(MetricsState::Forbidden));
     assert_eq!(take_computes(), 6);
 }
@@ -627,7 +626,7 @@ fn the_parts_come_in_the_first_batch_and_when_they_change() {
     let mut rig = Rig::new(&query());
     rig.store.upsert(pod("a", "web-1", "Running", "0"));
     assert_eq!(rig.flush().unwrap().parts, Some(ready()));
-    assert_eq!(rig.view.batch(ViewState::Ready, ready()), None);
+    assert_eq!(rig.view.batch(1, ViewState::Ready, ready()), None);
 
     let waiting = Parts {
         count: 3,
@@ -636,16 +635,16 @@ fn the_parts_come_in_the_first_batch_and_when_they_change() {
     };
     let batch = rig
         .view
-        .batch(ViewState::Stale { cause: None }, waiting.clone())
+        .batch(1, ViewState::Stale { cause: None }, waiting.clone())
         .expect("a change of the parts alone is a batch");
     assert_eq!(batch.parts, Some(waiting.clone()));
     assert_eq!((batch.window, batch.upserts), (None, Vec::new()));
     assert_eq!(
-        rig.view.batch(ViewState::Stale { cause: None }, waiting),
+        rig.view.batch(1, ViewState::Stale { cause: None }, waiting),
         None
     );
 
-    let back = rig.view.batch(ViewState::Ready, ready()).unwrap();
+    let back = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
     assert_eq!(back.parts, Some(ready()));
 }
 
@@ -1337,7 +1336,7 @@ fn a_sample_goes_with_its_row_and_a_new_uid_has_none() {
         "just before Age"
     );
     rig.view.samples(samples("a", "web-1", used(50, 7)));
-    let sampled = rig.view.batch(ViewState::Ready, ready()).unwrap();
+    let sampled = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
     assert_eq!(sampled.upserts.len(), 1);
     assert_eq!(sampled.upserts[0].cells[5], ipc::Cell::Int(50));
     assert_eq!(sampled.upserts[0].cells[6], ipc::Cell::Int(7));
@@ -1441,7 +1440,7 @@ fn sorted_by_a_metric_rows_without_a_sample_come_last_either_way_and_a_sample_mo
         for (name, cpu) in [("a-1", 30), ("a-2", 10), ("a-4", 0)] {
             rig.view.samples(samples("a", name, used(cpu, 1)));
         }
-        let batch = rig.view.batch(ViewState::Ready, ready()).unwrap();
+        let batch = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
         let expected = if descending {
             ["a-1", "a-2", "a-4", "a-3"]
         } else {
@@ -1453,7 +1452,7 @@ fn sorted_by_a_metric_rows_without_a_sample_come_last_either_way_and_a_sample_mo
             "descending: {descending}"
         );
         rig.view.samples(samples("a", "a-3", used(20, 1)));
-        let moved = rig.view.batch(ViewState::Ready, ready()).unwrap();
+        let moved = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
         let expected = if descending {
             ["a-1", "a-3", "a-2", "a-4"]
         } else {
@@ -1558,26 +1557,29 @@ fn the_state_of_the_columns_is_the_pollers_or_else_the_apis() {
     assert_eq!(plain.metrics, None, "no columns, no state");
 
     rig.view.set_api(Api::Stale { version: "v1beta1" });
-    let stale = rig.view.batch(ViewState::Ready, ready()).unwrap();
+    let stale = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
     assert!(stale.columns.is_some(), "the columns come");
     assert_eq!(stale.metrics, Some(MetricsState::Unavailable));
-    assert!(rig.view.batch(ViewState::Ready, ready()).is_none(), "once");
+    assert!(
+        rig.view.batch(1, ViewState::Ready, ready()).is_none(),
+        "once"
+    );
 
     rig.view.samples(metrics::Update {
         state: Some(MetricsState::Forbidden),
         ..metrics::Update::default()
     });
-    let forbidden = rig.view.batch(ViewState::Ready, ready()).unwrap();
+    let forbidden = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
     assert_eq!(forbidden.metrics, Some(MetricsState::Forbidden));
     assert_eq!(forbidden.columns, None);
     rig.view.samples(metrics::Update::default());
     assert!(
-        rig.view.batch(ViewState::Ready, ready()).is_none(),
+        rig.view.batch(1, ViewState::Ready, ready()).is_none(),
         "a list that reads nothing keeps what the poller last said"
     );
 
     rig.view.set_api(Api::Absent);
-    let gone = rig.view.batch(ViewState::Ready, ready()).unwrap();
+    let gone = rig.view.batch(1, ViewState::Ready, ready()).unwrap();
     assert!(gone.columns.is_some(), "the columns go");
     assert_eq!(gone.metrics, None);
 }
@@ -1593,7 +1595,7 @@ fn a_list_that_has_heard_nothing_says_no_state_and_keeps_what_it_said() {
 
     rig.view.samples(metrics::Update::default());
     assert!(
-        rig.view.batch(ViewState::Ready, ready()).is_none(),
+        rig.view.batch(1, ViewState::Ready, ready()).is_none(),
         "and nothing changes"
     );
     rig.view.samples(metrics::Update {
@@ -1601,12 +1603,15 @@ fn a_list_that_has_heard_nothing_says_no_state_and_keeps_what_it_said() {
         ..metrics::Update::default()
     });
     assert_eq!(
-        rig.view.batch(ViewState::Ready, ready()).unwrap().metrics,
+        rig.view
+            .batch(1, ViewState::Ready, ready())
+            .unwrap()
+            .metrics,
         Some(MetricsState::Forbidden)
     );
     rig.view.samples(metrics::Update::default());
     assert!(
-        rig.view.batch(ViewState::Ready, ready()).is_none(),
+        rig.view.batch(1, ViewState::Ready, ready()).is_none(),
         "it keeps the state while its scopes are asked anew"
     );
 }
@@ -1637,7 +1642,7 @@ fn a_list_has_the_metric_columns_with_the_servers_and_never_before() {
             unready: vec![unready("a", ViewState::Connecting { cause: None }, false)],
         };
         let before = view
-            .batch(ViewState::Connecting { cause: None }, connecting)
+            .batch(1, ViewState::Connecting { cause: None }, connecting)
             .unwrap();
         assert_eq!(names(&before), Vec::<String>::new());
         assert_eq!(before.metrics, None, "no columns, no state");
@@ -1646,7 +1651,7 @@ fn a_list_has_the_metric_columns_with_the_servers_and_never_before() {
             rows: vec![Arc::new(pod("a", "web-1", "Running", "0"))],
             columns: Some(pod_columns()),
         });
-        let after = view.batch(ViewState::Ready, ready()).unwrap();
+        let after = view.batch(1, ViewState::Ready, ready()).unwrap();
         assert_eq!(
             names(&after),
             [
