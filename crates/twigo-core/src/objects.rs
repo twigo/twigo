@@ -12,7 +12,7 @@ use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::MissedTickBehavior;
 use tokio_util::task::AbortOnDropHandle;
-use twigo_cache::batcher::FLUSH;
+use twigo_cache::flush::FLUSH;
 use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;

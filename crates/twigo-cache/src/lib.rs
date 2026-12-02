@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod encoding;
 #[cfg(any(test, feature = "test-util"))]
 pub mod fake;
+pub mod flush;
 pub mod hub;
 pub mod meta;
 pub mod metrics;

@@ -28,7 +28,6 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use futures::FutureExt;
 use tokio::sync::Notify;
@@ -37,12 +36,11 @@ use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{IpcError, ListBatch, ViewState};
 use twigo_panic::contain;
 
+use crate::flush::FLUSH;
 use crate::hub::{Shown, Subscription};
 use crate::metrics::{FIRST_ANSWER, INTERVAL, Opening, Reader};
 use crate::table::Row;
 use crate::view::{QueryView, Shape, Spec};
-
-pub const FLUSH: Duration = Duration::from_millis(50);
 
 /// What a list reads of the rows it shows.
 pub trait Source: Send + 'static {
@@ -332,6 +330,7 @@ mod metered;
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     use tokio::sync::mpsc;
     use tokio::time::{Instant, sleep};

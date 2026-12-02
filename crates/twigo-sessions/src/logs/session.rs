@@ -16,7 +16,7 @@ use serde_json::Value;
 use tokio::sync::{Notify, oneshot};
 use tokio::time::MissedTickBehavior;
 use tokio_util::task::AbortOnDropHandle;
-use twigo_cache::batcher::FLUSH;
+use twigo_cache::flush::FLUSH;
 use twigo_cache::hub::Hub;
 use twigo_cache::object::Object;
 use twigo_cache::table::{Cell, Column};
