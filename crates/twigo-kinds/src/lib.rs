@@ -450,6 +450,8 @@ mod tests {
                 ("", "configmaps", "ConfigMap"),
                 ("apps", "pods", "Pod"),
                 ("example.io", "widgets", "Widget"),
+                ("example.io", "deployments", "Deployment"),
+                ("example.io", "services", "Service"),
             ]);
         for (group, plural, kind) in unnamed {
             assert_eq!(
