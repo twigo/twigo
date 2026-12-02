@@ -1903,7 +1903,9 @@ A toast has one button beside Dismiss, and `more` after it where a message comes
     The webview's keys in this one have versions too, and `packages/workbench/test/kept/state.json` holds a stored value of each, which the tests of the workbench and kube read and write back, so a key's schema changed without a new version, or a key declared without a value there, fails them.
     Before the first release a change of format changes the fixture with it, and there are no migrations; from the first release on a change keeps reading each released version through a migration and that version's fixture, and only then does a struct for disk split from the wire's.
   - Secrets never go into the state: they stay in Rust and the keychain (6.2).
-  - A space's port-forwards (4.6) live here under a key `state_set` refuses as well, with the id the last forward got in the app's scope, since only the manager changes them.
+  - A feature of the core that keeps state here names its key and its type in a section of its own (`twigo-core/src/state/section.rs`), which the store reads and writes without knowing either, and the core lists the sections it keeps.
+    `state_set` refuses each section's key, since only its feature changes it, and the problem report takes the names a space's section says it holds from the section.
+    A space's port-forwards (4.6) are one, under `forwards`, and the id the last forward got, in the app's scope, another, under `forwards/last`.
 - **What is skipped from VS Code, and why:**
   - Workspace and folder layers: spaces take their place.
   - Profiles and settings sync: later, if users ask.

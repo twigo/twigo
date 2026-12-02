@@ -729,7 +729,9 @@ contexts:
         "runs": true,
     }] }))
     .unwrap();
-    core.state.set_forwards("gone-context", &saved).unwrap();
+    core.state
+        .set_section::<crate::forward::SavedForwards>("gone-context", &saved)
+        .unwrap();
     let (status, followed) = watch::channel(Status::Resolving);
     let _started = core.start_for_tests(followed, None);
     status.send_replace(Status::Resolved(Arc::new(ShellEnv::from_iter([(

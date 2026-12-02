@@ -66,6 +66,6 @@ A lost key cost the person their locks: a context they had made `read-only` over
 
 - `crates/twigo-policy/src/protection.rs` and `crates/twigo-policy/tests/kept/protection.json`; the start over in `crates/twigo-policy/src/policy.rs` and `crates/twigo-core/src/actions/start_over.rs`.
 - `crates/twigo-core/src/trust.rs` and `crates/twigo-core/tests/kept/trust.json`.
-- `crates/twigo-core/src/state.rs`, `crates/twigo-core/src/forward/saved.rs` and `crates/twigo-core/tests/kept/state.json`.
+- `crates/twigo-core/src/state.rs`, `crates/twigo-core/src/state/section.rs`, `crates/twigo-core/src/forward/saved.rs` and `crates/twigo-core/tests/kept/state.json`.
 - `packages/workbench/src/state/keys.ts`, `packages/workbench/test/kept/state.json` and the tests that read it, `packages/workbench/src/state/kept.test.ts` and `packages/kube/src/kept.test.ts`, which share `checkKeptState` of `packages/workbench/src/state/kept.ts`.
 - `crates/twigo-policy/src/private.rs` writes each of the three, and `crates/twigo-core/src/kept.rs` moves `trust.json` or `state.json` aside.

@@ -75,11 +75,17 @@ use objects::{Opened, Target};
 use proxy::Proxy;
 #[cfg(feature = "test-util")]
 pub use proxy::ProxyProcess;
-use state::State;
+use state::{Registered, State};
 use trust::Trust;
 pub use twigo_policy::PolicyFile;
 use windows::{Follows, Pages};
 pub use windows::{Window, Windows};
+
+/// The features that keep state in `state.json`, whose keys `state_set` refuses.
+const SECTIONS: &[Registered] = &[
+    Registered::of::<forward::SavedForwards>(),
+    Registered::of::<forward::LastForward>(),
+];
 
 pub struct Core {
     /// For the runs the bus spawns, which outlive a call.
@@ -194,7 +200,7 @@ impl Core {
         let shell_env = watch::Sender::new(None);
         let focused = watch::Sender::new(false);
         let (reporter, reports) = twigo_panic::reports();
-        let state = State::open(data.join("state.json"));
+        let state = State::open(data.join("state.json"), SECTIONS);
         state.report_to(reporter.clone());
         let catalog = Catalog::default();
         let (policy, steward) = Policy::new(

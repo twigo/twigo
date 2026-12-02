@@ -26,7 +26,7 @@ use twigo_policy::{Attributes, Policy};
 use twigo_sessions::forward as data;
 use twigo_sessions::forward::{BindError, Listeners, free_port, listen};
 
-pub(crate) use saved::{Remembered, Saved, SavedForward};
+pub(crate) use saved::{LastForward, Remembered, Saved, SavedForward, SavedForwards, next_id};
 
 use crate::catalog::Contexts;
 use crate::proxy::Changes;
@@ -728,7 +728,7 @@ impl Core {
             let mut table = self.forwards.table();
             self.forwards.admit(&table, &context, &target)?;
             let taken = table.entries.keys().copied().max().unwrap_or(0);
-            let id = self.state.next_forward_id(taken);
+            let id = next_id(&self.state, taken);
             let base = Forward {
                 id,
                 target: target.clone(),
@@ -940,7 +940,10 @@ impl Core {
         if table.closed {
             return;
         }
-        if let Err(error) = self.state.set_forwards(space, &table.saved(space)) {
+        if let Err(error) = self
+            .state
+            .set_section::<SavedForwards>(space, &table.saved(space))
+        {
             tracing::error!(space, %error, "could not keep the forwards of a space");
         }
     }
@@ -955,7 +958,7 @@ impl Core {
     /// so at its end.
     pub(crate) async fn restore_forwards(&self) {
         for space in self.state.spaces() {
-            let saved = self.state.forwards(&space.id);
+            let saved = self.state.section::<SavedForwards>(&space.id);
             let Some(context) = space.contexts.first() else {
                 continue;
             };

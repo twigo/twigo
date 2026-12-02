@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod addresses;
+mod section;
 #[cfg(test)]
 mod tests;
 
@@ -22,11 +23,11 @@ use jiff::{SignedDuration, Timestamp};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use twigo_ipc::{ErrorCode, ForwardId, IpcError, Space, StateEntry, StateSnapshot};
+use twigo_ipc::{ErrorCode, IpcError, Space, StateEntry, StateSnapshot};
 use twigo_log::problems;
 use twigo_panic::{Reporter, inject};
 
-use crate::forward::Saved;
+pub(crate) use section::{Registered, Section};
 
 /// A write waits this long after the change that starts it, so the changes
 /// that follow within it share the write.
@@ -42,16 +43,6 @@ const MISSING: SignedDuration = SignedDuration::from_hours(90 * 24);
 /// Bumped when the file's shape changes; a file of another version is set
 /// aside, and the store starts empty.
 const VERSION: u32 = 1;
-
-/// A space's forwards and the local port each target's port had last
-/// (ARCHITECTURE 4.6), which only the port-forward manager writes.
-const FORWARDS: &str = "forwards";
-
-/// The id the last forward got, in the app's scope, so that no id is used
-/// twice across restarts.
-const LAST_FORWARD: &str = "forwards/last";
-
-const RESERVED: [&str; 2] = [FORWARDS, LAST_FORWARD];
 
 /// The webview's key for the namespaces a space is on
 /// (`packages/workbench/src/spaces/store.ts`), which the problem report
@@ -194,6 +185,8 @@ pub struct State {
 
 struct Inner {
     path: PathBuf,
+    /// The keys of the features that keep state here, which `state_set` refuses.
+    sections: &'static [Registered],
     data: Mutex<Data>,
     /// The version last written, so that a slow write never replaces a newer
     /// one.
@@ -248,11 +241,12 @@ impl State {
     /// been missing too long: here, before the webview reads any, so it
     /// never holds a space the store has dropped. A file that cannot be read
     /// as state is moved aside, so the app starts, with nothing remembered.
-    pub fn open(path: PathBuf) -> Self {
-        Self::open_with(path, WRITE_DELAY)
+    /// `sections` are the features that keep state here.
+    pub(crate) fn open(path: PathBuf, sections: &'static [Registered]) -> Self {
+        Self::open_with(path, WRITE_DELAY, sections)
     }
 
-    fn open_with(path: PathBuf, delay: Duration) -> Self {
+    fn open_with(path: PathBuf, delay: Duration, sections: &'static [Registered]) -> Self {
         let mut file = read(&path);
         if let Some(saw) = file.saw {
             file.spaces.retain(|record| {
@@ -263,6 +257,7 @@ impl State {
         }
         let inner = Arc::new(Inner {
             path,
+            sections,
             data: Mutex::new(Data { file, version: 0 }),
             written: Mutex::new(0),
             scheduled: AtomicBool::new(false),
@@ -299,27 +294,19 @@ impl State {
         }
     }
 
-    /// A space's forwards; none where it has none or they do not read back.
-    pub(crate) fn forwards(&self, space: &str) -> Saved {
+    /// A space's section; none where it has none or it does not read back.
+    pub(crate) fn section<S: Section>(&self, space: &str) -> S::Value {
         let data = self.inner.lock();
-        let value = data
-            .file
+        data.file
             .spaces
             .iter()
             .find(|record| record.id == space)
-            .and_then(|record| record.state.get(FORWARDS));
-        value
-            .map(|value| {
-                serde_json::from_str(value.get()).unwrap_or_else(|error| {
-                    tracing::warn!(space, %error, "could not read the forwards of a space from the state");
-                    Saved::default()
-                })
-            })
+            .map(|record| read_section::<S>(&record.state, Some(space)))
             .unwrap_or_default()
     }
 
     /// The namespaces the spaces are on, and the namespaces and the names of
-    /// their saved forwards' targets and of their recent editors, as far as
+    /// the objects their sections and their recent editors name, as far as
     /// they read back.
     pub(crate) fn named(&self) -> Named {
         let data = self.inner.lock();
@@ -330,13 +317,10 @@ impl State {
                 .get(NAMESPACES)
                 .and_then(|value| stored::<Vec<String>>(value, NAMESPACES_VERSION));
             named.namespaces.extend(chosen.into_iter().flatten());
-            let saved = record
-                .state
-                .get(FORWARDS)
-                .and_then(|value| serde_json::from_str::<Saved>(value.get()).ok());
-            for forward in saved.into_iter().flat_map(|saved| saved.forwards) {
-                named.namespaces.insert(forward.target.namespace);
-                named.objects.insert(forward.target.name);
+            for section in self.inner.sections {
+                if let Some(value) = record.state.get(section.key) {
+                    (section.names)(value, &mut named);
+                }
             }
             let recent = record
                 .state
@@ -356,9 +340,13 @@ impl State {
         named
     }
 
-    /// Replaces a space's forwards, unless the space is gone.
-    pub(crate) fn set_forwards(&self, space: &str, saved: &Saved) -> Result<(), Error> {
-        let value = serde_json::value::to_raw_value(saved).expect("plain data serializes to JSON");
+    /// Replaces a space's section, unless the space is gone.
+    pub(crate) fn set_section<S: Section>(
+        &self,
+        space: &str,
+        value: &S::Value,
+    ) -> Result<(), Error> {
+        let value = serde_json::value::to_raw_value(value).expect("plain data serializes to JSON");
         let mut data = self.inner.lock();
         let record = data
             .file
@@ -366,33 +354,27 @@ impl State {
             .iter_mut()
             .find(|record| record.id == space)
             .ok_or_else(|| Error::NoSpace(space.to_owned()))?;
-        record.state.insert(FORWARDS.to_owned(), value);
+        record.state.insert(S::KEY.to_owned(), value);
         self.changed(&mut data);
         Ok(())
     }
 
-    /// The next forward's id, which is greater than every one given before,
-    /// this run or earlier, and `taken` ones the store holds.
-    pub(crate) fn next_forward_id(&self, taken: u32) -> ForwardId {
+    /// Changes the section the app keeps, in its own scope, and stores it.
+    pub(crate) fn update_app<S: Section, R>(&self, change: impl FnOnce(&mut S::Value) -> R) -> R {
         let mut data = self.inner.lock();
-        let last = data
-            .file
-            .app
-            .get(LAST_FORWARD)
-            .and_then(|value| serde_json::from_str::<u32>(value.get()).ok())
-            .unwrap_or(0);
-        let next = last.max(taken) + 1;
-        let value = serde_json::value::to_raw_value(&next).expect("a number is JSON");
-        data.file.app.insert(LAST_FORWARD.to_owned(), value);
+        let mut value = read_section::<S>(&data.file.app, None);
+        let result = change(&mut value);
+        let value = serde_json::value::to_raw_value(&value).expect("plain data serializes to JSON");
+        data.file.app.insert(S::KEY.to_owned(), value);
         self.changed(&mut data);
-        ForwardId(next)
+        result
     }
 
     /// Stores the entries, and takes away the keys of those with no value, all or none.
     pub fn set(&self, entries: Vec<StateEntry>) -> Result<(), Error> {
         let mut parsed = Vec::with_capacity(entries.len());
         for StateEntry { space, key, value } in entries {
-            if RESERVED.contains(&key.as_str()) {
+            if self.inner.sections.iter().any(|section| section.key == key) {
                 return Err(Error::Reserved(key));
             }
             let value = value
@@ -568,6 +550,21 @@ impl Inner {
         *written = version;
         Ok(())
     }
+}
+
+fn read_section<S: Section>(
+    values: &BTreeMap<String, Box<RawValue>>,
+    space: Option<&str>,
+) -> S::Value {
+    values
+        .get(S::KEY)
+        .map(|value| {
+            serde_json::from_str(value.get()).unwrap_or_else(|error| {
+                tracing::warn!(space, key = S::KEY, %error, "could not read a section from the state");
+                S::Value::default()
+            })
+        })
+        .unwrap_or_default()
 }
 
 fn read(path: &Path) -> File {
