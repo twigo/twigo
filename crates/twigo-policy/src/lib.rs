@@ -25,7 +25,7 @@ pub use connection::Connection;
 pub use file::PolicyFile;
 pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked};
 pub use policy::{
-    Beneath, Change, LASTING, Metadata, Outlived, PlannedChange, Policy, Refused, StartOver,
+    Beneath, Change, Ended, LASTING, Metadata, Outlived, PlannedChange, Policy, Refused, StartOver,
     TypeLock, UNLOCK,
 };
 pub use private::{write_private, write_whole};

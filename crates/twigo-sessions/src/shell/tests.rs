@@ -95,7 +95,7 @@ fn harness(spec: Spec, clients: Arc<Clients>, connect: Box<dyn Connect>) -> Harn
     let session = Session::parked(
         Arc::clone(&clients),
         spec,
-        relocked.map(|_| ()).boxed(),
+        relocked.map(|_| ShellEnd::Relocked).boxed(),
         connect,
     );
     Harness {
@@ -758,7 +758,7 @@ async fn over_the_budget_it_says_queued_then_connecting_once_a_place_frees() {
     let second = Session::parked(
         first_clients,
         spec(true, true),
-        relocked.map(|_| ()).boxed(),
+        relocked.map(|_| ShellEnd::Relocked).boxed(),
         Box::new(Fake(Mutex::new(Some(Ok(second_to))))),
     );
     let events = Arc::new(Mutex::new(Vec::new()));

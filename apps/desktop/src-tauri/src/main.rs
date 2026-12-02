@@ -240,6 +240,9 @@ async fn contexts_watch(
                     changed = contexts.changed() => if changed.is_err() { return },
                     changed = access.changed() => if changed.is_err() { return },
                 }
+                // A change of the catalog can tick both.
+                contexts.borrow_and_update();
+                access.borrow_and_update();
                 if let Some(next) = core.contexts()
                     && !sent("the contexts", channel.send(next))
                 {

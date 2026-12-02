@@ -215,8 +215,10 @@ impl Default for Catalog {
 
 impl Catalog {
     /// The catalog, whose changes after its first read `policy` is told of
-    /// as each is published, before anything reads it: a lock an edit takes
-    /// away leaves a line in the audit log.
+    /// as each is published, under the channel's write lock, before anything
+    /// reads it: a lock an edit takes away leaves a line in the audit log,
+    /// and what the policy's tick wakes waits for the lock, so it reads the
+    /// change.
     pub fn audited_by(self, policy: Arc<Policy>) -> Self {
         Self {
             policy: Some(policy),

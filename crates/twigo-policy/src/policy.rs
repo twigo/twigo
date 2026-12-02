@@ -191,6 +191,15 @@ pub struct StartOver {
 /// None for a context no source lists now.
 type ReadMetadata = Box<dyn Fn(&str) -> Option<Metadata> + Send + Sync>;
 
+/// Why [`Policy::ends`] returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// The context names another connection than the stream's, or none.
+    Moved,
+    /// Its mode stops the stream's request whatever any approval says.
+    Refused,
+}
+
 pub struct Policy {
     file: PolicyFile,
     /// Where the person's choices are kept.
@@ -364,7 +373,8 @@ impl Policy {
         Gate::new(Arc::clone(self), context, actor, Some(connection))
     }
 
-    /// Ticks at every change of what [`Policy::access`] answers.
+    /// Ticks at every change of what [`Policy::access`] or
+    /// [`Policy::connection`] answers.
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
     }
@@ -496,6 +506,49 @@ impl Policy {
     ) -> Result<(), Box<Blocked>> {
         self.decide(context, self.access(context), attributes, actor, None)
             .map(|_| ())
+    }
+
+    /// What stops `actor` from sending `attributes` on `context` whatever any
+    /// approval says: a mode that refuses its class. A request that only
+    /// waits for an approval is not stopped.
+    pub fn blocked(
+        &self,
+        context: &str,
+        attributes: &Attributes,
+        actor: Actor,
+    ) -> Option<Box<Blocked>> {
+        self.authorize(context, attributes, actor)
+            .err()
+            .filter(|blocked| blocked.reason != BlockReason::NoApproval)
+    }
+
+    /// Returns once `context` names a connection other than `connection`,
+    /// the one an open stream's clients were built for, or none, or once
+    /// [`Policy::blocked`] stops the stream's request: what ends an exec or
+    /// a forward under way, so a relock to `read-only` ends it, while
+    /// `guarded` ends none. Says which of the two it was.
+    pub async fn ends(
+        &self,
+        context: &str,
+        connection: Option<Connection>,
+        attributes: &Attributes,
+        actor: Actor,
+    ) -> Ended {
+        let mut changes = self.changes();
+        loop {
+            changes.borrow_and_update();
+            let moved = self
+                .connection(context)
+                .is_none_or(|now| Some(now) != connection);
+            if moved {
+                return Ended::Moved;
+            }
+            if self.blocked(context, attributes, actor).is_some() {
+                return Ended::Refused;
+            }
+            // The policy this borrows keeps its sender.
+            let _ = changes.changed().await;
+        }
     }
 
     /// Whether a person's approval of exactly this request would let it
@@ -801,9 +854,11 @@ impl Policy {
     /// command made: `before` and `after` are what the catalog said of it,
     /// none where no source listed it. An unlock that the change moved ends
     /// first, on a line of its own; then the context's access before and
-    /// after, where its mode, its source or its type changed. The catalog
-    /// calls it as it publishes the change, before anything reads it, so it
-    /// reads nothing of the catalog itself.
+    /// after, where its mode, its source or its type changed. It tells
+    /// [`Policy::changes`] where the context's access or connection changed.
+    /// The catalog calls it as it publishes the change, before anything reads
+    /// it and under the lock that reads wait for, so it reads nothing of the
+    /// catalog itself, and whatever the tick wakes reads the change.
     pub fn catalog_changed(
         &self,
         context: &str,
@@ -823,6 +878,10 @@ impl Policy {
                 before: &was,
                 after: &is,
             });
+        }
+        let connection = |metadata: Option<Metadata>| metadata.map(|metadata| metadata.connection);
+        if was != is || connection(before) != connection(after) {
+            self.changed();
         }
     }
 

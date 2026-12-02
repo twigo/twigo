@@ -81,22 +81,22 @@ struct Parked {
     clients: Arc<Clients>,
     connect: Box<dyn Connect>,
     spec: Spec,
-    relocked: BoxFuture<'static, ()>,
+    ends: BoxFuture<'static, ShellEnd>,
     commands: Commands,
 }
 
 impl Session {
-    /// Holds a session to start on `clients`. `relocked` ends once its
-    /// context turns read-only.
-    pub fn park(clients: Arc<Clients>, spec: Spec, relocked: BoxFuture<'static, ()>) -> Self {
+    /// Holds a session to start on `clients`. `ends` says how it ends once
+    /// its context no longer lets it run.
+    pub fn park(clients: Arc<Clients>, spec: Spec, ends: BoxFuture<'static, ShellEnd>) -> Self {
         let connect = Box::new(Kube(clients.sessions.clone()));
-        Self::parked(clients, spec, relocked, connect)
+        Self::parked(clients, spec, ends, connect)
     }
 
     fn parked(
         clients: Arc<Clients>,
         spec: Spec,
-        relocked: BoxFuture<'static, ()>,
+        ends: BoxFuture<'static, ShellEnd>,
         connect: Box<dyn Connect>,
     ) -> Self {
         let (handle, commands) = Handle::new();
@@ -105,7 +105,7 @@ impl Session {
                 clients,
                 connect,
                 spec,
-                relocked,
+                ends,
                 commands,
             })),
             _task: Mutex::default(),
@@ -168,7 +168,7 @@ async fn serve(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
 }
 
 /// The session's life: in the queue, connecting, then running; every step
-/// also ends on a relock or the clients going, and once it connects, on a
+/// also ends as `ends` says or on the clients going, and once it connects, on a
 /// change of the network under them. Its socket is on the sessions client,
 /// whose connections are not tracked, so a retirement ends nothing: a new
 /// certificate or a failed probe retires connections it never used.
@@ -177,7 +177,7 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
         clients,
         connect,
         spec,
-        mut relocked,
+        mut ends,
         commands,
     } = parked;
     let mut abandoned = std::pin::pin!(abandoned(clients.connections().abandoned()));
@@ -198,7 +198,7 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
         loop {
             tokio::select! {
                 biased;
-                () = &mut relocked => end!(ShellEnd::Relocked),
+                end = &mut ends => end!(end),
                 () = &mut abandoned => end!(ShellEnd::ConnectionLost),
                 permit = &mut admit => break permit,
                 Ok(()) = waiting.changed() => {
@@ -217,7 +217,7 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
     network.borrow_and_update();
     let connected = tokio::select! {
         biased;
-        () = &mut relocked => end!(ShellEnd::Relocked),
+        end = &mut ends => end!(end),
         () = &mut abandoned => end!(ShellEnd::ConnectionLost),
         _ = network.changed() => end!(ShellEnd::ConnectionLost),
         connected = connect.connect(&spec) => connected,
@@ -236,7 +236,7 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
         tokio::select! {
             _ = network.changed() => ShellEnd::ConnectionLost,
             () = &mut abandoned => ShellEnd::ConnectionLost,
-            () = &mut relocked => ShellEnd::Relocked,
+            end = &mut ends => end,
         }
     };
     pump(source, commands, cut, send).await;

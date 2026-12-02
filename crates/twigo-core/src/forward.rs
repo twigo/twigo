@@ -29,7 +29,7 @@ use twigo_sessions::forward::{BindError, Listeners, free_port, listen};
 pub(crate) use saved::{Remembered, Saved, SavedForward};
 
 use crate::catalog::Contexts;
-use crate::proxy::{Changes, blocked};
+use crate::proxy::Changes;
 use crate::{Core, actions};
 
 /// A forward's `Changed` goes out at most four times a second, unless its
@@ -274,7 +274,8 @@ impl Checks {
         if contexts.find(context).is_none() {
             return Some(crate::errors::unlisted(context));
         }
-        blocked(&self.policy, context, &attributes(target), Actor::Ui)
+        self.policy
+            .blocked(context, &attributes(target), Actor::Ui)
             .map(|blocked| IpcError::from(*blocked))
     }
 }

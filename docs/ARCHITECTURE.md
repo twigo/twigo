@@ -1513,6 +1513,7 @@ Extensions add commands, not prefixes.
     A session ends on those and on no other retirement: its socket is on the sessions client, whose connections are not tracked, so a new certificate or a failed probe, which retire the api client's connections (3.2, 6.2), say nothing of it; `Connections::network` counts only the wakes and the moved routes of live api connections.
     A pod deleted under a session ended it as exit 137 (`crates/twigo-sessions/tests/live/shell.rs` on kind 1.37 with containerd, 2026-11-09).
     A context that turns read-only, by a relock or an unlock running out, ends its shells as `Relocked`, those parked or queued as well as those connecting or running; `guarded` does not.
+    One that names another cluster than its shells' clients were built for ends them as `ConnectionLost`, as their abandoned clients do.
   - **A tab and its terminal.**
     A shell is an `exec` editor of the panel, opened by `s` on a pod, by Shell in the row of actions of its details and of an object editor's header and in its context menu, and by Attach, which joins the container's main process.
     While the details or an object editor hold a pod's Overview, whichever view is shown, and it lists containers of which none runs, by each container's `running` (4.3), they set `resource.noContainerRuns`, and Shell and Attach there are disabled, saying `No container runs`; in the list, by its keys and in a palette opened outside them nothing knows, and `shell_containers` decides.
@@ -2777,6 +2778,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   An unlock holds only while the context's fingerprint stays, so one given on a cluster never reaches another its name moves to, and a new choice or type ends it.
 - **Clients keep to what they were built for.**
   Clients of a context that now names another cluster still reach the old one until their owner re-opens, so their gate reads them as `read-only` from the moment the fingerprint changes, whatever the new one's mode is, the policy file's included.
+  A pod shell, and an exec or a forward a proxied process holds open, end from that moment by the rule that ends them on a relock, which the policy holds once (`Policy::ends`).
 - **Every blocked request** returns a typed `permissions` error with the mode and its source, and the UI shows which rule blocked it.
 - **The audit log** is `audit.jsonl` in the app-data directory, mode 0600, a JSON line per event, which its `event` names:
   - `request`: a request the gate sends, just above the socket, or stops, with the actor, the context, its mode, the request's class and why it was stopped; a retry below the gate is noted again.
