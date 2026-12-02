@@ -4,7 +4,7 @@
 //! while the context stands as it was planned.
 
 use twigo_ipc::{ContextAccess, Environment, Friction, IpcError, LockSource, Mode, ModeSource};
-use twigo_policy::friction::{friction, keeps};
+use twigo_policy::friction::keeps;
 use twigo_policy::{Change, Outlived, PlannedChange, Policy, Refused, UNLOCK};
 
 use crate::bus::{self, Acts, OnContext, Planned};
@@ -78,7 +78,7 @@ struct Words {
 fn words(context: &str, planned: &PlannedChange) -> Words {
     let mode = planned.after.mode.name();
     let minutes = UNLOCK.as_mins();
-    match planned.change {
+    match planned.change() {
         Change::Mode { mode: Some(_) } => Words {
             question: format!("Make {context} {mode}?"),
             confirm: format!("Make {mode}"),
@@ -125,7 +125,7 @@ fn words(context: &str, planned: &PlannedChange) -> Words {
 /// person's mode sets aside, and the end of an unlock.
 fn consequences(context: &str, planned: &PlannedChange) -> Vec<String> {
     let PlannedChange { before, after, .. } = planned;
-    let unlock = planned.change == Change::Unlock;
+    let unlock = planned.change() == Change::Unlock;
     let was = if before.source == ModeSource::Unmarked {
         None
     } else if before.unlocked_until.is_some() {
@@ -179,10 +179,7 @@ fn consequences(context: &str, planned: &PlannedChange) -> Vec<String> {
 fn beneath(context: &str, planned: &PlannedChange) -> Option<String> {
     let now = &planned.after;
     let unmarked = |access: &ContextAccess| access.source == ModeSource::Unmarked;
-    let typed = matches!(
-        friction(&planned.risk(), context, &planned.before),
-        Friction::Typed { .. }
-    );
+    let typed = matches!(planned.friction(), Friction::Typed { .. });
     let hidden = typed && keeps(&planned.before, now);
     let view = planned
         .beneath
@@ -312,6 +309,7 @@ fn name(environment: Environment) -> &'static str {
 #[cfg(test)]
 mod tests {
     use twigo_ipc::Lock;
+    use twigo_policy::friction::friction;
     use twigo_policy::{
         Audit, Beneath, Choices, Metadata, Policy, PolicyFile, Protection, TypeLock,
     };

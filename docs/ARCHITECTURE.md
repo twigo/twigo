@@ -2169,7 +2169,7 @@ interface Command extends CommandDescriptor {
     Rust refuses what the policy blocks before anything is asked, finds what it acts on with clients bound to the cluster they reach, which the plan then runs on, decides on the policy again for the whole list its reads made, as a drain's evictions, and answers with what it will do, in words and as the equivalent kubectl or helm command where one does exactly that, and the friction its blast radius asks for in the context's mode (6.4), or for a start over, which acts on no context, the protection file's name typed.
   - A Reveal shows one Secret's value or one place of the revision an open Helm release shows (3.6).
   - The webview draws the friction and runs the plan by its id through `command_execute`, with what proves the friction was met: the name typed, the countdown passed.
-    Rust checks the proof, runs a plan once, only from the window it was made for and on the cluster it was planned for, refuses it when the mode now asks for more, and decides on the policy again; the run gets its clients from the bus, refused once the context reaches another cluster, and the gate checks each request as it goes out.
+    Rust checks the proof, the policy for a change of protection or a start over and the bus for any other command, runs a plan once, only from the window it was made for and on the cluster it was planned for, refuses it when the mode now asks for more, and decides on the policy again; the run gets its clients from the bus, refused once the context reaches another cluster, and the gate checks each request as it goes out.
   - `command_cancel` drops a plan, or stops a run where stopping leaves what it sent standing, as the wait for a deleted object to go.
   - Args are resource references (`ResourceRef`), never full objects.
     What a command still needs is asked in quick access, as VS Code's input box: scale's replicas, prefilled with what the row says.
@@ -2766,7 +2766,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   The plan says what the change gives once locks go.
   Where it asks for the name though it lowers nothing as it is, it names, of the sets under which it lowers the context, the one that leaves the context least strict, and of those the smallest, so it says why it asks even where that set leaves the context as it is now, as an admin's `read-write` entry over a context nobody marked does.
   Otherwise it names, of the sets under which the change gives other than it does now, the one that leaves the context least strict, and of those the smallest.
-  Rust names the friction from the context's access before and after, under each set:
+  The policy names the friction from the context's access before and after, under each set, as it plans the change, and checks it as it makes it, so the friction it records is the one it asked:
   - a lasting change that leaves the context less strict under any set asks for the context's name typed, weighed against the mode it keeps, so an unlocked context counts as `read-only`;
   - a change that leaves the context unmarked weighs as one to `read-write`, since from there any change runs at once: from `read-only` or `guarded` it asks for the name typed;
   - an unlock asks in a dialog, as it ends by itself and leaves every write asking for the context's name;

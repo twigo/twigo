@@ -2,6 +2,9 @@
 //! friction grows with what the command risks, and the context's mode and
 //! type raise it.
 
+use std::time::Duration;
+
+use tokio::time::Instant;
 use twigo_ipc::{ContextAccess, Environment, Friction, Mode, ModeSource};
 
 /// How long a toast counts down before a pod its controller replaces is
@@ -81,6 +84,30 @@ pub fn friction(risk: &Risk, context: &str, access: &ContextAccess) -> Friction 
 pub fn start_over(file: &str) -> Friction {
     Friction::Typed {
         text: file.to_owned(),
+    }
+}
+
+/// What a person did not go through of the friction a command asked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Unmet {
+    #[error("the countdown has not ended")]
+    Countdown,
+    #[error("type {0} to confirm")]
+    Typed(String),
+}
+
+/// Whether a person went through `friction`, asked `since`: its countdown
+/// ended, or `typed` is its text. The command bus checks a command's here,
+/// and the policy a change of protection's and a start over's.
+pub fn met(friction: &Friction, since: Instant, typed: Option<&str>) -> Result<(), Unmet> {
+    match friction {
+        Friction::Countdown { seconds }
+            if since.elapsed() < Duration::from_secs((*seconds).into()) =>
+        {
+            Err(Unmet::Countdown)
+        }
+        Friction::Typed { text } if typed != Some(text.as_str()) => Err(Unmet::Typed(text.clone())),
+        _ => Ok(()),
     }
 }
 
@@ -259,6 +286,33 @@ mod tests {
             .map(|case| case.name.as_str())
             .collect();
         assert_eq!(wrong, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_friction_is_met_once_its_countdown_ended_or_its_text_is_typed() {
+        let now = Instant::now();
+        let countdown = Friction::Countdown {
+            seconds: COUNTDOWN_SECONDS,
+        };
+        let waited = Duration::from_secs(COUNTDOWN_SECONDS.into());
+        let almost = now
+            .checked_sub(waited - Duration::from_millis(100))
+            .unwrap();
+        assert_eq!(met(&countdown, almost, None), Err(Unmet::Countdown));
+        assert_eq!(
+            met(&countdown, now.checked_sub(waited).unwrap(), None),
+            Ok(())
+        );
+
+        let typed = Friction::Typed {
+            text: "kind-a".to_owned(),
+        };
+        let mismatch = Err(Unmet::Typed("kind-a".to_owned()));
+        assert_eq!(met(&typed, now, None), mismatch);
+        assert_eq!(met(&typed, now, Some("kind-b")), mismatch);
+        assert_eq!(met(&typed, now, Some("kind-a")), Ok(()));
+        assert_eq!(met(&Friction::Confirm, now, None), Ok(()));
+        assert_eq!(met(&Friction::AtOnce, now, None), Ok(()));
     }
 
     #[test]

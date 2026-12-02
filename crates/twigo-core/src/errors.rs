@@ -7,6 +7,7 @@ use twigo_cache::hub::ConnectError;
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::errors::Class;
 use twigo_policy::Refused;
+use twigo_policy::friction::Unmet;
 
 use crate::ClientsError;
 
@@ -70,6 +71,15 @@ pub(crate) fn refused(error: &Refused) -> IpcError {
         Refused::NotLocked(..) => ErrorCode::PolicyNotLocked,
         Refused::Unlisted(context) => return unlisted(context),
         Refused::Changed(_) => ErrorCode::PolicyChanged,
+    };
+    IpcError::new(code, error.to_string())
+}
+
+/// What the webview is told of a friction the person did not go through.
+pub(crate) fn unmet(error: &Unmet) -> IpcError {
+    let code = match error {
+        Unmet::Countdown => ErrorCode::ConfirmCountdown,
+        Unmet::Typed(_) => ErrorCode::ConfirmNameMismatch,
     };
     IpcError::new(code, error.to_string())
 }

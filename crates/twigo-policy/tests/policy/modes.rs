@@ -3,10 +3,10 @@ use std::time::Duration;
 
 use jiff::SignedDuration;
 use twigo_ipc::{BlockReason, Environment, Friction, Lock, LockSource, Mode, ModeSource};
-use twigo_policy::friction::friction;
+use twigo_policy::friction::{Unmet, friction};
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Choices, Connection, Gate, Metadata, Policy, PolicyFile,
-    Protection, Refused, TypeLock,
+    Actor, Attributes, Audit, Change, Choices, Connection, Gate, Metadata, NotMade, Policy,
+    PolicyFile, Protection, Refused, TypeLock,
 };
 
 const NOTHING: Metadata = Metadata {
@@ -422,8 +422,7 @@ fn a_policy_file_entry_refuses_a_mode_and_an_unlock_and_holds_its_mode_under_a_t
     let planned = policy.plan("prod-eu", local).unwrap();
     assert_eq!(planned.after.mode, Mode::ReadOnly);
     assert_eq!(planned.after.source, planned.before.source);
-    let typed = friction(&planned.risk(), "prod-eu", &planned.before);
-    policy.change("prod-eu", &planned, &typed).unwrap();
+    policy.change("prod-eu", &planned, Some("prod-eu")).unwrap();
     let access = policy.access("prod-eu");
     assert_eq!(access.environment, Some(Environment::Local));
     assert_eq!(access.mode, Mode::ReadOnly);
@@ -828,10 +827,7 @@ fn a_planned_change_says_what_it_leaves_and_the_log_records_it_once_with_its_fri
     assert_eq!(policy.access("c"), planned.before, "a plan changes nothing");
     assert!(audited(&path).is_empty());
 
-    let typed = Friction::Typed {
-        text: "c".to_owned(),
-    };
-    policy.change("c", &planned, &typed).unwrap();
+    policy.change("c", &planned, Some("c")).unwrap();
     assert_eq!(policy.access("c"), planned.after);
     let lines = audited(&path);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -855,6 +851,40 @@ fn a_planned_change_says_what_it_leaves_and_the_log_records_it_once_with_its_fri
     );
     assert_eq!(
         line["by"],
+        serde_json::json!({"kind": "plan", "friction": {"kind": "typed", "text": "c"}})
+    );
+}
+
+#[test]
+fn a_change_is_made_only_with_the_name_its_plan_asked_for_typed_and_records_that_friction() {
+    let (_dir, path, policy) = audited_policy(Metadata {
+        read_only: true,
+        ..NOTHING
+    });
+    let lower = Change::Mode {
+        mode: Some(Mode::ReadWrite),
+    };
+    let planned = policy.plan("c", lower).unwrap();
+    let typed = Friction::Typed {
+        text: "c".to_owned(),
+    };
+    assert_eq!(planned.friction(), &typed);
+    for wrong in [None, Some("d")] {
+        assert_eq!(
+            policy.change("c", &planned, wrong),
+            Err(NotMade::Unmet(Unmet::Typed("c".to_owned()))),
+            "{wrong:?}"
+        );
+    }
+    assert_eq!(policy.access("c"), planned.before);
+    assert!(audited(&path).is_empty());
+
+    policy.change("c", &planned, Some("c")).unwrap();
+    assert_eq!(policy.access("c"), planned.after);
+    let lines = audited(&path);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        lines[0]["by"],
         serde_json::json!({"kind": "plan", "friction": {"kind": "typed", "text": "c"}})
     );
 }
@@ -950,16 +980,13 @@ fn a_plan_holds_only_while_the_context_stands_as_it_was_planned() {
     let lower = Change::Mode {
         mode: Some(Mode::ReadWrite),
     };
-    let typed = Friction::Typed {
-        text: "c".to_owned(),
-    };
     let refused_after = |what: &str, meanwhile: &dyn Fn()| {
         let planned = policy.plan("c", lower).unwrap();
         meanwhile();
         let before = policy.access("c");
         assert_eq!(
-            policy.change("c", &planned, &typed).unwrap_err(),
-            Refused::Changed("c".to_owned()),
+            policy.change("c", &planned, Some("c")).unwrap_err(),
+            NotMade::Refused(Refused::Changed("c".to_owned())),
             "{what}"
         );
         assert_eq!(policy.access("c"), before, "{what}: nothing changed");
@@ -978,11 +1005,11 @@ fn a_plan_holds_only_while_the_context_stands_as_it_was_planned() {
         metadata.lock().unwrap().revision += 1;
     });
     let planned = policy.plan("c", lower).unwrap();
-    policy.change("c", &planned, &typed).unwrap();
+    policy.change("c", &planned, Some("c")).unwrap();
     assert_eq!(policy.access("c").mode, Mode::ReadWrite);
     assert_eq!(
-        policy.change("c", &planned, &typed).unwrap_err(),
-        Refused::Changed("c".to_owned()),
+        policy.change("c", &planned, Some("c")).unwrap_err(),
+        NotMade::Refused(Refused::Changed("c".to_owned())),
         "a plan runs once"
     );
 }
@@ -1002,12 +1029,9 @@ fn a_plan_made_under_an_unlock_is_refused_once_the_unlock_ran_out_before_anythin
     let planned = policy.plan("c", lower).unwrap();
     assert_eq!(planned.before.mode, Mode::Guarded);
     std::thread::sleep(Duration::from_millis(40));
-    let typed = Friction::Typed {
-        text: "c".to_owned(),
-    };
     assert_eq!(
-        policy.change("c", &planned, &typed).unwrap_err(),
-        Refused::Changed("c".to_owned())
+        policy.change("c", &planned, Some("c")).unwrap_err(),
+        NotMade::Refused(Refused::Changed("c".to_owned()))
     );
     assert_eq!(policy.access("c").mode, Mode::ReadOnly);
 }
@@ -1023,7 +1047,7 @@ fn an_unlock_is_planned_only_for_a_read_only_context() {
     let planned = policy.plan("c", Change::Unlock).unwrap();
     assert_eq!(planned.after.mode, Mode::Guarded);
     assert!(planned.after.unlocked_until.is_some());
-    policy.change("c", &planned, &Friction::Confirm).unwrap();
+    policy.change("c", &planned, None).unwrap();
     assert_eq!(policy.access("c").mode, Mode::Guarded);
 }
 

@@ -14,24 +14,26 @@ use crate::{Core, errors};
 const COMMAND: &str = "startOver";
 
 pub(crate) fn start_over(core: &Core) -> Result<Planned, IpcError> {
-    let StartOver {
-        file,
-        name,
-        reason,
-        aside,
-    } = core
+    let start_over = core
         .policy
         .plan_start_over()
         .map_err(|error| start_over_refused(&core.policy, &error))?;
+    let StartOver {
+        file,
+        reason,
+        aside,
+        ..
+    } = &start_over;
     let moves = match aside {
         Some(aside) => format!(
             "It moves {file}, which cannot be read ({reason}), to {aside}, in place of any file there."
         ),
         None => format!("{file}, which could not be read ({reason}), is gone, so nothing moves."),
     };
+    let target = file.clone();
     Ok(Planned {
         acts: Acts::StartsOver {
-            name,
+            start_over: Box::new(start_over),
             done: "Started over without the modes and types you set".to_owned(),
         },
         command: COMMAND,
@@ -45,7 +47,7 @@ pub(crate) fn start_over(core: &Core) -> Result<Planned, IpcError> {
         affected: Vec::new(),
         command_line: None,
         doing: "Starting over".to_owned(),
-        target: file,
+        target,
     })
 }
 

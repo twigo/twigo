@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use twigo_ipc::{Environment, ErrorCode, Friction, Mode, ModeSource};
+use twigo_ipc::{Environment, ErrorCode, Mode, ModeSource};
 use twigo_log::problems;
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Connection, Metadata, Policy, PolicyFile, Protection,
-    Refused, TypeLock,
+    Actor, Attributes, Audit, Change, Connection, Metadata, NotMade, Policy, PolicyFile,
+    Protection, Refused, TypeLock,
 };
 
 fn opened(dir: &Path, protection: &Path) -> Arc<Policy> {
@@ -177,9 +177,7 @@ fn a_missing_protection_file_holds_no_choice_and_the_first_choice_writes_it() {
             },
         )
         .unwrap();
-    policy
-        .change("kind-a", &planned, &Friction::AtOnce)
-        .unwrap();
+    policy.change("kind-a", &planned, None).unwrap();
     assert!(path.exists());
     #[cfg(unix)]
     {
@@ -211,8 +209,11 @@ fn a_choice_that_cannot_be_saved_is_refused_and_not_held() {
             },
         )
         .unwrap();
-    let refused = policy.change("kind-a", &planned, &Friction::AtOnce);
-    assert!(matches!(refused, Err(Refused::Unsaved(..))), "{refused:?}");
+    let refused = policy.change("kind-a", &planned, None);
+    assert!(
+        matches!(refused, Err(NotMade::Refused(Refused::Unsaved(..)))),
+        "{refused:?}"
+    );
     assert!(matches!(
         policy.set_mode("kind-a", Some(Mode::ReadWrite)),
         Err(Refused::Unsaved(..))
@@ -257,13 +258,16 @@ fn a_choice_whose_save_fails_holds_only_where_the_file_reads_back_as_written() {
     };
 
     let planned = policy.plan("kind-a", marked).unwrap();
-    let refused = policy.change("kind-a", &planned, &Friction::AtOnce);
-    assert!(matches!(refused, Err(Refused::Unsaved(..))), "{refused:?}");
+    let refused = policy.change("kind-a", &planned, None);
+    assert!(
+        matches!(refused, Err(NotMade::Refused(Refused::Unsaved(..)))),
+        "{refused:?}"
+    );
     assert_eq!(policy.access("kind-a").source, ModeSource::Unmarked);
 
     std::fs::write(&path, &development).unwrap();
     let planned = policy.plan("kind-a", marked).unwrap();
-    let held = policy.change("kind-a", &planned, &Friction::AtOnce);
+    let held = policy.change("kind-a", &planned, None);
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o700)).unwrap();
     held.unwrap();
     let access = policy.access("kind-a");

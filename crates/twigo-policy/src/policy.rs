@@ -9,13 +9,14 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use tokio::sync::watch;
+use tokio::time::Instant;
 use twigo_ipc::{
     BlockReason, Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource,
     RequestClass,
 };
 
 use crate::audit::{By, Entry};
-use crate::friction::Risk;
+use crate::friction::{self, Risk, Unmet};
 use crate::protection::{Kept, Unreadable};
 use crate::{
     Actor, Approval, Attributes, Audit, Choices, Connection, Gate, PolicyFile, Protection, Served,
@@ -93,15 +94,22 @@ pub enum Change {
 }
 
 /// A change as a plan shows it: what the context is before and after, the
-/// same beneath its locks, and what [`Policy::change`] holds it to.
+/// same beneath its locks, and what [`Policy::change`] holds it to. What it
+/// changes and the friction it asks are read through its methods, so no one
+/// changes them once it is planned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedChange {
-    pub change: Change,
+    change: Change,
     pub before: ContextAccess,
     pub after: ContextAccess,
     /// Under each nonempty set of the locks that hold the context, the
     /// smallest sets first.
     pub beneath: Vec<Beneath>,
+    /// What the person goes through before it is made, named from what it
+    /// risks in what the context was as it was planned.
+    friction: Friction,
+    /// When it was planned, which a countdown counts from.
+    since: Instant,
     /// [`Policy::changes_of`] the context when it was planned.
     changes: u64,
     /// [`Metadata::revision`] of the context when it was planned.
@@ -130,19 +138,35 @@ pub enum Outlived {
 }
 
 impl PlannedChange {
-    /// What it risks: an unlock, or a lasting change weighed from the
-    /// context's access before to after, now and beneath its locks.
+    pub fn change(&self) -> Change {
+        self.change
+    }
+
+    pub fn friction(&self) -> &Friction {
+        &self.friction
+    }
+
     pub fn risk(&self) -> Risk {
-        match self.change {
-            Change::Unlock => Risk::Unlock,
-            Change::Mode { .. } | Change::Type { .. } => {
-                let now = (self.before.clone(), self.after.clone());
-                let beneath = self
-                    .beneath
-                    .iter()
-                    .map(|view| (view.before.clone(), view.after.clone()));
-                Risk::Protection(std::iter::once(now).chain(beneath).collect())
-            }
+        risk(self.change, &self.before, &self.after, &self.beneath)
+    }
+}
+
+/// What `change` risks: an unlock, or a lasting change weighed from the
+/// context's access before to after, now and beneath its locks.
+fn risk(
+    change: Change,
+    before: &ContextAccess,
+    after: &ContextAccess,
+    beneath: &[Beneath],
+) -> Risk {
+    match change {
+        Change::Unlock => Risk::Unlock,
+        Change::Mode { .. } | Change::Type { .. } => {
+            let now = (before.clone(), after.clone());
+            let beneath = beneath
+                .iter()
+                .map(|view| (view.before.clone(), view.after.clone()));
+            Risk::Protection(std::iter::once(now).chain(beneath).collect())
         }
     }
 }
@@ -174,18 +198,38 @@ pub enum Refused {
     Changed(String),
 }
 
+/// Why a change of protection or a start over that a person confirmed was
+/// not made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotMade {
+    /// The person did not go through the friction it asked, which the audit
+    /// log does not record.
+    #[error(transparent)]
+    Unmet(#[from] Unmet),
+    #[error(transparent)]
+    Refused(#[from] Refused),
+}
+
 /// Starting over from the person's protection file that cannot be read, as
 /// a plan shows it and the audit log records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartOver {
-    /// The file, and its name, which the person types.
     pub file: String,
-    pub name: String,
     /// Why Twigo could not read it as it started, in words that quote
     /// nothing of it.
     pub reason: String,
     /// Where it moves, none where it is gone, so nothing moves.
     pub aside: Option<String>,
+    /// What the person goes through before it runs: the file's name typed.
+    pub(crate) friction: Friction,
+    /// When it was planned, which a countdown counts from.
+    pub(crate) since: Instant,
+}
+
+impl StartOver {
+    pub fn friction(&self) -> &Friction {
+        &self.friction
+    }
 }
 
 /// None for a context no source lists now.
@@ -670,7 +714,7 @@ impl Policy {
         let before = self.resolved(&held, context, Some(metadata), now);
         let mut changed = held.clone();
         changed.make(context, change, &metadata, unlocked_until(now, UNLOCK));
-        let beneath = sets(self.locks(context, &metadata))
+        let beneath: Vec<Beneath> = sets(self.locks(context, &metadata))
             .into_iter()
             .filter(|gone| !gone.is_empty())
             .map(|gone| Beneath {
@@ -679,10 +723,15 @@ impl Policy {
                 gone,
             })
             .collect();
+        let after = self.resolved(&changed, context, Some(metadata), now);
+        let friction =
+            friction::friction(&risk(change, &before, &after, &beneath), context, &before);
         let planned = PlannedChange {
             change,
-            after: self.resolved(&changed, context, Some(metadata), now),
+            after,
             beneath,
+            friction,
+            since: Instant::now(),
             changes: held.changes_of(context),
             revision: metadata.revision,
             before,
@@ -707,16 +756,17 @@ impl Policy {
             .collect()
     }
 
-    /// Makes a change a person confirmed through `friction`, while the
-    /// context stands as it was planned: a choice, an unlock or its end, or
-    /// what the catalog says of it meanwhile refuses it. The audit log
-    /// records it.
+    /// Makes a change a person confirmed, where `typed` meets the friction
+    /// it was planned with, while the context stands as it was planned: a
+    /// choice, an unlock or its end, or what the catalog says of it
+    /// meanwhile refuses it. The audit log records it with that friction.
     pub fn change(
         &self,
         context: &str,
         planned: &PlannedChange,
-        friction: &Friction,
-    ) -> Result<(), Refused> {
+        typed: Option<&str>,
+    ) -> Result<(), NotMade> {
+        friction::met(&planned.friction, planned.since, typed)?;
         let change = planned.change;
         let (before, after) = self.make(context, change, UNLOCK, |held, before, metadata| {
             let stands = *before == planned.before
@@ -731,7 +781,9 @@ impl Policy {
             change: &change,
             before: &before,
             after: &after,
-            by: By::Plan { friction },
+            by: By::Plan {
+                friction: &planned.friction,
+            },
         });
         Ok(())
     }
@@ -965,14 +1017,16 @@ impl Policy {
     }
 
     /// Starts over from the person's protection file that could not be read,
-    /// as a person confirmed through `friction`, as it is looked at again:
-    /// the file moves aside, or is gone already, and the policy holds no
-    /// choice and no longer reads closed, so every context is what its locks
-    /// say, or unmarked. Refused, with nothing changed, where the file reads
-    /// now, or where the move fails, so the next choice writes a new file
-    /// only once the old one is aside. The audit log records it with why the
-    /// file could not be read.
-    pub fn start_over(&self, friction: &Friction) -> Result<(), Refused> {
+    /// as a person confirmed it, where `typed` meets the friction `planned`
+    /// asked, as it is looked at again: the file moves aside, or is gone
+    /// already, and the policy holds no choice and no longer reads closed, so
+    /// every context is what its locks say, or unmarked. Refused, with
+    /// nothing changed, where the file reads now, or where the move fails, so
+    /// the next choice writes a new file only once the old one is aside. The
+    /// audit log records it with why the file could not be read and that
+    /// friction.
+    pub fn start_over(&self, planned: &StartOver, typed: Option<&str>) -> Result<(), NotMade> {
+        friction::met(&planned.friction, planned.since, typed)?;
         let mut held = self.held();
         let unreadable = self.unreadable(&held)?;
         let started = unreadable.start_over()?;
@@ -984,7 +1038,7 @@ impl Policy {
             file: &started.file,
             reason: &started.reason,
             aside: started.aside.as_deref(),
-            friction,
+            friction: &planned.friction,
         });
         Ok(())
     }

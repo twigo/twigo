@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use futures::future::BoxFuture;
 use tokio::sync::watch;
@@ -23,10 +22,11 @@ use twigo_ipc::{
 };
 use twigo_kube::client::Clients;
 use twigo_policy::friction::{self, Risk, covers};
-use twigo_policy::{Actor, Attributes, Connection, PlannedChange, Policy};
+use twigo_policy::{Actor, Attributes, Connection, NotMade, PlannedChange, Policy, StartOver};
 
 use crate::actions::undo::{Revert, Undos};
 use crate::actions::{self, Prepared};
+use crate::errors;
 
 mod cx;
 
@@ -79,10 +79,13 @@ impl Planned {
 pub(crate) enum Acts {
     /// A context, as every command but starting over does.
     OnContext(Box<OnContext>),
-    /// Starts over from the person's protection file, by its `name`, at
-    /// once, and says `done`: it acts on no context, and sends nothing to a
-    /// cluster.
-    StartsOver { name: String, done: String },
+    /// Starts over from the person's protection file, as the policy planned
+    /// it, at once, and says `done`: it acts on no context, and sends nothing
+    /// to a cluster.
+    StartsOver {
+        start_over: Box<StartOver>,
+        done: String,
+    },
 }
 
 /// What a plan does on its context.
@@ -111,7 +114,8 @@ pub(crate) enum Run {
     /// Sends its requests in a task of its own, telling how it goes.
     Sends(Sends),
     /// Changes the context's protection at once, while the context stands
-    /// as planned, and says `done`.
+    /// as planned, and says `done`: the policy named its friction and checks
+    /// it.
     Protects {
         change: Box<PlannedChange>,
         done: String,
@@ -358,7 +362,8 @@ impl Bus {
     /// Keeps a plan made with `cx` to run once the policy lets its whole
     /// list, which may hold writes its reads added, with the friction it asks
     /// for: on its context, what its risk asks for in what the context lets
-    /// through now.
+    /// through now, and for a change of protection or a start over what the
+    /// policy planned.
     pub(crate) fn keep(&self, cx: PlanCx<'_>, planned: Planned) -> Result<Plan, IpcError> {
         let PlanCx {
             ticket, connection, ..
@@ -370,7 +375,10 @@ impl Bus {
             Acts::OnContext(on) => {
                 let connection = connection.unwrap_or_else(|| self.policy.connection(&on.context));
                 let access = self.policy.access(&on.context);
-                let friction = friction::friction(&on.risk, &on.context, &access);
+                let friction = match &on.run {
+                    Run::Protects { change, .. } => change.friction().clone(),
+                    Run::Sends(_) => friction::friction(&on.risk, &on.context, &access),
+                };
                 let context = PlanContext {
                     name: on.context.clone(),
                     environment: access.environment,
@@ -378,7 +386,7 @@ impl Bus {
                 };
                 (Some(context), friction, connection)
             }
-            Acts::StartsOver { name, .. } => (None, friction::start_over(name), None),
+            Acts::StartsOver { start_over, .. } => (None, start_over.friction().clone(), None),
         };
         let mut inner = self.inner();
         inner.next += 1;
@@ -589,11 +597,11 @@ impl Bus {
             since,
             connection,
         } = *waiting;
+        let typed = request.typed.as_deref();
         let on = match planned.acts {
             Acts::OnContext(on) => *on,
-            Acts::StartsOver { done, .. } => {
-                met(&planned_friction, since, request.typed.as_deref())?;
-                self.start_over(&planned_friction)?;
+            Acts::StartsOver { start_over, done } => {
+                self.start_over(&start_over, typed)?;
                 done_at_once(send, done);
                 return Ok(());
             }
@@ -605,22 +613,23 @@ impl Bus {
             &planned.target,
             &planned_friction,
         )?;
-        met(&planned_friction, since, request.typed.as_deref())?;
-        self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
         let OnContext {
             context,
             space,
+            writes,
             run,
             ..
         } = on;
         let run = match run {
             Run::Sends(run) => run,
             Run::Protects { change, done } => {
-                self.protect(&context, &change, &planned_friction)?;
+                self.protect(&context, &change, typed)?;
                 done_at_once(send, done);
                 return Ok(());
             }
         };
+        friction::met(&planned_friction, since, typed).map_err(|unmet| errors::unmet(&unmet))?;
+        self.authorize(&context, planned.command, &planned.target, &writes)?;
 
         let (progress, stop) = Progress::new(send);
         self.run(ticket, request.plan, stop)?;
@@ -716,26 +725,35 @@ impl Bus {
     }
 
     /// Starts over from the person's protection file as a person confirmed
-    /// through `friction`; the policy records it in the audit log, in place
-    /// of the bus's lines.
-    fn start_over(&self, friction: &Friction) -> Result<(), IpcError> {
+    /// it by typing `typed`; the policy checks that against what it planned
+    /// and records it in the audit log, in place of the bus's lines.
+    fn start_over(&self, start_over: &StartOver, typed: Option<&str>) -> Result<(), IpcError> {
         self.policy
-            .start_over(friction)
-            .map_err(|error| actions::start_over_refused(&self.policy, &error))
+            .start_over(start_over, typed)
+            .map_err(|error| match error {
+                NotMade::Unmet(unmet) => errors::unmet(&unmet),
+                NotMade::Refused(error) => actions::start_over_refused(&self.policy, &error),
+            })
     }
 
-    /// Makes a change of protection a person confirmed through `friction`,
-    /// while the context stands as it was planned; the policy keeps it and
-    /// records it in the audit log, in place of the bus's lines.
+    /// Makes a change of protection a person confirmed by typing `typed`,
+    /// while the context stands as it was planned; the policy checks that
+    /// against what it planned, keeps it and records it in the audit log, in
+    /// place of the bus's lines.
     fn protect(
         &self,
         context: &str,
         change: &PlannedChange,
-        friction: &Friction,
+        typed: Option<&str>,
     ) -> Result<(), IpcError> {
         self.policy
-            .change(context, change, friction)
-            .map_err(|error| actions::refused(&self.policy, context, change.change, &error))
+            .change(context, change, typed)
+            .map_err(|error| match error {
+                NotMade::Unmet(unmet) => errors::unmet(&unmet),
+                NotMade::Refused(error) => {
+                    actions::refused(&self.policy, context, change.change(), &error)
+                }
+            })
     }
 
     /// Whether the UI may send `writes` on `context` now. A command the gate
@@ -756,26 +774,6 @@ impl Bus {
             }
         }
         Ok(())
-    }
-}
-
-/// Whether the person went through `friction`, which a plan kept `since`:
-/// its countdown ended, or `typed` is its text.
-fn met(friction: &Friction, since: Instant, typed: Option<&str>) -> Result<(), IpcError> {
-    match friction {
-        Friction::Countdown { seconds }
-            if since.elapsed() < Duration::from_secs((*seconds).into()) =>
-        {
-            Err(IpcError::new(
-                ErrorCode::ConfirmCountdown,
-                "the countdown has not ended",
-            ))
-        }
-        Friction::Typed { text } if typed != Some(text.as_str()) => Err(IpcError::new(
-            ErrorCode::ConfirmNameMismatch,
-            format!("type {text} to confirm"),
-        )),
-        _ => Ok(()),
     }
 }
 
