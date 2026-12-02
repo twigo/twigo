@@ -9,12 +9,19 @@ use twigo_ipc::{
     BlockReason, Discovered, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode,
     ModeSource, OperationEvent, PlanId, PlanRequest, ShellEnd, ShellEvent, ShellKind, ShellTarget,
 };
+use twigo_kinds::NODES;
+use twigo_kube::client::{Clients, Options};
 use twigo_log::problems;
-use twigo_policy::Attributes;
 use twigo_policy::friction::Risk;
+use twigo_policy::{
+    Actor, Attributes, Audit, Connection, Metadata, Policy, PolicyFile, Protection,
+};
 
-use super::{Acts, Finished, OnContext, Planned, Previewed, Progress, Run, RunCx};
-use crate::actions::Prepared;
+use super::{
+    Acts, Bus, ContextClients, Finished, OnContext, Planned, Previewed, Progress, Run, RunCx,
+};
+use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
+use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
 use crate::testing::{Script, TestCore};
 use crate::{Core, ShellFrame, Started};
 
@@ -84,13 +91,6 @@ fn on_context(planned: &mut Planned) -> &mut OnContext {
     on
 }
 
-async fn new_plan(core: &Core, window: &str, risk: Risk, runs: &Runs) -> twigo_ipc::Plan {
-    core.catalog.contexts().await;
-    core.bus
-        .keep(core.bus.plan(window), planned(risk, runs))
-        .unwrap()
-}
-
 /// The events a run sends.
 fn events() -> (
     Arc<Mutex<Vec<OperationEvent>>>,
@@ -129,36 +129,128 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
     assert!(waited.await.is_ok(), "{what}");
 }
 
+/// A bus over a policy of its own and no core, whose one context, `kind-a`,
+/// is marked Local and listed as reaching the cluster `listed` says, and
+/// whose clients reach `serving` over `script`.
+struct Kit {
+    dir: tempfile::TempDir,
+    bus: Arc<Bus>,
+    policy: Arc<Policy>,
+    undos: Arc<Undos>,
+    listed: Arc<Mutex<Metadata>>,
+    serving: Arc<Mutex<Connection>>,
+}
+
+impl Kit {
+    fn new() -> Self {
+        Self::serving(Script::new(|_, _| (404, String::new())))
+    }
+
+    fn serving(script: Script) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = Arc::new(Mutex::new(Metadata {
+            connection: Connection::new(1),
+            ..Metadata::default()
+        }));
+        let policy = Policy::new(
+            PolicyFile::default(),
+            {
+                let listed = Arc::clone(&listed);
+                move |context| (context == "kind-a").then(|| *listed.lock().unwrap())
+            },
+            Protection::read(&dir.path().join("protection.json")),
+            Audit::open(&dir.path().join("audit.jsonl")),
+        );
+        policy
+            .set_environment("kind-a", Some(Environment::Local))
+            .unwrap();
+        let serving = Arc::new(Mutex::new(Connection::new(1)));
+        let clients: ContextClients = {
+            let (policy, serving) = (Arc::clone(&policy), Arc::clone(&serving));
+            Arc::new(move |context| {
+                let gate = policy.gate_for(context, Actor::Ui, *serving.lock().unwrap());
+                let config = kube::Config::new(http::Uri::from_static("https://fake.invalid"));
+                let clients = Clients::piped(&config, gate, Options::default(), script.pipe())
+                    .expect("a config with no credential builds");
+                Box::pin(async move { Ok(Arc::new(clients)) })
+            })
+        };
+        let undos = Arc::<Undos>::default();
+        let bus = Arc::new(Bus::new(Arc::clone(&policy), clients, Arc::clone(&undos)));
+        Self {
+            dir,
+            bus,
+            policy,
+            undos,
+            listed,
+            serving,
+        }
+    }
+
+    fn moved(&self) {
+        let mut listed = self.listed.lock().unwrap();
+        let before = *listed;
+        *listed = Metadata {
+            connection: Connection::new(2),
+            revision: before.revision + 1,
+            ..before
+        };
+        let after = *listed;
+        drop(listed);
+        *self.serving.lock().unwrap() = after.connection;
+        self.policy
+            .catalog_changed("kind-a", Some(before), Some(after));
+    }
+
+    fn execute(&self, window: &str, plan: PlanId, typed: Option<&str>) -> Result<(), IpcError> {
+        let request = Execute {
+            plan,
+            typed: typed.map(str::to_owned),
+        };
+        self.bus.execute(window, request, events().1)
+    }
+
+    fn audit(&self) -> Vec<Value> {
+        audit(self.dir.path())
+    }
+}
+
+fn new_plan(bus: &Bus, window: &str, risk: Risk, runs: &Runs) -> twigo_ipc::Plan {
+    bus.keep(bus.plan(window), planned(risk, runs)).unwrap()
+}
+
+fn code(executed: Result<(), IpcError>) -> Result<(), ErrorCode> {
+    executed.map_err(|error| error.code)
+}
+
 #[tokio::test]
 async fn a_plan_runs_once_and_only_from_its_own_window() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let kit = Kit::new();
     let runs = Runs::default();
-    let plan = new_plan(&core, "main", Risk::Lasting, &runs).await;
+    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
     assert_eq!(plan.friction, Friction::Confirm);
 
     assert_eq!(
-        execute(&core, "other", plan.id, None).await,
+        code(kit.execute("other", plan.id, None)),
         Err(ErrorCode::BusNotWaiting)
     );
-    execute(&core, "main", plan.id, None).await.unwrap();
+    kit.execute("main", plan.id, None).unwrap();
     assert_eq!(
-        execute(&core, "main", plan.id, None).await,
+        code(kit.execute("main", plan.id, None)),
         Err(ErrorCode::BusNotWaiting)
     );
     until("the run starts", || *runs.lock().unwrap() == 1).await;
-    core.command_cancel("main", plan.id);
+    kit.bus.cancel("main", plan.id);
 }
 
 #[tokio::test]
 async fn a_typed_friction_runs_only_with_its_name_typed() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let kit = Kit::new();
     let runs = Runs::default();
     let wide = || Risk::Wide {
         name: "payments".to_owned(),
     };
-    let plan = new_plan(&core, "main", wide(), &runs).await;
+    let plan = new_plan(&kit.bus, "main", wide(), &runs);
     assert_eq!(
         plan.friction,
         Friction::Typed {
@@ -166,71 +258,66 @@ async fn a_typed_friction_runs_only_with_its_name_typed() {
         }
     );
     assert_eq!(
-        execute(&core, "main", plan.id, None).await,
+        code(kit.execute("main", plan.id, None)),
         Err(ErrorCode::ConfirmNameMismatch)
     );
     assert_eq!(
-        execute(&core, "main", plan.id, Some("payments")).await,
+        code(kit.execute("main", plan.id, Some("payments"))),
         Err(ErrorCode::BusNotWaiting),
         "a refused plan is spent"
     );
-    let plan = new_plan(&core, "main", wide(), &runs).await;
+    let plan = new_plan(&kit.bus, "main", wide(), &runs);
     assert_eq!(
-        execute(&core, "main", plan.id, Some("Payments")).await,
+        code(kit.execute("main", plan.id, Some("Payments"))),
         Err(ErrorCode::ConfirmNameMismatch)
     );
-    let plan = new_plan(&core, "main", wide(), &runs).await;
-    execute(&core, "main", plan.id, Some("payments"))
-        .await
-        .unwrap();
+    let plan = new_plan(&kit.bus, "main", wide(), &runs);
+    kit.execute("main", plan.id, Some("payments")).unwrap();
     until("the run starts", || *runs.lock().unwrap() == 1).await;
-    core.command_cancel("main", plan.id);
+    kit.bus.cancel("main", plan.id);
 }
 
 #[tokio::test]
 async fn a_countdown_runs_only_once_it_has_ended_and_a_cancel_drops_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let kit = Kit::new();
     let runs = Runs::default();
-    core.catalog.contexts().await;
     tokio::time::pause();
-    let plan = new_plan(&core, "main", Risk::Replaced, &runs).await;
+    let plan = new_plan(&kit.bus, "main", Risk::Replaced, &runs);
     assert_eq!(plan.friction, Friction::Countdown { seconds: 5 });
     tokio::time::advance(Duration::from_millis(4_900)).await;
     assert_eq!(
-        execute(&core, "main", plan.id, None).await,
+        code(kit.execute("main", plan.id, None)),
         Err(ErrorCode::ConfirmCountdown)
     );
 
-    let cancelled = new_plan(&core, "main", Risk::Replaced, &runs).await;
+    let cancelled = new_plan(&kit.bus, "main", Risk::Replaced, &runs);
     tokio::time::advance(Duration::from_secs(5)).await;
-    core.command_cancel("main", cancelled.id);
+    kit.bus.cancel("main", cancelled.id);
     assert_eq!(
-        execute(&core, "main", cancelled.id, None).await,
+        code(kit.execute("main", cancelled.id, None)),
         Err(ErrorCode::BusNotWaiting)
     );
 
-    let ended = new_plan(&core, "main", Risk::Replaced, &runs).await;
+    let ended = new_plan(&kit.bus, "main", Risk::Replaced, &runs);
     tokio::time::advance(Duration::from_secs(5)).await;
-    execute(&core, "main", ended.id, None).await.unwrap();
+    kit.execute("main", ended.id, None).unwrap();
     tokio::time::resume();
     until("the run starts", || *runs.lock().unwrap() == 1).await;
-    core.command_cancel("main", ended.id);
+    kit.bus.cancel("main", ended.id);
 }
 
 #[tokio::test]
 async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let kit = Kit::new();
     let runs = Runs::default();
-    let plan = new_plan(&core, "main", Risk::Lasting, &runs).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    kit.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
     assert_eq!(
-        execute(&core, "main", plan.id, None).await,
+        code(kit.execute("main", plan.id, None)),
         Err(ErrorCode::ActionModeChanged)
     );
     assert_eq!(
-        audit(dir.path()),
+        kit.audit(),
         [json!({
             "event": "refused",
             "context": "kind-a",
@@ -246,77 +333,191 @@ async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
         })]
     );
 
-    let typed = new_plan(&core, "main", Risk::Lasting, &runs).await;
+    let typed = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
     assert_eq!(
         typed.friction,
         Friction::Typed {
             text: "kind-a".to_owned()
         }
     );
-    core.policy
-        .set_mode("kind-a", Some(Mode::ReadOnly))
-        .unwrap();
-    let blocked = core
-        .command_execute(
-            "main",
-            Execute {
-                plan: typed.id,
-                typed: Some("kind-a".to_owned()),
-            },
-            events().1,
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(blocked.kind, ErrorKind::Permissions);
+    kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
+    let blocked = kit.execute("main", typed.id, Some("kind-a")).unwrap_err();
+    assert_eq!(blocked.code, ErrorCode::PolicyBlocked);
     assert_eq!(blocked.blocked.unwrap().mode, Mode::ReadOnly);
     assert_eq!(*runs.lock().unwrap(), 0);
 }
 
 #[tokio::test]
-async fn a_plan_never_runs_on_another_cluster_its_context_names_now() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+async fn a_plan_whose_writes_the_mode_refuses_is_not_kept_and_leaves_one_line() {
+    let kit = Kit::new();
     let runs = Runs::default();
-    let plan = new_plan(&core, "main", Risk::Lasting, &runs).await;
-    let mut contexts = core.catalog.subscribe();
-    contexts.borrow_and_update();
-    std::fs::write(
-        dir.path().join("config"),
-        KUBECONFIG.replace("127.0.0.1:1", "127.0.0.1:2"),
-    )
-    .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), contexts.changed())
-        .await
-        .expect("the catalog reads the new server")
-        .unwrap();
+    kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
+    let refused = kit
+        .bus
+        .keep(kit.bus.plan("main"), planned(Risk::Lasting, &runs))
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PolicyBlocked);
     assert_eq!(
-        execute(&core, "main", plan.id, None).await,
+        kit.audit(),
+        [json!({
+            "event": "refused",
+            "context": "kind-a",
+            "command": "delete",
+            "target": "configmaps/m in a",
+            "mode": "read-only",
+            "source": { "kind": "user", "overrides": null },
+            "why": { "kind": "gate", "reason": "mode" },
+        })]
+    );
+}
+
+#[tokio::test]
+async fn a_plan_stands_on_the_first_cluster_it_read_from() {
+    let kit = Kit::new();
+    let runs = Runs::default();
+    let mut cx = kit.bus.plan("main");
+    cx.clients("kind-a").await.unwrap();
+    *kit.serving.lock().unwrap() = Connection::new(2);
+    cx.clients("kind-a").await.unwrap();
+    let plan = kit.bus.keep(cx, planned(Risk::Lasting, &runs)).unwrap();
+    kit.execute("main", plan.id, None).unwrap();
+    until("the run starts", || *runs.lock().unwrap() == 1).await;
+    kit.bus.cancel("main", plan.id);
+}
+
+#[tokio::test]
+async fn a_plan_never_runs_on_another_cluster_its_context_names_now() {
+    let kit = Kit::new();
+    let runs = Runs::default();
+    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    kit.moved();
+    assert_eq!(
+        code(kit.execute("main", plan.id, None)),
         Err(ErrorCode::ActionClusterChanged)
     );
     assert_eq!(*runs.lock().unwrap(), 0);
 }
 
 #[tokio::test]
-async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing() {
+    let server = Script::new(|_, _| (200, CONFIG_MAP.to_owned()));
+    let kit = Kit::serving(server.clone());
+    let mut planned = planned(Risk::Lasting, &Runs::default());
+    on_context(&mut planned).run = Run::Sends(Box::new(|cx: RunCx| {
+        Box::pin(async move {
+            let clients = cx.clients("deleted nothing").await?;
+            crate::actions::get(&clients, "/api/v1/namespaces/a/configmaps/m").await?;
+            Ok(Finished::Done("Deleted config map m".to_owned()))
+        })
+    }));
+    let plan = kit.bus.keep(kit.bus.plan("main"), planned).unwrap();
+    *kit.serving.lock().unwrap() = Connection::new(2);
+    let (told, send) = events();
+    let request = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    kit.bus.execute("main", request, send).unwrap();
+
+    until("the run ends", || !told.lock().unwrap().is_empty()).await;
+    let told = told.lock().unwrap();
+    let [OperationEvent::Failed { error }] = told.as_slice() else {
+        panic!("the run failed: {told:?}");
+    };
+    assert_eq!(error.code, ErrorCode::ActionClusterChanged);
+    assert_eq!(server.lines(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_plan_stands_on_the_cluster_of_the_preview_or_the_undo_it_was_made_from() {
+    let kit = Kit::new();
     let runs = Runs::default();
-    let waiting = new_plan(&core, "main", Risk::Lasting, &runs).await;
-    let started = new_plan(&core, "main", Risk::Lasting, &runs).await;
+    let elsewhere = Some(Connection::new(7));
+    let object = previewed("m");
+    let started = kit.bus.start_preview("main", &object);
+    let mut prepared = Prepared::of(object.clone());
+    prepared.connection = elsewhere;
+    let preview = kit
+        .bus
+        .keep_preview(&kit.bus.ticket("main"), started, prepared)
+        .unwrap();
+    let mut cx = kit.bus.plan("main");
+    cx.take_preview(preview).unwrap();
+    let mut planned_from = planned(Risk::Reviewed, &runs);
+    on_context(&mut planned_from).previewed = Some((object, started));
+    let from_preview = kit.bus.keep(cx, planned_from).unwrap();
+
+    let action = kit.undos.started("kind-a");
+    kit.undos
+        .ended("kind-a", action, Some((revert(), elsewhere)));
+    let mut cx = kit.bus.plan("main");
+    assert_eq!(cx.undo("kind-a").map(|(_, on, _)| on), Some(elsewhere));
+    let from_undo = kit.bus.keep(cx, planned(Risk::Lasting, &runs)).unwrap();
+
+    for plan in [from_preview, from_undo] {
+        assert_eq!(
+            code(kit.execute("main", plan.id, None)),
+            Err(ErrorCode::ActionClusterChanged)
+        );
+    }
+    assert_eq!(*runs.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window() {
+    let kit = Kit::new();
+    let object = previewed("m");
+    let started = kit.bus.start_preview("main", &object);
+    let mut prepared = Prepared::of(object);
+    prepared.writes = vec![Attributes::action(
+        "patch",
+        "configmaps",
+        None,
+        Some("a"),
+        Some("m"),
+    )];
+    let preview = kit
+        .bus
+        .keep_preview(&kit.bus.ticket("main"), started, prepared)
+        .unwrap();
+    kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
+
+    let refused = kit.bus.plan("main").take_preview(preview).err();
+    assert_eq!(
+        refused.map(|error| error.code),
+        Some(ErrorCode::PolicyBlocked)
+    );
+    assert_eq!(
+        kit.audit(),
+        [json!({
+            "event": "refused",
+            "context": "kind-a",
+            "command": "apply",
+            "target": "configmaps/m in a",
+            "mode": "read-only",
+            "source": { "kind": "user", "overrides": null },
+            "why": { "kind": "gate", "reason": "mode" },
+        })]
+    );
+    kit.policy.set_mode("kind-a", None).unwrap();
+    assert!(kit.bus.plan("main").take_preview(preview).is_ok());
+}
+
+#[tokio::test]
+async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
+    let kit = Kit::new();
+    let runs = Runs::default();
+    let waiting = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    let started = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
     let (events, send) = events();
-    core.command_execute(
-        "main",
-        Execute {
-            plan: started.id,
-            typed: None,
-        },
-        send,
-    )
-    .await
-    .unwrap();
+    let request = Execute {
+        plan: started.id,
+        typed: None,
+    };
+    kit.bus.execute("main", request, send).unwrap();
     until("the run starts", || *runs.lock().unwrap() == 1).await;
 
-    core.drop_window("main");
+    kit.bus.drop_window("main");
     until("the run stops", || {
         events
             .lock()
@@ -337,38 +538,26 @@ async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
         ]
     );
     assert_eq!(
-        execute(&core, "main", waiting.id, None).await,
+        code(kit.execute("main", waiting.id, None)),
         Err(ErrorCode::BusNotWaiting)
     );
 }
 
 #[tokio::test]
 async fn the_audit_log_has_what_a_person_confirmed_and_how_it_ended() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let kit = Kit::new();
     let runs = Runs::default();
-    let plan = new_plan(&core, "main", Risk::Lasting, &runs).await;
-    execute(&core, "main", plan.id, None).await.unwrap();
+    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    kit.execute("main", plan.id, None).unwrap();
     until("the run starts", || *runs.lock().unwrap() == 1).await;
-    core.command_cancel("main", plan.id);
+    kit.bus.cancel("main", plan.id);
 
-    let path = dir.path().join("audit.jsonl");
-    until("the run's end is logged", || {
-        std::fs::read_to_string(&path).is_ok_and(|text| text.lines().count() == 2)
-    })
-    .await;
-    let text = std::fs::read_to_string(&path).unwrap();
-    let lines: Vec<serde_json::Value> = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    until("the run's end is logged", || kit.audit().len() == 2).await;
+    let lines = kit.audit();
     assert_eq!(lines[0]["event"], "confirmed");
     assert_eq!(lines[0]["command"], "delete");
     assert_eq!(lines[0]["target"], "configmaps/m in a");
-    assert_eq!(
-        lines[0]["friction"],
-        serde_json::json!({ "kind": "confirm" })
-    );
+    assert_eq!(lines[0]["friction"], json!({ "kind": "confirm" }));
     assert_eq!(lines[1]["event"], "ended");
     assert_eq!(lines[1]["outcome"], "stopped");
     assert_eq!(lines[1]["message"], "stopped");
@@ -377,30 +566,211 @@ async fn the_audit_log_has_what_a_person_confirmed_and_how_it_ended() {
 
 #[tokio::test]
 async fn a_plan_asked_for_by_a_page_that_reloaded_is_not_kept() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let kit = Kit::new();
     let runs = Runs::default();
-    core.catalog.contexts().await;
-    let cx = core.bus.plan("main");
-    core.drop_window("main");
-    let refused = core
-        .bus
-        .keep(cx, planned(Risk::Lasting, &runs))
-        .unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Unavailable);
+    let cx = kit.bus.plan("main");
+    kit.bus.drop_window("main");
+    let refused = kit.bus.keep(cx, planned(Risk::Lasting, &runs)).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::WindowGone);
 }
 
 #[tokio::test]
 async fn a_plan_taken_before_its_page_reloaded_does_not_run() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
+    let kit = Kit::new();
     let runs = Runs::default();
-    let plan = new_plan(&core, "main", Risk::Lasting, &runs).await;
-    let (_, ticket) = core.bus.take("main", plan.id).unwrap();
-    core.drop_window("main");
+    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    let (_, ticket) = kit.bus.take("main", plan.id).unwrap();
+    kit.bus.drop_window("main");
     let (_, stop) = Progress::new(|_| true);
-    let refused = core.bus.run(ticket, plan.id, stop).unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Unavailable);
+    let refused = kit.bus.run(ticket, plan.id, stop).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::WindowGone);
+}
+
+#[tokio::test]
+async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
+    let server = Script::holding(
+        |_, _| (200, CONFIG_MAP.to_owned()),
+        |line| line.starts_with("GET "),
+    );
+    let kit = Kit::serving(server.clone());
+    let runs = Runs::default();
+    let planning = tokio::spawn({
+        let (bus, runs) = (Arc::clone(&kit.bus), Arc::clone(&runs));
+        async move {
+            let mut cx = bus.plan("main");
+            let clients = cx.clients("kind-a").await?;
+            crate::actions::get(&clients, "/api/v1/namespaces/a/configmaps/m").await?;
+            bus.keep(cx, planned(Risk::Lasting, &runs))
+        }
+    });
+    until("the plan's read reaches the server", || {
+        !server.seen().is_empty()
+    })
+    .await;
+
+    kit.moved();
+    server.release();
+    let plan = planning.await.unwrap().unwrap();
+
+    assert_eq!(
+        code(kit.execute("main", plan.id, None)),
+        Err(ErrorCode::ActionClusterChanged)
+    );
+    assert_eq!(*runs.lock().unwrap(), 0);
+    assert_eq!(server.lines(), ["GET /api/v1/namespaces/a/configmaps/m"]);
+}
+
+#[tokio::test]
+async fn a_newer_preview_stops_a_plan_still_being_built_from_an_older_one() {
+    let kit = Kit::new();
+    let runs = Runs::default();
+    let object = previewed("m");
+    let older = kit.bus.start_preview("main", &object);
+    let newer = kit.bus.start_preview("main", &object);
+
+    let refused = plan_started(&kit.bus, "main", &object, older, &runs).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::BusPreviewReplaced);
+
+    let kept = plan_started(&kit.bus, "main", &object, newer, &runs).unwrap();
+    kit.bus.cancel("main", kept.id);
+}
+
+#[tokio::test]
+async fn a_newer_preview_drops_a_plan_made_from_an_older_one_and_no_other() {
+    let kit = Kit::new();
+    let runs = Runs::default();
+    let object = previewed("m");
+    let started = kit.bus.start_preview("main", &object);
+    let older = plan_started(&kit.bus, "main", &object, started, &runs).unwrap();
+    let other = plan_of(&kit.bus, "main", &previewed("n"), &runs);
+    let unrelated = new_plan(&kit.bus, "main", Risk::Reviewed, &runs);
+    let elsewhere = plan_of(&kit.bus, "other", &object, &runs);
+
+    kit.bus.start_preview("main", &object);
+
+    assert_eq!(
+        code(kit.execute("main", older.id, None)),
+        Err(ErrorCode::BusNotWaiting)
+    );
+    assert_eq!(*runs.lock().unwrap(), 0, "the older plan never ran");
+    for (window, plan) in [
+        ("main", &other),
+        ("main", &unrelated),
+        ("other", &elsewhere),
+    ] {
+        kit.bus.cancel(window, plan.id);
+    }
+}
+
+#[tokio::test]
+async fn a_plan_the_gate_refuses_as_it_starts_leaves_a_line_and_a_wrong_name_leaves_none() {
+    let kit = Kit::new();
+    let runs = Runs::default();
+    kit.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+
+    let wrong = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    assert_eq!(
+        code(kit.execute("main", wrong.id, Some("kind-b"))),
+        Err(ErrorCode::ConfirmNameMismatch)
+    );
+    assert_eq!(kit.audit(), Vec::<Value>::new());
+
+    let locked = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
+    assert_eq!(
+        code(kit.execute("main", locked.id, Some("kind-a"))),
+        Err(ErrorCode::PolicyBlocked)
+    );
+    assert_eq!(*runs.lock().unwrap(), 0);
+    assert_eq!(
+        kit.audit(),
+        [json!({
+            "event": "refused",
+            "context": "kind-a",
+            "command": "delete",
+            "target": "configmaps/m in a",
+            "mode": "read-only",
+            "source": { "kind": "user", "overrides": null },
+            "why": { "kind": "gate", "reason": "mode" },
+        })]
+    );
+}
+
+#[tokio::test]
+async fn a_plan_whose_run_panics_ends_failed_with_its_line_and_is_not_kept() {
+    let kit = Kit::new();
+    let runs = Runs::default();
+    let mut planned = planned(Risk::Lasting, &runs);
+    on_context(&mut planned).run = Run::Sends(Box::new(|cx: RunCx| {
+        Box::pin(async move {
+            cx.progress.running("Deleting config map m");
+            panic!("a run's bug");
+        })
+    }));
+    let plan = kit.bus.keep(kit.bus.plan("main"), planned).unwrap();
+    let (told, send) = events();
+    let request = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    kit.bus.execute("main", request, send).unwrap();
+
+    until("the run's end is logged", || kit.audit().len() == 2).await;
+    {
+        let told = told.lock().unwrap();
+        let Some(OperationEvent::Failed { error }) = told.last() else {
+            panic!("the run failed: {told:?}");
+        };
+        assert_eq!(error.code, ErrorCode::InternalPanic);
+    }
+    let lines = kit.audit();
+    assert_eq!(lines[1]["event"], "ended");
+    assert_eq!(lines[1]["outcome"], "failed");
+    assert_eq!(lines[1]["codes"], json!(["internal.panic"]));
+    until("the bus lets the plan go", || {
+        kit.bus.inner().windows["main"].entries.is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_command_leaves_its_code_and_none_of_the_server_s_words_in_the_audit_line_and_the_log()
+ {
+    let logged = twigo_log::capture();
+    let kit = Kit::new();
+    let runs = Runs::default();
+    let mut planned = planned(Risk::Lasting, &runs);
+    on_context(&mut planned).run = Run::Sends(Box::new(|_: RunCx| {
+        Box::pin(async {
+            Err(IpcError::new(
+                ErrorCode::ServerInvalid,
+                r#"Invalid value: "hunter2": must be a number"#,
+            ))
+        })
+    }));
+    let plan = kit.bus.keep(kit.bus.plan("main"), planned).unwrap();
+    kit.execute("main", plan.id, None).unwrap();
+    until("the run's end is logged", || kit.audit().len() == 2).await;
+
+    let lines: Vec<_> = logged
+        .lines()
+        .into_iter()
+        .filter(|line| line["fields"]["message"] == "a command ended in error")
+        .collect();
+    let [event] = &lines[..] else {
+        panic!("one event for the end: {lines:?}");
+    };
+    assert_eq!(event["fields"]["code"], "server.invalid");
+    assert_eq!(event["fields"]["command"], "delete");
+    assert_eq!(event["fields"]["outcome"], "failed");
+    assert!(!event.to_string().contains("hunter2"), "{event}");
+
+    let text = std::fs::read_to_string(kit.dir.path().join("audit.jsonl")).unwrap();
+    let lines = kit.audit();
+    assert_eq!(lines[1]["outcome"], "failed");
+    assert_eq!(lines[1]["codes"], json!(["server.invalid"]));
+    assert!(lines[1].get("message").is_none());
+    assert!(!text.contains("hunter2"), "{text}");
 }
 
 const CONFIG_MAP: &str =
@@ -426,7 +796,20 @@ async fn a_namespace_that_makes_no_uri_is_escaped_into_its_segment() {
 }
 
 #[tokio::test]
-async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
+async fn a_reload_drops_the_plans_the_core_kept_for_its_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = running(dir.path()).await;
+    core.catalog.contexts().await;
+    let plan = new_plan(&core.bus, "main", Risk::Lasting, &Runs::default());
+    core.drop_window("main");
+    assert_eq!(
+        execute(&core, "main", plan.id, None).await,
+        Err(ErrorCode::BusNotWaiting)
+    );
+}
+
+#[tokio::test]
+async fn a_delete_whose_read_waited_across_an_edit_of_its_context_never_runs() {
     let dir = tempfile::tempdir().unwrap();
     let server = Script::holding(
         |_, _| (200, CONFIG_MAP.to_owned()),
@@ -785,74 +1168,43 @@ fn previewed(name: &str) -> Previewed {
     }
 }
 
-async fn plan_of(core: &Core, window: &str, object: &Previewed, runs: &Runs) -> twigo_ipc::Plan {
-    let started = core.bus.start_preview(window, object);
-    plan_started(core, window, object, started, runs)
-        .await
-        .unwrap()
+fn plan_of(bus: &Bus, window: &str, object: &Previewed, runs: &Runs) -> twigo_ipc::Plan {
+    let started = bus.start_preview(window, object);
+    plan_started(bus, window, object, started, runs).unwrap()
 }
 
-async fn plan_started(
-    core: &Core,
+fn plan_started(
+    bus: &Bus,
     window: &str,
     object: &Previewed,
     started: u64,
     runs: &Runs,
-) -> Result<twigo_ipc::Plan, twigo_ipc::IpcError> {
-    core.catalog.contexts().await;
-    let cx = core.bus.plan(window);
+) -> Result<twigo_ipc::Plan, IpcError> {
     let mut planned = planned(Risk::Reviewed, runs);
     on_context(&mut planned).previewed = Some((object.clone(), started));
-    core.bus.keep(cx, planned)
+    bus.keep(bus.plan(window), planned)
 }
 
-#[tokio::test]
-async fn a_newer_preview_stops_a_plan_still_being_built_from_an_older_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
-    let runs = Runs::default();
-    let object = previewed("m");
-    let older = core.bus.start_preview("main", &object);
-    let newer = core.bus.start_preview("main", &object);
-
-    let refused = plan_started(&core, "main", &object, older, &runs)
-        .await
-        .unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Conflict, "{refused:?}");
-
-    let kept = plan_started(&core, "main", &object, newer, &runs)
-        .await
-        .unwrap();
-    core.bus.cancel("main", kept.id);
-}
-
-#[tokio::test]
-async fn a_newer_preview_drops_a_plan_made_from_an_older_one_and_no_other() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
-    let runs = Runs::default();
-    let object = previewed("m");
-    let started = core.bus.start_preview("main", &object);
-    let older = plan_started(&core, "main", &object, started, &runs)
-        .await
-        .unwrap();
-    let other = plan_of(&core, "main", &previewed("n"), &runs).await;
-    let unrelated = new_plan(&core, "main", Risk::Reviewed, &runs).await;
-    let elsewhere = plan_of(&core, "other", &object, &runs).await;
-
-    core.bus.start_preview("main", &object);
-
-    assert_eq!(
-        execute(&core, "main", older.id, None).await,
-        Err(ErrorCode::BusNotWaiting)
-    );
-    assert_eq!(*runs.lock().unwrap(), 0, "the older plan never ran");
-    for (window, plan) in [
-        ("main", &other),
-        ("main", &unrelated),
-        ("other", &elsewhere),
-    ] {
-        core.bus.cancel(window, plan.id);
+fn revert() -> Revert {
+    Revert {
+        target: Target::in_context("kind-a".to_owned(), NODES.resource(), None, "n1".to_owned())
+            .unwrap(),
+        subresource: None,
+        content_type: STRATEGIC_MERGE_PATCH,
+        patch: json!({ "spec": { "unschedulable": null } }),
+        uid: "u-1".to_owned(),
+        unchanged: Unchanged::Flag {
+            pointer: "/spec/unschedulable",
+            set: true,
+        },
+        asks: Asks::Nothing,
+        said: Vec::new(),
+        what: "node n1".to_owned(),
+        past: "cordoned",
+        question: String::new(),
+        doing: String::new(),
+        done: String::new(),
+        kubectl: String::new(),
     }
 }
 
@@ -864,16 +1216,14 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
     core.state.open_space("kind-a");
     let object = previewed("m");
     let runs = Runs::default();
-    let waiting = plan_of(&core, "main", &object, &runs).await;
+    let waiting = plan_of(&core.bus, "main", &object, &runs);
     let started = core.bus.start_preview("main", &object);
     let ticket = core.bus.ticket("main");
     let kept = core
         .bus
         .keep_preview(&ticket, started, Prepared::of(object.clone()))
         .unwrap();
-    let waiting_after = plan_started(&core, "main", &object, started, &runs)
-        .await
-        .unwrap();
+    let waiting_after = plan_started(&core.bus, "main", &object, started, &runs).unwrap();
 
     let refused = core
         .apply_preview(
@@ -1738,43 +2088,6 @@ async fn a_mode_the_policy_file_sets_leaves_a_refused_line() {
 }
 
 #[tokio::test]
-async fn a_plan_the_gate_refuses_as_it_starts_leaves_a_line_and_a_wrong_name_leaves_none() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
-    let runs = Runs::default();
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
-
-    let wrong = new_plan(&core, "main", Risk::Lasting, &runs).await;
-    assert_eq!(
-        execute(&core, "main", wrong.id, Some("kind-b")).await,
-        Err(ErrorCode::ConfirmNameMismatch)
-    );
-    assert_eq!(audit(dir.path()), Vec::<Value>::new());
-
-    let locked = new_plan(&core, "main", Risk::Lasting, &runs).await;
-    core.policy
-        .set_mode("kind-a", Some(Mode::ReadOnly))
-        .unwrap();
-    assert_eq!(
-        execute(&core, "main", locked.id, Some("kind-a")).await,
-        Err(ErrorCode::PolicyBlocked)
-    );
-    assert_eq!(*runs.lock().unwrap(), 0);
-    assert_eq!(
-        audit(dir.path()),
-        [json!({
-            "event": "refused",
-            "context": "kind-a",
-            "command": "delete",
-            "target": "configmaps/m in a",
-            "mode": "read-only",
-            "source": { "kind": "user", "overrides": null },
-            "why": { "kind": "gate", "reason": "mode" },
-        })]
-    );
-}
-
-#[tokio::test]
 async fn a_shell_on_a_context_nobody_marked_is_refused_before_anything_is_asked() {
     let dir = tempfile::tempdir().unwrap();
     let server = pod_server(POD, false);
@@ -1993,96 +2306,6 @@ async fn a_session_goes_with_its_window_and_with_shell_close() {
             .kind,
         ErrorKind::NotFound
     );
-}
-
-#[tokio::test]
-async fn a_plan_whose_run_panics_ends_failed_with_its_line_and_is_not_kept() {
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
-    let runs = Runs::default();
-    let mut planned = planned(Risk::Lasting, &runs);
-    on_context(&mut planned).run = Run::Sends(Box::new(|cx: RunCx| {
-        Box::pin(async move {
-            cx.progress.running("Deleting config map m");
-            panic!("a run's bug");
-        })
-    }));
-    let plan = core.bus.keep(core.bus.plan("main"), planned).unwrap();
-    let (told, send) = events();
-    let request = Execute {
-        plan: plan.id,
-        typed: None,
-    };
-    core.command_execute("main", request, send).await.unwrap();
-
-    until("the run's end is logged", || {
-        dir.path().join("audit.jsonl").exists() && audit(dir.path()).len() == 2
-    })
-    .await;
-    {
-        let told = told.lock().unwrap();
-        let Some(OperationEvent::Failed { error }) = told.last() else {
-            panic!("the run failed: {told:?}");
-        };
-        assert_eq!(error.code, ErrorCode::InternalPanic);
-    }
-    let lines = audit(dir.path());
-    assert_eq!(lines[1]["event"], "ended");
-    assert_eq!(lines[1]["outcome"], "failed");
-    assert_eq!(lines[1]["codes"], json!(["internal.panic"]));
-    until("the bus lets the plan go", || {
-        core.bus.inner().windows["main"].entries.is_empty()
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_failed_command_leaves_its_code_and_none_of_the_server_s_words_in_the_audit_line_and_the_log()
- {
-    let logged = twigo_log::capture();
-    let dir = tempfile::tempdir().unwrap();
-    let core = running(dir.path()).await;
-    let runs = Runs::default();
-    let mut planned = planned(Risk::Lasting, &runs);
-    on_context(&mut planned).run = Run::Sends(Box::new(|_: RunCx| {
-        Box::pin(async {
-            Err(IpcError::new(
-                ErrorCode::ServerInvalid,
-                r#"Invalid value: "hunter2": must be a number"#,
-            ))
-        })
-    }));
-    let plan = core.bus.keep(core.bus.plan("main"), planned).unwrap();
-    let (_told, send) = events();
-    let request = Execute {
-        plan: plan.id,
-        typed: None,
-    };
-    core.command_execute("main", request, send).await.unwrap();
-    until("the run's end is logged", || {
-        dir.path().join("audit.jsonl").exists() && audit(dir.path()).len() == 2
-    })
-    .await;
-
-    let lines: Vec<_> = logged
-        .lines()
-        .into_iter()
-        .filter(|line| line["fields"]["message"] == "a command ended in error")
-        .collect();
-    let [event] = &lines[..] else {
-        panic!("one event for the end: {lines:?}");
-    };
-    assert_eq!(event["fields"]["code"], "server.invalid");
-    assert_eq!(event["fields"]["command"], "delete");
-    assert_eq!(event["fields"]["outcome"], "failed");
-    assert!(!event.to_string().contains("hunter2"), "{event}");
-
-    let text = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
-    let lines = audit(dir.path());
-    assert_eq!(lines[1]["outcome"], "failed");
-    assert_eq!(lines[1]["codes"], json!(["server.invalid"]));
-    assert!(lines[1].get("message").is_none());
-    assert!(!text.contains("hunter2"), "{text}");
 }
 
 #[tokio::test]
