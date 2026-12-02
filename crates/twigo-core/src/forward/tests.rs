@@ -123,10 +123,30 @@ fn free() -> u16 {
 }
 
 fn keep(dir: &Path, saved: &Saved) {
-    let state = State::open(dir.join("state.json"));
+    let state = State::open(dir.join("state.json"), crate::SECTIONS);
     state.open_space("kind-plain");
-    state.set_forwards("kind-plain", saved).unwrap();
+    state
+        .set_section::<SavedForwards>("kind-plain", saved)
+        .unwrap();
     state.flush().unwrap();
+}
+
+#[test]
+fn a_forward_id_is_never_given_twice_across_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    let state = State::open(path.clone(), crate::SECTIONS);
+    assert_eq!(next_id(&state, 0), ForwardId(1));
+    assert_eq!(next_id(&state, 0), ForwardId(2));
+    assert_eq!(
+        next_id(&state, 9),
+        ForwardId(10),
+        "past the ids the table holds"
+    );
+    state.flush().unwrap();
+    drop(state);
+    let reopened = State::open(path, crate::SECTIONS);
+    assert_eq!(next_id(&reopened, 0), ForwardId(11));
 }
 
 fn resolved() -> (
@@ -477,7 +497,7 @@ async fn a_forward_keeps_its_ports_app_protocol_across_a_restart() {
     );
     core.forward_stop(ForwardId(1)).await.unwrap();
     assert_eq!(
-        core.state.forwards("kind-plain").forwards[0]
+        core.state.section::<SavedForwards>("kind-plain").forwards[0]
             .app_protocol
             .as_deref(),
         Some("kubernetes.io/h2c")
@@ -515,12 +535,12 @@ async fn the_clients_of_a_forwards_context_start_it_over() {
 #[tokio::test]
 async fn a_forward_of_a_context_the_catalog_lacks_fails_naming_it() {
     let dir = tempfile::tempdir().unwrap();
-    let state = State::open(dir.path().join("state.json"));
+    let state = State::open(dir.path().join("state.json"), crate::SECTIONS);
     state.open_space("kind-gone");
     let mut saved = forward_of(1, 8080, free(), true);
     saved.target = target("kind-gone", "api");
     state
-        .set_forwards(
+        .set_section::<SavedForwards>(
             "kind-gone",
             &Saved {
                 forwards: vec![saved],
@@ -568,7 +588,12 @@ async fn a_busy_port_answers_with_a_free_one_and_keeps_nothing() {
     assert!(free > held);
     assert!(std::net::TcpListener::bind(("127.0.0.1", free)).is_ok());
     assert!(listed(&core).is_empty());
-    assert!(core.state.forwards("kind-plain").forwards.is_empty());
+    assert!(
+        core.state
+            .section::<SavedForwards>("kind-plain")
+            .forwards
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -744,12 +769,12 @@ async fn a_stop_keeps_a_forward_a_remove_forgets_it_and_a_quit_changes_what_ran_
         std::net::TcpListener::bind(("127.0.0.1", first)).ok()
     })
     .await;
-    assert!(!core.state.forwards("kind-plain").forwards[0].runs);
+    assert!(!core.state.section::<SavedForwards>("kind-plain").forwards[0].runs);
 
     core.forward_remove(ForwardId(1)).await.unwrap();
     let event = seen.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(matches!(event, ForwardEvent::Removed { id } if id == ForwardId(1)));
-    let kept = core.state.forwards("kind-plain");
+    let kept = core.state.section::<SavedForwards>("kind-plain");
     assert_eq!(kept.forwards.len(), 1);
     assert_eq!(kept.ports.len(), 1, "the port stays remembered");
     assert!(core.forward_stop(ForwardId(1)).await.is_err());
@@ -759,7 +784,7 @@ async fn a_stop_keeps_a_forward_a_remove_forgets_it_and_a_quit_changes_what_ran_
         std::net::TcpListener::bind(("127.0.0.1", second)).ok()
     })
     .await;
-    assert!(core.state.forwards("kind-plain").forwards[0].runs);
+    assert!(core.state.section::<SavedForwards>("kind-plain").forwards[0].runs);
     core.state.flush().unwrap();
     drop(core);
     let (reopened, _) = running(dir.path());
@@ -792,7 +817,7 @@ async fn a_port_that_has_a_forward_answers_with_it_started_again_and_moved_when_
     assert_eq!((forward.id, forward.local), (ForwardId(1), first));
     assert!(TcpStream::connect(("127.0.0.1", first)).await.is_ok());
     assert_eq!(listed(&core).len(), 1, "no second forward");
-    assert!(core.state.forwards("kind-plain").forwards[0].runs);
+    assert!(core.state.section::<SavedForwards>("kind-plain").forwards[0].runs);
 
     let ForwardStarted::Started { forward } =
         core.forward_start(start(Some(second))).await.unwrap()
@@ -805,9 +830,12 @@ async fn a_port_that_has_a_forward_answers_with_it_started_again_and_moved_when_
         std::net::TcpListener::bind(("127.0.0.1", first)).ok()
     })
     .await;
-    assert_eq!(core.state.forwards("kind-plain").forwards[0].local, second);
     assert_eq!(
-        core.state.forwards("kind-plain").ports[0].local,
+        core.state.section::<SavedForwards>("kind-plain").forwards[0].local,
+        second
+    );
+    assert_eq!(
+        core.state.section::<SavedForwards>("kind-plain").ports[0].local,
         second,
         "the port it ended on is the one remembered"
     );
@@ -914,7 +942,12 @@ async fn a_mode_that_turns_while_a_start_reads_its_target_refuses_the_start_and_
     assert_eq!(refused.kind, ErrorKind::Permissions);
     assert!(refused.blocked.is_some());
     assert!(listed(&core).is_empty());
-    assert!(core.state.forwards("kind-plain").forwards.is_empty());
+    assert!(
+        core.state
+            .section::<SavedForwards>("kind-plain")
+            .forwards
+            .is_empty()
+    );
     assert!(std::net::TcpListener::bind(("127.0.0.1", local)).is_ok());
 
     set_the_mode(&core, Mode::ReadWrite).await;
@@ -950,7 +983,7 @@ async fn a_forward_on_a_detour_is_never_remembered_not_even_by_a_stop_and_a_resu
     })
     .await
     .unwrap();
-    let kept = core.state.forwards("kind-plain");
+    let kept = core.state.section::<SavedForwards>("kind-plain");
     assert!(kept.ports.is_empty(), "{:?}", kept.ports);
     assert!(kept.forwards[0].detour);
 
@@ -1338,7 +1371,11 @@ async fn the_state_keeps_what_the_table_holds_when_two_commands_race() {
         for remove in removes {
             remove.await.unwrap();
         }
-        let kept = core.state.forwards("kind-plain").forwards.len();
+        let kept = core
+            .state
+            .section::<SavedForwards>("kind-plain")
+            .forwards
+            .len();
         assert_eq!(
             kept, 0,
             "round {round}: the state kept a forward the table has not"
@@ -1744,7 +1781,7 @@ async fn a_start_waits_for_the_restore_and_sees_the_ports_and_forwards_it_restor
         panic!("the remembered port is free");
     };
     assert_eq!(forward.local, remembered);
-    let kept = core.state.forwards("kind-plain");
+    let kept = core.state.section::<SavedForwards>("kind-plain");
     assert_eq!(kept.forwards.len(), 2, "the restored forward is kept");
     assert_eq!(
         serde_json::to_value(&kept).unwrap(),
@@ -2300,7 +2337,7 @@ async fn a_resume_or_a_start_of_a_stopped_forward_whose_context_the_catalog_lack
     assert!(states_of(&seen).is_empty());
     assert_eq!(listed(&core)[0].state, ForwardState::Stopped);
     assert_eq!(listed(&core)[0].local, local);
-    assert!(!core.state.forwards("kind-plain").forwards[0].runs);
+    assert!(!core.state.section::<SavedForwards>("kind-plain").forwards[0].runs);
     assert!(std::net::TcpListener::bind(("127.0.0.1", moved)).is_ok());
     assert!(
         audit(dir.path())
@@ -2620,7 +2657,7 @@ async fn after_the_shutdown_no_command_saves_binds_or_starts() {
     core.save_forwards("kind-plain");
     let kept: Vec<_> = core
         .state
-        .forwards("kind-plain")
+        .section::<SavedForwards>("kind-plain")
         .forwards
         .iter()
         .map(|forward| (forward.id.0, forward.runs))
@@ -2898,7 +2935,7 @@ fn runs_of(dir: &Path, name: &str) -> usize {
 const TOKEN: &str = r#"printf '{"status":{"token":"t"}}'"#;
 
 async fn signing_in_to(dir: &Path, api: &Api, contexts: &[(&str, &str)]) -> Started {
-    let state = State::open(dir.join("state.json"));
+    let state = State::open(dir.join("state.json"), crate::SECTIONS);
     for (context, _) in contexts {
         state.open_space(context);
     }

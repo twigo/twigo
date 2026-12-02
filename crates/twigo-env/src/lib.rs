@@ -4,6 +4,8 @@
 //! that copy was given, and hands it to every child process it starts.
 //! Twigo's own process environment is never changed.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 #[cfg(unix)]
 mod environment;
 #[cfg(unix)]

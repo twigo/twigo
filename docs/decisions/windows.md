@@ -16,6 +16,8 @@ Decided 2026-12-02 (ARCHITECTURE 2.1 "Multiple windows", 5.1, 6.4).
   Tests get one from `TestCore`, the bus's tests from their `Kit`, and the crate's unit tests of a registry, which have no core, from `Pages::default().page()`.
 - A command lands only in the page that sent it: a page asks for its `PageId` before any other command and names it in the `twigo-page` header of each, and a page-bound command takes the shell's `Page` argument, the window's current page while the ids match, else `window.gone`.
   Only `page_id`, which tells a page its own id, resolves a page from the label alone.
+- A command runs once per send: every command but `page_id` names, beside its page, its number in the document that sent it, from 1, in the `twigo-send` header, and the shell's invoke handler receives each number of a page once before the command's handler runs, else `command.repeated`.
+  The record of what a page sent outlives the page, for the last pages that ended, and holds the numbers that arrived above the lowest one missing, 1,024 at most; no timer decides.
 - Only a `Window` plans, runs or cancels a plan, and only a page's terminal gets a policy-proxy process ([decision](command-bus.md)): `Core::clients`, which would hand the UI's clients to a caller with no page, and `Core::proxy_process` are private to the crate, and the integration tests reach them through `Core::hub` and `Core::proxy_process_for_tests`.
 - A new kind of item is a variant of the page's table, and a new follower a slot of the page; never a registry keyed by a label.
 
@@ -27,10 +29,13 @@ A plan ran for any string that named its window, so nothing in the types said th
 With the page as a value the core cannot reach another page's state and its end cannot miss a registry, and a new kind of item is a line of the page's table and its methods, where it was a field, its construction, a line of the window's end, its methods and its name.
 The shell still kept six followers of watched values in maps by label, and resolved each command's page from the label, so a command sent before a reload landed in the next page and kept there what it opened.
 A new watched value touched ten places, among them the shell's map, its initialiser and the window's end; the core's `follow_*` and its slot of the page, a variant of `Follows`, take those three, so it touches nine.
+Tauri 2.12.7 sends a command again over `postMessage` when its `fetch` fails, and a reload fails every one in flight, so a command the core had received ran again: a check build minted lists twice in the old page, and a `state_set`, a `forward_start` or a shell's input in flight would reach the core twice the same way.
+The script cannot tell a reload from a blocked protocol ([tauri#14154](https://github.com/tauri-apps/tauri/issues/14154)), so the guarantee is the IPC's own, made where every command passes.
 
 ## Where it is implemented
 
 - `crates/twigo-core/src/windows.rs`: `Windows`, `Window`, `WindowId`, the table of items and the followers' slots.
 - The bus's plans in `crates/twigo-core/src/bus.rs`, the asks in `approvals.rs`, the offers in `terminal/offers.rs`, the forwards' followers in `forward.rs`, and the proxy's tokens in `proxy/tokens.rs`.
 - The followers of watched values in `crates/twigo-core/src/follow.rs`, `auth.rs` and `shell_environment.rs`.
-- The shell's page load and window events, and its `Page` argument, in `apps/desktop/src-tauri/src/main.rs`; the page's header, whose name `twigo-ipc` renders into `generated.ts`, in `packages/protocol/src/tauri.ts`.
+- The record of what each page sent in `crates/twigo-core/src/windows/sent.rs`, behind `Windows::receive`.
+- The shell's page load and window events, its `Page` argument and its `once` around the invoke handler in `apps/desktop/src-tauri/src/main.rs`; the page's and the number's headers, whose names `twigo-ipc` renders into `generated.ts`, in `packages/protocol/src/tauri.ts`.

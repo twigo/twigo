@@ -333,7 +333,7 @@ function EditorBody({ params: raw, api }: IDockviewPanelProps) {
     );
   }
   const Component = provider.component;
-  const covered = provider.area !== "panel" && !editors.onScreen("editor");
+  const covered = !editors.onScreen(provider.area ?? "editor");
   return (
     <EditorShownContext.Provider value={visible && !covered}>
       <Component uri={params.uri} />

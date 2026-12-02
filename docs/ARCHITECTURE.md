@@ -188,13 +188,17 @@ The hook of `twigo-log` records every panic first (4.10).
 
 - **The app-wide duties** run as tasks of their own under one supervisor, which `Core::start` builds: the catalog's sources, the contexts seen, the terminals' offers, the end of unlocks, the forwards' modes and the network.
   A duty that panics starts again, at most three times in five minutes, and logs it with its name and task id; past that, or when a thread of the core that cannot go on panics (the state writer once its lock is poisoned), or when the policy proxy's accept loop panics, which no restart brings back for the kubeconfigs that name its address, the fatal path runs, and the other duties go on.
+  The network duty coalesces the OS's events in its own task, so a panic there starts it again with a new watch.
   The kubeconfig watch and the state writer are threads, and report to the same supervisor; a start of the watch that panics counts as another panic of it, and a panic of the supervisor's own task takes the fatal path.
 - **The login shell's environment** is resolved by `Core::start` too, beside the duties, under `twigo_panic::contain` and not as a duty, since a resolution runs once and again only when the person retries (6.1).
   A resolution that panics leaves Twigo's own environment with `internal.panic`, as one that fails leaves it with its reason, so the catalog follows that environment's sources and Retry resolves again.
 - **An item**, a list, an open object or Helm release, a logs tab, a pod shell, a terminal or a forward, ends where it panicked and is not started again: its owner sends the end the item already has, with the code `internal.panic`, which is a list's last batch in the state `error`, an object's, a release's or a logs tab's error, `Failed` for a shell or a terminal, and `failed` for a forward, which the person can resume.
+  A list, an open object or release and a logs tab run on the flush kernel (3.5), which sends that end numbered one after the last batch it sent.
   A logs tab's download asked of a session that panicked answers `internal.panic`.
   A Helm revision's decode runs on the blocking pool as an item of its own, so a release Secret that panics it marks its own row or revision with `internal.panic`, and the list or the release goes on.
   A hub upstream that panicked ends `Failed`, so the next list that holds it starts it, and a store a panic poisoned is emptied before that.
+  A list of all namespaces settles what it reads as an item too: a panic ends it, and the list says `internal.panic`.
+  The renewal of the namespaces that all of them come to, which runs in the background after a list reads the kept set past its time, is an item too: a panic leaves the set unsettled, so the next list renews it.
   An exec or a port-forward through the policy proxy ends when its context relocks, and when the wait for that relock panics.
 - **A plan** whose run panics ends `Failed` with `internal.panic`, its `ended` line in the audit log says `failed`, and its bus entry and undo go free.
   A plan is never retried, since a write must not go out twice.
@@ -215,8 +219,10 @@ The hook of `twigo-log` records every panic first (4.10).
 - **A joined task's panic** goes on as it was (`twigo_panic::joined`, and `twigo_panic::blocking` for a closure on the blocking pool), so the hook records it once.
 - **The keyboard layout's follower** is no task: its sink runs where the OS reports the layout, in the notification callback on macOS, the TSF sink on Windows, the `keyboard-layout` thread on X11 and Wayland's `extern "C"` callbacks, which abort on a panic.
   `twigo-keyboard` calls each subscriber under `catch_unwind`, so no OS callback unwinds: the subscriber that panicked is dropped and logged, its page hears no more layouts until it asks again, and the others go on.
+  A panic of the X11 thread itself ends it, so the layout is read no more; only the log shows it.
+- **A task or thread that spawns bare** says its panic story where it spawns, in an `#[expect]` on the call, since clippy refuses `tokio::spawn`, `std::thread::spawn` and the other spawns otherwise ([decision](decisions/panics.md)).
 - **The rest** is left to tokio, and the hook's record is all its panic leaves: among it the forward's pump, whose row then stops changing, the metrics poll, the sign-in and fingerprint followers, the terminals' kubeconfig watcher threads, a page's other followers, whose page then hears no more of their value until it asks again, and the proxy's connections.
-- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and the kubeconfig watch at each change of its files, in a build with the app's `inject` feature, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `forward modes` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, and the threads `state writer` and `kubeconfig watch`.
+- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and the kubeconfig watch at each change of its files, in a build with the app's `inject` feature, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `forward modes` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, and the threads `state writer` and `kubeconfig watch`.
 
 A wasmtime trap ends the extension call, not the app.
 Each webview is already a separate OS process managed by the system.
@@ -227,6 +233,9 @@ One core process serves every window.
 A window's page is a `Window` of the core (`crates/twigo-core/src/windows.rs`): a reload ends it and the next page is a new one, as closing the window ends it ([decision](decisions/windows.md)).
 It owns what the page asked for: its items, the lists, open objects and releases, logs sessions, shells and terminals, in one table whose ids come from one counter, so no id names two items; its plans and previews; and its followers, one of each kind, the later follow in place of the one before whatever order the steps of two follows come in: of the asks, the terminals' offers, the forwards, the contexts, Twigo's own problems, a context's credentials, a space's resources, the login shell's environment and the keyboard layout.
 Each follower is a `Core::follow_*` that takes the page and a sink, answers the value now where its command does, and keeps what sends each change in the page's slot of its kind, so the shell keeps nothing per window: its handlers bind a channel to a sink.
+The webview follows each but the asks and a space's resources, which answer null and still subscribe by hand, through one `Watch` (`packages/workbench/src/watch.ts`).
+A channel's messages come apart from the command's response, so what arrives before the answer is newer than it and is handed over with it, and what arrives after goes to the service's handler.
+A follower that Rust cannot stop is closed in the webview, which then hears no more of it; one whose answer failed is not closed, since Rust keeps it, and the handler hears what its channel sends.
 The keyboard layout's watch needs the main thread only to start, so `setup` starts it and hands it to `Core::new`, and a watch that could not start answers why.
 The network's watch the core starts itself: `setup` hands `Core::start` the function `twigo_netmon::Watch::start`, which the core calls.
 So a page reaches only its own, and a plan runs only from the page that made it (5.1).
@@ -251,8 +260,20 @@ On the custom protocol each request has its own responder: on macOS the scheme t
 Only the `postMessage` fallback answers into the webview's current document, by evaluating `runCallback` with the callback id of the old request ([`responder_eval`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/protocol.rs#L326-L336)).
 That id is a random 32-bit number of the old document ([`uid`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/scripts/core.js#L6-L8)), which the next document finds only if it drew the same one, and otherwise logs that it found none ([`runCallback`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/scripts/core.js#L39-L48)).
 Were it ever found, the worst is the previous page's id in the next page, and a command that names it answers `window.gone`, so no command lands in a page it was not sent from.
-A reload fails the old document's commands that are still in flight while its script still runs, and the script sends each of them again over `postMessage` ([`ipc-protocol.js`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/scripts/ipc-protocol.js#L59-L67)), so such a command can run twice; both copies name the old page.
-In a check build on macOS 27.2 with WebKit 22625.2.8 against kind 1.37 (2026-12-02), each of 11 reloads with 150 `list_subscribe` in flight kept 260 to 268 lists in the old page and none in the next; with the page resolved from the label instead, no list reached the next page either, so the order this header guards against was not reproduced there.
+A command whose number that page sent before answers `command.repeated` instead, which drops one bound to no page, such as `state_set`, though it was sent once.
+A command runs once per send, whatever the transport sends again.
+Tauri sends each command by `fetch` to its custom protocol, and when that `fetch` fails it sends the same message again over `postMessage`, with the same headers, and uses `postMessage` from then on ([`ipc-protocol.js`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/scripts/ipc-protocol.js#L59-L67)).
+A reload fails every `fetch` of the old document still in flight while its script still runs, the commands the core has already received among them, so the script sends each of them again.
+Upstream this is [tauri#14154](https://github.com/tauri-apps/tauri/issues/14154), open, which the maintainers reproduced on macOS and Windows without finding a fix in the script, since the error of an aborted `fetch` does not tell it from a blocked protocol; [tauri#15881](https://github.com/tauri-apps/tauri/pull/15881), open, would skip the fallback only once a call has succeeded, so a reload during a page's first call would still repeat it.
+So every command but `page_id` names, beside its page, its number in the document that sent it, from 1, in the `twigo-send` header, whose name is rendered into `generated.ts` as `SEND_HEADER`.
+The shell's invoke handler, which every command of the app passes inside the fatal path's guard, receives each number of a page once before the command's handler runs (`Windows::receive`): a number its page sent before answers `command.repeated` and leaves a line at `debug` with the page and the command's name, and a command that names no page or no number answers `window.gone`.
+The record of what a page sent outlives the page, since a repeat may arrive after the next page started, when a command bound to no page is still received and its repeat must still be refused; the core keeps the records of the pages its windows show and of the last eight that ended, and a command that names an older page answers `window.gone`.
+A record is the number up to which every number arrived and the numbers that arrived above it, 1,024 at most: past them every number below the lowest of those that has not arrived counts as arrived, and should one arrive after all it answers `command.repeated`.
+No timer decides.
+This is the guarantee of Twigo's IPC, so it holds whatever Tauri does about #14154.
+Tauri's own commands, `plugin:*` ones such as the menus, the zoom and a channel's `fetch`, go to their plugins and never reach the app's invoke handler ([`on_message`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/webview/mod.rs#L2111-L2121)), so they carry no number and a reload can still repeat them.
+Before the shell received each number once, a check build on macOS 27.2 with WebKit 22625.2.8 against kind 1.37 (2026-12-02) kept 260 to 268 lists in the old page for 150 `list_subscribe` in flight at each of 11 reloads, and none in the next; with the page resolved from the label instead, no list reached the next page either, so the order the page's header guards against was not reproduced there.
+With each number received once, the same check (2026-12-02) made 150 lists for 150 `list_subscribe` at each of 11 reloads, where it had made 197 to 270 on `61c985a2`, and a number sent twice in one page answered `command.repeated`.
 Port-forwards outlive windows: a window that goes stops following them, and they run on.
 A send ends a follower only when it fails, which Tauri 2.12.7 does only once the event loop is gone: a reloaded page and a closed window both take it ([`Channel`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/channel.rs#L428-L438), [`send_user_message`](https://github.com/tauri-apps/tauri/blob/tauri-runtime-wry-v2.12.5/crates/tauri-runtime-wry/src/lib.rs#L259-L276)).
 Detached editor windows (VS Code's auxiliary windows) come after the MVP.
@@ -267,7 +288,7 @@ twigo/
 │  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache
 │  ├─ twigo-apply/            the apply configuration of an edit (6.5) and the parsed OpenAPI document it reads (3.6)
 │  ├─ twigo-cache/            watch hub (upstreams, row stores, query views, batching), the discovery it follows, the metrics poller
-│  ├─ twigo-describe/         describers by GroupKind: an object and its related facts → the Overview document (4.3)
+│  ├─ twigo-describe/         describers by GroupKind: an object and its related facts → the Overview document (4.3); what an open pod or node uses, from plain figures (3.6)
 │  ├─ twigo-sessions/         logs, exec/attach, a port-forward's data path, pty terminal
 │  ├─ twigo-policy/           read-only modes and the person's protection file, authorize(), what an approval covers, audit log, the writer of a file for the person alone
 │  ├─ twigo-redact/           what the webview may see of an object and of a Helm release: a Secret's values, a release's values and its manifest, masked, scrubbed or revealed; pure
@@ -299,6 +320,7 @@ Why these crates:
 - `twigo mcp` reuses the IPC types.
 - `twigo-describe` is pure: describers name the related queries they need and turn the object and the answers into sections, while `twigo-core` runs the queries.
   Its tests run on objects recorded from kind, and the UI and `twigo mcp` describe an object alike.
+  What an open pod or node uses is its too, a function of the object and of the figures the Metrics API gave, which `twigo-core` makes from the poller's samples, so it depends on neither `twigo-cache` nor tokio.
   `twigo-helm` builds a release's Overview with its `section` and `counted`, so that a release's sections are made as an object's are.
 - `twigo-apply` is pure too: it builds the apply configuration of an edit and parses the OpenAPI document that says how the server merges each field, while `twigo-kube` fetches a document and checks its bytes against the hash in their URL, and `twigo-core` runs the preview.
   Its tests need no cluster, client or runtime: besides made-up ones, they run on documents and objects recorded from kind.
@@ -313,7 +335,7 @@ Why these crates:
   `twigo-describe` and `twigo-helm` are pure too and take it without the policy's gate, its tokio and its tower, and `twigo-core` takes it for open Secrets, apply, Reveal, approvals and the problem report.
 - `twigo-log` holds what logging needs once, so no crate sets up a subscriber of its own: the rotating file that both the diagnostics log and the audit log write through, the subscriber with its run-time filter, the panic hook, the facts of a run and the list of the problems of Twigo's own files (4.10), which is why it depends on `twigo-ipc` for `IpcError`.
   Every other crate logs through `tracing` and takes from `twigo-log` no more than a repeated failure's count and the problems it reports, except `twigo-policy`, whose audit log writes through the rotating file, and `twigo-core`, whose problem report reads the facts of a run and the places of panics.
-- `twigo-panic` holds what containing a panic needs once, so the crates that spawn an item or join a task do not each write it: it depends on no other crate of Twigo, and `twigo-kube`, `twigo-cache`, `twigo-sessions`, `twigo-core` and the app use it.
+- `twigo-panic` holds what containing a panic needs once, so the crates that spawn an item or join a task do not each write it: it depends on no other crate of Twigo, and `twigo-kube`, `twigo-cache`, `twigo-sessions`, `twigo-core` and the app use it, and `twigo-netmon` only for its seam.
 - `twigo-keyboard` keeps the OS's keyboard APIs out of `apps/desktop`.
   It needs no Tauri, and its tests read named layouts without a window.
   The APIs are its `os` feature, on by default for the crate's own tests, which the workspace dependency's `default-features = false` keeps off for `twigo-core` and the app's own dependency line turns on, so `twigo-core` holds the watch the app started and builds with no OS library, as the cluster tests' jobs build it.
@@ -664,16 +686,24 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - a delete wins;
   - add followed by delete sends nothing;
   - add followed by modify is sent as add.
-- One task per subscription flushes on a tokio interval (`MissedTickBehavior::Skip`) that each batch restarts, so 50 ms after its last batch, or sooner when the window or the view changes.
+- One flush kernel, `twigo_cache::flush`, runs every item that sends batches with flow control: a list, a logs tab, an open object and an open release.
+  An item supplies only what is its own: how it takes what the webview asks, the batch it builds for a number, its own events and the end it sends when it panics.
+- One task per item flushes on a tokio interval (`MissedTickBehavior::Skip`) that each batch restarts, so 50 ms after its last batch, or sooner when the item moves: a list's window or view changes, a logs tab's window changes.
+  An open object's or release's change of parts goes out on the next tick.
   The interval waits while a batch is unacknowledged, so a hidden window wakes nothing, and an ack later than the tick flushes at once.
+  A logs tab is the one exception: to drain its streams into its bounded buffer it ticks every 50 ms, a batch neither restarting its interval nor stopping it, so lines enter the buffer however often its window moves.
+  It sends nothing before the ack, after which it sends at the next tick, or at once when its window moved meanwhile.
   A tick with nothing unacknowledged that finds nothing changed, a hidden window's too, drains the parts and the metrics and computes no batch: the view computes one only when its rows, window, shape, samples or the metrics' state changed since the last, or its status or parts differ from those it sent; an open object parses its JSON when it changes, not on each tick.
   A window or a view (3.4) that changes while a batch waits for its ack goes out with the ack, not on the next tick.
 - **Credit-based flow control.**
   - Channels have no backpressure, so the frontend acknowledges every `seq`.
+  - Batches of a subscription are numbered from 1 and each is the last one's successor: the one stream client of the webview (`packages/protocol/src/stream.ts`, under the list, an open object, an open release and a logs session) fails its view with `internal.ipc` on a batch that is not the next, since what the missing one carried cannot be asked for again.
   - Rust keeps at most one batch unacknowledged and keeps coalescing while it waits.
   - Memory stays bounded by the number of rows, and a slow frame merges updates instead of queueing them.
-- Delivery pauses while the window is hidden or minimised: the list client acks on an animation frame, which a hidden window does not run, so the batch in flight stays unacknowledged.
+- Delivery pauses while the window is hidden or minimised: the stream client acks on the frame its scheduler gives, an animation frame in the app, which a hidden window does not run, so the batch in flight stays unacknowledged.
   The next flush carries everything that changed in between.
+- A view that does not show holds its ack the same way: the list editor's details, an open object with its embedded lists and an open release, whose editor is behind another tab, under a maximized panel or in a hidden panel, apply the batch they have and acknowledge nothing, so Rust sends them no more and coalesces until they show, when the client acks that batch.
+  What passes nothing to the hold flows whether it shows or not: the list editor's list, whose batches carry the rows and the worst health that the explorer shows for a kind whose list is open and that the status bar shows for the active list, which stays the list under a maximized panel; the logs, whose batches carry the state that the status bar's count and the tab's mark show, while Rust's drain keeps their buffer bounded; and the home's tallies, quick access, the diff editors' `useManifest` and the compare picker.
 - On macOS a Channel with this flow control carries 5,300 batches of 2 KB or 460 of 1 MB a second, and 20 subscriptions flushing on the same tick see 3.9 ms at p95 from send to ack ([isolation spike](spikes/tauri-isolation.md)).
 - Rows are serialized once in Rust.
   The frontend uses the browser's native `JSON.parse`.
@@ -1897,7 +1927,9 @@ A toast has one button beside Dismiss, and `more` after it where a message comes
     The webview's keys in this one have versions too, and `packages/workbench/test/kept/state.json` holds a stored value of each, which the tests of the workbench and kube read and write back, so a key's schema changed without a new version, or a key declared without a value there, fails them.
     Before the first release a change of format changes the fixture with it, and there are no migrations; from the first release on a change keeps reading each released version through a migration and that version's fixture, and only then does a struct for disk split from the wire's.
   - Secrets never go into the state: they stay in Rust and the keychain (6.2).
-  - A space's port-forwards (4.6) live here under a key `state_set` refuses as well, with the id the last forward got in the app's scope, since only the manager changes them.
+  - A feature of the core that keeps state here names its key and its type in a section of its own (`twigo-core/src/state/section.rs`), which the store reads and writes without knowing either, and the core lists the sections it keeps.
+    `state_set` refuses each section's key, since only its feature changes it, and the problem report takes the names a space's section says it holds from the section.
+    A space's port-forwards (4.6) are one, under `forwards`, and the id the last forward got, in the app's scope, another, under `forwards/last`.
 - **What is skipped from VS Code, and why:**
   - Workspace and folder layers: spaces take their place.
   - Profiles and settings sync: later, if users ask.

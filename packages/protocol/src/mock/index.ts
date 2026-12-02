@@ -334,7 +334,7 @@ const FLUSH_MS = 50;
 const CHURN_MS = 1000;
 const RATE_TICK_MS = 100;
 
-/** The keys Rust writes itself, which the webview may neither set nor take away (`RESERVED` in `crates/twigo-core/src/state.rs`). */
+/** The keys Rust writes itself, which the webview may neither set nor take away (the keys of the sections in `SECTIONS`, `crates/twigo-core/src/lib.rs`). */
 const RESERVED_STATE_KEYS = ["forwards", "forwards/last"];
 
 /** What a look at the person's protection file finds now, by the scenarios under which Twigo could not read it as it started. */

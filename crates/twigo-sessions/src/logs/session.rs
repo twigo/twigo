@@ -1,22 +1,18 @@
 //! A logs tab's session (ARCHITECTURE 4.6): the target's pods through the
 //! hub, a stream per chosen container up to the tab's ten, the buffer they
-//! fill, and the batches of its view, sent as a list's are (3.5): one task
-//! flushes on a 50 ms interval, or sooner when the window moves, and keeps
-//! at most one batch unacknowledged. It sends nothing before the
-//! webview's first window.
+//! fill, and the batches of its view, sent as a list's are (3.5), by the
+//! flush kernel. It sends nothing before the webview's first window.
 
 mod marks;
 mod streams;
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde_json::Value;
-use tokio::sync::{Notify, oneshot};
-use tokio::time::MissedTickBehavior;
-use tokio_util::task::AbortOnDropHandle;
-use twigo_cache::batcher::FLUSH;
+use tokio::sync::oneshot;
+use twigo_cache::flush::{Batches, Running};
 use twigo_cache::hub::Hub;
 use twigo_cache::object::Object;
 use twigo_cache::table::{Cell, Column};
@@ -24,8 +20,6 @@ use twigo_ipc::{
     Histogram, IpcError, LogBatch, LogContainer, LogEntries, LogMatches, LogPod, LogSource,
     LogView, LogWindow, ObjectRef, OpenLogs, StreamState, ViewState,
 };
-
-use twigo_panic::contain;
 
 use crate::logs::buffer::{Buffer, Kind, LIMITS};
 use crate::logs::target::target;
@@ -39,15 +33,8 @@ use streams::{Streams, Taken};
 /// A running session: dropping it ends its task, its streams and its
 /// subscriptions.
 pub struct Session {
-    control: Arc<Control>,
-    _task: AbortOnDropHandle<()>,
+    running: Running<Pending>,
     name: String,
-}
-
-#[derive(Default)]
-struct Control {
-    pending: Mutex<Pending>,
-    wake: Notify,
 }
 
 /// What the webview asked for since the task last looked.
@@ -56,7 +43,6 @@ struct Pending {
     source: Option<LogSource>,
     view: Option<Spec>,
     window: Option<LogWindow>,
-    acked: Option<u32>,
     lines: Vec<(bool, Lines)>,
     /// The source and view changes asked for, each counted though only the
     /// last of each kind applies.
@@ -79,12 +65,9 @@ impl Session {
         send: impl FnMut(LogBatch) -> bool + Send + 'static,
     ) -> Result<Self, IpcError> {
         let session = Run::new(hub, context, request).await?;
-        let control = Arc::new(Control::default());
         let name = session.subscriptions.target().name.clone();
-        let task = AbortOnDropHandle::new(tokio::spawn(serve(session, Arc::clone(&control), send)));
         Ok(Self {
-            control,
-            _task: task,
+            running: Running::spawn("logs", session, send),
             name,
         })
     }
@@ -94,14 +77,9 @@ impl Session {
         &self.name
     }
 
-    fn ask(&self, ask: impl FnOnce(&mut Pending)) {
-        ask(&mut self.control.pending.lock().expect("session lock"));
-        self.control.wake.notify_one();
-    }
-
     /// Reopens the streams for what the source reads, into an empty buffer.
     pub fn set_source(&self, source: LogSource) {
-        self.ask(|pending| {
+        self.running.ask(|pending| {
             pending.source = Some(source);
             pending.changes += 1;
         });
@@ -110,7 +88,7 @@ impl Session {
     /// Filters the buffer again; refuses a view that does not parse.
     pub fn set_view(&self, view: &LogView) -> Result<(), IpcError> {
         let spec = Spec::new(view)?;
-        self.ask(|pending| {
+        self.running.ask(|pending| {
             pending.view = Some(spec);
             pending.changes += 1;
         });
@@ -118,18 +96,18 @@ impl Session {
     }
 
     pub fn set_window(&self, window: LogWindow) {
-        self.ask(|pending| pending.window = Some(window));
+        self.running.ask(|pending| pending.window = Some(window));
     }
 
     pub fn ack(&self, seq: u32) {
-        self.ask(|pending| pending.acked = Some(seq));
+        self.running.ack(seq);
     }
 
     /// The lines as a file, those the view keeps or every one buffered;
     /// `internal.panic` once the session's task has panicked.
     pub fn lines(&self, filtered: bool) -> oneshot::Receiver<Result<Vec<u8>, IpcError>> {
         let (reply, lines) = oneshot::channel();
-        self.ask(|pending| {
+        self.running.ask(|pending| {
             if pending.ended {
                 // The caller may have gone, and the file with it.
                 let _ = reply.send(Err(panicked()));
@@ -220,110 +198,8 @@ struct Run {
     changes: u32,
 }
 
-/// Runs the session; if it panics, its last batch changes nothing but the
-/// state, which says why, and nothing starts it again.
-async fn serve(session: Run, control: Arc<Control>, mut send: impl FnMut(LogBatch) -> bool) {
-    let mut last = (0, 0, 0, 0, 0);
-    let mut tell = |batch: LogBatch| {
-        last = (
-            batch.seq,
-            batch.total,
-            batch.dropped,
-            batch.arrived,
-            batch.changes,
-        );
-        send(batch)
-    };
-    if contain("logs", run(session, Arc::clone(&control), &mut tell))
-        .await
-        .is_ok()
-    {
-        return;
-    }
-    let waiting = {
-        let mut pending = control.pending.lock().expect("session lock");
-        pending.ended = true;
-        std::mem::take(&mut pending.lines)
-    };
-    for (_, reply) in waiting {
-        let _ = reply.send(Err(panicked()));
-    }
-    let (seq, total, dropped, arrived, changes) = last;
-    send(LogBatch {
-        seq: seq + 1,
-        status: ViewState::Error { error: panicked() },
-        pods: None,
-        total,
-        window: None,
-        matches: None,
-        histogram: None,
-        dropped,
-        arrived,
-        changes,
-    });
-}
-
 fn panicked() -> IpcError {
     IpcError::panicked("this log")
-}
-
-async fn run(mut session: Run, control: Arc<Control>, mut send: impl FnMut(LogBatch) -> bool) {
-    let mut interval = tokio::time::interval(FLUSH);
-    interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut seq = 0;
-    let mut unacked = None;
-    let mut moved = false;
-    loop {
-        let ticked = tokio::select! {
-            _ = interval.tick() => true,
-            () = control.wake.notified() => false,
-        };
-        let Pending {
-            source,
-            view,
-            window,
-            acked,
-            lines,
-            changes,
-            ended: _,
-        } = std::mem::take(&mut *control.pending.lock().expect("session lock"));
-        if let Some(source) = source {
-            session.set_source(source);
-        }
-        if let Some(spec) = view {
-            session.set_view(spec);
-        }
-        session.changes += changes;
-        if let Some(window) = window {
-            session.window = Some(window);
-            session.dirty.view = true;
-            moved = true;
-        }
-        if acked.is_some() && acked == unacked {
-            unacked = None;
-        }
-        // Lines go into the buffer on every tick, so a hidden window that
-        // acknowledges nothing holds no more than the buffer's bound.
-        if ticked {
-            session.tick();
-        }
-        for (filtered, reply) in lines {
-            let spec = filtered.then_some(&session.spec);
-            // The caller may have gone, and the file with it.
-            let _ = reply.send(Ok(view::lines(&session.buffer, spec)));
-        }
-        if session.window.is_none() || unacked.is_some() || !(ticked || moved) {
-            continue;
-        }
-        moved = false;
-        if let Some(batch) = session.batch(seq + 1) {
-            seq += 1;
-            unacked = Some(seq);
-            if !send(batch) {
-                return;
-            }
-        }
-    }
 }
 
 impl Run {
@@ -367,13 +243,6 @@ impl Run {
         self.spec = spec;
         self.arrived = 0;
         self.dirty.view = true;
-    }
-
-    /// Takes what the streams said before their pods may leave.
-    fn tick(&mut self) {
-        self.take_events();
-        self.follow_pods();
-        self.leave();
     }
 
     /// Whether the source reads the pod at all.
@@ -560,10 +429,55 @@ impl Run {
             })
             .collect()
     }
+}
+
+impl Batches for Run {
+    type Asked = Pending;
+    type Batch = LogBatch;
+
+    // Lines go into the buffer on every tick, so a hidden window that acknowledges nothing holds
+    // no more than the buffer's bound.
+    const DRAINS: bool = true;
+
+    fn take(&mut self, asked: Pending) -> bool {
+        let Pending {
+            source,
+            view,
+            window,
+            lines,
+            changes,
+            ended: _,
+        } = asked;
+        if let Some(source) = source {
+            self.set_source(source);
+        }
+        if let Some(spec) = view {
+            self.set_view(spec);
+        }
+        self.changes += changes;
+        let moved = window.is_some();
+        if let Some(window) = window {
+            self.window = Some(window);
+            self.dirty.view = true;
+        }
+        for (filtered, reply) in lines {
+            let spec = filtered.then_some(&self.spec);
+            // The caller may have gone, and the file with it.
+            let _ = reply.send(Ok(view::lines(&self.buffer, spec)));
+        }
+        moved
+    }
+
+    /// Takes what the streams said before their pods may leave.
+    fn tick(&mut self) {
+        self.take_events();
+        self.follow_pods();
+        self.leave();
+    }
 
     /// The batch of what changed since the last, every part in the first;
     /// None when nothing did.
-    fn batch(&mut self, seq: u32) -> Option<LogBatch> {
+    async fn batch(&mut self, seq: u32) -> Option<LogBatch> {
         let window = self.window?;
         let first = self.sent.window.is_none();
         let pods = (self.dirty.pods || first).then(|| self.log_pods());
@@ -608,6 +522,25 @@ impl Run {
         sent.changes = batch.changes;
         Some(batch)
     }
+
+    fn ended(&mut self, seq: u32, asked: &mut Pending) -> LogBatch {
+        asked.ended = true;
+        for (_, reply) in std::mem::take(&mut asked.lines) {
+            let _ = reply.send(Err(panicked()));
+        }
+        LogBatch {
+            seq,
+            status: ViewState::Error { error: panicked() },
+            pods: None,
+            total: self.sent.total,
+            window: None,
+            matches: None,
+            histogram: None,
+            dropped: self.sent.dropped,
+            arrived: self.sent.arrived,
+            changes: self.sent.changes,
+        }
+    }
 }
 
 /// `new` unless the part sent last is the same, remembering what it gives.
@@ -640,6 +573,7 @@ fn nanos(time: jiff::Timestamp) -> i64 {
 #[cfg(test)]
 mod tests {
     use tokio::sync::mpsc;
+    use twigo_cache::flush::FLUSH;
     use twigo_ipc::{Containers, ErrorCode, Gvr, LevelFilter, LogTarget, Since};
 
     use twigo_ipc::LogEntry;
@@ -807,6 +741,33 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_download_holds_every_line_buffered_or_those_the_view_keeps() {
+        let fake = Fake::default();
+        let (session, mut batches) = opened(&fake).await;
+        settled(&session, &mut batches).await;
+        let download = async |filtered| {
+            let file =
+                tokio::time::timeout(std::time::Duration::from_secs(10), session.lines(filtered))
+                    .await
+                    .expect("answered")
+                    .unwrap()
+                    .unwrap();
+            String::from_utf8(file).unwrap()
+        };
+        assert_eq!(download(false).await.lines().count(), 3);
+        assert_eq!(download(true).await.lines().count(), 3);
+
+        session.set_view(&view(Some("line 2"))).unwrap();
+        settled(&session, &mut batches).await;
+        let kept = download(true).await;
+        assert!(
+            kept.lines().count() == 1 && kept.contains("line 2"),
+            "{kept}"
+        );
+        assert_eq!(download(false).await.lines().count(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_last_batch_of_a_session_that_panics_later_follows_the_ones_it_sent() {
         let fake = Fake::default();
         fake.pod(web(false));
@@ -814,11 +775,17 @@ mod tests {
         fake.write("web-1", "web", "web-a", T0 + SECOND, "line 1");
         let (hub, _) = fake.hub();
         let (sent, mut batches) = mpsc::unbounded_channel();
+        let counted = Arc::new(std::sync::Mutex::new((0, 0, 0, 0)));
+        let recorded = Arc::clone(&counted);
         let session = Session::open(
             hub,
             "kind-test".to_owned(),
             request("web-1"),
             move |batch| {
+                if !matches!(batch.status, ViewState::Error { .. }) {
+                    *recorded.lock().unwrap() =
+                        (batch.total, batch.dropped, batch.arrived, batch.changes);
+                }
                 assert!(
                     batch.seq < 3 || matches!(batch.status, ViewState::Error { .. }),
                     "a consumer's bug"
@@ -848,6 +815,12 @@ mod tests {
         assert_eq!(seen.last().map(|batch| batch.0), Some(2), "{seen:?}");
         assert_eq!(last.seq, 4, "after the batch whose send panicked");
         assert!(last.window.is_none());
+        let counted = *counted.lock().unwrap();
+        assert!(counted.0 > 0 && counted.2 > 0, "{counted:?}");
+        assert_eq!(
+            (last.total, last.dropped, last.arrived, last.changes),
+            counted
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -886,23 +859,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn at_most_one_batch_goes_unacknowledged() {
-        let fake = Fake::default();
-        let (session, mut batches) = opened(&fake).await;
-        let first = batches.recv().await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-        assert!(batches.try_recv().is_err(), "a second batch before the ack");
-
-        session.ack(first.seq);
-        let second = batches.recv().await.unwrap();
-        assert_eq!(second.seq, first.seq + 1);
-        assert_eq!(lines(&second), ["line 1", "line 2", "line 3"]);
-        fake.write("web-1", "web", "web-a", T0 + 4 * SECOND, "line 4");
-        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-        assert!(batches.try_recv().is_err(), "a third batch before the ack");
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_window_change_waiting_on_an_ack_goes_out_with_it() {
         let fake = Fake::default();
         let (session, mut batches) = opened(&fake).await;
@@ -917,6 +873,33 @@ mod tests {
         let second = batches.recv().await.unwrap();
         assert_eq!(tokio::time::Instant::now(), acked, "it waited for a tick");
         assert_eq!(lines(&second), ["line 1"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lines_enter_the_buffer_while_the_window_keeps_moving() {
+        const MOVES: u32 = 50;
+        let fake = Fake::default();
+        let (session, mut batches) = opened(&fake).await;
+        let mut total = 0;
+        for n in 0..MOVES {
+            fake.write(
+                "web-1",
+                "web",
+                "web-a",
+                T0 + (4 + i64::from(n)) * SECOND,
+                &format!("line {}", 4 + n),
+            );
+            session.set_window(LogWindow::Range {
+                start: n % 2,
+                end: n % 2 + 1,
+            });
+            tokio::time::sleep(FLUSH * 2 / 5).await;
+            while let Ok(batch) = batches.try_recv() {
+                session.ack(batch.seq);
+                total = batch.total;
+            }
+        }
+        assert!(total >= MOVES * 9 / 10, "{total} lines in the view");
     }
 
     async fn settled(
@@ -1783,18 +1766,18 @@ mod tests {
         });
         run.window = Some(LogWindow::Tail { count: 100 });
         run.insert((1..=5).map(|at| line(at, "GET /")).collect());
-        let first = run.batch(1).unwrap();
+        let first = run.batch(1).await.unwrap();
         assert_eq!((first.total, first.arrived, first.dropped), (4, 5, 2));
         run.insert(vec![line(6, "GET /"), line(7, "boom")]);
-        let second = run.batch(2).unwrap();
+        let second = run.batch(2).await.unwrap();
         assert_eq!((second.total, second.arrived), (4, 7));
 
         run.set_view(Spec::new(&view(Some("boom"))).unwrap());
         run.insert(vec![line(8, "GET /"), line(9, "boom")]);
-        assert_eq!(run.batch(3).unwrap().arrived, 1);
+        assert_eq!(run.batch(3).await.unwrap().arrived, 1);
 
         run.set_source(request("web-1").source);
         run.insert(vec![line(10, "boom")]);
-        assert_eq!(run.batch(4).unwrap().arrived, 1);
+        assert_eq!(run.batch(4).await.unwrap().arrived, 1);
     }
 }

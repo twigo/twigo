@@ -5,6 +5,7 @@
 //!
 //! TWIGO_TEST_KUBECONFIG=… cargo run --release -p twigo-cache --example http2 [namespace]
 #![expect(clippy::print_stdout, reason = "an example's output is its result")]
+#![allow(clippy::disallowed_methods)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

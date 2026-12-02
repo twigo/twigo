@@ -108,6 +108,7 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "bus.not-waiting": "notFound",
   "bus.preview-replaced": "conflict",
   "window.gone": "unavailable",
+  "command.repeated": "conflict",
   "subscription.not-found": "notFound",
   "app.quitting": "unavailable",
   "approval.gone": "notFound",

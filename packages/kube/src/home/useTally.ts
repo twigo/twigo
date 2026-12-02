@@ -38,7 +38,7 @@ export function useTally(
   countBy: string | undefined,
   namespaces: readonly string[],
 ): Tally {
-  const { backend } = useWorkbench();
+  const { backend, frames } = useWorkbench();
   const resource =
     resources.state === "ready"
       ? resources.value.find(
@@ -62,7 +62,7 @@ export function useTally(
     groupBy: null,
     values: null,
   };
-  const { snapshot, setWindow } = useListView(backend, query);
+  const { snapshot, setWindow } = useListView(backend, frames, query);
   useEffect(() => {
     setWindow(0, 0);
   }, [setWindow]);

@@ -105,7 +105,8 @@ impl QueryView {
     /// entered it or changed, and the total, the status, the parts, the
     /// columns and the counts and the groups when they changed. The view
     /// holds the rows of the parts that show, so what it sends is theirs.
-    pub fn batch(&mut self, status: ViewState, parts: Parts) -> Option<ListBatch> {
+    /// `seq` numbers the batch, which the caller counts.
+    pub fn batch(&mut self, seq: u32, status: ViewState, parts: Parts) -> Option<ListBatch> {
         if !self.dirty
             && self.sent.status.as_ref() == Some(&status)
             && self.sent.parts.as_ref() == Some(&parts)
@@ -115,7 +116,7 @@ impl QueryView {
         self.dirty = false;
         #[cfg(test)]
         COMPUTES.with(|computes| computes.set(computes.get() + 1));
-        let first = self.seq == 0;
+        let first = self.sent.status.is_none();
         let view_changed = self.view != self.sent.view;
         let columns_changed = self
             .sent
@@ -174,9 +175,8 @@ impl QueryView {
         {
             return None;
         }
-        self.seq += 1;
         let batch = ListBatch {
-            seq: self.seq,
+            seq,
             view: self.view,
             total,
             columns: columns_changed.then(|| self.layout.wire.clone()),
@@ -205,6 +205,24 @@ impl QueryView {
             metrics,
         };
         Some(batch)
+    }
+
+    /// The batch that ends a list that panicked, numbered `seq`: it changes nothing but the
+    /// state, which says why, so it names the view and the total the last batch sent.
+    pub fn ended(&self, seq: u32, status: ViewState) -> ListBatch {
+        ListBatch {
+            seq,
+            view: self.sent.view,
+            total: self.sent.total,
+            columns: None,
+            window: None,
+            upserts: Vec::new(),
+            status,
+            parts: None,
+            counts: None,
+            groups: None,
+            metrics: None,
+        }
     }
 }
 

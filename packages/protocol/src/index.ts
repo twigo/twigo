@@ -8,6 +8,7 @@ export type {
   SubscriptionCommand,
 } from "./backend";
 export { IpcError, toIpcError } from "./error";
+export { animationFrames, type Frames } from "./frames";
 export { lowerAscii, parseText, type TextFilter } from "./textFilter";
 export type {
   Access,
@@ -207,7 +208,7 @@ export {
   type LogsSnapshot,
 } from "./logs";
 export { INITIAL_OBJECT, ObjectView, type ObjectSnapshot } from "./object";
-export type { OpenView } from "./openView";
+export type { Stream } from "./stream";
 export {
   CLUSTER_SESSIONS,
   SHELL_FRAME_BYTES,

@@ -172,6 +172,37 @@ async fn an_open_release_shows_its_latest_revision_fetched_once_and_each_part_as
     assert_eq!(shown.revision, 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_part_shown_again_goes_again() {
+    let fake = Fake::default();
+    revision(&fake, 1, "deployed");
+    let mut rig = Rig::open(fake, None, ALL).await;
+    rig.until("the values", |shown| shown.values.is_some())
+        .await;
+    rig.opened.set_view(
+        None,
+        ReleaseParts {
+            overview: false,
+            values: false,
+            manifest: false,
+            history: false,
+        },
+    );
+    rig.drain_for(Duration::from_secs(1)).await;
+    let before = rig.watched.sent.len();
+
+    rig.opened.set_view(None, ALL);
+    rig.drain_for(Duration::from_secs(1)).await;
+    let again = &rig.watched.sent[before..];
+    assert!(
+        again.iter().any(|batch| batch.values.is_some())
+            && again.iter().any(|batch| batch.manifest.is_some())
+            && again.iter().any(|batch| batch.history.is_some())
+            && again.iter().any(|batch| batch.overview.is_some()),
+        "{again:?}"
+    );
+}
+
 fn placed(shown: &Shown) -> Vec<(String, String)> {
     let Some(overview) = &shown.overview else {
         return Vec::new();
@@ -708,6 +739,33 @@ async fn an_open_release_that_panics_ends_with_a_batch_that_says_so() {
     };
     assert_eq!(error.code, ErrorCode::InternalPanic);
     assert!(last.overview.is_none() && last.history.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_release_that_panics_later_ends_with_the_revisions_its_last_batch_named() {
+    let fake = Fake::default();
+    revision(&fake, 1, "superseded");
+    revision(&fake, 2, "deployed");
+    let (hub, clients) = fake.hub(Budgets::default());
+    let discovery = Box::pin(async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        panic!("a discovery bug")
+    });
+    let mut rig = Rig::over(fake, (hub, clients), None, OVERVIEW, discovery).await;
+    rig.until("the overview", |shown| shown.overview.is_some())
+        .await;
+    let opened = &rig.opened;
+    let last = loop {
+        let batch = rig.watched.next(|seq| opened.ack(seq)).await;
+        if matches!(batch.status, ViewState::Error { .. }) {
+            break batch;
+        }
+    };
+    let sent = &rig.watched.sent[rig.watched.sent.len() - 2];
+    assert_eq!(last.seq, sent.seq + 1);
+    assert_eq!((last.exists, last.revision), (true, Some(2)));
+    assert_eq!((last.latest, last.previous), (Some(2), Some(1)));
+    assert!(rig.opened.shown().is_none(), "no Reveal reads its page");
 }
 
 #[tokio::test(start_paused = true)]

@@ -41,15 +41,15 @@ impl Core {
         let turn = window.id().turn();
         let mut status = self.environment.subscribe();
         let current = shown(&status.borrow_and_update());
-        let follower = tokio::spawn(async move {
+        let follower = async move {
             while status.changed().await.is_ok() {
                 let next = shown(&status.borrow_and_update());
                 if !send(next) {
                     return;
                 }
             }
-        });
-        window.follow(Follows::Environment, Unfollow::task(turn, follower));
+        };
+        window.follow(Follows::Environment, Unfollow::spawn(turn, follower));
         current
     }
 }

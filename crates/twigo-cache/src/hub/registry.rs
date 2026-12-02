@@ -221,6 +221,7 @@ impl Hub {
             Arc::new(move || {
                 if let Some(inner) = hub.upgrade() {
                     let hub = Hub { inner };
+                    #[expect(clippy::disallowed_methods, reason = "uncontained: a panic leaves the list on the cluster-wide upstream it should have left, which stays open as long as the list lives, with every namespace's rows and one of the context's watches, while the list's rows keep changing; only the log shows it")]
                     tokio::spawn(move_off(moving.clone(), hub, from.clone()));
                 }
             }),
@@ -265,6 +266,10 @@ impl Spawn<Object> for Hub {
 }
 
 impl Hub {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "an item: `upstream::run` runs under contain, so a panic ends the upstream `Failed`, which its lists show; the entry's handle aborts it"
+    )]
     fn start<D: Decode>(
         &self,
         key: &Key,
@@ -347,6 +352,10 @@ impl Inner {
         entry.linger = linger;
         let hub = Arc::downgrade(self);
         let expiring = key.clone();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "uncontained: a panic leaves an idle upstream lingering past its time, until `evict` takes it for a watch that waits for the budget, or a list takes it and lets it go, which starts a new linger; only the log shows it"
+        )]
         tokio::spawn(async move {
             tokio::time::sleep(LINGER).await;
             if let Some(hub) = hub.upgrade() {

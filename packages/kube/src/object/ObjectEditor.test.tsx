@@ -18,6 +18,7 @@ import { createMockBackend } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
 import { Cluster } from "../../../protocol/src/mock/cluster";
 import { podGenerated } from "../../../protocol/src/mock/kinds";
+import { injecting } from "../../test/inject";
 import { ROLLOUT_STUCK } from "../../test/object";
 import { mountKube, narrowHeaderCopies, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -330,34 +331,24 @@ describe("in the full page", () => {
 });
 
 function changing() {
-  const mock = createMockBackend("ready");
-  let send: ((batch: ObjectBatch) => void) | undefined;
+  const stream = injecting<ObjectBatch>(
+    createMockBackend("ready"),
+    "object_open",
+    "object_ack",
+  );
   let last: Overview | undefined;
-  let seq = 0;
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command !== "object_open")
-        return mock.subscribe(command, request, onMessage);
-      const forward = onMessage as (batch: ObjectBatch) => void;
-      send = forward;
-      return mock.subscribe(command, request, (message) => {
-        const batch = message as ObjectBatch;
-        last = batch.overview ?? last;
-        seq = batch.seq;
-        forward(batch);
-      });
-    },
-  };
+  let read = 0;
   return {
-    backend,
+    backend: stream.backend,
+    sent: stream.sent,
     change: (edit: (overview: Overview) => Overview) => {
-      if (!send || !last) throw new Error("no object batches");
+      for (const batch of stream.seen.slice(read))
+        last = batch.overview ?? last;
+      read = stream.seen.length;
+      if (!last) throw new Error("no object batches");
       last = edit(last);
-      seq += 1;
       act(() => {
-        send?.({
-          seq,
+        stream.inject({
           status: { state: "ready" },
           exists: true,
           overview: last ?? null,
@@ -526,6 +517,35 @@ describe("one header on every view", () => {
       expect(verbs("CronJob"), name).toContain("Resume");
       expect(verbs("CronJob"), name).not.toContain("Suspend");
     }
+  });
+
+  test("an object behind another tab gets no batch after the one it holds, and the coalesced one once it shows", async () => {
+    const { backend, change, sent } = changing();
+    const workbench = await openEditor(DEPLOYMENT, backend);
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/list/v1/pods");
+    });
+    await settle();
+    const ready = (value: string) => {
+      change((overview) => printing(overview, { Ready: value }));
+    };
+    ready("1/4");
+    await settle();
+    const held = sent.length;
+    ready("2/4");
+    ready("3/4");
+    await settle();
+    expect(sent).toHaveLength(held);
+
+    act(() => {
+      workbench.editors.activate(DEPLOYMENT);
+    });
+    await settle();
+    expect(sent).toHaveLength(held + 1);
+    const pill = within(
+      within(page("Deployment")).getByRole("group", { name: "Verdict" }),
+    ).getByText(/^\d+\/\d+$/);
+    expect(pill.textContent).toBe("3/4");
   });
 });
 

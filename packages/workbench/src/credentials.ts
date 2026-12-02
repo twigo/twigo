@@ -7,6 +7,7 @@ import type {
 } from "@twigo/protocol";
 import { Changes } from "./changes";
 import type { Spaces } from "./spaces/store";
+import { newest, Watch } from "./watch";
 
 /** How long a silent sign-in runs before the panel shows that it waits. */
 const SHOW_AFTER_MS = 2000;
@@ -45,6 +46,8 @@ export class Credentials {
    * left meanwhile.
    */
   #watching: Promise<void> = Promise.resolve();
+  /** The active context's watch, which Rust cannot stop: a context left closes it, so what it still sends is not heard. */
+  #following: Watch<ContextAuth> | undefined;
 
   constructor(
     private readonly backend: Backend,
@@ -219,6 +222,8 @@ export class Credentials {
     const context = contexts.length === 1 ? contexts[0] : undefined;
     if (context === this.#context) return;
     this.#context = context;
+    this.#following?.close();
+    this.#following = undefined;
     this.#auth = { state: "none" };
     this.#settled = undefined;
     this.#panelOpen = false;
@@ -232,26 +237,23 @@ export class Credentials {
     );
   }
 
-  #watch(context: string): Promise<void> {
-    // A change sent before the answer is newer than the answer.
-    const early = { changed: false };
-    return this.backend
-      .subscribe("context_auth_watch", context, (next) => {
-        early.changed = true;
+  async #watch(context: string): Promise<void> {
+    const watch = new Watch<ContextAuth>(
+      (on) => this.backend.subscribe("context_auth_watch", context, on),
+      (next) => {
         this.#set(context, next);
-      })
-      .then(
-        (answer) => {
-          if (!early.changed) this.#set(context, answer);
-        },
-        (error: unknown) => {
-          this.onError(error);
-        },
-      );
+      },
+    );
+    this.#following = watch;
+    try {
+      const answered = await watch.start();
+      if (!watch.closed) this.#set(context, newest(answered));
+    } catch (error) {
+      this.onError(error);
+    }
   }
 
   #set(context: string, next: ContextAuth): void {
-    if (context !== this.#context) return;
     const was = this.#auth;
     this.#auth = next;
     const status = next.state === "plugin" ? next.status : undefined;

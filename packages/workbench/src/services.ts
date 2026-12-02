@@ -1,4 +1,4 @@
-import type { Backend, KeyboardLayout } from "@twigo/protocol";
+import type { Backend, Frames, KeyboardLayout } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
 import { notify, type ActionGroups } from "@twigo/ui";
 import { Approvals } from "./approvals/service";
@@ -28,6 +28,7 @@ import { SpaceStatus } from "./spaces/status";
 import { Spaces } from "./spaces/store";
 import { StateStore } from "./state/store";
 import { Views } from "./views/registry";
+import { newest, Watch } from "./watch";
 import { registerCore } from "./core";
 import { Zoom } from "./zoom";
 
@@ -100,6 +101,7 @@ export class Workbench {
     readonly platform: Platform,
     layout: KeyboardLayout,
     readonly state: StateStore,
+    readonly frames: Frames,
   ) {
     this.keys.set("platform", platform);
     this.keybindings = new Keybindings(
@@ -201,27 +203,24 @@ export class Workbench {
 export async function createWorkbench(
   backend: Backend,
   platform: Platform,
+  frames: Frames,
 ): Promise<Workbench> {
-  // Tauri sends channel messages apart from the command's response, so a
-  // change may arrive first; the watch reads the layout as it subscribes, so
-  // such a change is the newer layout.
-  const target: { workbench?: Workbench; early?: KeyboardLayout } = {};
-  const layout = await backend.subscribe(
-    "keyboard_layout_watch",
-    null,
-    (next) => {
-      if (target.workbench) target.workbench.keybindings.setLayout(next);
-      else target.early = next;
-    },
-  );
+  const target: { workbench?: Workbench } = {};
   const state = await StateStore.load(backend, (error) => {
     target.workbench?.report(error);
   });
+  const layout = new Watch<KeyboardLayout>(
+    (on) => backend.subscribe("keyboard_layout_watch", null, on),
+    (next) => {
+      target.workbench?.keybindings.setLayout(next);
+    },
+  );
   const workbench = new Workbench(
     backend,
     platform,
-    target.early ?? layout,
+    newest(await layout.start()),
     state,
+    frames,
   );
   target.workbench = workbench;
   registerCore(workbench);

@@ -8,6 +8,8 @@
 //! on through [`joined`], or through [`blocking`] for a closure on the
 //! blocking pool, so the panic hook records it once.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 mod contain;
 pub mod inject;
 mod supervisor;

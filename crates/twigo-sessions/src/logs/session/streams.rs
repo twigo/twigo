@@ -231,6 +231,10 @@ impl Streams {
         self.started += 1;
         let id = self.started;
         let events = Events::new(id, self.events.clone());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an item: contain below; a panic sends this container's stream state `error`, and dropping it aborts the task"
+        )]
         let task = tokio::spawn(async move {
             if contain("log stream", stream::run(stream, receiver, &events))
                 .await

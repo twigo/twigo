@@ -2,6 +2,8 @@
 //! clients, and the policy proxy with its approval broker, which the Tauri
 //! app turns into commands.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 mod actions;
 mod approvals;
 mod auth;
@@ -75,11 +77,17 @@ use objects::{Opened, Target};
 use proxy::Proxy;
 #[cfg(feature = "test-util")]
 pub use proxy::ProxyProcess;
-use state::State;
+use state::{Registered, State};
 use trust::Trust;
 pub use twigo_policy::PolicyFile;
 use windows::{Follows, Pages};
 pub use windows::{Window, Windows};
+
+/// The features that keep state in `state.json`, whose keys `state_set` refuses.
+const SECTIONS: &[Registered] = &[
+    Registered::of::<forward::SavedForwards>(),
+    Registered::of::<forward::LastForward>(),
+];
 
 pub struct Core {
     /// For the runs the bus spawns, which outlive a call.
@@ -194,7 +202,7 @@ impl Core {
         let shell_env = watch::Sender::new(None);
         let focused = watch::Sender::new(false);
         let (reporter, reports) = twigo_panic::reports();
-        let state = State::open(data.join("state.json"));
+        let state = State::open(data.join("state.json"), SECTIONS);
         state.report_to(reporter.clone());
         let catalog = Catalog::default();
         let (policy, steward) = Policy::new(
@@ -374,6 +382,10 @@ impl Core {
             .map_err(|e| IpcError::from(&e))?;
         if let Some(run) = plugin.sign_in() {
             let core = self.this.clone();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "left to tokio (ARCHITECTURE 2.1): a panic leaves the forwards that failed for their credential unproven after this sign-in; only the log shows it"
+            )]
             tokio::spawn(async move {
                 if run.await.is_ok()
                     && let Some(core) = core.upgrade()
@@ -921,6 +933,10 @@ impl Core {
         });
         Started {
             core: Arc::clone(self),
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test support: the supervisor's task of a test's core, which `Started` ends and checks"
+            )]
             duties: tokio::spawn(self.supervise(supervisor)),
             failures,
         }

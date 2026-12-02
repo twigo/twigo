@@ -1,3 +1,5 @@
+#![allow(clippy::disallowed_methods)]
+
 mod bus;
 mod cluster;
 mod helm;

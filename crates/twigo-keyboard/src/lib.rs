@@ -2,6 +2,8 @@
 //! every change of that layout (ARCHITECTURE 5.2). WebKit has no Keyboard
 //! Map API, so the keybinding service learns the layout from here.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 #[cfg(feature = "os")]
 mod keys;
 #[cfg(all(feature = "os", target_os = "linux"))]

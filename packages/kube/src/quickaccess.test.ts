@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ListView, type ListQuery, type Resource } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { createFrames, createMockBackend } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
 import RESOURCES from "../../protocol/src/mock/resources.json";
@@ -512,7 +512,7 @@ test("the first rows wait for a part that has not listed, and come with the rows
   vi.useFakeTimers();
   const total = async (scenario: "ready" | "partsQueued", names: string[]) => {
     const rows = firstRows(
-      new ListView(createMockBackend(scenario), PODS_OF(names)),
+      new ListView(createMockBackend(scenario), createFrames(), PODS_OF(names)),
     );
     await vi.advanceTimersByTimeAsync(3500);
     return (await rows).total;

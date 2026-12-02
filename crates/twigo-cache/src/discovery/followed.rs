@@ -114,6 +114,10 @@ impl Followed {
         let retry = follower.retry();
         let (found, resources) = watch::channel(None);
         let (served, api) = watch::channel(kept.map_or(Api::Absent, |kept| kept.api));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an item: contain below; Followed sends `Discovered::Failed` with `internal.panic`, and dropping it aborts the task"
+        )]
         let task = AbortOnDropHandle::new(tokio::spawn(async move {
             if twigo_panic::contain(ITEM, follow(follower, kept, &slot, &served, &found))
                 .await

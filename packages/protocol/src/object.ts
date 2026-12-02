@@ -1,4 +1,5 @@
 import type { Backend } from "./backend";
+import type { Frames } from "./frames";
 import type {
   EventList,
   ObjectBatch,
@@ -9,7 +10,7 @@ import type {
   ViewState,
 } from "./generated";
 import { isShown, type ShownUsage } from "./metrics";
-import { OpenView } from "./openView";
+import { Stream, type Ask } from "./stream";
 
 export interface ObjectSnapshot {
   readonly status: ViewState;
@@ -42,28 +43,38 @@ export const INITIAL_OBJECT: ObjectSnapshot = {
  * One open object, the drawer's or a resource editor's (ARCHITECTURE 4.3):
  * Rust follows only the parts its views show.
  */
-export class ObjectView extends OpenView<
-  ObjectParts,
-  ObjectBatch,
-  ObjectSnapshot
-> {
+export class ObjectView extends Stream<ObjectBatch, ObjectSnapshot> {
   readonly #backend: Backend;
+  readonly #parts: Ask<ObjectParts>;
 
-  constructor(backend: Backend, object: ObjectQuery, parts: ObjectParts) {
+  constructor(
+    backend: Backend,
+    frames: Frames,
+    object: ObjectQuery,
+    parts: ObjectParts,
+  ) {
     super(
       {
         open: (onBatch) =>
           backend.subscribe("object_open", { object, parts }, onBatch),
-        ask: (id, next) =>
-          backend.invoke("object_set_parts", { id, parts: next }),
         ack: (id, seq) => backend.invoke("object_ack", { id, seq }),
         close: (id) => backend.invoke("object_close", id),
         what: "object",
       },
+      frames,
       INITIAL_OBJECT,
-      parts,
     );
     this.#backend = backend;
+    this.#parts = this.ask({
+      sent: parts,
+      same: sameParts,
+      send: (id, next) =>
+        backend.invoke("object_set_parts", { id, parts: next }),
+    });
+  }
+
+  setAsk(parts: ObjectParts): void {
+    this.#parts.set(parts);
   }
 
   /** The values of a ConfigMap's keys; null for a key it lacks or holds as binary data. */
@@ -87,10 +98,6 @@ export class ObjectView extends OpenView<
       related: batch.related ?? previous.related,
       usage: usageAfter(batch, previous.usage),
     };
-  }
-
-  protected same(a: ObjectParts, b: ObjectParts): boolean {
-    return sameParts(a, b);
   }
 }
 

@@ -6,6 +6,7 @@ import {
   type ListQuery,
   type RequestOf,
 } from "@twigo/protocol";
+import { createFrames } from "@twigo/protocol/testing";
 import { useListView } from "./useListView";
 
 beforeEach(() => {
@@ -73,6 +74,10 @@ function fake() {
           ? [request as RequestOf<"list_set_view">]
           : [],
       ),
+    acks: () =>
+      invoked.flatMap(([command, request]) =>
+        command === "list_ack" ? [request as RequestOf<"list_ack">] : [],
+      ),
     subscriptions: () => sends.length,
     defer: () => {
       deferred = true;
@@ -90,9 +95,13 @@ function fake() {
 
 async function shown(first: ListQuery) {
   const list = fake();
-  const view = renderHook(({ query }) => useListView(list.backend, query), {
-    initialProps: { query: first },
-  });
+  const frames = createFrames();
+  const view = renderHook(
+    ({ query }) => useListView(list.backend, frames, query),
+    {
+      initialProps: { query: first },
+    },
+  );
   await act(() => vi.advanceTimersByTimeAsync(10));
   return {
     ...list,
@@ -145,9 +154,13 @@ test("a change of the view part is sent to the subscription the list has, and it
 test("changes of the view before the subscription has its id go out once, as the last", async () => {
   const list = fake();
   list.defer();
-  const view = renderHook(({ query }) => useListView(list.backend, query), {
-    initialProps: { query: PODS },
-  });
+  const frames = createFrames();
+  const view = renderHook(
+    ({ query }) => useListView(list.backend, frames, query),
+    {
+      initialProps: { query: PODS },
+    },
+  );
   view.rerender({ query: { ...PODS, text: "a" } });
   view.rerender({ query: { ...PODS, text: "ab" } });
   await act(() => vi.advanceTimersByTimeAsync(10));
@@ -177,4 +190,76 @@ test.each([
   await list.ask(other);
   list.send(1, batch(null));
   expect(list.metrics()).toBeNull();
+});
+
+async function showing(first: ListQuery) {
+  const list = fake();
+  const frames = createFrames();
+  const view = renderHook(
+    ({ query, shown }) => useListView(list.backend, frames, query, shown),
+    { initialProps: { query: first, shown: true } },
+  );
+  const settled = () => act(() => vi.advanceTimersByTimeAsync(100));
+  await settled();
+  return {
+    ...list,
+    settled,
+    ask: async (query: ListQuery, shown: boolean) => {
+      view.rerender({ query, shown });
+      await settled();
+    },
+  };
+}
+
+test("a subscription made while the list does not show holds the ack of its first batch", async () => {
+  const list = await showing(PODS);
+  list.send(0, batch(null));
+  await list.settled();
+  expect(list.acks()).toEqual([{ id: 1, seq: 1 }]);
+
+  await list.ask(PODS, false);
+  await list.ask({ ...PODS, namespaces: ["auth"] }, false);
+  list.send(1, batch(null));
+  await list.settled();
+  expect(list.acks()).toEqual([{ id: 1, seq: 1 }]);
+
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  expect(list.acks()).toEqual([
+    { id: 1, seq: 1 },
+    { id: 2, seq: 1 },
+  ]);
+});
+
+test("the subscription on screen holds its acks too while its successor waits for a first batch", async () => {
+  const list = await showing(PODS);
+  list.send(0, batch(null));
+  await list.settled();
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  await list.ask({ ...PODS, namespaces: ["auth"] }, false);
+  list.send(0, batch(null, 0, 2));
+  await list.settled();
+  expect(list.acks()).toEqual([{ id: 1, seq: 1 }]);
+
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  expect(list.acks()).toEqual([
+    { id: 1, seq: 1 },
+    { id: 1, seq: 2 },
+  ]);
+});
+
+test("a subscription made while the list shows holds the ack of its first batch once the list hides before it comes", async () => {
+  const list = await showing(PODS);
+  list.send(0, batch(null));
+  await list.settled();
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  await list.ask({ ...PODS, namespaces: ["auth"] }, false);
+  list.send(1, batch(null));
+  await list.settled();
+  expect(list.acks()).toEqual([{ id: 1, seq: 1 }]);
+
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  expect(list.acks()).toEqual([
+    { id: 1, seq: 1 },
+    { id: 2, seq: 1 },
+  ]);
 });

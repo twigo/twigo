@@ -273,7 +273,7 @@ fn the_query_cases_pass() {
                 omitted: 0,
                 unready: Vec::new(),
             };
-            let batch = view.batch(ViewState::Ready, whole).unwrap();
+            let batch = view.batch(1, ViewState::Ready, whole).unwrap();
             let ids: Vec<&str> = batch
                 .window
                 .as_ref()

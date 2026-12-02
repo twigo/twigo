@@ -106,6 +106,7 @@ function Grid({
   const workbench = useWorkbench();
   const {
     backend,
+    frames,
     spaces,
     menus,
     keys,
@@ -173,7 +174,7 @@ function Grid({
     query: shown,
     setWindow,
     setMetrics,
-  } = useListView(backend, query);
+  } = useListView(backend, frames, query);
   useEffect(() => {
     measures.learn(input.space, gvr, snapshot.columns);
   }, [measures, input.space, gvr, snapshot.columns]);

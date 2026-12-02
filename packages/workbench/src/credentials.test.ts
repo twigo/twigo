@@ -161,6 +161,82 @@ test("a watch waits for the one before it to answer, since Rust keeps the follow
   expect(workbench.credentials.context).toBe("dev");
 });
 
+test("a change that arrives before the answer is the newer state of the context", async () => {
+  const plugin = (digest: string, status: PluginStatus): ContextAuth => ({
+    state: "plugin",
+    plugin: { command: "kubelogin", args: [], env: [], digest, signsIn: false },
+    status,
+  });
+  const newer = plugin("newer", { state: "ready", expires: null });
+  const older = plugin("older", {
+    state: "running",
+    since: new Date().toISOString(),
+    output: "",
+  });
+  const mock = createMockBackend("ready");
+  const backend: Backend = {
+    invoke: (command, request) => mock.invoke(command, request),
+    subscribe: (command, request, onMessage) => {
+      if (command !== "context_auth_watch" || typeof request !== "string") {
+        return mock.subscribe(command, request, onMessage);
+      }
+      onMessage(newer);
+      return Promise.resolve(older);
+    },
+  };
+  const { credentials } = await started("ready", backend);
+  expect(credentials.auth).toEqual(newer);
+});
+
+test("what the watch of a context left sends, before its answer or with it, is not heard", async () => {
+  const left: ContextAuth = {
+    state: "plugin",
+    plugin: {
+      command: "kubelogin",
+      args: [],
+      env: [],
+      digest: "left",
+      signsIn: false,
+    },
+    status: { state: "ready", expires: null },
+  };
+  const mock = createMockBackend("ready");
+  const pushes = new Map<string, (auth: ContextAuth) => void>();
+  const gate: { release?: () => void } = {};
+  const backend: Backend = {
+    invoke: (command, request) => mock.invoke(command, request),
+    subscribe: (command, request, onMessage) => {
+      if (command !== "context_auth_watch" || typeof request !== "string") {
+        return mock.subscribe(command, request, onMessage);
+      }
+      pushes.set(request, onMessage);
+      return new Promise((resolve) => {
+        if (request === "prod-eu")
+          gate.release = () => {
+            resolve(left);
+          };
+      });
+    },
+  };
+  const workbench = await testWorkbench("ready", backend);
+  await act(() => workbench.credentials.start());
+  await vi.waitFor(() => {
+    expect(gate.release).toBeDefined();
+  });
+  act(() => {
+    workbench.spaces.select("staging");
+  });
+  act(() => {
+    pushes.get("prod-eu")?.(left);
+  });
+  await act(async () => {
+    gate.release?.();
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(workbench.credentials.context).toBe("staging");
+  expect(workbench.credentials.auth).toEqual({ state: "none" });
+});
+
 test("a cancelled sign-in stays on screen with its failure", async () => {
   const { credentials } = await started("deviceCode");
   await credentials.cancel();

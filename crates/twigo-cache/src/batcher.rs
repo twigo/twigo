@@ -1,13 +1,10 @@
-//! The batcher (ARCHITECTURE 3.5): one task per list subscription that
-//! flushes its query view on a 50 ms interval, or sooner when the window
-//! moves, and keeps at most one batch unacknowledged. It sends nothing
-//! before the webview's first window, which comes once the webview has the
-//! subscription's id: a first batch over rows already listed would show a
-//! list with none of them. While it waits, the
-//! changes coalesce in the row stores' feeds, so a hidden window, which
-//! acknowledges nothing since the webview acks on an animation frame, costs
-//! no more memory than its rows and no wake-ups, and the next batch carries
-//! everything.
+//! The batcher (ARCHITECTURE 3.5): a list's item on the flush kernel ([`crate::flush`]), which
+//! flushes the list's query view. It sends nothing before the webview's first window, which
+//! comes once the webview has the subscription's id: a first batch over rows already listed
+//! would show a list with none of them. While a batch waits, the changes coalesce in the row
+//! stores' feeds, so a hidden window, which acknowledges nothing since the webview acks on an
+//! animation frame, costs no more memory than its rows and no wake-ups, and the next batch
+//! carries everything.
 //!
 //! The rows come from a [`Source`]: a hub subscription, or rows made from
 //! one, such as a release list's.
@@ -27,22 +24,17 @@
 //! at most [`FIRST_ANSWER`], so that the first order is the true one.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Mutex;
 
 use futures::FutureExt;
-use tokio::sync::Notify;
-use tokio::time::{Instant, MissedTickBehavior, sleep_until};
-use tokio_util::task::AbortOnDropHandle;
+use tokio::time::{Instant, sleep_until};
 use twigo_ipc::{IpcError, ListBatch, ViewState};
-use twigo_panic::contain;
 
+use crate::flush::{Batches, Running};
 use crate::hub::{Shown, Subscription};
 use crate::metrics::{FIRST_ANSWER, INTERVAL, Opening, Reader};
 use crate::table::Row;
 use crate::view::{QueryView, Shape, Spec};
-
-pub const FLUSH: Duration = Duration::from_millis(50);
 
 /// What a list reads of the rows it shows.
 pub trait Source: Send + 'static {
@@ -68,24 +60,16 @@ impl Source for Subscription<Row> {
 
 /// A running list: dropping it ends its task and its subscription.
 pub struct Batcher {
-    control: Arc<Control>,
-    _task: AbortOnDropHandle<()>,
-}
-
-#[derive(Default)]
-struct Control {
-    pending: Mutex<Pending>,
-    wake: Notify,
+    running: Running<Pending>,
+    /// The number of the newest view change kept, whether it waits or the task took it.
+    newest_view: Mutex<u32>,
 }
 
 /// What the webview asked for since the task last looked.
 #[derive(Default)]
 struct Pending {
     window: Option<Window>,
-    acked: Option<u32>,
     view: Option<(u32, Shape)>,
-    /// The number of the newest view change kept, whether it waits or the task took it.
-    newest_view: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -105,30 +89,22 @@ impl Batcher {
         metrics: Option<Opening>,
         send: impl FnMut(ListBatch) -> bool + Send + 'static,
     ) -> Self {
-        let control = Arc::new(Control::default());
-        let task = AbortOnDropHandle::new(tokio::spawn(serve(
-            item,
-            source,
-            spec,
-            metrics,
-            Arc::clone(&control),
-            send,
-        )));
         Self {
-            control,
-            _task: task,
+            running: Running::spawn(item, Run::new(source, spec, metrics), send),
+            newest_view: Mutex::new(0),
         }
     }
 
     /// The rows from `start` up to `end`, exclusive, flushed without
     /// waiting for the interval once nothing is unacknowledged.
     pub fn set_window(&self, start: u32, end: u32, metrics: bool) {
-        self.control.pending.lock().expect("batcher lock").window = Some(Window {
-            start,
-            end,
-            metrics,
+        self.running.ask(|pending| {
+            pending.window = Some(Window {
+                start,
+                end,
+                metrics,
+            });
         });
-        self.control.wake.notify_one();
     }
 
     /// Changes the view part of the query to `shape`, which batches reflect from the next one
@@ -136,19 +112,17 @@ impl Batcher {
     /// together with the last of them. A change numbered no higher than one already kept came
     /// late, since commands reach the core in no set order, and is dropped.
     pub fn set_view(&self, view: u32, shape: Shape) {
-        let mut pending = self.control.pending.lock().expect("batcher lock");
-        if view <= pending.newest_view {
+        let mut newest = self.newest_view.lock().expect("batcher lock");
+        if view <= *newest {
             return;
         }
-        pending.newest_view = view;
-        pending.view = Some((view, shape));
-        drop(pending);
-        self.control.wake.notify_one();
+        *newest = view;
+        self.running
+            .ask(|pending| pending.view = Some((view, shape)));
     }
 
     pub fn ack(&self, seq: u32) {
-        self.control.pending.lock().expect("batcher lock").acked = Some(seq);
-        self.control.wake.notify_one();
+        self.running.ack(seq);
     }
 }
 
@@ -170,85 +144,42 @@ impl FirstOrder {
     }
 }
 
-/// Runs the list; if it panics, its last batch changes nothing but the
-/// state, which says why, and nothing starts it again.
-async fn serve(
-    item: &'static str,
-    source: impl Source,
-    spec: Spec,
+struct Run<S> {
+    source: S,
+    view: QueryView,
     opening: Option<Opening>,
-    control: Arc<Control>,
-    mut send: impl FnMut(ListBatch) -> bool,
-) {
-    let (mut seq, mut view, mut total) = (0, 0, 0);
-    let mut tell = |batch: ListBatch| {
-        (seq, view, total) = (batch.seq, batch.view, batch.total);
-        send(batch)
-    };
-    if contain(item, run(source, spec, opening, control, &mut tell))
-        .await
-        .is_ok()
-    {
-        return;
-    }
-    send(ListBatch {
-        seq: seq + 1,
-        view,
-        total,
-        columns: None,
-        window: None,
-        upserts: Vec::new(),
-        status: ViewState::Error {
-            error: IpcError::panicked("this list"),
-        },
-        parts: None,
-        counts: None,
-        groups: None,
-        metrics: None,
-    });
+    metrics: Option<Reader>,
+    range: Option<(u32, u32)>,
+    reading: bool,
+    reshaped: Option<(u32, Shape)>,
+    unanswered: Option<Instant>,
+    first_order: FirstOrder,
 }
 
-async fn run(
-    mut source: impl Source,
-    spec: Spec,
-    mut opening: Option<Opening>,
-    control: Arc<Control>,
-    mut send: impl FnMut(ListBatch) -> bool,
-) {
-    let mut metrics: Option<Reader> = None;
-    let mut view = QueryView::new(spec);
-    let mut interval = tokio::time::interval(FLUSH);
-    interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut unacked = None;
-    let mut windowed = false;
-    let mut range: Option<(u32, u32)> = None;
-    let mut moved = false;
-    let mut asked: Option<(u32, Shape)> = None;
-    let mut reading = false;
-    let mut unanswered: Option<Instant> = None;
-    let mut first_order = FirstOrder::default();
-    loop {
-        let ticked = tokio::select! {
-            _ = interval.tick(), if unacked.is_none() => true,
-            () = control.wake.notified() => false,
-            () = sleep_until(unanswered.unwrap_or_else(Instant::now)), if unanswered.is_some() => {
-                if let Some(metrics) = &mut metrics {
-                    metrics.want(HashSet::new());
-                }
-                unanswered = None;
-                false
-            }
-        };
-        let (window, acked, reshaped) = {
-            let mut pending = control.pending.lock().expect("batcher lock");
-            (
-                pending.window.take(),
-                pending.acked.take(),
-                pending.view.take(),
-            )
-        };
-        if reshaped.is_some() {
-            asked = reshaped;
+impl<S: Source> Run<S> {
+    fn new(source: S, spec: Spec, opening: Option<Opening>) -> Self {
+        Self {
+            source,
+            view: QueryView::new(spec),
+            opening,
+            metrics: None,
+            range: None,
+            reading: false,
+            reshaped: None,
+            unanswered: None,
+            first_order: FirstOrder::default(),
+        }
+    }
+}
+
+impl<S: Source> Batches for Run<S> {
+    type Asked = Pending;
+    type Batch = ListBatch;
+
+    fn take(&mut self, Pending { window, view }: Pending) -> bool {
+        let mut moved = false;
+        if view.is_some() {
+            self.reshaped = view;
             moved = true;
         }
         if let Some(Window {
@@ -257,34 +188,48 @@ async fn run(
             metrics: read,
         }) = window
         {
-            view.set_window(start, end);
-            reading = read;
-            windowed = true;
-            moved |= range != Some((start, end));
-            range = Some((start, end));
+            self.view.set_window(start, end);
+            self.reading = read;
+            moved |= self.range != Some((start, end));
+            self.range = Some((start, end));
         }
-        if acked.is_some() && acked == unacked {
-            unacked = None;
-            unanswered = None;
+        moved
+    }
+
+    fn ready(&self) -> bool {
+        self.range.is_some()
+    }
+
+    fn acked(&mut self) {
+        self.unanswered = None;
+    }
+
+    async fn wake(&mut self) {
+        let Some(at) = self.unanswered else {
+            return std::future::pending().await;
+        };
+        sleep_until(at).await;
+        if let Some(metrics) = &mut self.metrics {
+            metrics.want(HashSet::new());
         }
-        if !windowed || unacked.is_some() || !(ticked || moved) {
-            continue;
-        }
-        moved = false;
-        if let Some(pending) = &mut opening
+        self.unanswered = None;
+    }
+
+    async fn batch(&mut self, seq: u32) -> Option<ListBatch> {
+        if let Some(pending) = &mut self.opening
             && let Some(reader) = pending.now_or_never()
         {
-            metrics = Some(reader);
-            opening = None;
+            self.metrics = Some(reader);
+            self.opening = None;
         }
-        if let Some(metrics) = &metrics {
-            view.set_api(metrics.api());
+        if let Some(metrics) = &self.metrics {
+            self.view.set_api(metrics.api());
         }
-        let reshaped = asked.is_some();
-        let all = match asked.take() {
+        let reshaped = self.reshaped.is_some();
+        let all = match self.reshaped.take() {
             Some((number, shape)) => {
-                first_order = FirstOrder::default();
-                view.reshape(number, shape)
+                self.first_order = FirstOrder::default();
+                self.view.reshape(number, shape)
             }
             None => false,
         };
@@ -292,37 +237,43 @@ async fn run(
             delta,
             status,
             parts,
-        } = source.drain_shown(all);
-        view.apply(delta);
+        } = self.source.drain_shown(all);
+        self.view.apply(delta);
         let mut settled = true;
-        if let Some(metrics) = &mut metrics {
-            if source.resolved() {
-                view.resolved();
+        if let Some(metrics) = &mut self.metrics {
+            if self.source.resolved() {
+                self.view.resolved();
             }
-            metrics.want(view.wants(reading));
+            metrics.want(self.view.wants(self.reading));
             if reshaped {
                 metrics.ask_again();
             }
             let (answered, update) = metrics.read();
             settled = answered;
-            view.samples(update);
-            view.sample_entered(|namespace, name| metrics.sample(namespace, name));
+            self.view.samples(update);
+            self.view
+                .sample_entered(|namespace, name| metrics.sample(namespace, name));
         }
-        if first_order.holds(&view, settled) {
-            continue;
+        if self.first_order.holds(&self.view, settled) {
+            return None;
         }
-        if let Some(batch) = view.batch(status, parts) {
-            first_order.shown |= batch.total > 0;
-            unacked = Some(batch.seq);
-            unanswered = metrics
-                .as_ref()
-                .filter(|metrics| !metrics.wants().is_empty())
-                .map(|_| Instant::now() + INTERVAL);
-            if !send(batch) {
-                return;
-            }
-            interval.reset();
-        }
+        let batch = self.view.batch(seq, status, parts)?;
+        self.first_order.shown |= batch.total > 0;
+        self.unanswered = self
+            .metrics
+            .as_ref()
+            .filter(|metrics| !metrics.wants().is_empty())
+            .map(|_| Instant::now() + INTERVAL);
+        Some(batch)
+    }
+
+    fn ended(&mut self, seq: u32, _asked: &mut Pending) -> ListBatch {
+        self.view.ended(
+            seq,
+            ViewState::Error {
+                error: IpcError::panicked("this list"),
+            },
+        )
     }
 }
 
@@ -331,8 +282,10 @@ mod metered;
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
 
+    use crate::flush::FLUSH;
     use tokio::sync::mpsc;
     use tokio::time::{Instant, sleep};
     use twigo_ipc::{ErrorCode, Gvr, ListQuery, Part, PartState, Parts, Sort, ViewState};
@@ -507,21 +460,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn flushes_at_most_every_fifty_milliseconds() {
-        let mut rig = rig().await;
-        let (mut last, _) = rig.until_total(1).await;
-        for n in 2..=40 {
-            rig.fake.add("pods", Some("a"), &format!("p{n}"));
-            sleep(Duration::from_millis(5)).await;
-            while let Ok((at, batch)) = rig.batches.try_recv() {
-                assert!(at - last >= FLUSH, "{:?} after the last", at - last);
-                last = at;
-                rig.batcher.ack(batch.seq);
-            }
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn sends_nothing_more_until_the_batch_is_acknowledged() {
         let mut rig = rig().await;
         let (_, ready) = rig.until_total(1).await;
@@ -538,72 +476,6 @@ mod tests {
         assert_eq!(coalesced.seq, unacked.seq + 1);
         assert_eq!(coalesced.total, 10, "every change since, in one batch");
         assert_eq!(coalesced.upserts.len(), 8);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_late_ack_flushes_at_once_and_the_next_tick_waits_its_interval() {
-        let mut rig = rig().await;
-        rig.until_total(1).await;
-        rig.fake.add("pods", Some("a"), "p2");
-        let (_, unacked) = rig.next().await;
-        rig.fake.add("pods", Some("a"), "p3");
-        sleep(FLUSH * 3 + Duration::from_millis(20)).await;
-        let acked = Instant::now();
-        rig.batcher.ack(unacked.seq);
-        let (at, late) = rig.next().await;
-        assert_eq!(at, acked);
-        rig.fake.add("pods", Some("a"), "p4");
-        rig.batcher.ack(late.seq);
-        let (next, _) = rig.next().await;
-        assert!(next - at >= FLUSH, "{:?} after the late one", next - at);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_window_change_on_a_late_ack_leaves_no_tick_owed() {
-        let mut rig = rig().await;
-        rig.until_total(1).await;
-        rig.fake.add("pods", Some("a"), "p2");
-        let (_, unacked) = rig.next().await;
-        rig.batcher.set_window(0, 50, false);
-        sleep(FLUSH * 3 + Duration::from_millis(20)).await;
-        rig.batcher.ack(unacked.seq);
-        let (at, moved) = rig.next().await;
-        rig.fake.add("pods", Some("a"), "p3");
-        rig.batcher.ack(moved.seq);
-        let (next, _) = rig.next().await;
-        assert!(next - at >= FLUSH, "{:?} after the moved one", next - at);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn an_unacknowledged_list_is_not_woken_before_the_ack() {
-        let (_fake, _hub, subscription, spec) = subscribed().await;
-        let control = Arc::new(Control::default());
-        let (sender, mut batches) = mpsc::unbounded_channel();
-        let mut task = Box::pin(run(
-            subscription,
-            spec,
-            None,
-            Arc::clone(&control),
-            move |batch| sender.send(batch).is_ok(),
-        ));
-        let polls = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&polls);
-        let _running = tokio::spawn(std::future::poll_fn(move |cx| {
-            counted.fetch_add(1, Ordering::Relaxed);
-            task.as_mut().poll(cx)
-        }));
-        control.pending.lock().unwrap().window = Some(Window {
-            start: 0,
-            end: 100,
-            metrics: false,
-        });
-        control.wake.notify_one();
-        batches.recv().await.expect("the first batch");
-        sleep(Duration::from_millis(1)).await;
-
-        let before = polls.load(Ordering::Relaxed);
-        sleep(FLUSH * 10).await;
-        assert_eq!(polls.load(Ordering::Relaxed), before);
     }
 
     #[tokio::test(start_paused = true)]
@@ -630,23 +502,6 @@ mod tests {
         let (at, batch) = rig.next().await;
         assert!(at - ticked >= FLUSH, "{:?}", at - ticked);
         assert_eq!(batch.total, 2);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_window_change_while_unacknowledged_goes_out_with_the_ack() {
-        let mut rig = rig().await;
-        rig.until_total(1).await;
-        rig.fake.add("pods", Some("a"), "p2");
-        let (_, unacked) = rig.next().await;
-        rig.batcher.set_window(1, 2, false);
-        sleep(FLUSH * 3).await;
-        assert!(rig.batches.try_recv().is_err());
-        sleep(Duration::from_millis(10)).await;
-        let acked = Instant::now();
-        rig.batcher.ack(unacked.seq);
-        let (at, batch) = rig.next().await;
-        assert_eq!(at, acked, "at once, not on the next tick");
-        assert_eq!(batch.window.unwrap().start, 1);
     }
 
     fn names(batch: &ListBatch) -> Vec<&str> {
@@ -700,6 +555,7 @@ mod tests {
         let (mut rig, first) = of_four().await;
         assert_eq!(first.view, 0);
 
+        sleep(Duration::from_millis(10)).await;
         let asked = Instant::now();
         rig.batcher.set_view(1, by_name(true));
         let (at, sorted) = rig.next().await;
@@ -717,6 +573,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_view_that_changes_nothing_still_answers_with_its_number() {
         let (mut rig, first) = of_four().await;
+        sleep(Duration::from_millis(10)).await;
         let asked = Instant::now();
         rig.batcher.set_view(1, by_name(false));
         let (at, same) = rig.next().await;

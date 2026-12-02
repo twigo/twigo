@@ -37,7 +37,7 @@ impl Core {
         access.borrow_and_update();
         let current = listed.ipc(&self.policy);
         let policy = Arc::clone(&self.policy);
-        let follower = tokio::spawn(async move {
+        let follower = async move {
             loop {
                 tokio::select! {
                     biased;
@@ -54,8 +54,8 @@ impl Core {
                     return;
                 }
             }
-        });
-        window.follow(Follows::Contexts, Unfollow::task(turn, follower));
+        };
+        window.follow(Follows::Contexts, Unfollow::spawn(turn, follower));
         current
     }
 
@@ -70,15 +70,15 @@ impl Core {
         let turn = window.id().turn();
         let mut problems = twigo_log::problems::watch();
         let current = problems.borrow_and_update().clone();
-        let follower = tokio::spawn(async move {
+        let follower = async move {
             while problems.changed().await.is_ok() {
                 let next = problems.borrow_and_update().clone();
                 if !send(next) {
                     return;
                 }
             }
-        });
-        window.follow(Follows::Problems, Unfollow::task(turn, follower));
+        };
+        window.follow(Follows::Problems, Unfollow::spawn(turn, follower));
         current
     }
 
@@ -95,7 +95,7 @@ impl Core {
     ) {
         let turn = window.id().turn();
         let (core, space) = (Arc::clone(self), space.to_owned());
-        let follower = tokio::spawn(async move {
+        let follower = async move {
             let mut resources = match core.resources(&space).await {
                 Ok(resources) => resources,
                 Err(error) => {
@@ -106,8 +106,8 @@ impl Core {
             while let Some(next) = resources.next().await
                 && send(next)
             {}
-        });
-        window.follow(Follows::Resources, Unfollow::task(turn, follower));
+        };
+        window.follow(Follows::Resources, Unfollow::spawn(turn, follower));
     }
 
     async fn resources(&self, space: &str) -> Result<Resources, IpcError> {

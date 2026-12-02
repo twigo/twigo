@@ -7,7 +7,7 @@ import type {
   Overview,
   Usage,
 } from "./generated";
-import { createMockBackend } from "./mock/testing";
+import { createFrames, createMockBackend, drivenFrames } from "./mock/testing";
 import { ObjectView } from "./object";
 
 const POD: ObjectQuery = {
@@ -82,6 +82,7 @@ function fakeBackend() {
   return {
     backend,
     calls,
+    frames: drivenFrames().frames,
     send: (b: ObjectBatch) => send?.(b),
     resolve: (id: number) => resolve?.(id),
   };
@@ -95,17 +96,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("a batch keeps the parts it does not carry and is acked on the next frame", async () => {
+test("a batch keeps the parts it does not carry", async () => {
   const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, POD, OVERVIEW);
+  const view = new ObjectView(fake.backend, fake.frames, POD, OVERVIEW);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   fake.send(batch(1, { overview: DOCUMENT }));
   fake.send(batch(2, { manifest: "{}" }));
   expect(view.getSnapshot().overview).toBe(DOCUMENT);
   expect(view.getSnapshot().manifest).toBe("{}");
-  await vi.runAllTimersAsync();
-  expect(fake.calls).toContainEqual(["object_ack", { id: 7, seq: 2 }]);
 });
 
 const USAGE: Usage = {
@@ -124,7 +123,10 @@ const USAGE: Usage = {
 
 test("a batch's usage stays until another comes, and goes with a deleted object", async () => {
   const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, POD, { ...OVERVIEW, usage: true });
+  const view = new ObjectView(fake.backend, fake.frames, POD, {
+    ...OVERVIEW,
+    usage: true,
+  });
   fake.resolve(7);
   await vi.runAllTimersAsync();
   expect(view.getSnapshot().usage).toBeUndefined();
@@ -140,7 +142,10 @@ test("a batch's usage stays until another comes, and goes with a deleted object"
 
 test("an absent usage withdraws the usage, as if none had come, until a later batch brings one", async () => {
   const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, POD, { ...OVERVIEW, usage: true });
+  const view = new ObjectView(fake.backend, fake.frames, POD, {
+    ...OVERVIEW,
+    usage: true,
+  });
   fake.resolve(7);
   await vi.runAllTimersAsync();
   fake.send(batch(1, { overview: DOCUMENT, usage: USAGE }));
@@ -165,7 +170,7 @@ test("an absent usage withdraws the usage, as if none had come, until a later ba
 
 test("showing the usage part asks for it, and asks again only when it changes", async () => {
   const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, POD, OVERVIEW);
+  const view = new ObjectView(fake.backend, fake.frames, POD, OVERVIEW);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   view.setAsk({ ...OVERVIEW, usage: true });
@@ -180,31 +185,13 @@ test("showing the usage part asks for it, and asks again only when it changes", 
 
 test("a deleted object drops its document", async () => {
   const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, POD, OVERVIEW);
+  const view = new ObjectView(fake.backend, fake.frames, POD, OVERVIEW);
   fake.resolve(1);
   await vi.runAllTimersAsync();
   fake.send(batch(1, { overview: DOCUMENT }));
   fake.send(batch(2, { exists: false }));
   expect(view.getSnapshot().exists).toBe(false);
   expect(view.getSnapshot().overview).toBeUndefined();
-});
-
-test("parts set before the id arrives go once it does", async () => {
-  const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, POD, OVERVIEW);
-  const shown = { ...OVERVIEW, manifest: true };
-  view.setAsk(shown);
-  expect(fake.calls.some(([command]) => command === "object_set_parts")).toBe(
-    false,
-  );
-  fake.resolve(3);
-  await vi.runAllTimersAsync();
-  expect(fake.calls).toContainEqual([
-    "object_set_parts",
-    { id: 3, parts: shown },
-  ]);
-  view.close();
-  expect(fake.calls).toContainEqual(["object_close", 3]);
 });
 
 test("the mock answers with the recorded pod under the name asked for", async () => {
@@ -214,6 +201,7 @@ test("the mock answers with the recorded pod under the name asked for", async ()
   const [space] = await spaces;
   const view = new ObjectView(
     backend,
+    createFrames(),
     { ...POD, space: space?.id ?? "" },
     OVERVIEW,
   );
@@ -241,29 +229,9 @@ test("the mock answers with the recorded pod under the name asked for", async ()
   expect(view.getSnapshot().related?.owners[0]?.target.kind).toBe("ReplicaSet");
 });
 
-test("a batch that comes before the id is acked once the id does", async () => {
-  const fake = fakeBackend();
-  new ObjectView(fake.backend, POD, OVERVIEW);
-  fake.send(batch(1, { overview: DOCUMENT }));
-  await vi.runAllTimersAsync();
-  expect(fake.calls.some(([command]) => command === "object_ack")).toBe(false);
-  fake.resolve(9);
-  await vi.runAllTimersAsync();
-  expect(fake.calls).toContainEqual(["object_ack", { id: 9, seq: 1 }]);
-});
-
-test("a view closed before its id comes closes the object once it does", async () => {
-  const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, POD, OVERVIEW);
-  view.close();
-  fake.resolve(4);
-  await vi.runAllTimersAsync();
-  expect(fake.calls).toContainEqual(["object_close", 4]);
-});
-
 test("values asked for before the id comes are read once it does", async () => {
   const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, POD, OVERVIEW);
+  const view = new ObjectView(fake.backend, fake.frames, POD, OVERVIEW);
   const read = view.values(["mode"]);
   await vi.runAllTimersAsync();
   expect(fake.calls.some(([command]) => command === "object_values")).toBe(

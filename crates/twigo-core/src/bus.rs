@@ -590,6 +590,10 @@ impl Bus {
             connection,
             clients: Arc::clone(&self.clients),
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an item: the plan runs under contain; a panic ends it `Failed` with `internal.panic` and an `ended` line in the audit log, and it is never retried"
+        )]
         tokio::spawn(async move {
             // A panic ends the plan as failed here, with the undo and the bus
             // entry freed. A plan is never retried: a write must not go out

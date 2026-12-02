@@ -84,6 +84,7 @@ pub(super) fn passed(
     let relock = ends.reaches_in().then(|| {
         let (done, ending) = (CancellationToken::new(), ended.clone());
         let watching = done.clone();
+        #[expect(clippy::disallowed_methods, reason = "the wait runs under contain, and a panic of it cancels the connection too, so it fails closed; the guard `done` ends the task")]
         tokio::spawn(async move {
             tokio::select! {
                 () = watching.cancelled() => {}

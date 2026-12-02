@@ -5,6 +5,7 @@ import type {
   Context,
 } from "@twigo/protocol";
 import { Changes } from "../changes";
+import { newest, Watch } from "../watch";
 
 /** The contexts the backend's catalog lists, and the kubeconfig files it could not read, following its changes (ARCHITECTURE 5.5). */
 export class Catalog {
@@ -35,16 +36,13 @@ export class Catalog {
   }
 
   async watch(): Promise<void> {
-    const first = await this.backend.subscribe(
-      "contexts_watch",
-      null,
+    const watch = new Watch<Listed>(
+      (on) => this.backend.subscribe("contexts_watch", null, on),
       (next) => {
         this.#set(next);
       },
     );
-    // Tauri sends channel messages apart from the command's response, so a
-    // change may arrive first; it is the newer list.
-    if (this.#contexts === undefined) this.#set(first);
+    this.#set(newest(await watch.start()));
   }
 
   #set({ contexts, failures }: Listed): void {

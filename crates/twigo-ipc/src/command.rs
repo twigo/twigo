@@ -1,8 +1,11 @@
 //! The commands the webview invokes. Each Tauri command takes its request as
 //! the `request` argument, a subscription also its channel as `channel`, and
-//! returns `Result<Response, IpcError>`. Every invoke names the page it comes
-//! from in the [`PageId::HEADER`], which a command bound to a page answers
-//! `window.gone` for unless it names the page its window shows now.
+//! returns `Result<Response, IpcError>`. Every invoke but `page_id` names the
+//! page it comes from in the [`PageId::HEADER`], which a command bound to a
+//! page answers `window.gone` for unless it names the page its window shows
+//! now, and its number in that page in the
+//! [`SEND_HEADER`](crate::SEND_HEADER), which the shell answers
+//! `command.repeated` for once the page has sent it.
 
 use ts_rs::TS;
 

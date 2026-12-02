@@ -19,11 +19,9 @@ use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt};
-use tokio::sync::{Notify, Semaphore};
-use tokio::time::MissedTickBehavior;
-use tokio_util::task::AbortOnDropHandle;
-use twigo_cache::batcher::FLUSH;
+use tokio::sync::Semaphore;
 use twigo_cache::discovery::Resources;
+use twigo_cache::flush::{Batches, Running};
 use twigo_cache::hub::{Delta, Hub, Subscription};
 use twigo_cache::store::RowKey;
 use twigo_cache::table::Row;
@@ -31,7 +29,6 @@ use twigo_helm::{Page, Stored, Summary};
 use twigo_ipc::{
     Discovered, ErrorCode, IpcError, ReleaseBatch, ReleaseParts, Resource, RevisionLine, ViewState,
 };
-use twigo_panic::contain;
 
 use super::fetch::{self, AT_ONCE, Failed};
 use super::reads::{Reads, Stamp};
@@ -48,15 +45,10 @@ pub(crate) struct Opened {
     context: Arc<str>,
     namespace: Arc<str>,
     name: Arc<str>,
-    control: Arc<Control>,
-    _task: AbortOnDropHandle<()>,
-}
-
-#[derive(Default)]
-struct Control {
-    pending: Mutex<Pending>,
-    wake: Notify,
-    shown: Mutex<Option<ShownPage>>,
+    /// What the webview asked for since the task last looked: the revision pinned and the parts
+    /// it shows.
+    running: Running<Option<(Option<u32>, ReleaseParts)>>,
+    shown: Arc<Mutex<Option<ShownPage>>>,
 }
 
 /// The page an open release shows, which a Reveal reads.
@@ -66,13 +58,6 @@ pub(crate) struct ShownPage {
     /// The uid of the Secret it was decoded from.
     pub secret: Option<Box<str>>,
     pub page: Arc<Page>,
-}
-
-/// What the webview asked for since the task last looked.
-#[derive(Default)]
-struct Pending {
-    view: Option<(Option<u32>, ReleaseParts)>,
-    acked: Option<u32>,
 }
 
 /// Where an open release lives, and who it is.
@@ -92,26 +77,25 @@ impl Opened {
         discovery: Discovery,
         send: impl FnMut(ReleaseBatch) -> bool + Send + 'static,
     ) -> Self {
-        let control = Arc::new(Control::default());
         let (context, namespace, name) = (
             target.context.as_str().into(),
             target.namespace.as_str().into(),
             target.name.as_str().into(),
         );
-        let task = AbortOnDropHandle::new(tokio::spawn(serve(
+        let shown = Arc::default();
+        let open = Open::new(
             target,
             secrets,
             (revision, parts),
             Served::new(discovery),
-            Arc::clone(&control),
-            send,
-        )));
+            Arc::clone(&shown),
+        );
         Self {
             context,
             namespace,
             name,
-            control,
-            _task: task,
+            running: Running::spawn(ITEM, open, send),
+            shown,
         }
     }
 
@@ -129,78 +113,16 @@ impl Opened {
 
     /// The page shown, none while it shows no page.
     pub(crate) fn shown(&self) -> Option<ShownPage> {
-        self.control.shown.lock().expect("release lock").clone()
+        self.shown.lock().expect("release lock").clone()
     }
 
     pub(crate) fn set_view(&self, revision: Option<u32>, parts: ReleaseParts) {
-        self.control.pending.lock().expect("release lock").view = Some((revision, parts));
-        self.control.wake.notify_one();
+        self.running.ask(|asked| *asked = Some((revision, parts)));
     }
 
     pub(crate) fn ack(&self, seq: u32) {
-        self.control.pending.lock().expect("release lock").acked = Some(seq);
-        self.control.wake.notify_one();
+        self.running.ack(seq);
     }
-}
-
-/// Runs the release; if it panics, its last batch changes nothing but the
-/// state, which says why, and nothing starts it again.
-async fn serve(
-    target: Target,
-    secrets: Subscription<Row>,
-    view: (Option<u32>, ReleaseParts),
-    served: Served,
-    control: Arc<Control>,
-    mut send: impl FnMut(ReleaseBatch) -> bool,
-) {
-    let (mut seq, mut exists, mut revision, mut latest, mut previous) =
-        (0, false, None, None, None);
-    let mut tell = |batch: ReleaseBatch| {
-        (seq, exists, revision, latest, previous) = (
-            batch.seq,
-            batch.exists,
-            batch.revision,
-            batch.latest,
-            batch.previous,
-        );
-        send(batch)
-    };
-    let ran = contain(
-        ITEM,
-        run(
-            target,
-            secrets,
-            view,
-            served,
-            Arc::clone(&control),
-            &mut tell,
-        ),
-    )
-    .await;
-    if ran.is_ok() {
-        return;
-    }
-    *control
-        .shown
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    send(ReleaseBatch {
-        seq: seq + 1,
-        status: ViewState::Error {
-            error: IpcError::panicked("this release's editor"),
-        },
-        exists,
-        revision,
-        latest,
-        previous,
-        problem: None,
-        overview: None,
-        notes: None,
-        description: None,
-        values: None,
-        manifest: None,
-        history: None,
-    });
 }
 
 /// What the space's discovery serves, as the overview reads it: nothing
@@ -275,152 +197,187 @@ struct Dirty {
     history: bool,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one loop that holds the editor's state, as an open object's does"
-)]
-async fn run(
+/// An open release's task: the revisions its Secrets hold, the fetches under way and what it
+/// shows of them.
+struct Open {
     target: Target,
     secrets: Subscription<Row>,
-    (mut pinned, mut parts): (Option<u32>, ReleaseParts),
-    mut served: Served,
-    control: Arc<Control>,
-    mut send: impl FnMut(ReleaseBatch) -> bool,
-) {
-    let mut interval = tokio::time::interval(FLUSH);
-    interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let permits = Arc::new(Semaphore::new(AT_ONCE));
-    let mut fetching: FuturesUnordered<BoxFuture<'static, Answer>> = FuturesUnordered::new();
-    let mut landed: Vec<Answer> = Vec::new();
-    let mut revisions: BTreeMap<u32, Revision> = BTreeMap::new();
-    let mut placed: HashMap<RowKey, u32> = HashMap::new();
-    let mut pages: Reads<(), Shown> = Reads::default();
-    // The wanted revision Helm no longer keeps, said until a page lands.
-    let mut gone: Option<(u32, IpcError)> = None;
-    let mut lines: Reads<u32, RevisionLine> = Reads::default();
-    let mut newest: Reads<(), Decoded> = Reads::default();
-    let mut dirty = Dirty {
-        page: true,
-        values: true,
-        manifest: true,
-        history: true,
-    };
-    let mut sent: Option<Sent> = None;
-    let mut seq = 0;
-    let mut unacked = None;
-    loop {
-        let ticked = tokio::select! {
-            _ = interval.tick() => true,
-            () = control.wake.notified() => false,
-            () = served.changed() => {
-                dirty.page = true;
-                false
-            }
-            Some(answer) = fetching.next(), if !fetching.is_empty() => {
-                landed.push(answer);
-                false
-            }
-        };
-        let Pending { view, acked } =
-            std::mem::take(&mut *control.pending.lock().expect("release lock"));
-        if let Some((revision, asked)) = view {
-            dirty.page |= asked.overview && !parts.overview;
-            dirty.values |= asked.values && !parts.values;
-            dirty.manifest |= asked.manifest && !parts.manifest;
-            dirty.history |= asked.history && !parts.history;
-            pinned = revision;
-            parts = asked;
-        }
-        if acked.is_some() && acked == unacked {
-            unacked = None;
-        }
-        if unacked.is_some() || !ticked {
-            continue;
-        }
+    pinned: Option<u32>,
+    parts: ReleaseParts,
+    served: Served,
+    shown: Arc<Mutex<Option<ShownPage>>>,
+    permits: Arc<Semaphore>,
+    fetching: FuturesUnordered<BoxFuture<'static, Answer>>,
+    landed: Vec<Answer>,
+    revisions: BTreeMap<u32, Revision>,
+    placed: HashMap<RowKey, u32>,
+    pages: Reads<(), Shown>,
+    /// The wanted revision Helm no longer keeps, said until a page lands.
+    gone: Option<(u32, IpcError)>,
+    lines: Reads<u32, RevisionLine>,
+    newest: Reads<(), Decoded>,
+    dirty: Dirty,
+    sent: Option<Sent>,
+}
 
-        let status = secrets.state();
-        let (upserted, removed, reset) = match secrets.drain() {
+impl Open {
+    fn new(
+        target: Target,
+        secrets: Subscription<Row>,
+        (pinned, parts): (Option<u32>, ReleaseParts),
+        served: Served,
+        shown: Arc<Mutex<Option<ShownPage>>>,
+    ) -> Self {
+        Self {
+            target,
+            secrets,
+            pinned,
+            parts,
+            served,
+            shown,
+            permits: Arc::new(Semaphore::new(AT_ONCE)),
+            fetching: FuturesUnordered::new(),
+            landed: Vec::new(),
+            revisions: BTreeMap::new(),
+            placed: HashMap::new(),
+            pages: Reads::default(),
+            gone: None,
+            lines: Reads::default(),
+            newest: Reads::default(),
+            dirty: Dirty {
+                page: true,
+                values: true,
+                manifest: true,
+                history: true,
+            },
+            sent: None,
+        }
+    }
+}
+
+impl Batches for Open {
+    type Asked = Option<(Option<u32>, ReleaseParts)>;
+    type Batch = ReleaseBatch;
+
+    fn take(&mut self, asked: Self::Asked) -> bool {
+        if let Some((revision, asked)) = asked {
+            self.dirty.page |= asked.overview && !self.parts.overview;
+            self.dirty.values |= asked.values && !self.parts.values;
+            self.dirty.manifest |= asked.manifest && !self.parts.manifest;
+            self.dirty.history |= asked.history && !self.parts.history;
+            self.pinned = revision;
+            self.parts = asked;
+        }
+        false
+    }
+
+    async fn wake(&mut self) {
+        tokio::select! {
+            () = self.served.changed() => self.dirty.page = true,
+            Some(answer) = self.fetching.next(), if !self.fetching.is_empty() => {
+                self.landed.push(answer);
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one function that holds the editor's state, as an open object's does"
+    )]
+    async fn batch(&mut self, seq: u32) -> Option<ReleaseBatch> {
+        let status = self.secrets.state();
+        let (upserted, removed, reset) = match self.secrets.drain() {
             Delta::Reset { rows, .. } => (rows, Vec::new(), true),
             Delta::Changed { upserted, removed } => (upserted, removed, false),
         };
         if reset {
-            revisions.clear();
-            placed.clear();
-            pages.relisted();
-            lines.relisted();
-            newest.relisted();
+            self.revisions.clear();
+            self.placed.clear();
+            self.pages.relisted();
+            self.lines.relisted();
+            self.newest.relisted();
         }
         for key in &removed {
-            if let Some(revision) = placed.remove(key) {
-                revisions.remove(&revision);
+            if let Some(revision) = self.placed.remove(key) {
+                self.revisions.remove(&revision);
             }
         }
         for row in upserted {
             let key = RowKey::of(&row.meta);
-            if let Some(revision) = placed.remove(&key) {
-                revisions.remove(&revision);
+            if let Some(revision) = self.placed.remove(&key) {
+                self.revisions.remove(&revision);
             }
-            if let Some(revision) = revision_of(&row, &target.name) {
-                placed.insert(key, revision);
+            if let Some(revision) = revision_of(&row, &self.target.name) {
+                self.placed.insert(key, revision);
                 let stamp = Stamp::of(&row.meta);
-                revisions.insert(revision, Revision { row, stamp });
+                self.revisions.insert(revision, Revision { row, stamp });
             }
         }
 
-        let latest = revisions.keys().next_back().copied();
-        let wanted = pinned.or(latest);
-        let wanted_held = wanted.and_then(|revision| revisions.get(&revision));
-        pages.retain(|()| wanted_held.is_some());
+        let latest = self.revisions.keys().next_back().copied();
+        let wanted = self.pinned.or(latest);
+        let wanted_held = wanted.and_then(|revision| self.revisions.get(&revision));
+        self.pages.retain(|()| wanted_held.is_some());
         match wanted.map(|revision| (revision, wanted_held)) {
             Some((revision, Some(held))) => {
-                if pages.ask((), &held.stamp) {
-                    fetching.push(page_of(&target, &held.row, revision, held.stamp.clone()));
+                if self.pages.ask((), &held.stamp) {
+                    self.fetching.push(page_of(
+                        &self.target,
+                        &held.row,
+                        revision,
+                        held.stamp.clone(),
+                    ));
                 }
             }
             Some((revision, None)) if latest.is_some() => {
-                if gone.as_ref().is_none_or(|(at, _)| *at != revision) {
+                if self.gone.as_ref().is_none_or(|(at, _)| *at != revision) {
                     let error = IpcError::new(
                         ErrorCode::HelmRevisionGone,
                         format!(
                             "Helm no longer keeps revision {revision} of {}",
-                            target.name
+                            self.target.name
                         ),
                     );
-                    gone = Some((revision, error));
+                    self.gone = Some((revision, error));
                 }
             }
-            _ => gone = None,
+            _ => self.gone = None,
         }
         let newest_row =
-            latest.and_then(|latest| revisions.get(&latest).map(|held| (latest, held)));
-        newest.retain(|()| newest_row.is_some());
+            latest.and_then(|latest| self.revisions.get(&latest).map(|held| (latest, held)));
+        self.newest.retain(|()| newest_row.is_some());
         if let Some((latest, held)) = newest_row
             && wanted != Some(latest)
-            && parts.overview
-            && newest.ask((), &held.stamp)
+            && self.parts.overview
+            && self.newest.ask((), &held.stamp)
         {
-            fetching.push(newest_of(&target, &held.row, held.stamp.clone()));
+            self.fetching
+                .push(newest_of(&self.target, &held.row, held.stamp.clone()));
         }
         // Taken after this tick's asks, so that one for a revision no longer
         // wanted is not.
-        for answer in landed.drain(..) {
+        for answer in self.landed.drain(..) {
             match answer {
                 Answer::Page(revision, stamp, page) => {
                     let kept = !matches!(page, Err(Failed::Request(..)));
-                    if pages.answered((), stamp, page, |page| Shown { revision, page }) && kept {
-                        gone = None;
-                        dirty.page = true;
-                        dirty.values = true;
-                        dirty.manifest = true;
+                    if self
+                        .pages
+                        .answered((), stamp, page, |page| Shown { revision, page })
+                        && kept
+                    {
+                        self.gone = None;
+                        self.dirty.page = true;
+                        self.dirty.values = true;
+                        self.dirty.manifest = true;
                     }
                 }
                 Answer::Line(revision, stamp, line) => {
-                    lines.answered(revision, stamp, line, |line| {
+                    self.lines.answered(revision, stamp, line, |line| {
                         line.unwrap_or_else(|error| undecoded(revision, UNREADABLE, Some(error)))
                     });
                 }
                 Answer::Latest(stamp, decoded) => {
-                    newest.answered((), stamp, decoded, |decoded| {
+                    self.newest.answered((), stamp, decoded, |decoded| {
                         decoded.map_err(|error| error.code)
                     });
                 }
@@ -428,11 +385,11 @@ async fn run(
         }
         // A failure of the request for the wanted revision's Secret as it
         // stands, which withdraws the page shown.
-        let page_failing = wanted_held.and_then(|held| pages.failure(&(), &held.stamp));
+        let page_failing = wanted_held.and_then(|held| self.pages.failure(&(), &held.stamp));
         // So that no Reveal reads a Secret that is gone while the next page
         // is fetched.
-        let shown = pages.get(&()).filter(|(stamp, _)| {
-            revisions
+        let shown = self.pages.get(&()).filter(|(stamp, _)| {
+            self.revisions
                 .values()
                 .any(|held| stamp.same_secret(&held.stamp))
         });
@@ -446,7 +403,7 @@ async fn run(
         let page = shown
             .filter(|_| page_failing.is_none())
             .and_then(|(stamp, shown)| shown.page.as_ref().ok().map(|page| (stamp, shown, page)));
-        *control.shown.lock().expect("release lock") = page.map(|(stamp, shown, page)| ShownPage {
+        *self.shown.lock().expect("release lock") = page.map(|(stamp, shown, page)| ShownPage {
             revision: shown.revision,
             secret: stamp.uid().map(Into::into),
             page: Arc::clone(page),
@@ -469,57 +426,62 @@ async fn run(
                 Known::of(&held.stamp, paged, page_failing)
             }
             Some((_, held)) => {
-                let decoded = newest
+                let decoded = self
+                    .newest
                     .get(&())
                     .map(|(stamp, decoded)| (stamp, decoded.as_ref().map_err(|code| *code)));
-                Known::of(&held.stamp, decoded, newest.failure(&(), &held.stamp))
+                Known::of(&held.stamp, decoded, self.newest.failure(&(), &held.stamp))
             }
         };
 
-        if parts.history {
-            lines.retain(|revision| revisions.contains_key(revision));
-            for (&revision, held) in &revisions {
-                if pages.asking(&(), &held.stamp) || !lines.wants(&revision, &held.stamp) {
+        if self.parts.history {
+            self.lines
+                .retain(|revision| self.revisions.contains_key(revision));
+            for (&revision, held) in &self.revisions {
+                if self.pages.asking(&(), &held.stamp) || !self.lines.wants(&revision, &held.stamp)
+                {
                     continue;
                 }
                 match shown {
                     Some((stamp, Shown { page: Ok(page), .. })) if *stamp == held.stamp => {
-                        lines.keep(revision, held.stamp.clone(), twigo_helm::line(page));
+                        self.lines
+                            .keep(revision, held.stamp.clone(), twigo_helm::line(page));
                     }
                     _ => {
-                        lines.ask(revision, &held.stamp);
-                        fetching.push(line_of(
-                            &target,
+                        self.lines.ask(revision, &held.stamp);
+                        self.fetching.push(line_of(
+                            &self.target,
                             &held.row,
                             revision,
                             held.stamp.clone(),
-                            &permits,
+                            &self.permits,
                         ));
                     }
                 }
             }
         } else {
-            lines.clear();
+            self.lines.clear();
         }
 
         let printed = newest_row
             .map(|(latest, held)| {
-                printed(&cells(&target.name, Some(latest), &held.row.meta, &known).0)
+                printed(&cells(&self.target.name, Some(latest), &held.row.meta, &known).0)
             })
             .unwrap_or_default();
         let header_read = known.read();
-        let deployed = revisions
+        let deployed = self
+            .revisions
             .iter()
             .rev()
             .find(|(_, held)| held.row.meta.label("status") == Some("deployed"))
             .map(|(&revision, _)| revision);
-        let history = parts.history.then(|| {
-            revisions
+        let history = self.parts.history.then(|| {
+            self.revisions
                 .iter()
                 .rev()
                 .map(|(&revision, held)| {
-                    let failed = lines.failure(&revision, &held.stamp).cloned();
-                    match lines.get(&revision) {
+                    let failed = self.lines.failure(&revision, &held.stamp).cloned();
+                    match self.lines.get(&revision) {
                         Some((stamp, line)) if *stamp == held.stamp => line.clone(),
                         Some((stamp, line)) if stamp.same_secret(&held.stamp) => RevisionLine {
                             status: held.row.meta.label("status").unwrap_or_default().to_owned(),
@@ -535,42 +497,49 @@ async fn run(
                 })
                 .collect::<Vec<_>>()
         });
-        let revision = match (page_failing, &gone) {
+        let revision = match (page_failing, &self.gone) {
             (Some(_), _) => wanted,
             (None, Some((revision, _))) => Some(*revision),
             (None, None) => shown.map(|(_, shown)| shown.revision),
         };
         let now = Sent {
             status,
-            exists: !revisions.is_empty(),
+            exists: !self.revisions.is_empty(),
             revision,
             latest,
             previous: revision
-                .filter(|revision| revisions.contains_key(revision))
+                .filter(|revision| self.revisions.contains_key(revision))
                 .and_then(|revision| {
-                    revisions
+                    self.revisions
                         .range(..revision)
                         .next_back()
                         .map(|(&previous, _)| previous)
                 }),
-            problem: match (page_failing, &gone) {
+            problem: match (page_failing, &self.gone) {
                 (Some(error), _) | (None, Some((_, error))) => Some(error.clone()),
                 (None, None) => shown.and_then(|(_, shown)| shown.page.as_ref().err().cloned()),
             },
             header: (printed, deployed),
             history,
         };
-        let header_changed = sent.as_ref().is_none_or(|sent| sent.header != now.header);
-        let overview_due = parts.overview
+        let header_changed = self
+            .sent
+            .as_ref()
+            .is_none_or(|sent| sent.header != now.header);
+        let overview_due = self.parts.overview
             && page.is_some()
             && !rewritten
             && header_read
-            && (dirty.page || header_changed);
-        let values_due = parts.values && page.is_some() && dirty.values;
-        let manifest_due = parts.manifest && page.is_some() && dirty.manifest;
+            && (self.dirty.page || header_changed);
+        let values_due = self.parts.values && page.is_some() && self.dirty.values;
+        let manifest_due = self.parts.manifest && page.is_some() && self.dirty.manifest;
         let history_due = now.history.is_some()
-            && (dirty.history || sent.as_ref().is_none_or(|sent| sent.history != now.history));
-        let state_due = sent.as_ref().is_none_or(|sent| {
+            && (self.dirty.history
+                || self
+                    .sent
+                    .as_ref()
+                    .is_none_or(|sent| sent.history != now.history));
+        let state_due = self.sent.as_ref().is_none_or(|sent| {
             (
                 &sent.status,
                 sent.exists,
@@ -588,15 +557,14 @@ async fn run(
             )
         });
         if !(state_due || overview_due || values_due || manifest_due || history_due) {
-            continue;
+            return None;
         }
-        seq += 1;
         let (overview, notes, description) = match page.filter(|_| overview_due) {
             Some(page) => {
                 let release = twigo_helm::Release {
                     printed: &now.header.0,
                     deployed: now.header.1,
-                    resources: &served.resources,
+                    resources: &self.served.resources,
                 };
                 (
                     Some(twigo_helm::overview(page, &release)),
@@ -623,14 +591,41 @@ async fn run(
                 .map(|page| page.manifest().clone()),
             history: now.history.clone().filter(|_| history_due),
         };
-        dirty.page &= !overview_due;
-        dirty.values &= !parts.values;
-        dirty.manifest &= !parts.manifest;
-        dirty.history &= !parts.history;
-        sent = Some(now);
-        unacked = Some(seq);
-        if !send(batch) {
-            return;
+        self.dirty.page &= !overview_due;
+        self.dirty.values &= !self.parts.values;
+        self.dirty.manifest &= !self.parts.manifest;
+        self.dirty.history &= !self.parts.history;
+        self.sent = Some(now);
+        Some(batch)
+    }
+
+    fn ended(&mut self, seq: u32, _asked: &mut Self::Asked) -> ReleaseBatch {
+        *self
+            .shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        let (exists, revision, latest, previous) = self
+            .sent
+            .as_ref()
+            .map_or((false, None, None, None), |sent| {
+                (sent.exists, sent.revision, sent.latest, sent.previous)
+            });
+        ReleaseBatch {
+            seq,
+            status: ViewState::Error {
+                error: IpcError::panicked("this release's editor"),
+            },
+            exists,
+            revision,
+            latest,
+            previous,
+            problem: None,
+            overview: None,
+            notes: None,
+            description: None,
+            values: None,
+            manifest: None,
+            history: None,
         }
     }
 }

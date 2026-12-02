@@ -1,32 +1,28 @@
 //! Open objects (ARCHITECTURE 3.6, 4.3): an Object upstream for each, and
 //! while their views show them its events and the objects it owns. The
 //! object is described into the Overview document and sent in batches with
-//! flow control, as lists are (3.5): one task per open object flushes on a
-//! 50 ms interval and keeps at most one batch unacknowledged.
+//! flow control, as lists are (3.5), by the flush kernel.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
 use serde_json::Value;
-use tokio::sync::{Notify, mpsc};
-use tokio::time::MissedTickBehavior;
-use tokio_util::task::AbortOnDropHandle;
-use twigo_cache::batcher::FLUSH;
+use tokio::sync::mpsc;
+use twigo_cache::flush::{Batches, Running};
 use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;
 use twigo_cache::request::{Selectors, field_value};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
-use twigo_describe::{Fact, Found, Input, Need, Printed};
+use twigo_describe::{Fact, Found, Input, Need, Printed, absent, usage, waiting};
 use twigo_ipc::{
     Block, ErrorCode, EventList, IpcError, MetricsState, ObjectBatch, ObjectEvent, ObjectParts,
     ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
 use twigo_kinds::EVENTS;
-use twigo_panic::contain;
 
-use crate::usage::{absent, usage, waiting};
+use crate::usage::{figures, subject};
 
 #[cfg(test)]
 thread_local! {
@@ -37,24 +33,13 @@ thread_local! {
 /// An open object: dropping it ends its task and its upstreams.
 pub struct Opened {
     context: Arc<str>,
-    control: Arc<Control>,
-    _task: AbortOnDropHandle<()>,
+    /// What the webview asked for since the task last looked: the parts it shows.
+    running: Running<Option<ObjectParts>>,
+    latest: Arc<Latest>,
 }
 
-#[derive(Default)]
-struct Control {
-    pending: Mutex<Pending>,
-    wake: Notify,
-    /// The object as last listed, for the values a view asks for.
-    latest: Mutex<Option<Arc<Object>>>,
-}
-
-/// What the webview asked for since the task last looked.
-#[derive(Default)]
-struct Pending {
-    parts: Option<ObjectParts>,
-    acked: Option<u32>,
-}
+/// The object as last listed, for the values a view asks for.
+type Latest = Mutex<Option<Arc<Object>>>;
 
 /// Where an open object lives.
 pub(crate) struct Target {
@@ -71,21 +56,13 @@ impl Opened {
         metrics: Option<Opening>,
         send: impl FnMut(ObjectBatch) -> bool + Send + 'static,
     ) -> Self {
-        let control = Arc::new(Control::default());
         let context = target.context.as_str().into();
-        let task = AbortOnDropHandle::new(tokio::spawn(serve(
-            hub,
-            target,
-            object,
-            parts,
-            metrics,
-            Arc::clone(&control),
-            send,
-        )));
+        let latest = Arc::new(Latest::default());
+        let open = Open::new(hub, target, object, parts, metrics, Arc::clone(&latest));
         Self {
             context,
-            control,
-            _task: task,
+            running: Running::spawn("object", open, send),
+            latest,
         }
     }
 
@@ -96,17 +73,15 @@ impl Opened {
 
     /// The object as last listed, read when asked, after it closes too.
     pub(crate) fn reading(&self) -> Reading {
-        Reading(Arc::clone(&self.control))
+        Reading(Arc::clone(&self.latest))
     }
 
     pub fn set_parts(&self, parts: ObjectParts) {
-        self.control.pending.lock().expect("object lock").parts = Some(parts);
-        self.control.wake.notify_one();
+        self.running.ask(|asked| *asked = Some(parts));
     }
 
     pub fn ack(&self, seq: u32) {
-        self.control.pending.lock().expect("object lock").acked = Some(seq);
-        self.control.wake.notify_one();
+        self.running.ack(seq);
     }
 
     /// The values of a ConfigMap's keys: None for a key it lacks or holds
@@ -118,11 +93,11 @@ impl Opened {
 
 /// An open object's latest listing.
 #[derive(Clone)]
-pub(crate) struct Reading(Arc<Control>);
+pub(crate) struct Reading(Arc<Latest>);
 
 impl Reading {
     pub(crate) fn json(&self) -> Result<Value, IpcError> {
-        let latest = self.0.latest.lock().expect("object lock").clone();
+        let latest = self.0.lock().expect("object lock").clone();
         let object = latest
             .ok_or_else(|| IpcError::new(ErrorCode::ObjectNotListed, "the object is not listed"))?;
         serde_json::from_str(object.json.get()).map_err(|error| {
@@ -291,11 +266,17 @@ impl Used {
     /// The answer's usage, else what is known without one: a stale API's `unavailable`, then the
     /// failure the scope ended in last, else that the figures are waited for.
     fn said(&self, kind: Kind, object: &Value) -> Usage {
+        let subject = subject(kind);
         match (self.answered, self.stale, self.remembered) {
-            (true, _, _) => usage(kind, object, self.sample.as_deref(), self.state),
-            (false, true, _) => usage(kind, object, None, MetricsState::Unavailable),
-            (false, false, Some(refused)) => usage(kind, object, None, refused),
-            (false, false, None) => waiting(kind, object),
+            (true, _, _) => usage(
+                subject,
+                object,
+                self.sample.as_deref().map(figures).as_ref(),
+                self.state,
+            ),
+            (false, true, _) => usage(subject, object, None, MetricsState::Unavailable),
+            (false, false, Some(refused)) => usage(subject, object, None, refused),
+            (false, false, None) => waiting(subject, object),
         }
     }
 }
@@ -318,115 +299,102 @@ struct Held {
     found: Option<Found>,
 }
 
-/// Runs the object; if it panics, its last batch changes nothing but the
-/// state, which says why, and nothing starts it again.
-async fn serve(
+struct Open {
     hub: Hub,
     target: Target,
     object: Subscription<Object>,
     parts: ObjectParts,
     opening: Option<Opening>,
-    control: Arc<Control>,
-    mut send: impl FnMut(ObjectBatch) -> bool,
-) {
-    let (mut seq, mut exists) = (0, false);
-    let mut tell = |batch: ObjectBatch| {
-        (seq, exists) = (batch.seq, batch.exists);
-        send(batch)
-    };
-    if contain(
-        "object",
-        run(hub, target, object, parts, opening, control, &mut tell),
-    )
-    .await
-    .is_ok()
-    {
-        return;
-    }
-    send(ObjectBatch {
-        seq: seq + 1,
-        status: ViewState::Error {
-            error: IpcError::panicked("this object's page"),
-        },
-        exists,
-        overview: None,
-        manifest: None,
-        events: None,
-        related: None,
-        usage: None,
-    });
+    latest: Arc<Latest>,
+    metrics: Option<Reader>,
+    status: Option<ViewState>,
+    exists: bool,
+    dirty: Dirty,
+    current: Option<Arc<Object>>,
+    parsed: Option<Value>,
+    columns: Option<Arc<[Column]>>,
+    around: Option<Around>,
+    events: EventList,
+    related: Related,
+    facts: Vec<Fact>,
+    last_lines: LastLines,
+    used: Used,
 }
 
-async fn run(
-    hub: Hub,
-    target: Target,
-    object: Subscription<Object>,
-    mut parts: ObjectParts,
-    mut opening: Option<Opening>,
-    control: Arc<Control>,
-    mut send: impl FnMut(ObjectBatch) -> bool,
-) {
-    let mut metrics: Option<Reader> = None;
-    let mut interval = tokio::time::interval(FLUSH);
-    interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut seq = 0;
-    let mut unacked = None;
-    let mut status: Option<ViewState> = None;
-    let mut dirty = Dirty::all();
-    let mut current: Option<Arc<Object>> = None;
-    let mut parsed: Option<Value> = None;
-    let mut columns: Option<Arc<[Column]>> = None;
-    let mut around: Option<Around> = None;
-    let mut events = EventList::default();
-    let mut related = Related::default();
-    let mut facts: Vec<Fact> = Vec::new();
-    let mut last_lines = LastLines::new();
-    let mut used = Used::new();
-    loop {
-        let ticked = tokio::select! {
-            _ = interval.tick() => true,
-            () = control.wake.notified() => false,
-            Some((key, line)) = last_lines.read.recv() => {
-                last_lines.lines.insert(key, line);
-                dirty.overview = true;
-                false
-            }
-        };
-        let Pending {
-            parts: asked,
-            acked,
-        } = std::mem::take(&mut *control.pending.lock().expect("object lock"));
-        if let Some(asked) = asked {
-            dirty.overview |= asked.overview && !parts.overview;
-            dirty.manifest |= asked.manifest && !parts.manifest;
-            dirty.events |= asked.events && !parts.events;
-            dirty.related |= asked.related && !parts.related;
-            dirty.usage |= asked.usage && !parts.usage;
-            parts = asked;
+impl Open {
+    fn new(
+        hub: Hub,
+        target: Target,
+        object: Subscription<Object>,
+        parts: ObjectParts,
+        opening: Option<Opening>,
+        latest: Arc<Latest>,
+    ) -> Self {
+        Self {
+            hub,
+            target,
+            object,
+            parts,
+            opening,
+            latest,
+            metrics: None,
+            status: None,
+            exists: false,
+            dirty: Dirty::all(),
+            current: None,
+            parsed: None,
+            columns: None,
+            around: None,
+            events: EventList::default(),
+            related: Related::default(),
+            facts: Vec::new(),
+            last_lines: LastLines::new(),
+            used: Used::new(),
         }
-        if acked.is_some() && acked == unacked {
-            unacked = None;
-        }
-        if unacked.is_some() || !ticked {
-            continue;
-        }
+    }
+}
 
-        let state = object.state();
-        let changed = match object.drain() {
+impl Batches for Open {
+    type Asked = Option<ObjectParts>;
+    type Batch = ObjectBatch;
+
+    fn take(&mut self, asked: Option<ObjectParts>) -> bool {
+        if let Some(asked) = asked {
+            self.dirty.overview |= asked.overview && !self.parts.overview;
+            self.dirty.manifest |= asked.manifest && !self.parts.manifest;
+            self.dirty.events |= asked.events && !self.parts.events;
+            self.dirty.related |= asked.related && !self.parts.related;
+            self.dirty.usage |= asked.usage && !self.parts.usage;
+            self.parts = asked;
+        }
+        false
+    }
+
+    async fn wake(&mut self) {
+        let Some((key, line)) = self.last_lines.read.recv().await else {
+            return std::future::pending().await;
+        };
+        self.last_lines.lines.insert(key, line);
+        self.dirty.overview = true;
+    }
+
+    async fn batch(&mut self, seq: u32) -> Option<ObjectBatch> {
+        let state = self.object.state();
+        let changed = match self.object.drain() {
             Delta::Reset {
                 rows,
                 columns: read,
             } => {
-                columns = read.or_else(|| object.columns());
-                current = rows.into_iter().next();
+                self.columns = read.or_else(|| self.object.columns());
+                self.current = rows.into_iter().next();
                 true
             }
             Delta::Changed { upserted, removed } => {
                 if let Some(last) = upserted.into_iter().last() {
-                    current = Some(last);
+                    self.current = Some(last);
                     true
                 } else if !removed.is_empty() {
-                    current = None;
+                    self.current = None;
                     true
                 } else {
                     false
@@ -434,54 +402,58 @@ async fn run(
             }
         };
         if changed {
-            columns = object.columns().or(columns);
-            *control.latest.lock().expect("object lock") = current.clone();
+            self.columns = self.object.columns().or(self.columns.take());
+            *self.latest.lock().expect("object lock") = self.current.clone();
             #[cfg(test)]
             PARSES.with(|parses| parses.set(parses.get() + 1));
-            parsed = current
+            self.parsed = self
+                .current
                 .as_deref()
                 .and_then(|object| serde_json::from_str(object.json.get()).ok());
-            dirty = Dirty {
-                events: dirty.events,
-                related: dirty.related,
+            self.dirty = Dirty {
+                events: self.dirty.events,
+                related: self.dirty.related,
                 ..Dirty::all()
             };
         }
 
-        let wants_events = parts.overview || parts.events;
-        let uid = current.as_ref().and_then(|object| object.meta.uid.clone());
-        if around.as_ref().map(|held| &held.uid) != uid.as_ref() {
-            around = None;
-            events = EventList::default();
-            related = Related::default();
-            facts = Vec::new();
-            dirty.overview = true;
-            dirty.events = true;
-            dirty.related = true;
+        let wants_events = self.parts.overview || self.parts.events;
+        let uid = self
+            .current
+            .as_ref()
+            .and_then(|object| object.meta.uid.clone());
+        if self.around.as_ref().map(|held| &held.uid) != uid.as_ref() {
+            self.around = None;
+            self.events = EventList::default();
+            self.related = Related::default();
+            self.facts = Vec::new();
+            self.dirty.overview = true;
+            self.dirty.events = true;
+            self.dirty.related = true;
         }
-        if let (Some(uid), Some(json)) = (&uid, &parsed) {
-            let held = around.get_or_insert_with(|| Around {
+        if let (Some(uid), Some(json)) = (&uid, &self.parsed) {
+            let held = self.around.get_or_insert_with(|| Around {
                 uid: uid.clone(),
                 events: None,
                 owned: None,
                 facts: None,
             });
             if wants_events && held.events.is_none() {
-                held.events = events_of(&hub, &target, json, uid).ok();
+                held.events = events_of(&self.hub, &self.target, json, uid).ok();
             } else if !wants_events && held.events.is_some() {
                 held.events = None;
             }
-            if parts.related && held.owned.is_none() {
-                held.owned = Some(owned_of(&hub, &target, json).await);
-            } else if !parts.related {
+            if self.parts.related && held.owned.is_none() {
+                held.owned = Some(owned_of(&self.hub, &self.target, json).await);
+            } else if !self.parts.related {
                 held.owned = None;
             }
             if let Some(subscription) = &held.events {
                 let unavailable = subscription.state().refusal();
                 let whole = subscription.listed();
                 if drained(subscription)
-                    || unavailable != events.unavailable
-                    || whole != events.listed
+                    || unavailable != self.events.unavailable
+                    || whole != self.events.listed
                 {
                     let mut listed: Vec<ObjectEvent> = subscription
                         .items()
@@ -490,19 +462,19 @@ async fn run(
                         .map(|event: Value| twigo_describe::event(&event))
                         .collect();
                     twigo_describe::newest_first(&mut listed);
-                    events = EventList {
+                    self.events = EventList {
                         events: listed,
                         listed: whole,
                         unavailable,
                     };
-                    dirty.overview = true;
-                    dirty.events = true;
+                    self.dirty.overview = true;
+                    self.dirty.events = true;
                 }
             }
-            let wanted = parts.overview.then(|| twigo_describe::needs(json));
-            if let Some(found) = follow_needs(&mut held.facts, wanted, &hub, &target) {
-                facts = found;
-                dirty.overview = true;
+            let wanted = self.parts.overview.then(|| twigo_describe::needs(json));
+            if let Some(found) = follow_needs(&mut held.facts, wanted, &self.hub, &self.target) {
+                self.facts = found;
+                self.dirty.overview = true;
             }
             let owned = held.owned.as_deref().unwrap_or_default();
             let mut owned_changed = false;
@@ -512,77 +484,92 @@ async fn run(
             let owned_unavailable = owned
                 .iter()
                 .find_map(|(_, subscription)| subscription.state().refusal());
-            if owned_changed || changed || owned_unavailable != related.unavailable {
-                related = Related {
-                    owners: owners(json, target.namespace.as_deref()),
-                    owned: owned_by(owned, uid, target.namespace.as_deref()),
+            if owned_changed || changed || owned_unavailable != self.related.unavailable {
+                self.related = Related {
+                    owners: owners(json, self.target.namespace.as_deref()),
+                    owned: owned_by(owned, uid, self.target.namespace.as_deref()),
                     unavailable: owned_unavailable,
                 };
-                dirty.related = true;
+                self.dirty.related = true;
             }
         }
 
-        if let Some(pending) = &mut opening
+        if let Some(pending) = &mut self.opening
             && let Some(reader) = pending.now_or_never()
         {
-            metrics = Some(reader);
-            opening = None;
+            self.metrics = Some(reader);
+            self.opening = None;
         }
-        if let Some(reader) = &mut metrics {
-            dirty.usage |= used.read(reader, current.as_deref(), parts.usage);
+        if let Some(reader) = &mut self.metrics {
+            self.dirty.usage |= self
+                .used
+                .read(reader, self.current.as_deref(), self.parts.usage);
         }
-        let usage_shown = parts.usage && used.served;
-        let usage_withdrawn = parts.usage && used.offered && !used.api;
-        let status_changed = status.as_ref() != Some(&state);
+        let usage_shown = self.parts.usage && self.used.served;
+        let usage_withdrawn = self.parts.usage && self.used.offered && !self.used.api;
+        let status_changed = self.status.as_ref() != Some(&state);
         let due = status_changed
-            || (parts.overview && dirty.overview)
-            || (parts.manifest && dirty.manifest)
-            || (parts.events && dirty.events)
-            || (parts.related && dirty.related)
-            || (usage_shown && dirty.usage)
+            || (self.parts.overview && self.dirty.overview)
+            || (self.parts.manifest && self.dirty.manifest)
+            || (self.parts.events && self.dirty.events)
+            || (self.parts.related && self.dirty.related)
+            || (usage_shown && self.dirty.usage)
             || usage_withdrawn;
         if !due {
-            continue;
+            return None;
         }
-        seq += 1;
-        let printed = match (&current, &columns) {
+        let printed = match (&self.current, &self.columns) {
             (Some(object), Some(columns)) => printed(columns, &object.cells),
             _ => Vec::new(),
         };
-        let used_by = metrics.as_ref().map(Reader::kind);
+        let used_by = self.metrics.as_ref().map(Reader::kind);
         let shown = Shown {
-            parts,
-            dirty: &dirty,
-            object: parsed.as_ref(),
+            parts: self.parts,
+            dirty: &self.dirty,
+            object: self.parsed.as_ref(),
             printed: &printed,
-            events: &events,
-            related: &related,
-            facts: &facts,
+            events: &self.events,
+            related: &self.related,
+            facts: &self.facts,
             usage: if usage_withdrawn {
                 Some(absent())
             } else {
                 used_by
-                    .zip(parsed.as_ref())
-                    .filter(|_| usage_shown && dirty.usage)
-                    .map(|(kind, object)| used.said(kind, object))
+                    .zip(self.parsed.as_ref())
+                    .filter(|_| usage_shown && self.dirty.usage)
+                    .map(|(kind, object)| self.used.said(kind, object))
             },
         };
         let mut batch = shown.batch(seq, state.clone());
         if let Some(sent) = &batch.usage {
-            used.offered = sent.state != MetricsState::Absent;
+            self.used.offered = sent.state != MetricsState::Absent;
         }
-        if let (Some(overview), Some(json), Some(uid)) = (&mut batch.overview, &parsed, &uid) {
-            last_lines.fill(overview, json, uid, &hub, &target);
+        if let (Some(overview), Some(json), Some(uid)) = (&mut batch.overview, &self.parsed, &uid) {
+            self.last_lines
+                .fill(overview, json, uid, &self.hub, &self.target);
         }
-        dirty.overview &= !parts.overview;
-        dirty.manifest &= !parts.manifest;
-        dirty.events &= !parts.events;
-        dirty.related &= !parts.related;
-        dirty.usage &= !usage_shown;
-        status = Some(state);
-        unacked = Some(seq);
-        if !send(batch) {
-            return;
+        self.dirty.overview &= !self.parts.overview;
+        self.dirty.manifest &= !self.parts.manifest;
+        self.dirty.events &= !self.parts.events;
+        self.dirty.related &= !self.parts.related;
+        self.dirty.usage &= !usage_shown;
+        self.status = Some(state);
+        self.exists = batch.exists;
+        Some(batch)
+    }
+
+    fn ended(&mut self, seq: u32, _asked: &mut Option<ObjectParts>) -> ObjectBatch {
+        ObjectBatch {
+            seq,
+            status: ViewState::Error {
+                error: IpcError::panicked("this object's page"),
+            },
+            exists: self.exists,
+            overview: None,
+            manifest: None,
+            events: None,
+            related: None,
+            usage: None,
         }
     }
 }
@@ -658,6 +645,10 @@ impl LastLines {
                 let sent = self.sent.clone();
                 let running = status(pod, &logs.container)
                     .is_some_and(|status| status["state"]["running"].is_object());
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "uncontained: a panic leaves that container's last line empty; only the log shows it"
+                )]
                 tokio::spawn(async move {
                     let line = last_line(&hub, &context, &namespace, &name, &key.1, running).await;
                     // The object may have closed meanwhile.
@@ -1052,24 +1043,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_open_object_is_parsed_when_it_changes_and_not_while_it_rests() {
-        let fake = twigo_cache::fake::Fake::default();
-        fake.add("pods", Some("a"), "p1");
-        let (hub, _clients) = fake.hub(twigo_kube::client::Budgets::default());
-        let object = hub
-            .object(
-                "kind-test",
-                twigo_kinds::PODS.resource(),
-                Some("a".to_owned()),
-                "p1",
-            )
-            .unwrap();
+        let (fake, (hub, _clients), object) = listed_object();
         let (sender, mut batches) = mpsc::unbounded_channel();
         let opened = Opened::spawn(
-            hub.clone(),
-            Target {
-                context: "kind-test".to_owned(),
-                namespace: Some("a".to_owned()),
-            },
+            hub,
+            target(),
             object,
             ObjectParts {
                 overview: true,
@@ -1103,11 +1081,14 @@ mod tests {
         assert_eq!(rest(&mut batches).await, listed + 1);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn an_object_that_panics_ends_with_a_batch_that_says_so_after_those_it_sent() {
+    fn listed_object() -> (
+        twigo_cache::fake::Fake,
+        (Hub, Arc<twigo_kube::client::Clients>),
+        Subscription<Object>,
+    ) {
         let fake = twigo_cache::fake::Fake::default();
         fake.add("pods", Some("a"), "p1");
-        let (hub, _clients) = fake.hub(twigo_kube::client::Budgets::default());
+        let (hub, clients) = fake.hub(twigo_kube::client::Budgets::default());
         let object = hub
             .object(
                 "kind-test",
@@ -1116,28 +1097,108 @@ mod tests {
                 "p1",
             )
             .unwrap();
+        (fake, (hub, clients), object)
+    }
+
+    fn target() -> Target {
+        Target {
+            context: "kind-test".to_owned(),
+            namespace: Some("a".to_owned()),
+        }
+    }
+
+    const SHOWN: ObjectParts = ObjectParts {
+        overview: true,
+        manifest: true,
+        events: true,
+        related: true,
+        usage: false,
+    };
+
+    const HIDDEN: ObjectParts = ObjectParts {
+        overview: false,
+        manifest: false,
+        events: false,
+        related: false,
+        usage: false,
+    };
+
+    #[tokio::test(start_paused = true)]
+    async fn a_part_shown_again_goes_again() {
+        let (_fake, (hub, _clients), object) = listed_object();
+        let (sender, mut batches) = mpsc::unbounded_channel();
+        let opened = Opened::spawn(hub, target(), object, SHOWN, None, move |batch| {
+            sender.send(batch).is_ok()
+        });
+        let mut settle = async || {
+            let mut sent = Vec::new();
+            while let Ok(Some(batch)) =
+                tokio::time::timeout(std::time::Duration::from_secs(1), batches.recv()).await
+            {
+                opened.ack(batch.seq);
+                sent.push(batch);
+            }
+            sent
+        };
+        settle().await;
+        opened.set_parts(HIDDEN);
+        settle().await;
+        opened.set_parts(SHOWN);
+        let again = settle().await;
+        assert!(
+            again.iter().any(|batch| batch.manifest.is_some())
+                && again.iter().any(|batch| batch.related.is_some()),
+            "{again:?}"
+        );
+
+        opened.set_parts(ObjectParts {
+            overview: false,
+            ..SHOWN
+        });
+        settle().await;
+        opened.set_parts(SHOWN);
+        let again = settle().await;
+        assert!(again.iter().any(|batch| batch.overview.is_some()));
+
+        opened.set_parts(ObjectParts {
+            events: false,
+            ..SHOWN
+        });
+        settle().await;
+        opened.set_parts(SHOWN);
+        let again = settle().await;
+        assert!(again.iter().any(|batch| batch.events.is_some()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_last_line_that_is_read_sends_the_overview_again() {
+        let (_fake, (hub, _clients), object) = listed_object();
+        let mut open = Open::new(hub, target(), object, SHOWN, None, Arc::default());
+        open.dirty = Dirty::default();
+        let key: Previous = ("5c2f".into(), "api".to_owned(), 3);
+        open.last_lines
+            .sent
+            .send((key.clone(), Some("panic: boom".to_owned())))
+            .unwrap();
+        open.wake().await;
+        assert!(open.dirty.overview);
+        assert_eq!(
+            open.last_lines.lines.get(&key),
+            Some(&Some("panic: boom".to_owned()))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_object_that_panics_ends_with_a_batch_that_says_so_after_those_it_sent() {
+        let (_fake, (hub, _clients), object) = listed_object();
         let opening: Opening = Box::pin(async {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             panic!("a metrics bug")
         });
         let (sender, mut batches) = mpsc::unbounded_channel();
-        let opened = Opened::spawn(
-            hub.clone(),
-            Target {
-                context: "kind-test".to_owned(),
-                namespace: Some("a".to_owned()),
-            },
-            object,
-            ObjectParts {
-                overview: false,
-                manifest: false,
-                events: false,
-                related: false,
-                usage: false,
-            },
-            Some(opening),
-            move |batch| sender.send(batch).is_ok(),
-        );
+        let opened = Opened::spawn(hub, target(), object, HIDDEN, Some(opening), move |batch| {
+            sender.send(batch).is_ok()
+        });
         let mut sent = Vec::new();
         let last = loop {
             let batch = batches.recv().await.unwrap();

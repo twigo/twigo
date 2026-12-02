@@ -14,7 +14,7 @@ import type {
   PartState,
   ViewState,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { createFrames, createMockBackend } from "@twigo/protocol/testing";
 import { StateStore, Workbench, WorkbenchView } from "@twigo/workbench";
 import { openList, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -41,6 +41,7 @@ test("the cluster's version comes once its credential does", async () => {
     "mac",
     { id: "us", keys: {} },
     await StateStore.load(backend, () => undefined),
+    createFrames(),
   );
   registerKube(workbench);
   await act(() =>

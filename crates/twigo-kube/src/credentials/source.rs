@@ -375,6 +375,10 @@ impl Source {
             });
         }
         let source = Arc::clone(self);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "an item: the run is under contain; a panic ends it as `RunError::Panicked` in its outcome"
+        )]
         tokio::spawn(async move {
             let result = twigo_panic::contain(ITEM, source.run(cancelled))
                 .await

@@ -253,7 +253,7 @@ test("an object editor's Logs opens its workload's tab once and focuses it after
 
 async function logsSession() {
   const workbench = await testWorkbench();
-  const tabs = new LogsTabs(workbench.backend);
+  const tabs = new LogsTabs(workbench.backend, workbench.frames);
   const uri = logsUri(DEPLOYMENT);
   const input = parseLogsUri(uri);
   if (!input) throw new Error("no logs URI");
@@ -430,7 +430,7 @@ function published(session: LogsSession) {
 
 async function logsTab() {
   const workbench = await testWorkbench();
-  const tabs = new LogsTabs(workbench.backend);
+  const tabs = new LogsTabs(workbench.backend, workbench.frames);
   registerLogs(workbench, tabs, tabPaths(workbench, { last: () => undefined }));
   render(<WorkbenchView workbench={workbench} />);
   await act(() =>

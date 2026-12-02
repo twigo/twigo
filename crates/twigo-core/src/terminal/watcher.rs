@@ -57,6 +57,10 @@ pub(super) fn watch(
     let dir = source.file.parent().expect("a file in a directory");
     debouncer.watch(dir, RecursiveMode::NonRecursive)?;
     let (followed, told) = (Arc::clone(&source), Arc::clone(&offers));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "left to tokio (ARCHITECTURE 2.1): a panic ends this terminal's kubeconfig watcher, so it offers no more of that file's changes; only the log shows it"
+    )]
     std::thread::Builder::new()
         .name("terminal-kubeconfig".into())
         .spawn(move || follow(&received, &told, &followed, &written, proxied.as_ref()))?;

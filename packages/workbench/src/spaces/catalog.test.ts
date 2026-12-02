@@ -31,7 +31,7 @@ const TWO: Context[] = [
   },
 ];
 
-function backend(early: Context[] | undefined) {
+function backend(early?: Context[]) {
   let send: ((next: Listed) => void) | undefined;
   const fake = {
     invoke: vi.fn(),
@@ -48,7 +48,7 @@ function backend(early: Context[] | undefined) {
 }
 
 test("lists the answer, then each change", async () => {
-  const { fake, send } = backend(undefined);
+  const { fake, send } = backend();
   const catalog = new Catalog(fake);
   expect(catalog.list).toBeUndefined();
   await catalog.watch();

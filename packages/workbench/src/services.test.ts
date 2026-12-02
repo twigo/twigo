@@ -5,7 +5,7 @@ import type {
   Backend,
   KeyboardLayout,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { createFrames, createMockBackend } from "@twigo/protocol/testing";
 import { expect, test, vi } from "vitest";
 import { createWorkbench, type Workbench } from "./services";
 
@@ -40,7 +40,9 @@ const sidebarKey = (workbench: Workbench) =>
 
 test("a layout sent before the watch answers wins over its answer, and later ones follow", async () => {
   const { backend, send } = layoutBackend(DVORAK);
-  const workbench = await act(() => createWorkbench(backend, "mac"));
+  const workbench = await act(() =>
+    createWorkbench(backend, "mac", createFrames()),
+  );
   expect(sidebarKey(workbench)).toBe("KeyN");
   send(US);
   expect(sidebarKey(workbench)).toBe("KeyB");
@@ -73,14 +75,16 @@ test("the window follows the approval broker from startup", async () => {
     lastingMinutes: 15,
     unmarked: false,
   };
-  const workbench = await act(() => createWorkbench(backend, "mac"));
+  const workbench = await act(() =>
+    createWorkbench(backend, "mac", createFrames()),
+  );
   send({ event: "asked", ask });
   expect(workbench.approvals.asks).toEqual([ask]);
 });
 
 test("the window follows the problems of Twigo's own files from the start", async () => {
   const workbench = await act(() =>
-    createWorkbench(createMockBackend("problems"), "mac"),
+    createWorkbench(createMockBackend("problems"), "mac", createFrames()),
   );
   await vi.waitFor(() => {
     expect(workbench.problems.list.map(({ code }) => code)).toEqual([

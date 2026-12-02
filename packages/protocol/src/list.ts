@@ -1,6 +1,6 @@
-import { FrameAcks } from "./acks";
 import type { Backend } from "./backend";
-import { IpcError, toIpcError } from "./error";
+import { IpcError } from "./error";
+import type { Frames } from "./frames";
 import { isHelmList, releaseListQuery } from "./helm";
 import type {
   Cell,
@@ -11,11 +11,11 @@ import type {
   Row,
   RowGroup,
   RowId,
-  SubscriptionId,
   ValueCount,
   ViewState,
 } from "./generated";
 import type { ServedMetrics } from "./metrics";
+import { Stream, type Ask } from "./stream";
 
 export interface ListSnapshot {
   readonly seq: number;
@@ -71,35 +71,30 @@ export function viewOf(query: ListQuery): ViewQuery {
   return { text, columns, sort, countBy, groupBy, values };
 }
 
+interface WindowAsk {
+  readonly start: number;
+  readonly end: number;
+  readonly metrics: boolean;
+}
+
 /**
- * One list subscription as a store for `useSyncExternalStore`. It applies each
- * batch, then acknowledges its seq on the next animation frame, so Rust sends
- * at most one batch per frame and coalesces the rest (ARCHITECTURE 3.5).
+ * One list subscription (ARCHITECTURE 3.4, 3.5), over the stream every
+ * subscription shares.
  *
  * Its view changes in place: `setView` numbers each change and sends it, and
  * the snapshot's `view` is that of the latest batch, so `queryOf` says which
  * query the rows on screen answer until the first batch of a change comes.
  */
-export class ListView {
-  readonly #backend: Backend;
-  readonly #listeners = new Set<() => void>();
-  #snapshot = INITIAL_SNAPSHOT;
-  #id: SubscriptionId | undefined;
-  readonly #acks = new FrameAcks(
-    (id, seq) => this.#backend.invoke("list_ack", { id, seq }),
-    () => this.#closed,
-    (error) => {
-      this.#fail(error);
-    },
-  );
+export class ListView extends Stream<ListBatch, ListSnapshot> {
   #window: [number, number] | undefined;
   #metrics = false;
-  #closed = false;
   /** The queries asked, by view number, from the one the rows on screen answer. */
   readonly #queries = new Map<number, ListQuery>();
-  #asked: number;
+  #asked = 0;
   /** Why Rust refused the latest view, until another is asked: the status batches cannot clear. */
   #refused: IpcError | undefined;
+  readonly #views: Ask<{ view: number; query: ViewQuery }>;
+  readonly #windows: Ask<WindowAsk>;
 
   /**
    * `metrics` is what the list this one replaces last said, which a view of
@@ -108,47 +103,45 @@ export class ListView {
    */
   constructor(
     backend: Backend,
+    frames: Frames,
     query: ListQuery,
     metrics: ServedMetrics | null = null,
   ) {
-    this.#snapshot =
-      metrics === null ? INITIAL_SNAPSHOT : { ...INITIAL_SNAPSHOT, metrics };
-    this.#backend = backend;
-    this.#queries.set(0, query);
-    this.#asked = 0;
-    const onBatch = (batch: ListBatch) => {
-      this.#apply(batch);
-    };
-    (isHelmList(query.gvr)
-      ? backend.subscribe(
-          "helm_list_subscribe",
-          releaseListQuery(query),
-          onBatch,
-        )
-      : backend.subscribe("list_subscribe", query, onBatch)
-    ).then(
-      (id) => {
-        this.#id = id;
-        if (this.#closed) {
-          void this.#backend.invoke("list_unsubscribe", id);
-          return;
-        }
-        if (this.#asked > 0) this.#sendView(this.#asked);
-        if (this.#window) this.#sendWindow(...this.#window);
-        this.#acks.opened(id);
+    super(
+      {
+        open: (onBatch) =>
+          isHelmList(query.gvr)
+            ? backend.subscribe(
+                "helm_list_subscribe",
+                releaseListQuery(query),
+                onBatch,
+              )
+            : backend.subscribe("list_subscribe", query, onBatch),
+        ack: (id, seq) => backend.invoke("list_ack", { id, seq }),
+        close: (id) => backend.invoke("list_unsubscribe", id),
+        what: "list",
       },
-      (error: unknown) => {
-        this.#fail(error);
-      },
+      frames,
+      metrics === null ? INITIAL_SNAPSHOT : { ...INITIAL_SNAPSHOT, metrics },
     );
+    this.#queries.set(0, query);
+    this.#views = this.ask({
+      sent: { view: 0, query: viewOf(query) },
+      same: (a, b) => a.view === b.view,
+      send: (id, { view, query }) =>
+        backend.invoke("list_set_view", { id, view, ...query }),
+      refused: (error, { view }) => {
+        this.#refuse(view, error);
+      },
+    });
+    this.#windows = this.ask<WindowAsk>({
+      sent: undefined,
+      same: (a, b) =>
+        a.start === b.start && a.end === b.end && a.metrics === b.metrics,
+      send: (id, window) =>
+        backend.invoke("list_set_window", { id, ...window }),
+    });
   }
-
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
-  };
-
-  readonly getSnapshot = (): ListSnapshot => this.#snapshot;
 
   /** The query the rows of `view`, a snapshot's, answer. */
   queryOf(view: number): ListQuery | undefined {
@@ -162,25 +155,19 @@ export class ListView {
    */
   setView(view: ViewQuery): void {
     const asked = this.#queries.get(this.#asked);
-    if (
-      this.#closed ||
-      !asked ||
-      JSON.stringify(viewOf(asked)) === JSON.stringify(view)
-    )
+    if (!asked || JSON.stringify(viewOf(asked)) === JSON.stringify(view))
       return;
+    const next = { ...asked, ...view };
     this.#asked++;
-    this.#queries.set(this.#asked, { ...asked, ...view });
+    this.#queries.set(this.#asked, next);
     this.#refused = undefined;
-    if (this.#id !== undefined) this.#sendView(this.#asked);
+    this.#views.set({ view: this.#asked, query: viewOf(next) });
   }
 
   /** The rows from `start` up to `end` (exclusive), overscan included. */
   setWindow(start: number, end: number): void {
-    if (this.#closed) return;
-    const window = this.#window;
-    if (window?.[0] === start && window[1] === end) return;
     this.#window = [start, end];
-    if (this.#id !== undefined) this.#sendWindow(start, end);
+    this.#windows.set({ start, end, metrics: this.#metrics });
   }
 
   /**
@@ -189,53 +176,21 @@ export class ListView {
    * opens a new subscription.
    */
   setMetrics(metrics: boolean): void {
-    if (this.#closed || metrics === this.#metrics) return;
     this.#metrics = metrics;
-    if (this.#id !== undefined && this.#window)
-      this.#sendWindow(...this.#window);
-  }
-
-  close(): void {
-    this.#closed = true;
-    this.#listeners.clear();
-    if (this.#id !== undefined) {
-      void this.#backend.invoke("list_unsubscribe", this.#id);
-    }
-  }
-
-  #sendView(view: number): void {
-    const query = this.#queries.get(view);
-    if (this.#id === undefined || !query) return;
-    this.#backend
-      .invoke("list_set_view", { id: this.#id, view, ...viewOf(query) })
-      .catch((error: unknown) => {
-        this.#refuse(view, error);
+    if (this.#window)
+      this.#windows.set({
+        start: this.#window[0],
+        end: this.#window[1],
+        metrics,
       });
   }
 
-  #sendWindow(start: number, end: number): void {
-    if (this.#id === undefined) return;
-    this.#backend
-      .invoke("list_set_window", {
-        id: this.#id,
-        start,
-        end,
-        metrics: this.#metrics,
-      })
-      .catch((error: unknown) => {
-        this.#fail(error);
-      });
-  }
-
-  #apply(batch: ListBatch): void {
-    if (this.#closed) return;
-    if (batch.metrics === "absent") {
-      this.#fail(
-        new IpcError("internal.ipc", "a list was told metrics are absent"),
-      );
-      return;
-    }
-    const previous = this.#snapshot;
+  protected next(
+    batch: ListBatch,
+    previous: ListSnapshot,
+  ): ListSnapshot | IpcError {
+    if (batch.metrics === "absent")
+      return new IpcError("internal.ipc", "a list was told metrics are absent");
     const ids = batch.window?.ids ?? previous.ids;
     const rows = new Map<RowId, Row>();
     if (batch.window) {
@@ -258,7 +213,7 @@ export class ListView {
     for (const view of this.#queries.keys()) {
       if (view < batch.view) this.#queries.delete(view);
     }
-    this.#publish({
+    return {
       seq: batch.seq,
       view: batch.view,
       total: batch.total,
@@ -274,31 +229,20 @@ export class ListView {
       groups: batch.groups ?? previous.groups,
       changed,
       metrics: batch.metrics ?? previous.metrics,
-    });
-    this.#acks.took(batch.seq);
+    };
   }
 
-  #refuse(view: number, error: unknown): void {
-    if (this.#closed || view !== this.#asked) return;
-    this.#refused = toIpcError(error);
-    this.#publish({
-      ...this.#snapshot,
-      status: { state: "error", error: this.#refused },
-    });
+  protected failed(error: IpcError, previous: ListSnapshot): ListSnapshot {
+    return { ...super.failed(error, previous), parts: ONE_PART };
   }
 
-  #fail(error: unknown): void {
-    if (this.#closed) return;
-    this.#publish({
-      ...this.#snapshot,
-      status: { state: "error", error: toIpcError(error) },
-      parts: ONE_PART,
+  #refuse(view: number, error: IpcError): void {
+    if (view !== this.#asked) return;
+    this.#refused = error;
+    this.publish({
+      ...this.getSnapshot(),
+      status: { state: "error", error },
     });
-  }
-
-  #publish(snapshot: ListSnapshot): void {
-    this.#snapshot = snapshot;
-    for (const listener of this.#listeners) listener();
   }
 }
 

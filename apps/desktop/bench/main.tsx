@@ -2,7 +2,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { registerKube } from "@twigo/kube";
-import { createTauriBackend, toIpcError } from "@twigo/protocol";
+import {
+  animationFrames,
+  createTauriBackend,
+  toIpcError,
+} from "@twigo/protocol";
 import {
   createWorkbench,
   platformOf,
@@ -131,6 +135,7 @@ async function run(container: HTMLElement) {
   const workbench = await createWorkbench(
     probe.backend,
     platformOf(navigator.userAgent),
+    animationFrames,
   );
   registerKube(workbench);
   await installZoom(workbench);

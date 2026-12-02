@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::forward::{Remembered, Saved, SavedForward, SavedForwards, next_id};
 
 fn entry(space: Option<&str>, key: &str, value: &str) -> StateEntry {
     StateEntry {
@@ -19,9 +20,13 @@ fn removal(space: Option<&str>, key: &str) -> StateEntry {
     }
 }
 
+fn opened(path: PathBuf) -> State {
+    State::open_with(path, Duration::from_secs(3600), crate::SECTIONS)
+}
+
 fn store(dir: &tempfile::TempDir) -> (PathBuf, State) {
     let path = dir.path().join("state.json");
-    let state = State::open_with(path.clone(), Duration::from_secs(3600));
+    let state = opened(path.clone());
     (path, state)
 }
 
@@ -40,7 +45,7 @@ fn values_come_back_after_a_restart() {
     state.flush().unwrap();
     drop(state);
 
-    let reopened = State::open(path);
+    let reopened = State::open(path, crate::SECTIONS);
     let snapshot = reopened.snapshot();
     assert_eq!(snapshot.app["parts.sizes"], r#"{"sidebar":300}"#);
     assert_eq!(snapshot.spaces["kind-a"]["namespaces"], r#"["default"]"#);
@@ -82,14 +87,17 @@ fn opening_a_context_twice_gives_one_space() {
 fn the_writer_saves_a_moment_after_a_change() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested").join("state.json");
-    let state = State::open_with(path.clone(), Duration::from_millis(200));
+    let state = State::open_with(path.clone(), Duration::from_millis(200), crate::SECTIONS);
     state.set(vec![entry(None, "key", "1")]).unwrap();
     assert!(!path.exists(), "not before the delay");
     let deadline = Instant::now() + Duration::from_secs(5);
     while !path.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(State::open(path).snapshot().app["key"], "1");
+    assert_eq!(
+        State::open(path, crate::SECTIONS).snapshot().app["key"],
+        "1"
+    );
 }
 
 #[cfg(unix)]
@@ -111,7 +119,7 @@ fn an_unreadable_file_is_set_aside() {
         let path = dir.path().join("state.json");
         std::fs::write(&path, content).unwrap();
         problems::clear(ErrorCode::StateSetAside);
-        let state = State::open(path.clone());
+        let state = State::open(path.clone(), crate::SECTIONS);
         assert!(state.snapshot().app.is_empty());
         assert!(!path.exists());
         assert!(
@@ -143,7 +151,11 @@ fn a_state_that_cannot_be_saved_is_a_problem_until_a_save_works() {
     let dir = tempfile::tempdir().unwrap();
     let blocked = dir.path().join("blocked");
     std::fs::write(&blocked, "").unwrap();
-    let state = State::open_with(blocked.join("state.json"), Duration::from_millis(10));
+    let state = State::open_with(
+        blocked.join("state.json"),
+        Duration::from_millis(10),
+        crate::SECTIONS,
+    );
     problems::clear(ErrorCode::StateUnsaved);
     state.set(vec![entry(None, "key", "1")]).unwrap();
     within_five_seconds("the save never failed", || listed(ErrorCode::StateUnsaved));
@@ -170,7 +182,7 @@ fn a_space_missing_for_ninety_days_of_readings_is_dropped_as_the_store_opens() {
     state.flush().unwrap();
     drop(state);
 
-    let reopen = || State::open_with(path.clone(), Duration::from_secs(3600));
+    let reopen = || opened(path.clone());
     let ids = |state: &State| -> Vec<String> { state.spaces().into_iter().map(|s| s.id).collect() };
     let reopened = reopen();
     assert_eq!(ids(&reopened), ["kind-kept", "kind-back"]);
@@ -180,62 +192,56 @@ fn a_space_missing_for_ninety_days_of_readings_is_dropped_as_the_store_opens() {
     assert_eq!(ids(&reopen()), ["kind-kept"]);
 }
 
-fn forward(id: u32) -> crate::forward::SavedForward {
-    crate::forward::SavedForward {
-        id: twigo_ipc::ForwardId(id),
-        target: twigo_ipc::ForwardTarget {
-            space: "kind-a".to_owned(),
-            gvr: twigo_ipc::Gvr {
-                group: String::new(),
-                version: "v1".to_owned(),
-                resource: "pods".to_owned(),
-            },
-            namespace: "shop".to_owned(),
-            name: "api".to_owned(),
-        },
-        kind: "Pod".to_owned(),
-        port: 8080,
-        port_name: None,
-        app_protocol: None,
-        local: 8080,
-        detour: false,
-        runs: true,
+struct Probe;
+
+const PROBE: &[Registered] = &[Registered::of::<Probe>()];
+
+impl Section for Probe {
+    const KEY: &'static str = "probe";
+    type Value = Vec<String>;
+
+    fn names(value: &Vec<String>, named: &mut Named) {
+        named.namespaces.extend(value.iter().cloned());
     }
 }
 
 #[test]
-fn the_webview_cannot_write_the_forwards_and_they_go_with_their_space() {
+fn the_webview_cannot_write_a_section_and_it_goes_with_its_space() {
     let dir = tempfile::tempdir().unwrap();
-    let (path, state) = store(&dir);
+    let path = dir.path().join("state.json");
+    let open = || State::open_with(path.clone(), Duration::from_secs(3600), PROBE);
+    let state = open();
     state.open_space("kind-a");
     for entry in [
-        entry(Some("kind-a"), FORWARDS, "{}"),
-        entry(None, LAST_FORWARD, "7"),
-        removal(Some("kind-a"), FORWARDS),
+        entry(Some("kind-a"), Probe::KEY, "[]"),
+        entry(None, Probe::KEY, "[]"),
+        removal(Some("kind-a"), Probe::KEY),
     ] {
         let refused = state.set(vec![entry]).unwrap_err();
         assert!(matches!(refused, Error::Reserved(_)), "{refused:?}");
     }
-    assert!(state.forwards("kind-a").forwards.is_empty());
+    assert!(state.section::<Probe>("kind-a").is_empty());
     let refused = state
-        .set_forwards("kind-absent", &crate::forward::Saved::default())
+        .set_section::<Probe>("kind-absent", &Vec::new())
         .unwrap_err();
     assert!(matches!(refused, Error::NoSpace(_)));
 
-    let saved = crate::forward::Saved {
-        forwards: vec![forward(3)],
-        ports: Vec::new(),
-    };
-    state.set_forwards("kind-a", &saved).unwrap();
+    state
+        .set_section::<Probe>("kind-a", &vec!["shop".to_owned()])
+        .unwrap();
     state.flush().unwrap();
     drop(state);
-    let reopened = State::open_with(path.clone(), Duration::from_secs(3600));
-    let kept = reopened.forwards("kind-a");
-    assert_eq!(kept.forwards.len(), 1);
-    assert_eq!(kept.forwards[0].id, twigo_ipc::ForwardId(3));
-    assert!(
-        !reopened.snapshot().spaces["kind-a"][FORWARDS].is_empty(),
-        "the webview reads them"
+    let reopened = open();
+    assert_eq!(reopened.section::<Probe>("kind-a"), ["shop"]);
+    assert_eq!(
+        reopened.snapshot().spaces["kind-a"][Probe::KEY],
+        r#"["shop"]"#,
+        "the webview reads it"
+    );
+    assert_eq!(
+        reopened.named().namespaces,
+        BTreeSet::from(["shop".to_owned()]),
+        "the section says what it names"
     );
 
     let start = Timestamp::now();
@@ -246,26 +252,9 @@ fn the_webview_cannot_write_the_forwards_and_they_go_with_their_space() {
     );
     reopened.flush().unwrap();
     drop(reopened);
-    let dropped = State::open_with(path, Duration::from_secs(3600));
+    let dropped = open();
     assert!(dropped.spaces().is_empty());
-    assert!(dropped.forwards("kind-a").forwards.is_empty());
-}
-
-#[test]
-fn a_forward_id_is_never_given_twice_across_restarts() {
-    let dir = tempfile::tempdir().unwrap();
-    let (path, state) = store(&dir);
-    assert_eq!(state.next_forward_id(0), twigo_ipc::ForwardId(1));
-    assert_eq!(state.next_forward_id(0), twigo_ipc::ForwardId(2));
-    assert_eq!(
-        state.next_forward_id(9),
-        twigo_ipc::ForwardId(10),
-        "past the ids the store holds"
-    );
-    state.flush().unwrap();
-    drop(state);
-    let reopened = State::open_with(path, Duration::from_secs(3600));
-    assert_eq!(reopened.next_forward_id(0), twigo_ipc::ForwardId(11));
+    assert!(dropped.section::<Probe>("kind-a").is_empty());
 }
 
 const KEPT: &str = include_str!("../../tests/kept/state.json");
@@ -283,9 +272,9 @@ fn target(resource: &str, group: &str, name: &str) -> twigo_ipc::ForwardTarget {
     }
 }
 
-fn kept_forwards() -> crate::forward::Saved {
-    crate::forward::Saved {
-        forwards: vec![crate::forward::SavedForward {
+fn kept_forwards() -> Saved {
+    Saved {
+        forwards: vec![SavedForward {
             id: twigo_ipc::ForwardId(3),
             target: target("deployments", "apps", "api"),
             kind: "Deployment".to_owned(),
@@ -296,7 +285,7 @@ fn kept_forwards() -> crate::forward::Saved {
             detour: false,
             runs: true,
         }],
-        ports: vec![crate::forward::Remembered {
+        ports: vec![Remembered {
             target: target("services", "", "web"),
             port: 80,
             local: 8081,
@@ -316,7 +305,7 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("read.json");
     std::fs::write(&path, KEPT).unwrap();
-    let read = State::open_with(path, Duration::from_secs(3600));
+    let read = opened(path);
     let snapshot = read.snapshot();
     assert_eq!(snapshot.app["parts/sizes"], SIZES);
     assert_eq!(snapshot.app["window/zoom"], ZOOM);
@@ -330,8 +319,8 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
         let missing: Vec<_> = data.file.spaces.iter().map(|s| s.missing_since).collect();
         assert_eq!(missing, [None, Some(since)]);
     }
-    assert_eq!(read.forwards("kind-a"), kept_forwards());
-    assert_eq!(read.next_forward_id(0), twigo_ipc::ForwardId(8));
+    assert_eq!(read.section::<SavedForwards>("kind-a"), kept_forwards());
+    assert_eq!(next_id(&read, 0), twigo_ipc::ForwardId(8));
     let named = read.named();
     assert_eq!(
         named.namespaces,
@@ -343,7 +332,7 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
     );
 
     let path = dir.path().join("written.json");
-    let written = State::open_with(path.clone(), Duration::from_secs(3600));
+    let written = opened(path.clone());
     written.open_space("kind-a");
     written.open_space("kind-b");
     written
@@ -354,8 +343,10 @@ fn the_kept_state_reads_to_its_values_and_writes_back_to_its_bytes() {
             entry(Some("kind-b"), "recent", RECENT_BOOKS),
         ])
         .unwrap();
-    written.set_forwards("kind-a", &kept_forwards()).unwrap();
-    assert_eq!(written.next_forward_id(6), twigo_ipc::ForwardId(7));
+    written
+        .set_section::<SavedForwards>("kind-a", &kept_forwards())
+        .unwrap();
+    assert_eq!(next_id(&written, 6), twigo_ipc::ForwardId(7));
     let listed: HashSet<String> = HashSet::from(["kind-a".to_owned()]);
     written.saw(&listed, since);
     written.saw(&listed, saw);
@@ -368,7 +359,7 @@ fn a_key_set_to_no_value_leaves_the_kept_state_without_it_and_the_rest_as_it_was
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.json");
     std::fs::write(&path, KEPT).unwrap();
-    let state = State::open_with(path.clone(), Duration::from_secs(3600));
+    let state = opened(path.clone());
     state
         .set(vec![
             removal(None, "window/zoom"),
@@ -393,7 +384,7 @@ fn a_key_set_to_no_value_leaves_the_kept_state_without_it_and_the_rest_as_it_was
         expected
     );
     assert!(!state.snapshot().app.contains_key("window/zoom"));
-    assert_eq!(state.forwards("kind-a"), kept_forwards());
+    assert_eq!(state.section::<SavedForwards>("kind-a"), kept_forwards());
 
     let refused = state.set(vec![removal(Some("kind-gone"), "namespaces")]);
     assert!(matches!(refused, Err(Error::NoSpace(_))));

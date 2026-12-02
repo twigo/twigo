@@ -90,7 +90,7 @@ function Embedded({
   onOpen: (target: ObjectRef) => void;
   onReopen: () => void;
 }) {
-  const { backend, spaces } = useWorkbench();
+  const { backend, frames, spaces } = useWorkbench();
   const register = useListRegistration(EMBEDDED_KEYS, ["peek", "filter"]);
   const { gvr } = list;
   const countBy = statusColumn(gvr);
@@ -113,11 +113,13 @@ function Embedded({
     groupBy: null,
     values: null,
   };
+  const visible = useVisible();
   const { snapshot, flash, setWindow, setMetrics } = useListView(
     backend,
+    frames,
     query,
+    visible,
   );
-  const visible = useVisible();
   const [element, setElement] = useState<HTMLElement | null>(null);
   // 0 until the first measure, which comes after the first window.
   const width = useWidth(element);

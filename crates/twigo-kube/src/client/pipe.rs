@@ -3,6 +3,8 @@
 //! api client, as ALPN settles it with the API server, and HTTP/1.1 with
 //! upgrades to the sessions client.
 
+#![allow(clippy::disallowed_methods)]
+
 use std::future::{Ready, ready};
 use std::io;
 use std::pin::Pin;

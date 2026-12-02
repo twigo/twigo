@@ -164,6 +164,10 @@ fn idle<R: Runtime>(
         .as_millis();
     let marker = serde_json::json!({ "atMs": at_ms, "seconds": IDLE.as_secs() });
     store(&dir, &name, &marker)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a bench build's timer: a panic ends it, the window stays hidden and the harness's run times out"
+    )]
     std::thread::spawn(move || {
         std::thread::sleep(IDLE);
         if quit {

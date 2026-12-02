@@ -252,6 +252,17 @@ test("a node's pods read nothing while their editor is not shown", async () => {
   expect(reads(invoke)).toBe(false);
 });
 
+test("a node's pods hold the ack of their first batch while their editor is not shown", async () => {
+  const backend = createMockBackend("ready");
+  const invoke = vi.spyOn(backend, "invoke");
+  const acks = () =>
+    invoke.mock.calls.filter(([command]) => command === "list_ack");
+  await shown(NODE_PODS, vi.fn(), new OverviewStates(), backend, false);
+  await settle(30);
+  expect(rows().length).toBeGreaterThan(0);
+  expect(acks()).toEqual([]);
+});
+
 test("a Metrics API that does not answer is said in the header's mark", async () => {
   await shown(
     NODE_PODS,

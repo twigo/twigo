@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend, ReleaseBatch } from "@twigo/protocol";
 import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
 import { ENDS_MS } from "../../../protocol/src/mock/edits";
+import { injecting } from "../../test/inject";
 import { mountKube, openList, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { DWELL_MS } from "../Details";
@@ -118,45 +119,21 @@ test("a value revealed in the inspector is of the release it showed: another rel
   expect(aside().textContent).not.toContain("epsilon-password-r2");
 });
 
-function core(): {
-  backend: Backend;
-  send: (batch: Partial<ReleaseBatch>) => void;
-  opened: () => number;
-} {
-  const mock = createMockBackend("ready");
-  const seen: ReleaseBatch[] = [];
-  let send: ((batch: ReleaseBatch) => void) | undefined;
-  let opened = 0;
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe: ((
-      command: string,
-      request: never,
-      onMessage: (message: unknown) => void,
-    ) => {
-      if (command !== "helm_release_open") {
-        return mock.subscribe(command as never, request, onMessage);
-      }
-      opened++;
-      send = onMessage;
-      return mock.subscribe(
-        command as never,
-        request,
-        (batch: ReleaseBatch) => {
-          seen.push(batch);
-          onMessage(batch);
-        },
-      );
-    }) as Backend["subscribe"],
-  };
+function core() {
+  const stream = injecting<ReleaseBatch>(
+    createMockBackend("ready"),
+    "helm_release_open",
+    "helm_release_ack",
+  );
   return {
-    backend,
-    send: (batch) => {
-      const [base] = seen;
-      if (!base || !send) throw new Error("no release is open");
-      send({ ...base, ...batch });
+    backend: stream.backend,
+    send: (batch: Partial<ReleaseBatch>) => {
+      const [base] = stream.seen;
+      if (!base) throw new Error("no release is open");
+      stream.inject({ ...base, ...batch });
     },
-    opened: () => opened,
+    sent: stream.sent,
+    opened: stream.opened,
   };
 }
 
@@ -194,13 +171,13 @@ test("what was revealed does not come back when the release is uninstalled and i
   expect(page("epsilon").textContent).toContain("password epsilon-password-r2");
 
   act(() => {
-    send({ seq: 50, ...NOTHING_LEFT });
+    send(NOTHING_LEFT);
   });
   await settle(3);
   expect(page("epsilon").textContent).toContain("This release is gone");
 
   act(() => {
-    send({ seq: 51 });
+    send({});
   });
   await settle(3);
   expect(
@@ -389,10 +366,9 @@ test("a revision that Twigo cannot read is a stopped page, whichever of the four
     ["helm.too-large", "invalidInput"],
     ["internal.panic", "internal"],
   ] as const;
-  for (const [at, [code, kind]] of codes.entries()) {
+  for (const [code, kind] of codes) {
     act(() => {
       send({
-        seq: 60 + at,
         problem: { code, kind, message: "" },
         ...NO_PARTS,
       });
@@ -420,7 +396,6 @@ test("a request that failed for the shown revision is no revision that cannot be
   await settle(8);
   act(() => {
     send({
-      seq: 60,
       problem: {
         code: "server.forbidden",
         kind: "forbidden",
@@ -444,7 +419,6 @@ test("a request that failed for the shown revision is no revision that cannot be
 
   act(() => {
     send({
-      seq: 61,
       problem: { code: "connect.refused", kind: "unavailable", message: "" },
       ...NO_PARTS,
     });
@@ -612,13 +586,13 @@ test("the header's Compare with Previous compares with the revision before that 
   const command = "helm.release.compareWithPrevious";
   expect(workbench.commands.enabled(command, lookup())).toBe(true);
   act(() => {
-    send({ seq: 50, previous: null });
+    send({ previous: null });
   });
   await settle(3);
   expect(workbench.commands.enabled(command, lookup())).toBe(false);
 
   act(() => {
-    send({ seq: 51, revision: 3, latest: 3, previous: 1 });
+    send({ revision: 3, latest: 3, previous: 1 });
   });
   await settle(3);
   expect(workbench.commands.enabled(command, lookup())).toBe(true);
@@ -646,7 +620,6 @@ test("History pulses the dot of a revision that waits for Helm to end, uninstall
   await settle(6);
   act(() => {
     send({
-      seq: 70,
       history: [
         line(3, "uninstalling"),
         line(2, "pending-upgrade"),
@@ -733,7 +706,6 @@ test("History draws a line as the list draws a row: the error band where its rev
   await openHistory(backend);
   act(() => {
     send({
-      seq: 90,
       history: [
         { ...line(3, "unreadable"), problem: truncated },
         { ...line(2, "deployed"), problem: forbidden },
@@ -770,7 +742,6 @@ test("the revisions marked in History stay marked when the release moves to a ne
 
   act(() => {
     send({
-      seq: 80,
       revision: 3,
       latest: 3,
       history: [
@@ -791,13 +762,13 @@ test("the revisions marked in History are gone when the release is uninstalled a
   expect(markedRevisions()).toEqual([1]);
 
   act(() => {
-    send({ seq: 81, ...NOTHING_LEFT });
+    send(NOTHING_LEFT);
   });
   await settle(3);
   expect(page("alpha").textContent).toContain("This release is gone");
 
   act(() => {
-    send({ seq: 82, history: [line(2, "deployed"), line(1, "superseded")] });
+    send({ history: [line(2, "deployed"), line(1, "superseded")] });
   });
   await settle(3);
   expect(markedRevisions()).toEqual([]);
@@ -859,7 +830,6 @@ test("a marked revision that Helm prunes is no longer marked, so two marked rows
 
   act(() => {
     send({
-      seq: 83,
       revision: 3,
       latest: 3,
       history: [line(3, "deployed"), line(2, "superseded")],
@@ -902,7 +872,7 @@ test("Escape clears the Overview's filter and leaves the marks History holds, wh
   expect(markedRevisions()).toEqual([1]);
 
   act(() => {
-    send({ seq: 85, history: [line(2, "deployed")] });
+    send({ history: [line(2, "deployed")] });
   });
   await settle(4);
   expect(markedRevisions()).toEqual([]);
@@ -914,7 +884,6 @@ test("History's Compare with Previous compares with the revision before that Hel
   const workbench = await openHistory(backend);
   act(() => {
     send({
-      seq: 84,
       revision: 3,
       latest: 3,
       history: [line(3, "deployed"), line(1, "superseded")],
@@ -940,4 +909,36 @@ test("History's Compare with Previous compares with the revision before that Hel
       part: "values",
     }),
   );
+});
+
+test("a release behind another tab gets no batch after the one it holds, and the coalesced one once it shows", async () => {
+  const { backend, send, sent } = core();
+  const workbench = await mountKube(backend);
+  const uri = release("alpha");
+  act(() => {
+    workbench.editors.open(uri);
+  });
+  await settle(8);
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
+  });
+  await settle();
+  act(() => {
+    send({});
+  });
+  await settle();
+  const held = sent.length;
+  act(() => {
+    send({});
+    send(NOTHING_LEFT);
+  });
+  await settle();
+  expect(sent).toHaveLength(held);
+
+  act(() => {
+    workbench.editors.activate(uri);
+  });
+  await settle(3);
+  expect(sent).toHaveLength(held + 1);
+  expect(page("alpha").textContent).toContain("This release is gone");
 });
