@@ -29,7 +29,6 @@ export const CLUSTER_STREAMS = 32;
 export const LOG_LIMITS = { entries: 50_000, bytes: 16 * 2 ** 20 } as const;
 
 export interface LogsSnapshot {
-  readonly seq: number;
   readonly status: ViewState;
   readonly pods: readonly LogPod[] | undefined;
   /** Entries the view keeps, in or out of the window. */
@@ -60,7 +59,6 @@ export interface LogsSnapshot {
 }
 
 export const INITIAL_LOGS: LogsSnapshot = {
-  seq: 0,
   status: { state: "connecting" },
   pods: undefined,
   total: 0,
@@ -147,7 +145,6 @@ export class LogsSession extends Stream<LogBatch, LogsSnapshot> {
 
   protected next(batch: LogBatch, previous: LogsSnapshot): LogsSnapshot {
     return {
-      seq: batch.seq,
       status: batch.status,
       pods: batch.pods ?? previous.pods,
       total: batch.total,

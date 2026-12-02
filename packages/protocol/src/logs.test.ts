@@ -118,7 +118,6 @@ test("a batch keeps what it does not carry", async () => {
   fake.send(batch(1, { pods, total: 3 }));
   fake.send(batch(2, { total: 4, dropped: 1 }));
   expect(session.getSnapshot()).toMatchObject({
-    seq: 2,
     pods,
     total: 4,
     dropped: 1,

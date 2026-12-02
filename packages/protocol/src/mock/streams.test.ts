@@ -101,7 +101,6 @@ test.each(["live", "objectPanicked", "logsPanicked"] as MockScenario[])(
     });
     expect(statuses).not.toContain("internal.ipc");
     expect(list.getSnapshot().seq).toBeGreaterThan(1);
-    expect(logs.getSnapshot().seq).toBeGreaterThan(0);
     for (const view of [list, object, release, logs]) view.close();
   },
 );
