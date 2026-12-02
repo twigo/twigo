@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
-    AnswerKubeconfigOffer, Environment, ErrorKind, KubeconfigNames, KubeconfigOffer,
+    AnswerKubeconfigOffer, Environment, ErrorCode, ErrorKind, KubeconfigNames, KubeconfigOffer,
     KubeconfigOfferAnswer, KubeconfigOfferEvent, Mode, NewTerminal, OpenShell, ProxyWhy, ShellAck,
     ShellEnd, ShellEvent, ShellInput, ShellResize, SubscriptionId, TerminalKind,
 };
@@ -1051,7 +1051,7 @@ async fn offers_outlive_their_terminal_and_end_with_their_window() {
         )
         .await
         .unwrap_err();
-    assert_eq!(elsewhere.kind, ErrorKind::Forbidden);
+    assert_eq!(elsewhere.code, ErrorCode::OfferGone);
     let (waiting, mut followed) = setup.follow();
     assert_eq!(waiting, std::slice::from_ref(&offer));
     let reloaded = setup.windows.open("main");

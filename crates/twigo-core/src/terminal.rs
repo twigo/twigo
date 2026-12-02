@@ -24,7 +24,6 @@ use twigo_ipc::{
     KubeconfigOfferEvent, Mode, NewTerminal, ProxyWhy, ShellEnd, ShellEvent, TerminalKind,
     TerminalSession,
 };
-use twigo_kube::client::Actor;
 use twigo_kube::kubeconfig::{Names, Reach, Sources};
 use twigo_policy::Policy;
 use twigo_sessions::shell::Frame;
@@ -220,9 +219,7 @@ impl Core {
             Directory::create(root, made).map_err(|e| crate::errors::unwritten(root, e))?;
         let (proxy, file, kubeconfig) = match kind {
             TerminalKind::Proxy { .. } => {
-                let process = self
-                    .proxy_process(Actor::Terminal, &label, Some(window), &context)
-                    .await?;
+                let process = self.proxy_process(&label, window, &context).await?;
                 let file = process.kubeconfig().to_owned();
                 let kubeconfig = file.clone().into_os_string();
                 (Some(Arc::new(Mutex::new(Some(process)))), file, kubeconfig)

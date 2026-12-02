@@ -534,8 +534,8 @@ impl Command for ApprovalsWatch {
     type Message = ApprovalEvent;
 }
 
-/// The person's answer to an ask, refused when the ask is gone or belongs to
-/// another window, or when a typed name does not match.
+/// The person's answer to an ask, refused when its page no longer has the
+/// ask, or when a typed name does not match.
 pub struct ApprovalAnswerSend;
 
 impl Command for ApprovalAnswerSend {
@@ -700,8 +700,8 @@ impl Command for KubeconfigOffersWatch {
 }
 
 /// Moves an offer's entries into the user's kubeconfig, or dismisses it;
-/// refused for one that is gone, another window's, or of another revision
-/// than the one answered.
+/// refused for one its page no longer has, or of another revision than the
+/// one answered.
 pub struct KubeconfigOfferAnswerSend;
 
 impl Command for KubeconfigOfferAnswerSend {

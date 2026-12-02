@@ -292,14 +292,12 @@ error_codes! {
 
     // The person's answers.
     ApprovalGone = "approval.gone", NotFound;
-    ApprovalOtherWindow = "approval.other-window", Forbidden;
     ApprovalUnmarked = "approval.unmarked", InvalidInput;
     ApprovalMarked = "approval.marked", InvalidInput;
     ApprovalOnceOnly = "approval.once-only", InvalidInput;
     ConfirmNameMismatch = "confirm.name-mismatch", InvalidInput;
     ConfirmCountdown = "confirm.countdown", InvalidInput;
     OfferGone = "offer.gone", NotFound;
-    OfferOtherWindow = "offer.other-window", Forbidden;
     OfferAnswering = "offer.answering", Conflict;
     OfferChanged = "offer.changed", Conflict;
     OfferLocked = "offer.locked", Conflict;
@@ -339,7 +337,6 @@ error_codes! {
     /// A Reveal's place that the revision does not hold.
     HelmNoValue = "helm.no-value", NotFound;
 
-    ProxyActorRefused = "proxy.actor-refused", InvalidInput;
     ProxyUnbound = "proxy.unbound", Internal;
     LinkRefused = "link.refused", InvalidInput;
     LinkOpenFailed = "link.open-failed", Internal;

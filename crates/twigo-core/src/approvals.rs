@@ -91,7 +91,6 @@ struct Pending {
 /// What the audit log names of an ask's request: never a value or a token.
 struct Audited {
     context: String,
-    actor: Actor,
     process: Arc<str>,
     verb: String,
     target: String,
@@ -210,7 +209,7 @@ impl Approvals {
                     id,
                     taken,
                 }) if !*taken
-                    && approval.covers(context, holder.actor, attributes, Timestamp::now()) =>
+                    && approval.covers(context, Actor::Terminal, attributes, Timestamp::now()) =>
                 {
                     *taken = true;
                     return Outcome::Approved {
@@ -228,10 +227,7 @@ impl Approvals {
             }
         }
         let unmarked = asking.blocked.reason == BlockReason::Unmarked;
-        let Some(window) = holder.window.clone() else {
-            return self.nobody(&asking);
-        };
-        if !self.state().followers.has(&window) {
+        if !self.state().followers.has(&holder.window) {
             return self.nobody(&asking);
         }
         // Its reads race the process's end like every other send.
@@ -269,21 +265,21 @@ impl Approvals {
                 typed: delete && !unmarked,
                 lasting_minutes: self
                     .steward
-                    .lasting(context, holder.actor, delete, unmarked, Timestamp::now())
+                    .lasting(context, Actor::Terminal, delete, unmarked, Timestamp::now())
                     .map(|_| LASTING.as_mins() as u32),
                 unmarked,
             };
             let asked = ApprovalEvent::Asked {
                 ask: Box::new(ask.clone()),
             };
-            if !state.followers.tell(&window, asked) {
+            if !state.followers.tell(&holder.window, asked) {
                 drop(state);
                 return self.nobody(&asking);
             }
             state.asks.insert(
                 id,
                 Pending {
-                    window,
+                    window: holder.window.clone(),
                     process: holder.process,
                     connection: holder.connection,
                     ended: holder.ended.clone(),
@@ -323,7 +319,7 @@ impl Approvals {
                     if self.policy.connection(&holder.context) != Some(holder.connection) {
                         return Outcome::Moved;
                     }
-                    match self.policy.authorize(&holder.context, asking.attributes, holder.actor) {
+                    match self.policy.authorize(&holder.context, asking.attributes, Actor::Terminal) {
                         Err(blocked) if blocked.reason == asking.blocked.reason => {}
                         _ => return Outcome::Again,
                     }
@@ -351,7 +347,7 @@ impl Approvals {
                 Outcome::Denied(message)
             }
             Resolution::Once => {
-                let approval = self.steward.once(context, holder.actor, attributes);
+                let approval = self.steward.once(context, Actor::Terminal, attributes);
                 let id = state.onces;
                 state.onces += 1;
                 let cover = Cover::Once {
@@ -399,7 +395,7 @@ impl Approvals {
         let grant = state.grants.get(&(holder.process, context.to_owned()))?;
         let covers = grant
             .approval
-            .covers(context, holder.actor, attributes, Timestamp::now());
+            .covers(context, Actor::Terminal, attributes, Timestamp::now());
         (covers && self.holds(context, grant)).then(|| grant.approval.clone())
     }
 
@@ -447,18 +443,13 @@ impl Approvals {
     /// The person's answer.
     pub(crate) fn answer(&self, window: &WindowId, answer: AnswerApproval) -> Result<(), IpcError> {
         let mut state = self.state();
-        let Some(pending) = state.asks.get(&answer.id.0) else {
+        let pending = state.asks.get(&answer.id.0);
+        let Some(pending) = pending.filter(|pending| pending.window == *window) else {
             return Err(IpcError::new(
                 ErrorCode::ApprovalGone,
                 "the process no longer waits for this answer",
             ));
         };
-        if pending.window != *window {
-            return Err(IpcError::new(
-                ErrorCode::ApprovalOtherWindow,
-                "another window asks this",
-            ));
-        }
         if pending.ended.is_cancelled() {
             let pending = state.asks.remove(&answer.id.0).expect("found above");
             return Err(self.gone(state, answer.id, &pending.window, &pending.audited));
@@ -466,10 +457,10 @@ impl Approvals {
         let ask = &pending.ask;
         let lasting = match answer.answer {
             ApprovalAnswer::Lasting => {
-                let (actor, now) = (pending.audited.actor, Timestamp::now());
                 let (deletes, unmarked) = (pending.delete, ask.unmarked);
+                let now = Timestamp::now();
                 self.steward
-                    .lasting(&ask.context, actor, deletes, unmarked, now)
+                    .lasting(&ask.context, Actor::Terminal, deletes, unmarked, now)
             }
             _ => None,
         };
@@ -563,7 +554,7 @@ impl Approvals {
                 &pending.ask.context,
                 pending.connection,
                 environment,
-                pending.audited.actor,
+                Actor::Terminal,
                 &pending.audited.process,
             )
             .map_err(|error| errors::refused(&error))?;
@@ -673,7 +664,7 @@ impl Approvals {
     fn audit(&self, audited: &Audited, answer: &str) {
         let asked = Asked {
             context: &audited.context,
-            actor: audited.actor,
+            actor: Actor::Terminal,
             process: &audited.process,
             verb: &audited.verb,
             target: &audited.target,
@@ -691,7 +682,6 @@ impl Asking<'_> {
     fn audited(&self) -> Audited {
         Audited {
             context: self.holder.context.clone(),
-            actor: self.holder.actor,
             process: Arc::clone(&self.holder.label),
             verb: self.attributes.verb.clone(),
             target: self.attributes.target(),
@@ -856,7 +846,6 @@ mod tests {
     fn audited() -> Audited {
         Audited {
             context: "kind-a".to_owned(),
-            actor: Actor::Terminal,
             process: "Terminal 1".into(),
             verb: "create".to_owned(),
             target: "configmaps in a".to_owned(),
@@ -1068,12 +1057,11 @@ mod tests {
         assert!(state.repeats.is_empty(), "gone for good");
     }
 
-    fn holder(window: Option<&WindowId>, ended: &CancellationToken) -> Holder {
+    fn holder(window: &WindowId, ended: &CancellationToken) -> Holder {
         Holder {
             process: 0,
             label: "Terminal 1".into(),
-            window: window.cloned(),
-            actor: Actor::Terminal,
+            window: window.clone(),
             context: "kind-a".to_owned(),
             connection: Connection::new(0),
             prefix: String::new(),
@@ -1114,7 +1102,8 @@ mod tests {
         let (_catalog, catalog) = watch::channel(None);
         let approvals = Approvals::new(Arc::new(Steward::of(&policy)), catalog.clone());
         let ended = CancellationToken::new();
-        let holder = holder(None, &ended);
+        let window = Pages::default().page();
+        let holder = holder(window.id(), &ended);
         let attributes = create();
         let asking = asking(&holder, &attributes, [0; 32]);
         ended.cancel();
@@ -1144,7 +1133,7 @@ mod tests {
         let unfollow = approvals.follow(window.id(), move |event| events.send(event).is_ok());
         window.follow(Follows::Approvals, unfollow.unwrap());
         let ended = CancellationToken::new();
-        let holder = holder(Some(window.id()), &ended);
+        let holder = holder(window.id(), &ended);
         let attributes = create();
         let detail = ApprovalDetail::Unknown {
             reason: twigo_ipc::NoDiff::NotAResource,
@@ -1194,7 +1183,7 @@ mod tests {
         let unfollow = approvals.follow(window.id(), move |event| events.send(event).is_ok());
         window.follow(Follows::Approvals, unfollow.unwrap());
         let ended = CancellationToken::new();
-        let holder = holder(Some(window.id()), &ended);
+        let holder = holder(window.id(), &ended);
         let attributes = create();
         let detail = || ApprovalDetail::Unknown {
             reason: twigo_ipc::NoDiff::NotAResource,

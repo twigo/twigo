@@ -13,7 +13,6 @@ use twigo_core::Core;
 use twigo_core::testing::TestCore;
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{Environment, StateEntry};
-use twigo_kube::client::Actor;
 use twigo_panic::inject;
 
 async fn until(what: &str, reached: impl Fn() -> bool) {
@@ -125,7 +124,7 @@ async fn a_policy_proxy_whose_accept_loop_panics_takes_the_fatal_path_at_once() 
         .set_environment("kind-a", Some(Environment::Local))
         .unwrap();
     let _process = core
-        .proxy_process(Actor::Terminal, "Terminal 1", Some(&window), "kind-a")
+        .proxy_process("Terminal 1", &window, "kind-a")
         .await
         .unwrap();
 

@@ -241,15 +241,10 @@ impl Offers {
     ) -> Result<Answering, IpcError> {
         let id = answer.id;
         let mut state = self.state();
-        let Some(held) = state.offers.get_mut(&id.0).filter(|held| held.shown) else {
+        let held = state.offers.get_mut(&id.0);
+        let Some(held) = held.filter(|held| held.shown && held.source.window == *window) else {
             return Err(IpcError::new(ErrorCode::OfferGone, "this offer is gone"));
         };
-        if held.source.window != *window {
-            return Err(IpcError::new(
-                ErrorCode::OfferOtherWindow,
-                "another window has this offer",
-            ));
-        }
         if held.answering {
             return Err(IpcError::new(
                 ErrorCode::OfferAnswering,

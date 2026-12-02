@@ -29,7 +29,6 @@ use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{AnswerApproval, ApprovalAnswer, ApprovalEvent, Environment, Mode, ViewState};
 use twigo_kinds::Resource;
 use twigo_kube::testing::unique;
-use twigo_policy::Actor;
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -220,12 +219,7 @@ async fn core(dir: &Path, cluster: &Cluster) -> (Started, Arc<Window>, ProxyProc
         .set_environment(&cluster.context, Some(Environment::Local))
         .unwrap();
     let process = core
-        .proxy_process(
-            Actor::Terminal,
-            "Terminal 1",
-            Some(&window),
-            &cluster.context,
-        )
+        .proxy_process("Terminal 1", &window, &cluster.context)
         .await
         .unwrap();
     (core, window, process)

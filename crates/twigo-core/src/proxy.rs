@@ -44,12 +44,12 @@ pub(crate) struct Proxy {
     /// kept.
     tokens: Mutex<HashMap<Digest, Arc<Holder>>>,
     processes: AtomicU64,
-    /// Each actor's clients of each context.
-    actors: Mutex<HashMap<(String, Actor), Built>>,
+    /// The terminal actor's clients of each context.
+    terminal: Mutex<HashMap<String, Built>>,
 }
 
-/// An actor's clients, with the build of the context's clients they were
-/// built over.
+/// The terminal actor's clients, with the build of the context's clients
+/// they were built over.
 struct Built {
     over: Build,
     actor: Arc<ActorClients>,
@@ -65,7 +65,7 @@ impl Proxy {
             endpoint: OnceCell::new(),
             tokens: Mutex::default(),
             processes: AtomicU64::new(0),
-            actors: Mutex::default(),
+            terminal: Mutex::default(),
         }
     }
 
@@ -84,7 +84,7 @@ impl Proxy {
             .retain(|_, holder| holder.process != process);
     }
 
-    /// The context's clients, as the core builds them now, and the token's
+    /// The context's clients, as the core builds them now, and the terminal
     /// actor's over them; refused once they reach another cluster than the
     /// token was given for.
     async fn clients(
@@ -99,23 +99,22 @@ impl Proxy {
         if clients.connection() != Some(holder.connection) {
             return Err(refusal::Refusal::moved(&holder.context));
         }
-        let key = (holder.context.clone(), holder.actor);
-        let mut actors = self.actors.lock().expect("actors lock");
-        if let Some(built) = actors.get(&key)
+        let mut terminal = self.terminal.lock().expect("terminal clients lock");
+        if let Some(built) = terminal.get(&holder.context)
             && built.over == clients.build()
         {
             return Ok((clients, Arc::clone(&built.actor)));
         }
         let actor = Arc::new(
             clients
-                .actor(holder.actor)
+                .actor(Actor::Terminal)
                 .map_err(|error| refusal::Refusal::unreachable(&error))?,
         );
         let built = Built {
             over: clients.build(),
             actor: Arc::clone(&actor),
         };
-        actors.insert(key, built);
+        terminal.insert(holder.context.clone(), built);
         Ok((clients, actor))
     }
 }
@@ -147,29 +146,17 @@ impl Drop for ProxyProcess {
 }
 
 impl Core {
-    /// A process's kubeconfig through the proxy (ARCHITECTURE 6.4): one
+    /// A terminal's kubeconfig through the proxy (ARCHITECTURE 6.4): one
     /// context per context the catalog lists now, `context` the current one,
-    /// each with a token that maps to `actor`, the process's `label`, and the
-    /// page `window` its asks go to; with none, every ask is denied. Async, as
-    /// the endpoint it binds the first time serves on the runtime. Only a
-    /// terminal gets one: the gate lets the UI's writes through `guarded`
-    /// unasked.
+    /// each with a token that maps to the terminal actor, the terminal's
+    /// `label`, and the page `window` its asks go to. Async, as the endpoint
+    /// it binds the first time serves on the runtime.
     pub async fn proxy_process(
         &self,
-        actor: Actor,
         label: &str,
-        window: Option<&Window>,
+        window: &Window,
         context: &str,
     ) -> Result<ProxyProcess, IpcError> {
-        if actor != Actor::Terminal {
-            return Err(IpcError::new(
-                ErrorCode::ProxyActorRefused,
-                format!(
-                    "only a terminal reaches a cluster through the policy proxy, never the actor {}",
-                    actor.name()
-                ),
-            ));
-        }
         let contexts = self.catalog.contexts().await;
         if contexts.find(context).is_none() {
             return Err(crate::errors::unlisted(context));
@@ -187,7 +174,7 @@ impl Core {
             })?;
         let id = self.proxy.processes.fetch_add(1, Ordering::Relaxed);
         let ended = CancellationToken::new();
-        let (label, window): (Arc<str>, _) = (label.into(), window.map(Window::id));
+        let label: Arc<str> = label.into();
         let mut entries = Vec::new();
         let mut issued = Vec::new();
         for listed in contexts.iter() {
@@ -203,8 +190,7 @@ impl Core {
             let holder = Holder {
                 process: id,
                 label: Arc::clone(&label),
-                window: window.cloned(),
-                actor,
+                window: window.id().clone(),
                 context: listed.name.clone(),
                 connection,
                 prefix: tokens::prefix(&listed.name, connection),
@@ -274,7 +260,6 @@ struct Ends {
     policy: Arc<Policy>,
     context: String,
     connection: Connection,
-    actor: Actor,
     attributes: Attributes,
 }
 
@@ -284,7 +269,6 @@ impl Ends {
             policy,
             context: holder.context.clone(),
             connection: holder.connection,
-            actor: holder.actor,
             attributes,
         }
     }
@@ -304,7 +288,7 @@ impl Ends {
     async fn refused(self) {
         let connection = Some(self.connection);
         self.policy
-            .ends(&self.context, connection, &self.attributes, self.actor)
+            .ends(&self.context, connection, &self.attributes, Actor::Terminal)
             .await;
     }
 }

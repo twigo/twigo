@@ -17,7 +17,7 @@ use percent_encoding::percent_decode_str;
 use ring::digest::SHA256;
 use twigo_ipc::{BlockReason, Mode};
 use twigo_kube::client::ActorClients;
-use twigo_policy::{Approval, Attributes};
+use twigo_policy::{Actor, Approval, Attributes};
 
 use super::forward::{BODY_LIMIT, ProxyBody};
 use super::refusal::Refusal;
@@ -256,7 +256,7 @@ async fn decide<'a>(
     loop {
         let blocked = match core
             .policy
-            .authorize(&holder.context, attributes, holder.actor)
+            .authorize(&holder.context, attributes, Actor::Terminal)
         {
             Ok(()) => return Ok(Decided::default()),
             Err(blocked) if blocked.reason == BlockReason::Unmarked => blocked,
@@ -301,7 +301,13 @@ async fn decide<'a>(
 /// as the gate notes one it stops.
 fn stopped(core: &Core, holder: &Holder, attributes: &Attributes, mode: Mode, why: BlockReason) {
     let audit = core.policy.audit();
-    audit.request(&holder.context, holder.actor, attributes, mode, Some(why));
+    audit.request(
+        &holder.context,
+        Actor::Terminal,
+        attributes,
+        mode,
+        Some(why),
+    );
 }
 
 /// The refusal of a request whose context names another cluster now than

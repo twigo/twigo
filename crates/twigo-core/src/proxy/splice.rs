@@ -19,7 +19,7 @@ use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use tokio::io::AsyncWriteExt;
 use twigo_kube::client::{ActorClients, Class, Clients, Permit};
-use twigo_policy::{Approval, Attributes};
+use twigo_policy::{Actor, Approval, Attributes};
 
 use super::forward::{Sent, failed, passed, revoked};
 use super::refusal::Refusal;
@@ -83,7 +83,7 @@ pub(super) async fn upgrade(upgrade: Upgrade<'_>, parts: Parts, client: OnUpgrad
         reach,
         approval,
     } = upgrade;
-    let Some(permit) = clients.try_admit(Class::Session, holder.actor) else {
+    let Some(permit) = clients.try_admit(Class::Session, Actor::Terminal) else {
         let refusal = Refusal::too_many(format_args!(
             "the sessions of {} are all in use, so Twigo sent nothing: close an exec, an attach or a port-forward",
             holder.context
