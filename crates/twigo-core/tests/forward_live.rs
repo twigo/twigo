@@ -321,8 +321,8 @@ impl Cluster {
 async fn core(dir: &Path, cluster: &Cluster) -> (Started, Arc<Window>) {
     std::fs::copy(&cluster.path, dir.join("config")).unwrap();
     let (core, poll) = running(dir);
-    core.catalog.contexts().await;
-    core.state.open_space(&cluster.context);
+    core.catalog().contexts().await;
+    core.state().open_space(&cluster.context);
     (core, poll)
 }
 
@@ -688,7 +688,7 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
     })
     .await;
     answered(started.local).await;
-    core.state.flush().unwrap();
+    core.state_flush().unwrap();
     core.shutdown();
     let first = Arc::downgrade(&core);
     drop(core);
@@ -737,7 +737,7 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
         0,
         "nothing reached the API server for it in the 3 s after the restore"
     );
-    let contexts = second.catalog.contexts().await;
+    let contexts = second.catalog().contexts().await;
     let context = contexts
         .find(&cluster.context)
         .expect("the catalog lists it");
@@ -745,7 +745,7 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
         .policy()
         .gate_for(&cluster.context, Actor::Ui, context.fingerprint.into());
     let (_, built) = second
-        .connections
+        .connections()
         .clients(context, &ProxyEnv::default(), None, gate)
         .await
         .unwrap();
@@ -804,7 +804,7 @@ async fn core_over(dir: &Path, real: &str, relay: u16) -> (Started, Arc<Window>)
         .replace(real, &format!("https://127.0.0.1:{relay}"));
     std::fs::write(dir.join("config"), text).unwrap();
     let (core, poll) = running(dir);
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     (core, poll)
 }
 

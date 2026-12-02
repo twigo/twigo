@@ -29,7 +29,7 @@ async fn cluster() -> (PathBuf, String) {
 
 fn core(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, Windows, Arc<Window>, String) {
     let (core, windows) = TestCore::new(dir).core();
-    let space = core.state.open_space(context).id;
+    let space = core.state().open_space(context).id;
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));

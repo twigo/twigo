@@ -292,7 +292,7 @@ async fn a_plan_never_runs_once_its_context_names_another_cluster() {
     .await
     .unwrap();
 
-    let mut contexts = core.catalog.subscribe();
+    let mut contexts = core.catalog().subscribe();
     contexts.borrow_and_update();
     let text = std::fs::read_to_string(&kubeconfig).unwrap();
     assert!(text.contains("https://127.0.0.1:"), "{text}");
@@ -415,7 +415,7 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
     };
     assert_eq!(error.kind, ErrorKind::NotFound, "{}", error.message);
 
-    core.state.flush().unwrap();
+    core.state_flush().unwrap();
     for file in ["state.json", "audit.jsonl"] {
         let text = std::fs::read_to_string(dir.path().join(file)).unwrap();
         assert!(!text.contains("hunter2"), "{file}: {text}");

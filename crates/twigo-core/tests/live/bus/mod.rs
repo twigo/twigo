@@ -114,13 +114,13 @@ pub async fn core(dir: &Path, cluster: &Cluster) -> (Started, Windows, PathBuf) 
 
 pub async fn core_over(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, Windows) {
     let (core, windows) = TestCore::new(dir).core();
-    core.state.open_space(context);
+    core.state().open_space(context);
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));
     let kubeconfig = kubeconfig.to_owned();
     let core = core.start_for_tests(followed, Some(kubeconfig));
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     core.policy()
         .set_environment(context, Some(Environment::Local))
         .unwrap();

@@ -54,7 +54,7 @@ fn resolved() -> (watch::Sender<Status>, watch::Receiver<Status>) {
 }
 
 fn listed(core: &Core) -> usize {
-    core.catalog
+    core.catalog()
         .subscribe()
         .borrow()
         .as_ref()
@@ -68,7 +68,7 @@ async fn a_kubeconfig_watch_that_panics_is_followed_again() {
     write(dir.path(), ONE);
     let (_status, followed) = resolved();
     let core = core(dir.path()).start_for_tests(followed, Some(dir.path().join("config")));
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     assert_eq!(listed(&core), 1);
 
     write(dir.path(), TWO);
@@ -94,9 +94,9 @@ async fn a_state_writer_whose_write_panics_goes_on_and_writes_with_the_next_chan
         key: key.to_owned(),
         value: Some("1".to_owned()),
     };
-    core.state.set(vec![entry("first")]).unwrap();
+    core.state_set(vec![entry("first")]).unwrap();
     until("a write panicked", || inject::armed("state writer") == 0).await;
-    core.state.set(vec![entry("second")]).unwrap();
+    core.state_set(vec![entry("second")]).unwrap();
     let file = dir.path().join("state.json");
     until("the next write", || {
         std::fs::read_to_string(&file)
@@ -119,7 +119,7 @@ async fn a_policy_proxy_whose_accept_loop_panics_takes_the_fatal_path_at_once() 
         Some(dir.path().join("config")),
         move |why| told.send(why).unwrap(),
     ));
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     core.policy()
         .set_environment("kind-a", Some(Environment::Local))
         .unwrap();

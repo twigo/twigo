@@ -142,7 +142,7 @@ async fn a_stop_a_move_and_a_shutdown_leave_the_port_free_when_they_return() {
         &[(1, "api", 8080, first), (2, "db", 9090, second)],
     );
     let (core, poll) = running(dir.path());
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     restored(&core, &poll, 1).await;
     restored(&core, &poll, 2).await;
     tokio::time::sleep(Duration::from_millis(100)).await;

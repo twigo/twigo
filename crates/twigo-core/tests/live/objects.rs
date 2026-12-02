@@ -159,7 +159,7 @@ impl Cluster {
 /// A core that reads only `kubeconfig`, with a space for `context`.
 fn core(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, Arc<Window>, String) {
     let (core, windows) = TestCore::new(dir).core();
-    let space = core.state.open_space(context).id;
+    let space = core.state().open_space(context).id;
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));
@@ -338,7 +338,7 @@ async fn an_open_object_follows_an_edit_and_its_events_while_they_are_shown() {
         })
         .await;
     assert_eq!(
-        core.hub.subscribers("events"),
+        core.hub().subscribers("events"),
         1,
         "the overview shows events"
     );
@@ -397,7 +397,7 @@ async fn an_open_object_follows_an_edit_and_its_events_while_they_are_shown() {
         })
         .unwrap();
     let released = tokio::time::timeout(WAIT, async {
-        while core.hub.subscribers("events") > 0 {
+        while core.hub().subscribers("events") > 0 {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
@@ -548,7 +548,7 @@ async fn a_describer_follows_the_objects_it_needs_while_the_overview_is_shown() 
             cell(batch, "core.ports", 0, "Endpoints").as_deref() == Some("10.1.2.3:8080")
         })
         .await;
-    assert_eq!(core.hub.subscribers("endpointslices"), 1);
+    assert_eq!(core.hub().subscribers("endpointslices"), 1);
 
     let edited = slice(&["10.1.2.3", "10.1.2.4"]);
     slices
@@ -573,7 +573,7 @@ async fn a_describer_follows_the_objects_it_needs_while_the_overview_is_shown() 
         })
         .unwrap();
     let released = tokio::time::timeout(WAIT, async {
-        while core.hub.subscribers("endpointslices") > 0 {
+        while core.hub().subscribers("endpointslices") > 0 {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })

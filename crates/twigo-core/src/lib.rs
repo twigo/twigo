@@ -7,7 +7,7 @@ mod approvals;
 mod auth;
 mod bus;
 pub mod catalog;
-pub mod connections;
+mod connections;
 mod delete;
 mod errors;
 mod follow;
@@ -18,11 +18,11 @@ pub mod objects;
 mod proxy;
 pub mod report;
 mod shell_environment;
-pub mod state;
+mod state;
 mod terminal;
 #[cfg(feature = "test-util")]
 pub mod testing;
-pub mod trust;
+mod trust;
 mod usage;
 mod windows;
 
@@ -80,11 +80,11 @@ pub use windows::{Window, Windows};
 pub struct Core {
     /// For the runs the bus spawns, which outlive a call.
     this: Weak<Core>,
-    pub state: State,
-    pub catalog: Catalog,
-    pub connections: Connections,
-    pub trust: Trust,
-    pub hub: Hub,
+    state: State,
+    catalog: Catalog,
+    connections: Connections,
+    trust: Trust,
+    hub: Hub,
     followers: Followers,
     metrics: Poller,
     policy: Arc<Policy>,
@@ -426,6 +426,28 @@ impl Core {
     pub async fn space_open(&self, context: &str) -> Result<twigo_ipc::Space, IpcError> {
         self.listed(context).await?;
         Ok(self.state.open_space(context))
+    }
+
+    /// The spaces the person has opened.
+    pub fn spaces_list(&self) -> Vec<twigo_ipc::Space> {
+        self.state.spaces()
+    }
+
+    /// What the webview kept of its state.
+    pub fn state_load(&self) -> twigo_ipc::StateSnapshot {
+        self.state.snapshot()
+    }
+
+    /// Keeps what the webview sets of its state.
+    pub fn state_set(&self, entries: Vec<twigo_ipc::StateEntry>) -> Result<(), IpcError> {
+        self.state
+            .set(entries)
+            .map_err(|error| IpcError::from(&error))
+    }
+
+    /// Writes the state now, as the app exits or restarts.
+    pub fn state_flush(&self) -> std::io::Result<()> {
+        self.state.flush()
     }
 
     /// What a command will do and the friction it asks for (ARCHITECTURE
@@ -849,6 +871,31 @@ impl Core {
     #[cfg(feature = "test-util")]
     pub fn policy(&self) -> &Arc<Policy> {
         &self.policy
+    }
+
+    /// The catalog, for the tests that wait for its read or follow it.
+    #[cfg(feature = "test-util")]
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    /// The person's spaces, for the tests that open one without the catalog.
+    #[cfg(feature = "test-util")]
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// The hub, for the tests that count its watches or watch through it.
+    #[cfg(feature = "test-util")]
+    pub fn hub(&self) -> &Hub {
+        &self.hub
+    }
+
+    /// The contexts' connections, for the tests that ask whether clients
+    /// were built.
+    #[cfg(feature = "test-util")]
+    pub fn connections(&self) -> &Connections {
+        &self.connections
     }
 
     /// [`Core::start_following`] on the runtime, whose duties fail the test

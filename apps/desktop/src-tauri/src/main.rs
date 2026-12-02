@@ -240,7 +240,7 @@ async fn access_review(app: State<'_, App>, request: AccessQuery) -> Result<Vec<
 
 #[tauri::command]
 fn spaces_list(app: State<'_, App>) -> Vec<Space> {
-    app.core.state.spaces()
+    app.core.spaces_list()
 }
 
 #[tauri::command]
@@ -250,15 +250,12 @@ async fn space_open(app: State<'_, App>, request: String) -> Result<Space, IpcEr
 
 #[tauri::command]
 fn state_load(app: State<'_, App>) -> StateSnapshot {
-    app.core.state.snapshot()
+    app.core.state_load()
 }
 
 #[tauri::command]
 fn state_set(app: State<'_, App>, request: Vec<StateEntry>) -> Result<(), IpcError> {
-    app.core
-        .state
-        .set(request)
-        .map_err(|error| IpcError::from(&error))
+    app.core.state_set(request)
 }
 
 #[tauri::command]

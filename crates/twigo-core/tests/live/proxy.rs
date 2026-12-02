@@ -214,7 +214,7 @@ async fn core(dir: &Path, cluster: &Cluster) -> (Started, Arc<Window>, ProxyProc
         std::iter::empty::<(OsString, OsString)>(),
     ))));
     let core = core.start_for_tests(followed, Some(kubeconfig));
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     core.policy()
         .set_environment(&cluster.context, Some(Environment::Local))
         .unwrap();
@@ -643,7 +643,7 @@ async fn sixteen_watches_fill_the_proxy_and_a_get_waits_on_429s_until_one_ends()
     let kubectl = Kubectl::new(&process, dir.path(), &cluster);
     cluster.running("sleeper", SLEEPS, false).await;
     let mut ui = core
-        .hub
+        .hub()
         .rows(Query {
             context: cluster.context.clone(),
             resource: Resource {

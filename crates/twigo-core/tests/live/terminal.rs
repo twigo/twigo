@@ -117,7 +117,7 @@ impl Live {
         core.set_terminal_zdotdir(None);
         let (status, followed) = watch::channel(Status::Resolved(Arc::new(env)));
         let core = core.start_for_tests(followed, None);
-        core.catalog.contexts().await;
+        core.catalog().contexts().await;
         for name in [&context, &alias] {
             core.policy()
                 .set_environment(name, Some(Environment::Local))
@@ -481,7 +481,7 @@ async fn what_a_cloud_cli_writes_is_offered_and_a_move_keeps_the_user_s_comments
     let config = Kubeconfig::from_yaml(&mine).unwrap();
     assert!(config.clusters.iter().any(|named| named.name == ARN));
     assert!(config.auth_infos.iter().any(|named| named.name == ARN));
-    let mut contexts = live.core.catalog.subscribe();
+    let mut contexts = live.core.catalog().subscribe();
     let listed = tokio::time::timeout(
         WAIT,
         contexts.wait_for(|listed| {

@@ -452,7 +452,7 @@ async fn unmarked(dir: &Path, fake: &Fake) -> (Started, Windows) {
         .kubeconfig(&kubeconfig(&server, KIND_A))
         .serving(fake.pipe())
         .start();
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     (core, windows)
 }
 
@@ -1813,7 +1813,7 @@ async fn a_given_back_once_covers_no_repeat_of_another_content_type() {
 
 /// What the catalog says of `kind-a` for its mode, none while it lists none.
 async fn said_of_kind_a(core: &Core) -> Option<(bool, Option<Environment>, Fingerprint)> {
-    let contexts = core.catalog.contexts().await;
+    let contexts = core.catalog().contexts().await;
     let found = contexts.find("kind-a")?;
     Some((found.read_only, found.environment, found.fingerprint))
 }
@@ -1902,7 +1902,7 @@ async fn lasting_ends_with_a_change_of_what_the_catalog_says_that_went_back() {
     answer_with(&core, &window, &ask, ApprovalAnswer::Lasting, None);
     assert_eq!(granted.await.unwrap().0.status(), StatusCode::CREATED);
     let kind_b = || async {
-        let contexts = core.catalog.contexts().await;
+        let contexts = core.catalog().contexts().await;
         contexts.find("kind-b").unwrap().fingerprint
     };
     let before = kind_b().await;

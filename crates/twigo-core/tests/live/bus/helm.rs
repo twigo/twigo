@@ -64,7 +64,7 @@ async fn the_helm_line_of_a_reveal_prints_what_it_shows() {
         ],
     );
 
-    let space = core.state.open_space(&cluster.context).id;
+    let space = core.state().open_space(&cluster.context).id;
     let (sender, mut batches) = mpsc::unbounded_channel();
     let request = OpenRelease {
         release: ReleaseRef {

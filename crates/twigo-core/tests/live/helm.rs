@@ -191,7 +191,7 @@ impl Cluster {
 
 fn core(dir: &Path, kubeconfig: PathBuf, context: &str) -> (Started, Arc<Window>, String) {
     let (core, windows) = TestCore::new(dir).core();
-    let space = core.state.open_space(context).id;
+    let space = core.state().open_space(context).id;
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));
@@ -332,7 +332,7 @@ async fn the_list_shows_what_helm_lists_in_a_read_only_context_and_says_which_na
 
     let dir = tempfile::tempdir().unwrap();
     let (core, window, space) = core(dir.path(), reader, &cluster.context);
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
@@ -655,7 +655,7 @@ async fn an_open_release_shows_what_helm_gets_and_no_value_before_a_reveal() {
         cluster.dir.path().join("kubeconfig"),
         &cluster.context,
     );
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     let mut list = Releases::open(&core, &window, &space, &[namespace]).await;
     let row = format!("{}/{namespace}/app", cluster.context);
     list.until(|list| !list.text(&row, "Chart").is_empty())
@@ -929,7 +929,7 @@ async fn a_release_near_the_limit_opens_while_the_runtime_keeps_ticking() {
         cluster.dir.path().join("kubeconfig"),
         &cluster.context,
     );
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     let longest = Arc::new(Mutex::new(Duration::ZERO));
     let ticker = tokio::spawn({
         let longest = Arc::clone(&longest);

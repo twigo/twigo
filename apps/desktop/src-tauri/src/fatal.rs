@@ -187,7 +187,7 @@ impl Stage {
 /// Writes the state now; a panic is logged, so that the exit or the restart
 /// goes on.
 pub fn flush(core: &Core) {
-    match catch_unwind(AssertUnwindSafe(|| core.state.flush())) {
+    match catch_unwind(AssertUnwindSafe(|| core.state_flush())) {
         Ok(Ok(())) => {}
         Ok(Err(error)) => tracing::error!(%error, "could not save the state"),
         Err(_) => tracing::error!("could not save the state, which panicked"),
@@ -231,19 +231,18 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
 ",
         )
         .unwrap();
-        core.catalog
+        core.catalog()
             .follow(twigo_core::catalog::sources(Some(kubeconfig), None, None));
         core.policy()
             .set_mode("kind-a", Some(Mode::ReadOnly))
             .unwrap();
         core.policy().unlock("kind-a").unwrap();
-        core.state
-            .set(vec![StateEntry {
-                space: None,
-                key: "kept".to_owned(),
-                value: Some("1".to_owned()),
-            }])
-            .unwrap();
+        core.state_set(vec![StateEntry {
+            space: None,
+            key: "kept".to_owned(),
+            value: Some("1".to_owned()),
+        }])
+        .unwrap();
         let app = mock_app();
         let path = Path::default();
         path.ready(app.handle(), &core);
@@ -263,13 +262,12 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
             &dir.path().join("policy.json"),
             Err(twigo_keyboard::Error::Unavailable("no keyboard".to_owned())),
         );
-        core.state
-            .set(vec![StateEntry {
-                space: None,
-                key: "kept".to_owned(),
-                value: Some("1".to_owned()),
-            }])
-            .unwrap();
+        core.state_set(vec![StateEntry {
+            space: None,
+            key: "kept".to_owned(),
+            value: Some("1".to_owned()),
+        }])
+        .unwrap();
         let said = |restart| {
             let events = twigo_log::capture();
             let path = Path::<MockRuntime>::default();
