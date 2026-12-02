@@ -1190,6 +1190,23 @@ async fn a_page_s_follower_of_a_value_replaces_the_one_before_and_goes_with_the_
     closed(kept, "went with its page").await;
 }
 
+#[tokio::test]
+async fn a_page_that_ended_keeps_no_follower_of_a_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let (watch, _publish) = twigo_keyboard::LayoutWatch::publishing(layout("us"));
+    let (core, windows) = TestCore::new(dir.path())
+        .kubeconfig(UNREACHABLE)
+        .keyboard(watch)
+        .start();
+    core.catalog.contexts().await;
+    let space = core.state.open_space("kind-local").id;
+    let ended = windows.open("main");
+    windows.open("main");
+
+    let followers = follow_every_value(&core, &ended, &space).await;
+    closed(followers, "stayed on a page that had ended").await;
+}
+
 fn refusing<T: 'static>(
     sent: &mut Vec<tokio::sync::mpsc::UnboundedReceiver<()>>,
 ) -> impl FnMut(T) -> bool + Send + 'static {
