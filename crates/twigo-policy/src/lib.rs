@@ -8,6 +8,7 @@ mod actor;
 mod approval;
 mod attributes;
 mod audit;
+mod connection;
 mod file;
 pub mod friction;
 mod gate;
@@ -20,6 +21,7 @@ pub use actor::Actor;
 pub use approval::Approval;
 pub use attributes::Attributes;
 pub use audit::{Audit, By, Entry, On, Why};
+pub use connection::Connection;
 pub use file::PolicyFile;
 pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked};
 pub use policy::{

@@ -724,7 +724,7 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
         .expect("the catalog lists it");
     let gate = second
         .policy
-        .gate_for(&cluster.context, Actor::Ui, context.fingerprint.value());
+        .gate_for(&cluster.context, Actor::Ui, context.fingerprint.into());
     let (_, built) = second
         .connections
         .clients(context, &ProxyEnv::default(), None, gate)

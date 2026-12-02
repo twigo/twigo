@@ -10,6 +10,7 @@ use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio_util::sync::CancellationToken;
 use twigo_kube::client::Actor;
+use twigo_policy::Connection;
 
 pub(crate) type Digest = [u8; 32];
 
@@ -50,7 +51,7 @@ pub(super) fn of(token: &str) -> Digest {
 /// another cluster the same name moves to.
 ///
 /// [`computeDiscoverCacheDir`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/cli-runtime/pkg/genericclioptions/config_flags.go#L514-L522
-pub(super) fn prefix(context: &str, connection: u64) -> String {
+pub(super) fn prefix(context: &str, connection: Connection) -> String {
     let mut named = Vec::with_capacity(context.len() + 16);
     named.extend_from_slice(&(context.len() as u64).to_be_bytes());
     named.extend_from_slice(context.as_bytes());
@@ -72,7 +73,7 @@ pub(crate) struct Holder {
     pub context: String,
     /// The context's connection when the token was given: the token never
     /// reaches another.
-    pub connection: u64,
+    pub connection: Connection,
     /// Its context's path prefix, without the slash.
     pub prefix: String,
     pub digest: Digest,
@@ -101,14 +102,18 @@ mod tests {
 
     #[test]
     fn a_prefix_is_lowercase_letters_and_digits_of_the_name_and_the_connection() {
-        let id = prefix("kind-a", 7);
+        let id = prefix("kind-a", Connection::new(7));
         assert!(
             id.chars()
                 .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()),
             "{id}"
         );
-        assert_eq!(id, prefix("kind-a", 7));
-        assert_ne!(id, prefix("kind-a", 8), "another cluster behind the name");
-        assert_ne!(id, prefix("kind-b", 7));
+        assert_eq!(id, prefix("kind-a", Connection::new(7)));
+        assert_ne!(
+            id,
+            prefix("kind-a", Connection::new(8)),
+            "another cluster behind the name"
+        );
+        assert_ne!(id, prefix("kind-b", Connection::new(7)));
     }
 }

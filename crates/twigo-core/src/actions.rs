@@ -37,7 +37,7 @@ pub(crate) use trigger::trigger;
 use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
-use twigo_policy::Attributes;
+use twigo_policy::{Attributes, Connection};
 pub(crate) use undo::undo;
 
 use crate::Core;
@@ -221,7 +221,7 @@ pub(crate) fn write(
 pub(crate) async fn clients_for(
     core: &Weak<Core>,
     context: &str,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     sent: &str,
 ) -> Result<(Arc<Core>, Arc<Clients>), IpcError> {
     let core = core

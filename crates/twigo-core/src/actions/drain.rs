@@ -23,6 +23,7 @@ use twigo_cache::request::{Selectors, field_value};
 use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ObjectRef};
 use twigo_kinds::{DAEMON_SETS, PODS};
 use twigo_kube::client::Clients;
+use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::cordon::{node, patch};
@@ -351,7 +352,7 @@ async fn pods_on(clients: &Clients, node: &str) -> Result<Vec<Pod>, IpcError> {
 
 struct Run {
     core: Weak<Core>,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     /// The node its plan read.
     uid: String,

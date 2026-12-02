@@ -12,7 +12,8 @@ use jiff::{SignedDuration, Timestamp};
 use tower::{ServiceBuilder, ServiceExt};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
 use twigo_policy::{
-    Actor, Approval, Attributes, Audit, Metadata, Policy, PolicyFile, Protection, Server,
+    Actor, Approval, Attributes, Audit, Connection, Metadata, Policy, PolicyFile, Protection,
+    Server,
 };
 
 const PODS: &str = "/api/v1/namespaces/a/pods";
@@ -1436,12 +1437,18 @@ async fn a_terminal_s_write_and_exec_pass_guarded_only_with_an_approval_that_cov
             let served = policy.served();
             served.keep(
                 "c",
-                Some(0),
+                Some(Connection::new(0)),
                 "metrics.k8s.io",
                 "v1beta1",
                 Server::Aggregated,
             );
-            served.keep("c", Some(0), "stable.example.com", "v1", Server::Itself);
+            served.keep(
+                "c",
+                Some(Connection::new(0)),
+                "stable.example.com",
+                "v1",
+                Server::Itself,
+            );
             let attributes = policy.gate("c", Actor::Terminal).attributes(&sent);
             assert_eq!(attributes.class, row.class, "{} in {column:?}", row.what);
             let approvals = approvals_for(&policy, &attributes);

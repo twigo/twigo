@@ -152,7 +152,7 @@ fn metadata(context: &kubeconfig::Context, revision: u64) -> Metadata {
     Metadata {
         read_only: context.read_only,
         environment: context.environment.and_then(TypeLock::of),
-        connection: context.fingerprint.value(),
+        connection: context.fingerprint.into(),
         revision,
     }
 }

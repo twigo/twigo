@@ -4,7 +4,8 @@ use std::sync::Arc;
 use twigo_ipc::{Environment, ErrorCode, Friction, Mode, ModeSource};
 use twigo_log::problems;
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Metadata, Policy, PolicyFile, Protection, Refused, TypeLock,
+    Actor, Attributes, Audit, Change, Connection, Metadata, Policy, PolicyFile, Protection,
+    Refused, TypeLock,
 };
 
 fn opened(dir: &Path, protection: &Path) -> Arc<Policy> {
@@ -145,7 +146,7 @@ fn a_protection_file_that_cannot_be_read_locks_what_the_policy_file_leaves_and_t
         assert!(unread(policy.unlock("kind-chosen")));
         let mark = policy.mark(
             "kind-chosen",
-            0,
+            Connection::new(0),
             Environment::Development,
             Actor::Terminal,
             "Terminal 1",
@@ -218,7 +219,7 @@ fn a_choice_that_cannot_be_saved_is_refused_and_not_held() {
     ));
     let mark = policy.mark(
         "kind-a",
-        0,
+        Connection::new(0),
         Environment::Development,
         Actor::Terminal,
         "Terminal 1",

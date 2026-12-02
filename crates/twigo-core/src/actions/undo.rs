@@ -14,6 +14,7 @@ use http::Method;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 use twigo_ipc::{ErrorCode, IpcError};
+use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::{ATTEMPTS, Target, clients_for, get, lost, patch_as_of, sentence};
@@ -110,7 +111,7 @@ struct Inner {
 
 struct Slot {
     id: u64,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     until: Timestamp,
     revert: Revert,
 }
@@ -140,7 +141,7 @@ impl Undos {
         &self,
         space: &str,
         ticket: u64,
-        undo: Option<(Revert, Option<u64>)>,
+        undo: Option<(Revert, Option<Connection>)>,
     ) -> Option<i64> {
         let mut inner = self.inner();
         if inner.latest.get(space) != Some(&ticket) {
@@ -164,7 +165,7 @@ impl Undos {
         Some(until.as_millisecond())
     }
 
-    fn get(&self, space: &str, now: Timestamp) -> Option<(u64, Option<u64>, Revert)> {
+    fn get(&self, space: &str, now: Timestamp) -> Option<(u64, Option<Connection>, Revert)> {
         let inner = self.inner();
         let slot = inner.slots.get(space).filter(|slot| now < slot.until)?;
         Some((slot.id, slot.connection, slot.revert.clone()))
@@ -280,7 +281,7 @@ async fn run(
     core: Weak<Core>,
     space: String,
     id: u64,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     revert: Revert,
 ) -> Result<Finished, IpcError> {
     let context = &revert.target.context;
@@ -331,6 +332,7 @@ mod tests {
     use jiff::Timestamp;
     use serde_json::json;
     use twigo_kinds::NODES;
+    use twigo_policy::Connection;
 
     use super::{Revert, UNDO_FOR, Unchanged, Undos};
     use crate::actions::Target;
@@ -366,7 +368,11 @@ mod tests {
     /// Runs an action of `space` from start to end.
     fn action(undos: &Undos, space: &str, undo: Option<&str>) -> Option<i64> {
         let ticket = undos.started(space);
-        undos.ended(space, ticket, undo.map(|name| (revert(name), Some(1))))
+        undos.ended(
+            space,
+            ticket,
+            undo.map(|name| (revert(name), Some(Connection::new(1)))),
+        )
     }
 
     fn at(millisecond: i64) -> Timestamp {
@@ -381,7 +387,10 @@ mod tests {
         let ends = action(&undos, "s", Some("a")).unwrap();
         assert!((lasts(before)..=lasts(Timestamp::now())).contains(&ends));
         let (first, connection, kept) = undos.get("s", at(ends - 1)).unwrap();
-        assert_eq!((connection, kept.target.name.as_str()), (Some(1), "a"));
+        assert_eq!(
+            (connection, kept.target.name.as_str()),
+            (Some(Connection::new(1)), "a")
+        );
         assert!(undos.get("other", at(ends - 1)).is_none());
 
         let ends = action(&undos, "s", Some("b")).unwrap();
@@ -427,11 +436,14 @@ mod tests {
         let (_, _, kept) = undos.get("s", now).unwrap();
         assert_eq!(kept.target.name, "b", "an earlier action ends after it");
         let started = undos.started("s");
-        assert_eq!(undos.ended("s", long, Some((revert("c"), Some(1)))), None);
+        assert_eq!(
+            undos.ended("s", long, Some((revert("c"), Some(Connection::new(1))))),
+            None
+        );
         assert!(undos.get("s", now).is_none());
         assert!(
             undos
-                .ended("s", started, Some((revert("e"), Some(1))))
+                .ended("s", started, Some((revert("e"), Some(Connection::new(1)))))
                 .is_some()
         );
     }

@@ -9,6 +9,7 @@ use http::Method;
 use serde_json::{Map, Value, json};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kinds::{CRON_JOBS, JOBS, Scope};
+use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::{Target, attributes, clients_for, get, write};
@@ -132,7 +133,7 @@ fn job_of(cronjob: &Value, name: &str) -> Value {
 
 struct Run {
     core: Weak<Core>,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     /// The CronJob's, as planned.
     uid: String,

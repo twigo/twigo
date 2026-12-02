@@ -20,7 +20,7 @@ use twigo_ipc::{
     PlanId, PreviewId, SubscriptionId,
 };
 use twigo_policy::friction::{self, Risk};
-use twigo_policy::{Attributes, PlannedChange};
+use twigo_policy::{Attributes, Connection, PlannedChange};
 
 use crate::actions::Prepared;
 use crate::actions::undo::Revert;
@@ -80,7 +80,7 @@ pub(crate) struct OnContext {
     /// The context's connection it planned for, so it runs there only: a
     /// delete's, that of the clients it read the object with; a Reveal's,
     /// the context's as it planned.
-    pub connection: Option<u64>,
+    pub connection: Option<Connection>,
     /// The space whose last action it is once it starts, which holds its
     /// undo; none for a Reveal, which changes nothing, and for an undo,
     /// which takes its own.

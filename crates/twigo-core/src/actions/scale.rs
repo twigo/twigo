@@ -16,6 +16,7 @@ use http::Method;
 use serde_json::json;
 use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::PERSISTENT_VOLUME_CLAIMS;
+use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
@@ -297,7 +298,7 @@ async fn emptied(
 
 struct Run {
     core: Weak<Core>,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     /// The object its plan read.
     uid: String,

@@ -17,7 +17,8 @@ use twigo_ipc::{
 use crate::friction::Risk;
 use crate::protection::{Kept, Unreadable};
 use crate::{
-    Actor, Approval, Attributes, Audit, By, Choices, Entry, Gate, PolicyFile, Protection, Served,
+    Actor, Approval, Attributes, Audit, By, Choices, Connection, Entry, Gate, PolicyFile,
+    Protection, Served,
 };
 
 /// How long an unlock lasts.
@@ -67,7 +68,7 @@ pub struct Metadata {
     pub environment: Option<TypeLock>,
     /// Changes when what it connects to does, or what its kubeconfig says of
     /// it: an unlock holds only for what it was given on.
-    pub connection: u64,
+    pub connection: Connection,
     /// Changes with each change of the rest, and when the context is listed
     /// again, and never comes back to a value it had, so that what holds to
     /// it ends with a change that went back.
@@ -282,7 +283,7 @@ impl Held {
 struct Unlock {
     until: Timestamp,
     /// [`Metadata::connection`] as it was given.
-    connection: u64,
+    connection: Connection,
 }
 
 impl Policy {
@@ -359,7 +360,7 @@ impl Policy {
 
     /// The gate of clients built for `connection`, a [`Metadata::connection`]
     /// read with what they are built from.
-    pub fn gate_for(self: &Arc<Self>, context: &str, actor: Actor, connection: u64) -> Gate {
+    pub fn gate_for(self: &Arc<Self>, context: &str, actor: Actor, connection: Connection) -> Gate {
         Gate::new(Arc::clone(self), context, actor, Some(connection))
     }
 
@@ -543,7 +544,7 @@ impl Policy {
     pub(crate) fn authorize_built(
         &self,
         context: &str,
-        connection: Option<u64>,
+        connection: Option<Connection>,
         attributes: &Attributes,
         actor: Actor,
         approval: Option<&Approval>,
@@ -565,7 +566,7 @@ impl Policy {
 
     /// What the context connects to now, as [`Metadata::connection`] says;
     /// none while no source lists it.
-    pub fn connection(&self, context: &str) -> Option<u64> {
+    pub fn connection(&self, context: &str) -> Option<Connection> {
         (self.metadata)(context).map(|metadata| metadata.connection)
     }
 
@@ -701,7 +702,7 @@ impl Policy {
     pub fn mark(
         &self,
         context: &str,
-        connection: u64,
+        connection: Connection,
         environment: Environment,
         actor: Actor,
         process: &str,

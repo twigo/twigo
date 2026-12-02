@@ -22,7 +22,7 @@ use twigo_ipc::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, ApprovalId,
     BlockReason, Blocked, Environment, ErrorCode, IpcError, Mode, ModeSource,
 };
-use twigo_policy::{Actor, Approval, Attributes, Entry, LASTING, Policy};
+use twigo_policy::{Actor, Approval, Attributes, Connection, Entry, LASTING, Policy};
 
 use crate::catalog::Contexts;
 use crate::errors;
@@ -77,7 +77,7 @@ struct Pending {
     window: Arc<str>,
     process: u64,
     /// Its token's connection.
-    connection: u64,
+    connection: Connection,
     /// Its process's end, which refuses an answer that comes after it.
     ended: CancellationToken,
     delete: bool,
@@ -115,7 +115,7 @@ struct Grant {
     approval: Approval,
     mode: Mode,
     source: ModeSource,
-    connection: u64,
+    connection: Connection,
     /// [`Policy::changes_of`] the context when it was given.
     changes: u64,
     /// [`Policy::revision`] of the context when it was given.
@@ -588,7 +588,7 @@ impl Approvals {
 
     /// "For 15 minutes" on `context` as `approval` says, held to what decides
     /// it now.
-    fn grant(&self, context: &str, connection: u64, approval: Approval) -> Grant {
+    fn grant(&self, context: &str, connection: Connection, approval: Approval) -> Grant {
         let access = self.policy.access(context);
         Grant {
             approval,
@@ -900,7 +900,7 @@ mod tests {
         let pending = Pending {
             window: "main".into(),
             process: 0,
-            connection: 0,
+            connection: Connection::new(0),
             ended: CancellationToken::new(),
             delete: false,
             ask: ask(7),
@@ -920,7 +920,7 @@ mod tests {
         let pending = Pending {
             window: "main".into(),
             process: 0,
-            connection: 0,
+            connection: Connection::new(0),
             ended: CancellationToken::new(),
             delete: false,
             ask: ask(8),
@@ -951,7 +951,7 @@ mod tests {
         let pending = Pending {
             window: "main".into(),
             process: 0,
-            connection: 0,
+            connection: Connection::new(0),
             ended: CancellationToken::new(),
             delete: false,
             ask: ApprovalAsk {
@@ -996,7 +996,7 @@ mod tests {
             let pending = Pending {
                 window: "main".into(),
                 process: 0,
-                connection: 0,
+                connection: Connection::new(0),
                 ended: CancellationToken::new(),
                 delete: false,
                 ask: ApprovalAsk {
@@ -1072,7 +1072,7 @@ mod tests {
             window: window.map(Into::into),
             actor: Actor::Terminal,
             context: "kind-a".to_owned(),
-            connection: 0,
+            connection: Connection::new(0),
             prefix: String::new(),
             digest: [0; 32],
             ended: ended.clone(),

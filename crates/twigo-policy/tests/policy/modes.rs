@@ -5,14 +5,14 @@ use jiff::SignedDuration;
 use twigo_ipc::{BlockReason, Environment, Friction, Lock, LockSource, Mode, ModeSource};
 use twigo_policy::friction::friction;
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Choices, Gate, Metadata, Policy, PolicyFile, Protection,
-    Refused, TypeLock,
+    Actor, Attributes, Audit, Change, Choices, Connection, Gate, Metadata, Policy, PolicyFile,
+    Protection, Refused, TypeLock,
 };
 
 const NOTHING: Metadata = Metadata {
     read_only: false,
     environment: None,
-    connection: 0,
+    connection: Connection::new(0),
     revision: 0,
 };
 
@@ -518,14 +518,14 @@ fn an_unlock_holds_only_for_what_it_was_given_on() {
     // Its kubeconfig opens the context and locks it again, or moves it to
     // another cluster and back: another fingerprint, then the same again.
     *metadata.lock().unwrap() = Metadata {
-        connection: 1,
+        connection: Connection::new(1),
         ..NOTHING
     };
     let open = policy.access("c");
     assert_eq!((open.mode, open.unlocked_until), (Mode::ReadWrite, None));
     *metadata.lock().unwrap() = Metadata {
         read_only: true,
-        connection: 0,
+        connection: Connection::new(0),
         ..NOTHING
     };
     let locked = policy.access("c");
@@ -745,7 +745,7 @@ fn a_gate_holds_its_clients_to_what_they_were_built_for() {
         };
         let answers = answers.map(|answer| answer.map_err(|mode| (mode, by_file.clone())));
         let metadata = Arc::new(Mutex::new(Metadata {
-            connection: 1,
+            connection: Connection::new(1),
             ..NOTHING
         }));
         let policy = {
@@ -765,7 +765,7 @@ fn a_gate_holds_its_clients_to_what_they_were_built_for() {
             "{entry}"
         );
 
-        metadata.lock().unwrap().connection = 2;
+        metadata.lock().unwrap().connection = Connection::new(2);
         for gate in &built {
             assert_eq!(
                 through(gate, posted()),
@@ -1030,14 +1030,14 @@ fn an_unlock_is_planned_only_for_a_read_only_context() {
 #[test]
 fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() {
     let (_dir, path, policy) = audited_policy(Metadata {
-        connection: 7,
+        connection: Connection::new(7),
         ..NOTHING
     });
     assert_eq!(
         policy
             .mark(
                 "c",
-                8,
+                Connection::new(8),
                 Environment::Development,
                 Actor::Terminal,
                 "Terminal 2"
@@ -1047,7 +1047,13 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
         "another cluster"
     );
     policy
-        .mark("c", 7, Environment::Staging, Actor::Terminal, "Terminal 2")
+        .mark(
+            "c",
+            Connection::new(7),
+            Environment::Staging,
+            Actor::Terminal,
+            "Terminal 2",
+        )
         .unwrap();
     let access = policy.access("c");
     assert_eq!(access.mode, Mode::Guarded);
@@ -1056,7 +1062,7 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
         policy
             .mark(
                 "c",
-                7,
+                Connection::new(7),
                 Environment::Development,
                 Actor::Terminal,
                 "Terminal 3"
@@ -1083,7 +1089,7 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
 async fn the_log_records_each_unlock_s_end_and_why() {
     let metadata = Arc::new(Mutex::new(Some(Metadata {
         read_only: true,
-        connection: 1,
+        connection: Connection::new(1),
         ..NOTHING
     })));
     let dir = tempfile::tempdir().unwrap();
@@ -1118,7 +1124,7 @@ async fn the_log_records_each_unlock_s_end_and_why() {
         .await
         .expect("the unlock ran out");
     policy.unlock("c").unwrap();
-    metadata.lock().unwrap().as_mut().unwrap().connection = 2;
+    metadata.lock().unwrap().as_mut().unwrap().connection = Connection::new(2);
     assert_eq!(policy.access("c").mode, Mode::ReadOnly);
     policy.unlock("c").unwrap();
     *metadata.lock().unwrap() = None;
@@ -1172,7 +1178,7 @@ fn the_fatal_path_ends_every_unlock_at_once_and_the_log_says_so() {
 fn the_log_records_what_a_change_of_the_catalog_did_to_a_context_s_access_once() {
     let locked = Metadata {
         read_only: true,
-        connection: 1,
+        connection: Connection::new(1),
         ..NOTHING
     };
     let (_filed, filed) = entries(r#""e": "guarded""#);
@@ -1185,18 +1191,18 @@ fn the_log_records_what_a_change_of_the_catalog_did_to_a_context_s_access_once()
         Audit::open(&path),
     );
     let open = Metadata {
-        connection: 1,
+        connection: Connection::new(1),
         ..NOTHING
     };
     policy.catalog_changed("c", Some(locked), Some(open));
     let elsewhere = Metadata {
-        connection: 2,
+        connection: Connection::new(2),
         ..NOTHING
     };
     policy.catalog_changed("c", Some(open), Some(elsewhere));
     policy.unlock("c").unwrap();
     let moved = Metadata {
-        connection: 2,
+        connection: Connection::new(2),
         ..locked
     };
     policy.catalog_changed("c", Some(locked), Some(moved));

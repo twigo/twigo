@@ -10,6 +10,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use jiff::{SignedDuration, Timestamp};
 
+use crate::Connection;
+
 /// How long an answer is kept, by the wall clock, which runs on while the
 /// machine sleeps.
 const KEPT_FOR: SignedDuration = SignedDuration::from_mins(5);
@@ -64,7 +66,7 @@ pub enum Server {
 #[derive(Default)]
 pub struct Served(Mutex<HashMap<Key, Kept>>);
 
-type Key = (String, Option<u64>, String);
+type Key = (String, Option<Connection>, String);
 
 #[derive(Clone, Copy)]
 struct Kept {
@@ -78,7 +80,7 @@ impl Served {
     pub fn get(
         &self,
         context: &str,
-        connection: Option<u64>,
+        connection: Option<Connection>,
         group: &str,
         version: &str,
     ) -> Option<Server> {
@@ -92,7 +94,7 @@ impl Served {
     pub fn keep(
         &self,
         context: &str,
-        connection: Option<u64>,
+        connection: Option<Connection>,
         group: &str,
         version: &str,
         server: Server,

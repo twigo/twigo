@@ -62,7 +62,7 @@ use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;
 use twigo_kube::openapi;
 use twigo_policy::friction::Risk;
-use twigo_policy::{Actor, Attributes};
+use twigo_policy::{Actor, Attributes, Connection};
 use twigo_redact::{
     Field, entries, for_view_as, holds_helm_release, is_mask, scrub, scrubbed, secret_values,
 };
@@ -79,7 +79,7 @@ pub(crate) struct Prepared {
     pub context: String,
     pub object: Previewed,
     pub writes: Vec<Attributes>,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     /// `deployment web`.
     what: String,
@@ -1202,7 +1202,7 @@ fn recreation(
     object: &Previewed,
     edited: &Value,
     live: &Value,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     job: bool,
 ) -> Result<Prepared, IpcError> {
     let uid = live["metadata"]["uid"]
@@ -1539,7 +1539,7 @@ pub(crate) async fn apply(
 struct Run {
     core: Weak<Core>,
     context: String,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     what: String,
     step: Box<ApplyStep>,
@@ -1682,7 +1682,7 @@ async fn remove_after_apply(
 struct PatchRun {
     core: Weak<Core>,
     context: String,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     what: String,
     step: Box<PatchStep>,
@@ -1747,7 +1747,7 @@ fn removals_text(removals: &[Path]) -> String {
 struct Recreate {
     core: Weak<Core>,
     context: String,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     what: String,
     step: Box<RecreateStep>,

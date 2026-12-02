@@ -12,6 +12,7 @@ use http::Method;
 use serde_json::{Value, json};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kinds::NODES;
+use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::undo::{Asks, Revert, Unchanged};
@@ -151,7 +152,7 @@ pub(crate) async fn cordon(
 
 async fn send(
     core: Weak<Core>,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     uid: String,
     unschedulable: bool,

@@ -16,6 +16,7 @@ use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::{Selectors, field_value};
 use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ResourceRef};
 use twigo_kinds::Resource;
+use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
@@ -302,7 +303,7 @@ fn wide_consequences(resource: &Resource, objects: &[Value], several: bool) -> V
 struct Run {
     core: Weak<Core>,
     /// The connection of the clients it planned with.
-    connection: Option<u64>,
+    connection: Option<Connection>,
     context: String,
     resource: Resource,
     /// `pod`.

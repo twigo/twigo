@@ -292,7 +292,7 @@ impl Core {
                 // Of what the clients are built from, not of the catalog as
                 // it may be by now.
                 self.policy
-                    .gate_for(context, Actor::Ui, found.fingerprint.value()),
+                    .gate_for(context, Actor::Ui, found.fingerprint.into()),
             )
             .await
             .map_err(|error| ClientsError::Connect(context.to_owned(), Box::new(error)))?;

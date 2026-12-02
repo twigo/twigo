@@ -23,7 +23,7 @@ use tokio::sync::{OnceCell, watch};
 use tokio_util::sync::CancellationToken;
 use twigo_ipc::{BlockReason, Blocked, ErrorCode, IpcError, RequestClass};
 use twigo_kube::client::{Actor, ActorClients, Clients};
-use twigo_policy::{Attributes, Policy};
+use twigo_policy::{Attributes, Connection, Policy};
 
 use crate::Core;
 use crate::approvals::Approvals;
@@ -195,7 +195,7 @@ impl Core {
             {
                 continue;
             }
-            let connection = listed.fingerprint.value();
+            let connection = listed.fingerprint.into();
             let token = tokens::Token::new();
             let holder = Holder {
                 process: id,
@@ -286,7 +286,7 @@ struct Ends {
     policy: Arc<Policy>,
     changes: Changes,
     context: String,
-    connection: u64,
+    connection: Connection,
     actor: Actor,
     attributes: Attributes,
 }

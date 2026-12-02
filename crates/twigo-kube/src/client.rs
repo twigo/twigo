@@ -368,7 +368,7 @@ impl Clients {
     }
 
     /// The context's connection they were built for (`Gate::connection`).
-    pub fn connection(&self) -> Option<u64> {
+    pub fn connection(&self) -> Option<twigo_policy::Connection> {
         self.gate.connection()
     }
 

@@ -12,6 +12,7 @@ use http::Method;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
+use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
@@ -173,7 +174,7 @@ fn replaced(target: &Target, object: &Value, pods: Vec<ObjectRef>) -> (String, V
 
 async fn send(
     core: Weak<Core>,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     uid: String,
     what: String,

@@ -15,6 +15,7 @@ use serde_json::json;
 use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::{PODS, Scope};
 use twigo_kube::client::Clients;
+use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::undo::{Asks, Revert, Unchanged};
@@ -304,7 +305,7 @@ fn line(target: &Target, suspend: bool) -> Result<String, IpcError> {
 
 struct Run {
     core: Weak<Core>,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     target: Target,
     /// The object its plan read.
     uid: String,
