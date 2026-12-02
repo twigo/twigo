@@ -118,7 +118,7 @@ impl Live {
         let core = core.start_for_tests(followed, None);
         core.catalog.contexts().await;
         for name in [&context, &alias] {
-            core.policy
+            core.policy()
                 .set_environment(name, Some(Environment::Local))
                 .unwrap();
         }
@@ -544,7 +544,7 @@ async fn a_write_from_a_guarded_terminal_asks_and_a_denial_leaves_the_server_unt
         .await
         .unwrap();
     live.core
-        .policy
+        .policy()
         .set_mode(&live.context, Some(Mode::Guarded))
         .unwrap();
     let asked = Arc::new(AtomicUsize::new(0));

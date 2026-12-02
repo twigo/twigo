@@ -49,6 +49,7 @@ impl Catalog {
                 local,
                 Audit::off(),
             )
+            .0
         };
         Self { listed, policy }
     }

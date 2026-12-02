@@ -3,12 +3,12 @@
 //! which the gate reads with its attributes.
 //!
 //! Only the policy constructs one, through
-//! [`Policy::once`](crate::Policy::once) and
-//! [`Policy::lasting`](crate::Policy::lasting), which decides who is offered
-//! a lasting one and what it covers. The approval broker in `twigo-core`
-//! calls them for a request whose ask the person answered or that a grant
-//! they gave covers; anything else that attached one would go around the
-//! person, and any holder of the policy can still call them.
+//! [`Steward::once`](crate::Steward::once) and
+//! [`Steward::lasting`](crate::Steward::lasting), which decides who is
+//! offered a lasting one and what it covers. The approval broker in
+//! `twigo-core` calls them for a request whose ask the person answered or
+//! that a grant they gave covers; anything else that attached one would go
+//! around the person, and only the core holds the steward.
 
 use jiff::Timestamp;
 use twigo_ipc::RequestClass;

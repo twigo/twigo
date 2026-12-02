@@ -466,7 +466,7 @@ mod tests {
     #[test]
     fn a_change_locks_hide_says_what_it_gives_under_the_least_strict_set_of_locks_gone() {
         let plan = |metadata: Metadata, change| {
-            let policy = Policy::new(
+            let (policy, _) = Policy::new(
                 PolicyFile::default(),
                 move |_| Some(metadata),
                 Protection::default(),
@@ -522,7 +522,7 @@ mod tests {
             ..locked
         };
         let cleared = |mode| {
-            let policy = Policy::new(
+            let (policy, _) = Policy::new(
                 PolicyFile::default(),
                 move |_| Some(staging),
                 Protection::holding(Choices {
@@ -605,7 +605,7 @@ mod tests {
         let mut check =
             |file: &PolicyFile, metadata: Metadata, choices: Choices, unlock, change| {
                 let case = format!("{metadata:?} {choices:?} unlocked {unlock} {change:?}");
-                let policy = Policy::new(
+                let (policy, _) = Policy::new(
                     file.clone(),
                     move |_| Some(metadata),
                     Protection::holding(choices),

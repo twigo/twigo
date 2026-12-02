@@ -13,7 +13,7 @@ use tower::{ServiceBuilder, ServiceExt};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
 use twigo_policy::{
     Actor, Approval, Attributes, Audit, Connection, Metadata, Policy, PolicyFile, Protection,
-    Server,
+    Server, Steward,
 };
 
 const PODS: &str = "/api/v1/namespaces/a/pods";
@@ -917,6 +917,7 @@ fn unmarked() -> std::sync::Arc<Policy> {
         Protection::default(),
         Audit::off(),
     )
+    .0
 }
 
 #[test]
@@ -953,7 +954,7 @@ fn a_read_only_context_lets_a_port_forward_through_unless_the_file_says_no() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("policy.json");
     std::fs::write(&file, r#"{"readOnly": {"allowPortForward": false}}"#).unwrap();
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         PolicyFile::read(&file),
         |_| Some(Metadata::default()),
         Protection::default(),
@@ -1322,8 +1323,8 @@ fn approvals_table() -> Vec<Approved> {
 }
 
 /// Each of [`APPROVALS`] for a request read as `attributes` on the context
-/// `c`, as `policy` mints them.
-fn approvals_for(policy: &Policy, attributes: &Attributes) -> [Option<Approval>; 8] {
+/// `c`, as `steward` mints them.
+fn approvals_for(steward: &Steward, attributes: &Attributes) -> [Option<Approval>; 8] {
     let now = Timestamp::now();
     let ended = now
         .checked_sub(SignedDuration::from_mins(15))
@@ -1332,16 +1333,16 @@ fn approvals_for(policy: &Policy, attributes: &Attributes) -> [Option<Approval>;
     let mut elsewhere = attributes.clone();
     elsewhere.path.push_str("-other");
     let lasting = |context, from| {
-        policy
+        steward
             .lasting(context, Actor::Terminal, false, false, from)
             .unwrap()
     };
     [
         None,
-        Some(policy.once("c", Actor::Terminal, attributes)),
-        Some(policy.once("c", Actor::Terminal, &elsewhere)),
-        Some(policy.once("d", Actor::Terminal, attributes)),
-        Some(policy.once("c", Actor::Ui, attributes)),
+        Some(steward.once("c", Actor::Terminal, attributes)),
+        Some(steward.once("c", Actor::Terminal, &elsewhere)),
+        Some(steward.once("d", Actor::Terminal, attributes)),
+        Some(steward.once("c", Actor::Ui, attributes)),
         Some(lasting("c", now)),
         Some(lasting("c", ended)),
         Some(lasting("d", now)),
@@ -1351,9 +1352,13 @@ fn approvals_for(policy: &Policy, attributes: &Attributes) -> [Option<Approval>;
 #[test]
 fn a_lasting_approval_is_offered_only_to_a_terminal_s_writes_and_exec_on_a_marked_context() {
     let policy = policy_in(Mode::Guarded);
+    let steward = Steward::of(&policy);
     let now = Timestamp::now();
-    let offered =
-        |actor, deletes, unmarked| policy.lasting("c", actor, deletes, unmarked, now).is_some();
+    let offered = |actor, deletes, unmarked| {
+        steward
+            .lasting("c", actor, deletes, unmarked, now)
+            .is_some()
+    };
     assert!(offered(Actor::Terminal, false, false));
     assert!(!offered(Actor::Ui, false, false));
     assert!(!offered(Actor::Terminal, true, false));
@@ -1363,8 +1368,9 @@ fn a_lasting_approval_is_offered_only_to_a_terminal_s_writes_and_exec_on_a_marke
 #[test]
 fn a_lasting_approval_covers_its_terminal_s_writes_and_exec_there_for_15_minutes() {
     let policy = policy_in(Mode::Guarded);
+    let steward = Steward::of(&policy);
     let now = Timestamp::now();
-    let lasting = policy
+    let lasting = steward
         .lasting("c", Actor::Terminal, false, false, now)
         .unwrap();
     let until = now.checked_add(SignedDuration::from_mins(15)).unwrap();
@@ -1434,7 +1440,7 @@ async fn a_terminal_s_write_and_exec_pass_guarded_only_with_an_approval_that_cov
             );
             let attributes = policy.gate("c", Actor::Terminal).attributes(&sent);
             assert_eq!(attributes.class, row.class, "{} in {column:?}", row.what);
-            let approvals = approvals_for(&policy, &attributes);
+            let approvals = approvals_for(&Steward::of(&policy), &attributes);
             for ((approval, answer), named) in approvals.into_iter().zip(answers).zip(APPROVALS) {
                 let reached = Arc::new(Mutex::new(0));
                 let server = {
@@ -1526,10 +1532,11 @@ where
 #[tokio::test]
 async fn a_relock_stops_an_approved_request_that_waited_below_the_gate() {
     let policy = policy_in(Mode::Guarded);
+    let steward = Steward::of(&policy);
     let write = Request::post("/api/v1/namespaces/a/configmaps")
         .body(())
         .unwrap();
-    let approval = policy.once("c", Actor::Terminal, &Attributes::of(&write));
+    let approval = steward.once("c", Actor::Terminal, &Attributes::of(&write));
     let reached = Arc::new(Mutex::new(0));
     let release = Arc::new(tokio::sync::Notify::new());
     let gate = policy.gate("c", Actor::Terminal);

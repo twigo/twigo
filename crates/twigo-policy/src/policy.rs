@@ -94,11 +94,12 @@ pub enum Change {
 }
 
 /// A change as a plan shows it: what the context is before and after, the
-/// same beneath its locks, and what [`Policy::change`] holds it to. What it
-/// changes and the friction it asks are read through its methods, so no one
-/// changes them once it is planned.
+/// same beneath its locks, and what [`Steward::change`] holds it to. Its
+/// context, what it changes and the friction it asks are read through its
+/// methods, so no one changes them once it is planned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedChange {
+    context: String,
     change: Change,
     pub before: ContextAccess,
     pub after: ContextAccess,
@@ -138,6 +139,10 @@ pub enum Outlived {
 }
 
 impl PlannedChange {
+    pub fn context(&self) -> &str {
+        &self.context
+    }
+
     pub fn change(&self) -> Change {
         self.change
     }
@@ -340,13 +345,19 @@ struct Unlock {
 }
 
 impl Policy {
+    /// The policy, and the [`Steward`] that alone changes it as a person
+    /// would.
     pub fn new(
         file: PolicyFile,
         metadata: impl Fn(&str) -> Option<Metadata> + Send + Sync + 'static,
         protection: Protection,
         audit: Audit,
-    ) -> Arc<Self> {
-        Self::assuming(file, metadata, protection, audit, None)
+    ) -> (Arc<Self>, Steward) {
+        let policy = Self::assuming(file, metadata, protection, audit, None);
+        let steward = Steward {
+            policy: Arc::clone(&policy),
+        };
+        (policy, steward)
     }
 
     /// Where every context is a Local one, so `read-write`: for the tools
@@ -595,32 +606,6 @@ impl Policy {
         }
     }
 
-    /// The person's approval of exactly `actor`'s request of `attributes` on
-    /// `context`: "once".
-    pub fn once(&self, context: &str, actor: Actor, attributes: &Attributes) -> Approval {
-        Approval::once(context, actor, attributes)
-    }
-
-    /// The lasting approval a person may give from `from` on to `actor`'s ask
-    /// on `context`, where `deletes` says that its request deletes and
-    /// `unmarked` that nobody has said what the context is: it lets every
-    /// write and exec of `actor` on `context` through for [`LASTING`], but
-    /// what deletes. Only a terminal is offered one, as its token lives as
-    /// long as its shell; never for a request that deletes, which asks each
-    /// time, and never on a context nobody marked, which that ask asks about.
-    pub fn lasting(
-        &self,
-        context: &str,
-        actor: Actor,
-        deletes: bool,
-        unmarked: bool,
-        from: Timestamp,
-    ) -> Option<Approval> {
-        let offered = actor == Actor::Terminal && !deletes && !unmarked;
-        let until = from.saturating_add(LASTING).unwrap_or(Timestamp::MAX);
-        offered.then(|| Approval::until(context, actor, until))
-    }
-
     /// [`Policy::authorize`], for clients built for `connection`, of a
     /// request that carries `approval`: once the context's name means
     /// something else, they still reach the old cluster until their owner
@@ -727,6 +712,7 @@ impl Policy {
         let friction =
             friction::friction(&risk(change, &before, &after, &beneath), context, &before);
         let planned = PlannedChange {
+            context: context.to_owned(),
             change,
             after,
             beneath,
@@ -754,73 +740,6 @@ impl Policy {
             .into_iter()
             .flatten()
             .collect()
-    }
-
-    /// Makes a change a person confirmed, where `typed` meets the friction
-    /// it was planned with, while the context stands as it was planned: a
-    /// choice, an unlock or its end, or what the catalog says of it
-    /// meanwhile refuses it. The audit log records it with that friction.
-    pub fn change(
-        &self,
-        context: &str,
-        planned: &PlannedChange,
-        typed: Option<&str>,
-    ) -> Result<(), NotMade> {
-        friction::met(&planned.friction, planned.since, typed)?;
-        let change = planned.change;
-        let (before, after) = self.make(context, change, UNLOCK, |held, before, metadata| {
-            let stands = *before == planned.before
-                && held.changes_of(context) == planned.changes
-                && metadata.revision == planned.revision;
-            stands
-                .then_some(())
-                .ok_or_else(|| Refused::Changed(context.to_owned()))
-        })?;
-        self.audit.record(&Entry::Protection {
-            context,
-            change: &change,
-            before: &before,
-            after: &after,
-            by: By::Plan {
-                friction: &planned.friction,
-            },
-        });
-        Ok(())
-    }
-
-    /// Marks an unmarked context as `environment`, the answer to the ask of
-    /// `actor`'s process `process`, while nothing has marked it meanwhile
-    /// and it still connects to `connection`, as the ask's request does. The
-    /// audit log records it, naming the process.
-    pub fn mark(
-        &self,
-        context: &str,
-        connection: Connection,
-        environment: Environment,
-        actor: Actor,
-        process: &str,
-    ) -> Result<(), Refused> {
-        let change = Change::Type {
-            environment: Some(environment),
-        };
-        let (before, after) = self.make(context, change, UNLOCK, |_, before, metadata| {
-            let unmarked =
-                before.source == ModeSource::Unmarked && metadata.connection == connection;
-            unmarked
-                .then_some(())
-                .ok_or_else(|| Refused::Changed(context.to_owned()))
-        })?;
-        self.audit.record(&Entry::Protection {
-            context,
-            change: &change,
-            before: &before,
-            after: &after,
-            by: By::Ask {
-                actor: actor.name(),
-                process,
-            },
-        });
-        Ok(())
     }
 
     /// Makes `change` once `check` lets it, given what the context is now,
@@ -1016,33 +935,6 @@ impl Policy {
         self.unreadable(&self.held())?.start_over()
     }
 
-    /// Starts over from the person's protection file that could not be read,
-    /// as a person confirmed it, where `typed` meets the friction `planned`
-    /// asked, as it is looked at again: the file moves aside, or is gone
-    /// already, and the policy holds no choice and no longer reads closed, so
-    /// every context is what its locks say, or unmarked. Refused, with
-    /// nothing changed, where the file reads now, or where the move fails, so
-    /// the next choice writes a new file only once the old one is aside. The
-    /// audit log records it with why the file could not be read and that
-    /// friction.
-    pub fn start_over(&self, planned: &StartOver, typed: Option<&str>) -> Result<(), NotMade> {
-        friction::met(&planned.friction, planned.since, typed)?;
-        let mut held = self.held();
-        let unreadable = self.unreadable(&held)?;
-        let started = unreadable.start_over()?;
-        unreadable.start(&started)?;
-        held.unreadable = None;
-        drop(held);
-        self.changed();
-        self.audit.record(&Entry::StartedOver {
-            file: &started.file,
-            reason: &started.reason,
-            aside: started.aside.as_deref(),
-            friction: &planned.friction,
-        });
-        Ok(())
-    }
-
     /// The person's protection file that could not be read, which a start
     /// over starts from: refused while it reads, or was not there.
     fn unreadable<'a>(&self, held: &'a Held) -> Result<&'a Unreadable, Refused> {
@@ -1063,6 +955,150 @@ impl Policy {
 
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().expect("policy lock")
+    }
+}
+
+/// What changes the policy as a person would and approves a process's
+/// request: [`Policy::new`] hands out one with the policy, which the core
+/// keeps, so nothing else changes a context's protection, starts over, marks
+/// a context or mints an approval.
+pub struct Steward {
+    policy: Arc<Policy>,
+}
+
+impl Steward {
+    pub fn policy(&self) -> &Arc<Policy> {
+        &self.policy
+    }
+
+    /// The steward of `policy`, for the tests that change it as a person
+    /// would.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn of(policy: &Arc<Policy>) -> Self {
+        Self {
+            policy: Arc::clone(policy),
+        }
+    }
+
+    /// The person's approval of exactly `actor`'s request of `attributes` on
+    /// `context`: "once".
+    pub fn once(&self, context: &str, actor: Actor, attributes: &Attributes) -> Approval {
+        Approval::once(context, actor, attributes)
+    }
+
+    /// The lasting approval a person may give from `from` on to `actor`'s ask
+    /// on `context`, where `deletes` says that its request deletes and
+    /// `unmarked` that nobody has said what the context is: it lets every
+    /// write and exec of `actor` on `context` through for [`LASTING`], but
+    /// what deletes. Only a terminal is offered one, as its token lives as
+    /// long as its shell; never for a request that deletes, which asks each
+    /// time, and never on a context nobody marked, which that ask asks about.
+    pub fn lasting(
+        &self,
+        context: &str,
+        actor: Actor,
+        deletes: bool,
+        unmarked: bool,
+        from: Timestamp,
+    ) -> Option<Approval> {
+        let offered = actor == Actor::Terminal && !deletes && !unmarked;
+        let until = from.saturating_add(LASTING).unwrap_or(Timestamp::MAX);
+        offered.then(|| Approval::until(context, actor, until))
+    }
+
+    /// Makes a change a person confirmed on the context it was planned for,
+    /// where `typed` meets the friction it was planned with, while the
+    /// context stands as it was planned: a choice, an unlock or its end, or
+    /// what the catalog says of it meanwhile refuses it. The audit log
+    /// records it with that friction.
+    pub fn change(&self, planned: &PlannedChange, typed: Option<&str>) -> Result<(), NotMade> {
+        friction::met(&planned.friction, planned.since, typed)?;
+        let context = planned.context.as_str();
+        let change = planned.change;
+        let (before, after) =
+            self.policy
+                .make(context, change, UNLOCK, |held, before, metadata| {
+                    let stands = *before == planned.before
+                        && held.changes_of(context) == planned.changes
+                        && metadata.revision == planned.revision;
+                    stands
+                        .then_some(())
+                        .ok_or_else(|| Refused::Changed(context.to_owned()))
+                })?;
+        self.policy.audit.record(&Entry::Protection {
+            context,
+            change: &change,
+            before: &before,
+            after: &after,
+            by: By::Plan {
+                friction: &planned.friction,
+            },
+        });
+        Ok(())
+    }
+
+    /// Marks an unmarked context as `environment`, the answer to the ask of
+    /// `actor`'s process `process`, while nothing has marked it meanwhile
+    /// and it still connects to `connection`, as the ask's request does. The
+    /// audit log records it, naming the process.
+    pub fn mark(
+        &self,
+        context: &str,
+        connection: Connection,
+        environment: Environment,
+        actor: Actor,
+        process: &str,
+    ) -> Result<(), Refused> {
+        let change = Change::Type {
+            environment: Some(environment),
+        };
+        let (before, after) =
+            self.policy
+                .make(context, change, UNLOCK, |_, before, metadata| {
+                    let unmarked =
+                        before.source == ModeSource::Unmarked && metadata.connection == connection;
+                    unmarked
+                        .then_some(())
+                        .ok_or_else(|| Refused::Changed(context.to_owned()))
+                })?;
+        self.policy.audit.record(&Entry::Protection {
+            context,
+            change: &change,
+            before: &before,
+            after: &after,
+            by: By::Ask {
+                actor: actor.name(),
+                process,
+            },
+        });
+        Ok(())
+    }
+
+    /// Starts over from the person's protection file that could not be read,
+    /// as a person confirmed it, where `typed` meets the friction `planned`
+    /// asked, as it is looked at again: the file moves aside, or is gone
+    /// already, and the policy holds no choice and no longer reads closed, so
+    /// every context is what its locks say, or unmarked. Refused, with
+    /// nothing changed, where the file reads now, or where the move fails, so
+    /// the next choice writes a new file only once the old one is aside. The
+    /// audit log records it with why the file could not be read and that
+    /// friction.
+    pub fn start_over(&self, planned: &StartOver, typed: Option<&str>) -> Result<(), NotMade> {
+        friction::met(&planned.friction, planned.since, typed)?;
+        let mut held = self.policy.held();
+        let unreadable = self.policy.unreadable(&held)?;
+        let started = unreadable.start_over()?;
+        unreadable.start(&started)?;
+        held.unreadable = None;
+        drop(held);
+        self.policy.changed();
+        self.policy.audit.record(&Entry::StartedOver {
+            file: &started.file,
+            reason: &started.reason,
+            aside: started.aside.as_deref(),
+            friction: &planned.friction,
+        });
+        Ok(())
     }
 }
 

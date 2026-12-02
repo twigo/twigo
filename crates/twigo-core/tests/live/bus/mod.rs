@@ -123,7 +123,7 @@ pub async fn core_over(dir: &Path, kubeconfig: &Path, context: &str) -> Started 
     let kubeconfig = kubeconfig.to_owned();
     let core = core.start_for_tests(followed, Some(kubeconfig));
     core.catalog.contexts().await;
-    core.policy
+    core.policy()
         .set_environment(context, Some(Environment::Local))
         .unwrap();
     core

@@ -5,7 +5,7 @@ use twigo_ipc::{BlockReason, ContextAccess, Environment, Friction, Mode, ModeSou
 use twigo_policy::friction::{self, Risk, Unmet};
 use twigo_policy::{
     Actor, Attributes, Audit, Change, Metadata, NotMade, Policy, PolicyFile, Protection, Refused,
-    TypeLock,
+    Steward, TypeLock,
 };
 
 const UNREADABLE: &str = r#"{"version": 1, "modes": {"kind-a": "read-write"}, "environments": {"kind-typed": "development"}, "unlocks": {}}"#;
@@ -29,6 +29,7 @@ fn opened(dir: &Path, protection: &Path) -> Arc<Policy> {
         Protection::read(protection),
         Audit::open(&dir.join("audit.jsonl")),
     )
+    .0
 }
 
 fn audited(dir: &Path) -> Vec<serde_json::Value> {
@@ -53,10 +54,10 @@ fn unread(access: &ContextAccess) -> bool {
 
 const TYPED: Option<&str> = Some("protection.json");
 
-fn start_over(policy: &Policy) -> Result<(), NotMade> {
-    let planned = policy.plan_start_over().unwrap();
+fn start_over(steward: &Steward) -> Result<(), NotMade> {
+    let planned = steward.policy().plan_start_over().unwrap();
     let name = Path::new(&planned.file).file_name().unwrap();
-    policy.start_over(&planned, name.to_str())
+    steward.start_over(&planned, name.to_str())
 }
 
 fn marked() -> Change {
@@ -73,6 +74,7 @@ fn starting_over_moves_the_file_aside_with_its_bytes_and_the_policy_holds_no_cho
     std::fs::write(&path, UNREADABLE).unwrap();
     std::fs::write(aside(&path), "what an earlier start over left").unwrap();
     let policy = opened(dir.path(), &path);
+    let steward = Steward::of(&policy);
     let mut changes = policy.changes();
     changes.borrow_and_update();
 
@@ -80,7 +82,7 @@ fn starting_over_moves_the_file_aside_with_its_bytes_and_the_policy_holds_no_cho
     assert_eq!(planned.file, path.display().to_string());
     assert_eq!(planned.aside, Some(aside(&path).display().to_string()));
     assert!(!planned.reason.is_empty());
-    policy.start_over(&planned, TYPED).unwrap();
+    steward.start_over(&planned, TYPED).unwrap();
 
     assert!(!path.exists());
     assert_eq!(std::fs::read_to_string(aside(&path)).unwrap(), UNREADABLE);
@@ -109,7 +111,7 @@ fn starting_over_moves_the_file_aside_with_its_bytes_and_the_policy_holds_no_cho
     ));
 
     let planned = policy.plan("kind-a", marked()).unwrap();
-    policy.change("kind-a", &planned, None).unwrap();
+    steward.change(&planned, None).unwrap();
     let written: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
@@ -166,13 +168,14 @@ fn a_start_over_runs_only_with_the_file_s_name_typed_and_once() {
     let path = dir.path().join("protection.json");
     std::fs::write(&path, UNREADABLE).unwrap();
     let policy = opened(dir.path(), &path);
+    let steward = Steward::of(&policy);
     let planned = policy.plan_start_over().unwrap();
     let again = policy.plan_start_over().unwrap();
     assert_eq!(planned.friction(), &friction::start_over("protection.json"));
 
     for wrong in [None, Some("policy.json")] {
         assert_eq!(
-            policy.start_over(&planned, wrong),
+            steward.start_over(&planned, wrong),
             Err(NotMade::Unmet(Unmet::Typed("protection.json".to_owned()))),
             "{wrong:?}"
         );
@@ -181,9 +184,9 @@ fn a_start_over_runs_only_with_the_file_s_name_typed_and_once() {
     assert!(unread(&policy.access("kind-a")));
     assert!(audited(dir.path()).is_empty());
 
-    policy.start_over(&planned, TYPED).unwrap();
+    steward.start_over(&planned, TYPED).unwrap();
     assert!(matches!(
-        policy.start_over(&again, TYPED),
+        steward.start_over(&again, TYPED),
         Err(NotMade::Refused(Refused::ProtectionReadable(_)))
     ));
     assert_eq!(std::fs::read_to_string(aside(&path)).unwrap(), UNREADABLE);
@@ -196,6 +199,7 @@ fn a_file_restored_by_hand_refuses_a_start_over_at_plan_and_at_run_and_reads_at_
     let path = dir.path().join("protection.json");
     std::fs::write(&path, UNREADABLE).unwrap();
     let policy = opened(dir.path(), &path);
+    let steward = Steward::of(&policy);
     let mut changes = policy.changes();
     changes.borrow_and_update();
     let restored = r#"{"version": 1, "modes": {"kind-a": "read-only"}, "environments": {}}"#;
@@ -209,7 +213,7 @@ fn a_file_restored_by_hand_refuses_a_start_over_at_plan_and_at_run_and_reads_at_
     let planned = policy.plan_start_over().unwrap();
     std::fs::write(&path, restored).unwrap();
     assert!(matches!(
-        policy.start_over(&planned, TYPED),
+        steward.start_over(&planned, TYPED),
         Err(NotMade::Refused(Refused::Restored(_)))
     ));
 
@@ -231,6 +235,7 @@ fn a_file_removed_by_hand_is_started_over_from_with_nothing_moved() {
     let path = dir.path().join("protection.json");
     std::fs::write(&path, UNREADABLE).unwrap();
     let policy = opened(dir.path(), &path);
+    let steward = Steward::of(&policy);
     let mut changes = policy.changes();
     changes.borrow_and_update();
     let reason = match policy.access("kind-a").source {
@@ -242,7 +247,7 @@ fn a_file_removed_by_hand_is_started_over_from_with_nothing_moved() {
     let planned = policy.plan_start_over().unwrap();
     assert_eq!(planned.aside, None);
     assert_eq!(planned.reason, reason);
-    policy.start_over(&planned, TYPED).unwrap();
+    steward.start_over(&planned, TYPED).unwrap();
 
     assert!(!path.exists());
     assert!(!aside(&path).exists());
@@ -260,7 +265,7 @@ fn a_file_removed_by_hand_is_started_over_from_with_nothing_moved() {
         })]
     );
     let planned = policy.plan("kind-a", marked()).unwrap();
-    policy.change("kind-a", &planned, None).unwrap();
+    steward.change(&planned, None).unwrap();
     assert!(path.exists());
 }
 
@@ -270,11 +275,12 @@ fn a_file_removed_between_the_plan_and_the_run_is_started_over_from_with_nothing
     let path = dir.path().join("protection.json");
     std::fs::write(&path, UNREADABLE).unwrap();
     let policy = opened(dir.path(), &path);
+    let steward = Steward::of(&policy);
 
     let planned = policy.plan_start_over().unwrap();
     assert!(planned.aside.is_some());
     std::fs::remove_file(&path).unwrap();
-    policy.start_over(&planned, TYPED).unwrap();
+    steward.start_over(&planned, TYPED).unwrap();
 
     assert!(!aside(&path).exists());
     assert!(!unread(&policy.access("kind-a")));
@@ -297,7 +303,7 @@ fn a_start_over_whose_move_fails_is_refused_and_changes_nothing() {
     changes.borrow_and_update();
 
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let refused = start_over(&policy);
+    let refused = start_over(&Steward::of(&policy));
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
         matches!(refused, Err(NotMade::Refused(Refused::Unmoved(..)))),
@@ -379,7 +385,7 @@ fn after_a_start_over_only_an_admin_s_entry_leaves_a_context_read_write_and_no_w
                     .path()
                     .join(format!("protection-{index}-{checked}.json"));
                 std::fs::write(&path, UNREADABLE).unwrap();
-                let policy = Policy::new(
+                let (policy, steward) = Policy::new(
                     file.clone(),
                     move |_| Some(metadata),
                     Protection::read(&path),
@@ -392,7 +398,7 @@ fn after_a_start_over_only_an_admin_s_entry_leaves_a_context_read_write_and_no_w
                         .collect::<Vec<_>>()
                 };
                 let before = verdicts(&policy);
-                start_over(&policy).unwrap();
+                start_over(&steward).unwrap();
                 let after = verdicts(&policy);
                 let access = policy.access("kind-a");
                 let case = format!("{index} {metadata:?}: {access:?}");
@@ -438,7 +444,7 @@ fn a_forward_that_read_only_refused_under_an_admin_s_allow_port_forward_false_pa
     std::fs::write(&admin, r#"{"readOnly": {"allowPortForward": false}}"#).unwrap();
     let path = dir.path().join("protection.json");
     std::fs::write(&path, UNREADABLE).unwrap();
-    let policy = Policy::new(
+    let (policy, steward) = Policy::new(
         PolicyFile::read(&admin),
         |context| match context {
             "kind-typed" => Some(Metadata {
@@ -465,7 +471,7 @@ fn a_forward_that_read_only_refused_under_an_admin_s_allow_port_forward_false_pa
         assert_eq!(passes(context), [false; 2], "{context}");
     }
 
-    start_over(&policy).unwrap();
+    start_over(&steward).unwrap();
 
     assert_eq!(policy.access("kind-a").source, ModeSource::Unmarked);
     assert_eq!(passes("kind-a"), [true; 2]);

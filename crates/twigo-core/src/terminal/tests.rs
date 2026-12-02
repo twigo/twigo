@@ -273,7 +273,7 @@ fn a_terminal_goes_through_the_proxy_where_the_policy_file_or_the_mode_says() {
             .into(),
         ..Choices::default()
     });
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         PolicyFile::read(&file),
         |_| {
             Some(Metadata {

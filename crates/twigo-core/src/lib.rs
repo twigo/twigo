@@ -87,7 +87,7 @@ pub struct Core {
     pub hub: Hub,
     followers: Followers,
     metrics: Poller,
-    pub policy: Arc<Policy>,
+    policy: Arc<Policy>,
     proxy: Arc<Proxy>,
     approvals: Arc<Approvals>,
     lists: Subscriptions<Batcher>,
@@ -182,22 +182,23 @@ impl Core {
         let state = State::open(data.join("state.json"));
         state.report_to(reporter.clone());
         let catalog = Catalog::default();
-        let policy = Policy::new(
+        let (policy, steward) = Policy::new(
             PolicyFile::read(policy_file),
             catalog.metadata(),
             Protection::read(&data.join("protection.json")),
             Audit::open(&data.join("audit.jsonl")),
         );
+        let steward = Arc::new(steward);
         let catalog = catalog
             .audited_by(Arc::clone(&policy))
             .supervised_by(reporter.clone());
-        let approvals = Arc::new(Approvals::new(Arc::clone(&policy), catalog.subscribe()));
+        let approvals = Arc::new(Approvals::new(Arc::clone(&steward), catalog.subscribe()));
         let undos = Arc::<Undos>::default();
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
         Arc::new_cyclic(|core| {
             let hub = hub(core.clone());
             let bus = Arc::new(Bus::new(
-                Arc::clone(&policy),
+                steward,
                 context_clients(core.clone()),
                 Arc::clone(&undos),
             ));
@@ -402,6 +403,16 @@ impl Core {
         self.catalog
             .current()
             .map(|listed| listed.ipc(&self.policy))
+    }
+
+    /// Ticks at every change of what a context lets through.
+    pub fn access_changes(&self) -> watch::Receiver<u64> {
+        self.policy.changes()
+    }
+
+    /// Ends the person's unlock of `context` now.
+    pub fn relock(&self, context: &str) {
+        self.policy.relock(context);
     }
 
     async fn listed(&self, context: &str) -> Result<(), IpcError> {
@@ -1010,6 +1021,12 @@ impl Core {
         fatal: impl Fn(Fatal) + Send + Sync + 'static,
     ) -> impl Future<Output = ()> + Send + 'static {
         self.supervise(self.supervisor(status, explicit, None, fatal))
+    }
+
+    /// The policy, for the tests that set what a context lets through.
+    #[cfg(feature = "test-util")]
+    pub fn policy(&self) -> &Arc<Policy> {
+        &self.policy
     }
 
     /// [`Core::start_following`] on the runtime, whose duties fail the test

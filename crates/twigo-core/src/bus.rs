@@ -22,7 +22,9 @@ use twigo_ipc::{
 };
 use twigo_kube::client::Clients;
 use twigo_policy::friction::{self, Risk, covers};
-use twigo_policy::{Actor, Attributes, Connection, NotMade, PlannedChange, Policy, StartOver};
+use twigo_policy::{
+    Actor, Attributes, Connection, NotMade, PlannedChange, Policy, StartOver, Steward,
+};
 
 use crate::actions::undo::{Revert, Undos};
 use crate::actions::{self, Prepared};
@@ -291,6 +293,8 @@ enum Entry {
 pub(crate) struct Bus {
     inner: Mutex<Inner>,
     policy: Arc<Policy>,
+    /// What makes a change of protection and starts over.
+    steward: Arc<Steward>,
     clients: ContextClients,
     undos: Arc<Undos>,
 }
@@ -324,10 +328,11 @@ pub(crate) struct Ticket {
 }
 
 impl Bus {
-    pub(crate) fn new(policy: Arc<Policy>, clients: ContextClients, undos: Arc<Undos>) -> Self {
+    pub(crate) fn new(steward: Arc<Steward>, clients: ContextClients, undos: Arc<Undos>) -> Self {
         Self {
             inner: Mutex::default(),
-            policy,
+            policy: Arc::clone(steward.policy()),
+            steward,
             clients,
             undos,
         }
@@ -623,7 +628,7 @@ impl Bus {
         let run = match run {
             Run::Sends(run) => run,
             Run::Protects { change, done } => {
-                self.protect(&context, &change, typed)?;
+                self.protect(&change, typed)?;
                 done_at_once(send, done);
                 return Ok(());
             }
@@ -728,7 +733,7 @@ impl Bus {
     /// it by typing `typed`; the policy checks that against what it planned
     /// and records it in the audit log, in place of the bus's lines.
     fn start_over(&self, start_over: &StartOver, typed: Option<&str>) -> Result<(), IpcError> {
-        self.policy
+        self.steward
             .start_over(start_over, typed)
             .map_err(|error| match error {
                 NotMade::Unmet(unmet) => errors::unmet(&unmet),
@@ -740,18 +745,13 @@ impl Bus {
     /// while the context stands as it was planned; the policy checks that
     /// against what it planned, keeps it and records it in the audit log, in
     /// place of the bus's lines.
-    fn protect(
-        &self,
-        context: &str,
-        change: &PlannedChange,
-        typed: Option<&str>,
-    ) -> Result<(), IpcError> {
-        self.policy
-            .change(context, change, typed)
+    fn protect(&self, change: &PlannedChange, typed: Option<&str>) -> Result<(), IpcError> {
+        self.steward
+            .change(change, typed)
             .map_err(|error| match error {
                 NotMade::Unmet(unmet) => errors::unmet(&unmet),
                 NotMade::Refused(error) => {
-                    actions::refused(&self.policy, context, change.change(), &error)
+                    actions::refused(&self.policy, change.context(), change.change(), &error)
                 }
             })
     }

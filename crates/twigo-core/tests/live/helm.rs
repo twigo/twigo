@@ -337,7 +337,7 @@ async fn the_list_shows_what_helm_lists_in_a_read_only_context_and_says_which_na
     let dir = tempfile::tempdir().unwrap();
     let (core, space) = core(dir.path(), reader, &cluster.context);
     core.catalog.contexts().await;
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
     let mut list = Releases::open(&core, &space, &[readable, refused]).await;

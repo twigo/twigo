@@ -2702,7 +2702,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
       An unmarked ask answered with a type has no `approval` line, only the `protection` line of the change it made (below), and one denied is noted `denied` as any other.
       An answer counts only when its waiting request takes it: one that comes after the request went, or after its process ended, is refused and grants nothing, and the window gets the withdrawal.
     - Terminals get only "once" and "for 15 minutes", because a terminal's token lives as long as the shell, and only terminals are offered "for 15 minutes".
-      The policy decides both whom "for 15 minutes" is offered to and what it covers (`Policy::lasting`), and mints both approvals, so the broker only asks it.
+      The policy decides both whom "for 15 minutes" is offered to and what it covers (`Steward::lasting`), and mints both approvals, so the broker only asks it.
       Agents may use the scope "this process" for the rest of one run, except for deletes, which comes with them (M3).
   - For agents, the Rule of Two (6.6) also applies in `read-write` contexts: after untrusted content, their writes, exec-class requests and Secret reads go to the broker one call at a time.
   - The proxy has its own cap on concurrent streams per context (default 16, 3.2).
@@ -2774,6 +2774,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   - a change that tightens or keeps the mode, and any change of a context nobody marked, runs at once: the question an unmarked context answers is its friction.
 
   A plan holds only while the context's access stays as it was planned: a choice, an unlock or its end, or a change of what the catalog says of the context meanwhile refuses it as a conflict and changes nothing.
+  What changes the policy as a person would, a change of protection, a start over, a type a process's ask gives and an approval, is a method of the `Steward` that `Policy::new` hands out with the policy, which the core keeps in the command bus and the approval broker, so nothing else that holds the policy can call them.
   A relock (`context_relock`) only tightens and runs at once, and a plugin's trust (`exec_trust`) has its review for confirmation; both stay commands of their own.
 
 - **Unlock for 15 minutes.**
@@ -2956,6 +2957,7 @@ Their plans read the objects and what the garbage collector takes with them (eve
   There are no exec, attach or port-forward tools.
 - **Audit.**
   An append-only JSONL log records: timestamp, client and pairing ID, session, context, verb, GVK, name, argument hash, approval, diff hash, result size and redactions.
+  Its lines are written as every producer's are (6.4): the MCP server calls a recorder of `Audit` for each kind, and builds no line itself.
   The Agent activity panel shows it.
   Requests carry a distinct User-Agent, so they stand out in the cluster's audit log.
 

@@ -224,7 +224,7 @@ async fn contexts_watch(
 ) -> Result<Catalog, IpcError> {
     contained(async {
         let mut contexts = app.core.catalog.subscribe();
-        let mut access = app.core.policy.changes();
+        let mut access = app.core.access_changes();
         // Marks what it answers with as seen, so the follower sends only what
         // comes after.
         contexts
@@ -258,7 +258,7 @@ async fn contexts_watch(
 
 #[tauri::command]
 fn context_relock(app: State<'_, App>, request: String) {
-    app.core.policy.relock(&request);
+    app.core.relock(&request);
 }
 
 #[tauri::command]

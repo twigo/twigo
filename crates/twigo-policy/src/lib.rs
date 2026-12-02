@@ -26,7 +26,7 @@ pub use file::PolicyFile;
 pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked};
 pub use policy::{
     Beneath, Change, Ended, LASTING, Metadata, NotMade, Outlived, PlannedChange, Policy, Refused,
-    StartOver, TypeLock, UNLOCK,
+    StartOver, Steward, TypeLock, UNLOCK,
 };
 pub use private::{write_private, write_whole};
 pub use protection::{Choices, Protection};

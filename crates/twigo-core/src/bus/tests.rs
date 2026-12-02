@@ -152,7 +152,7 @@ impl Kit {
             connection: Connection::new(1),
             ..Metadata::default()
         }));
-        let policy = Policy::new(
+        let (policy, steward) = Policy::new(
             PolicyFile::default(),
             {
                 let listed = Arc::clone(&listed);
@@ -176,7 +176,7 @@ impl Kit {
             })
         };
         let undos = Arc::<Undos>::default();
-        let bus = Arc::new(Bus::new(Arc::clone(&policy), clients, Arc::clone(&undos)));
+        let bus = Arc::new(Bus::new(Arc::new(steward), clients, Arc::clone(&undos)));
         Self {
             dir,
             bus,

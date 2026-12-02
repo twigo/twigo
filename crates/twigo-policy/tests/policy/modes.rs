@@ -6,7 +6,7 @@ use twigo_ipc::{BlockReason, Environment, Friction, Lock, LockSource, Mode, Mode
 use twigo_policy::friction::{Unmet, friction};
 use twigo_policy::{
     Actor, Attributes, Audit, Change, Choices, Connection, Gate, Metadata, NotMade, Policy,
-    PolicyFile, Protection, Refused, TypeLock,
+    PolicyFile, Protection, Refused, Steward, TypeLock,
 };
 
 const NOTHING: Metadata = Metadata {
@@ -44,6 +44,7 @@ fn with_metadata(metadata: Metadata) -> Arc<Policy> {
         Protection::default(),
         Audit::off(),
     )
+    .0
 }
 
 fn write() -> Attributes {
@@ -163,7 +164,7 @@ fn the_policy_file_comes_before_the_person_s_choice_and_that_before_any_lock() {
         environment: Some(TypeLock::Production),
         ..NOTHING
     };
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         entries,
         move |_| Some(locked),
         Protection::default(),
@@ -257,6 +258,7 @@ fn the_catalog_is_read_anew_for_every_request() {
             local(),
             Audit::off(),
         )
+        .0
     };
     let gate = write();
     policy.authorize("c", &gate, Actor::Ui).unwrap();
@@ -274,7 +276,7 @@ fn of_several_matching_entries_the_strictest_wins_and_globs_cross_slashes() {
             "arn:aws:eks:*:cluster/prod": "read-only"
         }}"#,
     );
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         entries,
         |_| Some(NOTHING),
         Protection::default(),
@@ -302,7 +304,7 @@ fn a_policy_file_that_cannot_be_read_locks_every_context_and_says_so() {
         r#"{"terminal": {"usePolicyProxy": "prod-*"}}"#,
     ] {
         let (_dir, unreadable) = file(text);
-        let policy = Policy::new(
+        let (policy, _) = Policy::new(
             unreadable,
             |_| Some(NOTHING),
             Protection::default(),
@@ -327,7 +329,7 @@ fn a_policy_file_that_cannot_be_read_locks_every_context_and_says_so() {
 }
 
 fn reason_of(file: PolicyFile) -> String {
-    let policy = Policy::new(file, |_| Some(NOTHING), Protection::default(), Audit::off());
+    let (policy, _) = Policy::new(file, |_| Some(NOTHING), Protection::default(), Audit::off());
     match policy.access("anything").source {
         ModeSource::PolicyFile {
             pattern: None,
@@ -363,7 +365,7 @@ fn a_policy_file_that_cannot_be_read_says_why_by_its_place_and_quotes_none_of_it
 #[test]
 fn the_policy_file_has_terminals_of_the_contexts_it_names_use_the_proxy() {
     let (_dir, proxied) = file(r#"{"terminal": {"usePolicyProxy": ["prod-*", "arn:aws:eks:*"]}}"#);
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         proxied,
         |_| Some(NOTHING),
         Protection::default(),
@@ -378,7 +380,7 @@ fn the_policy_file_has_terminals_of_the_contexts_it_names_use_the_proxy() {
 #[test]
 fn a_missing_policy_file_sets_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         PolicyFile::read(&dir.path().join("absent.json")),
         |_| Some(NOTHING),
         Protection::default(),
@@ -391,7 +393,7 @@ fn a_missing_policy_file_sets_nothing() {
 #[test]
 fn a_policy_file_entry_refuses_a_mode_and_an_unlock_and_holds_its_mode_under_a_type() {
     let (_dir, entries) = file(r#"{"contexts": {"prod-*": "read-only"}}"#);
-    let policy = Policy::new(
+    let (policy, steward) = Policy::new(
         entries,
         |_| Some(NOTHING),
         Protection::default(),
@@ -422,7 +424,7 @@ fn a_policy_file_entry_refuses_a_mode_and_an_unlock_and_holds_its_mode_under_a_t
     let planned = policy.plan("prod-eu", local).unwrap();
     assert_eq!(planned.after.mode, Mode::ReadOnly);
     assert_eq!(planned.after.source, planned.before.source);
-    policy.change("prod-eu", &planned, Some("prod-eu")).unwrap();
+    steward.change(&planned, Some("prod-eu")).unwrap();
     let access = policy.access("prod-eu");
     assert_eq!(access.environment, Some(Environment::Local));
     assert_eq!(access.mode, Mode::ReadOnly);
@@ -510,6 +512,7 @@ fn an_unlock_holds_only_for_what_it_was_given_on() {
             local(),
             Audit::off(),
         )
+        .0
     };
     policy.unlock("c").unwrap();
     assert_eq!(policy.access("c").mode, Mode::Guarded);
@@ -549,6 +552,7 @@ fn a_context_no_source_lists_lets_no_write_through_whatever_was_chosen() {
                 Protection::default(),
                 Audit::off(),
             )
+            .0
         };
         let built = policy.gate("gone", Actor::Ui);
         *listed.lock().unwrap() = None;
@@ -710,7 +714,7 @@ fn the_blocked_error_names_the_rule() {
     );
 
     let (_dir, entries) = file(r#"{"contexts": {"prod-*": "read-only"}}"#);
-    let by_file = Policy::new(
+    let (by_file, _) = Policy::new(
         entries,
         |_| Some(NOTHING),
         Protection::default(),
@@ -755,6 +759,7 @@ fn a_gate_holds_its_clients_to_what_they_were_built_for() {
                 local(),
                 Audit::off(),
             )
+            .0
         };
         let gates = || [Actor::Ui, Actor::Terminal].map(|actor| policy.gate("c", actor));
         let built = gates();
@@ -792,7 +797,7 @@ fn audited(path: &std::path::Path) -> Vec<serde_json::Value> {
 fn audited_policy(metadata: Metadata) -> (tempfile::TempDir, std::path::PathBuf, Arc<Policy>) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("audit.jsonl");
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         PolicyFile::default(),
         move |_| Some(metadata),
         Protection::default(),
@@ -807,6 +812,7 @@ fn a_planned_change_says_what_it_leaves_and_the_log_records_it_once_with_its_fri
         read_only: true,
         ..NOTHING
     });
+    let steward = Steward::of(&policy);
     let change = Change::Mode {
         mode: Some(Mode::ReadWrite),
     };
@@ -827,7 +833,7 @@ fn a_planned_change_says_what_it_leaves_and_the_log_records_it_once_with_its_fri
     assert_eq!(policy.access("c"), planned.before, "a plan changes nothing");
     assert!(audited(&path).is_empty());
 
-    policy.change("c", &planned, Some("c")).unwrap();
+    steward.change(&planned, Some("c")).unwrap();
     assert_eq!(policy.access("c"), planned.after);
     let lines = audited(&path);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -861,6 +867,7 @@ fn a_change_is_made_only_with_the_name_its_plan_asked_for_typed_and_records_that
         read_only: true,
         ..NOTHING
     });
+    let steward = Steward::of(&policy);
     let lower = Change::Mode {
         mode: Some(Mode::ReadWrite),
     };
@@ -871,7 +878,7 @@ fn a_change_is_made_only_with_the_name_its_plan_asked_for_typed_and_records_that
     assert_eq!(planned.friction(), &typed);
     for wrong in [None, Some("d")] {
         assert_eq!(
-            policy.change("c", &planned, wrong),
+            steward.change(&planned, wrong),
             Err(NotMade::Unmet(Unmet::Typed("c".to_owned()))),
             "{wrong:?}"
         );
@@ -879,7 +886,7 @@ fn a_change_is_made_only_with_the_name_its_plan_asked_for_typed_and_records_that
     assert_eq!(policy.access("c"), planned.before);
     assert!(audited(&path).is_empty());
 
-    policy.change("c", &planned, Some("c")).unwrap();
+    steward.change(&planned, Some("c")).unwrap();
     assert_eq!(policy.access("c"), planned.after);
     let lines = audited(&path);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -892,7 +899,7 @@ fn a_change_is_made_only_with_the_name_its_plan_asked_for_typed_and_records_that
 #[test]
 fn a_lasting_change_asks_for_the_name_where_any_set_of_the_locks_that_can_go_shows_it_lowering() {
     let (_dir, file) = file(r#"{"contexts": {"filed": "guarded", "filed-locked": "read-only"}}"#);
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         file,
         |context| {
             Some(match context {
@@ -976,7 +983,9 @@ fn a_plan_holds_only_while_the_context_stands_as_it_was_planned() {
             Protection::default(),
             Audit::off(),
         )
+        .0
     };
+    let steward = Steward::of(&policy);
     let lower = Change::Mode {
         mode: Some(Mode::ReadWrite),
     };
@@ -985,7 +994,7 @@ fn a_plan_holds_only_while_the_context_stands_as_it_was_planned() {
         meanwhile();
         let before = policy.access("c");
         assert_eq!(
-            policy.change("c", &planned, Some("c")).unwrap_err(),
+            steward.change(&planned, Some("c")).unwrap_err(),
             NotMade::Refused(Refused::Changed("c".to_owned())),
             "{what}"
         );
@@ -1005,10 +1014,10 @@ fn a_plan_holds_only_while_the_context_stands_as_it_was_planned() {
         metadata.lock().unwrap().revision += 1;
     });
     let planned = policy.plan("c", lower).unwrap();
-    policy.change("c", &planned, Some("c")).unwrap();
+    steward.change(&planned, Some("c")).unwrap();
     assert_eq!(policy.access("c").mode, Mode::ReadWrite);
     assert_eq!(
-        policy.change("c", &planned, Some("c")).unwrap_err(),
+        steward.change(&planned, Some("c")).unwrap_err(),
         NotMade::Refused(Refused::Changed("c".to_owned())),
         "a plan runs once"
     );
@@ -1020,6 +1029,7 @@ fn a_plan_made_under_an_unlock_is_refused_once_the_unlock_ran_out_before_anythin
         read_only: true,
         ..NOTHING
     });
+    let steward = Steward::of(&policy);
     policy
         .unlock_for("c", SignedDuration::from_millis(20))
         .unwrap();
@@ -1030,7 +1040,7 @@ fn a_plan_made_under_an_unlock_is_refused_once_the_unlock_ran_out_before_anythin
     assert_eq!(planned.before.mode, Mode::Guarded);
     std::thread::sleep(Duration::from_millis(40));
     assert_eq!(
-        policy.change("c", &planned, Some("c")).unwrap_err(),
+        steward.change(&planned, Some("c")).unwrap_err(),
         NotMade::Refused(Refused::Changed("c".to_owned()))
     );
     assert_eq!(policy.access("c").mode, Mode::ReadOnly);
@@ -1039,6 +1049,7 @@ fn a_plan_made_under_an_unlock_is_refused_once_the_unlock_ran_out_before_anythin
 #[test]
 fn an_unlock_is_planned_only_for_a_read_only_context() {
     let policy = Policy::open();
+    let steward = Steward::of(&policy);
     assert!(matches!(
         policy.plan("c", Change::Unlock),
         Err(Refused::NotLocked(_, "read-write"))
@@ -1047,7 +1058,7 @@ fn an_unlock_is_planned_only_for_a_read_only_context() {
     let planned = policy.plan("c", Change::Unlock).unwrap();
     assert_eq!(planned.after.mode, Mode::Guarded);
     assert!(planned.after.unlocked_until.is_some());
-    policy.change("c", &planned, None).unwrap();
+    steward.change(&planned, None).unwrap();
     assert_eq!(policy.access("c").mode, Mode::Guarded);
 }
 
@@ -1057,8 +1068,9 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
         connection: Connection::new(7),
         ..NOTHING
     });
+    let steward = Steward::of(&policy);
     assert_eq!(
-        policy
+        steward
             .mark(
                 "c",
                 Connection::new(8),
@@ -1070,7 +1082,7 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
         Refused::Changed("c".to_owned()),
         "another cluster"
     );
-    policy
+    steward
         .mark(
             "c",
             Connection::new(7),
@@ -1083,7 +1095,7 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
     assert_eq!(access.mode, Mode::Guarded);
     assert_eq!(access.environment, Some(Environment::Staging));
     assert_eq!(
-        policy
+        steward
             .mark(
                 "c",
                 Connection::new(7),
@@ -1126,6 +1138,7 @@ async fn the_log_records_each_unlock_s_end_and_why() {
             Protection::default(),
             Audit::open(&path),
         )
+        .0
     };
     let follower = {
         let policy = Arc::clone(&policy);
@@ -1208,7 +1221,7 @@ fn the_log_records_what_a_change_of_the_catalog_did_to_a_context_s_access_once()
     let (_filed, filed) = entries(r#""e": "guarded""#);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("audit.jsonl");
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         filed,
         move |_| Some(locked),
         Protection::default(),

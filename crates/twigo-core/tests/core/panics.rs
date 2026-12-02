@@ -120,7 +120,7 @@ async fn a_policy_proxy_whose_accept_loop_panics_takes_the_fatal_path_at_once() 
         move |why| told.send(why).unwrap(),
     ));
     core.catalog.contexts().await;
-    core.policy
+    core.policy()
         .set_environment("kind-a", Some(Environment::Local))
         .unwrap();
     let _process = core

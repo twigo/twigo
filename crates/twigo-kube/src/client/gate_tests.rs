@@ -65,7 +65,7 @@ fn in_mode(mode: Mode) -> Arc<Policy> {
 }
 
 fn audited(mode: Mode, audit: Audit) -> Arc<Policy> {
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         PolicyFile::default(),
         |_| Some(Metadata::default()),
         Protection::default(),

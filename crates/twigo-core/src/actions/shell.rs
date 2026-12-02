@@ -513,6 +513,7 @@ contexts: [{ name: kind-c, context: { cluster: c } }]
                 Protection::default(),
                 Audit::off(),
             )
+            .0
         };
         policy
             .set_environment("c", Some(Environment::Local))

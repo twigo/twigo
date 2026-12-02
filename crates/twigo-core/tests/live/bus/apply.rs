@@ -1099,7 +1099,9 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
     let path = format!("{}/web", deployments(&namespace));
     post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
     let live = settled(&cluster.admin, &path).await;
-    core.policy.set_environment(&cluster.context, None).unwrap();
+    core.policy()
+        .set_environment(&cluster.context, None)
+        .unwrap();
 
     let mut edited = view(&live);
     edited["metadata"]["annotations"]["mine"] = json!("1");
@@ -1130,7 +1132,7 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
     let refused = core.command_plan("main", apply(id)).await.unwrap_err();
     assert_eq!(refused.blocked.unwrap().reason, BlockReason::Unmarked);
 
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
     let reads = dispatched(&cluster.admin, &user).await;
@@ -1148,7 +1150,7 @@ async fn read_only_and_a_context_nobody_marked_let_the_preview_answer_and_block_
     assert_eq!(rv(&after), rv(&live), "the server saw no write");
     assert_eq!(after["metadata"]["annotations"].get("mine"), None);
 
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadWrite))
         .unwrap();
     applied(&core, &cluster, id).await;
@@ -1182,7 +1184,7 @@ async fn read_only_and_a_context_nobody_marked_preview_no_edit_of_a_group_anothe
     );
     let why = "metrics.k8s.io/v1beta1 is served by another server than the cluster's API server, which may not honour a dry run";
     let context = &cluster.context;
-    core.policy.set_environment(context, None).unwrap();
+    core.policy().set_environment(context, None).unwrap();
     let request = || {
         edit(
             &cluster,
@@ -1201,7 +1203,9 @@ async fn read_only_and_a_context_nobody_marked_preview_no_edit_of_a_group_anothe
             "{why}, so Twigo cannot preview this edit in {context} until someone says what it is"
         )
     );
-    core.policy.set_mode(context, Some(Mode::ReadOnly)).unwrap();
+    core.policy()
+        .set_mode(context, Some(Mode::ReadOnly))
+        .unwrap();
     let refused = core.apply_preview("main", request()).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Permissions, "{refused:?}");
     assert_eq!(
@@ -1262,7 +1266,7 @@ async fn read_only_previews_no_edit_of_a_group_whose_api_service_it_cannot_read(
         }
     })
     .await;
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
 

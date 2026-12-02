@@ -215,7 +215,7 @@ async fn core(dir: &Path, cluster: &Cluster) -> (Started, ProxyProcess) {
     ))));
     let core = core.start_for_tests(followed, Some(kubeconfig));
     core.catalog.contexts().await;
-    core.policy
+    core.policy()
         .set_environment(&cluster.context, Some(Environment::Local))
         .unwrap();
     let process = core
@@ -520,7 +520,7 @@ async fn read_only_lets_reads_and_port_forwards_through_and_nothing_else() {
         )
         .await
         .unwrap();
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
 
@@ -574,7 +574,7 @@ async fn guarded_applies_what_the_window_allows_once_and_nothing_it_denies() {
     let dir = tempfile::tempdir().unwrap();
     let (core, process) = core(dir.path(), &cluster).await;
     let kubectl = Kubectl::new(&process, dir.path(), &cluster);
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::Guarded))
         .unwrap();
 
@@ -606,7 +606,7 @@ async fn an_exec_held_open_in_guarded_ends_soon_after_the_context_turns_read_onl
     let (core, process) = core(dir.path(), &cluster).await;
     let kubectl = Kubectl::new(&process, dir.path(), &cluster);
     cluster.running("sleeper", SLEEPS, false).await;
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::Guarded))
         .unwrap();
     let _window = window(&core, ApprovalAnswer::Once);
@@ -620,7 +620,7 @@ async fn an_exec_held_open_in_guarded_ends_soon_after_the_context_turns_read_onl
     stdin.write_all(b"a\n").await.unwrap();
     until_line(&mut exec, "got:a").await;
 
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
     let relocked = Instant::now();

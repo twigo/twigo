@@ -22,7 +22,7 @@ use twigo_ipc::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, ApprovalId,
     BlockReason, Blocked, Environment, ErrorCode, IpcError, Mode, ModeSource,
 };
-use twigo_policy::{Actor, Approval, Asked, Attributes, Connection, LASTING, Policy};
+use twigo_policy::{Actor, Approval, Asked, Attributes, Connection, LASTING, Policy, Steward};
 
 use crate::catalog::Contexts;
 use crate::errors;
@@ -37,6 +37,8 @@ const GENERATED_BASE: usize = 58;
 
 pub(crate) struct Approvals {
     policy: Arc<Policy>,
+    /// What marks a context and mints an approval.
+    steward: Arc<Steward>,
     catalog: watch::Receiver<Option<Arc<Contexts>>>,
     state: Mutex<State>,
 }
@@ -174,11 +176,12 @@ pub(crate) enum Outcome<'a> {
 
 impl Approvals {
     pub(crate) fn new(
-        policy: Arc<Policy>,
+        steward: Arc<Steward>,
         catalog: watch::Receiver<Option<Arc<Contexts>>>,
     ) -> Self {
         Self {
-            policy,
+            policy: Arc::clone(steward.policy()),
+            steward,
             catalog,
             state: Mutex::default(),
         }
@@ -265,7 +268,7 @@ impl Approvals {
                 detail,
                 typed: delete && !unmarked,
                 lasting_minutes: self
-                    .policy
+                    .steward
                     .lasting(context, holder.actor, delete, unmarked, Timestamp::now())
                     .map(|_| LASTING.as_mins() as u32),
                 unmarked,
@@ -351,7 +354,7 @@ impl Approvals {
                 Outcome::Denied(message)
             }
             Resolution::Once => {
-                let approval = self.policy.once(context, holder.actor, attributes);
+                let approval = self.steward.once(context, holder.actor, attributes);
                 let id = state.onces;
                 state.onces += 1;
                 let cover = Cover::Once {
@@ -458,7 +461,7 @@ impl Approvals {
             ApprovalAnswer::Lasting => {
                 let (actor, now) = (pending.audited.actor, Timestamp::now());
                 let (deletes, unmarked) = (pending.delete, ask.unmarked);
-                self.policy
+                self.steward
                     .lasting(&ask.context, actor, deletes, unmarked, now)
             }
             _ => None,
@@ -548,7 +551,7 @@ impl Approvals {
             let pending = state.asks.remove(&id.0).expect("found above");
             return Err(self.gone(state, id, &pending.window, &pending.audited));
         }
-        self.policy
+        self.steward
             .mark(
                 &pending.ask.context,
                 pending.connection,
@@ -879,14 +882,14 @@ mod tests {
     fn an_answer_is_taken_only_by_its_waiting_request_and_audited_either_way() {
         let dir = tempfile::tempdir().unwrap();
         let audit = dir.path().join("audit.jsonl");
-        let policy = Policy::new(
+        let (_, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(policy, catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let answer = |id| AnswerApproval {
@@ -936,14 +939,14 @@ mod tests {
     fn a_mark_that_comes_after_its_request_went_marks_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let audit = dir.path().join("audit.jsonl");
-        let policy = Policy::new(
+        let (policy, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(Arc::clone(&policy), catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let (resolve, resolved) = oneshot::channel();
@@ -981,14 +984,14 @@ mod tests {
 
     #[test]
     fn a_lasting_answer_covers_the_process_s_other_asks_on_the_context_but_an_unmarked_one() {
-        let policy = Policy::new(
+        let (_, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::off(),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(policy, catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let waiting = |id, unmarked| {
@@ -1109,7 +1112,7 @@ mod tests {
     async fn an_answer_that_comes_as_the_process_ends_lets_nothing_go() {
         let policy = Policy::open();
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(Arc::clone(&policy), catalog.clone());
+        let approvals = Approvals::new(Arc::new(Steward::of(&policy)), catalog.clone());
         let ended = CancellationToken::new();
         let holder = holder(None, &ended);
         let attributes = create();
@@ -1128,14 +1131,14 @@ mod tests {
     async fn an_answer_after_the_process_ended_is_refused_as_gone_and_grants_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let audit = dir.path().join("audit.jsonl");
-        let policy = Policy::new(
+        let (_, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(policy, catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let ended = CancellationToken::new();
@@ -1176,14 +1179,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_grant_given_while_an_ask_s_detail_is_read_spares_that_ask() {
-        let policy = Policy::new(
+        let (_, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::off(),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(policy, catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let ended = CancellationToken::new();
