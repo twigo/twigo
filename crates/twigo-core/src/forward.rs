@@ -30,7 +30,7 @@ pub(crate) use saved::{Remembered, Saved, SavedForward};
 
 use crate::catalog::Contexts;
 use crate::proxy::Changes;
-use crate::{Core, actions};
+use crate::{Core, actions, errors};
 
 /// A forward's `Changed` goes out at most four times a second, unless its
 /// state changed.
@@ -402,7 +402,7 @@ impl Forwards {
     /// the audit log.
     fn admit(&self, table: &Table, context: &str, target: &ForwardTarget) -> Result<(), IpcError> {
         if table.closed {
-            return Err(quitting());
+            return Err(errors::quitting());
         }
         let Some(error) = self.checks.refusal(context, target) else {
             return Ok(());
@@ -590,10 +590,6 @@ fn missing(id: ForwardId) -> IpcError {
     IpcError::new(ErrorCode::ForwardNotFound, format!("no forward {}", id.0))
 }
 
-fn quitting() -> IpcError {
-    IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting")
-}
-
 fn unbound(local: u16, why: BusyWhy, own: Option<(String, String)>) -> IpcError {
     let (code, words) = match (why, own) {
         (BusyWhy::InUse, Some((kind, name))) => (
@@ -657,7 +653,7 @@ impl Core {
 
     async fn bind(&self, key: &Key, local: u16) -> Result<Bound, IpcError> {
         if self.forwards.table().closed {
-            return Err(quitting());
+            return Err(errors::quitting());
         }
         match listen(local).await {
             Ok(listeners) => Ok(Bound::Listening(listeners)),
@@ -887,7 +883,7 @@ impl Core {
         let space = {
             let mut table = self.forwards.table();
             if table.closed {
-                return Err(quitting());
+                return Err(errors::quitting());
             }
             let entry = table.entries.get_mut(&id.0).ok_or_else(|| missing(id))?;
             entry.stop();
@@ -909,7 +905,7 @@ impl Core {
         let space = {
             let mut table = self.forwards.table();
             if table.closed {
-                return Err(quitting());
+                return Err(errors::quitting());
             }
             let entry = table.entries.remove(&id.0).ok_or_else(|| missing(id))?;
             table.emit(&ForwardEvent::Removed { id });

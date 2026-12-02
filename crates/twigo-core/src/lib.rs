@@ -1258,10 +1258,7 @@ fn connect(core: Weak<Core>) -> Connect {
         let core = core.clone();
         Box::pin(async move {
             let Some(core) = core.upgrade() else {
-                return Err(ConnectError::new(
-                    IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting".to_owned()),
-                    Class::Transient,
-                ));
+                return Err(ConnectError::new(errors::quitting(), Class::Transient));
             };
             core.clients(context.as_str())
                 .await

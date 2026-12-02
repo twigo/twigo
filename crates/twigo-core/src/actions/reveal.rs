@@ -9,9 +9,9 @@ use twigo_policy::friction::Risk;
 use twigo_redact::{secret_value, values};
 
 use super::shell_line;
-use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
 use crate::helm::ShownPage;
+use crate::{Core, errors};
 
 pub(crate) fn reveal(
     core: &Core,
@@ -68,9 +68,7 @@ pub(crate) fn reveal(
             run: bus::Run::Sends(Box::new(move |_| {
                 Box::pin(async move {
                     // Read as it runs, and only while the view it is for is open.
-                    let core = this.upgrade().ok_or_else(|| {
-                        IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting")
-                    })?;
+                    let core = this.upgrade().ok_or_else(errors::quitting)?;
                     let reading = core
                         .objects
                         .with(&window, object, |opened| opened.reading())?;
@@ -161,9 +159,7 @@ pub(crate) fn reveal_helm(
             run: bus::Run::Sends(Box::new(move |_| {
                 Box::pin(async move {
                     // Read as it runs, from the revision the editor shows then.
-                    let core = this.upgrade().ok_or_else(|| {
-                        IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting")
-                    })?;
+                    let core = this.upgrade().ok_or_else(errors::quitting)?;
                     let now = shown(
                         core.releases
                             .with(&window, release, |opened| opened.shown())?,
