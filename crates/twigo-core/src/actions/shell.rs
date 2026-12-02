@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use futures::FutureExt;
+use http::Method;
 use serde_json::Value;
 use twigo_ipc::{ErrorCode, IpcError, ShellContainers, ShellEnd, ShellKind, ShellPod, ShellTarget};
 use twigo_kinds::PODS;
@@ -128,13 +129,7 @@ pub(crate) async fn shell(
     if kind == ShellKind::Attach {
         spec.join = Join::Attach;
     }
-    let writes = vec![Attributes::action(
-        "create",
-        "pods",
-        Some(subresource(kind)),
-        Some(&spec.namespace),
-        Some(&spec.pod),
-    )];
+    let writes = vec![object.attributes(Method::POST, Some(subresource(kind)))];
     let command = match kind {
         ShellKind::Shell => "shell",
         ShellKind::Attach => "attach",

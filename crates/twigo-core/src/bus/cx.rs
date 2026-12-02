@@ -6,12 +6,13 @@ use std::sync::{Arc, Weak};
 use jiff::Timestamp;
 use twigo_ipc::{ErrorCode, IpcError, PreviewId};
 use twigo_kube::client::Clients;
-use twigo_policy::{Attributes, Connection};
+use twigo_policy::{Attributes, Connection, Steward};
 
 use super::{Bus, ContextClients, Progress};
 use crate::Window;
 use crate::actions::Prepared;
 use crate::actions::undo::Revert;
+use crate::{ClientsError, connections};
 
 /// What an action plans with for a page: the policy refuses the writes it
 /// knows of before it reads anything, and the clients it reads with are bound
@@ -76,18 +77,21 @@ impl PlanCx<'_> {
 
 /// What a plan's run sends with: how it tells the webview how it goes and
 /// hears to stop, and the clients of its context once the bus checked that
-/// they reach the cluster the plan was made for.
+/// they reach the cluster the plan was made for, which send the writes the
+/// plan lists and no other.
 pub(crate) struct RunCx {
     pub progress: Progress,
     pub(super) context: String,
     pub(super) connection: Option<Connection>,
     pub(super) clients: ContextClients,
+    pub(super) steward: Arc<Steward>,
+    pub(super) writes: Vec<Attributes>,
 }
 
 impl RunCx {
-    /// The clients of the plan's context, refused once it names another
-    /// cluster than when the plan was made: the run then `sent` nothing, as
-    /// in `scaled nothing`.
+    /// The clients of the plan's context for its writes, refused once it
+    /// names another cluster than when the plan was made: the run then
+    /// `sent` nothing, as in `scaled nothing`.
     pub(crate) async fn clients(&self, sent: &str) -> Result<Arc<Clients>, IpcError> {
         let clients = (self.clients)(&self.context).await?;
         if clients.connection() != self.connection {
@@ -99,20 +103,35 @@ impl RunCx {
                 ),
             ));
         }
-        Ok(clients)
+        planned(&clients, &self.steward, &self.context, &self.writes).map(Arc::new)
     }
+}
+
+/// `clients` for a plan on `context` that lists `writes`.
+pub(super) fn planned(
+    clients: &Clients,
+    steward: &Steward,
+    context: &str,
+    writes: &[Attributes],
+) -> Result<Clients, IpcError> {
+    clients.planned(steward, writes).map_err(|error| {
+        let error = connections::Error::Clients(error);
+        IpcError::from(&ClientsError::Connect(context.to_owned(), Box::new(error)))
+    })
 }
 
 #[cfg(test)]
 impl Bus {
-    /// What a run of a plan made on `context` for `connection` sends with,
-    /// its events dropped.
+    /// What a run of a plan made on `context` for `connection`, which lists
+    /// no write, sends with, its events dropped.
     pub(crate) fn run_cx(&self, context: &str, connection: Option<Connection>) -> RunCx {
         RunCx {
             progress: Progress::new(|_| true).0,
             context: context.to_owned(),
             connection,
             clients: Arc::clone(&self.clients),
+            steward: Arc::clone(&self.steward),
+            writes: Vec::new(),
         }
     }
 }

@@ -37,6 +37,7 @@
 //! Deployment controller's revision annotation, and it rebuilds from what
 //! the server holds now.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use http::Method;
@@ -366,13 +367,13 @@ fn fit(what: &str, name: &str) -> Result<(), IpcError> {
 /// The target of an edit, and whether its resource has a status subresource, once the checks of
 /// `preview` that precede its dry-run have passed, in its order: the target, `previewable`, and
 /// the masks.
-async fn checked_target(
+async fn checked_target<P>(
     context: String,
     resources: &[Served],
     opened: Option<(Target, &Value)>,
     edited: &Value,
-    previewable: impl AsyncFnOnce(&Target) -> Result<(), IpcError>,
-) -> Result<(Target, bool), IpcError> {
+    previewable: impl AsyncFnOnce(&Target) -> Result<P, IpcError>,
+) -> Result<(Target, bool, P), IpcError> {
     let base = opened.as_ref().map(|(_, base)| *base);
     let (target, status) = match opened {
         Some((target, _)) => {
@@ -381,9 +382,9 @@ async fn checked_target(
         }
         None => manifest_target(context, resources, edited)?,
     };
-    previewable(&target).await?;
+    let previewing = previewable(&target).await?;
     refuse_masks(target.is_secret(), base, edited)?;
-    Ok((target, status))
+    Ok((target, status, previewing))
 }
 
 /// What `resources` serve of the object `opened` names, or else of the
@@ -705,12 +706,12 @@ pub(crate) async fn preview(
             .resources(),
     };
 
-    let (target, status_subresource) = checked_target(
+    let (target, status_subresource, clients) = checked_target(
         context.clone(),
         &resources,
         opened_target.zip(opened.as_ref().map(|opened| &opened.base)),
         &edited,
-        async |target| previewable(core, &clients, target).await,
+        async |target| previewing(core, &clients, target).await,
     )
     .await?;
     let keep = |prepared: Prepared| core.bus.keep_preview(window, started, prepared);
@@ -845,24 +846,30 @@ pub(crate) async fn preview(
     }
 }
 
-/// Refuses to preview an object of a group-version that kube-apiserver
-/// does not serve itself, or that Twigo could not read whether it does,
-/// where the UI's writes are refused, in `read-only` or a context nobody
-/// marked: the gate takes its dry runs for writes, since its server may
-/// ignore `dryRun` and perform them.
-async fn previewable(core: &Core, clients: &Clients, target: &Target) -> Result<(), IpcError> {
+/// The clients a preview of `target` dry-runs with. The gate takes the dry
+/// runs to a group-version that kube-apiserver does not serve itself, or
+/// that Twigo could not read whether it does, for writes, since its server
+/// may ignore `dryRun` and perform them: the bus lets that write through for
+/// the preview where the mode lets the UI write, and the preview is refused
+/// where it does not, in `read-only` or a context nobody marked.
+async fn previewing(
+    core: &Core,
+    clients: &Arc<Clients>,
+    target: &Target,
+) -> Result<Arc<Clients>, IpcError> {
     let probe = http::Request::patch(format!("{}?dryRun=All", target.path))
         .body(())
         .expect("an object's path makes a request");
     let attributes = clients.attributes(&probe).await;
     if attributes.class != RequestClass::Write {
-        return Ok(());
+        return Ok(Arc::clone(clients));
     }
     let Err(blocked) = core
         .policy
         .authorize(&target.context, &attributes, Actor::Ui)
     else {
-        return Ok(());
+        let previewing = core.bus.previewing(clients, &target.context, &attributes)?;
+        return Ok(Arc::new(previewing));
     };
     let Resource { group, version, .. } = &target.resource;
     let why = match clients.server(group, version).await {

@@ -32,6 +32,7 @@ use secrecy::ExposeSecret;
 use tokio::sync::watch;
 use tower::ServiceBuilder;
 use tower::timeout::TimeoutLayer;
+use twigo_policy::{Attributes, Steward};
 
 pub use connections::Connections;
 pub use counter::{Budgets, Class, OverBudget, Party, Permit, Proxied, Slots, Usage, Waiting};
@@ -374,7 +375,7 @@ impl Clients {
 
     /// What the gate reads of `request`, once who serves the group-version
     /// it dry-runs is read as this actor where nothing kept knows it.
-    pub async fn attributes<B>(&self, request: &http::Request<B>) -> twigo_policy::Attributes {
+    pub async fn attributes<B>(&self, request: &http::Request<B>) -> Attributes {
         served::attributes(&self.api, &self.gate, request).await
     }
 
@@ -387,7 +388,16 @@ impl Clients {
     /// Another actor's clients of this context, over its shared connections
     /// and stream counter, of the build and cluster of these.
     pub fn actor(&self, actor: Actor) -> Result<Self, Error> {
-        let gate = self.gate.of(actor);
+        self.gated(self.gate.of(actor))
+    }
+
+    /// These clients for a plan the person confirmed, which let through the
+    /// writes it lists, `writes`, and no other ([`Steward::planned`]).
+    pub fn planned(&self, steward: &Steward, writes: &[Attributes]) -> Result<Self, Error> {
+        self.gated(steward.planned(&self.gate, writes))
+    }
+
+    fn gated(&self, gate: Gate) -> Result<Self, Error> {
         let (api, sessions) = (self.stack)(&gate)?;
         Ok(Self {
             api,

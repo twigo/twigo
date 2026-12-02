@@ -143,12 +143,13 @@ pub(crate) async fn drain(
         }
     }
     affected.retain(|group| !group.objects.is_empty());
-    let resource = PODS.resource();
+    let evictions = pods
+        .iter()
+        .filter(|(_, fate)| matches!(fate, Fate::Evict | Fate::Force { .. }))
+        .map(|(pod, _)| eviction(pod).map(|(path, _)| path))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut writes = vec![cordon];
-    for pod in &evicted {
-        let path = resource.object_path(pod.namespace.as_deref(), &pod.name)?;
-        writes.push(attributes(Method::POST, &format!("{path}/eviction")));
-    }
+    writes.extend(evictions.iter().map(|path| attributes(Method::POST, path)));
     let mut words = vec!["drain", target.name.as_str(), "--ignore-daemonsets"];
     if flags.empty_dir {
         words.push("--delete-emptydir-data");
@@ -183,6 +184,7 @@ pub(crate) async fn drain(
         hub: core.hub.clone(),
         target,
         uid,
+        evictions: evictions.into_iter().collect(),
         forced: forced_uids,
     };
     Ok(Planned {
@@ -348,8 +350,10 @@ struct Run {
     target: Target,
     /// The node its plan read.
     uid: String,
-    /// The uids of the pods its plan listed as gone for good, so the run
-    /// takes no other: one that came since, the person never saw.
+    /// The paths that evict the pods its plan listed, and the uids of those
+    /// it listed as gone for good, so the run takes no other: one that came
+    /// since, the person never saw.
+    evictions: HashSet<String>,
     forced: HashSet<String>,
 }
 
@@ -382,30 +386,45 @@ impl Run {
         let pods = sorted(&clients, name)
             .await
             .map_err(|error| stays(error.message))?;
-        let refused: Vec<String> = pods
-            .iter()
-            .filter(|(pod, fate)| {
-                matches!(fate, Fate::Force { .. })
-                    && !pod
-                        .metadata
-                        .uid
-                        .as_ref()
-                        .is_some_and(|uid| self.forced.contains(uid))
-            })
-            .map(|(pod, _)| pod_name(pod))
-            .collect();
+        let (mut evicted, mut finished_since, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+        for (pod, fate) in &pods {
+            let listed = match fate {
+                Fate::Evict => eviction(pod).is_ok_and(|(path, _)| self.evictions.contains(&path)),
+                Fate::Force { .. } => pod
+                    .metadata
+                    .uid
+                    .as_ref()
+                    .is_some_and(|uid| self.forced.contains(uid)),
+                Fate::LeaveDaemon | Fate::LeaveStatic => continue,
+            };
+            if listed {
+                evicted.push(pod);
+            } else if finished(pod) {
+                // Nobody confirmed its eviction, and it holds nothing on the node.
+                finished_since.push(pod_name(pod));
+            } else {
+                refused.push(pod_name(pod));
+            }
+        }
+        let them = |pods: &[String]| if pods.len() == 1 { "it" } else { "them" };
         if !refused.is_empty() {
             return Err(stays(format!(
-                "{} came that the plan did not take: {}",
+                "{} came that the plan did not take: {}; drain the node again to take {}",
                 counted(refused.len(), "pod"),
-                refused.join(", ")
+                refused.join(", "),
+                them(&refused)
             )));
         }
-        let evicted: Vec<&Pod> = pods
-            .iter()
-            .filter(|(_, fate)| matches!(fate, Fate::Evict | Fate::Force { .. }))
-            .map(|(pod, _)| pod)
-            .collect();
+        let left = if finished_since.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; {} came after the plan and finished, so Twigo left {}: {}",
+                counted(finished_since.len(), "pod"),
+                them(&finished_since),
+                finished_since.join(", ")
+            )
+        };
         let total = evicted.len();
         // Listed while the evictions go, so none that goes is missed.
         let mut followed = self
@@ -421,7 +440,7 @@ impl Run {
                 },
             })
             .await
-            .map_err(|error| stays(error.message))?;
+            .map_err(|error| stays(format!("{}{left}", error.message)))?;
         progress.running(format!(
             "Evicting {} from node {name}",
             counted(total, "pod")
@@ -455,7 +474,7 @@ impl Run {
             .join("; ");
         let stopped = || Finished::Stopped {
             text: format!(
-                "Stopped draining node {name}, which stays cordoned; it evicted {} of {}",
+                "Stopped draining node {name}, which stays cordoned; it evicted {} of {}{left}",
                 uids.len(),
                 counted(total, "pod")
             ),
@@ -465,10 +484,10 @@ impl Run {
             return Ok(stopped());
         }
         let finish = |done: String| match failed.first() {
-            None => Ok(Finished::Done(done)),
+            None => Ok(Finished::Done(format!("{done}{left}"))),
             Some(first) => Err(IpcError::new(
                 first.code,
-                format!("Node {name} stays cordoned: {failures}"),
+                format!("Node {name} stays cordoned: {failures}{left}"),
             )),
         };
         tokio::select! {
@@ -518,14 +537,21 @@ fn pod_name(pod: &Pod) -> String {
     )
 }
 
+/// The path that evicts `pod`, and its own.
+fn eviction(pod: &Pod) -> Result<(String, String), IpcError> {
+    let namespace = pod.metadata.namespace.as_deref().unwrap_or_default();
+    let name = pod.metadata.name.as_deref().unwrap_or_default();
+    let object = PODS.resource().object_path(Some(namespace), name)?;
+    Ok((format!("{object}/eviction"), object))
+}
+
 /// Evicts a pod as kubectl does, asking again while a budget holds it
 /// back: whether it went, a pod gone already among them, or the drain
 /// stopped first.
 async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool, IpcError> {
     let namespace = pod.metadata.namespace.as_deref().unwrap_or_default();
     let name = pod.metadata.name.as_deref().unwrap_or_default();
-    let object = PODS.resource().object_path(Some(namespace), name)?;
-    let path = format!("{object}/eviction");
+    let (path, object) = eviction(pod)?;
     let eviction = json!({
         "apiVersion": "policy/v1",
         "kind": "Eviction",

@@ -434,6 +434,18 @@ impl Bus {
         started
     }
 
+    /// The clients a preview on `context` dry-runs with where the gate takes
+    /// its dry run for `write`, as to a group another server serves: they
+    /// let that write through, as a plan that lists it does.
+    pub(crate) fn previewing(
+        &self,
+        clients: &Clients,
+        context: &str,
+        write: &Attributes,
+    ) -> Result<Clients, IpcError> {
+        cx::planned(clients, &self.steward, context, std::slice::from_ref(write))
+    }
+
     /// Keeps what a preview prepared, unless a newer preview of the object
     /// has started since.
     pub(crate) fn keep_preview(
@@ -589,6 +601,8 @@ impl Bus {
             context: context.clone(),
             connection,
             clients: Arc::clone(&self.clients),
+            steward: Arc::clone(&self.steward),
+            writes,
         };
         #[expect(
             clippy::disallowed_methods,

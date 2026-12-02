@@ -559,7 +559,8 @@ impl Policy {
         attributes: &Attributes,
         actor: Actor,
     ) -> Result<(), Box<Blocked>> {
-        self.decide(context, self.access(context), attributes, actor, None)
+        let access = self.access(context);
+        self.decide(context, access, attributes, actor, std::iter::empty())
             .map(|_| ())
     }
 
@@ -607,17 +608,17 @@ impl Policy {
     }
 
     /// [`Policy::authorize`], for clients built for `connection`, of a
-    /// request that carries `approval`: once the context's name means
+    /// request that `approvals` cover: once the context's name means
     /// something else, they still reach the old cluster until their owner
     /// re-opens, and neither the new one's mode nor the policy file's holds
     /// for it. Says the mode it let the request through in.
-    pub(crate) fn authorize_built(
+    pub(crate) fn authorize_built<'a>(
         &self,
         context: &str,
         connection: Option<Connection>,
         attributes: &Attributes,
         actor: Actor,
-        approval: Option<&Approval>,
+        approvals: impl Iterator<Item = &'a Approval> + Clone,
     ) -> Result<Mode, Box<Blocked>> {
         let listed = (self.metadata)(context);
         let mut access = self.access_at(context, listed, Timestamp::now());
@@ -625,7 +626,7 @@ impl Policy {
             access.mode = Mode::ReadOnly;
             access.source = ModeSource::Moved;
         }
-        self.decide(context, access, attributes, actor, approval)
+        self.decide(context, access, attributes, actor, approvals)
     }
 
     /// Whether the admin's policy file has `context`'s terminals go through
@@ -646,16 +647,19 @@ impl Policy {
         (self.metadata)(context).map(|metadata| metadata.revision)
     }
 
-    fn decide(
+    fn decide<'a>(
         &self,
         context: &str,
         access: ContextAccess,
         attributes: &Attributes,
         actor: Actor,
-        approval: Option<&Approval>,
+        approvals: impl Iterator<Item = &'a Approval> + Clone,
     ) -> Result<Mode, Box<Blocked>> {
         let approved = || {
-            approval.is_some_and(|approval| approval.covers(context, attributes, Timestamp::now()))
+            let now = Timestamp::now();
+            approvals
+                .clone()
+                .any(|approval| approval.covers(context, attributes, now))
         };
         let unmarked = access.source == ModeSource::Unmarked
             && matches!(attributes.class, RequestClass::Write | RequestClass::Exec);
@@ -982,6 +986,20 @@ impl Steward {
     /// on `context`: "once".
     pub fn once(&self, context: &str, attributes: &Attributes) -> Approval {
         Approval::once(context, attributes)
+    }
+
+    /// `gate` for the clients of a plan the person confirmed: what lets
+    /// through the writes the plan lists, `writes`, each as "once" covers a
+    /// request, and no other, still under the context's mode; or for the
+    /// clients of an apply preview, whose one write is the dry run that the
+    /// gate takes for one.
+    pub fn planned(&self, gate: &Gate, writes: &[Attributes]) -> Gate {
+        let context = gate.context();
+        let approvals = writes
+            .iter()
+            .map(|write| Approval::once(context, write))
+            .collect();
+        gate.approving(approvals)
     }
 
     /// The lasting approval a person may give from `from` on to a terminal's
