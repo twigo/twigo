@@ -18,6 +18,7 @@ paths:
 - Clippy has no setting that leaves tests out of it: a library opens its root with `#![cfg_attr(test, allow(clippy::disallowed_methods))]`, which its own non-test build does not see, and the root of an integration test, an example or a test double that spawns opens with `#![allow(clippy::disallowed_methods)]`.
 - No `expect` or `unwrap` on an error that carries input text, such as a `KubeconfigError`.
 - A test of a panic arms the name with `twigo_panic::inject::arm` in its own runtime and holds that the item ends or the duty starts again; the supervisor's contract is `crates/twigo-panic`'s own tests.
+  Where the name's check comes before the path under test, as `list settle`'s comes before the task its first poll leaves, the test makes the work itself panic there, as a test double's `connect` can.
 - A thread that checks the seam takes `inject::Scope::current()` where it is started and checks through it.
 - A test that starts a core holds what `Core::start_for_tests` returns until its end: dropping it fails the test on a duty's panic nobody armed.
 - A subscriber of `twigo-keyboard`'s layout watch runs in the OS's callback: `Shared::publish` calls it under `catch_unwind` and drops the one that panics, so no callback unwinds.

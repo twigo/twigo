@@ -206,7 +206,7 @@ impl Hub {
             if futures::poll!(&mut settling).is_pending() {
                 #[expect(
                     clippy::disallowed_methods,
-                    reason = "uncontained: a panic leaves the list waiting for its clients for good; only the log shows it"
+                    reason = "an item: `settle` runs under contain; a panic ends the list waiting with `internal.panic`, which its owner shows"
                 )]
                 tokio::spawn(settling);
             }

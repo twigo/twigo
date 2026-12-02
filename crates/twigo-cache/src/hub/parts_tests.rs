@@ -692,6 +692,54 @@ async fn a_renewal_that_panics_leaves_the_next_list_to_renew_the_set() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_of_all_namespaces_whose_settling_panics_says_so_and_the_next_list_settles() {
+    let fake = Fake::default();
+    allowed_in_three(&fake);
+    let clients = fake.clients(Budgets::default());
+    let tries = Arc::new(AtomicUsize::new(0));
+    let connect: Connect = {
+        let (tries, clients) = (Arc::clone(&tries), Arc::clone(&clients));
+        Arc::new(move |_context| {
+            let first = tries.fetch_add(1, Ordering::Relaxed) == 0;
+            let clients = Arc::clone(&clients);
+            Box::pin(async move {
+                if first {
+                    sleep(Duration::from_secs(1)).await;
+                    panic!("a settling's bug");
+                }
+                Ok(clients)
+            })
+        })
+    };
+    let hub = Hub::new(connect);
+    let mut list = hub.rows(query(&[])).await.unwrap();
+    assert_eq!(list.state(), ViewState::Connecting { cause: None });
+    until(&mut list, |state| {
+        matches!(state, ViewState::Error { error } if error.code == ErrorCode::InternalPanic)
+    })
+    .await;
+    assert_eq!(hub.scopes(), [], "it reads nothing");
+
+    let mut next = hub.rows(query(&[])).await.unwrap();
+    let mut mirror = Mirror::default();
+    until_shown(&mut next, &mut mirror, |m| m.names().len() == 3).await;
+    assert_eq!(mirror.parts, Some(three_of_forty()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_all_namespaces_whose_settling_panics_in_its_first_poll_opens_saying_so() {
+    twigo_panic::inject::arm("list settle", 1);
+    let fake = Fake::default();
+    allowed_in_three(&fake);
+    let (hub, _clients) = fake.hub(Budgets::default());
+    let list = hub.rows(query(&[])).await.unwrap();
+    assert!(
+        matches!(list.state(), ViewState::Error { error } if error.code == ErrorCode::InternalPanic)
+    );
+    assert_eq!(hub.scopes(), [], "it reads nothing");
+}
+
+#[tokio::test(start_paused = true)]
 async fn all_namespaces_say_connecting_until_their_reviews_are_in() {
     let fake = Fake::default();
     forty_namespaces(&fake);

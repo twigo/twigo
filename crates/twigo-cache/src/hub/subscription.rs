@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use futures::FutureExt;
 use futures::future::{BoxFuture, select_all};
 use tokio::sync::watch;
-use twigo_ipc::{self as ipc, PartState, Parts, ViewState};
+use twigo_ipc::{self as ipc, IpcError, PartState, Parts, ViewState};
 use twigo_kinds::Scope;
 
 use super::registry::{Guard, Spawn};
@@ -438,15 +438,32 @@ where
     drop(replaced);
 }
 
+/// The seam of a list's settling, as `TWIGO_PANIC` names it.
+const ITEM: &str = "list settle";
+
 /// Settles what a subscription to all namespaces reads, and nothing if the
 /// subscription ends first. What does not answer is tried again with the
-/// hub's backoff, the subscription saying what it waits on meanwhile.
+/// hub's backoff, the subscription saying what it waits on meanwhile; a panic
+/// ends it with what it waits on `internal.panic`.
 pub(super) async fn settle(
     subscription: Weak<SubscriptionInner<Row>>,
     hub: Hub,
     query: Query,
     key: Key,
 ) {
+    let panicked = subscription.clone();
+    if twigo_panic::contain(ITEM, settling(subscription, hub, query, key))
+        .await
+        .is_err()
+        && let Some(subscription) = panicked.upgrade()
+    {
+        subscription.wait(ViewState::Error {
+            error: IpcError::panicked("this list"),
+        });
+    }
+}
+
+async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Query, key: Key) {
     let mut backoff = backoff();
     let mut told = None;
     let resolved = loop {
