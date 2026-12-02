@@ -5,7 +5,7 @@
 //! kubectl command.
 
 use twigo_ipc::IpcError;
-use twigo_policy::{Entry, Policy, Refused, StartOver, Why};
+use twigo_policy::{Policy, Refused, StartOver};
 
 use crate::bus::{Acts, Planned};
 use crate::{Core, errors};
@@ -52,11 +52,8 @@ pub(crate) fn start_over(core: &Core) -> Result<Planned, IpcError> {
 /// What the webview is told of a start over the policy refused, once the
 /// audit log has it.
 pub(crate) fn start_over_refused(policy: &Policy, error: &Refused) -> IpcError {
-    policy.audit().record(&Entry::Refused {
-        on: None,
-        command: COMMAND,
-        target: &policy.protection_file(),
-        why: Why::from(error),
-    });
+    policy
+        .audit()
+        .start_over_refused(COMMAND, &policy.protection_file(), error);
     errors::refused(error)
 }

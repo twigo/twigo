@@ -22,7 +22,7 @@ use twigo_ipc::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, ApprovalId,
     BlockReason, Blocked, Environment, ErrorCode, IpcError, Mode, ModeSource,
 };
-use twigo_policy::{Actor, Approval, Attributes, Connection, Entry, LASTING, Policy};
+use twigo_policy::{Actor, Approval, Asked, Attributes, Connection, LASTING, Policy};
 
 use crate::catalog::Contexts;
 use crate::errors;
@@ -672,15 +672,15 @@ impl Approvals {
     }
 
     fn audit(&self, audited: &Audited, answer: &str) {
-        self.policy.audit().record(&Entry::Approval {
+        let asked = Asked {
             context: &audited.context,
-            actor: audited.actor.name(),
+            actor: audited.actor,
             process: &audited.process,
             verb: &audited.verb,
             target: &audited.target,
-            mode: self.policy.access(&audited.context).mode,
-            answer,
-        });
+        };
+        let mode = self.policy.access(&audited.context).mode;
+        self.policy.audit().approval(&asked, mode, answer);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {

@@ -23,7 +23,7 @@ use twigo_ipc::{
 };
 use twigo_kube::client::Clients;
 use twigo_policy::friction::{self, Risk, covers};
-use twigo_policy::{Actor, Attributes, Connection, Entry as Line, On, PlannedChange, Policy, Why};
+use twigo_policy::{Actor, Attributes, Connection, PlannedChange, Policy};
 
 use crate::actions::undo::{Revert, Undos};
 use crate::actions::{self, Prepared};
@@ -624,13 +624,13 @@ impl Bus {
 
         let (progress, stop) = Progress::new(send);
         self.run(ticket, request.plan, stop)?;
-        self.policy.audit().record(&Line::Confirmed {
-            context: &context,
-            command: planned.command,
-            target: &planned.target,
-            mode: access.mode,
-            friction: &planned_friction,
-        });
+        self.policy.audit().confirmed(
+            &context,
+            planned.command,
+            &planned.target,
+            access.mode,
+            &planned_friction,
+        );
         let (bus, window) = (Arc::clone(self), window.to_owned());
         let (command, target) = (planned.command, planned.target);
         let ticket = space.as_deref().map(|space| self.undos.started(space));
@@ -665,14 +665,14 @@ impl Bus {
             if let Some(code) = codes.first() {
                 tracing::info!(%context, command, outcome, %code, "a command ended in error");
             }
-            bus.policy.audit().record(&Line::Ended {
-                context: &context,
+            bus.policy.audit().ended(
+                &context,
                 command,
-                target: &target,
+                &target,
                 outcome,
-                message: message.as_deref(),
-                codes: &codes,
-            });
+                message.as_deref(),
+                &codes,
+            );
             progress.tell(event);
             bus.ended(&window, request.plan);
         });
@@ -703,19 +703,14 @@ impl Bus {
         let access = self.policy.access(context);
         let asked = friction::friction(&on.risk, context, &access);
         if !covers(planned_friction, &asked) {
-            self.policy.audit().record(&Line::Refused {
-                on: Some(On {
-                    context,
-                    mode: access.mode,
-                    source: &access.source,
-                }),
+            self.policy.audit().friction_refused(
+                context,
+                &access,
                 command,
                 target,
-                why: Why::Friction {
-                    planned: planned_friction,
-                    now: &asked,
-                },
-            });
+                planned_friction,
+                &asked,
+            );
             return Err(IpcError::new(
                 ErrorCode::ActionModeChanged,
                 format!(

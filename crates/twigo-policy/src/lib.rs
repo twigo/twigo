@@ -20,7 +20,7 @@ mod served;
 pub use actor::Actor;
 pub use approval::Approval;
 pub use attributes::Attributes;
-pub use audit::{Audit, By, Entry, On, Why};
+pub use audit::{Asked, Audit};
 pub use connection::Connection;
 pub use file::PolicyFile;
 pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked};

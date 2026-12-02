@@ -14,11 +14,11 @@ use twigo_ipc::{
     RequestClass,
 };
 
+use crate::audit::{By, Entry};
 use crate::friction::Risk;
 use crate::protection::{Kept, Unreadable};
 use crate::{
-    Actor, Approval, Attributes, Audit, By, Choices, Connection, Entry, Gate, PolicyFile,
-    Protection, Served,
+    Actor, Approval, Attributes, Audit, Choices, Connection, Gate, PolicyFile, Protection, Served,
 };
 
 /// How long an unlock lasts.

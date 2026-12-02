@@ -2808,6 +2808,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   - `trusted`: a plugin a person trusted, by its digest and program, never its arguments or environment, which may hold tokens.
 
   The log names targets, never a value, so the actors of M3 only add their name.
+  Only `twigo-policy` builds a line: each producer writes its own through a recorder of `Audit` for its kind, the gate and the policy proxy a `request`, the command bus `confirmed`, `ended` and `refused`, a port-forward `refused` through the gate's recorder, the approval broker an `approval` and trust a `trusted`, and the policy its own.
   A file that cannot be opened is logged (4.10), listed as the problem `audit.off`, and keeps nothing: the log records, it guards nothing.
   Past 8 MiB the log moves to `audit.1.jsonl`, each older one up by one as far as `audit.5.jsonl`, whose last content goes, and a new `audit.jsonl` opens, each 0600: at most 48 MiB.
   A move that fails is logged at error (4.10) and the log goes on where it is, to try again after another 8 MiB.

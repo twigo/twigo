@@ -44,7 +44,7 @@ pub struct Audit {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum Entry<'a> {
+pub(crate) enum Entry<'a> {
     /// A request the gate let out to the server, or it or the policy proxy
     /// stopped.
     Request {
@@ -146,10 +146,20 @@ pub enum Entry<'a> {
 /// The context a refused command acts on, with the mode and source the
 /// policy read of it.
 #[derive(Debug, Serialize)]
-pub struct On<'a> {
-    pub context: &'a str,
-    pub mode: Mode,
-    pub source: &'a ModeSource,
+pub(crate) struct On<'a> {
+    context: &'a str,
+    mode: Mode,
+    source: &'a ModeSource,
+}
+
+impl<'a> On<'a> {
+    fn of(context: &'a str, access: &'a ContextAccess) -> Self {
+        Self {
+            context,
+            mode: access.mode,
+            source: &access.source,
+        }
+    }
 }
 
 /// Why the policy refused a command.
@@ -159,7 +169,7 @@ pub struct On<'a> {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum Why<'a> {
+pub(crate) enum Why<'a> {
     /// The gate stopped one of the command's writes.
     Gate { reason: BlockReason },
     /// The admin's policy file sets the context's mode.
@@ -204,6 +214,17 @@ impl From<&Refused> for Why<'_> {
     }
 }
 
+/// A process's request that the policy proxy asked the person about, as an
+/// `approval` line names it.
+pub struct Asked<'a> {
+    pub context: &'a str,
+    pub actor: Actor,
+    /// As Twigo named the process: `Terminal 2`.
+    pub process: &'a str,
+    pub verb: &'a str,
+    pub target: &'a str,
+}
+
 /// Who changed a context's protection.
 #[derive(Debug, Serialize)]
 #[serde(
@@ -211,7 +232,7 @@ impl From<&Refused> for Why<'_> {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum By<'a> {
+pub(crate) enum By<'a> {
     /// A plan of the command bus the person confirmed through `friction`.
     Plan { friction: &'a Friction },
     /// The person's answer to the ask of a process through the policy
@@ -261,7 +282,7 @@ impl Audit {
         Self { log: None }
     }
 
-    pub fn record(&self, entry: &Entry<'_>) {
+    pub(crate) fn record(&self, entry: &Entry<'_>) {
         let Some(log) = &self.log else {
             return;
         };
@@ -321,6 +342,113 @@ impl Audit {
                 reason: blocked.reason,
             },
         });
+    }
+
+    /// The policy refused a command of a person's as it ran, since its
+    /// context, which `access` is now, asks for `now` and the person went
+    /// through `planned`.
+    pub fn friction_refused(
+        &self,
+        context: &str,
+        access: &ContextAccess,
+        command: &str,
+        target: &str,
+        planned: &Friction,
+        now: &Friction,
+    ) {
+        self.record(&Entry::Refused {
+            on: Some(On::of(context, access)),
+            command,
+            target,
+            why: Why::Friction { planned, now },
+        });
+    }
+
+    /// The policy refused a change of `context`'s protection, which `access`
+    /// is now, as it was planned or as it ran.
+    pub fn change_refused(
+        &self,
+        context: &str,
+        access: &ContextAccess,
+        command: &str,
+        refused: &Refused,
+    ) {
+        self.record(&Entry::Refused {
+            on: Some(On::of(context, access)),
+            command,
+            target: context,
+            why: Why::from(refused),
+        });
+    }
+
+    /// The policy refused a start over from the person's protection `file`,
+    /// which acts on no context.
+    pub fn start_over_refused(&self, command: &str, file: &str, refused: &Refused) {
+        self.record(&Entry::Refused {
+            on: None,
+            command,
+            target: file,
+            why: Why::from(refused),
+        });
+    }
+
+    /// A person confirmed `command` on `target` in `context`, whose mode was
+    /// `mode`, through `friction`.
+    pub fn confirmed(
+        &self,
+        context: &str,
+        command: &str,
+        target: &str,
+        mode: Mode,
+        friction: &Friction,
+    ) {
+        self.record(&Entry::Confirmed {
+            context,
+            command,
+            target,
+            mode,
+            friction,
+        });
+    }
+
+    /// A command a person confirmed ended: `done`, `stopped` or `failed`,
+    /// with Twigo's sentence where it finished and the codes of what failed.
+    pub fn ended(
+        &self,
+        context: &str,
+        command: &str,
+        target: &str,
+        outcome: &str,
+        message: Option<&str>,
+        codes: &[ErrorCode],
+    ) {
+        self.record(&Entry::Ended {
+            context,
+            command,
+            target,
+            outcome,
+            message,
+            codes,
+        });
+    }
+
+    /// How a process's ask ended, in a context whose mode is `mode` now.
+    pub fn approval(&self, asked: &Asked<'_>, mode: Mode, answer: &str) {
+        self.record(&Entry::Approval {
+            context: asked.context,
+            actor: asked.actor.name(),
+            process: asked.process,
+            verb: asked.verb,
+            target: asked.target,
+            mode,
+            answer,
+        });
+    }
+
+    /// A person trusted the credential plugin of `digest`, which runs
+    /// `program`, none where no context lists it now.
+    pub fn trusted(&self, digest: &str, program: Option<&str>) {
+        self.record(&Entry::Trusted { digest, program });
     }
 }
 

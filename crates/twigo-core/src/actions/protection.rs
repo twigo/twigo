@@ -5,7 +5,7 @@
 
 use twigo_ipc::{ContextAccess, Environment, Friction, IpcError, LockSource, Mode, ModeSource};
 use twigo_policy::friction::{friction, keeps};
-use twigo_policy::{Change, Entry, On, Outlived, PlannedChange, Policy, Refused, UNLOCK, Why};
+use twigo_policy::{Change, Outlived, PlannedChange, Policy, Refused, UNLOCK};
 
 use crate::bus::{self, Acts, OnContext, Planned};
 use crate::{Core, errors};
@@ -62,16 +62,9 @@ fn command(change: Change) -> &'static str {
 /// log has it.
 pub(crate) fn refused(policy: &Policy, context: &str, change: Change, error: &Refused) -> IpcError {
     let access = policy.access(context);
-    policy.audit().record(&Entry::Refused {
-        on: Some(On {
-            context,
-            mode: access.mode,
-            source: &access.source,
-        }),
-        command: command(change),
-        target: context,
-        why: Why::from(error),
-    });
+    policy
+        .audit()
+        .change_refused(context, &access, command(change), error);
     errors::refused(error)
 }
 
