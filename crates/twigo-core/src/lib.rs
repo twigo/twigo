@@ -74,7 +74,7 @@ pub use shell_environment::ShellFollower;
 use state::State;
 use trust::Trust;
 pub use twigo_policy::PolicyFile;
-use windows::Pages;
+use windows::{Follows, Pages};
 pub use windows::{Window, Windows};
 
 pub struct Core {
@@ -762,16 +762,19 @@ impl Core {
         actions::containers(self, request).await
     }
 
-    /// The asks of the processes whose page is `window` (ARCHITECTURE 6.4):
-    /// `send` gets each one waiting, then each new one and each one
-    /// withdrawn, until it says the page is gone, and in place of what the
-    /// page followed before. It must not call back into the core.
+    /// The asks of the processes whose page is `window` (ARCHITECTURE
+    /// 6.4): `send` gets each one waiting, then each new one and each one
+    /// withdrawn, until it says the page is gone or the page ends, and in
+    /// place of what the page followed before. It must not call back into the
+    /// core.
     pub fn follow_approvals(
         &self,
         window: &Window,
         send: impl FnMut(ApprovalEvent) -> bool + Send + 'static,
     ) {
-        self.approvals.follow_window(window.id(), send);
+        if let Some(unfollow) = self.approvals.follow(window.id(), send) {
+            window.follow(Follows::Approvals, unfollow);
+        }
     }
 
     /// The person's answer to an ask of `window`'s, refused for one that is

@@ -1,9 +1,9 @@
 //! The pages of Twigo's webview windows (ARCHITECTURE 2.1, "Multiple
 //! windows"). A [`Window`] is one page of one: a reload ends it and the next
 //! page is a new one, as closing the window ends it. It owns what the page
-//! asked for, its items and its plans, so a page reaches only its own, and its
-//! end ends all of it. What outlives a call names its page by its
-//! [`WindowId`], which no other page has.
+//! asked for, its items, its plans and its followers, so a page reaches only
+//! its own, and its end ends all of it. What outlives a call names its page by
+//! its [`WindowId`], which no other page has.
 //! Only the shell opens and ends pages, through the [`Windows`] that
 //! [`Core::new`] hands it.
 
@@ -62,7 +62,30 @@ pub(crate) struct WindowId {
 pub(crate) struct Page {
     items: HashMap<SubscriptionId, Item>,
     pub(crate) plans: Plans,
+    followers: HashMap<Follows, Unfollow>,
 }
+
+/// The kinds of followers a page has, one of each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Follows {
+    Approvals,
+    Offers,
+    Forwards,
+}
+
+/// Ends a follower as it drops: what a page holds of each.
+pub(crate) struct Unfollow(Option<Box<dyn FnOnce() + Send>>);
+
+/// The followers of one kind, one per page, a new one in place of the one
+/// before, each until its page drops its [`Unfollow`]; nothing is told to a
+/// page that ended.
+pub(crate) struct Followers<E> {
+    by_page: HashMap<WindowId, (u64, Follower<E>)>,
+    next: u64,
+}
+
+/// A follower, which says whether its page is still there.
+type Follower<E> = Box<dyn FnMut(E) -> bool + Send>;
 
 /// A kind of item a page holds, as the errors name it.
 pub(crate) trait Kind: Sized {
@@ -139,14 +162,13 @@ impl Windows {
         })
     }
 
-    /// Ends what `window` opened and planned, and the asks, offers and
-    /// followers the core keeps for its window. The forwards stay.
+    /// Ends `window`: its items end, its runs stop and its followers go,
+    /// and then its asks are denied and its offers withdrawn, with nothing
+    /// sent to it. The forwards stay.
     fn end_page(&self, window: &Window) {
         window.end();
-        let core = &self.core;
-        core.approvals.drop_window(&window.id);
-        core.terminals.drop_window(&window.id);
-        core.forwards.unfollow(&window.id);
+        self.core.approvals.end(&window.id);
+        self.core.terminals.offers.end(&window.id);
     }
 }
 
@@ -237,19 +259,37 @@ impl Window {
         removed.map(drop).ok_or_else(|| missing::<T>(id))
     }
 
-    /// Ends the page's items and plans, outside its lock: its items end, its
-    /// runs stop, and what it is asked to keep from now on is refused.
+    /// Holds `unfollow` for the page's follower of `kind`, in place of the
+    /// one before, which goes; at once where the page has ended.
+    pub(crate) fn follow(&self, kind: Follows, unfollow: Unfollow) {
+        let gone = {
+            let mut page = self.page();
+            if self.ended() {
+                Some(unfollow)
+            } else {
+                page.followers.insert(kind, unfollow)
+            }
+        };
+        drop(gone);
+    }
+
+    /// Ends what the page holds, outside its lock: its items end, its runs
+    /// stop and its followers go, and what it is asked to keep or follow from
+    /// now on is refused. The core's end of a page ([`Windows`]) ends its
+    /// asks and offers after it.
     pub(crate) fn end(&self) {
-        let (items, plans) = {
+        let (items, plans, followers) = {
             let mut page = self.page();
             self.id.ended.store(true, Ordering::Release);
             (
                 std::mem::take(&mut page.items),
                 std::mem::take(&mut page.plans),
+                std::mem::take(&mut page.followers),
             )
         };
         drop(items);
         plans.stop();
+        drop(followers);
     }
 
     pub fn list_set_window(&self, request: SetWindow) -> Result<(), IpcError> {
@@ -400,6 +440,78 @@ impl Eq for WindowId {}
 impl Hash for WindowId {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.number.hash(state);
+    }
+}
+
+impl Unfollow {
+    pub(crate) fn new(unfollow: impl FnOnce() + Send + 'static) -> Self {
+        Self(Some(Box::new(unfollow)))
+    }
+}
+
+impl Drop for Unfollow {
+    fn drop(&mut self) {
+        if let Some(unfollow) = self.0.take() {
+            unfollow();
+        }
+    }
+}
+
+impl<E> Default for Followers<E> {
+    fn default() -> Self {
+        Self {
+            by_page: HashMap::new(),
+            next: 0,
+        }
+    }
+}
+
+impl<E> Followers<E> {
+    /// Keeps `send` as `window`'s follower, in place of the one before;
+    /// returns what [`Followers::remove`] takes.
+    pub(crate) fn insert(&mut self, window: &WindowId, send: Follower<E>) -> u64 {
+        self.next += 1;
+        self.by_page.insert(window.clone(), (self.next, send));
+        self.next
+    }
+
+    /// Removes `window`'s follower `serial`, unless a later one replaced it.
+    pub(crate) fn remove(&mut self, window: &WindowId, serial: u64) {
+        if self
+            .by_page
+            .get(window)
+            .is_some_and(|(kept, _)| *kept == serial)
+        {
+            self.by_page.remove(window);
+        }
+    }
+
+    /// Whether `window` has a follower and lasts.
+    pub(crate) fn has(&self, window: &WindowId) -> bool {
+        !window.ended() && self.by_page.contains_key(window)
+    }
+
+    /// Tells `window`'s follower `event` while the page lasts, and drops a
+    /// follower that says its page is gone; whether it was told.
+    pub(crate) fn tell(&mut self, window: &WindowId, event: E) -> bool {
+        let told = self.has(window)
+            && self
+                .by_page
+                .get_mut(window)
+                .is_some_and(|(_, send)| send(event));
+        if !told {
+            self.by_page.remove(window);
+        }
+        told
+    }
+
+    /// Tells the follower of every page that lasts.
+    pub(crate) fn tell_all(&mut self, event: &E)
+    where
+        E: Clone,
+    {
+        self.by_page
+            .retain(|window, (_, send)| !window.ended() && send(event.clone()));
     }
 }
 

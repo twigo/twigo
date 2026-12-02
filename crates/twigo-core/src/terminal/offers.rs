@@ -19,9 +19,7 @@ use twigo_ipc::{
 };
 use twigo_kube::kubeconfig::{Appended, Names, Outcome, Sources, WriteError, Written, append};
 
-use crate::windows::WindowId;
-
-type Follower = Box<dyn FnMut(KubeconfigOfferEvent) -> bool + Send>;
+use crate::windows::{Followers, Unfollow, WindowId};
 
 /// A terminal whose file is followed for offers.
 pub(crate) struct Source {
@@ -52,8 +50,7 @@ pub(crate) struct Offers {
 
 #[derive(Default)]
 struct State {
-    /// One per page: a later follower replaces the earlier.
-    followers: HashMap<WindowId, Follower>,
+    followers: Followers<KubeconfigOfferEvent>,
     offers: BTreeMap<u32, Held>,
     next: u32,
     /// The contexts of each proxy terminal's file that reach their clusters
@@ -103,16 +100,16 @@ impl Offers {
     /// The page's offers waiting now; `send` gets the contexts its proxy
     /// terminals reach past the proxy, those of each that has any, then
     /// each new, changed and withdrawn offer and each change of those
-    /// contexts, in place of an earlier follower; nothing where the page has
-    /// ended.
+    /// contexts, in place of an earlier follower, until the page drops what
+    /// this returns; nothing for a page that ended.
     pub(crate) fn follow(
-        &self,
+        self: &Arc<Self>,
         window: &WindowId,
         send: impl FnMut(KubeconfigOfferEvent) -> bool + Send + 'static,
-    ) -> Vec<KubeconfigOffer> {
+    ) -> (Vec<KubeconfigOffer>, Option<Unfollow>) {
         let mut state = self.state();
         if window.ended() {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         let waiting = state
             .offers
@@ -120,7 +117,7 @@ impl Offers {
             .filter(|held| held.shown && held.source.window == *window)
             .map(|held| held.offer.clone())
             .collect();
-        state.followers.insert(window.clone(), Box::new(send));
+        let serial = state.followers.insert(window, Box::new(send));
         let now: Vec<KubeconfigOfferEvent> = state
             .direct
             .iter()
@@ -131,9 +128,15 @@ impl Offers {
             })
             .collect();
         for event in now {
-            state.tell(window, event);
+            state.followers.tell(window, event);
         }
-        waiting
+        let (offers, window) = (Arc::downgrade(self), window.clone());
+        let unfollow = Unfollow::new(move || {
+            if let Some(offers) = offers.upgrade() {
+                offers.state().followers.remove(&window, serial);
+            }
+        });
+        (waiting, Some(unfollow))
     }
 
     /// Tells `source`'s page of `contexts`, those of its proxy terminal's
@@ -162,7 +165,7 @@ impl Offers {
             };
             state.direct.insert(session, direct);
         }
-        state.tell(
+        state.followers.tell(
             &source.window,
             KubeconfigOfferEvent::Direct { session, contexts },
         );
@@ -289,7 +292,8 @@ impl Offers {
             return;
         };
         if held.shown {
-            state.tell(&held.source.window, KubeconfigOfferEvent::Withdrawn { id });
+            let withdrawn = KubeconfigOfferEvent::Withdrawn { id };
+            state.followers.tell(&held.source.window, withdrawn);
         }
         held.written.forget(&answering.written.names());
         if !held.written.names().is_empty() {
@@ -348,26 +352,11 @@ impl Offers {
         }
     }
 
-    pub(crate) fn drop_window(&self, window: &WindowId) {
-        let mut state = self.state();
-        let mut follower = state.followers.remove(window);
-        let gone: Vec<u32> = state
+    /// The page ended, and its follower with it: its offers are withdrawn.
+    pub(crate) fn end(&self, window: &WindowId) {
+        self.state()
             .offers
-            .iter()
-            .filter(|(_, held)| held.source.window == *window)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in gone {
-            let held = state.offers.remove(&id).expect("listed above");
-            if held.shown
-                && let Some(send) = &mut follower
-                && !send(KubeconfigOfferEvent::Withdrawn {
-                    id: KubeconfigOfferId(id),
-                })
-            {
-                follower = None;
-            }
-        }
+            .retain(|_, held| held.source.window != *window);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -438,15 +427,7 @@ impl State {
         held.shown = shows;
         let window = held.source.window.clone();
         if let Some(event) = event {
-            self.tell(&window, event);
-        }
-    }
-
-    fn tell(&mut self, window: &WindowId, event: KubeconfigOfferEvent) {
-        if let Some(send) = self.followers.get_mut(window)
-            && !send(event)
-        {
-            self.followers.remove(window);
+            self.followers.tell(&window, event);
         }
     }
 }
@@ -533,7 +514,7 @@ mod tests {
 
     use super::*;
     use crate::Window;
-    use crate::windows::Pages;
+    use crate::windows::{Follows, Pages};
 
     const FIRST: &str = "clusters:\n- name: a\n  cluster:\n    server: https://a\n";
     const MORE: &str = "clusters:\n- name: a\n  cluster:\n    server: https://a\nusers:\n- name: b\n  user:\n    token: t\n";
@@ -574,6 +555,16 @@ mod tests {
         )
     }
 
+    fn follow(
+        offers: &Arc<Offers>,
+        window: &Window,
+        send: impl FnMut(KubeconfigOfferEvent) -> bool + Send + 'static,
+    ) -> Vec<KubeconfigOffer> {
+        let (waiting, unfollow) = offers.follow(window.id(), send);
+        window.follow(Follows::Offers, unfollow.unwrap());
+        waiting
+    }
+
     fn offer(offers: &Offers, source: &Arc<Source>, text: &str) -> KubeconfigOfferId {
         let names = Names::of(text).unwrap();
         offers.offer(source, text, &names, &names).unwrap()
@@ -583,7 +574,7 @@ mod tests {
     fn what_comes_while_a_move_runs_joins_its_offer_which_a_failed_move_leaves_waiting() {
         let dir = tempfile::tempdir().unwrap();
         let window = Pages::default().page();
-        let (offers, source) = (Offers::new(), source(dir.path(), &window));
+        let (offers, source) = (Arc::new(Offers::new()), source(dir.path(), &window));
         let first = offer(&offers, &source, FIRST);
         let moving = take(&offers, &window, first).unwrap();
         let Err(again) = take(&offers, &window, first) else {
@@ -592,7 +583,7 @@ mod tests {
         assert_eq!(again.kind, ErrorKind::Conflict);
         assert_eq!(offer(&offers, &source, MORE), first);
         offers.put_back(moving);
-        let waiting = offers.follow(window.id(), |_| true);
+        let waiting = follow(&offers, &window, |_| true);
         assert_eq!(waiting.len(), 1, "{waiting:?}");
         assert_eq!(
             (waiting[0].id, &waiting[0].users),
@@ -604,9 +595,9 @@ mod tests {
     fn what_came_while_a_move_ran_is_offered_under_a_new_id_once_the_answered_one_is_withdrawn() {
         let dir = tempfile::tempdir().unwrap();
         let window = Pages::default().page();
-        let (offers, source) = (Offers::new(), source(dir.path(), &window));
+        let (offers, source) = (Arc::new(Offers::new()), source(dir.path(), &window));
         let (told, events) = std::sync::mpsc::channel();
-        offers.follow(window.id(), move |event| told.send(event).is_ok());
+        follow(&offers, &window, move |event| told.send(event).is_ok());
         let first = offer(&offers, &source, FIRST);
         let moving = take(&offers, &window, first).unwrap();
         assert_eq!(offer(&offers, &source, MORE), first);
@@ -643,9 +634,9 @@ mod tests {
     fn an_answer_to_another_revision_than_the_offer_s_changes_nothing_and_is_a_conflict() {
         let dir = tempfile::tempdir().unwrap();
         let window = Pages::default().page();
-        let (offers, source) = (Offers::new(), source(dir.path(), &window));
+        let (offers, source) = (Arc::new(Offers::new()), source(dir.path(), &window));
         let (told, events) = std::sync::mpsc::channel();
-        offers.follow(window.id(), move |event| told.send(event).is_ok());
+        follow(&offers, &window, move |event| told.send(event).is_ok());
         let id = offer(&offers, &source, FIRST);
         let seen = offered(&events);
         assert_eq!((seen.id, seen.revision), (id, 0));
@@ -684,7 +675,7 @@ mod tests {
         assert!(events.try_recv().is_err(), "the offer stays as shown");
         assert!(!dir.path().join("config").exists());
         assert_eq!(
-            offers.follow(window.id(), |_| true),
+            follow(&offers, &window, |_| true),
             std::slice::from_ref(&renewed)
         );
         let answer = AnswerKubeconfigOffer {
@@ -703,19 +694,19 @@ mod tests {
     fn nothing_is_put_back_once_the_window_s_offers_stopped() {
         let dir = tempfile::tempdir().unwrap();
         let window = Pages::default().page();
-        let (offers, source) = (Offers::new(), source(dir.path(), &window));
+        let (offers, source) = (Arc::new(Offers::new()), source(dir.path(), &window));
         let first = offer(&offers, &source, FIRST);
         let moving = take(&offers, &window, first).unwrap();
-        offers.drop_window(window.id());
+        offers.end(window.id());
         offers.put_back(moving);
-        assert!(offers.follow(window.id(), |_| true).is_empty());
+        assert!(follow(&offers, &window, |_| true).is_empty());
     }
 
     #[test]
     fn no_offer_is_made_once_its_page_has_ended() {
         let dir = tempfile::tempdir().unwrap();
         let window = Pages::default().page();
-        let (offers, source) = (Offers::new(), source(dir.path(), &window));
+        let (offers, source) = (Arc::new(Offers::new()), source(dir.path(), &window));
         window.end();
         let names = Names::of(FIRST).unwrap();
         assert_eq!(offers.offer(&source, FIRST, &names, &names), None);
@@ -747,9 +738,9 @@ mod tests {
     fn a_move_that_would_leave_out_more_than_its_offer_said_moves_nothing_and_comes_back_anew() {
         let dir = tempfile::tempdir().unwrap();
         let window = Pages::default().page();
-        let (offers, source) = (Offers::new(), source(dir.path(), &window));
+        let (offers, source) = (Arc::new(Offers::new()), source(dir.path(), &window));
         let (told, events) = std::sync::mpsc::channel();
-        offers.follow(window.id(), move |event| told.send(event).is_ok());
+        follow(&offers, &window, move |event| told.send(event).is_ok());
         let id = offer(&offers, &source, BOTH);
         assert!(offered(&events).left_out == KubeconfigNames::default());
         std::fs::write(dir.path().join("config"), THEIR_PROD).unwrap();
@@ -798,9 +789,9 @@ mod tests {
     fn a_move_that_would_now_move_nothing_withdraws_its_offer_and_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let window = Pages::default().page();
-        let (offers, source) = (Offers::new(), source(dir.path(), &window));
+        let (offers, source) = (Arc::new(Offers::new()), source(dir.path(), &window));
         let (told, events) = std::sync::mpsc::channel();
-        offers.follow(window.id(), move |event| told.send(event).is_ok());
+        follow(&offers, &window, move |event| told.send(event).is_ok());
         let id = offer(&offers, &source, PROD);
         offered(&events);
         std::fs::write(dir.path().join("config"), THEIR_PROD).unwrap();
@@ -817,7 +808,7 @@ mod tests {
             events.try_recv().unwrap(),
             KubeconfigOfferEvent::Withdrawn { id }
         );
-        assert!(offers.follow(window.id(), |_| true).is_empty());
+        assert!(follow(&offers, &window, |_| true).is_empty());
         let Err(gone) = take(&offers, &window, id) else {
             panic!("a withdrawn offer taken");
         };
@@ -832,14 +823,14 @@ mod tests {
     fn an_offered_entry_rewritten_so_that_nothing_would_move_withdraws_the_offer() {
         let dir = tempfile::tempdir().unwrap();
         let window = Pages::default().page();
-        let (offers, source) = (Offers::new(), source(dir.path(), &window));
+        let (offers, source) = (Arc::new(Offers::new()), source(dir.path(), &window));
         std::fs::write(
             dir.path().join("config"),
             "users:\n- name: me\n  user:\n    token: t\n",
         )
         .unwrap();
         let (told, events) = std::sync::mpsc::channel();
-        offers.follow(window.id(), move |event| told.send(event).is_ok());
+        follow(&offers, &window, move |event| told.send(event).is_ok());
         let first = "clusters:\n- name: own\n  cluster:\n    server: https://own\nusers:\n- name: me\n  user:\n    token: t\ncontexts:\n- name: c\n  context:\n    cluster: own\n    user: me\n";
         let id = offer(&offers, &source, first);
         assert_eq!(offered(&events).contexts, ["c"]);

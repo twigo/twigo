@@ -143,7 +143,7 @@ mod tests {
     use twigo_kube::kubeconfig::Sources;
 
     use super::*;
-    use crate::windows::Pages;
+    use crate::windows::{Follows, Pages};
 
     #[test]
     fn a_read_that_does_not_parse_is_read_again_200_ms_later_with_no_event() {
@@ -163,11 +163,12 @@ mod tests {
             chained: true,
             stopped: AtomicBool::new(false),
         });
-        let offers = Offers::new();
+        let offers = Arc::new(Offers::new());
         let (told, offered) = mpsc::channel();
-        offers.follow(window.id(), move |event| {
+        let (_, unfollow) = offers.follow(window.id(), move |event| {
             told.send((Instant::now(), event)).is_ok()
         });
+        window.follow(Follows::Offers, unfollow.unwrap());
         let (events, received) = mpsc::channel();
         let followed = Arc::clone(&source);
         let follower = std::thread::spawn(move || {

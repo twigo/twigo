@@ -855,6 +855,26 @@ async fn a_page_that_ended_keeps_no_follower() {
     assert!(forwarded.is_closed() && forwarded.is_empty());
 }
 
+#[test]
+fn nothing_is_told_to_a_page_that_ended() {
+    let pages = crate::windows::Pages::default();
+    let (ended, open) = (pages.page(), pages.page());
+    let (sent, told) = std::sync::mpsc::channel();
+    let follower = |name: &'static str| {
+        let sent = sent.clone();
+        Box::new(move |event| sent.send((name, event)).is_ok())
+    };
+    let mut one = crate::windows::Followers::default();
+    one.insert(ended.id(), follower("ended"));
+    let mut all = crate::windows::Followers::default();
+    all.insert(ended.id(), follower("ended"));
+    all.insert(open.id(), follower("open"));
+    ended.end();
+    assert!(!one.tell(ended.id(), 1));
+    all.tell_all(&2);
+    assert_eq!(told.try_iter().collect::<Vec<_>>(), [("open", 2)]);
+}
+
 #[tokio::test]
 async fn an_id_of_another_kind_is_not_found_and_no_page_reuses_an_id() {
     let dir = tempfile::tempdir().unwrap();
@@ -887,7 +907,7 @@ async fn an_id_of_another_kind_is_not_found_and_no_page_reuses_an_id() {
 }
 
 #[tokio::test]
-async fn a_page_s_end_ends_every_item_it_holds() {
+async fn a_page_s_end_ends_every_item_and_follower_it_holds() {
     let dir = tempfile::tempdir().unwrap();
     let (core, windows) = TestCore::new(dir.path()).core();
     let space = core.state.open_space("kind-test").id;
@@ -921,6 +941,9 @@ async fn a_page_s_end_ends_every_item_it_holds() {
     core.helm_release_open(&window, release, follow(&mut sent))
         .await
         .unwrap();
+    core.follow_approvals(&window, follow(&mut sent));
+    core.follow_kubeconfig_offers(&window, follow(&mut sent));
+    core.follow_forwards(&window, follow(&mut sent));
 
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(sent.iter().all(|sent_to| !sent_to.is_closed()));
@@ -930,7 +953,7 @@ async fn a_page_s_end_ends_every_item_it_holds() {
             while sent_to.recv().await.is_some() {}
         })
         .await
-        .expect("the item ended with its page");
+        .expect("the item or follower ended with its page");
     }
     let late = core.list_subscribe(&window, pods(&space), |_| true).await;
     assert_eq!(

@@ -3182,7 +3182,7 @@ async fn an_answer_given_as_the_process_ends_sends_nothing() {
 }
 
 #[tokio::test]
-async fn an_ask_its_window_cannot_answer_any_more_is_withdrawn_from_it() {
+async fn an_ask_its_page_cannot_answer_any_more_is_withdrawn_or_ends_with_the_page() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let (core, windows) = core(dir.path(), &fake).await;
@@ -3234,11 +3234,12 @@ async fn an_ask_its_window_cannot_answer_any_more_is_withdrawn_from_it() {
     assert_eq!(revoked.await.unwrap().0.status(), StatusCode::FORBIDDEN);
 
     let reloaded = tokio::spawn(send(process.at(), create(&process, "reloaded")));
-    let ask = asked(&mut events).await;
+    asked(&mut events).await;
     windows.open("main");
-    withdrawn(&mut events, &ask).await;
+    assert_eq!(events.recv().await, None);
     let (status, message) = {
-        let (response, _connection) = reloaded.await.unwrap();
+        let ended = tokio::time::timeout(WAIT, reloaded).await;
+        let (response, _connection) = ended.expect("denied as its page ends").unwrap();
         let status = response.status();
         let body = response.into_body().collect().await.unwrap().to_bytes();
         (status, String::from_utf8(body.to_vec()).unwrap())
@@ -3246,6 +3247,8 @@ async fn an_ask_its_window_cannot_answer_any_more_is_withdrawn_from_it() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(message.contains("nothing can ask"), "{message}");
     assert_eq!(fake.writes(Method::POST), 1);
+    let last = audited(dir.path(), "approval").pop().unwrap();
+    assert_eq!(last["answer"], "nobody", "{last}");
 }
 
 #[tokio::test]

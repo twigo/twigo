@@ -1055,10 +1055,7 @@ async fn offers_outlive_their_terminal_and_end_with_their_window() {
     let (waiting, mut followed) = setup.follow();
     assert_eq!(waiting, std::slice::from_ref(&offer));
     let reloaded = setup.windows.open("main");
-    assert_eq!(
-        next(&mut followed).await,
-        KubeconfigOfferEvent::Withdrawn { id: offer.id }
-    );
+    assert_eq!(followed.recv().await, None);
     let waiting = setup.core.follow_kubeconfig_offers(&reloaded, |_| true);
     assert!(waiting.is_empty());
     let gone = setup

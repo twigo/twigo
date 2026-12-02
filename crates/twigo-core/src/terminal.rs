@@ -31,7 +31,7 @@ use twigo_sessions::shell::Frame;
 use twigo_sessions::terminal::{Spec, Terminal};
 
 use crate::proxy::ProxyProcess;
-use crate::windows::WindowId;
+use crate::windows::{Follows, WindowId};
 use crate::{Core, Window};
 use directory::Directory;
 pub(crate) use offers::Offers;
@@ -126,7 +126,7 @@ pub(crate) struct Terminals {
     /// `terminals/` in the app's data directory.
     root: PathBuf,
     made: AtomicU64,
-    offers: Arc<Offers>,
+    pub(crate) offers: Arc<Offers>,
     /// What tests run in place of the login shell.
     program: Mutex<Option<(PathBuf, Vec<OsString>)>>,
     /// Twigo's own `ZDOTDIR`, which a terminal app hands its shell, so zsh
@@ -146,10 +146,6 @@ impl Terminals {
             program: Mutex::default(),
             zdotdir: Mutex::new(std::env::var_os("ZDOTDIR")),
         }
-    }
-
-    pub(crate) fn drop_window(&self, window: &WindowId) {
-        self.offers.drop_window(window);
     }
 
     /// Makes every offer anew, as the user's files have changed.
@@ -371,14 +367,18 @@ impl Core {
     /// The offers of `window`'s terminals waiting now; `send` gets the
     /// contexts each of its proxy terminals reaches past the proxy, where
     /// there are any, then each new, changed and withdrawn offer and each
-    /// change of those contexts, in place of what the page followed before.
-    /// It must not call back into the core.
+    /// change of those contexts, in place of what the page followed
+    /// before, until the page ends. It must not call back into the core.
     pub fn follow_kubeconfig_offers(
         &self,
         window: &Window,
         send: impl FnMut(KubeconfigOfferEvent) -> bool + Send + 'static,
     ) -> Vec<KubeconfigOffer> {
-        self.terminals.offers.follow(window.id(), send)
+        let (waiting, unfollow) = self.terminals.offers.follow(window.id(), send);
+        if let Some(unfollow) = unfollow {
+            window.follow(Follows::Offers, unfollow);
+        }
+        waiting
     }
 
     /// Moves an offer's entries into the user's kubeconfig, or dismisses
