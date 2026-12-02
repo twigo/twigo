@@ -15,14 +15,14 @@ use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;
 use twigo_cache::request::{Selectors, field_value};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
-use twigo_describe::{Fact, Found, Input, Need, Printed};
+use twigo_describe::{Fact, Found, Input, Need, Printed, absent, usage, waiting};
 use twigo_ipc::{
     Block, ErrorCode, EventList, IpcError, MetricsState, ObjectBatch, ObjectEvent, ObjectParts,
     ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
 use twigo_kinds::EVENTS;
 
-use crate::usage::{absent, usage, waiting};
+use crate::usage::{figures, subject};
 
 #[cfg(test)]
 thread_local! {
@@ -266,11 +266,17 @@ impl Used {
     /// The answer's usage, else what is known without one: a stale API's `unavailable`, then the
     /// failure the scope ended in last, else that the figures are waited for.
     fn said(&self, kind: Kind, object: &Value) -> Usage {
+        let subject = subject(kind);
         match (self.answered, self.stale, self.remembered) {
-            (true, _, _) => usage(kind, object, self.sample.as_deref(), self.state),
-            (false, true, _) => usage(kind, object, None, MetricsState::Unavailable),
-            (false, false, Some(refused)) => usage(kind, object, None, refused),
-            (false, false, None) => waiting(kind, object),
+            (true, _, _) => usage(
+                subject,
+                object,
+                self.sample.as_deref().map(figures).as_ref(),
+                self.state,
+            ),
+            (false, true, _) => usage(subject, object, None, MetricsState::Unavailable),
+            (false, false, Some(refused)) => usage(subject, object, None, refused),
+            (false, false, None) => waiting(subject, object),
         }
     }
 }

@@ -268,7 +268,7 @@ twigo/
 │  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache
 │  ├─ twigo-apply/            the apply configuration of an edit (6.5) and the parsed OpenAPI document it reads (3.6)
 │  ├─ twigo-cache/            watch hub (upstreams, row stores, query views, batching), the discovery it follows, the metrics poller
-│  ├─ twigo-describe/         describers by GroupKind: an object and its related facts → the Overview document (4.3)
+│  ├─ twigo-describe/         describers by GroupKind: an object and its related facts → the Overview document (4.3); what an open pod or node uses, from plain figures (3.6)
 │  ├─ twigo-sessions/         logs, exec/attach, a port-forward's data path, pty terminal
 │  ├─ twigo-policy/           read-only modes and the person's protection file, authorize(), what an approval covers, audit log, the writer of a file for the person alone
 │  ├─ twigo-redact/           what the webview may see of an object and of a Helm release: a Secret's values, a release's values and its manifest, masked, scrubbed or revealed; pure
@@ -300,6 +300,7 @@ Why these crates:
 - `twigo mcp` reuses the IPC types.
 - `twigo-describe` is pure: describers name the related queries they need and turn the object and the answers into sections, while `twigo-core` runs the queries.
   Its tests run on objects recorded from kind, and the UI and `twigo mcp` describe an object alike.
+  What an open pod or node uses is its too, a function of the object and of the figures the Metrics API gave, which `twigo-core` makes from the poller's samples, so it depends on neither `twigo-cache` nor tokio.
   `twigo-helm` builds a release's Overview with its `section` and `counted`, so that a release's sections are made as an object's are.
 - `twigo-apply` is pure too: it builds the apply configuration of an edit and parses the OpenAPI document that says how the server merges each field, while `twigo-kube` fetches a document and checks its bytes against the hash in their URL, and `twigo-core` runs the preview.
   Its tests need no cluster, client or runtime: besides made-up ones, they run on documents and objects recorded from kind.

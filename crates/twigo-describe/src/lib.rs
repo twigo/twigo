@@ -27,6 +27,7 @@ mod show;
 mod storage;
 mod template;
 mod tree;
+mod usage;
 mod volumes;
 mod workloads;
 
@@ -44,6 +45,7 @@ use show::{Summary, named};
 
 pub use events::{event, newest_first};
 pub use show::{counted, section};
+pub use usage::{Figures, Subject, Used, absent, usage, waiting};
 
 /// What an object is described from.
 #[derive(Debug, Clone, Copy)]
