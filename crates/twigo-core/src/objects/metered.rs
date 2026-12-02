@@ -9,9 +9,9 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep, timeout_at};
 use twigo_cache::discovery::Followers;
 use twigo_cache::fake::Fake;
-use twigo_cache::hub::Resource;
 use twigo_cache::metrics::{Context, Poller, Scope};
 use twigo_ipc::Measure;
+use twigo_kinds::{NODES, PODS};
 use twigo_kube::client::{Budgets, Clients};
 use twigo_kube::discovery::Cache;
 
@@ -148,23 +148,13 @@ impl Rig {
         parts: ObjectParts,
     ) -> Opened {
         let resource = match kind {
-            Kind::Pods => "pods",
-            Kind::Nodes => "nodes",
+            Kind::Pods => PODS,
+            Kind::Nodes => NODES,
         };
         let namespace = namespace.map(str::to_owned);
         let object = self
             .hub
-            .object(
-                "kind-test",
-                Resource {
-                    group: String::new(),
-                    version: "v1".to_owned(),
-                    resource: resource.to_owned(),
-                    namespaced: namespace.is_some(),
-                },
-                namespace.clone(),
-                name,
-            )
+            .object("kind-test", resource.resource(), namespace.clone(), name)
             .unwrap();
         let (sender, batches) = mpsc::unbounded_channel();
         self.batches = batches;
@@ -784,17 +774,7 @@ async fn an_answer_between_the_check_and_the_drain_does_not_make_a_remembered_re
     rig.fake.state().metrics_takes = Duration::from_secs(3);
     let subscription = rig
         .hub
-        .object(
-            "kind-test",
-            Resource {
-                group: String::new(),
-                version: "v1".to_owned(),
-                resource: "pods".to_owned(),
-                namespaced: true,
-            },
-            Some("a".to_owned()),
-            "web-1",
-        )
+        .object("kind-test", PODS.resource(), Some("a".to_owned()), "web-1")
         .unwrap();
     let object = loop {
         if let Delta::Reset { rows, .. } = subscription.drain()

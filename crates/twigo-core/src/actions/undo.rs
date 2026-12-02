@@ -330,20 +330,20 @@ async fn run(
 mod tests {
     use jiff::Timestamp;
     use serde_json::json;
-    use twigo_cache::hub::Resource;
+    use twigo_kinds::NODES;
 
     use super::{Revert, UNDO_FOR, Unchanged, Undos};
     use crate::actions::Target;
 
     fn revert(name: &str) -> Revert {
-        let nodes = Resource {
-            group: String::new(),
-            version: "v1".to_owned(),
-            resource: "nodes".to_owned(),
-            namespaced: false,
-        };
         Revert {
-            target: Target::in_context("kind-a".to_owned(), nodes, None, name.to_owned()).unwrap(),
+            target: Target::in_context(
+                "kind-a".to_owned(),
+                NODES.resource(),
+                None,
+                name.to_owned(),
+            )
+            .unwrap(),
             subresource: None,
             content_type: super::super::STRATEGIC_MERGE_PATCH,
             patch: json!({ "spec": { "unschedulable": null } }),

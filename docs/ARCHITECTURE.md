@@ -157,10 +157,11 @@ Everything NATS-specific goes.
 │ twigo-core      spaces · catalog · command bus and its actions · policy proxy ·       │
 │                 approval broker · port-forward manager · state                        │
 │  ├─ twigo-kube      kubeconfig source · client factory · credential runner            │
-│  │                  discovery + OpenAPI cache · the apply configuration of an edit    │
+│  │                  discovery + OpenAPI cache                                         │
 │  │                  └─ policy layer (tower) ◄── twigo-policy: modes · approval · audit│
 │  ├─ twigo-cache     watch hub: upstream watches → row stores → query views → batcher  │
 │  ├─ twigo-sessions  logs · exec/attach · a port-forward's data path · local pty       │
+│  ├─ twigo-apply     the apply configuration of an edit · OpenAPI shapes · pure        │
 │  ├─ twigo-describe  Overview documents of objects · pure                              │
 │  ├─ twigo-helm      Helm releases read from their Secrets · pure                      │
 │  ├─ extension host  planned (7.2): wasmtime, a store per extension · capability gate  │
@@ -234,19 +235,21 @@ twigo/
 ├─ apps/desktop/              Tauri app: thin glue; src-tauri only wires crates into commands/channels
 ├─ crates/
 │  ├─ twigo-core/             app services: spaces, catalog, state store, command bus and its actions, policy proxy and approval broker, open objects and Helm releases, the port-forward manager, the terminals' kubeconfigs and their offers, the problem report; settings layers later (4.8)
-│  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache, the apply configuration of an edit (6.5)
+│  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache
+│  ├─ twigo-apply/            the apply configuration of an edit (6.5) and the parsed OpenAPI document it reads (3.6)
 │  ├─ twigo-cache/            watch hub (upstreams, row stores, query views, batching), the discovery it follows, the metrics poller
 │  ├─ twigo-describe/         describers by GroupKind: an object and its related facts → the Overview document (4.3)
 │  ├─ twigo-sessions/         logs, exec/attach, a port-forward's data path, pty terminal
-│  ├─ twigo-policy/           read-only modes and the person's protection file, authorize(), what an approval covers, audit log, redaction, the writer of a file for the person alone
-│  ├─ twigo-quantity/         Kubernetes resource quantities: the describers and the metrics poller read them alike
+│  ├─ twigo-policy/           read-only modes and the person's protection file, authorize(), what an approval covers, audit log, the writer of a file for the person alone
+│  ├─ twigo-redact/           what the webview may see of an object and of a Helm release: a Secret's values, a release's values and its manifest, masked, scrubbed or revealed; pure
+│  ├─ twigo-kinds/            the kinds Twigo names and what their controllers make, resources and the paths of their objects, what a pod's status says, resource quantities: pure
 │  ├─ twigo-env/              login-shell environment resolution, which twigo-core runs and words for the windows; no IPC types
 │  ├─ twigo-log/              the diagnostics log's subscriber, the rotating file the audit log shares, the panic hook, the facts of a run, the problems of Twigo's own files
 │  ├─ twigo-panic/            the supervisor of the app-wide duties, the helper that ends an item, the join that raises a panic again, the seam that arms a panic by name
 │  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); channel framing
 │  ├─ twigo-keyboard/         active keyboard layout and its changes, from TIS, xkbcommon and ToUnicodeEx
 │  ├─ twigo-netmon/           wake from sleep and network changes, from IOKit, SystemConfiguration, logind and rtnetlink
-│  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described, their secret-grade parts masked; CLI bridge later
+│  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described with `twigo-describe`'s section builders, their secret-grade parts masked; CLI bridge later
 ├─ packages/
 │  ├─ ui/                     design system (from legacy libs/ui)
 │  ├─ workbench/              parts, registries, commands, keybindings, context keys, quick access, settings UI
@@ -267,10 +270,18 @@ Why these crates:
 - `twigo mcp` reuses the IPC types.
 - `twigo-describe` is pure: describers name the related queries they need and turn the object and the answers into sections, while `twigo-core` runs the queries.
   Its tests run on objects recorded from kind, and the UI and `twigo mcp` describe an object alike.
+  `twigo-helm` builds a release's Overview with its `section` and `counted`, so that a release's sections are made as an object's are.
+- `twigo-apply` is pure too: it builds the apply configuration of an edit and parses the OpenAPI document that says how the server merges each field, while `twigo-kube` fetches a document and checks its bytes against the hash in their URL, and `twigo-core` runs the preview.
+  Its tests need no cluster, client or runtime: besides made-up ones, they run on documents and objects recorded from kind.
+- `twigo-kinds` is pure: what Twigo knows of Kubernetes' resources whatever the cluster, so the hub, the sessions, the describers and the core spell a resource, its paths and a quantity alike.
+  Its table of kinds says what each kind's controller makes, which logs, the Related tab and a delete read, so none keeps a list of its own; port-forwards keep the list of kinds they forward to and read from the table how each one's pods are reached.
+  What a pod's status says is its too, since the describers and logs read it alike, so `twigo-sessions` does not depend on `twigo-describe`.
 - `twigo-policy` sits under everything that can reach a cluster.
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
   What an approval covers is its too, while the policy proxy's server and the approval broker live in `twigo-core`, since they need the context's clients and the windows.
   `write_private`, which writes a file whole and for the person alone, is its too, as the lowest crate that writes one, so `twigo-kube`'s caches and the files `twigo-core` keeps share it, and so is `write_whole`, the end of each such write, which the kubeconfig's writer shares.
+- `twigo-redact` is pure and holds what the webview may see of a Secret and of a Helm release (3.6): the masks, the scrubbing of texts that may quote a value, the Reveals and `Held`.
+  `twigo-describe` and `twigo-helm` are pure too and take it without the policy's gate, its tokio and its tower, and `twigo-core` takes it for open Secrets, apply, Reveal, approvals and the problem report.
 - `twigo-log` holds what logging needs once, so no crate sets up a subscriber of its own: the rotating file that both the diagnostics log and the audit log write through, the subscriber with its run-time filter, the panic hook, the facts of a run and the list of the problems of Twigo's own files (4.10), which is why it depends on `twigo-ipc` for `IpcError`.
   Every other crate logs through `tracing` and takes from `twigo-log` no more than a repeated failure's count and the problems it reports, except `twigo-policy`, whose audit log writes through the rotating file, and `twigo-core`, whose problem report reads the facts of a run and the places of panics.
 - `twigo-panic` holds what containing a panic needs once, so the crates that spawn an item or join a task do not each write it: it depends on no other crate of Twigo, and `twigo-kube`, `twigo-cache`, `twigo-sessions`, `twigo-core` and the app use it.
@@ -659,7 +670,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - A revision Twigo cannot read says why by its code, `helm.not-a-release`, `helm.truncated` or `helm.too-large`, and its message names the category, for JSON the line and column, and the Secret's type where it is not `helm.sh/release.v1`, never serde's or base64's words, which quote the input.
   - A revision is read as a summary, for its release's row, or as a page, for its editor, History's lines among it; the chart's templates, files and schema, most of the JSON, are never parsed.
   - Secret-grade in a release: the person's values, the chart's defaults, the Secrets of the manifest and of the hooks, at a document's root or inside `items` at any depth, the notes, where a chart may print a password, and a revision's description, which after a failed upgrade quotes the API server's refusal, the patched Secret's values with it (recorded on kind 1.37 with Helm v4.3.2 on 2026-11-22).
-    The page holds them in `twigo_policy::redact::Held`, which has no `Serialize` and prints only its size, so that none can reach IPC unmasked ([decision](decisions/helm-release-masking.md)).
+    The page holds them in `twigo_redact::Held`, which has no `Serialize` and prints only its size, so that none can reach IPC unmasked ([decision](decisions/helm-release-masking.md)).
   - The values, the person's and the chart's defaults alike, leave as JSON text in their stored order: keys, booleans and nulls as stored, every string and number as `<N bytes>`, N the length of its text in UTF-8.
   - The manifest leaves as `helm get manifest` prints it, split as Helm splits it, each document read alone, the last of a repeated key kept, as Helm's reader keeps it.
     A document that holds a Secret is written again from its value, the Secret masked as an open Secret is and only its `# Source:` line kept; every other document goes byte for byte, and one Twigo cannot read becomes its `# Source:` line and a line that says so and where its reader stopped.
@@ -811,7 +822,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
     A document is cached on disk for good under that URL, and used only while its bytes still hash to it, so a cached copy cannot be stale or another cluster's, and a server that answers something else under a hash writes nothing.
     The module docs of `twigo_kube::openapi` give the source of each step.
     The index is asked for on every load and never cached, since a CRD's change gives its group a new hash.
-  - Rust keeps a document's `components.schemas` only for the call that needs them.
+  - Rust keeps a document's `components.schemas`, parsed by `twigo_apply::openapi::Document`, only for the call that needs them.
     `schema_get` answers the JSON Schema (draft-07) of a kind, with the definitions it reaches under `definitions`, and the apply engine reads from the same schemas how the server merges each field (6.5).
     A first load of `api/v1` (1,604,476 bytes) took a fresh process from 11,456–11,504 KiB resident to 19,024–19,312 KiB, and one of `apis/apps/v1` (719,385 bytes) from 11,472–11,536 KiB to 16,112–16,224 KiB.
     The allocator kept it after the document was dropped, and ten more loads of `api/v1` added 1,792 to 1,968 KiB (`cargo run --release -p twigo-kube --example openapi_memory -- v1 Pod`, three runs each, release build, macOS, kind 1.37, 2026-11-08).
@@ -1523,7 +1534,7 @@ Extensions add commands, not prefixes.
     What is typed goes one `shell_input` at a time, and what is typed while a call is in flight goes in the next, so keystrokes keep their order whatever the transport does.
     What is typed while the shell connects goes to Rust's queue and reaches the process once it runs, as a terminal keeps type-ahead.
     Rust's queue takes whatever it is sent from the session's start, 32 chunks at most with the call waiting while it is full, and checks no state, so what is typed in the round trip before `queued` reaches the webview is kept too, and reaches the process however long the place takes.
-    Once the webview has heard `queued`, what is typed is dropped, since the wait can last minutes (read in `Session::input` and `run` of `crates/twigo-sessions/src/shell.rs`, not run against a full cluster).
+    Once the webview has heard `queued`, what is typed is dropped, since the wait can last minutes (read in `Handle::input` of `crates/twigo-sessions/src/console.rs` and `run` of `crates/twigo-sessions/src/shell.rs`, not run against a full cluster).
   - **WebGL.**
     A terminal loads the addon while its tab is on screen, and gives it up in a task after the tab was hidden, behind another tab, under a maximized panel or in a hidden panel, so a tab hidden and shown again in one task keeps its context.
     WebKit keeps 16 live WebGL contexts per page: of 24 terminals, the first 8 lost theirs (a real WKWebView, macOS 27.2, 2026-11-09), and Monaco or anything else that draws with WebGL shares the limit.

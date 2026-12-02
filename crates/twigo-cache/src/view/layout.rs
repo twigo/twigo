@@ -1,0 +1,389 @@
+//! The columns of a list: what a query asks of its rows, checked once, and the query resolved
+//! against the server's columns.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use twigo_ipc::{self as ipc, ColumnValues, Grouping, IpcError, ListQuery, RowId, SetView};
+
+use super::QueryView;
+use super::filter::{self, TextFilter};
+use super::labels::Selector;
+use super::sort::SortKey;
+use crate::metrics::{Kind, Sample};
+use crate::printed;
+use crate::table::{Cell, Column, ColumnKind, Row};
+
+/// The column a list without a sort of its own is sorted by, and which
+/// the text filter always reads.
+const NAME: &str = "Name";
+/// The column Rust adds after Name for a namespaced resource shown in
+/// more than one namespace (ARCHITECTURE 4.4).
+const NAMESPACE: &str = "Namespace";
+const CPU: &str = "CPU";
+const MEMORY: &str = "Memory";
+
+/// What a query asks of its rows, checked once.
+#[derive(Debug, Clone)]
+pub struct Spec {
+    pub(super) context: String,
+    namespace_column: bool,
+    pub(super) labels: Option<Selector>,
+    pub(super) owners: Option<HashSet<String>>,
+    pub(super) shape: Shape,
+    pub(super) metrics: Option<Kind>,
+    /// The list reads all namespaces from the cluster-wide upstream, so the
+    /// cluster's metrics may be asked for them too.
+    pub(super) cluster_wide: bool,
+}
+
+impl Spec {
+    /// Refuses a label selector or a regex that does not parse.
+    pub fn new(context: &str, query: &ListQuery) -> Result<Self, IpcError> {
+        Ok(Self {
+            context: context.to_owned(),
+            namespace_column: query.namespaced
+                && query.namespaces.iter().collect::<HashSet<_>>().len() != 1,
+            labels: query
+                .label_selector
+                .as_deref()
+                .map(Selector::parse)
+                .transpose()?,
+            owners: query
+                .owners
+                .as_ref()
+                .map(|uids| uids.iter().cloned().collect()),
+            shape: Shape::parse(
+                query.text.as_deref(),
+                query.columns.as_ref(),
+                query.sort.as_ref(),
+                query.count_by.as_deref(),
+                query.group_by.as_ref(),
+                query.values.as_ref(),
+            )?,
+            metrics: Kind::of(&query.gvr.group, &query.gvr.version, &query.gvr.resource),
+            cluster_wide: query.namespaced && query.namespaces.is_empty(),
+        })
+    }
+
+    pub fn metrics(&self) -> Option<Kind> {
+        self.metrics
+    }
+}
+
+/// The part of a query that a list changes in place (ARCHITECTURE 3.4): which
+/// rows show, in which order, and how they are counted and grouped.
+#[derive(Debug, Clone)]
+pub struct Shape {
+    pub(super) text: Option<TextFilter>,
+    pub(super) choices: Option<BTreeMap<String, bool>>,
+    sort: Option<ipc::Sort>,
+    pub(super) count_by: Option<String>,
+    group_by: Option<(String, HashSet<String>)>,
+    values: Option<(String, HashSet<String>)>,
+}
+
+impl Shape {
+    /// Refuses a regex that does not parse.
+    pub fn new(request: &SetView) -> Result<Self, IpcError> {
+        Self::parse(
+            request.text.as_deref(),
+            request.columns.as_ref(),
+            request.sort.as_ref(),
+            request.count_by.as_deref(),
+            request.group_by.as_ref(),
+            request.values.as_ref(),
+        )
+    }
+
+    fn parse(
+        text: Option<&str>,
+        choices: Option<&BTreeMap<String, bool>>,
+        sort: Option<&ipc::Sort>,
+        count_by: Option<&str>,
+        group_by: Option<&Grouping>,
+        values: Option<&ColumnValues>,
+    ) -> Result<Self, IpcError> {
+        Ok(Self {
+            text: match text {
+                Some(text) => TextFilter::parse(text)?,
+                None => None,
+            },
+            choices: choices.cloned(),
+            sort: sort.cloned(),
+            count_by: count_by.map(str::to_owned),
+            group_by: group_by.map(|grouping| {
+                (
+                    grouping.column.clone(),
+                    grouping.collapsed.iter().cloned().collect(),
+                )
+            }),
+            values: values.map(|values| {
+                (
+                    values.column.clone(),
+                    values.values.iter().cloned().collect(),
+                )
+            }),
+        })
+    }
+}
+
+#[cfg(test)]
+impl Shape {
+    pub(crate) fn of(change: impl FnOnce(&mut SetView)) -> Self {
+        let mut view = SetView {
+            id: ipc::SubscriptionId(0),
+            view: 0,
+            text: None,
+            columns: None,
+            sort: None,
+            count_by: None,
+            group_by: None,
+            values: None,
+        };
+        change(&mut view);
+        Self::new(&view).expect("a shape that parses")
+    }
+}
+
+/// Where a column of the webview's comes from.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    Namespace,
+    Cell(usize),
+    Metric(Metric),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Metric {
+    Cpu,
+    Memory,
+}
+
+/// The query resolved against the server's columns: a choice, a sort, a
+/// count, a group or values for a column the list lacks does nothing.
+pub(super) struct Layout {
+    pub(super) server: Arc<[Column]>,
+    pub(super) metrics: bool,
+    pub(super) wire: Vec<ipc::Column>,
+    sources: Vec<Source>,
+    /// What the text filter reads.
+    pub(super) text: Vec<usize>,
+    sort: Option<usize>,
+    pub(super) descending: bool,
+    pub(super) sort_metric: bool,
+    pub(super) count: Option<usize>,
+    /// The group column and the collapsed values.
+    pub(super) group: Option<(usize, HashSet<String>)>,
+    pub(super) values: Option<(usize, HashSet<String>)>,
+}
+
+impl Layout {
+    pub(super) fn new(spec: &Spec, server: Arc<[Column]>, metrics: bool) -> Self {
+        // The metric columns come with the server's, in one batch.
+        let metrics = metrics && !server.is_empty();
+        let mut wire = Vec::with_capacity(server.len() + 3);
+        let mut sources = Vec::with_capacity(server.len() + 3);
+        let metric_columns = |wire: &mut Vec<ipc::Column>, sources: &mut Vec<Source>| {
+            for (name, kind, metric) in [
+                (CPU, ipc::ColumnKind::Cpu, Metric::Cpu),
+                (MEMORY, ipc::ColumnKind::Memory, Metric::Memory),
+            ] {
+                wire.push(added(name, kind));
+                sources.push(Source::Metric(metric));
+            }
+        };
+        let mut placed = !metrics;
+        for (at, column) in server.iter().enumerate() {
+            if !placed && column.kind == ColumnKind::Age {
+                metric_columns(&mut wire, &mut sources);
+                placed = true;
+            }
+            wire.push(ipc::Column {
+                name: column.name.to_string(),
+                kind: kind(column.kind),
+                priority: column.priority,
+                prints_duration: column.prints_duration,
+            });
+            sources.push(Source::Cell(at));
+            if at == 0 && spec.namespace_column {
+                wire.push(added(NAMESPACE, ipc::ColumnKind::String));
+                sources.push(Source::Namespace);
+            }
+        }
+        if !placed {
+            metric_columns(&mut wire, &mut sources);
+        }
+        let shape = &spec.shape;
+        let find = |name: &str| wire.iter().position(|column| column.name == name);
+        let find_text =
+            |name: &str| find(name).filter(|&at| !matches!(sources[at], Source::Metric(_)));
+        let text = wire
+            .iter()
+            .enumerate()
+            .filter(|(at, column)| {
+                !matches!(sources[*at], Source::Metric(_))
+                    && (column.name == NAME
+                        || shape
+                            .choices
+                            .as_ref()
+                            .and_then(|choices| choices.get(&column.name).copied())
+                            .unwrap_or(column.priority == 0))
+            })
+            .map(|(at, _)| at)
+            .collect();
+        let chosen = shape
+            .sort
+            .as_ref()
+            .and_then(|sort| Some((find(&sort.column)?, sort.descending)));
+        let (sort, descending) = match chosen {
+            Some((at, descending)) => (Some(at), descending),
+            None => (find(NAME), false),
+        };
+        let sort_metric = sort.is_some_and(|at| matches!(sources[at], Source::Metric(_)));
+        let count = shape.count_by.as_deref().and_then(find_text);
+        let group = shape
+            .group_by
+            .as_ref()
+            .and_then(|(column, collapsed)| Some((find_text(column)?, collapsed.clone())));
+        let values = shape
+            .values
+            .as_ref()
+            .and_then(|(column, values)| Some((find_text(column)?, values.clone())));
+        Self {
+            server,
+            metrics,
+            wire,
+            sources,
+            text,
+            sort,
+            descending,
+            sort_metric,
+            count,
+            group,
+            values,
+        }
+    }
+
+    /// Whether the same rows pass, count and group, a collapsed group aside.
+    pub(super) fn keeps_rows_of(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.count == other.count
+            && self.values == other.values
+            && self.group.as_ref().map(|(at, _)| at) == other.group.as_ref().map(|(at, _)| at)
+    }
+
+    pub(super) fn orders_as(&self, other: &Self) -> bool {
+        self.sort == other.sort
+            && self.descending == other.descending
+            && self.sort_metric == other.sort_metric
+    }
+
+    fn cell<'a>(&self, row: &'a Row, sample: Option<&Sample>, at: usize) -> Cow<'a, Cell> {
+        match self.sources[at] {
+            Source::Namespace => Cow::Owned(match &row.meta.namespace {
+                Some(namespace) => Cell::Text(namespace.clone()),
+                None => Cell::Null,
+            }),
+            Source::Cell(at) => row
+                .cells
+                .get(at)
+                .map_or(Cow::Owned(Cell::Null), Cow::Borrowed),
+            Source::Metric(metric) => Cow::Owned(match (metric, sample) {
+                (_, None) => Cell::Null,
+                (Metric::Cpu, Some(sample)) => Cell::Int(sample.cpu),
+                (Metric::Memory, Some(sample)) => Cell::Int(sample.memory),
+            }),
+        }
+    }
+
+    /// A metric is no text for the filter, the counts, the groups or the values.
+    pub(super) fn text<'a>(&self, row: &'a Row, at: usize) -> Cow<'a, str> {
+        match self.sources[at] {
+            Source::Namespace => row.meta.namespace.as_deref().unwrap_or_default().into(),
+            Source::Cell(at) => row.cells.get(at).map_or("".into(), filter::text),
+            Source::Metric(_) => "".into(),
+        }
+    }
+
+    /// What the text filter reads of a column: of a duration the server
+    /// printed, the count only, since its age on screen is no longer the
+    /// printed one.
+    pub(super) fn filtered<'a>(&self, row: &'a Row, at: usize) -> Cow<'a, str> {
+        match self.cell(row, None, at) {
+            Cow::Borrowed(Cell::Text(text)) if self.wire[at].prints_duration => {
+                printed::filtered(text).into()
+            }
+            _ => self.text(row, at),
+        }
+    }
+
+    pub(super) fn sort_key(&self, row: &Row, sample: Option<&Sample>) -> SortKey {
+        let Some(at) = self.sort else {
+            return SortKey::Null;
+        };
+        match &*self.cell(row, sample, at) {
+            Cell::Text(text) if self.wire[at].prints_duration => {
+                SortKey::printed(text, row.meta.received)
+            }
+            cell => SortKey::of(cell, row.meta.created),
+        }
+    }
+
+    pub(super) fn wire_row(&self, row: &Row, sample: Option<&Sample>, id: &str) -> ipc::Row {
+        let cells = (0..self.wire.len())
+            .map(|at| match &*self.cell(row, sample, at) {
+                Cell::Null | Cell::Age => ipc::Cell::Null,
+                Cell::Bool(value) => ipc::Cell::Bool(*value),
+                Cell::Int(value) => ipc::Cell::Int(*value),
+                Cell::Number(value) => ipc::Cell::Number(*value),
+                Cell::Text(text) => ipc::Cell::Text(text.to_string()),
+            })
+            .collect();
+        ipc::Row {
+            id: RowId(id.to_owned()),
+            created: row.meta.created_at().map(|created| created.to_string()),
+            received: format!(
+                "{:.3}",
+                Timestamp::from_millisecond(row.meta.received)
+                    .expect("milliseconds that a Timestamp gave")
+            ),
+            generated: row.meta.generated,
+            cells,
+        }
+    }
+}
+
+/// A column Rust adds to the server's: always shown, printing no duration.
+fn added(name: &str, kind: ipc::ColumnKind) -> ipc::Column {
+    ipc::Column {
+        name: name.to_owned(),
+        kind,
+        priority: 0,
+        prints_duration: false,
+    }
+}
+
+fn kind(kind: ColumnKind) -> ipc::ColumnKind {
+    match kind {
+        ColumnKind::String => ipc::ColumnKind::String,
+        ColumnKind::Integer => ipc::ColumnKind::Integer,
+        ColumnKind::Number => ipc::ColumnKind::Number,
+        ColumnKind::Boolean => ipc::ColumnKind::Boolean,
+        ColumnKind::Date => ipc::ColumnKind::Date,
+        ColumnKind::Age => ipc::ColumnKind::Age,
+        ColumnKind::Other => ipc::ColumnKind::Other,
+    }
+}
+
+impl QueryView {
+    pub(super) fn layout(&self) -> Layout {
+        Layout::new(
+            &self.spec,
+            Arc::clone(&self.layout.server),
+            self.metrics.is_some(),
+        )
+    }
+}

@@ -4,11 +4,11 @@ use serde_json::value::RawValue;
 
 /// Secret-grade data held in Rust, such as a release's values or its
 /// manifest (ARCHITECTURE 3.6). It has no `Serialize`, so it cannot reach
-/// IPC as it is, and its `Debug` prints its size only; only this module's
+/// IPC as it is, and its `Debug` prints its size only; only this crate's
 /// maskers and Reveals read it.
 ///
 /// ```compile_fail
-/// let held = twigo_policy::redact::Held::new("hunter2".to_owned());
+/// let held = twigo_redact::Held::new("hunter2".to_owned());
 /// let _ = serde_json::to_string(&held);
 /// ```
 pub struct Held<T>(pub(super) T);

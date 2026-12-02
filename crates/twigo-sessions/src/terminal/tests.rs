@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use twigo_ipc::{ErrorCode, ShellEnd, ShellEvent};
 
 use super::{Failures, Spec, Terminal};
-use crate::shell::Frame;
+use crate::console::Frame;
 
 const WAIT: Duration = Duration::from_secs(10);
 

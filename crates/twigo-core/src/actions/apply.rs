@@ -1,5 +1,5 @@
 //! Applies an edit (ARCHITECTURE 6.5): a preview builds the apply
-//! configuration ([`twigo_kube::apply`]), dry-runs it and keeps what it
+//! configuration ([`twigo_apply::apply`]), dry-runs it and keeps what it
 //! prepared in Rust for the window that asked; the plan of its id sends
 //! exactly that, once.
 //!
@@ -46,26 +46,26 @@ use http_body_util::BodyExt;
 use kube::Client;
 use kube::api::{DeleteParams, Patch, PatchParams, Preconditions, PropagationPolicy};
 use kube::client::Body;
-use kube::core::{GroupVersionKind, Request, Status};
+use kube::core::{Request, Status};
 use serde_json::{Value, json};
-use twigo_cache::hub::{Resource, is_segment};
+use twigo_apply::apply::{
+    self, Combined, EDIT_FIELD_MANAGER, Edit, FIELD_MANAGER, Path, Refusal, comparable,
+    comparable_with_owners, merge_patch, still_has, without,
+};
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
     ErrorCode, ErrorKind, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
 };
-use twigo_kube::apply::{
-    self, Combined, EDIT_FIELD_MANAGER, Edit, FIELD_MANAGER, Path, Refusal, comparable,
-    comparable_with_owners, merge_patch, still_has, without,
-};
+use twigo_kinds::{Resource, is_segment};
 use twigo_kube::client::{Clients, Server};
 use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;
-use twigo_kube::openapi::Document;
+use twigo_kube::openapi;
 use twigo_policy::friction::Risk;
-use twigo_policy::redact::{
+use twigo_policy::{Actor, Attributes};
+use twigo_redact::{
     Field, entries, for_view_as, holds_helm_release, is_mask, scrub, scrubbed, secret_values,
 };
-use twigo_policy::{Actor, Attributes};
 
 use super::dependents::{Deleted, dependents};
 use super::{
@@ -725,7 +725,7 @@ pub(crate) async fn preview(
     let kind = edited["kind"].as_str().unwrap_or_default().to_owned();
     let document = if opened.is_some() || !dropped.is_empty() || holds_null(&edited) {
         Some(
-            Document::load(&clients.api, &core.openapi, &group, &version)
+            openapi::load(&clients.api, &core.openapi, &group, &version)
                 .await
                 .map_err(|error| IpcError::from(&error))?,
         )
@@ -733,15 +733,12 @@ pub(crate) async fn preview(
         None
     };
     let root = match &document {
-        Some(document) => {
-            let gvk = GroupVersionKind::gvk(&group, &version, &kind);
-            Some(document.shape(&gvk).ok_or_else(|| {
-                IpcError::new(
-                    ErrorCode::OpenapiNoKind,
-                    format!("the cluster's OpenAPI for {group}/{version} has no kind {kind}"),
-                )
-            })?)
-        }
+        Some(document) => Some(document.shape(&group, &version, &kind).ok_or_else(|| {
+            IpcError::new(
+                ErrorCode::OpenapiNoKind,
+                format!("the cluster's OpenAPI for {group}/{version} has no kind {kind}"),
+            )
+        })?),
         None => None,
     };
 
@@ -1895,7 +1892,7 @@ mod tests {
     use serde_json::json;
     use twigo_ipc::ResourceRef;
     use twigo_kube::client::{Budgets, Pipe};
-    use twigo_policy::redact::HIDDEN;
+    use twigo_redact::HIDDEN;
 
     use super::*;
 
@@ -2043,12 +2040,7 @@ mod tests {
     fn deployment_target() -> Target {
         Target::in_context(
             "kind-a".to_owned(),
-            Resource {
-                group: "apps".to_owned(),
-                version: "v1".to_owned(),
-                resource: "deployments".to_owned(),
-                namespaced: true,
-            },
+            twigo_kinds::DEPLOYMENTS.resource(),
             Some("n".to_owned()),
             "web".to_owned(),
         )

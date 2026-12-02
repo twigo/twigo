@@ -9,71 +9,11 @@ use std::collections::{HashMap, HashSet};
 
 use http::header::ACCEPT;
 use serde::Deserialize;
-use twigo_cache::hub::Scope;
 use twigo_ipc::{IpcError, ObjectRef};
+use twigo_kinds::{Kind, Scope};
 use twigo_kube::client::Clients;
 
-use super::{kind_words, namespaced, plural};
-
-/// A kind the core's controllers make.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct Made {
-    group: &'static str,
-    version: &'static str,
-    resource: &'static str,
-    kind: &'static str,
-}
-
-const REPLICA_SETS: Made = Made {
-    group: "apps",
-    version: "v1",
-    resource: "replicasets",
-    kind: "ReplicaSet",
-};
-const PODS: Made = Made {
-    group: "",
-    version: "v1",
-    resource: "pods",
-    kind: "Pod",
-};
-const REVISIONS: Made = Made {
-    group: "apps",
-    version: "v1",
-    resource: "controllerrevisions",
-    kind: "ControllerRevision",
-};
-const CLAIMS: Made = Made {
-    group: "",
-    version: "v1",
-    resource: "persistentvolumeclaims",
-    kind: "PersistentVolumeClaim",
-};
-const JOBS: Made = Made {
-    group: "batch",
-    version: "v1",
-    resource: "jobs",
-    kind: "Job",
-};
-const SLICES: Made = Made {
-    group: "discovery.k8s.io",
-    version: "v1",
-    resource: "endpointslices",
-    kind: "EndpointSlice",
-};
-
-/// What each kind's controller makes, by its group and resource: a
-/// StatefulSet's claims are its own once its retention policy deletes them.
-fn made_by(group: &str, resource: &str) -> &'static [Made] {
-    match (group, resource) {
-        ("apps", "deployments") => &[REPLICA_SETS],
-        ("apps", "replicasets") | ("batch", "jobs") => &[PODS],
-        ("apps", "statefulsets") => &[PODS, REVISIONS, CLAIMS],
-        ("apps", "daemonsets") => &[PODS, REVISIONS],
-        ("batch", "cronjobs") => &[JOBS],
-        ("", "services") => &[SLICES],
-        _ => &[],
-    }
-}
+use super::{kind_words, plural};
 
 /// An object that is deleted, of a namespaced resource.
 pub(crate) struct Deleted<'a> {
@@ -93,15 +33,16 @@ pub(crate) struct Dependents {
 
 pub(crate) async fn dependents(clients: &Clients, deleted: &[Deleted<'_>]) -> Dependents {
     let mut going: HashSet<String> = deleted.iter().map(|object| object.uid.to_owned()).collect();
-    let mut needed: Vec<(Made, String)> = deleted
+    let mut needed: Vec<(&'static Kind, String)> = deleted
         .iter()
         .flat_map(|object| {
-            made_by(object.group, object.resource)
-                .iter()
-                .map(|made| (*made, object.namespace.to_owned()))
+            twigo_kinds::by_plural(object.group, object.resource)
+                .into_iter()
+                .flat_map(Kind::deleted_with)
+                .map(|made| (made, object.namespace.to_owned()))
         })
         .collect();
-    let mut lists: HashMap<(Made, String), Vec<Item>> = HashMap::new();
+    let mut lists: HashMap<(&'static Kind, String), Vec<Item>> = HashMap::new();
     let mut found = Vec::new();
     let mut unknown = Vec::new();
     loop {
@@ -110,7 +51,7 @@ pub(crate) async fn dependents(clients: &Clients, deleted: &[Deleted<'_>]) -> De
             if lists.contains_key(&key) {
                 continue;
             }
-            let items = match list(clients, &key.0, &key.1).await {
+            let items = match list(clients, key.0, &key.1).await {
                 Ok(items) => items,
                 Err(_) => {
                     unknown.push(format!(
@@ -136,11 +77,7 @@ pub(crate) async fn dependents(clients: &Clients, deleted: &[Deleted<'_>]) -> De
                         namespace: Some(namespace.clone()),
                         name: item.name.clone(),
                     });
-                    needed.extend(
-                        made_by(made.group, made.resource)
-                            .iter()
-                            .map(|child| (*child, namespace.clone())),
-                    );
+                    needed.extend(made.deleted_with().map(|child| (child, namespace.clone())));
                     added = true;
                 }
             }
@@ -195,8 +132,9 @@ struct Meta {
 }
 
 /// The objects of a kind in a namespace, as metadata, a page at a time.
-async fn list(clients: &Clients, made: &Made, namespace: &str) -> Result<Vec<Item>, IpcError> {
-    let collection = namespaced(made.group, made.version, made.resource)
+async fn list(clients: &Clients, made: &Kind, namespace: &str) -> Result<Vec<Item>, IpcError> {
+    let collection = made
+        .resource()
         .path(&Scope::Namespace(namespace.to_owned()));
     let mut items = Vec::new();
     let mut next: Option<String> = None;

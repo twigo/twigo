@@ -5609,6 +5609,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "slab",
@@ -5944,6 +5945,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "twigo-apply"
+version = "0.1.0"
+dependencies = [
+ "jsonschema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "twigo-bench"
 version = "0.1.0"
 dependencies = [
@@ -5960,6 +5970,7 @@ dependencies = [
  "tokio",
  "twigo-cache",
  "twigo-ipc",
+ "twigo-kinds",
  "twigo-kube",
 ]
 
@@ -6009,20 +6020,20 @@ dependencies = [
  "jiff",
  "k8s-openapi",
  "kube",
- "percent-encoding",
  "regex",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tower",
  "tracing",
  "twigo-ipc",
+ "twigo-kinds",
  "twigo-kube",
  "twigo-log",
  "twigo-panic",
- "twigo-quantity",
 ]
 
 [[package]]
@@ -6061,18 +6072,20 @@ dependencies = [
  "tokio-util",
  "tower",
  "tracing",
+ "twigo-apply",
  "twigo-cache",
  "twigo-core",
  "twigo-describe",
  "twigo-env",
  "twigo-helm",
  "twigo-ipc",
+ "twigo-kinds",
  "twigo-kube",
  "twigo-log",
  "twigo-netmon",
  "twigo-panic",
  "twigo-policy",
- "twigo-quantity",
+ "twigo-redact",
  "twigo-sessions",
 ]
 
@@ -6085,8 +6098,8 @@ dependencies = [
  "serde",
  "serde_json",
  "twigo-ipc",
- "twigo-policy",
- "twigo-quantity",
+ "twigo-kinds",
+ "twigo-redact",
 ]
 
 [[package]]
@@ -6112,8 +6125,9 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "twigo-describe",
  "twigo-ipc",
- "twigo-policy",
+ "twigo-redact",
 ]
 
 [[package]]
@@ -6146,6 +6160,17 @@ dependencies = [
  "windows-core",
  "x11rb",
  "xkbcommon",
+]
+
+[[package]]
+name = "twigo-kinds"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "twigo-ipc",
 ]
 
 [[package]]
@@ -6186,7 +6211,7 @@ dependencies = [
  "tokio-rustls",
  "tower",
  "tracing",
- "twigo-cache",
+ "twigo-apply",
  "twigo-env",
  "twigo-ipc",
  "twigo-kube",
@@ -6222,6 +6247,7 @@ dependencies = [
  "objc2-io-kit",
  "objc2-system-configuration",
  "tokio",
+ "tokio-util",
  "tracing",
  "zbus",
 ]
@@ -6241,7 +6267,6 @@ name = "twigo-policy"
 version = "0.1.0"
 dependencies = [
  "atomic-write-file",
- "base64 0.23.1",
  "form_urlencoded",
  "glob",
  "http",
@@ -6249,7 +6274,6 @@ dependencies = [
  "libc",
  "percent-encoding",
  "serde",
- "serde-saphyr",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -6262,8 +6286,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "twigo-quantity"
+name = "twigo-redact"
 version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "serde-saphyr",
+ "serde_json",
+ "twigo-ipc",
+]
 
 [[package]]
 name = "twigo-sessions"
@@ -6297,8 +6327,8 @@ dependencies = [
  "tower",
  "tracing",
  "twigo-cache",
- "twigo-describe",
  "twigo-ipc",
+ "twigo-kinds",
  "twigo-kube",
  "twigo-log",
  "twigo-panic",

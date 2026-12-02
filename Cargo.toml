@@ -27,6 +27,7 @@ repository = "https://github.com/twigo/twigo"
 publish = false
 
 [workspace.dependencies]
+twigo-apply = { path = "crates/twigo-apply" }
 twigo-bench-ipc = { path = "bench/ipc" }
 twigo-cache = { path = "crates/twigo-cache" }
 twigo-core = { path = "crates/twigo-core" }
@@ -35,12 +36,13 @@ twigo-env = { path = "crates/twigo-env" }
 twigo-helm = { path = "crates/twigo-helm" }
 twigo-ipc = { path = "crates/twigo-ipc" }
 twigo-keyboard = { path = "crates/twigo-keyboard" }
+twigo-kinds = { path = "crates/twigo-kinds" }
 twigo-kube = { path = "crates/twigo-kube" }
 twigo-log = { path = "crates/twigo-log" }
 twigo-netmon = { path = "crates/twigo-netmon" }
 twigo-panic = { path = "crates/twigo-panic" }
 twigo-policy = { path = "crates/twigo-policy" }
-twigo-quantity = { path = "crates/twigo-quantity" }
+twigo-redact = { path = "crates/twigo-redact" }
 twigo-sessions = { path = "crates/twigo-sessions" }
 
 aho-corasick = "1.1.5"

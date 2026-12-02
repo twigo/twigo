@@ -16,8 +16,9 @@ flate2.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+twigo-describe.workspace = true
 twigo-ipc.workspace = true
-twigo-policy.workspace = true
+twigo-redact.workspace = true
 
 [dev-dependencies]
 base64.workspace = true

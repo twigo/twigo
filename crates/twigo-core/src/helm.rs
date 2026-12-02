@@ -8,13 +8,14 @@ mod release;
 mod releases;
 
 use twigo_cache::batcher::Batcher;
-use twigo_cache::hub::{Hub, Query, Resource, RowFormat};
+use twigo_cache::hub::{Hub, Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::Spec;
 use twigo_ipc::{
     CompareRevisions, ComparedRevisions, Gvr, IpcError, ListBatch, ListQuery, OpenRelease,
     ReleaseBatch, ReleaseListQuery,
 };
+use twigo_kinds::SECRETS;
 
 pub(crate) use release::{Discovery, Opened, ShownPage};
 use releases::Releases;
@@ -24,20 +25,11 @@ const ITEM: &str = "helm releases";
 /// What Helm lists its releases by (`List` in its Secrets driver).
 const OWNER: &str = "owner=helm";
 
-fn secret_resource() -> Resource {
-    Resource {
-        group: String::new(),
-        version: "v1".to_owned(),
-        resource: "secrets".to_owned(),
-        namespaced: true,
-    }
-}
-
 /// The metadata of the release Secrets of `namespaces` in `context`.
 fn secrets(context: String, namespaces: Vec<String>) -> Query {
     Query {
         context,
-        resource: secret_resource(),
+        resource: SECRETS.resource(),
         format: RowFormat::Metadata,
         namespaces,
         selectors: Selectors {

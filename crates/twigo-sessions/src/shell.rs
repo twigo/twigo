@@ -12,20 +12,21 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use futures::{FutureExt, Stream, StreamExt};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use tokio::io::{AsyncWriteExt, SimplexStream, WriteHalf};
-use tokio::sync::{mpsc, watch};
-use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep_until};
+use tokio::sync::watch;
 use tokio_util::io::ReaderStream;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent};
 use twigo_kube::client::{Actor, Clients, Waiting};
 use twigo_panic::contain;
 
-use crate::flow::{FRAME_MAX, Flow};
-use connect::{Connect, Kube};
+use crate::console::{Ask, Commands, Handle, Heard, Out, Source, pump};
+use crate::flow::FRAME_MAX;
+use connect::{Connect, Connected, Kube};
 use ending::ending;
 
-pub(crate) const INPUT_QUEUE: usize = 32;
+pub use crate::console::Frame;
 
 /// `sh` exists wherever a shell can run at all; a person's `exit 1` can never
 /// start a second shell, as it would after a retry on failure, because `exec`
@@ -35,13 +36,6 @@ pub const SHELL: [&str; 3] = [
     "-c",
     "export TERM=xterm-256color; command -v bash >/dev/null && exec bash || exec sh",
 ];
-
-/// What a session sends its window.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Frame {
-    Output(Vec<u8>),
-    Event(ShellEvent),
-}
 
 /// What it runs in the container.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,10 +73,8 @@ impl Spec {
 /// dropped.
 pub struct Session {
     parked: Mutex<Option<Parked>>,
-    task: Mutex<Option<JoinHandle<()>>>,
-    input: mpsc::Sender<Vec<u8>>,
-    acks: watch::Sender<u64>,
-    size: watch::Sender<(u16, u16)>,
+    _task: Mutex<Option<AbortOnDropHandle<()>>>,
+    handle: Handle,
 }
 
 struct Parked {
@@ -91,13 +83,6 @@ struct Parked {
     spec: Spec,
     relocked: BoxFuture<'static, ()>,
     commands: Commands,
-}
-
-/// What the session is told by the webview.
-struct Commands {
-    input: mpsc::Receiver<Vec<u8>>,
-    acks: watch::Receiver<u64>,
-    size: watch::Receiver<(u16, u16)>,
 }
 
 impl Session {
@@ -114,25 +99,17 @@ impl Session {
         relocked: BoxFuture<'static, ()>,
         connect: Box<dyn Connect>,
     ) -> Self {
-        let (input, input_rx) = mpsc::channel(INPUT_QUEUE);
-        let (acks, acks_rx) = watch::channel(0);
-        let (size, size_rx) = watch::channel((0, 0));
+        let (handle, commands) = Handle::new();
         Self {
             parked: Mutex::new(Some(Parked {
                 clients,
                 connect,
                 spec,
                 relocked,
-                commands: Commands {
-                    input: input_rx,
-                    acks: acks_rx,
-                    size: size_rx,
-                },
+                commands,
             })),
-            task: Mutex::default(),
-            input,
-            acks,
-            size,
+            _task: Mutex::default(),
+            handle,
         }
     }
 
@@ -151,37 +128,25 @@ impl Session {
                 "this shell has started already",
             ));
         };
-        self.size.send_replace((cols, rows));
-        let task = tokio::spawn(serve(parked, send));
-        *self.task.lock().expect("shell lock") = Some(task);
+        self.handle.resize(cols, rows);
+        let task = AbortOnDropHandle::new(tokio::spawn(serve(parked, send)));
+        *self._task.lock().expect("shell lock") = Some(task);
         Ok(())
     }
 
     /// Queues what the person typed, waiting while it is full, so a paste
     /// never outruns the process. Nothing is sent once it has ended.
     pub fn input(&self, data: Vec<u8>) -> impl Future<Output = ()> + Send + use<> {
-        let input = self.input.clone();
-        async move {
-            let _ = input.send(data).await;
-        }
+        self.handle.input(data)
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
-        self.size.send_replace((cols, rows));
+        self.handle.resize(cols, rows);
     }
 
     /// Counts what the terminal has parsed.
     pub fn ack(&self, bytes: u32) {
-        self.acks
-            .send_modify(|total| *total = total.saturating_add(u64::from(bytes)));
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        if let Some(task) = self.task.lock().expect("shell lock").take() {
-            task.abort();
-        }
+        self.handle.ack(bytes);
     }
 }
 
@@ -266,10 +231,15 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
     if !send(Frame::Event(ShellEvent::Running)) {
         return;
     }
-    pump(
-        connected, &spec, commands, network, abandoned, relocked, send,
-    )
-    .await;
+    let (source, _held) = remote(connected, &spec);
+    let cut = async move {
+        tokio::select! {
+            _ = network.changed() => ShellEnd::ConnectionLost,
+            () = &mut abandoned => ShellEnd::ConnectionLost,
+            () = &mut relocked => ShellEnd::Relocked,
+        }
+    };
+    pump(source, commands, cut, send).await;
 }
 
 /// The stdout and stderr of a process as one stream of chunks.
@@ -306,129 +276,106 @@ async fn set_size(resize: &mut Option<Resize>, size: Option<(u16, u16)>) {
     }
 }
 
-/// Runs a connected process until it ends or is ended: output goes out by
-/// [`Flow`], and everything else stays live while output is stopped, which
-/// blocks kube's whole loop until the reader drains it.
-async fn pump(
-    connected: connect::Connected,
+/// A connected process, as the console reads it.
+struct Remote<O> {
+    output: O,
+    stdin: Option<WriteHalf<SimplexStream>>,
+    resize: Option<Resize>,
+    status: BoxFuture<'static, Option<Status>>,
+    /// The chunk last read, which the console takes by reference.
+    chunk: Bytes,
+    printed: bool,
+    /// It ran our command rather than joined a container's main process.
+    shell: bool,
+}
+
+/// The source for `connected`, and what keeps the process alive.
+fn remote(
+    connected: Connected,
     spec: &Spec,
-    commands: Commands,
-    mut network: watch::Receiver<u64>,
-    mut abandoned: impl Future<Output = ()> + Unpin,
-    mut relocked: BoxFuture<'static, ()>,
-    mut send: impl FnMut(Frame) -> bool,
+) -> (
+    Remote<impl Stream<Item = std::io::Result<Bytes>> + Send + Unpin>,
+    Box<dyn Send>,
 ) {
-    let Commands {
-        mut input,
-        mut acks,
-        mut size,
-    } = commands;
-    let connect::Connected {
+    let Connected {
         stdout,
         stderr,
-        mut stdin,
+        stdin,
         resize,
-        mut status,
+        status,
         held,
     } = connected;
-    let mut resize = resize.filter(|_| spec.tty);
-    let _held = held;
-    let mut output = output(stdout, stderr);
-    let mut flow = Flow::default();
-    let mut printed = false;
-    let mut seen_acks = *acks.borrow_and_update();
-    let mut writing: Vec<u8> = Vec::new();
-    let mut new_size = resize.is_some().then(|| *size.borrow_and_update());
+    let source = Remote {
+        output: output(stdout, stderr),
+        stdin,
+        resize: resize.filter(|_| spec.tty),
+        status,
+        chunk: Bytes::new(),
+        printed: false,
+        shell: matches!(spec.join, Join::Exec(_)),
+    };
+    (source, held)
+}
 
-    macro_rules! out {
-        ($frames:expr) => {
-            for frame in $frames {
-                if !send(Frame::Output(frame)) {
-                    return;
-                }
-            }
-        };
-    }
-    macro_rules! end {
-        ($end:expr) => {{
-            out!(flow.flush(Instant::now()));
-            send(Frame::Event(ShellEvent::Ended { end: $end }));
-            return;
-        }};
-    }
+impl<O: Stream<Item = std::io::Result<Bytes>> + Send + Unpin> Source for Remote<O> {
+    /// The status, once it came before the end of the output.
+    type Over = Option<Option<Status>>;
 
-    let known = loop {
-        let reading = flow.reading();
-        let due = flow.due();
+    async fn next(&mut self, ask: Ask<'_>) -> Heard<'_, Self::Over> {
+        // So a quiet process holds no buffer.
+        self.chunk = Bytes::new();
         tokio::select! {
-            chunk = output.next(), if reading => match chunk {
+            chunk = self.output.next(), if ask.read => match chunk {
                 Some(Ok(bytes)) => {
-                    printed |= !bytes.is_empty();
-                    out!(flow.read(&bytes, Instant::now()));
+                    self.printed |= !bytes.is_empty();
+                    self.chunk = bytes;
+                    Heard::Output(&self.chunk)
                 }
-                Some(Err(_)) | None => break None,
+                Some(Err(_)) | None => Heard::Over(None),
             },
-            status = &mut status => break Some(status),
-            () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
-                out!(flow.flush(Instant::now()));
-            }
-            changed = acks.changed() => {
-                if changed.is_err() {
-                    return;
+            status = &mut self.status => Heard::Over(Some(status)),
+            written = write_some(&mut self.stdin, ask.write), if !ask.write.is_empty() => {
+                if written.is_err() {
+                    self.stdin = None;
                 }
-                let total = *acks.borrow_and_update();
-                flow.ack(total - seen_acks);
-                seen_acks = total;
+                Heard::Wrote(written)
             }
-            data = input.recv(), if writing.is_empty() => match data {
-                Some(data) => writing = data,
-                None => return,
-            },
-            written = write_some(&mut stdin, &writing), if !writing.is_empty() => match written {
-                Ok(n) => { writing.drain(..n); }
-                Err(_) => { stdin = None; writing.clear(); }
-            },
-            changed = size.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-                if resize.is_some() {
-                    new_size = Some(*size.borrow_and_update());
-                }
-            }
-            () = set_size(&mut resize, new_size), if new_size.is_some() => new_size = None,
-            _ = network.changed() => end!(ShellEnd::ConnectionLost),
-            () = &mut abandoned => end!(ShellEnd::ConnectionLost),
-            () = &mut relocked => end!(ShellEnd::Relocked),
-        }
-    };
-
-    // A status comes before the end of the output, and its absence after it
-    // or never: kube drops its writers without closing them on an error.
-    let status = match known {
-        Some(status) => status,
-        None => status.await,
-    };
-    let complete = status.is_some();
-    loop {
-        let chunk = if complete {
-            output.next().await
-        } else {
-            match output.next().now_or_never() {
-                Some(chunk) => chunk,
-                None => break,
-            }
-        };
-        match chunk {
-            Some(Ok(bytes)) => {
-                printed |= !bytes.is_empty();
-                out!(flow.read(&bytes, Instant::now()));
-            }
-            Some(Err(_)) | None => break,
+            () = set_size(&mut self.resize, ask.resize), if ask.resize.is_some() => Heard::Resized,
         }
     }
-    let shell = matches!(spec.join, Join::Exec(_));
-    end!(ending(status.as_ref(), printed, shell));
+
+    async fn finish<F: FnMut(Frame) -> bool + Send>(
+        mut self,
+        over: Self::Over,
+        out: &mut Out<F>,
+    ) -> Option<ShellEnd> {
+        // A status comes before the end of the output, and its absence after it
+        // or never: kube drops its writers without closing them on an error.
+        let status = match over {
+            Some(status) => status,
+            None => self.status.await,
+        };
+        let complete = status.is_some();
+        loop {
+            let chunk = if complete {
+                self.output.next().await
+            } else {
+                match self.output.next().now_or_never() {
+                    Some(chunk) => chunk,
+                    None => break,
+                }
+            };
+            match chunk {
+                Some(Ok(bytes)) => {
+                    self.printed |= !bytes.is_empty();
+                    out.read(&bytes)?;
+                }
+                Some(Err(_)) | None => break,
+            }
+        }
+        out.flush()?;
+        Some(ending(status.as_ref(), self.printed, self.shell))
+    }
 }
 
 #[cfg(test)]

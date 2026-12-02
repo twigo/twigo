@@ -4,12 +4,12 @@ use http::header::{ACCEPT, ACCEPT_ENCODING};
 use http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use kube::client::Body;
+use twigo_kinds::{Resource, Scope as Path};
 use twigo_kube::client::Clients;
 
 use super::sample::{self, Samples};
 use super::{GROUP, Kind, Scope};
 use crate::encoding;
-use crate::hub::{Resource, Scope as Path};
 use crate::request::field_value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

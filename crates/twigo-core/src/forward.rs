@@ -13,13 +13,14 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
-use twigo_cache::hub::{Hub, Resource};
+use tokio_util::task::AbortOnDropHandle;
+use twigo_cache::hub::Hub;
 use twigo_ipc::{
     BusyWhy, ErrorCode, Forward, ForwardEvent, ForwardId, ForwardPort, ForwardPorts,
     ForwardStarted, ForwardState, ForwardTarget, IpcError, ResumeForward, StartForward,
 };
+use twigo_kinds::Resource;
 use twigo_kube::client::Actor;
 use twigo_policy::{Attributes, Policy};
 use twigo_sessions::forward as data;
@@ -61,15 +62,10 @@ impl Key {
 }
 
 struct Run {
+    /// First, so it is aborted before the forward ends and changes the status it follows.
+    _pump: AbortOnDropHandle<()>,
     data: data::Forward,
     status: watch::Receiver<data::Status>,
-    pump: JoinHandle<()>,
-}
-
-impl Drop for Run {
-    fn drop(&mut self) {
-        self.pump.abort();
-    }
 }
 
 struct Entry {
@@ -391,9 +387,9 @@ impl Forwards {
             }
         }));
         Ok(Run {
+            _pump: AbortOnDropHandle::new(pump),
             data: forward,
             status,
-            pump,
         })
     }
 
@@ -649,12 +645,7 @@ impl Core {
     }
 
     async fn read_target(&self, context: &str, target: &ForwardTarget) -> Result<Value, IpcError> {
-        let resource = Resource {
-            group: target.gvr.group.clone(),
-            version: target.gvr.version.clone(),
-            resource: target.gvr.resource.clone(),
-            namespaced: true,
-        };
+        let resource = Resource::new(target.gvr.clone(), true);
         let path = resource.object_path(Some(&target.namespace), &target.name)?;
         let clients = self
             .clients(context)

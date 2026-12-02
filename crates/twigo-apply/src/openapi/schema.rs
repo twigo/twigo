@@ -38,7 +38,6 @@
 
 use std::collections::BTreeSet;
 
-use kube::core::GroupVersionKind;
 use serde_json::{Map, Value, json};
 
 use super::Document;
@@ -60,18 +59,20 @@ const ZERO_IS_NULL: [&str; 2] = [
     "io.k8s.apimachinery.pkg.apis.meta.v1.MicroTime",
 ];
 
-pub(super) fn of(document: &Document, gvk: &GroupVersionKind) -> Option<String> {
-    let (name, root) = document.kind(gvk)?;
+pub(super) fn of(document: &Document, group: &str, version: &str, kind: &str) -> Option<String> {
+    let (name, root) = document.kind(group, version, kind)?;
     let mut converter = Converter {
         document,
         reached: BTreeSet::new(),
         queue: Vec::new(),
     };
     let mut schema = converter.definition(name, root);
-    for (property, value) in [
-        ("apiVersion", gvk.api_version()),
-        ("kind", gvk.kind.clone()),
-    ] {
+    let api_version = if group.is_empty() {
+        version.to_owned()
+    } else {
+        format!("{group}/{version}")
+    };
+    for (property, value) in [("apiVersion", api_version), ("kind", kind.to_owned())] {
         if let Some(property) = schema
             .get_mut("properties")
             .and_then(|properties| properties.get_mut(property))

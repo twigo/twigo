@@ -34,8 +34,8 @@ pub(crate) use shell::{containers, shell};
 pub(crate) use start_over::{start_over, start_over_refused};
 pub(crate) use suspend::suspend;
 pub(crate) use trigger::trigger;
-use twigo_cache::hub::Resource;
 use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
+use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
 use twigo_policy::Attributes;
 pub(crate) use undo::undo;
@@ -69,12 +69,7 @@ impl Target {
 
     /// [`Target::of`] for a context already read.
     pub(crate) fn in_ref(context: String, target: ResourceRef) -> Result<Self, IpcError> {
-        let resource = Resource {
-            group: target.gvr.group,
-            version: target.gvr.version,
-            resource: target.gvr.resource,
-            namespaced: target.namespaced,
-        };
+        let resource = Resource::new(target.gvr, target.namespaced);
         Self::in_context(context, resource, target.namespace, target.name)
     }
 
@@ -133,16 +128,6 @@ impl Target {
             Some(subresource) => format!("{}/{subresource}", self.path),
             None => self.path.clone(),
         }
-    }
-}
-
-/// A namespaced resource, as `group` serves it at `version`.
-pub(crate) fn namespaced(group: &str, version: &str, resource: &str) -> Resource {
-    Resource {
-        group: group.to_owned(),
-        version: version.to_owned(),
-        resource: resource.to_owned(),
-        namespaced: true,
     }
 }
 

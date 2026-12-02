@@ -9,15 +9,16 @@ use std::sync::Arc;
 use futures::FutureExt;
 use futures::future::{BoxFuture, select_all};
 use serde::{Deserialize, Deserializer};
-use twigo_cache::hub::{Hub, Resource, Subscription};
+use twigo_cache::hub::{Hub, Subscription};
 use twigo_cache::object::Object;
 use twigo_cache::request::Selectors;
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
+use twigo_kinds::{ENDPOINT_SLICES, PODS, SERVICES};
 
 use super::cause::Cause;
 use super::pick::Known;
 use super::{Config, Kind};
-use crate::pods::{Subscriptions, v1};
+use crate::pods::Subscriptions;
 
 const SERVICE_NAME: &str = "kubernetes.io/service-name";
 
@@ -56,23 +57,18 @@ impl Watching {
         let namespace = Some(target.namespace.clone());
         Ok(match target.kind {
             Kind::Pod => {
-                Watching::Pod(hub.object(context, v1("", "pods"), namespace, &target.name)?)
+                Watching::Pod(hub.object(context, PODS.resource(), namespace, &target.name)?)
             }
             Kind::Service => Watching::Service {
                 service: hub.object(
                     context,
-                    v1("", "services"),
+                    SERVICES.resource(),
                     namespace.clone(),
                     &target.name,
                 )?,
                 slices: hub.selected(
                     context,
-                    Resource {
-                        group: "discovery.k8s.io".to_owned(),
-                        version: "v1".to_owned(),
-                        resource: "endpointslices".to_owned(),
-                        namespaced: true,
-                    },
+                    ENDPOINT_SLICES.resource(),
                     namespace,
                     Selectors {
                         field: None,

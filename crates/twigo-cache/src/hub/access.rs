@@ -1,0 +1,296 @@
+//! What a person may do, asked of the cluster: the namespaces of a context, and the access
+//! reviews that settle which namespaces a list of all of them reads.
+
+use std::sync::Arc;
+
+use futures::FutureExt;
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use k8s_openapi::api::authorization::v1::{
+    ResourceAttributes, SelfSubjectAccessReview, SelfSubjectAccessReviewSpec,
+};
+use kube::Api;
+use kube::api::PostParams;
+use tokio::time::Instant;
+use twigo_ipc::{Access, ErrorKind, IpcError, ViewState};
+use twigo_kinds::{Resource, Scope};
+use twigo_kube::client::Clients;
+
+use super::{Hub, Query, STALE_FOR};
+use crate::cluster::{Cluster, Resolved};
+use crate::meta::MetaDecoder;
+use crate::request::{Collection, Format, Selectors};
+use crate::upstream::{self, Failure, backoff};
+
+/// The reviews of all namespaces that are under way at once.
+const REVIEWS: usize = 8;
+
+impl Hub {
+    /// The names of the context's namespaces, sorted, from one list of their
+    /// metadata, which takes a request slot and no watch; or the state that
+    /// refuses it. A transient failure is tried again with the backoff for
+    /// two of its longest waits from the first failure, and says `stale`
+    /// after; a try under way is never cut.
+    pub async fn namespaces(&self, context: &str) -> Result<Vec<String>, ViewState> {
+        let mut backoff = backoff();
+        let mut failed_at = None;
+        loop {
+            let cause = match self.read_namespaces(context).await {
+                Err(ViewState::Stale { cause }) => cause,
+                answered => return answered,
+            };
+            let failed_at = *failed_at.get_or_insert_with(Instant::now);
+            let left = STALE_FOR.saturating_sub(failed_at.elapsed());
+            if left.is_zero() {
+                return Err(ViewState::Stale { cause });
+            }
+            let pause = backoff
+                .next()
+                .expect("the backoff has no maximum of attempts");
+            tokio::time::sleep(pause.min(left)).await;
+        }
+    }
+
+    /// One try of [`namespaces`](Self::namespaces).
+    async fn read_namespaces(&self, context: &str) -> Result<Vec<String>, ViewState> {
+        let clients = (self.inner.connect)(context.to_owned())
+            .await
+            .map_err(unconnected)?;
+        let resource = twigo_kinds::NAMESPACES.resource();
+        let path = resource.path(&Scope::Cluster);
+        let collection = Collection {
+            path: &path,
+            format: Format::Metadata,
+            selectors: Selectors::NONE,
+        };
+        let rows = upstream::read(
+            &clients,
+            &self.inner.clock,
+            &collection,
+            &resource.name(),
+            MetaDecoder,
+        )
+        .await?;
+        let mut names: Vec<String> = rows.iter().map(|row| row.meta.name.to_string()).collect();
+        names.sort();
+        Ok(names)
+    }
+
+    /// What all namespaces of the query's resource come to for a person who
+    /// may not list it cluster-wide, as kept with the context's clients or
+    /// asked anew: the namespaces where a review allows listing it. No
+    /// namespace when they may list it cluster-wide, or may list it nowhere,
+    /// or the namespaces are refused, which the cluster part then answers,
+    /// with its rows or its own refusal.
+    ///
+    /// A set kept past its time is read at once, and resolved again in the
+    /// background for the lists after it; a resolution that fails or leaves a
+    /// review unanswered keeps the set, which the next list resolves again.
+    /// What does not answer is no answer:
+    /// when the clients, the cluster-wide review or the list of namespaces
+    /// fail with anything but a refusal, the state the subscription waits on
+    /// comes instead, and a review the server refuses leaves the cluster part
+    /// to say what it answers.
+    pub(super) async fn resolve(&self, query: &Query) -> Result<Resolved, ViewState> {
+        let access = list_access(&query.resource);
+        let clients = (self.inner.connect)(query.context.clone())
+            .await
+            .map_err(unconnected)?;
+        let cluster = self.inner.cluster(&query.context);
+        let Some(kept) = cluster.resolved(&clients, &access) else {
+            return self.renew(query, &clients, &cluster).await;
+        };
+        if kept.renew {
+            let (hub, query) = (self.clone(), query.clone());
+            tokio::spawn(async move { hub.renew(&query, &clients, &cluster).await });
+        }
+        Ok(kept.resolved)
+    }
+
+    /// Asks what all namespaces come to and keeps it: what every question
+    /// answers replaces the set it renews, and what does not leaves it be.
+    async fn renew(
+        &self,
+        query: &Query,
+        clients: &Arc<Clients>,
+        cluster: &Cluster,
+    ) -> Result<Resolved, ViewState> {
+        let access = list_access(&query.resource);
+        match self.ask(query, &access).await {
+            Ok((resolved, true)) => {
+                cluster.set_resolved(clients, &access, resolved.clone());
+                Ok(resolved)
+            }
+            unsettled => {
+                cluster.set_unsettled(clients, &access);
+                unsettled.map(|(resolved, _)| resolved)
+            }
+        }
+    }
+
+    /// The namespaces where the person may list the resource, with whether
+    /// every question answered. A cluster-wide yes, a review the server
+    /// refuses and namespaces it refuses are no namespace, which the cluster
+    /// part then answers as the cluster does.
+    async fn ask(&self, query: &Query, access: &Access) -> Result<(Resolved, bool), ViewState> {
+        let none = (Resolved::default(), true);
+        match self.review(&query.context, None, access).await {
+            Ok(true) | Err(Failure::Refused(_)) => return Ok(none),
+            Ok(false) => {}
+            Err(Failure::Unauthorized) => return Err(ViewState::Unauthorized),
+            Err(failure) => {
+                return Err(ViewState::Connecting {
+                    cause: failure.cause(),
+                });
+            }
+        }
+        let names = match self.read_namespaces(&query.context).await {
+            Ok(names) => names,
+            Err(ViewState::Forbidden { .. }) => return Ok(none),
+            Err(ViewState::Unauthorized) => return Err(ViewState::Unauthorized),
+            Err(ViewState::Stale { cause }) => return Err(ViewState::Connecting { cause }),
+            Err(ViewState::Error { error }) => {
+                return Err(ViewState::Connecting { cause: Some(error) });
+            }
+            Err(_) => return Err(ViewState::Connecting { cause: None }),
+        };
+        let reviews: Vec<BoxFuture<'static, Result<bool, Failure>>> = names
+            .iter()
+            .map(|name| {
+                let (hub, context, access, name) = (
+                    self.clone(),
+                    query.context.clone(),
+                    access.clone(),
+                    name.clone(),
+                );
+                async move { hub.review(&context, Some(&name), &access).await }.boxed()
+            })
+            .collect();
+        let mut asked = futures::stream::iter(reviews).buffered(REVIEWS);
+        let mut answers: Vec<Option<bool>> = Vec::with_capacity(names.len());
+        while let Some(answer) = asked.next().await {
+            if matches!(answer, Err(Failure::Unauthorized)) {
+                return Err(ViewState::Unauthorized);
+            }
+            answers.push(answer.ok());
+        }
+        let allowed: Vec<String> = names
+            .iter()
+            .zip(&answers)
+            .filter(|(_, may)| **may != Some(false))
+            .map(|(name, _)| name.clone())
+            .collect();
+        let resolved = Resolved {
+            omitted: u32::try_from(names.len() - allowed.len()).unwrap_or(u32::MAX),
+            allowed,
+        };
+        Ok((resolved, answers.iter().all(Option::is_some)))
+    }
+
+    /// Whether the person may list the query's resource cluster-wide.
+    pub(super) async fn may_list(&self, query: &Query) -> bool {
+        self.may(&query.context, None, &list_access(&query.resource))
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Whether RBAC lets the person do `access` in `namespace`, or with
+    /// none in every namespace: a SelfSubjectAccessReview, kept with the
+    /// context's clients; none when the cluster cannot answer. An access to
+    /// one object asks for the whole resource first, which a rule without
+    /// `resourceNames` grants, and for the object by name only when that
+    /// says no, since a rule that lists names grants only them.
+    pub async fn may(
+        &self,
+        context: &str,
+        namespace: Option<&str>,
+        access: &Access,
+    ) -> Option<bool> {
+        if access.name.is_some() {
+            let whole = Access {
+                name: None,
+                ..access.clone()
+            };
+            if matches!(self.review(context, namespace, &whole).await, Ok(true)) {
+                return Some(true);
+            }
+        }
+        self.review(context, namespace, access).await.ok()
+    }
+
+    async fn review(
+        &self,
+        context: &str,
+        namespace: Option<&str>,
+        access: &Access,
+    ) -> Result<bool, Failure> {
+        // kube-apiserver authorizes a request on a namespace in that
+        // namespace (apiserver v0.37.1, `endpoints/request/requestinfo.go`).
+        let namespace = match (
+            &access.name,
+            access.group.as_str(),
+            access.resource.as_str(),
+        ) {
+            (Some(name), "", "namespaces") => Some(name.as_str()),
+            _ => namespace,
+        };
+        let clients =
+            (self.inner.connect)(context.to_owned())
+                .await
+                .map_err(|error| match error.kind {
+                    ErrorKind::Unauthorized => Failure::Unauthorized,
+                    _ => Failure::Transient(error),
+                })?;
+        let ask = || {
+            let review = SelfSubjectAccessReview {
+                spec: SelfSubjectAccessReviewSpec {
+                    resource_attributes: Some(ResourceAttributes {
+                        verb: Some(access.verb.clone()),
+                        group: Some(access.group.clone()),
+                        resource: Some(access.resource.clone()),
+                        subresource: access.subresource.clone(),
+                        namespace: namespace.map(str::to_owned),
+                        name: access.name.clone(),
+                        ..ResourceAttributes::default()
+                    }),
+                    ..SelfSubjectAccessReviewSpec::default()
+                },
+                ..SelfSubjectAccessReview::default()
+            };
+            let reviews = Api::<SelfSubjectAccessReview>::all(clients.api.clone());
+            async move {
+                let answer = reviews
+                    .create(&PostParams::default(), &review)
+                    .await
+                    .map_err(|error| {
+                        upstream::failure(&error, "create", "selfsubjectaccessreviews")
+                    })?;
+                Ok(answer.status.is_some_and(|status| status.allowed))
+            }
+            .boxed()
+        };
+        self.inner
+            .cluster(context)
+            .review(&clients, namespace, access, ask)
+            .await
+    }
+}
+
+pub(super) fn list_access(resource: &Resource) -> Access {
+    Access {
+        verb: "list".to_owned(),
+        group: resource.group.clone(),
+        resource: resource.resource.clone(),
+        subresource: None,
+        name: None,
+    }
+}
+
+/// What a subscription waits on while its context's clients fail: their error,
+/// or `unauthorized`, which only a new subscription tries again.
+fn unconnected(error: IpcError) -> ViewState {
+    match error.kind {
+        ErrorKind::Unauthorized => ViewState::Unauthorized,
+        _ => ViewState::Error { error },
+    }
+}

@@ -16,6 +16,7 @@ use tokio::time::Instant;
 use twigo_cache::hub::{Hub, LINGER};
 use twigo_cache::request::Selectors;
 use twigo_ipc::{BusyWhy, ErrorCode, ErrorKind, ForwardState, Gvr, IpcError, ViewState};
+use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, PODS, REPLICA_SETS, Reach, SERVICES, STATEFUL_SETS};
 use twigo_kube::client::Budgets;
 
 use super::connect::{Connect, Connected};
@@ -24,8 +25,8 @@ use super::listen::Socket;
 use super::pick::{Chosen, Known, Pick};
 use super::watching::{Candidate, Watching};
 use super::{
-    Begin, BindError, Config, Forward, Listeners, OPEN, PLACE_WAIT, Status, Target, free_port,
-    listen,
+    Begin, BindError, Config, Forward, Kind, Listeners, OPEN, PLACE_WAIT, Status, Target,
+    free_port, listen,
 };
 
 async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
@@ -98,8 +99,8 @@ fn service_json(name: &str, spec: &Value) -> Value {
     })
 }
 
-fn gvr_resource(resource: &str) -> twigo_cache::hub::Resource {
-    twigo_cache::hub::Resource {
+fn gvr_resource(resource: &str) -> twigo_kinds::Resource {
+    twigo_kinds::Resource {
         group: super::fake::group(resource).to_owned(),
         version: "v1".to_owned(),
         resource: resource.to_owned(),
@@ -345,6 +346,49 @@ async fn read_exactly(from: &mut (impl AsyncReadExt + Unpin), len: usize) -> Vec
 
 fn pod_target(name: &str) -> Config {
     config("", "pods", name, 8080, None)
+}
+
+#[test]
+fn a_forward_reaches_a_pod_a_service_or_a_workload_s_pods() {
+    for (kind, reached, label) in [
+        (PODS, Kind::Pod, "Pod"),
+        (SERVICES, Kind::Service, "Service"),
+        (
+            DEPLOYMENTS,
+            Kind::Workload(Reach::Through(&REPLICA_SETS)),
+            "Deployment",
+        ),
+        (REPLICA_SETS, Kind::Workload(Reach::Owns), "ReplicaSet"),
+        (STATEFUL_SETS, Kind::Workload(Reach::Owns), "StatefulSet"),
+        (DAEMON_SETS, Kind::Workload(Reach::Owns), "DaemonSet"),
+    ] {
+        let target = Target::new(
+            &gvr(kind.group, kind.plural),
+            NAMESPACE.to_owned(),
+            "api".to_owned(),
+        )
+        .unwrap();
+        assert_eq!((target.kind, target.label()), (reached, label));
+    }
+    for (group, resource) in [
+        ("batch", "jobs"),
+        ("batch", "cronjobs"),
+        ("", "configmaps"),
+        ("apps", "pods"),
+        ("example.io", "deployments"),
+    ] {
+        let refused = Target::new(
+            &gvr(group, resource),
+            NAMESPACE.to_owned(),
+            "api".to_owned(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused.code,
+            ErrorCode::ForwardUnsupportedTarget,
+            "{resource}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -701,7 +745,7 @@ async fn a_workload_the_hub_still_holds_listed_has_its_pods_asked_for_at_once() 
     let (hub, _clients) = fake.hub(Budgets::default());
     let target = || {
         crate::pods::Target::new(
-            crate::pods::Reach::Through("apps", "replicasets"),
+            twigo_kinds::Reach::Through(&twigo_kinds::REPLICA_SETS),
             gvr_resource("deployments"),
             NAMESPACE.to_owned(),
             "api".to_owned(),
@@ -770,7 +814,7 @@ fn cronjob(fake: &Fake) {
 async fn listed_cronjob(fake: &Fake) -> (Hub, crate::pods::Subscriptions) {
     let (hub, _clients) = fake.hub(Budgets::default());
     let target = crate::pods::Target::new(
-        crate::pods::Reach::Through("batch", "jobs"),
+        twigo_kinds::Reach::Through(&twigo_kinds::JOBS),
         gvr_resource("cronjobs"),
         NAMESPACE.to_owned(),
         "nightly".to_owned(),
@@ -848,7 +892,7 @@ async fn a_job_whose_manual_selector_is_empty_has_the_pods_it_controls_among_the
     );
     let (hub, _clients) = fake.hub(Budgets::default());
     let target = crate::pods::Target::new(
-        crate::pods::Reach::Owns,
+        twigo_kinds::Reach::Owns,
         gvr_resource("jobs"),
         NAMESPACE.to_owned(),
         "report".to_owned(),
@@ -942,7 +986,7 @@ async fn a_cronjob_that_makes_a_job_with_every_watch_taken_lets_its_old_pods_go_
         ..Budgets::default()
     });
     let target = crate::pods::Target::new(
-        crate::pods::Reach::Through("batch", "jobs"),
+        twigo_kinds::Reach::Through(&twigo_kinds::JOBS),
         gvr_resource("cronjobs"),
         NAMESPACE.to_owned(),
         "nightly".to_owned(),
@@ -3170,7 +3214,7 @@ async fn a_service_that_is_gone_is_gone_whatever_its_endpoint_slices_say() {
     let mut slices = hub
         .selected(
             "kind-test",
-            twigo_cache::hub::Resource {
+            twigo_kinds::Resource {
                 group: "discovery.k8s.io".to_owned(),
                 version: "v1".to_owned(),
                 resource: "endpointslices".to_owned(),

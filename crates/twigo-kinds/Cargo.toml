@@ -1,0 +1,19 @@
+[package]
+name = "twigo-kinds"
+description = "The kinds Twigo names and what their controllers make, resources and their paths, pod facts, quantities"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+twigo-ipc.workspace = true

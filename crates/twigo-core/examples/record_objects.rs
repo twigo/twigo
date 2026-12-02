@@ -19,9 +19,10 @@ use kube::Api;
 use kube::api::{ApiResource, DynamicObject, Patch, PatchParams};
 use kube::core::GroupVersionKind;
 use serde_json::{Value, json};
-use twigo_cache::hub::{Connect, Hub, Resource, Subscription};
+use twigo_cache::hub::{Connect, Hub, Subscription};
 use twigo_cache::object::Object;
 use twigo_cache::request::Selectors;
+use twigo_kinds::Resource;
 
 const NAMESPACE: &str = "overview";
 /// A shell without coreutils, from kind's local path provisioner.
@@ -181,7 +182,7 @@ async fn main() {
             let mut objects = hub
                 .selected(
                     &context,
-                    resource(&need.group, &need.version, &need.resource, need.namespaced),
+                    need.resource.clone(),
                     need.namespace.clone(),
                     Selectors {
                         field: need.field_selector.clone(),

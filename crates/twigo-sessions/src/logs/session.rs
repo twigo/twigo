@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tokio::sync::{Notify, oneshot};
-use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_cache::batcher::FLUSH;
 use twigo_cache::hub::Hub;
 use twigo_cache::object::Object;
@@ -40,7 +40,7 @@ use streams::{Streams, Taken};
 /// subscriptions.
 pub struct Session {
     control: Arc<Control>,
-    task: JoinHandle<()>,
+    _task: AbortOnDropHandle<()>,
     name: String,
 }
 
@@ -81,10 +81,10 @@ impl Session {
         let session = Run::new(hub, context, request).await?;
         let control = Arc::new(Control::default());
         let name = session.subscriptions.target().name.clone();
-        let task = tokio::spawn(serve(session, Arc::clone(&control), send));
+        let task = AbortOnDropHandle::new(tokio::spawn(serve(session, Arc::clone(&control), send)));
         Ok(Self {
             control,
-            task,
+            _task: task,
             name,
         })
     }
@@ -138,12 +138,6 @@ impl Session {
             }
         });
         lines
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 
@@ -559,7 +553,7 @@ impl Run {
                 LogPod {
                     name: pod.name.to_string(),
                     generated: pod.generated,
-                    tone: twigo_describe::status_tone(&pod.status),
+                    tone: twigo_kinds::pod::status_tone(&pod.status),
                     status: pod.status.clone(),
                     containers,
                 }
@@ -629,7 +623,7 @@ fn controller(pod: &Value) -> Option<ObjectRef> {
         .as_array()?
         .iter()
         .find(|owner| owner["controller"] == true)?;
-    let (group, version) = twigo_describe::group_version(owner);
+    let (group, version) = twigo_kinds::group_version(owner);
     Some(ObjectRef {
         group: group.to_owned(),
         version: version.to_owned(),

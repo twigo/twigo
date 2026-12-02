@@ -33,13 +33,16 @@ use backon::ExponentialBackoff;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, sleep_until};
-use twigo_cache::hub::{Hub, Resource, backoff};
+use tokio_util::task::AbortOnDropHandle;
+use twigo_cache::hub::{Hub, backoff};
 use twigo_ipc::{ErrorCode, ForwardState, Gvr, IpcError};
+use twigo_kinds::{
+    DAEMON_SETS, DEPLOYMENTS, PODS, REPLICA_SETS, Reach, Resource, SERVICES, STATEFUL_SETS,
+};
 use twigo_panic::contain;
 
-use crate::pods::Reach;
 use cause::{Cause, Lift};
 use connect::{Connect, Kube};
 use connection::Fault;
@@ -79,33 +82,25 @@ enum Kind {
     Workload(Reach),
 }
 
-const KINDS: &[(&str, &str, &str, Kind)] = &[
-    ("", "pods", "Pod", Kind::Pod),
-    ("", "services", "Service", Kind::Service),
-    (
-        "apps",
-        "deployments",
-        "Deployment",
-        Kind::Workload(Reach::Through("apps", "replicasets")),
-    ),
-    (
-        "apps",
-        "replicasets",
-        "ReplicaSet",
-        Kind::Workload(Reach::Owns),
-    ),
-    (
-        "apps",
-        "statefulsets",
-        "StatefulSet",
-        Kind::Workload(Reach::Owns),
-    ),
-    (
-        "apps",
-        "daemonsets",
-        "DaemonSet",
-        Kind::Workload(Reach::Owns),
-    ),
+impl Kind {
+    /// How a forward reaches the pods of one of its kinds: a Service owns
+    /// none, its pods are behind its EndpointSlices.
+    fn of(kind: &twigo_kinds::Kind) -> Self {
+        match kind.reach() {
+            Some(Reach::Pod) => Kind::Pod,
+            Some(reach) => Kind::Workload(reach),
+            None => Kind::Service,
+        }
+    }
+}
+
+const KINDS: &[twigo_kinds::Kind] = &[
+    PODS,
+    SERVICES,
+    DEPLOYMENTS,
+    REPLICA_SETS,
+    STATEFUL_SETS,
+    DAEMON_SETS,
 ];
 
 #[derive(Debug, Clone)]
@@ -121,15 +116,16 @@ pub struct Target {
 impl Target {
     /// Refuses the kinds a forward cannot reach.
     pub fn new(gvr: &Gvr, namespace: String, name: String) -> Result<Self, IpcError> {
-        let (_, _, label, kind) = KINDS
+        let resource = Resource::new(gvr.clone(), true);
+        let forwarded = KINDS
             .iter()
-            .find(|(group, resource, ..)| *group == gvr.group && *resource == gvr.resource)
+            .find(|kind| kind.group == gvr.group && kind.plural == gvr.resource)
             .ok_or_else(|| {
                 IpcError::new(
                     ErrorCode::ForwardUnsupportedTarget,
                     format!(
                         "{} cannot be forwarded to: a forward reaches a pod, a Service, or the pods of a Deployment, ReplicaSet, StatefulSet or DaemonSet",
-                        crate::pods::resource_name(&gvr.group, &gvr.resource)
+                        resource.name()
                     ),
                 )
             })?;
@@ -140,14 +136,9 @@ impl Target {
             ));
         }
         Ok(Self {
-            kind: *kind,
-            resource: Resource {
-                group: gvr.group.clone(),
-                version: gvr.version.clone(),
-                resource: gvr.resource.clone(),
-                namespaced: true,
-            },
-            label,
+            kind: Kind::of(forwarded),
+            resource,
+            label: forwarded.kind,
             namespace,
             name,
         })
@@ -218,12 +209,13 @@ enum Control {
 
 /// A forward, which closes its port and its connections when dropped.
 pub struct Forward {
+    /// First, so it is aborted before the channels it listens on close.
+    task: AbortOnDropHandle<()>,
     shared: Arc<Shared>,
     status: watch::Receiver<Status>,
     control: mpsc::UnboundedSender<Control>,
     /// Where its listeners send what they accept.
     sockets: mpsc::Sender<Socket>,
-    task: JoinHandle<()>,
     accepting: Option<Accepting>,
 }
 
@@ -295,20 +287,20 @@ impl Forward {
             failed_after: 0,
             cut: 0,
         };
-        let task = tokio::spawn({
+        let task = AbortOnDropHandle::new(tokio::spawn({
             let shared = Arc::clone(&shared);
             async move {
                 if contain("forward", supervisor.run()).await.is_err() {
                     shared.fail_for_good(IpcError::panicked("this forward"));
                 }
             }
-        });
+        }));
         Self {
+            task,
             shared,
             status: status_rx,
             control,
             sockets: sender,
-            task,
             accepting,
         }
     }
@@ -382,12 +374,6 @@ impl Forward {
             let _ = handled.await;
         }
         .boxed()
-    }
-}
-
-impl Drop for Forward {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

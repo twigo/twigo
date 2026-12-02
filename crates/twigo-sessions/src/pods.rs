@@ -13,23 +13,14 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelector;
 use kube::core::{Expression, Selector};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use twigo_cache::hub::{self, Delta, Hub, Query, Resource, RowFormat, Subscription};
+use twigo_cache::hub::{self, Delta, Hub, Query, RowFormat, Subscription};
 use twigo_cache::meta::Meta;
 use twigo_cache::object::Object;
 use twigo_cache::request::Selectors;
 use twigo_cache::store::Item;
 use twigo_cache::table::{Column, Row};
 use twigo_ipc::{ErrorCode, IpcError, ViewState};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reach {
-    /// The target is the pod.
-    Pod,
-    /// Its pods are the ones it controls.
-    Owns,
-    /// Its pods are those of the objects of this resource it controls.
-    Through(&'static str, &'static str),
-}
+use twigo_kinds::{PODS, Reach, Resource};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Target {
@@ -47,23 +38,6 @@ impl Target {
             namespace,
             name,
         }
-    }
-}
-
-pub(crate) fn resource_name(group: &str, resource: &str) -> String {
-    if group.is_empty() {
-        resource.to_owned()
-    } else {
-        format!("{resource}.{group}")
-    }
-}
-
-pub(crate) fn v1(group: &str, resource: &str) -> Resource {
-    Resource {
-        group: group.to_owned(),
-        version: "v1".to_owned(),
-        resource: resource.to_owned(),
-        namespaced: true,
     }
 }
 
@@ -111,10 +85,10 @@ impl Subscriptions {
         )?;
         let reach = target.reach;
         let controlled = match reach {
-            Reach::Through(group, resource) => Some(
+            Reach::Through(kind) => Some(
                 hub.rows(Query {
                     context: context.to_owned(),
-                    resource: v1(group, resource),
+                    resource: kind.resource(),
                     format: RowFormat::Metadata,
                     namespaces: vec![target.namespace.clone()],
                     selectors: Selectors::default(),
@@ -198,7 +172,7 @@ impl Subscriptions {
         }
         let Ok(pods) = self.hub.selected(
             &self.context,
-            v1("", "pods"),
+            PODS.resource(),
             Some(self.target.namespace.clone()),
             Selectors {
                 field: None,
@@ -288,7 +262,7 @@ impl Subscriptions {
                     ErrorCode::TargetGone,
                     format!(
                         "{} {} is gone",
-                        resource_name(&self.target.resource.group, &self.target.resource.resource),
+                        self.target.resource.name(),
                         self.target.name
                     ),
                 ),

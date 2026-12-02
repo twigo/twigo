@@ -37,7 +37,7 @@ pub(crate) fn config_map(input: &Input<'_>) -> Described {
     let keys = entries.len();
     blocks.push(Block::Data {
         entries,
-        readable: !twigo_policy::redact::holds_helm_release(object),
+        readable: !twigo_redact::holds_helm_release(object),
     });
     Described {
         sections: vec![keys_section(keys, blocks)],

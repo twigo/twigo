@@ -106,7 +106,7 @@ fn the_mock_reveals_the_recorded_secrets_values_as_rust_does() {
             let values = keys
                 .map(|key| {
                     let (value, binary) =
-                        twigo_policy::redact::secret_value(&recorded.object, key).unwrap();
+                        twigo_redact::secret_value(&recorded.object, key).unwrap();
                     (key.clone(), Revealed { value, binary })
                 })
                 .collect();
@@ -125,7 +125,7 @@ fn the_mock_answers_with_the_recorded_objects() {
         .into_iter()
         .map(|(name, recorded)| {
             let overview = described.remove(&name).unwrap();
-            let manifest = twigo_policy::redact::for_view(recorded.object).to_string();
+            let manifest = twigo_redact::for_view(recorded.object).to_string();
             (name, Mocked { overview, manifest })
         })
         .collect();
@@ -635,7 +635,7 @@ fn ready_endpoints(fixture: &str, service: &str) -> Vec<String> {
     let slices = recorded
         .facts
         .iter()
-        .find(|fact| fact.need.resource == "endpointslices")
+        .find(|fact| fact.need.resource.resource == "endpointslices")
         .unwrap();
     let Found::Listed { objects } = &slices.found else {
         panic!("listed slices");
@@ -1179,7 +1179,7 @@ fn a_node_counts_its_resource_slices_and_says_what_its_lease_holds() {
         let fact = recorded
             .facts
             .iter_mut()
-            .find(|fact| fact.need.resource == "resourceslices")
+            .find(|fact| fact.need.resource.resource == "resourceslices")
             .unwrap();
         fact.found = Found::Listed {
             objects: (0..12)
@@ -1215,7 +1215,7 @@ fn a_node_counts_its_resource_slices_and_says_what_its_lease_holds() {
             recorded
                 .facts
                 .iter_mut()
-                .find(|fact| fact.need.resource == "leases")
+                .find(|fact| fact.need.resource.resource == "leases")
                 .unwrap()
                 .found = found;
         })
@@ -1889,7 +1889,10 @@ fn a_pod_names_the_controller_at_the_top_of_its_owners() {
         panic!("one need");
     };
     assert_eq!(
-        (need.resource.as_str(), need.field_selector.as_deref()),
+        (
+            need.resource.resource.as_str(),
+            need.field_selector.as_deref()
+        ),
         (
             "replicasets",
             Some(format!("metadata.name={replica_set}")).as_deref()
@@ -1957,8 +1960,8 @@ fn a_pod_of_a_job_names_the_cron_job_above_it() {
     };
     assert_eq!(
         (
-            need.group.as_str(),
-            need.resource.as_str(),
+            need.resource.group.as_str(),
+            need.resource.resource.as_str(),
             need.field_selector.as_deref()
         ),
         ("batch", "jobs", Some("metadata.name=report-29"))

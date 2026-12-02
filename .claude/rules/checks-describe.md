@@ -1,6 +1,7 @@
 ---
 paths:
   - "crates/twigo-describe/**"
+  - "crates/twigo-kinds/src/resource.rs"
   - "crates/twigo-core/examples/record_objects.rs"
   - "packages/protocol/src/mock/objects.json"
   - "packages/protocol/src/mock/revealed.json"

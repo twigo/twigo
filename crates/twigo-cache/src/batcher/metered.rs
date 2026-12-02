@@ -8,6 +8,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use twigo_ipc::Discovered;
 use twigo_ipc::{Cell, Gvr, ListQuery, MetricsState, Sort, ViewState};
+use twigo_kinds::PODS;
 use twigo_kube::client::{Budgets, Clients};
 use twigo_kube::discovery::Cache;
 use twigo_kube::kubeconfig::Fingerprint;
@@ -15,7 +16,7 @@ use twigo_kube::kubeconfig::Fingerprint;
 use super::*;
 use crate::discovery::{Followed, Followers};
 use crate::fake::{Fake, fingerprint};
-use crate::hub::{Hub, LINGER, Query, Resource, RowFormat};
+use crate::hub::{Hub, LINGER, Query, RowFormat};
 use crate::metrics::{FIRST_ANSWER, Kind, Poller};
 use crate::request::Selectors;
 
@@ -212,12 +213,7 @@ impl Metered {
 fn rows(namespaces: &[&str]) -> Query {
     Query {
         context: "kind-test".to_owned(),
-        resource: Resource {
-            group: String::new(),
-            version: "v1".to_owned(),
-            resource: "pods".to_owned(),
-            namespaced: true,
-        },
+        resource: PODS.resource(),
         format: RowFormat::Table,
         namespaces: namespaces.iter().map(|name| (*name).to_owned()).collect(),
         selectors: Selectors::default(),

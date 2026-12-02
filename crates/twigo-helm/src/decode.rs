@@ -15,7 +15,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::error::Category;
 use serde_json::value::RawValue;
 use twigo_ipc::{ErrorCode, IpcError};
-use twigo_policy::redact::decode_base64;
+use twigo_redact::decode_base64;
 
 use crate::Status;
 

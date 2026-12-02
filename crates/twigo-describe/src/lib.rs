@@ -22,7 +22,6 @@ mod layout;
 mod metadata;
 mod network;
 mod node;
-mod owned;
 mod pod;
 mod show;
 mod storage;
@@ -38,13 +37,13 @@ use twigo_ipc::{
     Block, Condition, EventList, Field, Finding, Header, Overview, Section, Span, Tone,
     Value as Shown, Vital,
 };
+use twigo_kinds::{Resource, group_version};
 
 use layout::Layout;
-use show::{Summary, named, section};
+use show::{Summary, named};
 
 pub use events::{event, newest_first};
-pub use owned::{Owned, owned};
-pub use pod::{next_start, status_tone};
+pub use show::{counted, section};
 
 /// What an object is described from.
 #[derive(Debug, Clone, Copy)]
@@ -61,11 +60,8 @@ pub struct Input<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Need {
-    /// Empty for the core group.
-    pub group: String,
-    pub version: String,
-    pub resource: String,
-    pub namespaced: bool,
+    #[serde(flatten)]
+    pub resource: Resource,
     /// None for every namespace, or a cluster-scoped resource.
     pub namespace: Option<String>,
     pub field_selector: Option<String>,
@@ -296,12 +292,6 @@ pub(crate) fn printed<'a>(printed: &'a [Printed], column: &str) -> Option<&'a st
         .iter()
         .find(|cell| cell.column == column)
         .map(|cell| cell.value.as_str())
-}
-
-/// The group and version of an object's `apiVersion`, the core group empty.
-pub fn group_version(object: &Value) -> (&str, &str) {
-    let api_version = object["apiVersion"].as_str().unwrap_or_default();
-    api_version.split_once('/').unwrap_or(("", api_version))
 }
 
 /// For a kind without a describer: what the server prints for it, then its

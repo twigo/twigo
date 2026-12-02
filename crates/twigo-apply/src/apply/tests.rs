@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use kube::core::GroupVersionKind;
 use serde_json::{Value, json};
 
 use super::fields::{Element, FieldSet, Path};
@@ -37,15 +36,11 @@ fn synthetic(properties: Value) -> Document {
 }
 
 fn deployment_root(document: &Document) -> Node<'_> {
-    document
-        .shape(&GroupVersionKind::gvk("apps", "v1", "Deployment"))
-        .unwrap()
+    document.shape("apps", "v1", "Deployment").unwrap()
 }
 
 fn synthetic_root(document: &Document) -> Node<'_> {
-    document
-        .shape(&GroupVersionKind::gvk("example.com", "v1", "Kind"))
-        .unwrap()
+    document.shape("example.com", "v1", "Kind").unwrap()
 }
 
 fn deployment() -> Value {

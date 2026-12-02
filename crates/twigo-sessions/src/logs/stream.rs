@@ -872,7 +872,7 @@ mod tests {
     use std::time::Duration;
 
     use serde_json::json;
-    use tokio::task::JoinHandle;
+    use tokio_util::task::AbortOnDropHandle;
 
     use super::resume::{SECOND, second};
     use super::*;
@@ -887,8 +887,8 @@ mod tests {
         events: Arc<Mutex<Vec<Event>>>,
         pod: watch::Sender<Arc<Value>>,
         clients: Arc<Clients>,
-        task: JoinHandle<()>,
-        taking: JoinHandle<()>,
+        task: AbortOnDropHandle<()>,
+        _taking: AbortOnDropHandle<()>,
     }
 
     impl Followed {
@@ -902,19 +902,20 @@ mod tests {
             let events = Arc::new(Mutex::new(Vec::new()));
             let sink = Arc::clone(&events);
             let (told, mut taken) = mpsc::channel(1_024);
-            let taking = tokio::spawn(async move {
+            let taking = AbortOnDropHandle::new(tokio::spawn(async move {
                 while let Some((_, event)) = taken.recv().await {
                     sink.lock().unwrap().push(event);
                 }
-            });
-            let task =
-                tokio::spawn(async move { run(stream, receiver, &Events::new(1, told)).await });
+            }));
+            let task = AbortOnDropHandle::new(tokio::spawn(async move {
+                run(stream, receiver, &Events::new(1, told)).await
+            }));
             Self {
                 events,
                 pod: sender,
                 clients,
                 task,
-                taking,
+                _taking: taking,
             }
         }
 
@@ -996,13 +997,6 @@ mod tests {
             previous,
         };
         (stream, clients)
-    }
-
-    impl Drop for Followed {
-        fn drop(&mut self) {
-            self.task.abort();
-            self.taking.abort();
-        }
     }
 
     /// `web-1` with its container `web` in `state` as `web-a`, after `last`.

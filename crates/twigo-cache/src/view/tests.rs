@@ -1,10 +1,17 @@
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashSet};
 
-use twigo_ipc::{ColumnValues, Grouping, Gvr, Part, PartState, Sort};
+use twigo_ipc::{
+    self as ipc, ColumnValues, Grouping, Gvr, ListBatch, ListQuery, MetricsState, Part, PartState,
+    Parts, RowGroup, SetView, Sort, ValueCount, ViewState,
+};
 
+use super::sort::natural;
 use super::*;
 use crate::meta::Meta;
+use crate::metrics::{self, Api, Scope};
 use crate::store::{Drained, Feed, Store};
+use crate::table::{Cell, Column, ColumnKind};
 
 fn column(name: &str, kind: ColumnKind, priority: i32) -> Column {
     Column {

@@ -1,5 +1,6 @@
 ---
 paths:
+  - "crates/twigo-apply/**"
   - "crates/twigo-kube/**"
   - "crates/twigo-core/src/trust.rs"
   - "packages/protocol/src/mock/resources.json"
@@ -11,9 +12,9 @@ paths:
 ## Commands
 
 - The mock's resources: `TWIGO_TEST_KUBECONFIG=<kind kubeconfig> cargo run -p twigo-kube --example record_discovery` rewrites `packages/protocol/src/mock/resources.json` from the cluster's discovery, as `resources_watch` answers it.
-- The OpenAPI fixtures and the mock's schemas: `TWIGO_TEST_KUBECONFIG=<kind kubeconfig> cargo run -p twigo-kube --example record_openapi` writes the index and the documents of `apis/apps/v1` and of kwok's group into `crates/twigo-kube/tests/fixtures/openapi`, and the JSON Schema of Deployment, Pod, ConfigMap and kwok's Stage, as `schema_get` answers them, into `packages/protocol/src/mock/schemas.json`.
+- The OpenAPI fixtures and the mock's schemas: `TWIGO_TEST_KUBECONFIG=<kind kubeconfig> cargo run -p twigo-kube --example record_openapi` writes the index and the documents of `apis/apps/v1` and of kwok's group into `crates/twigo-apply/tests/fixtures/openapi`, and the JSON Schema of Deployment, Pod, ConfigMap and kwok's Stage, as `schema_get` answers them, into `packages/protocol/src/mock/schemas.json`.
   The index lists the hashes of the whole cluster, so it changes with every CRD: commit it only with the documents it was recorded with.
-- The objects the apply tests read: `TWIGO_TEST_KUBECONFIG=<kind kubeconfig> cargo run -p twigo-kube --example record_apply` applies them in the namespace `record-apply` of a cluster with kwok, and writes their JSON into `crates/twigo-kube/tests/fixtures/apply`.
+- The objects the apply tests read: `TWIGO_TEST_KUBECONFIG=<kind kubeconfig> cargo run -p twigo-kube --example record_apply` applies them in the namespace `record-apply` of a cluster with kwok, and writes their JSON into `crates/twigo-apply/tests/fixtures/apply`.
 - What an OpenAPI document costs in resident memory: `TWIGO_TEST_KUBECONFIG=<kind kubeconfig> cargo run --release -p twigo-kube --example openapi_memory -- apps/v1 Deployment`, one document per process.
 
 ## Gotchas

@@ -7,9 +7,10 @@
 
 use std::sync::Arc;
 
-use twigo_cache::hub::{Connect, Hub, Query, Resource, RowFormat};
+use twigo_cache::hub::{Connect, Hub, Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_ipc::ViewState;
+use twigo_kinds::Resource;
 
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;

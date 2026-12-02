@@ -11,17 +11,15 @@ use crate::show::{
 };
 use crate::workloads::fact;
 use crate::{Described, Found, Input, Need, text};
-use twigo_quantity::Quantity;
+use twigo_kinds::quantity::Quantity;
+use twigo_kinds::{LEASES, PODS, RESOURCE_SLICES};
 
 const ROLE: &str = "node-role.kubernetes.io/";
 const CORDONED: &str = "The node is cordoned";
 
 fn pods_need(node: &Value) -> Need {
     Need {
-        group: String::new(),
-        version: "v1".to_owned(),
-        resource: "pods".to_owned(),
-        namespaced: true,
+        resource: PODS.resource(),
         namespace: None,
         field_selector: Some(on(node)),
     }
@@ -29,10 +27,7 @@ fn pods_need(node: &Value) -> Need {
 
 fn lease_need(node: &Value) -> Need {
     Need {
-        group: "coordination.k8s.io".to_owned(),
-        version: "v1".to_owned(),
-        resource: "leases".to_owned(),
-        namespaced: true,
+        resource: LEASES.resource(),
         namespace: Some("kube-node-lease".to_owned()),
         field_selector: Some(format!(
             "metadata.name={}",
@@ -45,10 +40,7 @@ fn lease_need(node: &Value) -> Need {
 /// (k8s.io/api v0.37.1 `ResourceSliceSelectorNodeName`).
 fn slices_need(node: &Value) -> Need {
     Need {
-        group: "resource.k8s.io".to_owned(),
-        version: "v1".to_owned(),
-        resource: "resourceslices".to_owned(),
-        namespaced: false,
+        resource: RESOURCE_SLICES.resource(),
         namespace: None,
         field_selector: Some(on(node)),
     }

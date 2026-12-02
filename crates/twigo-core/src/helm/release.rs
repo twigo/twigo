@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::{Notify, Semaphore};
-use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_cache::batcher::FLUSH;
 use twigo_cache::discovery::Resources;
 use twigo_cache::hub::{Delta, Hub, Subscription};
@@ -49,7 +49,7 @@ pub(crate) struct Opened {
     namespace: Arc<str>,
     name: Arc<str>,
     control: Arc<Control>,
-    task: JoinHandle<()>,
+    _task: AbortOnDropHandle<()>,
 }
 
 #[derive(Default)]
@@ -98,20 +98,20 @@ impl Opened {
             target.namespace.as_str().into(),
             target.name.as_str().into(),
         );
-        let task = tokio::spawn(serve(
+        let task = AbortOnDropHandle::new(tokio::spawn(serve(
             target,
             secrets,
             (revision, parts),
             Served::new(discovery),
             Arc::clone(&control),
             send,
-        ));
+        )));
         Self {
             context,
             namespace,
             name,
             control,
-            task,
+            _task: task,
         }
     }
 
@@ -140,12 +140,6 @@ impl Opened {
     pub(crate) fn ack(&self, seq: u32) {
         self.control.pending.lock().expect("release lock").acked = Some(seq);
         self.control.wake.notify_one();
-    }
-}
-
-impl Drop for Opened {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 

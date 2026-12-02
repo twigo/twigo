@@ -7,10 +7,13 @@ use tokio::time::sleep;
 use twigo_ipc::{ErrorCode, Part, PartState, Parts, ViewState};
 use twigo_kube::client::Budgets;
 
+use super::subscription::status;
 use super::tests::{budget, forbidden, pods, query, reach, ready, settle, until, waits_on};
 use super::*;
 use crate::cluster::{REFUSED_FOR, RESOLVED_FOR};
 use crate::fake::Fake;
+use crate::store::RowKey;
+use crate::table::Column;
 
 fn namespace_part(name: &str, state: ViewState, shown: bool) -> PartState {
     PartState {

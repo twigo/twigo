@@ -120,7 +120,7 @@ export class MockEdits {
   }
 }
 
-/** Whether a text reads as what Rust puts in place of a Secret's value, as `redact::is_mask` does. */
+/** Whether a text reads as what Rust puts in place of a Secret's value, as `twigo_redact::is_mask` does. */
 export function isMask(text: string): boolean {
   return /^<\d+ bytes>$/.test(text);
 }

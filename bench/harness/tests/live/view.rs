@@ -22,12 +22,13 @@ use kube::Api;
 use kube::api::DeleteParams;
 use tokio::sync::mpsc;
 use twigo_cache::batcher::Batcher;
-use twigo_cache::hub::{Connect, Delta, Hub, Query, Resource, RowFormat};
+use twigo_cache::hub::{Connect, Delta, Hub, Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::{QueryView, Shape, Spec};
 use twigo_ipc::{
     Cell, Gvr, ListBatch, ListQuery, Parts, Row, RowId, SetView, Sort, SubscriptionId, ViewState,
 };
+use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
 
 const PODS: u32 = 5_000;

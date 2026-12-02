@@ -3,9 +3,10 @@
 
 use serde_json::Value;
 use twigo_ipc::{Finding, ObjectRef, Span};
+use twigo_kinds::{JOBS, REPLICA_SETS, Resource, group_version};
 
 use crate::workloads::fact;
-use crate::{Fact, Found, Need, group_version, text};
+use crate::{Fact, Found, Need, text};
 
 /// The controller that an owner reference names.
 fn controller(object: &Value) -> Option<&Value> {
@@ -20,16 +21,16 @@ fn controller(object: &Value) -> Option<&Value> {
 pub(crate) fn above(object: &Value) -> Option<Need> {
     let owner = controller(object)?;
     let (group, version) = group_version(owner);
-    let resource = match (group, owner["kind"].as_str()?) {
-        ("apps", "ReplicaSet") => "replicasets",
-        ("batch", "Job") => "jobs",
+    let kind = match (group, owner["kind"].as_str()?) {
+        ("apps", "ReplicaSet") => REPLICA_SETS,
+        ("batch", "Job") => JOBS,
         _ => return None,
     };
     Some(Need {
-        group: group.to_owned(),
-        version: version.to_owned(),
-        resource: resource.to_owned(),
-        namespaced: true,
+        resource: Resource {
+            version: version.to_owned(),
+            ..kind.resource()
+        },
         namespace: text(&object["metadata"]["namespace"]),
         field_selector: Some(format!("metadata.name={}", owner["name"].as_str()?)),
     })

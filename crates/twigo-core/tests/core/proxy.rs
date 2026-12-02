@@ -28,6 +28,7 @@ use tokio::sync::mpsc;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+use tokio_util::task::AbortOnDropHandle;
 use twigo_core::testing::TestCore;
 use twigo_core::{Core, ProxyProcess, Started};
 use twigo_ipc::{
@@ -566,14 +567,8 @@ impl Process {
 
 /// A connection to the proxy, closed when this drops.
 struct Connection {
+    _task: AbortOnDropHandle<()>,
     sender: SendRequest<Full<Bytes>>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for Connection {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
 }
 
 async fn connect(at: At) -> Connection {
@@ -589,7 +584,10 @@ async fn connect(at: At) -> Connection {
     let task = tokio::spawn(async move {
         let _ = connection.with_upgrades().await;
     });
-    Connection { sender, task }
+    Connection {
+        _task: AbortOnDropHandle::new(task),
+        sender,
+    }
 }
 
 async fn send(at: At, request: Request<Full<Bytes>>) -> (Response<Incoming>, Connection) {

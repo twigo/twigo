@@ -8,7 +8,7 @@ use std::io;
 use futures::StreamExt;
 use netlink_sys::{AsyncSocket, AsyncSocketExt, SocketAddr, TokioSocket, protocols::NETLINK_ROUTE};
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::task::JoinHandle;
+use tokio_util::task::AbortOnDropHandle;
 
 use crate::Event;
 
@@ -18,7 +18,7 @@ const GROUPS: u32 = (libc::RTMGRP_IPV4_IFADDR
     | libc::RTMGRP_IPV6_ROUTE) as u32;
 
 pub struct Listeners {
-    tasks: [JoinHandle<()>; 2],
+    _tasks: [AbortOnDropHandle<()>; 2],
 }
 
 impl Listeners {
@@ -41,14 +41,11 @@ impl Listeners {
             }
         });
         Self {
-            tasks: [sleep, network],
+            _tasks: [
+                AbortOnDropHandle::new(sleep),
+                AbortOnDropHandle::new(network),
+            ],
         }
-    }
-}
-
-impl Drop for Listeners {
-    fn drop(&mut self) {
-        self.tasks.iter().for_each(JoinHandle::abort);
     }
 }
 

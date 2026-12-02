@@ -8,8 +8,7 @@
 //! TWIGO_TEST_KUBECONFIG=… cargo run --release -p twigo-kube --example openapi_memory -- apps/v1 Deployment
 #![expect(clippy::print_stdout, reason = "an example's output is its result")]
 
-use kube::core::GroupVersionKind;
-use twigo_kube::openapi::{Cache, Document};
+use twigo_kube::openapi::{self, Cache};
 
 fn rss_kib() -> u64 {
     let output = std::process::Command::new("ps")
@@ -29,26 +28,25 @@ async fn main() {
     let api_version = args.next().expect("an apiVersion, such as apps/v1");
     let kind = args.next().expect("a kind, such as Deployment");
     let (group, version) = api_version.rsplit_once('/').unwrap_or(("", &api_version));
-    let gvk = GroupVersionKind::gvk(group, version, &kind);
 
     clients.api.apiserver_version().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::new(dir.path());
 
     let before = rss_kib();
-    let document = Document::load(&clients.api, &cache, group, version)
+    let document = openapi::load(&clients.api, &cache, group, version)
         .await
         .unwrap();
-    let schema = document.json_schema(&gvk).unwrap();
+    let schema = document.json_schema(group, version, &kind).unwrap();
     let held = rss_kib();
     let schema_bytes = schema.len();
     drop((document, schema));
     let dropped = rss_kib();
     for _ in 0..10 {
-        let document = Document::load(&clients.api, &cache, group, version)
+        let document = openapi::load(&clients.api, &cache, group, version)
             .await
             .unwrap();
-        drop(document.json_schema(&gvk));
+        drop(document.json_schema(group, version, &kind));
     }
     let after = rss_kib();
     let bytes = std::fs::read_dir(dir.path())

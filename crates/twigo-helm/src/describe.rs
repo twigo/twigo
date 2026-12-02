@@ -4,6 +4,7 @@
 //! fact once. Its description is not among them: it is secret-grade, and
 //! goes scrubbed beside the overview.
 
+use twigo_describe::{counted, section};
 use twigo_ipc::{
     Block, Field, Finding, Fold, Header, Label, ObjectRef, Overview, Printed, Resource,
     RevisionLine, Section, Span, Tone, Value, Vital,
@@ -415,28 +416,8 @@ fn metadata(page: &Page) -> Section {
     section("helm.metadata", "Metadata", vec![Block::Fields { fields }])
 }
 
-/// A section folded, with no line at its end and no tone.
-fn section(id: &str, title: &str, blocks: Vec<Block>) -> Section {
-    Section {
-        id: id.to_owned(),
-        title: title.to_owned(),
-        summary: Vec::new(),
-        tone: None,
-        fold: Fold::Folded,
-        blocks,
-    }
-}
-
 fn text(text: &str) -> Vec<Span> {
     vec![Span::Text {
         text: text.to_owned(),
     }]
-}
-
-fn counted(count: usize, noun: &str) -> String {
-    if count == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{count} {noun}s")
-    }
 }

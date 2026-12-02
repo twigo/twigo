@@ -8,7 +8,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use twigo_quantity::Quantity;
+use twigo_kinds::quantity::Quantity;
 
 use super::Kind;
 

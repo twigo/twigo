@@ -5,7 +5,7 @@
 use serde_json::Value;
 use twigo_cache::metrics::{Kind, Sample};
 use twigo_ipc::{ContainerUsage, Measure, MetricsState, Usage};
-use twigo_quantity::Quantity;
+use twigo_kinds::quantity::Quantity;
 
 const DECLARED: [&str; 3] = ["initContainers", "containers", "ephemeralContainers"];
 const RUNNING: [&str; 3] = [

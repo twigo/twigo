@@ -8,7 +8,7 @@ use crate::text;
 
 /// A section as its describer builds it: folded, with no line at its end
 /// and no tone, which the page's layout and the describer's findings settle.
-pub(crate) fn section(id: &str, title: &str, blocks: Vec<Block>) -> Section {
+pub fn section(id: &str, title: &str, blocks: Vec<Block>) -> Section {
     Section {
         id: id.to_owned(),
         title: title.to_owned(),
@@ -51,7 +51,7 @@ pub(crate) fn listing(
 }
 
 /// `2 volumes`, `1 claim`: a count with its noun, which takes an `s`.
-pub(crate) fn counted(count: usize, noun: &str) -> String {
+pub fn counted(count: usize, noun: &str) -> String {
     if count == 1 {
         format!("1 {noun}")
     } else {

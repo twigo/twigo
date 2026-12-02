@@ -10,19 +10,20 @@ use std::sync::{Arc, Mutex};
 use futures::FutureExt;
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
-use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
+use tokio_util::task::AbortOnDropHandle;
 use twigo_cache::batcher::FLUSH;
-use twigo_cache::hub::{Delta, Hub, Query, Resource, RowFormat, Subscription};
+use twigo_cache::hub::{Delta, Hub, Query, RowFormat, Subscription};
 use twigo_cache::metrics::{Kind, Opening, Reader, Sample, Scope, Update};
 use twigo_cache::object::Object;
 use twigo_cache::request::{Selectors, field_value};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
-use twigo_describe::{Fact, Found, Input, Need, Owned, Printed};
+use twigo_describe::{Fact, Found, Input, Need, Printed};
 use twigo_ipc::{
     Block, ErrorCode, EventList, IpcError, MetricsState, ObjectBatch, ObjectEvent, ObjectParts,
     ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
+use twigo_kinds::EVENTS;
 use twigo_panic::contain;
 
 use crate::usage::{absent, usage, waiting};
@@ -37,7 +38,7 @@ thread_local! {
 pub struct Opened {
     context: Arc<str>,
     control: Arc<Control>,
-    task: JoinHandle<()>,
+    _task: AbortOnDropHandle<()>,
 }
 
 #[derive(Default)]
@@ -72,7 +73,7 @@ impl Opened {
     ) -> Self {
         let control = Arc::new(Control::default());
         let context = target.context.as_str().into();
-        let task = tokio::spawn(serve(
+        let task = AbortOnDropHandle::new(tokio::spawn(serve(
             hub,
             target,
             object,
@@ -80,11 +81,11 @@ impl Opened {
             metrics,
             Arc::clone(&control),
             send,
-        ));
+        )));
         Self {
             context,
             control,
-            task,
+            _task: task,
         }
     }
 
@@ -138,7 +139,7 @@ impl Reading {
 fn values_of(object: &Value, keys: &[String]) -> Result<Vec<Option<String>>, IpcError> {
     if object["apiVersion"] != "v1"
         || object["kind"] != "ConfigMap"
-        || twigo_policy::redact::holds_helm_release(object)
+        || twigo_redact::holds_helm_release(object)
     {
         return Err(IpcError::new(
             ErrorCode::ObjectValuesWithheld,
@@ -149,12 +150,6 @@ fn values_of(object: &Value, keys: &[String]) -> Result<Vec<Option<String>>, Ipc
         .iter()
         .map(|key| object["data"][key].as_str().map(str::to_owned))
         .collect())
-}
-
-impl Drop for Opened {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
 }
 
 /// What a batch should carry once its part is shown.
@@ -309,7 +304,7 @@ impl Used {
 struct Around {
     uid: Box<str>,
     events: Option<Subscription<Object>>,
-    owned: Option<Vec<(Owned, Subscription<Row>)>>,
+    owned: Option<Vec<(&'static twigo_kinds::Kind, Subscription<Row>)>>,
     /// What its describer needs, while the Overview part is asked, which the page
     /// does on every view.
     facts: Option<Vec<Held>>,
@@ -712,12 +707,11 @@ async fn last_line(
         timestamps: true,
         ..kube::api::LogParams::default()
     };
-    let pods = crate::actions::namespaced("", "v1", "pods");
-    let request = kube::core::Request::new(
-        pods.path(&twigo_cache::hub::Scope::Namespace(namespace.to_owned())),
-    )
-    .logs(pod, &params)
-    .ok()?;
+    let pods = twigo_kinds::PODS.resource();
+    let request =
+        kube::core::Request::new(pods.path(&twigo_kinds::Scope::Namespace(namespace.to_owned())))
+            .logs(pod, &params)
+            .ok()?;
     let text = clients.api.request_text(request).await.ok()?;
     let line = twigo_sessions::logs::line::parse(text.lines().last()?.as_bytes());
     line.at?;
@@ -768,7 +762,7 @@ impl Shown<'_> {
                 }),
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
-                .map(|object| twigo_policy::redact::for_view(object.clone()).to_string()),
+                .map(|object| twigo_redact::for_view(object.clone()).to_string()),
             events: (parts.events && dirty.events).then(|| (*events).clone()),
             related: (parts.related && dirty.related).then(|| (*related).clone()),
             usage: usage.clone(),
@@ -826,12 +820,7 @@ fn events_of(
 ) -> Result<Subscription<Object>, IpcError> {
     hub.selected(
         &target.context,
-        Resource {
-            group: "events.k8s.io".to_owned(),
-            version: "v1".to_owned(),
-            resource: "events".to_owned(),
-            namespaced: true,
-        },
+        EVENTS.resource(),
         target.namespace.clone(),
         Selectors {
             field: Some(events_selector(object, uid)),
@@ -860,12 +849,7 @@ fn needs_of(hub: &Hub, target: &Target, needs: Vec<Need>) -> Vec<Held> {
         .map(|need| {
             let objects = hub.selected(
                 &target.context,
-                Resource {
-                    group: need.group.clone(),
-                    version: need.version.clone(),
-                    resource: need.resource.clone(),
-                    namespaced: need.namespaced,
-                },
+                need.resource.clone(),
                 need.namespace.clone(),
                 Selectors {
                     field: need.field_selector.clone(),
@@ -981,28 +965,28 @@ fn by_name(mut objects: Vec<Value>) -> Vec<Value> {
 }
 
 /// The metadata of the kinds the object's kind owns, in its namespace.
-async fn owned_of(hub: &Hub, target: &Target, object: &Value) -> Vec<(Owned, Subscription<Row>)> {
-    let (group, _) = twigo_describe::group_version(object);
+async fn owned_of(
+    hub: &Hub,
+    target: &Target,
+    object: &Value,
+) -> Vec<(&'static twigo_kinds::Kind, Subscription<Row>)> {
+    let (group, _) = twigo_kinds::group_version(object);
     let kind = object["kind"].as_str().unwrap_or_default();
     let Some(namespace) = &target.namespace else {
         return Vec::new();
     };
     let mut held = Vec::new();
-    for owned in twigo_describe::owned(group, kind) {
+    let owned = twigo_kinds::by_kind(group, kind).map_or(&[][..], |kind| kind.makes);
+    for owned in owned {
         let query = Query {
             context: target.context.clone(),
-            resource: Resource {
-                group: owned.group.to_owned(),
-                version: owned.version.to_owned(),
-                resource: owned.resource.to_owned(),
-                namespaced: true,
-            },
+            resource: owned.resource(),
             format: RowFormat::Metadata,
             namespaces: vec![namespace.clone()],
             selectors: Selectors::default(),
         };
         if let Ok(subscription) = hub.rows(query).await {
-            held.push((*owned, subscription));
+            held.push((owned, subscription));
         }
     }
     held
@@ -1014,7 +998,7 @@ fn owners(object: &Value, namespace: Option<&str>) -> Vec<RelatedObject> {
         .into_iter()
         .flatten()
         .filter_map(|owner| {
-            let (group, version) = twigo_describe::group_version(owner);
+            let (group, version) = twigo_kinds::group_version(owner);
             Some(RelatedObject {
                 target: ObjectRef {
                     group: group.to_owned(),
@@ -1030,7 +1014,7 @@ fn owners(object: &Value, namespace: Option<&str>) -> Vec<RelatedObject> {
 }
 
 fn owned_by(
-    held: &[(Owned, Subscription<Row>)],
+    held: &[(&'static twigo_kinds::Kind, Subscription<Row>)],
     uid: &str,
     namespace: Option<&str>,
 ) -> Vec<RelatedObject> {
@@ -1074,12 +1058,7 @@ mod tests {
         let object = hub
             .object(
                 "kind-test",
-                twigo_cache::hub::Resource {
-                    group: String::new(),
-                    version: "v1".to_owned(),
-                    resource: "pods".to_owned(),
-                    namespaced: true,
-                },
+                twigo_kinds::PODS.resource(),
                 Some("a".to_owned()),
                 "p1",
             )
@@ -1132,12 +1111,7 @@ mod tests {
         let object = hub
             .object(
                 "kind-test",
-                twigo_cache::hub::Resource {
-                    group: String::new(),
-                    version: "v1".to_owned(),
-                    resource: "pods".to_owned(),
-                    namespaced: true,
-                },
+                twigo_kinds::PODS.resource(),
                 Some("a".to_owned()),
                 "p1",
             )
@@ -1353,10 +1327,7 @@ mod tests {
             namespace: None,
         };
         let need = Need {
-            group: "apps".to_owned(),
-            version: "v1".to_owned(),
-            resource: "replicasets".to_owned(),
-            namespaced: true,
+            resource: twigo_kinds::REPLICA_SETS.resource(),
             namespace: Some("a/b".to_owned()),
             field_selector: None,
         };

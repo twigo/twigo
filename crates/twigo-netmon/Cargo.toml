@@ -25,6 +25,7 @@ objc2-system-configuration.workspace = true
 futures.workspace = true
 libc.workspace = true
 netlink-sys.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
 zbus.workspace = true
 
 [dev-dependencies]

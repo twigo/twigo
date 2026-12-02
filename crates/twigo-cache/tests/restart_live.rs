@@ -11,9 +11,10 @@ use k8s_openapi::api::core::v1::{Namespace, Pod, ServiceAccount};
 use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 use serde_json::json;
-use twigo_cache::hub::{Connect, Hub, Query, Resource, RowFormat};
+use twigo_cache::hub::{Connect, Hub, Query, RowFormat};
 use twigo_cache::request::Selectors;
 use twigo_ipc::ViewState;
+use twigo_kinds::Resource;
 
 fn docker(node: &str, args: &[&str]) -> String {
     let output = Command::new("docker")

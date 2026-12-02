@@ -50,6 +50,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 tower.workspace = true
 tracing.workspace = true
+twigo-apply.workspace = true
 twigo-env.workspace = true
 twigo-ipc.workspace = true
 twigo-log.workspace = true
@@ -69,7 +70,6 @@ rustls = { workspace = true, features = ["ring"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }
 tokio-rustls.workspace = true
-twigo-cache.workspace = true
 twigo-kube = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
@@ -77,9 +77,4 @@ twigo-policy = { workspace = true, features = ["test-util"] }
 
 [[test]]
 name = "live"
-required-features = ["live"]
-
-# `lsof` counts the connections of the whole process.
-[[test]]
-name = "streams_live"
 required-features = ["live"]

@@ -17,12 +17,13 @@ use kube::api::{DeleteParams, ListParams, PostParams};
 use serde_json::json;
 use twigo_cache::hub::{Connect, Hub};
 use twigo_ipc::Gvr;
+use twigo_kinds::{DEPLOYMENTS, REPLICA_SETS, Reach};
 use twigo_kube::client::Clients;
 
 use super::connect::{Connect as _, Kube};
 use super::watching::Watching;
 use super::{Config as Forwarded, PROBE_WINDOW, Target};
-use crate::pods::{Reach, Subscriptions, Target as Workload, v1};
+use crate::pods::{Subscriptions, Target as Workload};
 
 const WITHIN: Duration = Duration::from_secs(120);
 const COREDNS: &str = "registry.k8s.io/coredns/coredns:";
@@ -317,8 +318,8 @@ async fn a_deployments_pods_and_a_services_slices_are_watched_without_those_of_a
         &hub,
         &live.context,
         Workload::new(
-            Reach::Through("apps", "replicasets"),
-            v1("apps", "deployments"),
+            Reach::Through(&REPLICA_SETS),
+            DEPLOYMENTS.resource(),
             live.namespace.clone(),
             "api".to_owned(),
         ),

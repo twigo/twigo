@@ -33,12 +33,11 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use kube::core::GroupVersionKind;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::discovery::{Followed, Followers, Resources};
-use twigo_cache::hub::{Connect, Hub, Query, Resource, RowFormat};
+use twigo_cache::hub::{Connect, Hub, Query, RowFormat};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::{Shape, Spec};
@@ -52,11 +51,12 @@ use twigo_ipc::{
     SetWindow, ShellAck, ShellContainers, ShellInput, ShellPod, ShellResize, SubscriptionId,
     ViewState,
 };
+use twigo_kinds::Resource;
 use twigo_kube::client::{Actor, Clients, ProxyEnv};
 use twigo_kube::credentials::{Exec, ExecError, OidcError, Provider, Registry, Source, Timeouts};
 use twigo_kube::discovery::Cache;
 use twigo_kube::kubeconfig;
-use twigo_kube::openapi::{self, Document};
+use twigo_kube::openapi;
 use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
 use twigo_policy::friction::{covers, friction};
@@ -726,11 +726,16 @@ impl Core {
             .clients(&context)
             .await
             .map_err(|e| IpcError::from(&e))?;
-        let document = Document::load(&clients.api, &self.openapi, &query.group, &query.version)
+        let document = openapi::load(&clients.api, &self.openapi, &query.group, &query.version)
             .await
             .map_err(|e| IpcError::from(&e))?;
-        let gvk = GroupVersionKind::gvk(&query.group, &query.version, &query.kind);
-        let schema = twigo_panic::blocking(move || document.json_schema(&gvk)).await;
+        let (group, version, kind) = (
+            query.group.clone(),
+            query.version.clone(),
+            query.kind.clone(),
+        );
+        let schema =
+            twigo_panic::blocking(move || document.json_schema(&group, &version, &kind)).await;
         schema.ok_or_else(|| {
             IpcError::new(
                 ErrorCode::OpenapiNoKind,
@@ -795,12 +800,7 @@ impl Core {
             .hub
             .rows(Query {
                 context,
-                resource: Resource {
-                    group: query.gvr.group,
-                    version: query.gvr.version,
-                    resource: query.gvr.resource,
-                    namespaced: query.namespaced,
-                },
+                resource: Resource::new(query.gvr, query.namespaced),
                 format: RowFormat::Table,
                 namespaces: query.namespaces,
                 selectors: Selectors {
@@ -934,12 +934,7 @@ impl Core {
         let query = request.object;
         let context = self.context(&query.space)?;
         let kind = Kind::of(&query.gvr.group, &query.gvr.version, &query.gvr.resource);
-        let resource = Resource {
-            group: query.gvr.group,
-            version: query.gvr.version,
-            resource: query.gvr.resource,
-            namespaced: query.namespaced,
-        };
+        let resource = Resource::new(query.gvr, query.namespaced);
         if query.namespaced && query.namespace.is_none() {
             return Err(IpcError::new(
                 ErrorCode::InternalRequest,

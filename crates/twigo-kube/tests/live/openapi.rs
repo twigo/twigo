@@ -9,7 +9,8 @@ use kube::api::{
 use kube::core::GroupVersionKind;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-use twigo_kube::openapi::{Cache, Document, Error};
+use twigo_apply::openapi::Document;
+use twigo_kube::openapi::{self, Cache, Error};
 
 static SERVER_COUNTERS: Mutex<()> = Mutex::const_new(());
 
@@ -104,7 +105,7 @@ async fn established(client: &Client, name: &str) {
 async fn load_when_listed(client: &Client, cache: &Cache, group: &str) -> Document {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        match Document::load(client, cache, group, "v1").await {
+        match openapi::load(client, cache, group, "v1").await {
             Ok(document) => return document,
             Err(Error::NotListed(_)) if Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -123,20 +124,16 @@ async fn a_second_request_for_a_document_does_not_reach_the_server() {
     let cache = Cache::new(dir.path());
 
     let before = requests(&client).await;
-    Document::load(&client, &cache, "apps", "v1").await.unwrap();
+    openapi::load(&client, &cache, "apps", "v1").await.unwrap();
     let first = requests(&client).await;
     assert_eq!(first.documents - before.documents, 1);
     assert!(first.indexes > before.indexes);
 
-    let document = Document::load(&client, &cache, "apps", "v1").await.unwrap();
+    let document = openapi::load(&client, &cache, "apps", "v1").await.unwrap();
     let second = requests(&client).await;
     assert_eq!(second.documents - first.documents, 0);
     assert!(second.indexes > first.indexes);
-    assert!(
-        document
-            .shape(&GroupVersionKind::gvk("apps", "v1", "Deployment"))
-            .is_some()
-    );
+    assert!(document.shape("apps", "v1", "Deployment").is_some());
 }
 
 #[tokio::test]
@@ -161,15 +158,23 @@ async fn a_crd_that_changes_gets_a_new_hash_and_its_new_schema_is_answered() {
     let widget = GroupVersionKind::gvk(&group, "v1", "Widget");
 
     let first = load_when_listed(&client, &cache, &group).await;
-    let spec = first.shape(&widget).unwrap().field("spec").unwrap();
+    let spec = first
+        .shape(&widget.group, &widget.version, &widget.kind)
+        .unwrap()
+        .field("spec")
+        .unwrap();
     assert!(spec.field("size").is_some());
     assert!(spec.field("replicas").is_none());
     let hash = listed(&client, &path).await.unwrap();
 
     let before = requests(&client).await;
-    let again = Document::load(&client, &cache, &group, "v1").await.unwrap();
+    let again = openapi::load(&client, &cache, &group, "v1").await.unwrap();
     assert_eq!(requests(&client).await.documents - before.documents, 0);
-    assert!(again.shape(&widget).is_some());
+    assert!(
+        again
+            .shape(&widget.group, &widget.version, &widget.kind)
+            .is_some()
+    );
 
     crds.patch(
         &name,
@@ -195,12 +200,21 @@ async fn a_crd_that_changes_gets_a_new_hash_and_its_new_schema_is_answered() {
     }
 
     let before = requests(&client).await;
-    let changed = Document::load(&client, &cache, &group, "v1").await.unwrap();
+    let changed = openapi::load(&client, &cache, &group, "v1").await.unwrap();
     assert_eq!(requests(&client).await.documents - before.documents, 1);
-    let spec = changed.shape(&widget).unwrap().field("spec").unwrap();
+    let spec = changed
+        .shape(&widget.group, &widget.version, &widget.kind)
+        .unwrap()
+        .field("spec")
+        .unwrap();
     assert!(spec.field("replicas").is_some());
     assert!(spec.field("size").is_none());
-    let schema: Value = serde_json::from_str(&changed.json_schema(&widget).unwrap()).unwrap();
+    let schema: Value = serde_json::from_str(
+        &changed
+            .json_schema(&widget.group, &widget.version, &widget.kind)
+            .unwrap(),
+    )
+    .unwrap();
     assert!(
         schema["properties"]["spec"]["properties"]
             .get("replicas")
@@ -346,10 +360,15 @@ async fn real_objects_validate_against_their_schemas_and_misspelled_twins_do_not
         (widget.clone(), "widgets", "/spec/size"),
     ];
     for (gvk, plural, misspelling) in kinds {
-        let document = Document::load(&client, &cache, &gvk.group, &gvk.version)
+        let document = openapi::load(&client, &cache, &gvk.group, &gvk.version)
             .await
             .unwrap();
-        let schema: Value = serde_json::from_str(&document.json_schema(&gvk).unwrap()).unwrap();
+        let schema: Value = serde_json::from_str(
+            &document
+                .json_schema(&gvk.group, &gvk.version, &gvk.kind)
+                .unwrap(),
+        )
+        .unwrap();
         let validator = jsonschema::draft7::new(&schema).unwrap();
         let found = objects(&client, &gvk, plural).await;
         assert!(!found.is_empty(), "the cluster has no {}", gvk.kind);
