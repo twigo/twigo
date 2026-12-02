@@ -41,7 +41,8 @@ struct Row {
     /// own groups, as read; none where nothing could read it.
     served: Option<Server>,
     class: RequestClass,
-    /// The UI's answer in each of [`COLUMNS`].
+    /// What the UI's clients of a plan that lists it get in each of
+    /// [`COLUMNS`].
     answers: [Answer; 4],
 }
 
@@ -926,8 +927,8 @@ fn every_row_has_its_class_and_each_mode_its_answer() {
         let attributes = Attributes::served(&request(&row), |_, _| row.served);
         assert_eq!(attributes.class, row.class, "{}: {}", row.what, row.uri);
         for (column, answer) in COLUMNS.into_iter().zip(row.answers) {
-            let got = column.policy().authorize("c", &attributes, Actor::Ui);
-            let got = if got.is_ok() { Pass } else { Block };
+            let got = column.policy().blocked("c", &attributes, Actor::Ui);
+            let got = if got.is_none() { Pass } else { Block };
             assert_eq!(got, answer, "{} in {column:?}", row.what);
         }
     }
@@ -941,7 +942,7 @@ fn a_context_nobody_marked_refuses_every_actor_s_write_and_exec() {
     let policy = unmarked();
     for actor in [Actor::Ui, Actor::Terminal] {
         for attributes in [&write, &exec] {
-            let blocked = policy.authorize("c", attributes, actor).unwrap_err();
+            let blocked = policy.blocked("c", attributes, actor).unwrap();
             assert_eq!(blocked.reason, BlockReason::Unmarked, "{actor:?}");
             assert_eq!(blocked.mode, Mode::Guarded, "{actor:?}");
         }
@@ -985,12 +986,14 @@ fn both_actors_read_a_secret_in_every_mode() {
 }
 
 #[test]
-fn in_guarded_only_the_ui_writes_since_its_commands_confirm_and_others_need_an_approval() {
+fn in_guarded_the_ui_writes_through_a_plan_and_a_terminal_with_an_approval() {
     let write = Attributes::action("patch", "deployments", None, Some("a"), Some("d"));
     let exec = Attributes::action("create", "pods", Some("exec"), Some("a"), Some("p"));
     let policy = policy_in(Mode::Guarded);
     for attributes in [&write, &exec] {
-        policy.authorize("c", attributes, Actor::Ui).unwrap();
+        assert!(policy.blocked("c", attributes, Actor::Ui).is_none());
+        let unplanned = policy.authorize("c", attributes, Actor::Ui).unwrap_err();
+        assert_eq!(unplanned.reason, BlockReason::Unplanned);
         let blocked = policy
             .authorize("c", attributes, Actor::Terminal)
             .unwrap_err();

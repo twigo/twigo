@@ -35,6 +35,9 @@ pub struct Attributes {
     /// The decoded path.
     pub path: String,
     pub class: RequestClass,
+    /// Whether its query asks for a dry run, whatever its class says of
+    /// whether the server will honour it.
+    pub dry_run: bool,
     /// Whether it deletes, which asks each time with the context's name
     /// typed and which no lasting approval covers (ARCHITECTURE 6.4): a
     /// `DELETE`, whatever RBAC calls it, as the old proxy path calls every
@@ -75,6 +78,7 @@ impl Attributes {
             name: parts.name.map(str::to_owned),
             path,
             class,
+            dry_run: query.dry_run(),
             deletes,
         }
     }
@@ -119,6 +123,7 @@ impl Attributes {
             name: name.map(str::to_owned),
             path: String::new(),
             class,
+            dry_run: false,
             deletes: matches!(verb, "delete" | "deletecollection") || parts.evicts(),
         }
     }

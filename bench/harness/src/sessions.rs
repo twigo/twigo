@@ -535,7 +535,7 @@ fn gate_row(share: &GateShare) -> Row {
         GATE,
         Some(format!("about {}", percent(share.estimate))),
         format!(
-            "an estimate, not a bound: the {} requests that were not patches which the API server counted in {:.0} s, whoever sent them, and the {} polls of the metrics API that it does not count, each at {:.0} ns, the higher of the two figures of the dearest class in gate_cost ({:.0} ns with the caches evicted before the call, {:.0} ns in a hot loop; both layers, a guarded context, the UI), over the core's {:.0} ms of CPU; the churn's patches are the only ones, and the app sends none (docs/bench.md)",
+            "an estimate, not a bound: the {} requests that were not patches which the API server counted in {:.0} s, whoever sent them, and the {} polls of the metrics API that it does not count, each at {:.0} ns, the higher of the two figures of the dearest class in gate_cost ({:.0} ns with the caches evicted before the call, {:.0} ns in a hot loop; both layers of the gate of the UI's own clients, a guarded context), over the core's {:.0} ms of CPU; the churn's patches are the only ones, and the app sends none (docs/bench.md)",
             share.counted,
             share.seconds,
             share.polls,

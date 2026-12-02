@@ -11,8 +11,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
-    BlockReason, Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource,
-    RequestClass,
+    Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource,
 };
 
 use crate::audit::{By, Entry};
@@ -560,22 +559,23 @@ impl Policy {
         actor: Actor,
     ) -> Result<(), Box<Blocked>> {
         let access = self.access(context);
-        self.decide(context, access, attributes, actor, std::iter::empty())
+        self.decide(context, access, attributes, actor, || false)
             .map(|_| ())
     }
 
     /// What stops `actor` from sending `attributes` on `context` whatever any
-    /// approval says: a mode that refuses its class. A request that only
-    /// waits for an approval is not stopped.
+    /// approval or plan says: a mode that refuses its class, or a context
+    /// nobody marked. A request that only waits for an approval or a plan is
+    /// not stopped.
     pub fn blocked(
         &self,
         context: &str,
         attributes: &Attributes,
         actor: Actor,
     ) -> Option<Box<Blocked>> {
-        self.authorize(context, attributes, actor)
-            .err()
-            .filter(|blocked| blocked.reason != BlockReason::NoApproval)
+        let access = self.access(context);
+        let decided = self.decide(context, access, attributes, actor, || true);
+        decided.err()
     }
 
     /// Returns once `context` names a connection other than `connection`,
@@ -626,7 +626,13 @@ impl Policy {
             access.mode = Mode::ReadOnly;
             access.source = ModeSource::Moved;
         }
-        self.decide(context, access, attributes, actor, approvals)
+        let approved = || {
+            let now = Timestamp::now();
+            approvals
+                .clone()
+                .any(|approval| approval.covers(context, attributes, now))
+        };
+        self.decide(context, access, attributes, actor, approved)
     }
 
     /// Whether the admin's policy file has `context`'s terminals go through
@@ -647,32 +653,21 @@ impl Policy {
         (self.metadata)(context).map(|metadata| metadata.revision)
     }
 
-    fn decide<'a>(
+    fn decide(
         &self,
         context: &str,
         access: ContextAccess,
         attributes: &Attributes,
         actor: Actor,
-        approvals: impl Iterator<Item = &'a Approval> + Clone,
+        approved: impl Fn() -> bool,
     ) -> Result<Mode, Box<Blocked>> {
-        let approved = || {
-            let now = Timestamp::now();
-            approvals
-                .clone()
-                .any(|approval| approval.covers(context, attributes, now))
-        };
-        let unmarked = access.source == ModeSource::Unmarked
-            && matches!(attributes.class, RequestClass::Write | RequestClass::Exec);
-        let decided = if unmarked {
-            Err(BlockReason::Unmarked)
-        } else {
-            actor.decide(
-                attributes.class,
-                access.mode,
-                self.file.allow_port_forward(),
-                approved,
-            )
-        };
+        let decided = actor.decide(
+            attributes.class,
+            access.mode,
+            access.source == ModeSource::Unmarked,
+            self.file.allow_port_forward(),
+            approved,
+        );
         decided.map(|()| access.mode).map_err(|reason| {
             Box::new(Blocked {
                 context: context.to_owned(),

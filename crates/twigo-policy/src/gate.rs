@@ -59,7 +59,8 @@ impl Gate {
     /// The gate of the tools and tests that own the clusters they reach.
     #[cfg(any(test, feature = "test-util"))]
     pub fn unrestricted() -> Self {
-        Policy::open().gate("", Actor::Ui)
+        let gate = Policy::open().gate("", Actor::Ui);
+        gate.approving(vec![Approval::every("")])
     }
 
     /// The same context's gate for another actor, with no approval.

@@ -1410,12 +1410,20 @@ contexts:
     extensions: [{ name: twigo, extension: { environment: production } }]
 ";
 
-async fn create_a_configmap(core: &Core, context: &str) -> IpcError {
+const CONFIGMAPS: &str = "/api/v1/namespaces/a/configmaps";
+
+fn configmap() -> http::Request<Vec<u8>> {
+    http::Request::post(CONFIGMAPS).body(Vec::new()).unwrap()
+}
+
+async fn writing(core: &Core, context: &str) -> Clients {
     let clients = core.clients(context).await.unwrap();
-    let request = http::Request::post("/api/v1/namespaces/a/configmaps")
-        .body(Vec::new())
-        .unwrap();
-    let error = clients.api.request_text(request).await.unwrap_err();
+    twigo_kube::testing::planned(&clients, &core.policy, &[("POST", CONFIGMAPS)])
+}
+
+async fn create_a_configmap(core: &Core, context: &str) -> IpcError {
+    let clients = writing(core, context).await;
+    let error = clients.api.request_text(configmap()).await.unwrap_err();
     twigo_kube::errors::request(&error)
 }
 
@@ -1809,13 +1817,8 @@ async fn clients_already_built_stop_writing_once_no_source_lists_their_context()
     let (core, _) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     mark_local(&core);
-    let clients = core.clients("kind-local").await.unwrap();
-    let write = || {
-        http::Request::post("/api/v1/namespaces/a/configmaps")
-            .body(Vec::new())
-            .unwrap()
-    };
-    let open = clients.api.request_text(write()).await.unwrap_err();
+    let clients = writing(&core, "kind-local").await;
+    let open = clients.api.request_text(configmap()).await.unwrap_err();
     assert_eq!(
         twigo_kube::errors::request(&open).kind,
         ErrorKind::Unavailable
@@ -1832,7 +1835,7 @@ contexts: [{ name: kind-other, context: { cluster: c, user: u } }]
     .unwrap();
     names(&core, &["kind-other"]).await;
 
-    let error = clients.api.request_text(write()).await.unwrap_err();
+    let error = clients.api.request_text(configmap()).await.unwrap_err();
     let error = twigo_kube::errors::request(&error);
     assert_eq!(error.kind, ErrorKind::Permissions);
     assert_eq!(error.blocked.unwrap().source, ModeSource::Unlisted);
@@ -1932,13 +1935,8 @@ async fn clients_built_for_one_cluster_write_nothing_once_their_name_means_anoth
     let (core, _) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     mark_local(&core);
-    let clients = core.clients("kind-local").await.unwrap();
-    let write = || {
-        http::Request::post("/api/v1/namespaces/a/configmaps")
-            .body(Vec::new())
-            .unwrap()
-    };
-    let open = clients.api.request_text(write()).await.unwrap_err();
+    let clients = writing(&core, "kind-local").await;
+    let open = clients.api.request_text(configmap()).await.unwrap_err();
     assert_eq!(
         twigo_kube::errors::request(&open).kind,
         ErrorKind::Unavailable
@@ -1956,7 +1954,7 @@ async fn clients_built_for_one_cluster_write_nothing_once_their_name_means_anoth
         .expect("the catalog reads the new server")
         .unwrap();
 
-    let held = clients.api.request_text(write()).await.unwrap_err();
+    let held = clients.api.request_text(configmap()).await.unwrap_err();
     let held = twigo_kube::errors::request(&held);
     assert_eq!(held.kind, ErrorKind::Permissions);
     assert_eq!(held.blocked.unwrap().source, ModeSource::Moved);

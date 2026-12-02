@@ -2,9 +2,11 @@
 //! share of the core's CPU: the UI's gate on a guarded context, both its layers (the check at the
 //! top of a client's stack with the attributes it reads, and the recheck above the socket) over a
 //! service that answers at once, against that service alone, for the requests the app sends
-//! most. Each request is timed twice: in a hot loop, with the code and the policy's data in the
-//! cache, and one call at a time with a buffer bigger than the core's caches written before each
-//! call, as a request that comes seconds apart in the app meets them.
+//! most: a read through the gate of the UI's own clients, and a write through the gate of a run's
+//! clients whose plan lists it, as the UI's own send none. Each request is timed twice: in a hot
+//! loop, with the code and the policy's data in the cache, and one call at a time with a buffer
+//! bigger than the core's caches written before each call, as a request that comes seconds apart
+//! in the app meets them.
 //!
 //! cargo run --release -p twigo-policy --example gate_cost
 #![expect(clippy::print_stdout, reason = "an example's output is its result")]
@@ -17,8 +19,8 @@ use http::header::ACCEPT;
 use http::{Request, Response};
 use serde_json::json;
 use tower::{Layer, Service, ServiceExt, service_fn};
-use twigo_ipc::Mode;
-use twigo_policy::{Actor, Audit, Metadata, Policy, PolicyFile, Protection};
+use twigo_ipc::{Mode, RequestClass};
+use twigo_policy::{Actor, Attributes, Audit, Metadata, Policy, PolicyFile, Protection};
 
 const ITERATIONS: u32 = 1_000_000;
 const COLD_CALLS: usize = 1_000;
@@ -133,21 +135,26 @@ where
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let (policy, _) = Policy::new(
+    let (policy, steward) = Policy::new(
         PolicyFile::default(),
         |_| Some(Metadata::default()),
         Protection::default(),
         Audit::off(),
     );
     policy.set_mode("c", Some(Mode::Guarded)).expect("a mode");
-    let gate = policy.gate("c", Actor::Ui);
+    let ui = policy.gate("c", Actor::Ui);
     let answer = || service_fn(|_: Request<()>| async { Ok::<_, Infallible>(Response::new(())) });
     let mut bare = answer();
-    let mut gated = gate.layer().layer(gate.recheck().layer(answer()));
     let mut buffer = vec![0u8; EVICT_BYTES];
     let mut classes = Vec::new();
     for (name, method, uri, accept) in REQUESTS {
         let shape = (method, uri, accept);
+        let attributes = Attributes::of(&request(method, uri, accept));
+        let gate = match attributes.class {
+            RequestClass::Write | RequestClass::Exec => steward.planned(&ui, &[attributes]),
+            _ => ui.clone(),
+        };
+        let mut gated = gate.layer().layer(gate.recheck().layer(answer()));
         let without = nanos(&mut bare, shape).await;
         let with = nanos(&mut gated, shape).await;
         let cold = cold(&mut bare, &mut gated, shape, &mut buffer).await;

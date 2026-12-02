@@ -16,6 +16,7 @@ use serde_json::json;
 use twigo_ipc::{BlockReason, ErrorKind, Mode, RequestClass};
 use twigo_kube::client::{Actor, Clients, Options, Server};
 use twigo_kube::errors;
+use twigo_kube::testing::planned;
 use twigo_policy::Policy;
 
 struct Cluster {
@@ -49,6 +50,15 @@ impl Cluster {
     fn clients(&self, policy: &Arc<Policy>) -> Clients {
         let gate = policy.gate("c", Actor::Ui);
         Clients::new(&self.config, gate, Options::default()).unwrap()
+    }
+
+    fn planned(&self, policy: &Arc<Policy>, writes: &[(&str, &str)]) -> Clients {
+        let maps = format!("/api/v1/namespaces/{}/configmaps", self.namespace);
+        let writes: Vec<_> = writes
+            .iter()
+            .map(|(method, below)| (*method, format!("{maps}{below}")))
+            .collect();
+        planned(&self.clients(policy), policy, &writes)
     }
 
     fn maps(&self, client: &Client) -> Api<ConfigMap> {
@@ -98,7 +108,13 @@ async fn a_read_only_context_writes_nothing_to_the_api_server() {
 
     let policy = Policy::open();
     policy.set_mode("c", Some(Mode::ReadOnly)).unwrap();
-    let clients = cluster.clients(&policy);
+    let writes = [
+        ("POST", ""),
+        ("PATCH", "/existing"),
+        ("DELETE", "/existing"),
+        ("DELETE", ""),
+    ];
+    let clients = cluster.planned(&policy, &writes);
     let maps = cluster.maps(&clients.api);
 
     let create = maps.create(&PostParams::default(), &map("created")).await;
@@ -178,7 +194,7 @@ async fn an_unlock_lets_writes_through_until_it_relocks() {
     let cluster = Cluster::new("gate-unlock").await;
     let policy = Policy::open();
     policy.set_mode("c", Some(Mode::ReadOnly)).unwrap();
-    let clients = cluster.clients(&policy);
+    let clients = cluster.planned(&policy, &[("POST", "")]);
     let maps = cluster.maps(&clients.api);
 
     assert!(
@@ -221,7 +237,7 @@ async fn another_actor_s_clients_reach_the_same_server_under_their_own_rules() {
     assert_eq!(blocked.reason, BlockReason::NoApproval);
 
     cluster
-        .maps(&clients.api)
+        .maps(&cluster.planned(&policy, &[("POST", "")]).api)
         .create(&PostParams::default(), &map("ours"))
         .await
         .unwrap();
@@ -456,15 +472,21 @@ async fn a_dry_run_to_an_aggregated_group_never_reaches_the_server_in_read_only(
         Some(Server::Aggregated)
     );
 
+    let path = format!(
+        "/apis/metrics.k8s.io/v1beta1/namespaces/{}/pods/p",
+        cluster.namespace
+    );
     let dry_run = || {
-        http::Request::patch(format!(
-            "/apis/metrics.k8s.io/v1beta1/namespaces/{}/pods/p?dryRun=All",
-            cluster.namespace
-        ))
-        .header(http::header::CONTENT_TYPE, "application/merge-patch+json")
-        .body(b"{}".to_vec())
-        .unwrap()
+        http::Request::patch(format!("{path}?dryRun=All"))
+            .header(http::header::CONTENT_TYPE, "application/merge-patch+json")
+            .body(b"{}".to_vec())
+            .unwrap()
     };
+    let clients = planned(
+        &clients,
+        &policy,
+        &[("PATCH", format!("{path}?dryRun=All"))],
+    );
     let before = dispatched(&cluster.admin, &user).await;
     let answered = clients.api.request_text(dry_run()).await.unwrap_err();
     assert!(errors::gate(&answered).is_none(), "{answered}");

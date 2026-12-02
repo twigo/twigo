@@ -179,7 +179,7 @@ The gate checks a request as it leaves and again above the socket; the events of
 So its share of the core's CPU in the steady phase is the requests the app sends there times what the gate costs one, over the core's CPU time in the phase.
 The row is an estimate, not a bound: neither factor is exact.
 
-- **The cost of a request** is `cargo run --release -p twigo-policy --example gate_cost`: the UI's gate on a guarded context, both its layers, over a service that answers at once, against that service alone, for six kinds of request the app sends (a list, a watch, the metrics list, discovery, an access review, a patch).
+- **The cost of a request** is `cargo run --release -p twigo-policy --example gate_cost`: the UI's gate on a guarded context, both its layers, over a service that answers at once, against that service alone, for six kinds of request the app sends: a list, a watch, the metrics list, discovery and an access review through the gate of the UI's own clients, and a patch through the gate of a run's clients whose plan lists it, as the UI's own send no write.
   Each is timed twice: 1,000,000 calls in a loop, with the code and the policy's data in the cache, and 1,000 calls one at a time, gated and bare in turn, with a 64 MiB buffer written before each call, which a request that comes seconds apart in the app meets.
   The cold figure is the mean, since the share is a sum over requests.
   Whether the buffer evicts the system-level cache as well as the core's own was not checked.

@@ -1441,6 +1441,59 @@ async fn a_preview_of_a_kind_its_space_follows_fetches_no_discovery_of_its_own()
 }
 
 #[tokio::test]
+async fn a_preview_s_dry_run_goes_in_guarded_when_its_group_s_server_turns_aggregated_before_it_does()
+ {
+    const API_SERVICE: &str = "GET /apis/apiregistration.k8s.io/v1/apiservices/v1.example.com";
+    const LIVE: &str = "GET /apis/example.com/v1/namespaces/a/gadgets/m";
+    const ITSELF: &str = r#"{"apiVersion":"apiregistration.k8s.io/v1","kind":"APIService","metadata":{"name":"v1.example.com"},"spec":{"group":"example.com","version":"v1","groupPriorityMinimum":100,"versionPriority":100}}"#;
+    let policy = Arc::new(std::sync::OnceLock::<Arc<Policy>>::new());
+    let started = Arc::clone(&policy);
+    let server = Script::new(move |line, _| {
+        let (status, body) = match line {
+            CORE => (200, SERVES_CONFIG_MAPS),
+            GROUPS => (200, SERVES_GADGETS),
+            API_SERVICE => (200, ITSELF),
+            LIVE => {
+                let policy = started.get().expect("the core started");
+                let connection = policy.connection("kind-a");
+                let aggregated = twigo_policy::Server::Aggregated;
+                let served = policy.served();
+                served.keep("kind-a", connection, "example.com", "v1", aggregated);
+                (404, NOT_FOUND)
+            }
+            _ => (404, NOT_FOUND),
+        };
+        (status, body.to_owned())
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space, _followed, answer) = followed(&server, dir.path()).await;
+    assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
+    assert!(policy.set(Arc::clone(&core.policy)).is_ok());
+    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+
+    let answer = core
+        .apply_preview(&window, manifest(&space, "example.com/v1", "Gadget"))
+        .await;
+    let lines = server.lines();
+    let at = |line: &str| lines.iter().position(|seen| seen == line);
+    assert!(
+        matches!((at(API_SERVICE), at(LIVE)), (Some(asked), Some(live)) if asked < live),
+        "{lines:?}"
+    );
+    let sent: Vec<&String> = lines
+        .iter()
+        .filter(|line| !line.starts_with("GET "))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "PATCH /apis/example.com/v1/namespaces/a/gadgets/m?&dryRun=All&fieldManager=twigo&fieldValidation=Strict"
+        ],
+        "{answer:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
     let server = scripted(|line, before| match (line, before) {
         (CORE, _) => (200, SERVES_CONFIG_MAPS),

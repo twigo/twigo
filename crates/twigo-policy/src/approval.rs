@@ -1,15 +1,18 @@
-//! What a person allowed a process that reaches a cluster through the policy
-//! proxy (ARCHITECTURE 6.4): the approval a request carries as an extension,
-//! which the gate reads with its attributes. Only a terminal's process goes
-//! through the proxy, so only a terminal's request takes one, and the gate
-//! consults it only where the actor is a terminal.
+//! What a person allowed (ARCHITECTURE 6.4): a process that reaches a cluster
+//! through the policy proxy, by the approval a request carries as an
+//! extension, which the gate reads with its attributes, and the UI, by the
+//! writes of a plan they confirmed, which the gate of the plan's clients
+//! carries. Only a terminal's process goes through the proxy, so only a
+//! terminal's request takes one.
 //!
 //! Only the policy constructs one, through
-//! [`Steward::once`](crate::Steward::once) and
+//! [`Steward::once`](crate::Steward::once),
 //! [`Steward::lasting`](crate::Steward::lasting), which decides when a
-//! lasting one is offered and what it covers. The approval broker in
-//! `twigo-core` calls them for a request whose ask the person answered or
-//! that a grant they gave covers; anything else that attached one would go
+//! lasting one is offered and what it covers, and
+//! [`Steward::planned`](crate::Steward::planned). The approval broker in
+//! `twigo-core` calls the first two for a request whose ask the person
+//! answered or that a grant they gave covers, and the command bus the last
+//! for a plan the person confirmed; anything else that attached one would go
 //! around the person, and only the core holds the steward.
 
 use jiff::Timestamp;
@@ -25,17 +28,22 @@ pub struct Approval {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Scope {
-    /// "Once": the request the person saw, by its verb, decoded path and
-    /// class; a pod's stream by its `get` or `create`, which kubectl sends
-    /// one after the other.
+    /// "Once": the request the person saw, by its verb, decoded path,
+    /// class and whether it is a dry run; a pod's stream by its `get` or
+    /// `create`, which kubectl sends one after the other.
     Exact {
         verb: String,
         path: String,
         class: RequestClass,
+        dry_run: bool,
     },
     /// "For 15 minutes": every write and exec until then, but what
     /// [`Attributes::deletes`], which each ask.
     Until(Timestamp),
+    /// Every write and exec: of the tools and tests that own the clusters
+    /// they reach.
+    #[cfg(any(test, feature = "test-util"))]
+    Every,
 }
 
 impl Approval {
@@ -47,6 +55,7 @@ impl Approval {
                 verb: attributes.verb.clone(),
                 path: attributes.path.clone(),
                 class: attributes.class,
+                dry_run: attributes.dry_run,
             },
         }
     }
@@ -60,6 +69,15 @@ impl Approval {
         }
     }
 
+    /// Every write and exec on `context`.
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) fn every(context: &str) -> Self {
+        Self {
+            context: context.to_owned(),
+            scope: Scope::Every,
+        }
+    }
+
     /// Whether it lets a write or exec of `attributes` through on `context`
     /// at `now`.
     pub fn covers(&self, context: &str, attributes: &Attributes, now: Timestamp) -> bool {
@@ -67,14 +85,22 @@ impl Approval {
         approvable
             && self.context == context
             && match &self.scope {
-                Scope::Exact { verb, path, class } => {
+                Scope::Exact {
+                    verb,
+                    path,
+                    class,
+                    dry_run,
+                } => {
                     let folded = attributes.opens_a_pod_stream()
                         && matches!(verb.as_str(), "get" | "create");
                     (*verb == attributes.verb || folded)
                         && *path == attributes.path
                         && *class == attributes.class
+                        && *dry_run == attributes.dry_run
                 }
                 Scope::Until(until) => now < *until && !attributes.deletes,
+                #[cfg(any(test, feature = "test-util"))]
+                Scope::Every => true,
             }
     }
 }
@@ -101,7 +127,7 @@ mod tests {
         let with_a_query = read("PATCH", &format!("{CONFIGMAP}?fieldManager=kubectl"));
         assert!(
             once.covers("c", &with_a_query, now),
-            "the query is no part of what the gate reads of it"
+            "the query is no part of what it covers but whether it asks for a dry run"
         );
         let later = now.checked_add(SignedDuration::from_hours(24)).unwrap();
         assert!(once.covers("c", &patch, later));

@@ -5,8 +5,8 @@ use twigo_ipc::{BlockReason, Mode, RequestClass};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Actor {
-    /// The webview's views and commands, the hub and discovery. Its commands
-    /// confirm above the layer.
+    /// The webview's views and commands, the hub and discovery. It writes
+    /// only through the clients of a plan a person confirmed.
     Ui,
     /// A terminal, reading Secrets as the user's own shell does.
     Terminal,
@@ -21,23 +21,28 @@ impl Actor {
         }
     }
 
-    /// What the mode does with the class: reads, dry runs and reads of
-    /// Secrets always pass, as both actors read Secrets in any mode. In
-    /// `guarded` the UI's write or exec passes, and a terminal's only when
-    /// `approved` says the person allowed it: only a terminal's request
-    /// takes an approval.
+    /// What the mode does with the class, on a context nobody marked where
+    /// `unmarked`: reads, dry runs and reads of Secrets always pass, as both
+    /// actors read Secrets in any mode. A write or an exec passes only where
+    /// `approved` says the person allowed it: the UI's in every mode once a
+    /// plan they confirmed lists it, and then as the mode lets it; a
+    /// terminal's in `guarded` by an approval its request asked for.
     pub(crate) fn decide(
         self,
         class: RequestClass,
         mode: Mode,
+        unmarked: bool,
         allow_port_forward: bool,
         approved: impl Fn() -> bool,
     ) -> Result<(), BlockReason> {
+        use RequestClass::{DryRun, Exec, Forward, Read, SecretRead, Write};
         match (class, mode) {
-            (RequestClass::Read | RequestClass::DryRun | RequestClass::SecretRead, _) => Ok(()),
-            (_, Mode::ReadWrite) | (RequestClass::Forward, Mode::Guarded) => Ok(()),
-            (RequestClass::Forward, Mode::ReadOnly) if allow_port_forward => Ok(()),
-            (RequestClass::Write | RequestClass::Exec, Mode::Guarded) => match self {
+            (Read | DryRun | SecretRead, _) => Ok(()),
+            (Write | Exec, _) if self == Actor::Ui && !approved() => Err(BlockReason::Unplanned),
+            (Write | Exec, _) if unmarked => Err(BlockReason::Unmarked),
+            (_, Mode::ReadWrite) | (Forward, Mode::Guarded) => Ok(()),
+            (Forward, Mode::ReadOnly) if allow_port_forward => Ok(()),
+            (Write | Exec, Mode::Guarded) => match self {
                 Actor::Ui => Ok(()),
                 Actor::Terminal if approved() => Ok(()),
                 Actor::Terminal => Err(BlockReason::NoApproval),

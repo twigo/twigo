@@ -434,9 +434,10 @@ impl Bus {
         started
     }
 
-    /// The clients a preview on `context` dry-runs with where the gate takes
-    /// its dry run for `write`, as to a group another server serves: they
-    /// let that write through, as a plan that lists it does.
+    /// The clients a preview on `context` dry-runs with where the gate may
+    /// take its dry run for `write` by the time it goes, as to a group
+    /// outside kube-apiserver's own: they let that dry run through, as a
+    /// plan's let what it lists, and not the same request without `dryRun`.
     pub(crate) fn previewing(
         &self,
         clients: &Clients,
@@ -712,8 +713,9 @@ impl Bus {
             })
     }
 
-    /// Whether the UI may send `writes` on `context` now. A command the gate
-    /// refuses leaves one `refused` line in the audit log, not one per write.
+    /// Whether the clients of a plan that lists `writes` may send them on
+    /// `context` now. A command the gate refuses leaves one `refused` line in
+    /// the audit log, not one per write.
     fn authorize(
         &self,
         context: &str,
@@ -722,7 +724,7 @@ impl Bus {
         writes: &[Attributes],
     ) -> Result<(), IpcError> {
         for write in writes {
-            if let Err(blocked) = self.policy.authorize(context, write, Actor::Ui) {
+            if let Some(blocked) = self.policy.blocked(context, write, Actor::Ui) {
                 self.policy
                     .audit()
                     .gate_refused(context, command, target, &blocked);

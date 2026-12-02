@@ -849,9 +849,12 @@ pub(crate) async fn preview(
 /// The clients a preview of `target` dry-runs with. The gate takes the dry
 /// runs to a group-version that kube-apiserver does not serve itself, or
 /// that Twigo could not read whether it does, for writes, since its server
-/// may ignore `dryRun` and perform them: the bus lets that write through for
-/// the preview where the mode lets the UI write, and the preview is refused
-/// where it does not, in `read-only` or a context nobody marked.
+/// may ignore `dryRun` and perform them, by the answer kept when each goes,
+/// which may have lapsed or changed since the preview read it. Where the
+/// mode lets the UI write, the bus makes the clients for that dry run
+/// (`Bus::previewing`); where it does not, in `read-only` or a context
+/// nobody marked, the preview is refused unless the answer says
+/// kube-apiserver serves the group itself.
 async fn previewing(
     core: &Core,
     clients: &Arc<Clients>,
@@ -861,16 +864,17 @@ async fn previewing(
         .body(())
         .expect("an object's path makes a request");
     let attributes = clients.attributes(&probe).await;
+    let write = Attributes::of(&probe);
+    if write.class != RequestClass::Write {
+        return Ok(Arc::clone(clients));
+    }
+    let Some(blocked) = core.policy.blocked(&target.context, &write, Actor::Ui) else {
+        let previewing = core.bus.previewing(clients, &target.context, &write)?;
+        return Ok(Arc::new(previewing));
+    };
     if attributes.class != RequestClass::Write {
         return Ok(Arc::clone(clients));
     }
-    let Err(blocked) = core
-        .policy
-        .authorize(&target.context, &attributes, Actor::Ui)
-    else {
-        let previewing = core.bus.previewing(clients, &target.context, &attributes)?;
-        return Ok(Arc::new(previewing));
-    };
     let Resource { group, version, .. } = &target.resource;
     let why = match clients.server(group, version).await {
         Some(Server::Aggregated) => format!(
