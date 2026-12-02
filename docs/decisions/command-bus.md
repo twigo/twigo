@@ -10,7 +10,8 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
   The policy refuses a blocked write then, and the bus names the friction from the risk and the context's mode (`twigo_policy::friction`).
 - The webview draws the friction; Rust checks it before the plan runs: the name typed, the countdown passed.
   The policy checks it for its own plans, a change of protection and a start over, and the bus for every other command, through one check (`twigo_policy::friction::met`).
-  A plan runs once, from the window it was made for, on the cluster it was planned for, and not when the mode now asks for more than the plan did.
+  A plan runs once, from the page that made it, on the cluster it was planned for, and not when the mode now asks for more than the plan did.
+  Only a `Window`, a page the shell opened, plans, runs or cancels one, so that D15's "the person applies" is a type: no page, no run (decided 2026-12-02, [decision](windows.md)).
 - The kubectl command a dialog shows does what the action does: `crates/twigo-core/tests/live/bus/` runs each on kind.
 - A plan lists the exact objects it acts on and those that follow by reading them, and sends no write before the confirmation (decided 2026-11-08).
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
