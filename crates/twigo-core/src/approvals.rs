@@ -208,9 +208,7 @@ impl Approvals {
                     approval,
                     id,
                     taken,
-                }) if !*taken
-                    && approval.covers(context, Actor::Terminal, attributes, Timestamp::now()) =>
-                {
+                }) if !*taken && approval.covers(context, attributes, Timestamp::now()) => {
                     *taken = true;
                     return Outcome::Approved {
                         approval: approval.clone(),
@@ -265,7 +263,7 @@ impl Approvals {
                 typed: delete && !unmarked,
                 lasting_minutes: self
                     .steward
-                    .lasting(context, Actor::Terminal, delete, unmarked, Timestamp::now())
+                    .lasting(context, delete, unmarked, Timestamp::now())
                     .map(|_| LASTING.as_mins() as u32),
                 unmarked,
             };
@@ -347,7 +345,7 @@ impl Approvals {
                 Outcome::Denied(message)
             }
             Resolution::Once => {
-                let approval = self.steward.once(context, Actor::Terminal, attributes);
+                let approval = self.steward.once(context, attributes);
                 let id = state.onces;
                 state.onces += 1;
                 let cover = Cover::Once {
@@ -393,9 +391,7 @@ impl Approvals {
     fn lasting(&self, state: &State, holder: &Holder, attributes: &Attributes) -> Option<Approval> {
         let context = holder.context.as_str();
         let grant = state.grants.get(&(holder.process, context.to_owned()))?;
-        let covers = grant
-            .approval
-            .covers(context, Actor::Terminal, attributes, Timestamp::now());
+        let covers = grant.approval.covers(context, attributes, Timestamp::now());
         (covers && self.holds(context, grant)).then(|| grant.approval.clone())
     }
 
@@ -459,8 +455,7 @@ impl Approvals {
             ApprovalAnswer::Lasting => {
                 let (deletes, unmarked) = (pending.delete, ask.unmarked);
                 let now = Timestamp::now();
-                self.steward
-                    .lasting(&ask.context, Actor::Terminal, deletes, unmarked, now)
+                self.steward.lasting(&ask.context, deletes, unmarked, now)
             }
             _ => None,
         };
@@ -554,7 +549,6 @@ impl Approvals {
                 &pending.ask.context,
                 pending.connection,
                 environment,
-                Actor::Terminal,
                 &pending.audited.process,
             )
             .map_err(|error| errors::refused(&error))?;
@@ -664,7 +658,6 @@ impl Approvals {
     fn audit(&self, audited: &Audited, answer: &str) {
         let asked = Asked {
             context: &audited.context,
-            actor: Actor::Terminal,
             process: &audited.process,
             verb: &audited.verb,
             target: &audited.target,

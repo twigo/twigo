@@ -23,8 +23,9 @@ impl Actor {
 
     /// What the mode does with the class: reads, dry runs and reads of
     /// Secrets always pass, as both actors read Secrets in any mode. In
-    /// `guarded` a write or an exec of anyone but the UI passes only when
-    /// `approved` says the person allowed it.
+    /// `guarded` the UI's write or exec passes, and a terminal's only when
+    /// `approved` says the person allowed it: only a terminal's request
+    /// takes an approval.
     pub(crate) fn decide(
         self,
         class: RequestClass,
@@ -36,14 +37,11 @@ impl Actor {
             (RequestClass::Read | RequestClass::DryRun | RequestClass::SecretRead, _) => Ok(()),
             (_, Mode::ReadWrite) | (RequestClass::Forward, Mode::Guarded) => Ok(()),
             (RequestClass::Forward, Mode::ReadOnly) if allow_port_forward => Ok(()),
-            (RequestClass::Write | RequestClass::Exec, Mode::Guarded)
-                if self == Actor::Ui || approved() =>
-            {
-                Ok(())
-            }
-            (RequestClass::Write | RequestClass::Exec, Mode::Guarded) => {
-                Err(BlockReason::NoApproval)
-            }
+            (RequestClass::Write | RequestClass::Exec, Mode::Guarded) => match self {
+                Actor::Ui => Ok(()),
+                Actor::Terminal if approved() => Ok(()),
+                Actor::Terminal => Err(BlockReason::NoApproval),
+            },
             (_, Mode::ReadOnly) => Err(BlockReason::Mode),
         }
     }

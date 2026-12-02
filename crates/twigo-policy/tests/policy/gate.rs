@@ -1151,24 +1151,23 @@ fn a_request_is_read_as_the_api_server_reads_it() {
 
 /// The approvals a terminal's request may carry through the policy proxy,
 /// in the order of [`Approved::answers`].
-const APPROVALS: [&str; 8] = [
+const APPROVALS: [&str; 7] = [
     "no approval",
     "an exact one",
     "one for another path",
     "one for another context",
-    "one for another actor",
     "a lasting one",
     "an expired one",
     "a lasting one for another context",
 ];
 
 /// What a column answers a terminal's request with each of [`APPROVALS`].
-type Answers = [Answer; 8];
+type Answers = [Answer; 7];
 
-const EVERY: Answers = [Pass; 8];
-const NONE: Answers = [Block; 8];
-const APPROVED: Answers = [Block, Pass, Block, Block, Block, Pass, Block, Block];
-const ONLY_EXACT: Answers = [Block, Pass, Block, Block, Block, Block, Block, Block];
+const EVERY: Answers = [Pass; 7];
+const NONE: Answers = [Block; 7];
+const APPROVED: Answers = [Block, Pass, Block, Block, Pass, Block, Block];
+const ONLY_EXACT: Answers = [Block, Pass, Block, Block, Block, Block, Block];
 
 /// A terminal's request through the policy proxy, and what each of
 /// [`COLUMNS`] answers it with each approval.
@@ -1324,7 +1323,7 @@ fn approvals_table() -> Vec<Approved> {
 
 /// Each of [`APPROVALS`] for a request read as `attributes` on the context
 /// `c`, as `steward` mints them.
-fn approvals_for(steward: &Steward, attributes: &Attributes) -> [Option<Approval>; 8] {
+fn approvals_for(steward: &Steward, attributes: &Attributes) -> [Option<Approval>; 7] {
     let now = Timestamp::now();
     let ended = now
         .checked_sub(SignedDuration::from_mins(15))
@@ -1332,17 +1331,12 @@ fn approvals_for(steward: &Steward, attributes: &Attributes) -> [Option<Approval
         .unwrap();
     let mut elsewhere = attributes.clone();
     elsewhere.path.push_str("-other");
-    let lasting = |context, from| {
-        steward
-            .lasting(context, Actor::Terminal, false, false, from)
-            .unwrap()
-    };
+    let lasting = |context, from| steward.lasting(context, false, false, from).unwrap();
     [
         None,
-        Some(steward.once("c", Actor::Terminal, attributes)),
-        Some(steward.once("c", Actor::Terminal, &elsewhere)),
-        Some(steward.once("d", Actor::Terminal, attributes)),
-        Some(steward.once("c", Actor::Ui, attributes)),
+        Some(steward.once("c", attributes)),
+        Some(steward.once("c", &elsewhere)),
+        Some(steward.once("d", attributes)),
         Some(lasting("c", now)),
         Some(lasting("c", ended)),
         Some(lasting("d", now)),
@@ -1354,15 +1348,10 @@ fn a_lasting_approval_is_offered_only_to_a_terminal_s_writes_and_exec_on_a_marke
     let policy = policy_in(Mode::Guarded);
     let steward = Steward::of(&policy);
     let now = Timestamp::now();
-    let offered = |actor, deletes, unmarked| {
-        steward
-            .lasting("c", actor, deletes, unmarked, now)
-            .is_some()
-    };
-    assert!(offered(Actor::Terminal, false, false));
-    assert!(!offered(Actor::Ui, false, false));
-    assert!(!offered(Actor::Terminal, true, false));
-    assert!(!offered(Actor::Terminal, false, true));
+    let offered = |deletes, unmarked| steward.lasting("c", deletes, unmarked, now).is_some();
+    assert!(offered(false, false));
+    assert!(!offered(true, false));
+    assert!(!offered(false, true));
 }
 
 #[test]
@@ -1370,9 +1359,7 @@ fn a_lasting_approval_covers_its_terminal_s_writes_and_exec_there_for_15_minutes
     let policy = policy_in(Mode::Guarded);
     let steward = Steward::of(&policy);
     let now = Timestamp::now();
-    let lasting = steward
-        .lasting("c", Actor::Terminal, false, false, now)
-        .unwrap();
+    let lasting = steward.lasting("c", false, false, now).unwrap();
     let until = now.checked_add(SignedDuration::from_mins(15)).unwrap();
     let last = until.checked_sub(SignedDuration::from_millis(1)).unwrap();
     for (request, class) in [
@@ -1387,19 +1374,14 @@ fn a_lasting_approval_covers_its_terminal_s_writes_and_exec_there_for_15_minutes
     ] {
         let covered = Attributes::of(&request.body(()).unwrap());
         assert_eq!(covered.class, class, "{}", covered.path);
-        for (context, actor, at, covers) in [
-            ("c", Actor::Terminal, now, true),
-            ("c", Actor::Terminal, last, true),
-            ("c", Actor::Terminal, until, false),
-            ("d", Actor::Terminal, now, false),
-            ("c", Actor::Ui, now, false),
+        for (context, at, covers) in [
+            ("c", now, true),
+            ("c", last, true),
+            ("c", until, false),
+            ("d", now, false),
         ] {
-            let what = format!("{} on {context} for {actor:?} at {at}", covered.path);
-            assert_eq!(
-                lasting.covers(context, actor, &covered, at),
-                covers,
-                "{what}"
-            );
+            let what = format!("{} on {context} at {at}", covered.path);
+            assert_eq!(lasting.covers(context, &covered, at), covers, "{what}");
         }
     }
     for delete in [
@@ -1408,7 +1390,7 @@ fn a_lasting_approval_covers_its_terminal_s_writes_and_exec_there_for_15_minutes
     ] {
         let delete = Attributes::of(&delete.body(()).unwrap());
         assert!(delete.deletes, "{}", delete.path);
-        let covers = lasting.covers("c", Actor::Terminal, &delete, now);
+        let covers = lasting.covers("c", &delete, now);
         assert!(!covers, "{}", delete.path);
     }
 }
@@ -1536,7 +1518,7 @@ async fn a_relock_stops_an_approved_request_that_waited_below_the_gate() {
     let write = Request::post("/api/v1/namespaces/a/configmaps")
         .body(())
         .unwrap();
-    let approval = steward.once("c", Actor::Terminal, &Attributes::of(&write));
+    let approval = steward.once("c", &Attributes::of(&write));
     let reached = Arc::new(Mutex::new(0));
     let release = Arc::new(tokio::sync::Notify::new());
     let gate = policy.gate("c", Actor::Terminal);
