@@ -625,6 +625,14 @@ The view part of the query, `text`, `columns`, `sort`, `countBy`, `groupBy` and 
 The webview keeps the rows on screen until the first batch that names its change, as the first batch of the new order.
 Anything else in the query, the space, the resource, the namespaces, the selectors and the owners, is a new subscription.
 
+A caller that needs the first rows of a query once, with no list to keep, sends `list_query { query, rows }` and gets one answer: the total, the columns, the first `rows` rows in the query's order, the counts, the status and the parts, as a batch holds them, with no channel, acknowledgement or window.
+The core subscribes through the hub, so a warm upstream answers at once and a cold one lingers for the list the person opens next, and puts the rows through the query view a list's batcher uses, which reads them in order for a range (`QueryView::ordered`), so the rules of filtering and sorting stay in one place.
+It waits until every part has listed or been refused, 3 s at most from the call, its clients and the review of the person's access included, answers with what it holds then, and ends its subscription with the answer.
+A list that has not connected when the 3 s run out, as when the review of more than four namespaces is still under way, answers `connecting` with no rows and one part with nothing unready, as a list waiting for its clients shows.
+A refused list is the answer's status, as it is a batch's; a command error, a text that is no regex or a space that is not known, is the command's.
+It joins no metrics, since a sample would take a poll and a row without one would put a sort by CPU or Memory in an order that means nothing: its answer has no CPU and Memory columns, and a sort by either is by Name.
+Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscribes.
+
 - Rust keeps an incremental ordered index per query view, indexset's two-level B-tree with a Fenwick tree over its nodes: a change finds its place in O(log n) and shifts at most a node of 1,024 entries, and one that fills or empties a node rebuilds the Fenwick tree, O(n/1,024).
   - Cells carry their column type, but many core columns are formatted strings: Pod Ready `1/2`, Restarts `3 (5m ago)`, Age.
   - Rust derives sort keys: a ratio by its fraction, then its total, `0/0` as whole; a count such as `3 (5m ago)` by the count, then the duration; durations such as `1h5m` in seconds; Age by `creationTimestamp`, the youngest first.
@@ -1168,7 +1176,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - A row's details in a Helm list are the same page as an inspector, opened once the selection rests on the row.
   - Commands: Show Helm Releases (the palette, the Go menu and `:helm`), Open Release, Copy Name, Copy helm Command (`helm status`, `get values`, `get manifest` or `history` for the view shown, with `--namespace` and `--kube-context`; none for the chart's defaults, which no command prints), Open Revision and the comparisons.
 - **Compare with….**
-  The picker offers the editor's own kind first, from every namespace and not the ones the lists have selected, and asks Rust for it with the text typed, as the pod search of quick access does, so an object past the first rows is found by its name; the objects the space opened lately, of any kind, follow.
+  The picker offers the editor's own kind first, from every namespace and not the ones the lists have selected, and asks Rust for its first rows with `list_query` (3.4) and the text typed, as the pod search of quick access does, so an object past the first rows is found by its name; the objects the space opened lately, of any kind, follow.
   Where the cluster refuses the list of all namespaces (a person who may not list namespaces, or may list the kind in none, 3.2), it falls back to the selected namespaces and the object's own, which give the rows of those that may be listed, and says so, naming the namespaces that may not.
   Forbidden in all of them, it says that.
 - **An address and its space.**
@@ -1456,7 +1464,7 @@ Extensions add commands, not prefixes.
   Where the person takes one row at a time `aria-selected` is on the cursor's row, selection following focus as the [APG's listbox pattern](https://www.w3.org/WAI/ARIA/apg/patterns/listbox/) describes it.
 - **Rows are data** (`QuickPickItem`) that the widget draws alike for every provider: the kind's icon or a space's tile, the label with what matched the filter bold in the brand colour, a description such as the namespace in support, a state only when it is abnormal as its dot and its words in its tone, the kind at the end in quiet, and keys.
   A row that opens something in another space leads with that space's tile, as a `:` list does whose `@` names another space's context (4.2).
-  Filters match as Sublime Text does (fuzzysort), so a row's highlight is what its score came from; the pods of the no-prefix provider are filtered in Rust by substring, and highlight that.
+  Filters match as Sublime Text does (fuzzysort), so a row's highlight is what its score came from; the pods of the no-prefix provider are the first rows of a `list_query` (3.4) of the space's namespaces by the text typed, filtered in Rust by substring, and highlight that.
 - **Recent first.**
   The no-prefix provider shows the space's recently opened editors that match under Recent, each with its kind and namespace, then the pods; `workbench.recent` keeps them per space (4.8).
   Where Rust refuses the pods' query, as for a text that is no regex, the recent editors stay and a row that cannot be chosen under Pods says why, with the error's code.
