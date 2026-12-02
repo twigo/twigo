@@ -13,13 +13,14 @@ test("what is typed reaches Rust as the list's text, so an object past the first
   const real = createMockBackend("ready");
   const texts: unknown[] = [];
   const backend: Backend = {
-    invoke: (command, request) => real.invoke(command, request),
-    subscribe: (command, request, onMessage) => {
-      if (command === "list_subscribe") {
-        texts.push((request as { text: unknown }).text);
+    invoke: (command, request) => {
+      if (command === "list_query") {
+        texts.push((request as { query: { text: unknown } }).query.text);
       }
-      return real.subscribe(command, request, onMessage);
+      return real.invoke(command, request);
     },
+    subscribe: (command, request, onMessage) =>
+      real.subscribe(command, request, onMessage),
   };
   const workbench = await testWorkbench("ready", backend);
   const source = comparisons(workbench, URI, true);
@@ -120,13 +121,16 @@ test("it searches every namespace of the kind, not the ones selected for the lis
   const real = createMockBackend("ready");
   const asked: unknown[] = [];
   const backend: Backend = {
-    invoke: (command, request) => real.invoke(command, request),
-    subscribe: (command, request, onMessage) => {
-      if (command === "list_subscribe") {
-        asked.push((request as { namespaces: unknown }).namespaces);
+    invoke: (command, request) => {
+      if (command === "list_query") {
+        asked.push(
+          (request as { query: { namespaces: unknown } }).query.namespaces,
+        );
       }
-      return real.subscribe(command, request, onMessage);
+      return real.invoke(command, request);
     },
+    subscribe: (command, request, onMessage) =>
+      real.subscribe(command, request, onMessage),
   };
   const workbench = await testWorkbench("ready", backend);
   workbench.spaces.update("prod-eu", (state) => ({

@@ -1,22 +1,22 @@
 import { act } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { ListView, listQuery, type Resource } from "@twigo/protocol";
-import { createFrames, createMockBackend } from "@twigo/protocol/testing";
+import { describe, expect, test, vi } from "vitest";
+import { listQuery, type Backend, type Resource } from "@twigo/protocol";
+import { createMockBackend } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
 import RESOURCES from "../../protocol/src/mock/resources.json";
 import { cellTone } from "./columns";
 import { PODS } from "./kinds";
 import { registerKube } from "./register";
-import { firstRows, namespacesOf } from "./quickaccess";
+import { namespacesOf } from "./quickaccess";
 import { listUri, objectUri } from "./uri";
 
 const NOWHERE: QuickAccessContext = { lookup: () => undefined };
 const opening = (): QuickAccessContext => ({ lookup: () => undefined });
 const DISCOVERY: readonly Resource[] = RESOURCES;
 
-async function kube() {
-  const workbench = await testWorkbench();
+async function kube(...rig: Parameters<typeof testWorkbench>) {
+  const workbench = await testWorkbench(...rig);
   registerKube(workbench);
   const run = async (value: string, context = opening()) => {
     const resolved = workbench.quickAccess.resolve(value);
@@ -473,6 +473,19 @@ test("no prefix shows the recent editors that match, best first, and opens one",
   );
 });
 
+test("no prefix keeps the recent editors that match when the pods' query is refused, and says why among the pods", async () => {
+  const { workbench, run } = await withRecent();
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    recent: [...state.recent, { uri: LIST, title: "Pods /(/" }],
+  }));
+  const { items } = await run("/(/");
+  expect(items).toMatchObject([
+    { id: `recent:${LIST}`, label: "Pods /(/", group: "Recent" },
+    { group: "Pods", disabled: true, code: "filter.invalid-regex" },
+  ]);
+});
+
 test("a space's connection carries its Kubernetes version once connected", async () => {
   const { workbench } = await kube();
   await vi.waitFor(() => {
@@ -488,24 +501,49 @@ test("a space's connection carries its Kubernetes version once connected", async
   });
 });
 
-afterEach(() => {
-  vi.useRealTimers();
+test("no prefix asks Rust for the first pods of the space's namespaces by the text typed", async () => {
+  const real = createMockBackend("ready");
+  const asked: unknown[] = [];
+  const backend: Backend = {
+    invoke: (command, request) => {
+      if (command === "list_query") asked.push(request);
+      return real.invoke(command, request);
+    },
+    subscribe: (command, request, onMessage) =>
+      real.subscribe(command, request, onMessage),
+  };
+  const { workbench, run } = await kube("ready", backend);
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    namespaces: ["auth", "ledger"],
+  }));
+  const found = await run("  auth-api ");
+  expect(asked).toEqual([
+    {
+      query: listQuery({
+        space: "prod-eu",
+        gvr: PODS,
+        namespaced: true,
+        namespaces: ["auth", "ledger"],
+        text: "auth-api",
+      }),
+      rows: 30,
+    },
+  ]);
+  expect(found.items.length).toBeGreaterThan(0);
 });
 
-const PODS_OF = (namespaces: string[]) =>
-  listQuery({ space: "prod-eu", gvr: PODS, namespaced: true, namespaces });
-
-test("the first rows wait for a part that has not listed, and come with the rows of the others when the wait ends", async () => {
-  vi.useFakeTimers();
-  const total = async (scenario: "ready" | "partsQueued", names: string[]) => {
-    const rows = firstRows(
-      new ListView(createMockBackend(scenario), createFrames(), PODS_OF(names)),
-    );
-    await vi.advanceTimersByTimeAsync(3500);
-    return (await rows).total;
-  };
+test("no prefix offers the pods of the namespaces that have listed while another is still queued", async () => {
   const four = ["auth", "default", "ledger", "payments"];
-  const whole = await total("ready", four);
-  expect(whole).toBeGreaterThan(0);
-  expect(await total("partsQueued", [...four, "search"])).toBe(whole);
+  const pods = async (scenario: "ready" | "partsQueued", names: string[]) => {
+    const { workbench, run } = await kube(scenario);
+    workbench.spaces.update("prod-eu", (state) => ({
+      ...state,
+      namespaces: names,
+    }));
+    return (await run("")).items.map(({ id }) => id);
+  };
+  const whole = await pods("ready", four);
+  expect(whole.length).toBeGreaterThan(0);
+  expect(await pods("partsQueued", [...four, "search"])).toEqual(whole);
 });

@@ -1,15 +1,12 @@
 import type { LucideIcon } from "lucide-react";
 import {
   isHelmList,
-  ListView,
   lowerAscii,
-  isRefused,
   listQuery,
-  showsRows,
   toIpcError,
   type Backend,
   type Column,
-  type ListSnapshot,
+  type ListedRows,
   type Resource,
   type Row,
 } from "@twigo/protocol";
@@ -18,6 +15,7 @@ import { HELM_RESOURCE } from "./helm/status";
 import {
   ALL_NAMESPACES,
   filtered,
+  problemRow,
   scopeNames,
   type QuickAccessContext,
   type QuickAccessProvider,
@@ -28,7 +26,6 @@ import {
 import { cellTone, IN_FLIGHT, statusColumn } from "./columns";
 import { sameGvr, type Discovery } from "./discovery";
 import { kindIcon, PODS, pluralTitle } from "./kinds";
-import { settled } from "./list/listStatus";
 import { namespaceWords } from "./list/scope";
 import type { ListServices } from "./services";
 import { listUri, parseListUri, parseObjectUri } from "./uri";
@@ -329,35 +326,7 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
   };
 }
 
-const MATCHES = 30;
-const WAIT_MS = 3000;
-
-/** The first rows a list query returns, then the subscription closes. */
-export function firstRows(view: ListView): Promise<ListSnapshot> {
-  return new Promise((resolve) => {
-    const done = (snapshot: ListSnapshot) => {
-      clearTimeout(timer);
-      stop();
-      view.close();
-      resolve(snapshot);
-    };
-    const timer = setTimeout(() => {
-      done(view.getSnapshot());
-    }, WAIT_MS);
-    const stop = view.subscribe(() => {
-      const snapshot = view.getSnapshot();
-      if (
-        (showsRows(snapshot.status) &&
-          snapshot.columns.length > 0 &&
-          settled(snapshot.parts)) ||
-        isRefused(snapshot.status)
-      ) {
-        done(snapshot);
-      }
-    });
-    view.setWindow(0, MATCHES);
-  });
-}
+export const MATCHES = 30;
 
 const RECENT = "recent:";
 
@@ -371,7 +340,7 @@ export function resourceProvider(
   workbench: Workbench,
   { selection, discovery }: Pick<ListServices, "selection" | "discovery">,
 ): QuickAccessProvider {
-  const { spaces, backend, frames, editors, recent } = workbench;
+  const { spaces, backend, editors, recent } = workbench;
   const picks = new WeakMap<
     QuickPickItem,
     { space: string; columns: readonly Column[]; row: Row }
@@ -390,28 +359,32 @@ export function resourceProvider(
         recent.list(space.id).map((entry) => recentItem(entry, resources)),
         filter,
       );
-      const snapshot = await firstRows(
-        new ListView(
-          backend,
-          frames,
-          listQuery({
+      let snapshot: ListedRows;
+      try {
+        snapshot = await backend.invoke("list_query", {
+          query: listQuery({
             space: space.id,
             gvr: PODS,
             namespaced: true,
             namespaces: [...spaces.state(space.id).namespaces],
             text: filter.trim() === "" ? null : filter.trim(),
           }),
-        ),
-      );
+          rows: MATCHES,
+        });
+      } catch (error) {
+        return [
+          ...recents,
+          problemRow("pods:refused", toIpcError(error), "Pods"),
+        ];
+      }
       const at = (column: string | undefined) =>
         snapshot.columns.findIndex((candidate) => candidate.name === column);
       const name = at("Name");
       const namespace = at("Namespace");
       const status = statusColumn(PODS);
       const statusAt = at(status);
-      const pods = snapshot.ids.flatMap((id) => {
-        const row = snapshot.rows.get(id);
-        if (!row) return [];
+      const pods = snapshot.rows.flatMap((row) => {
+        const { id } = row;
         const label = String(row.cells[name] ?? id);
         const text = statusAt < 0 ? "" : String(row.cells[statusAt] ?? "");
         const tone = status && cellTone(PODS, status, text);

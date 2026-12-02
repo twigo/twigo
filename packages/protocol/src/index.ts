@@ -119,6 +119,7 @@ export type {
   Header,
   Label,
   ListBatch,
+  ListedRows,
   ListQuery,
   Measure,
   MetricsState,

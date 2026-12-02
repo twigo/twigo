@@ -46,7 +46,7 @@ export type {
   QuickAccessProvider,
   QuickPickItem,
 } from "./quickaccess/registry";
-export { filtered } from "./quickaccess/providers";
+export { filtered, problemRow } from "./quickaccess/providers";
 export { createWorkbench, Workbench } from "./services";
 export {
   errorDetails,

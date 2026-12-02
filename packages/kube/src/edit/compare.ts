@@ -1,9 +1,4 @@
-import {
-  IpcError,
-  ListView,
-  listQuery,
-  type ListSnapshot,
-} from "@twigo/protocol";
+import { IpcError, listQuery, type ListedRows } from "@twigo/protocol";
 import {
   filtered,
   type PickSource,
@@ -11,7 +6,7 @@ import {
   type Workbench,
 } from "@twigo/workbench";
 import { kindIcon } from "../kinds";
-import { firstRows, substring } from "../quickaccess";
+import { MATCHES, substring } from "../quickaccess";
 import { objectOfRow } from "../selection";
 import { objectUri, parseObjectUri } from "../uri";
 
@@ -34,22 +29,19 @@ export function comparisons(
   return async (filter) => {
     const object = parseObjectUri(uri);
     if (!object) return [];
-    const { backend, frames, recent, spaces } = workbench;
+    const { backend, recent, spaces } = workbench;
     const text = filter.trim();
-    const rows = (namespaces: readonly string[]): Promise<ListSnapshot> =>
-      firstRows(
-        new ListView(
-          backend,
-          frames,
-          listQuery({
-            space: object.space,
-            gvr: object.gvr,
-            namespaced,
-            namespaces: [...namespaces],
-            text: text === "" ? null : text,
-          }),
-        ),
-      );
+    const rows = (namespaces: readonly string[]): Promise<ListedRows> =>
+      backend.invoke("list_query", {
+        query: listQuery({
+          space: object.space,
+          gvr: object.gvr,
+          namespaced,
+          namespaces: [...namespaces],
+          text: text === "" ? null : text,
+        }),
+        rows: MATCHES,
+      });
     let snapshot = await rows([]);
     let notice: string | undefined;
     if (snapshot.status.state === "forbidden") {
@@ -87,7 +79,7 @@ export function comparisons(
           : "the other namespaces selected and the object's own";
       notice = `${none}${refused.length === 0 ? "" : `, nor in ${refused.join(", ")}`}: these are from ${from}.`;
     }
-    const sameKind = snapshot.ids.flatMap((id) => {
+    const sameKind = snapshot.rows.flatMap(({ id }) => {
       const { namespace, name } = objectOfRow(id, namespaced);
       const target = objectUri({
         space: object.space,

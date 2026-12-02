@@ -1,7 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import * as v from "valibot";
-import type { CatalogFailure } from "@twigo/protocol";
 import { fuzzyMatch } from "@twigo/ui";
+import type { ErrorLike } from "../errors";
 import type { Workbench } from "../services";
 import { appKey } from "../state/keys";
 import type { QuickAccessProvider, QuickPickItem } from "./registry";
@@ -192,7 +192,9 @@ export function spacesProvider(workbench: Workbench): QuickAccessProvider {
           },
         ]);
       }
-      const failed = catalog.failures.map((failure) => [failedRow(failure)]);
+      const failed = catalog.failures.map(({ source, error }) => [
+        problemRow(`kubeconfig:${source}`, error, source),
+      ]);
       return [open, ...files.values(), ...failed].flatMap((section) =>
         filtered(section, filter),
       );
@@ -207,15 +209,19 @@ export function spacesProvider(workbench: Workbench): QuickAccessProvider {
   };
 }
 
-/** A kubeconfig file that failed, as a row that cannot be chosen: its words and its code, under the file's name. */
-function failedRow({ source, error }: CatalogFailure): QuickPickItem {
+/** A row that says what went wrong and cannot be chosen: the error's words and its code, under a heading. */
+export function problemRow(
+  id: string,
+  error: ErrorLike,
+  group: string,
+): QuickPickItem {
   return {
-    id: `kubeconfig:${source}`,
+    id,
     label: error.message,
     code: error.code,
     icon: TriangleAlert,
     iconTone: "warn",
-    group: source,
+    group,
     disabled: true,
   };
 }
