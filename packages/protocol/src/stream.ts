@@ -71,6 +71,7 @@ export abstract class Stream<
         this.#ack();
       },
       (error: unknown) => {
+        this.#broken = true;
         this.fail(error);
       },
     );

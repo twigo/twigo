@@ -286,6 +286,16 @@ test("a subscription that fails to open fails the view with why", async () => {
   expect(failure(fakeStream.stream)?.code).toBe("server.forbidden");
 });
 
+test("a view whose subscription failed to open hears no batch its channel sends after it, and publishes and acknowledges none", async () => {
+  const fakeStream = fake();
+  await fakeStream.reject(new IpcError("command.repeated", "sent twice"));
+  fakeStream.send(1);
+  fakeStream.draw();
+  expect(failure(fakeStream.stream)?.code).toBe("command.repeated");
+  expect(fakeStream.stream.taken).toEqual([]);
+  expect(fakeStream.calls).toEqual([]);
+});
+
 test("an ask that fails fails the view, unless its source takes the refusal", async () => {
   const failing = fake({
     window: () => Promise.reject(new IpcError("server.forbidden", "no")),
