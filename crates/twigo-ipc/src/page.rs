@@ -12,3 +12,8 @@ impl PageId {
     /// The header of an invoke that names the page it comes from.
     pub const HEADER: &str = "twigo-page";
 }
+
+/// The header of an invoke that numbers it among the commands of its page,
+/// from 1, so that the shell runs each once, however often a transport sends
+/// it.
+pub const SEND_HEADER: &str = "twigo-send";

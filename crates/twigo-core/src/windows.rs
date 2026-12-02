@@ -5,7 +5,10 @@
 //! its own, and its end ends all of it. What outlives a call names its page by
 //! its [`WindowId`], which no other page has.
 //! Only the shell opens and ends pages, through the [`Windows`] that
-//! [`Core::new`] hands it.
+//! [`Core::new`] hands it, which also tells it whether a page sent a command
+//! before.
+
+mod sent;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -27,6 +30,7 @@ use crate::bus::Plans;
 use crate::objects::Opened;
 use crate::terminal::Shell;
 use crate::{Core, ShellFrame, helm, report};
+use sent::Sent;
 
 /// What opens, finds and ends the pages of the core it came with, and
 /// tells it whether any of its windows has the focus.
@@ -35,6 +39,9 @@ pub struct Windows {
     /// The labels of the windows that have the focus, which moves from one
     /// to the next in either order of their events.
     focused: Mutex<HashSet<String>>,
+    /// The numbers of the commands each page sent, which outlive the page,
+    /// since its document may send one again after the next page started.
+    sent: Mutex<Sent>,
 }
 
 /// The core's pages, by the label of their webview window.
@@ -155,6 +162,7 @@ impl Windows {
         Self {
             core,
             focused: Mutex::default(),
+            sent: Mutex::default(),
         }
     }
 
@@ -163,6 +171,8 @@ impl Windows {
     pub fn open(&self, label: &str) -> Arc<Window> {
         let pages = &self.core.pages;
         let window = pages.page();
+        // Before `page_id` can name it.
+        self.sent().open(window.id.number);
         let replaced = pages.labels().insert(label.to_owned(), Arc::clone(&window));
         if let Some(replaced) = replaced {
             self.end_page(&replaced);
@@ -218,11 +228,39 @@ impl Windows {
         })
     }
 
+    /// Receives the command `number` of the page `page` before its handler
+    /// runs, once: a transport may send a command again, as Tauri does when
+    /// a reload fails its `fetch` (ARCHITECTURE 2.1). `command.repeated` for
+    /// a number the page sent before, `window.gone` for a page with no
+    /// record, one that never was or ended long ago.
+    pub fn receive(&self, page: PageId, number: u64) -> Result<(), IpcError> {
+        match self.sent().take(page, number) {
+            Some(true) => Ok(()),
+            Some(false) => Err(IpcError::new(
+                ErrorCode::CommandRepeated,
+                format!(
+                    "Twigo already received the command {number} of the page {}",
+                    page.0
+                ),
+            )),
+            None => Err(IpcError::new(
+                ErrorCode::WindowGone,
+                format!("no window shows the page {} or did lately", page.0),
+            )),
+        }
+    }
+
+    fn sent(&self) -> MutexGuard<'_, Sent> {
+        self.sent.lock().expect("sent lock")
+    }
+
     /// Ends `window`: its items end, its runs stop and its followers go,
     /// and then its asks are denied and its offers withdrawn, with nothing
-    /// sent to it. The forwards stay.
+    /// sent to it. The forwards stay, and so does its record of what it
+    /// sent, until later pages have ended.
     fn end_page(&self, window: &Window) {
         window.end();
+        self.sent().end(window.id.number);
         self.core.approvals.end(&window.id);
         self.core.terminals.offers.end(&window.id);
     }

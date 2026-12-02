@@ -287,6 +287,9 @@ error_codes! {
     BusNotWaiting = "bus.not-waiting", NotFound;
     BusPreviewReplaced = "bus.preview-replaced", Conflict;
     WindowGone = "window.gone", Unavailable;
+    /// A command its page sent before, which a transport sent again: the
+    /// first ran, and this one does not.
+    CommandRepeated = "command.repeated", Conflict;
     SubscriptionNotFound = "subscription.not-found", NotFound;
     AppQuitting = "app.quitting", Unavailable;
 

@@ -14,12 +14,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tauri::async_runtime::JoinHandle;
-use tauri::ipc::{Channel, CommandArg, CommandItem, InvokeError, InvokeResponseBody, IpcResponse};
+use tauri::ipc::{
+    Channel, CommandArg, CommandItem, Invoke, InvokeError, InvokeMessage, InvokeResponseBody,
+    IpcResponse,
+};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, Runtime, State, Webview, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use twigo_core::{Core, PolicyFile, ShellFrame, Window, Windows};
+use twigo_ipc::command::{Command, PageIdGet};
 use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed, ApplyRequest,
     ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions, ContextAuth,
@@ -28,10 +32,10 @@ use twigo_ipc::{
     IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
     LogBatch, LogVerbosity, NewTerminal, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease,
     OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery,
-    Report, ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource, SetLogView,
-    SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellContainers,
-    ShellEnvironment, ShellInput, ShellPod, ShellResize, Space, StartForward, StateEntry,
-    StateSnapshot, SubscriptionId, TerminalSession,
+    Report, ResumeForward, SEND_HEADER, SaveReport, SchemaQuery, SetLogLevel, SetLogSource,
+    SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
+    ShellContainers, ShellEnvironment, ShellInput, ShellPod, ShellResize, Space, StartForward,
+    StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
 };
 use twigo_keyboard::{LayoutWatch, MainThread};
 use twigo_log::{Facts, Level, Log};
@@ -122,18 +126,75 @@ struct Page(Arc<Window>);
 impl<'de, R: Runtime> CommandArg<'de, R> for Page {
     fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
         let webview = command.message.webview_ref();
-        let named = command.message.headers().get(PageId::HEADER);
-        let page = match named.and_then(|id| id.to_str().ok()?.parse().ok()) {
-            Some(id) => webview
+        let page = named_page(command.message)
+            .and_then(|id| webview.state::<App>().windows.page(webview.label(), id));
+        page.map(Page).map_err(InvokeError::from)
+    }
+}
+
+/// The page a command names in its header.
+fn named_page<R: Runtime>(message: &InvokeMessage<R>) -> Result<PageId, IpcError> {
+    named(message, PageId::HEADER, "page").map(PageId)
+}
+
+/// The number a command names in its header `header`, else `window.gone`,
+/// since a page names its page and its number in every command but
+/// `page_id`.
+fn named<R: Runtime>(
+    message: &InvokeMessage<R>,
+    header: &str,
+    what: &str,
+) -> Result<u64, IpcError> {
+    let value = message.headers().get(header);
+    value
+        .and_then(|value| value.to_str().ok()?.parse().ok())
+        .ok_or_else(|| {
+            IpcError::new(
+                ErrorCode::WindowGone,
+                format!(
+                    "a command to the window {} names no {what}",
+                    message.webview_ref().label()
+                ),
+            )
+        })
+}
+
+/// Runs each command a page sends once, before its handler: Tauri sends a
+/// command again over `postMessage` when its `fetch` fails, as a reload
+/// fails every one in flight though the core may have received it
+/// (ARCHITECTURE 2.1). A number its page sent before answers
+/// `command.repeated`.
+fn once<R: Runtime>(
+    handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let message = &invoke.message;
+        if message.command() == PageIdGet::NAME {
+            return handler(invoke);
+        }
+        let received = named_page(message).and_then(|page| {
+            let number = named(message, SEND_HEADER, "number")?;
+            let webview = message.webview_ref();
+            webview
                 .state::<App>()
                 .windows
-                .page(webview.label(), PageId(id)),
-            None => Err(IpcError::new(
-                ErrorCode::WindowGone,
-                format!("a command to the window {} names no page", webview.label()),
-            )),
-        };
-        page.map(Page).map_err(InvokeError::from)
+                .receive(page, number)
+                .inspect_err(|error| {
+                    tracing::debug!(
+                        page = page.0,
+                        command = message.command(),
+                        code = %error.code,
+                        "a command was refused before its handler ran"
+                    );
+                })
+        });
+        match received {
+            Ok(()) => handler(invoke),
+            Err(error) => {
+                invoke.resolver.reject(error);
+                true
+            }
+        }
     }
 }
 
@@ -146,7 +207,7 @@ impl Deref for Page {
 }
 
 #[tauri::command]
-fn page_id(webview: Webview, app: State<'_, App>) -> Result<PageId, IpcError> {
+fn page_id<R: Runtime>(webview: Webview<R>, app: State<'_, App>) -> Result<PageId, IpcError> {
     app.windows.page_id(webview.label())
 }
 
@@ -909,7 +970,7 @@ fn main() {
                 Ok(())
             }
         })
-        .invoke_handler(fatal.guarded_handler(tauri::generate_handler![
+        .invoke_handler(fatal.guarded_handler(once(tauri::generate_handler![
             page_id,
             keyboard_layout_watch,
             shell_environment_watch,
@@ -982,7 +1043,7 @@ fn main() {
             report_problem,
             report_open_issue,
             report_save,
-        ]))
+        ])))
         // A page that starts to load, as on a reload, is a new page, which
         // has nothing of the one it replaces.
         .on_page_load({
@@ -1039,6 +1100,11 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use serde_json::{Value, json};
+    use tauri::test::MockRuntime;
+
     use super::*;
 
     #[tokio::test]
@@ -1073,53 +1139,169 @@ mod tests {
         assert!(!event.to_string().contains("hunter2"), "{event}");
     }
 
-    #[test]
-    fn a_command_lands_only_in_the_page_its_header_names() {
-        #[tauri::command]
-        fn landed(_window: Page) {}
-        let dir = tempfile::tempdir().unwrap();
-        let (core, windows) = Core::new(
-            dir.path(),
-            &dir.path().join("cache"),
-            &dir.path().join("policy.json"),
-            Err(twigo_keyboard::Error::Unavailable("no keyboard".to_owned())),
-        );
-        let app = tauri::test::mock_builder()
-            .invoke_handler(tauri::generate_handler![landed])
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .unwrap();
-        app.manage(App { core, windows });
-        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-            .build()
-            .unwrap();
-        let windows = &app.state::<App>().windows;
-        windows.open("main");
-        let before = windows.page_id("main").unwrap();
-        windows.open("main");
-        let now = windows.page_id("main").unwrap();
-        let invoke = |page: Option<&str>| {
-            let mut headers = tauri::http::HeaderMap::new();
-            if let Some(page) = page {
-                headers.insert(PageId::HEADER, page.parse().unwrap());
+    #[tauri::command]
+    fn landed(_window: Page) {}
+
+    #[tauri::command]
+    fn counted(runs: State<'_, AtomicUsize>) {
+        runs.fetch_add(1, Ordering::Relaxed);
+    }
+
+    struct Shell {
+        _dir: tempfile::TempDir,
+        app: tauri::App<MockRuntime>,
+        webview: tauri::WebviewWindow<MockRuntime>,
+    }
+
+    impl Shell {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let (core, windows) = Core::new(
+                dir.path(),
+                &dir.path().join("cache"),
+                &dir.path().join("policy.json"),
+                Err(twigo_keyboard::Error::Unavailable("no keyboard".to_owned())),
+            );
+            let app = tauri::test::mock_builder()
+                .invoke_handler(once(tauri::generate_handler![page_id, landed, counted]))
+                .build(tauri::test::mock_context(tauri::test::noop_assets()))
+                .unwrap();
+            app.manage(App { core, windows });
+            app.manage(AtomicUsize::new(0));
+            let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+                .build()
+                .unwrap();
+            Self {
+                _dir: dir,
+                app,
+                webview,
+            }
+        }
+
+        fn reload(&self) -> PageId {
+            let windows = &self.app.state::<App>().windows;
+            windows.open("main");
+            windows.page_id("main").unwrap()
+        }
+
+        fn invoke(
+            &self,
+            command: &str,
+            headers: &[(&'static str, String)],
+        ) -> Result<Value, Value> {
+            let mut map = tauri::http::HeaderMap::new();
+            for (name, value) in headers {
+                map.insert(*name, value.parse().unwrap());
             }
             let request = tauri::webview::InvokeRequest {
-                cmd: "landed".to_owned(),
+                cmd: command.to_owned(),
                 callback: tauri::ipc::CallbackFn(0),
                 error: tauri::ipc::CallbackFn(1),
                 url: "tauri://localhost".parse().unwrap(),
                 body: tauri::ipc::InvokeBody::default(),
-                headers,
+                headers: map,
                 invoke_key: tauri::test::INVOKE_KEY.to_owned(),
             };
-            tauri::test::get_ipc_response(&webview, request)
-                .map(drop)
+            tauri::test::get_ipc_response(&self.webview, request)
+                .map(|body| body.deserialize().unwrap())
                 .map_err(|error| error["code"].clone())
-        };
+        }
 
-        assert_eq!(invoke(Some(&now.0.to_string())), Ok(()));
-        let gone = Err(serde_json::json!("window.gone"));
-        assert_eq!(invoke(Some(&before.0.to_string())), gone);
-        assert_eq!(invoke(None), gone);
-        assert_eq!(invoke(Some("main")), gone);
+        fn send(&self, command: &str, page: PageId, number: u64) -> Result<Value, Value> {
+            self.invoke(
+                command,
+                &[
+                    (PageId::HEADER, page.0.to_string()),
+                    (SEND_HEADER, number.to_string()),
+                ],
+            )
+        }
+
+        fn runs(&self) -> usize {
+            self.app.state::<AtomicUsize>().load(Ordering::Relaxed)
+        }
+    }
+
+    #[test]
+    fn a_command_lands_only_in_the_page_its_header_names() {
+        let shell = Shell::new();
+        let before = shell.reload();
+        let now = shell.reload();
+
+        assert_eq!(shell.send("landed", now, 1), Ok(Value::Null));
+        let gone = Err(json!("window.gone"));
+        assert_eq!(shell.send("landed", before, 1), gone);
+        assert_eq!(
+            shell.invoke("landed", &[(SEND_HEADER, "2".to_owned())]),
+            gone
+        );
+        let unparsed = [
+            (PageId::HEADER, "main".to_owned()),
+            (SEND_HEADER, "3".to_owned()),
+        ];
+        assert_eq!(shell.invoke("landed", &unparsed), gone);
+    }
+
+    #[test]
+    fn a_command_runs_once_per_send_whatever_order_its_copies_come_in() {
+        let shell = Shell::new();
+        let page = shell.reload();
+        let repeated = Err(json!("command.repeated"));
+
+        assert_eq!(shell.send("counted", page, 1), Ok(Value::Null));
+        assert_eq!(shell.send("counted", page, 1), repeated);
+        assert_eq!(shell.runs(), 1);
+
+        for number in [4, 2, 3] {
+            assert_eq!(shell.send("counted", page, number), Ok(Value::Null));
+        }
+        for number in [3, 2, 4] {
+            assert_eq!(shell.send("counted", page, number), repeated);
+        }
+        assert_eq!(shell.runs(), 4);
+    }
+
+    #[test]
+    fn a_page_that_ended_is_still_held_to_what_it_sent_and_the_next_numbers_from_1() {
+        let shell = Shell::new();
+        let ended = shell.reload();
+        assert_eq!(shell.send("counted", ended, 1), Ok(Value::Null));
+        let next = shell.reload();
+
+        assert_eq!(
+            shell.send("counted", ended, 1),
+            Err(json!("command.repeated"))
+        );
+        assert_eq!(shell.send("counted", ended, 2), Ok(Value::Null));
+        assert_eq!(shell.send("counted", next, 1), Ok(Value::Null));
+        assert_eq!(shell.runs(), 3);
+    }
+
+    #[test]
+    fn a_command_of_a_page_whose_record_went_answers_window_gone_and_does_not_run() {
+        let shell = Shell::new();
+        let first = shell.reload();
+        assert_eq!(shell.send("counted", first, 1), Ok(Value::Null));
+        for _ in 0..9 {
+            shell.reload();
+        }
+
+        assert_eq!(shell.send("counted", first, 1), Err(json!("window.gone")));
+        assert_eq!(shell.send("counted", first, 2), Err(json!("window.gone")));
+        assert_eq!(shell.runs(), 1);
+    }
+
+    #[test]
+    fn every_command_but_page_id_names_its_number() {
+        let shell = Shell::new();
+        let page = shell.reload();
+
+        let unnumbered = [(PageId::HEADER, page.0.to_string())];
+        assert_eq!(
+            shell.invoke("counted", &unnumbered),
+            Err(json!("window.gone"))
+        );
+        assert_eq!(shell.runs(), 0);
+        assert_eq!(shell.invoke("page_id", &[]), Ok(json!(page.0)));
     }
 }

@@ -1,6 +1,5 @@
-import { expect, test, vi } from "vitest";
-import { PAGE_HEADER } from "./generated";
-import { createTauriBackend } from "./tauri";
+import { beforeEach, expect, test, vi } from "vitest";
+import { PAGE_HEADER, SEND_HEADER } from "./generated";
 
 const tauri = vi.hoisted(() => ({
   invoke:
@@ -18,11 +17,21 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: tauri.invoke,
 }));
 
-test("the page's id is asked once, before any other command, and every command names it in a plain header", async () => {
+async function newDocument() {
+  vi.resetModules();
+  const { createTauriBackend } = await import("./tauri");
+  return createTauriBackend();
+}
+
+beforeEach(() => {
+  tauri.invoke.mockReset();
   tauri.invoke.mockImplementation((command) =>
     Promise.resolve(command === "page_id" ? 7 : null),
   );
-  const backend = createTauriBackend();
+});
+
+test("the page's id is asked once, before any other command, and every command names it in a plain header", async () => {
+  const backend = await newDocument();
   await Promise.all([
     backend.invoke("spaces_list", null),
     backend.subscribe("contexts_watch", null, () => undefined),
@@ -36,22 +45,41 @@ test("the page's id is asked once, before any other command, and every command n
     "contexts_watch",
     "state_load",
   ]);
+  expect(calls[0]?.[2]).toBeUndefined();
   for (const [, , options] of calls.slice(1)) {
-    expect(options?.headers).toStrictEqual({ [PAGE_HEADER]: "7" });
+    expect(options?.headers).toMatchObject({ [PAGE_HEADER]: "7" });
   }
 });
 
+test("each command of a document names the next number, and a reload's new document starts again from 1", async () => {
+  const before = await newDocument();
+  await Promise.all([
+    before.invoke("spaces_list", null),
+    before.subscribe("contexts_watch", null, () => undefined),
+  ]);
+  await before.invoke("state_load", null);
+  const reloaded = await newDocument();
+  await reloaded.invoke("state_load", null);
+
+  expect(
+    tauri.invoke.mock.calls
+      .filter(([command]) => command !== "page_id")
+      .map(([command, , options]) => [command, options?.headers]),
+  ).toStrictEqual([
+    ["spaces_list", { [PAGE_HEADER]: "7", [SEND_HEADER]: "1" }],
+    ["contexts_watch", { [PAGE_HEADER]: "7", [SEND_HEADER]: "2" }],
+    ["state_load", { [PAGE_HEADER]: "7", [SEND_HEADER]: "3" }],
+    ["state_load", { [PAGE_HEADER]: "7", [SEND_HEADER]: "1" }],
+  ]);
+});
+
 test("a page_id that failed answers its command with why, and the next command asks again", async () => {
-  tauri.invoke.mockReset();
   tauri.invoke.mockRejectedValueOnce({
     kind: "unavailable",
     code: "window.gone",
     message: "the window main shows no page",
   });
-  tauri.invoke.mockImplementation((command) =>
-    Promise.resolve(command === "page_id" ? 7 : null),
-  );
-  const backend = createTauriBackend();
+  const backend = await newDocument();
   await expect(backend.invoke("spaces_list", null)).rejects.toMatchObject({
     code: "window.gone",
   });
@@ -63,5 +91,8 @@ test("a page_id that failed answers its command with why, and the next command a
     "page_id",
     "state_load",
   ]);
-  expect(calls[2]?.[2]?.headers).toStrictEqual({ [PAGE_HEADER]: "7" });
+  expect(calls[2]?.[2]?.headers).toStrictEqual({
+    [PAGE_HEADER]: "7",
+    [SEND_HEADER]: "1",
+  });
 });
