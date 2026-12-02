@@ -19,7 +19,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 use twigo_ipc::{Discovered, ErrorKind, IpcError, ViewState};
 use twigo_kinds::{API_SERVICES, CUSTOM_RESOURCE_DEFINITIONS, Kind};
-use twigo_kube::client::cluster_url;
+use twigo_kube::client::Cluster;
 use twigo_kube::discovery::{Cache, Discovery, Error};
 use twigo_kube::kubeconfig::Fingerprint;
 
@@ -46,9 +46,8 @@ pub struct Follower {
     /// The context's fingerprint, whose change restarts the follower.
     entry: watch::Receiver<Option<Fingerprint>>,
     indexes: [Index; 2],
-    /// The discovery last answered, or cached, by the cluster, as
-    /// `Clients::cluster` names it.
-    known: Option<(String, Discovery)>,
+    /// The discovery last answered, or cached, by the cluster.
+    known: Option<(Cluster, Discovery)>,
     /// Whether the server answered `known` to this follower: a cached copy
     /// may be another cluster's at the same address and with the same
     /// trust, as behind a load balancer, which only the server's ETags tell
@@ -64,7 +63,7 @@ pub struct Follower {
     /// What the last fetch's failure asks for.
     failed: Option<Failed>,
     /// The cluster the last `Pending` named.
-    named: Option<String>,
+    named: Option<Cluster>,
     last: Option<Discovered>,
     /// What the context served of the Metrics API when `last` was sent.
     served: Api,
@@ -271,7 +270,9 @@ impl Follower {
         let cluster = clients.cluster().to_owned();
         if self.named.as_ref() != Some(&cluster) {
             self.named = Some(cluster.clone());
-            return Some(Discovered::Pending { cluster });
+            return Some(Discovered::Pending {
+                cluster: cluster.as_str().to_owned(),
+            });
         }
         if self
             .known
@@ -317,7 +318,7 @@ impl Follower {
         self.failed = None;
         let (cluster, discovery) = self.known.as_ref().expect("refreshed or revalidated");
         Some(Discovered::Ready {
-            cluster: cluster.clone(),
+            cluster: cluster.as_str().to_owned(),
             resources: discovery.resources(),
         })
     }
@@ -328,30 +329,30 @@ impl Follower {
         self.failed = Some(if stop { Failed::Stop } else { Failed::Retry });
         match &self.known {
             Some((cluster, discovery)) if self.confirmed => Discovered::Ready {
-                cluster: cluster.clone(),
+                cluster: cluster.as_str().to_owned(),
                 resources: discovery.resources(),
             },
             _ => Discovered::Failed { error },
         }
     }
 
-    async fn load(&self, cluster: &str) -> Option<Discovery> {
+    async fn load(&self, cluster: &Cluster) -> Option<Discovery> {
         let cache = Arc::clone(&self.cache);
-        let key = cluster.to_owned();
+        let key = cluster.clone();
         let loaded = twigo_panic::blocking(move || cache.load(&key)).await;
         loaded.unwrap_or_else(|error| {
-            tracing::warn!(server = cluster_url(cluster), %error, "could not read the cached discovery");
+            tracing::warn!(server = cluster.url(), %error, "could not read the cached discovery");
             None
         })
     }
 
-    async fn store(&self, cluster: &str, discovery: &Discovery) {
+    async fn store(&self, cluster: &Cluster, discovery: &Discovery) {
         let cache = Arc::clone(&self.cache);
-        let key = cluster.to_owned();
+        let key = cluster.clone();
         let discovery = discovery.clone();
         let stored = twigo_panic::blocking(move || cache.store(&key, &discovery)).await;
         if let Err(error) = stored {
-            tracing::warn!(server = cluster_url(cluster), %error, "could not cache the discovery");
+            tracing::warn!(server = cluster.url(), %error, "could not cache the discovery");
         }
     }
 }

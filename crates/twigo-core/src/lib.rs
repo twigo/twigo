@@ -1457,7 +1457,7 @@ fn connect(core: Weak<Core>) -> Connect {
                     "Twigo is quitting".to_owned(),
                 ));
             };
-            core.clients(&context)
+            core.clients(context.as_str())
                 .await
                 .map_err(|error| IpcError::from(&error))
         })

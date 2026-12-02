@@ -21,7 +21,7 @@ use tokio::sync::{Semaphore, watch};
 use twigo_ipc::MetricsState;
 
 use crate::discovery::Followed;
-use crate::hub::Hub;
+use crate::hub::{ContextName, Hub};
 use board::Board;
 use refusals::Refusals;
 
@@ -49,7 +49,7 @@ pub struct Poller(Arc<Inner>);
 
 struct Inner {
     hub: Hub,
-    contexts: Mutex<HashMap<String, Slot>>,
+    contexts: Mutex<HashMap<ContextName, Slot>>,
 }
 
 #[derive(Default)]
@@ -80,7 +80,7 @@ impl Poller {
     /// gives one per context for as long as anything holds it.
     pub fn context(&self, name: &str, followed: &Arc<Followed>) -> Arc<Context> {
         let mut contexts = self.0.contexts.lock().expect("poller lock");
-        let slot = contexts.entry(name.to_owned()).or_default();
+        let slot = contexts.entry(ContextName::new(name)).or_default();
         if let Some(held) = slot.context.upgrade() {
             return held;
         }

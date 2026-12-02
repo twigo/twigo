@@ -8,6 +8,7 @@ use http::{Request, Response, StatusCode};
 use http_body_util::Full;
 use kube::client::Body;
 use twigo_ipc::{ErrorKind, IpcError, Resource};
+use twigo_kube::client::Cluster;
 use twigo_kube::discovery::{Cache, Discovery, Error};
 
 const AGGREGATED: &str = "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList";
@@ -280,7 +281,7 @@ async fn a_refusal_keeps_the_servers_status() {
 async fn the_cache_keeps_discovery_per_cluster() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::new(dir.path().join("discovery"));
-    let cluster = "https://127.0.0.1:6443 trusting 0123456789abcdef";
+    let cluster = &Cluster::named("https://127.0.0.1:6443 trusting 0123456789abcdef");
     assert!(cache.load(cluster).unwrap().is_none());
     let discovery = Discovery::refresh(&Server::kind().client(), None)
         .await
@@ -291,7 +292,9 @@ async fn the_cache_keeps_discovery_per_cluster() {
     assert_eq!(cache.load(cluster).unwrap(), Some(discovery));
     assert!(
         cache
-            .load("https://127.0.0.1:6443 trusting fedcba9876543210")
+            .load(&Cluster::named(
+                "https://127.0.0.1:6443 trusting fedcba9876543210"
+            ))
             .unwrap()
             .is_none()
     );

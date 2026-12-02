@@ -24,11 +24,12 @@ use kube::client::Body;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 use twigo_ipc::{ErrorCode, ErrorKind, IpcError, ViewState};
-use twigo_kube::client::{Clients, Waiting};
+use twigo_kube::client::{Build, Clients, Waiting};
 
 use crate::cluster::{Cluster, REFUSED_FOR};
 use crate::decode::{Decode, DecodeError, Event};
 use crate::encoding;
+use crate::hub::ContextName;
 use crate::request::{self, Collection, Format, Selectors, WatchFrom};
 use crate::store::{Item, Items, Store};
 
@@ -56,7 +57,7 @@ const POLL: Duration = Duration::from_secs(15);
 
 /// Gets a context's clients, or says why the upstream cannot have them.
 pub type Connect = Arc<
-    dyn Fn(String) -> futures::future::BoxFuture<'static, Result<Arc<Clients>, IpcError>>
+    dyn Fn(ContextName) -> futures::future::BoxFuture<'static, Result<Arc<Clients>, IpcError>>
         + Send
         + Sync,
 >;
@@ -67,7 +68,7 @@ pub(crate) type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 /// What an upstream watches.
 #[derive(Debug, Clone)]
 pub(crate) struct Spec {
-    pub context: String,
+    pub context: ContextName,
     /// The group-version, which the cluster keeps what it learnt of lists by.
     pub group: String,
     pub version: String,
@@ -273,7 +274,7 @@ async fn start<D: Decode>(
         spec,
         decoder,
         upstream,
-        clients: None,
+        build: None,
         backoff: backoff(),
         unwatchable: false,
     };
@@ -374,8 +375,8 @@ struct Run<D: Decode> {
     spec: Spec,
     decoder: D,
     upstream: Arc<Upstream<D::Item>>,
-    /// The clients the store's items came over.
-    clients: Option<Arc<Clients>>,
+    /// The build of the clients the store's items came over.
+    build: Option<Build>,
     backoff: ExponentialBackoff,
     watch_waiting: Waiting,
     list_waiting: Waiting,
@@ -409,15 +410,11 @@ where
                     continue;
                 }
             };
-            if self
-                .clients
-                .as_ref()
-                .is_some_and(|held| !Arc::ptr_eq(held, &clients))
-            {
+            if self.build.is_some_and(|held| held != clients.build()) {
                 // Rebuilt clients may reach another server.
                 next = Next::List;
             }
-            self.clients = Some(Arc::clone(&clients));
+            self.build = Some(clients.build());
             let outcome = match next {
                 Next::List => self.list(&clients).await,
                 Next::Watch(from) => self.stream(&clients, None, from).await,

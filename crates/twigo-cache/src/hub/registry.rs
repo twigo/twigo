@@ -13,7 +13,7 @@ use twigo_ipc::ViewState;
 use twigo_kinds::Scope;
 
 use super::subscription::{Part, Subscription, move_off};
-use super::{Hub, Inner, Key, LINGER, failed};
+use super::{ContextName, Hub, Inner, Key, LINGER, failed};
 use crate::decode::Decode;
 use crate::meta::MetaDecoder;
 use crate::object::{Object, ObjectDecoder};
@@ -393,11 +393,11 @@ impl Inner {
 
 /// For a watch of `context` that waits for the budget, removes the least
 /// recently used idle upstream that holds a watch there.
-fn evict(registry: &mut Registry, context: &str) {
+fn evict(registry: &mut Registry, context: &ContextName) {
     let victim = registry
         .entries
         .iter()
-        .filter(|(key, entry)| key.context == context && entry.evictable())
+        .filter(|(key, entry)| key.context == *context && entry.evictable())
         .min_by_key(|(_, entry)| entry.idle_since)
         .map(|(key, _)| key.clone());
     if let Some(victim) = victim {
@@ -419,7 +419,7 @@ fn make_way(registry: &mut Registry, key: &Key) {
 /// served yet, as the one the watch `freed` holds goes to: the counter
 /// admits waiters in order. Says whether one waits; nothing does if
 /// `freed` holds no watch.
-fn serve(registry: &mut Registry, context: &str, freed: &Key) -> bool {
+fn serve(registry: &mut Registry, context: &ContextName, freed: &Key) -> bool {
     if !registry
         .entries
         .get(freed)
@@ -430,7 +430,7 @@ fn serve(registry: &mut Registry, context: &str, freed: &Key) -> bool {
     let first = registry
         .entries
         .iter_mut()
-        .filter(|(key, entry)| key.context == context && entry.queued.is_some() && !entry.served)
+        .filter(|(key, entry)| key.context == *context && entry.queued.is_some() && !entry.served)
         .min_by_key(|(_, entry)| entry.queued);
     match first {
         Some((_, entry)) => {

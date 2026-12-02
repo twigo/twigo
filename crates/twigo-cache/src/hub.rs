@@ -27,6 +27,7 @@ mod registry;
 mod subscription;
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -71,9 +72,31 @@ pub struct Query {
     pub selectors: Selectors,
 }
 
+/// A context's name, which the cache keeps what it holds of the context by
+/// and gets the context's clients for; made from the core's at the cache's
+/// door.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ContextName(String);
+
+impl ContextName {
+    pub(crate) fn new(name: &str) -> Self {
+        Self(name.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ContextName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
-    context: String,
+    context: ContextName,
     resource: Resource,
     format: Format,
     scope: Scope,
@@ -109,7 +132,7 @@ pub struct Hub {
 struct Inner {
     connect: Connect,
     clock: Clock,
-    clusters: Mutex<HashMap<String, Arc<Cluster>>>,
+    clusters: Mutex<HashMap<ContextName, Arc<Cluster>>>,
     registry: Mutex<Registry>,
 }
 
@@ -139,7 +162,7 @@ impl Hub {
 
     /// The context's clients, as its upstreams get them.
     pub async fn clients(&self, context: &str) -> Result<Arc<Clients>, IpcError> {
-        (self.inner.connect)(context.to_owned()).await
+        (self.inner.connect)(ContextName::new(context)).await
     }
 
     /// The rows of a resource in the query's namespaces, unless a name
@@ -154,7 +177,7 @@ impl Hub {
             RowFormat::Metadata => Format::Metadata,
         };
         let key = Key {
-            context: query.context.clone(),
+            context: ContextName::new(&query.context),
             resource: query.resource.clone(),
             format,
             scope: Scope::Cluster,
@@ -240,7 +263,7 @@ impl Hub {
             segment(namespace)?;
         }
         let key = Key {
-            context: context.to_owned(),
+            context: ContextName::new(context),
             resource,
             format: Format::Object,
             scope: namespace.map_or(Scope::Cluster, Scope::Namespace),
@@ -254,9 +277,9 @@ impl Hub {
 }
 
 impl Inner {
-    fn cluster(&self, context: &str) -> Arc<Cluster> {
+    fn cluster(&self, context: &ContextName) -> Arc<Cluster> {
         let mut clusters = self.clusters.lock().expect("clusters lock");
-        Arc::clone(clusters.entry(context.to_owned()).or_default())
+        Arc::clone(clusters.entry(context.clone()).or_default())
     }
 }
 

@@ -16,7 +16,7 @@ use twigo_ipc::{Access, ErrorKind, IpcError, ViewState};
 use twigo_kinds::{Resource, Scope};
 use twigo_kube::client::Clients;
 
-use super::{Hub, Query, STALE_FOR};
+use super::{ContextName, Hub, Query, STALE_FOR};
 use crate::cluster::{Cluster, Resolved};
 use crate::meta::MetaDecoder;
 use crate::request::{Collection, Format, Selectors};
@@ -32,10 +32,11 @@ impl Hub {
     /// two of its longest waits from the first failure, and says `stale`
     /// after; a try under way is never cut.
     pub async fn namespaces(&self, context: &str) -> Result<Vec<String>, ViewState> {
+        let context = ContextName::new(context);
         let mut backoff = backoff();
         let mut failed_at = None;
         loop {
-            let cause = match self.read_namespaces(context).await {
+            let cause = match self.read_namespaces(&context).await {
                 Err(ViewState::Stale { cause }) => cause,
                 answered => return answered,
             };
@@ -52,8 +53,8 @@ impl Hub {
     }
 
     /// One try of [`namespaces`](Self::namespaces).
-    async fn read_namespaces(&self, context: &str) -> Result<Vec<String>, ViewState> {
-        let clients = (self.inner.connect)(context.to_owned())
+    async fn read_namespaces(&self, context: &ContextName) -> Result<Vec<String>, ViewState> {
+        let clients = (self.inner.connect)(context.clone())
             .await
             .map_err(unconnected)?;
         let resource = twigo_kinds::NAMESPACES.resource();
@@ -93,10 +94,11 @@ impl Hub {
     /// to say what it answers.
     pub(super) async fn resolve(&self, query: &Query) -> Result<Resolved, ViewState> {
         let access = list_access(&query.resource);
-        let clients = (self.inner.connect)(query.context.clone())
+        let context = ContextName::new(&query.context);
+        let clients = (self.inner.connect)(context.clone())
             .await
             .map_err(unconnected)?;
-        let cluster = self.inner.cluster(&query.context);
+        let cluster = self.inner.cluster(&context);
         let Some(kept) = cluster.resolved(&clients, &access) else {
             return self.renew(query, &clients, &cluster).await;
         };
@@ -134,7 +136,8 @@ impl Hub {
     /// part then answers as the cluster does.
     async fn ask(&self, query: &Query, access: &Access) -> Result<(Resolved, bool), ViewState> {
         let none = (Resolved::default(), true);
-        match self.review(&query.context, None, access).await {
+        let context = ContextName::new(&query.context);
+        match self.review(&context, None, access).await {
             Ok(true) | Err(Failure::Refused(_)) => return Ok(none),
             Ok(false) => {}
             Err(Failure::Unauthorized) => return Err(ViewState::Unauthorized),
@@ -144,7 +147,7 @@ impl Hub {
                 });
             }
         }
-        let names = match self.read_namespaces(&query.context).await {
+        let names = match self.read_namespaces(&context).await {
             Ok(names) => names,
             Err(ViewState::Forbidden { .. }) => return Ok(none),
             Err(ViewState::Unauthorized) => return Err(ViewState::Unauthorized),
@@ -157,12 +160,8 @@ impl Hub {
         let reviews: Vec<BoxFuture<'static, Result<bool, Failure>>> = names
             .iter()
             .map(|name| {
-                let (hub, context, access, name) = (
-                    self.clone(),
-                    query.context.clone(),
-                    access.clone(),
-                    name.clone(),
-                );
+                let (hub, context, access, name) =
+                    (self.clone(), context.clone(), access.clone(), name.clone());
                 async move { hub.review(&context, Some(&name), &access).await }.boxed()
             })
             .collect();
@@ -206,6 +205,7 @@ impl Hub {
         namespace: Option<&str>,
         access: &Access,
     ) -> Option<bool> {
+        let context = &ContextName::new(context);
         if access.name.is_some() {
             let whole = Access {
                 name: None,
@@ -220,7 +220,7 @@ impl Hub {
 
     async fn review(
         &self,
-        context: &str,
+        context: &ContextName,
         namespace: Option<&str>,
         access: &Access,
     ) -> Result<bool, Failure> {
@@ -234,13 +234,12 @@ impl Hub {
             (Some(name), "", "namespaces") => Some(name.as_str()),
             _ => namespace,
         };
-        let clients =
-            (self.inner.connect)(context.to_owned())
-                .await
-                .map_err(|error| match error.kind {
-                    ErrorKind::Unauthorized => Failure::Unauthorized,
-                    _ => Failure::Transient(error),
-                })?;
+        let clients = (self.inner.connect)(context.clone())
+            .await
+            .map_err(|error| match error.kind {
+                ErrorKind::Unauthorized => Failure::Unauthorized,
+                _ => Failure::Transient(error),
+            })?;
         let ask = || {
             let review = SelfSubjectAccessReview {
                 spec: SelfSubjectAccessReviewSpec {

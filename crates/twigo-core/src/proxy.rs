@@ -11,6 +11,8 @@ mod kubeconfig;
 mod refusal;
 mod server;
 mod splice;
+#[cfg(test)]
+mod tests;
 mod tls;
 mod tokens;
 
@@ -22,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{OnceCell, watch};
 use tokio_util::sync::CancellationToken;
 use twigo_ipc::{ErrorCode, IpcError, RequestClass};
-use twigo_kube::client::{Actor, ActorClients, Clients};
+use twigo_kube::client::{Actor, ActorClients, Build, Clients};
 use twigo_policy::{Attributes, Connection, Policy};
 
 use crate::Core;
@@ -46,9 +48,10 @@ pub(crate) struct Proxy {
     actors: Mutex<HashMap<(String, Actor), Built>>,
 }
 
-/// An actor's clients, with the context's clients they were built over.
+/// An actor's clients, with the build of the context's clients they were
+/// built over.
 struct Built {
-    over: Arc<Clients>,
+    over: Build,
     actor: Arc<ActorClients>,
 }
 
@@ -99,7 +102,7 @@ impl Proxy {
         let key = (holder.context.clone(), holder.actor);
         let mut actors = self.actors.lock().expect("actors lock");
         if let Some(built) = actors.get(&key)
-            && Arc::ptr_eq(&built.over, &clients)
+            && built.over == clients.build()
         {
             return Ok((clients, Arc::clone(&built.actor)));
         }
@@ -109,7 +112,7 @@ impl Proxy {
                 .map_err(|error| refusal::Refusal::unreachable(&error))?,
         );
         let built = Built {
-            over: Arc::clone(&clients),
+            over: clients.build(),
             actor: Arc::clone(&actor),
         };
         actors.insert(key, built);
