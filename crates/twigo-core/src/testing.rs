@@ -10,6 +10,7 @@ use http_body_util::{BodyExt, Full};
 use tokio::sync::{Notify, watch};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::Environment;
+use twigo_keyboard::LayoutWatch;
 use twigo_kube::client::{Clients, Pipe};
 
 use crate::{Core, Started, Windows};
@@ -21,6 +22,7 @@ pub struct TestCore {
     policy: Option<String>,
     marks: Vec<(String, Environment)>,
     serving: Option<crate::connections::Serving>,
+    keyboard: Result<LayoutWatch, twigo_keyboard::Error>,
 }
 
 impl TestCore {
@@ -31,6 +33,7 @@ impl TestCore {
             policy: None,
             marks: Vec::new(),
             serving: None,
+            keyboard: no_keyboard(),
         }
     }
 
@@ -49,6 +52,12 @@ impl TestCore {
     /// Marks `context` once the catalog lists it, as a person would.
     pub fn mark(mut self, context: &str, environment: Environment) -> Self {
         self.marks.push((context.to_owned(), environment));
+        self
+    }
+
+    /// The keyboard layout's watch its pages follow, where it has one.
+    pub fn keyboard(mut self, watch: LayoutWatch) -> Self {
+        self.keyboard = Ok(watch);
         self
     }
 
@@ -84,6 +93,7 @@ impl TestCore {
             &self.dir,
             &self.dir.join("cache"),
             &self.dir.join("policy.json"),
+            self.keyboard.clone(),
         );
         if let Some(serving) = &self.serving {
             core.connections.serve(Arc::clone(serving));
@@ -121,6 +131,13 @@ impl TestCore {
     fn kubeconfig_path(&self) -> Option<PathBuf> {
         self.kubeconfig.as_ref().map(|_| self.dir.join("config"))
     }
+}
+
+/// What a test's core has of the keyboard unless the test gives it a watch.
+pub(crate) fn no_keyboard() -> Result<LayoutWatch, twigo_keyboard::Error> {
+    Err(twigo_keyboard::Error::Unavailable(
+        "a test's core follows no keyboard".to_owned(),
+    ))
 }
 
 type Answer = dyn Fn(&str, usize) -> (u16, String) + Send + Sync;

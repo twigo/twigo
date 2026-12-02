@@ -6,12 +6,11 @@ mod bench;
 mod fatal;
 mod main_window;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::async_runtime::JoinHandle;
@@ -34,7 +33,7 @@ use twigo_ipc::{
     ShellInput, ShellPod, ShellResize, Space, StartForward, StateEntry, StateSnapshot,
     SubscriptionId, TerminalSession,
 };
-use twigo_keyboard::{LayoutWatch, MainThread, Subscription};
+use twigo_keyboard::{LayoutWatch, MainThread};
 use twigo_log::{Facts, Level, Log};
 
 /// The explicit mode's kubeconfig (ARCHITECTURE 5.5): the only source of
@@ -52,7 +51,7 @@ const INJECTED_PANIC: &str = "TWIGO_PANIC";
 /// Whether `result` reached the webview. Tauri's send succeeds for a reloaded
 /// page and a closed window alike, and fails only when the event loop is gone
 /// (tauri 2.12.7), so a failure is for `debug` and whoever sent stops sending.
-/// A follower of a window ends with its replacement or with the window.
+/// A follower of a page ends with its replacement or with the page.
 fn sent(channel: &str, result: tauri::Result<()>) -> bool {
     result
         .inspect_err(|error| tracing::debug!(channel, %error, "could not send to the webview"))
@@ -72,83 +71,34 @@ async fn contained<T>(command: impl Future<Output = Result<T, IpcError>>) -> Res
     answered
 }
 
-/// The layout watch and one subscription per webview, which a reload
-/// replaces.
-struct Keyboard {
-    watch: Result<LayoutWatch, twigo_keyboard::Error>,
-    subscriptions: Mutex<HashMap<String, Subscription>>,
-}
-
 #[tauri::command]
 fn keyboard_layout_watch(
     webview: Webview,
-    keyboard: State<'_, Keyboard>,
+    app: State<'_, App>,
     channel: Channel<KeyboardLayout>,
 ) -> Result<KeyboardLayout, IpcError> {
-    let watch = keyboard.watch.as_ref().map_err(IpcError::from)?;
-    let open = AtomicBool::new(true);
-    let (layout, subscription) = watch.subscribe(move |layout| {
-        if open.load(Ordering::Relaxed)
-            && !sent("the keyboard layout", channel.send(layout.clone()))
-        {
-            open.store(false, Ordering::Relaxed);
-        }
-    });
-    keyboard
-        .subscriptions
-        .lock()
-        .expect("subscriptions lock")
-        .insert(webview.label().to_owned(), subscription);
-    Ok(layout)
-}
-
-/// One task per webview that sends a watched value's changes, which a
-/// reload replaces.
-#[derive(Default)]
-struct Followers(Mutex<HashMap<String, JoinHandle<()>>>);
-
-impl Followers {
-    fn replace(&self, webview: &Webview, follower: JoinHandle<()>) {
-        let replaced = self
-            .0
-            .lock()
-            .expect("followers lock")
-            .insert(webview.label().to_owned(), follower);
-        if let Some(replaced) = replaced {
-            replaced.abort();
-        }
-    }
-
-    fn remove(&self, window: &str) {
-        if let Some(follower) = self.0.lock().expect("followers lock").remove(window) {
-            follower.abort();
-        }
-    }
-}
-
-/// The followers of the login shell's environment.
-struct Shell {
-    followers: Followers,
+    let window = app.page(&webview)?;
+    app.core.follow_keyboard(&window, move |layout| {
+        sent("the keyboard layout", channel.send(layout))
+    })
 }
 
 #[tauri::command]
-fn shell_environment_watch(
+async fn shell_environment_watch(
     webview: Webview,
     app: State<'_, App>,
-    shell: State<'_, Shell>,
     channel: Channel<ShellEnvironment>,
 ) -> Result<ShellEnvironment, IpcError> {
-    let mut environment = app.core.follow_shell_environment();
-    let current = environment.current();
-    let follower = tauri::async_runtime::spawn(async move {
-        while let Some(next) = environment.next().await {
-            if !sent("the shell environment", channel.send(next)) {
-                return;
-            }
-        }
-    });
-    shell.followers.replace(&webview, follower);
-    Ok(current)
+    contained(async {
+        let window = app.page(&webview)?;
+        Ok(app
+            .core
+            .follow_shell_environment(&window, move |environment| {
+                sent("the shell environment", channel.send(environment))
+            })
+            .await)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -160,15 +110,10 @@ async fn shell_environment_retry(app: State<'_, App>) -> Result<(), IpcError> {
     .await
 }
 
-/// The core, the pages of its windows, and the followers of its catalog,
-/// of the active context's credentials and of the active space's resources.
+/// The core and the pages of its windows.
 struct App {
     core: Arc<Core>,
     windows: Windows,
-    contexts: Followers,
-    problems: Followers,
-    auth: Followers,
-    resources: Followers,
     /// The labels of the windows that have the focus, which moves from one
     /// to the next in either order of their events.
     focused: Mutex<HashSet<String>>,
@@ -178,14 +123,6 @@ impl App {
     /// The page the webview shows now, which answers its commands.
     fn page(&self, webview: &Webview) -> Result<Arc<Window>, IpcError> {
         self.windows.current(webview.label())
-    }
-
-    /// A window is gone: its page and its followers end with it.
-    fn close(&self, window: &str) {
-        self.windows.end(window);
-        for followers in [&self.contexts, &self.problems, &self.auth, &self.resources] {
-            followers.remove(window);
-        }
     }
 
     fn focus(&self, window: &str, focused: bool) {
@@ -203,23 +140,21 @@ impl App {
 struct Duties(JoinHandle<()>);
 
 #[tauri::command]
-fn problems_watch(
+async fn problems_watch(
     webview: Webview,
     app: State<'_, App>,
     channel: Channel<Vec<IpcError>>,
-) -> Vec<IpcError> {
-    let mut problems = twigo_log::problems::watch();
-    let current = problems.borrow_and_update().clone();
-    let follower = tauri::async_runtime::spawn(async move {
-        while problems.changed().await.is_ok() {
-            let next = problems.borrow_and_update().clone();
-            if !sent("the problems", channel.send(next)) {
-                return;
-            }
-        }
-    });
-    app.problems.replace(&webview, follower);
-    current
+) -> Result<Vec<IpcError>, IpcError> {
+    contained(async {
+        let window = app.page(&webview)?;
+        Ok(app
+            .core
+            .follow_problems(&window, move |problems| {
+                sent("the problems", channel.send(problems))
+            })
+            .await)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -229,35 +164,13 @@ async fn contexts_watch(
     channel: Channel<Catalog>,
 ) -> Result<Catalog, IpcError> {
     contained(async {
-        let mut contexts = app.core.catalog.subscribe();
-        let mut access = app.core.access_changes();
-        // Marks what it answers with as seen, so the follower sends only what
-        // comes after.
-        contexts
-            .wait_for(Option::is_some)
-            .await
-            .expect("the catalog lives as long as the app");
-        access.borrow_and_update();
-        let current = app.core.contexts().expect("waited for");
-        let core = Arc::clone(&app.core);
-        let follower = tauri::async_runtime::spawn(async move {
-            loop {
-                tokio::select! {
-                    changed = contexts.changed() => if changed.is_err() { return },
-                    changed = access.changed() => if changed.is_err() { return },
-                }
-                // A change of the catalog can tick both.
-                contexts.borrow_and_update();
-                access.borrow_and_update();
-                if let Some(next) = core.contexts()
-                    && !sent("the contexts", channel.send(next))
-                {
-                    return;
-                }
-            }
-        });
-        app.contexts.replace(&webview, follower);
-        Ok(current)
+        let window = app.page(&webview)?;
+        Ok(app
+            .core
+            .follow_contexts(&window, move |catalog| {
+                sent("the contexts", channel.send(catalog))
+            })
+            .await)
     })
     .await
 }
@@ -364,49 +277,34 @@ async fn context_auth_watch(
     channel: Channel<ContextAuth>,
 ) -> Result<ContextAuth, IpcError> {
     contained(async {
-        // Commands run concurrently, so the follower replaced last is that of
-        // the watch that answered last: the webview waits for an answer before
-        // its next watch.
-        let mut auth = app.core.follow_auth(request);
-        let current = auth.next().await;
-        let follower = tauri::async_runtime::spawn(async move {
-            loop {
-                let next = auth.next().await;
-                if !sent("the context's credentials", channel.send(next)) {
-                    return;
-                }
-            }
-        });
-        app.auth.replace(&webview, follower);
-        Ok(current)
+        let window = app.page(&webview)?;
+        Ok(app
+            .core
+            .follow_auth(&window, request, move |auth| {
+                sent("the context's credentials", channel.send(auth))
+            })
+            .await)
     })
     .await
 }
 
 #[tauri::command]
-fn resources_watch(
+async fn resources_watch(
     webview: Webview,
     app: State<'_, App>,
     request: String,
     channel: Channel<Discovered>,
-) {
-    // Replaced in the order the webview asks, which waits for this answer
-    // before its next watch, so the follower is that of the last space.
-    let core = Arc::clone(&app.core);
-    let follower = tauri::async_runtime::spawn(async move {
-        let send = |next: Discovered| sent("the resources", channel.send(next));
-        let mut resources = match core.follow_resources(&request).await {
-            Ok(resources) => resources,
-            Err(error) => {
-                send(Discovered::Failed { error });
-                return;
-            }
-        };
-        while let Some(next) = resources.next().await
-            && send(next)
-        {}
-    });
-    app.resources.replace(&webview, follower);
+) -> Result<(), IpcError> {
+    contained(async {
+        let window = app.page(&webview)?;
+        app.core
+            .follow_resources(&window, &request, move |resources| {
+                sent("the resources", channel.send(resources))
+            })
+            .await;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1068,26 +966,16 @@ fn main() {
                 );
                 app.manage(Log::start(&app.path().app_log_dir()?, &facts));
                 let main = MainThread::new().ok_or("Tauri ran setup off the main thread")?;
-                app.manage(Keyboard {
-                    watch: LayoutWatch::start(main),
-                    subscriptions: Mutex::default(),
-                });
                 let (core, windows) = Core::new(
                     &app.path().app_data_dir()?,
                     &app.path().app_cache_dir()?,
                     &PolicyFile::default_path(),
+                    LayoutWatch::start(main),
                 );
                 fatal.ready(app.handle(), &core);
-                app.manage(Shell {
-                    followers: Followers::default(),
-                });
                 app.manage(App {
                     core: Arc::clone(&core),
                     windows,
-                    contexts: Followers::default(),
-                    problems: Followers::default(),
-                    auth: Followers::default(),
-                    resources: Followers::default(),
                     focused: Mutex::default(),
                 });
                 // Before the duties, so that the fatal path of one that panics
@@ -1220,8 +1108,7 @@ fn main() {
     });
 }
 
-/// A window's focus, and a window gone: its page and its followers end
-/// with it.
+/// A window's focus, and a window gone: its page ends with it.
 fn window_event(window: &tauri::Window, event: &WindowEvent) {
     let focused = match event {
         WindowEvent::Focused(focused) => *focused,
@@ -1232,17 +1119,7 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
     app.focus(window.label(), focused);
     // A webview window's webview has the window's label.
     if let WindowEvent::Destroyed = event {
-        app.close(window.label());
-        if let Some(shell) = window.try_state::<Shell>() {
-            shell.followers.remove(window.label());
-        }
-        if let Some(keyboard) = window.try_state::<Keyboard>() {
-            keyboard
-                .subscriptions
-                .lock()
-                .expect("subscriptions lock")
-                .remove(window.label());
-        }
+        app.windows.end(window.label());
     }
 }
 

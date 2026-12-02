@@ -220,6 +220,7 @@ mod tests {
             dir.path(),
             &dir.path().join("cache"),
             &dir.path().join("policy.json"),
+            Err(twigo_keyboard::Error::Unavailable("no keyboard".to_owned())),
         );
         let kubeconfig = dir.path().join("config");
         std::fs::write(
@@ -260,6 +261,7 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
             dir.path(),
             &dir.path().join("cache"),
             &dir.path().join("policy.json"),
+            Err(twigo_keyboard::Error::Unavailable("no keyboard".to_owned())),
         );
         core.state
             .set(vec![StateEntry {

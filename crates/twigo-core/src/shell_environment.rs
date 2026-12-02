@@ -2,11 +2,11 @@
 //! resolves as it starts and again when the person retries, and which the
 //! windows follow.
 
-use tokio::sync::watch;
 use twigo_env::{Reason, Status};
 use twigo_ipc::{ErrorCode, IpcError, ShellEnvironment};
 
 use crate::Core;
+use crate::windows::{Follows, Unfollow, Window};
 
 /// The seam of a resolution, as `TWIGO_PANIC` names it.
 const ITEM: &str = "shell environment";
@@ -31,23 +31,25 @@ impl Core {
         }
     }
 
-    pub fn follow_shell_environment(&self) -> ShellFollower {
-        ShellFollower(self.environment.subscribe())
-    }
-}
-
-/// Where the login shell's environment stands, as a window shows it.
-pub struct ShellFollower(watch::Receiver<Status>);
-
-impl ShellFollower {
-    pub fn current(&mut self) -> ShellEnvironment {
-        shown(&self.0.borrow_and_update())
-    }
-
-    /// The next change; None once the core is gone.
-    pub async fn next(&mut self) -> Option<ShellEnvironment> {
-        self.0.changed().await.ok()?;
-        Some(self.current())
+    /// Where the login shell's environment stands; then `send` gets each
+    /// change, until it says the page is gone. Async, as it spawns.
+    pub async fn follow_shell_environment(
+        &self,
+        window: &Window,
+        mut send: impl FnMut(ShellEnvironment) -> bool + Send + 'static,
+    ) -> ShellEnvironment {
+        let mut status = self.environment.subscribe();
+        let current = shown(&status.borrow_and_update());
+        let follower = tokio::spawn(async move {
+            while status.changed().await.is_ok() {
+                let next = shown(&status.borrow_and_update());
+                if !send(next) {
+                    return;
+                }
+            }
+        });
+        window.follow(Follows::Environment, Unfollow::task(follower));
+        current
     }
 }
 

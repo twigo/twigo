@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use twigo_cache::discovery::Resources;
 use twigo_ipc::{
     BlockReason, Discovered, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode,
     ModeSource, OperationEvent, PlanId, PlanRequest, ShellEnd, ShellEvent, ShellKind, ShellTarget,
@@ -1385,11 +1384,21 @@ const NOT_FOUND: &str = r#"{"kind":"Status","apiVersion":"v1","code":404}"#;
 async fn followed(
     server: &Script,
     dir: &Path,
-) -> (Started, Arc<Window>, String, Resources, Discovered) {
+) -> (
+    Started,
+    Arc<Window>,
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<Discovered>,
+    Discovered,
+) {
     let (core, window, space) = scripted_core(server, dir).await;
-    let mut followed = core.follow_resources(&space).await.unwrap();
+    let (sent, mut followed) = tokio::sync::mpsc::unbounded_channel();
+    core.follow_resources(&window, &space, move |resources| {
+        sent.send(resources).is_ok()
+    })
+    .await;
     loop {
-        match followed.next().await.expect("the follower answers") {
+        match followed.recv().await.expect("the follower answers") {
             Discovered::Pending { .. } => {}
             answer => return (core, window, space, followed, answer),
         }

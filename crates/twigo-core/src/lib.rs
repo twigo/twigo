@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod connections;
 mod delete;
 mod errors;
+mod follow;
 mod forward;
 mod helm;
 mod kept;
@@ -34,7 +35,7 @@ use std::sync::{Arc, Mutex, Weak};
 use jiff::Timestamp;
 use tokio::sync::watch;
 use twigo_cache::batcher::Batcher;
-use twigo_cache::discovery::{Followed, Followers, Resources};
+use twigo_cache::discovery::{Followed, Followers};
 use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::request::Selectors;
@@ -47,6 +48,7 @@ use twigo_ipc::{
     PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery, ShellContainers, ShellPod,
     SubscriptionId, ViewState,
 };
+use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
 use twigo_kube::client::{Actor, Clients, ProxyEnv};
 use twigo_kube::credentials::{Exec, ExecError, OidcError, Provider, Registry, Source, Timeouts};
@@ -62,7 +64,6 @@ pub use twigo_sessions::shell::Frame as ShellFrame;
 
 use actions::undo::Undos;
 use approvals::Approvals;
-pub use auth::AuthFollower;
 use bus::{Bus, ContextClients};
 use catalog::Catalog;
 use connections::Connections;
@@ -70,7 +71,6 @@ use forward::Forwards;
 use objects::{Opened, Target};
 use proxy::Proxy;
 pub use proxy::ProxyProcess;
-pub use shell_environment::ShellFollower;
 use state::State;
 use trust::Trust;
 pub use twigo_policy::PolicyFile;
@@ -103,6 +103,8 @@ pub struct Core {
     focused: watch::Sender<bool>,
     /// The login shell's environment, which [`Core::start`] resolves.
     environment: Environment,
+    /// The keyboard layout's watch the app started on its main thread.
+    keyboard: Result<LayoutWatch, twigo_keyboard::Error>,
     /// Both None until the login shell's environment is known.
     proxy_env: watch::Sender<Option<ProxyEnv>>,
     shell_env: watch::Sender<Option<Arc<ShellEnv>>>,
@@ -132,12 +134,23 @@ impl Core {
     /// The core whose state, trusted plugins, the person's protection, audit
     /// log, processes' kubeconfigs and terminals' directories live in
     /// `data`, the app's data directory, its clusters' discovery in `cache`,
-    /// its cache directory, and whose admin's policy is the file at
-    /// `policy_file`; with the only [`Windows`] that opens its pages.
-    pub fn new(data: &Path, cache: &Path, policy_file: &Path) -> (Arc<Self>, Windows) {
-        Self::with_hub(data, cache, policy_file, Environment::default(), |core| {
-            Hub::new(connect(core))
-        })
+    /// its cache directory, whose admin's policy is the file at
+    /// `policy_file`, and whose pages follow the keyboard layout through
+    /// `keyboard`; with the only [`Windows`] that opens its pages.
+    pub fn new(
+        data: &Path,
+        cache: &Path,
+        policy_file: &Path,
+        keyboard: Result<LayoutWatch, twigo_keyboard::Error>,
+    ) -> (Arc<Self>, Windows) {
+        Self::with_hub(
+            data,
+            cache,
+            policy_file,
+            Environment::default(),
+            keyboard,
+            |core| Hub::new(connect(core)),
+        )
     }
 
     /// A core over the fake's hub, whose context needs no catalog.
@@ -148,6 +161,7 @@ impl Core {
             &data.join("cache"),
             &data.join("policy.json"),
             Environment::default(),
+            testing::no_keyboard(),
             |_| hub,
         )
     }
@@ -160,6 +174,7 @@ impl Core {
             &data.join("cache"),
             &data.join("policy.json"),
             environment,
+            testing::no_keyboard(),
             |core| Hub::new(connect(core)),
         )
     }
@@ -169,6 +184,7 @@ impl Core {
         cache: &Path,
         policy_file: &Path,
         environment: Environment,
+        keyboard: Result<LayoutWatch, twigo_keyboard::Error>,
         hub: impl FnOnce(Weak<Core>) -> Hub,
     ) -> (Arc<Self>, Windows) {
         let shell_env = watch::Sender::new(None);
@@ -222,6 +238,7 @@ impl Core {
                 ),
                 focused,
                 environment,
+                keyboard,
                 proxy_env: watch::Sender::new(None),
                 shell_env,
                 reporter,
@@ -391,18 +408,6 @@ impl Core {
             .map_err(|e| IpcError::from(&e))?;
         plugin.cancel();
         Ok(())
-    }
-
-    /// The contexts the catalog lists, with what each lets through now.
-    pub fn contexts(&self) -> Option<twigo_ipc::Catalog> {
-        self.catalog
-            .current()
-            .map(|listed| listed.ipc(&self.policy))
-    }
-
-    /// Ticks at every change of what a context lets through.
-    pub fn access_changes(&self) -> watch::Receiver<u64> {
-        self.policy.changes()
     }
 
     /// Ends the person's unlock of `context` now.
@@ -587,12 +592,6 @@ impl Core {
             .find(|candidate| candidate.id == space)
             .and_then(|space| space.contexts.into_iter().next())
             .ok_or_else(|| IpcError::new(ErrorCode::SpaceNotFound, format!("no space {space:?}")))
-    }
-
-    /// The resources a space's context serves, followed as they change.
-    pub async fn follow_resources(&self, space: &str) -> Result<Resources, IpcError> {
-        let context = self.context(space)?;
-        Ok(self.followed(&context).await.follow())
     }
 
     /// The context's discovery, followed once for the webview's watches and for the lists and

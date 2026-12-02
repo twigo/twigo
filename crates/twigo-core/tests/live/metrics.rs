@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
 use twigo_core::testing::TestCore;
-use twigo_core::{Core, Started, Window};
+use twigo_core::{Core, Started, Window, Windows};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     Ack, Cell, Column, Discovered, Gvr, ListBatch, ListQuery, MetricsState, ObjectBatch,
@@ -27,7 +27,7 @@ async fn cluster() -> (PathBuf, String) {
     (path, context)
 }
 
-fn core(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, Arc<Window>, String) {
+fn core(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, Windows, Arc<Window>, String) {
     let (core, windows) = TestCore::new(dir).core();
     let space = core.state.open_space(context).id;
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
@@ -35,7 +35,8 @@ fn core(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, Arc<Window>, 
     ))));
     let kubeconfig = kubeconfig.to_owned();
     let core = core.start_for_tests(followed, Some(kubeconfig));
-    (core, windows.open("main"), space)
+    let window = windows.open("main");
+    (core, windows, window, space)
 }
 
 struct List {
@@ -148,7 +149,7 @@ fn used(cell: &Cell) -> Option<i64> {
 async fn a_pod_list_gets_the_cpu_and_memory_of_a_running_pod() {
     let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, window, space) = core(dir.path(), &path, &context);
+    let (core, _windows, window, space) = core(dir.path(), &path, &context);
     let mut list = List::pods(&core, &window, &space, None).await;
     list.until(|list| {
         list.columns.iter().any(|column| column.name == "CPU") && {
@@ -227,10 +228,14 @@ async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_bat
  {
     let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, window, space) = core(dir.path(), &path, &context);
-    let mut resources = Some(core.follow_resources(&space).await.unwrap());
+    let (core, windows, window, space) = core(dir.path(), &path, &context);
+    let (sent, mut resources) = mpsc::unbounded_channel();
+    core.follow_resources(&windows.open("explorer"), &space, move |resources| {
+        sent.send(resources).is_ok()
+    })
+    .await;
     while !matches!(
-        tokio::time::timeout(WAIT, resources.as_mut().unwrap().next())
+        tokio::time::timeout(WAIT, resources.recv())
             .await
             .expect("discovery within 180 s"),
         Some(Discovered::Ready { .. })
@@ -238,7 +243,7 @@ async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_bat
 
     for round in 0..3 {
         if round == 2 {
-            drop(resources.take());
+            windows.end("explorer");
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         let batches = opened_by_the_webview(&core, &window, &space, None).await;
@@ -270,7 +275,7 @@ async fn a_list_opened_after_the_resources_came_has_its_columns_in_its_first_bat
 async fn a_list_sorted_by_memory_descending_holds_its_values_in_order() {
     let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, window, space) = core(dir.path(), &path, &context);
+    let (core, _windows, window, space) = core(dir.path(), &path, &context);
     let sort = Sort {
         column: "Memory".to_owned(),
         descending: true,
@@ -309,10 +314,14 @@ async fn a_list_sorted_by_memory_descending_holds_its_values_in_order() {
 async fn a_list_sorted_by_memory_opened_after_the_resources_came_has_its_order_in_its_first_rows() {
     let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, window, space) = core(dir.path(), &path, &context);
-    let mut resources = core.follow_resources(&space).await.unwrap();
+    let (core, _windows, window, space) = core(dir.path(), &path, &context);
+    let (sent, mut resources) = mpsc::unbounded_channel();
+    core.follow_resources(&window, &space, move |resources| {
+        sent.send(resources).is_ok()
+    })
+    .await;
     while !matches!(
-        tokio::time::timeout(WAIT, resources.next())
+        tokio::time::timeout(WAIT, resources.recv())
             .await
             .expect("discovery within 180 s"),
         Some(Discovered::Ready { .. })
@@ -399,7 +408,7 @@ async fn usage_of(
 async fn an_open_pod_and_node_answer_what_they_use() {
     let (path, context) = cluster().await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, window, space) = core(dir.path(), &path, &context);
+    let (core, _windows, window, space) = core(dir.path(), &path, &context);
     let node = format!(
         "{}-control-plane",
         context.strip_prefix("kind-").unwrap_or(&context)

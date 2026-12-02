@@ -20,6 +20,15 @@ fn env(kubeconfig: &Path) -> Arc<ShellEnv> {
     )]))
 }
 
+/// A follower's sink, and what it got.
+fn sink<T: Send + 'static>() -> (
+    impl FnMut(T) -> bool + Send + 'static,
+    tokio::sync::mpsc::UnboundedReceiver<T>,
+) {
+    let (sent, got) = tokio::sync::mpsc::unbounded_channel();
+    (move |value| sent.send(value).is_ok(), got)
+}
+
 async fn names(core: &Core, wanted: &[&str]) {
     let mut contexts = core.catalog.subscribe();
     let read = tokio::time::timeout(
@@ -129,21 +138,24 @@ async fn a_resolution_that_panics_leaves_twigo_s_own_environment_and_a_retry_res
         (OsString::from("KUBECONFIG"), own.into_os_string()),
         (OsString::from("HOME"), dir.path().as_os_str().to_owned()),
     ]);
-    let (core, _) = Core::with_environment(dir.path(), twigo_env::Environment::new(login, own_env));
+    let (core, windows) =
+        Core::with_environment(dir.path(), twigo_env::Environment::new(login, own_env));
     let fatal = Arc::new(Mutex::new(Vec::new()));
     let duties = tokio::spawn(core.start(None, None, {
         let fatal = Arc::clone(&fatal);
         move |why| fatal.lock().unwrap().push(why)
     }));
 
-    let mut environment = core.follow_shell_environment();
+    let (send, mut environment) = sink();
+    let mut shown = core
+        .follow_shell_environment(&windows.open("main"), send)
+        .await;
     let answered = async {
         loop {
-            match environment.current() {
-                twigo_ipc::ShellEnvironment::Resolving => {}
-                shown => return shown,
+            if shown != twigo_ipc::ShellEnvironment::Resolving {
+                return shown;
             }
-            environment.next().await.unwrap();
+            shown = environment.recv().await.unwrap();
         }
     };
     let failed = tokio::time::timeout(Duration::from_secs(10), answered)
@@ -156,7 +168,12 @@ async fn a_resolution_that_panics_leaves_twigo_s_own_environment_and_a_retry_res
     names(&core, &["kind-own"]).await;
 
     core.retry_shell_environment().await;
-    assert_eq!(environment.current(), twigo_ipc::ShellEnvironment::Resolved);
+    let resolved = async {
+        while environment.recv().await.unwrap() != twigo_ipc::ShellEnvironment::Resolved {}
+    };
+    tokio::time::timeout(Duration::from_secs(5), resolved)
+        .await
+        .expect("the follower sees the retry resolve");
     names(&core, &["kind-shell"]).await;
     duties.abort();
     assert!(fatal.lock().unwrap().is_empty());
@@ -222,15 +239,16 @@ impl Plugins {
             .unwrap_or(0)
     }
 
-    async fn core(&self) -> (Started, tempfile::TempDir) {
+    /// A started core over the kubeconfig, and a page of its window.
+    async fn core(&self) -> (Started, Arc<Window>, tempfile::TempDir) {
         let data = tempfile::tempdir().unwrap();
-        let (core, _) = TestCore::new(data.path()).core();
+        let (core, windows) = TestCore::new(data.path()).core();
         let env = Arc::new(ShellEnv::from_iter(Vec::<(OsString, OsString)>::new()));
         let (_status, followed) = watch::channel(Status::Resolved(env));
         let explicit = self.kubeconfig();
         let core = core.start_for_tests(followed, Some(explicit));
         core.catalog.contexts().await;
-        (core, data)
+        (core, windows.open("main"), data)
     }
 }
 
@@ -241,7 +259,7 @@ async fn settle() {
 #[tokio::test]
 async fn an_untrusted_plugin_never_runs_and_a_changed_one_asks_again() {
     let plugins = Plugins::new(1, false);
-    let (core, _data) = plugins.core().await;
+    let (core, _window, _data) = plugins.core().await;
     core.set_focused(true);
     let refused = core.cluster_version("kind-0").await.unwrap_err();
     assert_eq!(
@@ -290,7 +308,7 @@ async fn an_untrusted_plugin_never_runs_and_a_changed_one_asks_again() {
 async fn the_audit_log_names_each_plugin_trusted_by_its_digest_and_program_alone() {
     let plugins = Plugins::new(1, false);
     plugins.write(1, &["--token", "s3cret"]);
-    let (core, data) = plugins.core().await;
+    let (core, _window, data) = plugins.core().await;
     let digest = core.review().await.plugins[0].plugin.digest.clone();
     core.trust_plugins(vec![digest.clone()]).unwrap();
     core.trust_plugins(vec![digest.clone()]).unwrap();
@@ -311,7 +329,7 @@ async fn the_audit_log_names_each_plugin_trusted_by_its_digest_and_program_alone
 #[tokio::test]
 async fn the_line_of_a_plugin_trusted_keeps_its_bytes() {
     let plugins = Plugins::new(1, false);
-    let (core, data) = plugins.core().await;
+    let (core, _window, data) = plugins.core().await;
     let digest = core.review().await.plugins[0].plugin.digest.clone();
     core.trust_plugins(vec![digest.clone()]).unwrap();
 
@@ -337,7 +355,7 @@ async fn the_line_of_a_plugin_trusted_keeps_its_bytes() {
 #[tokio::test]
 async fn twenty_five_plugins_that_never_answer_run_only_for_the_space_opened() {
     let plugins = Plugins::new(25, true);
-    let (core, _data) = plugins.core().await;
+    let (core, window, _data) = plugins.core().await;
     let review = core.review().await;
     assert_eq!(review.plugins.len(), 25, "each context's env differs");
     core.trust_plugins(
@@ -357,15 +375,16 @@ async fn twenty_five_plugins_that_never_answer_run_only_for_the_space_opened() {
         let core = Arc::clone(&core);
         async move { core.cluster_version("kind-7").await }
     });
-    let mut auth = core.follow_auth("kind-7".to_owned());
-    loop {
-        if let twigo_ipc::ContextAuth::Plugin {
+    let (send, mut auth) = sink();
+    let mut shown = core.follow_auth(&window, "kind-7".to_owned(), send).await;
+    while !matches!(
+        shown,
+        twigo_ipc::ContextAuth::Plugin {
             status: twigo_ipc::PluginStatus::Running { .. },
             ..
-        } = auth.next().await
-        {
-            break;
         }
+    ) {
+        shown = auth.recv().await.unwrap();
     }
     settle().await;
     assert_eq!(plugins.runs(), 1);
@@ -379,7 +398,7 @@ async fn twenty_five_plugins_that_never_answer_run_only_for_the_space_opened() {
     let twigo_ipc::ContextAuth::Plugin {
         status: twigo_ipc::PluginStatus::Failed { error, .. },
         ..
-    } = auth.next().await
+    } = auth.recv().await.unwrap()
     else {
         panic!("the cancelled run shows as failed");
     };
@@ -394,12 +413,14 @@ async fn twenty_five_plugins_that_never_answer_run_only_for_the_space_opened() {
 #[tokio::test]
 async fn a_plugin_that_may_ask_waits_for_the_focus() {
     let plugins = Plugins::new(1, false);
-    let (core, _data) = plugins.core().await;
+    let (core, window, _data) = plugins.core().await;
     let review = core.review().await;
     core.trust_plugins(vec![review.plugins[0].plugin.digest.clone()])
         .unwrap();
-    let mut auth = core.follow_auth("kind-0".to_owned());
-    let twigo_ipc::ContextAuth::Plugin { plugin, status } = auth.next().await else {
+    let (send, mut auth) = sink();
+    let twigo_ipc::ContextAuth::Plugin { plugin, status } =
+        core.follow_auth(&window, "kind-0".to_owned(), send).await
+    else {
         panic!("a trusted plugin");
     };
     assert!(plugin.signs_in, "an unknown command may ask");
@@ -408,7 +429,7 @@ async fn a_plugin_that_may_ask_waits_for_the_focus() {
         let core = Arc::clone(&core);
         async move { core.cluster_version("kind-0").await }
     });
-    let twigo_ipc::ContextAuth::Plugin { status, .. } = auth.next().await else {
+    let twigo_ipc::ContextAuth::Plugin { status, .. } = auth.recv().await.unwrap() else {
         panic!("a trusted plugin");
     };
     assert_eq!(status, twigo_ipc::PluginStatus::Waiting);
@@ -433,19 +454,19 @@ fn only_https_and_http_to_this_computer_open() {
 #[tokio::test]
 async fn a_credential_got_by_signing_in_outlives_a_reread_of_its_context() {
     let plugins = Plugins::new(1, false);
-    let (core, _data) = plugins.core().await;
+    let (core, window, _data) = plugins.core().await;
     let review = core.review().await;
     core.trust_plugins(vec![review.plugins[0].plugin.digest.clone()])
         .unwrap();
-    let mut auth = core.follow_auth("kind-0".to_owned());
-    auth.next().await;
+    let (send, mut auth) = sink();
+    core.follow_auth(&window, "kind-0".to_owned(), send).await;
     core.sign_in("kind-0").await.unwrap();
     let ready = async {
         loop {
             if let twigo_ipc::ContextAuth::Plugin {
                 status: twigo_ipc::PluginStatus::Ready { .. },
                 ..
-            } = auth.next().await
+            } = auth.recv().await.unwrap()
             {
                 break;
             }
@@ -455,13 +476,15 @@ async fn a_credential_got_by_signing_in_outlives_a_reread_of_its_context() {
         .await
         .expect("the follower sees the credential come");
     core.trust_plugins(vec!["another".to_owned()]).unwrap();
-    let reread = tokio::time::timeout(Duration::from_millis(300), auth.next()).await;
+    let reread = tokio::time::timeout(Duration::from_millis(300), auth.recv()).await;
     assert!(
         reread.is_err(),
         "nothing changed for the context: {reread:?}"
     );
-    let mut again = core.follow_auth("kind-0".to_owned());
-    let twigo_ipc::ContextAuth::Plugin { status, .. } = again.next().await else {
+    let (send, _again) = sink();
+    let twigo_ipc::ContextAuth::Plugin { status, .. } =
+        core.follow_auth(&window, "kind-0".to_owned(), send).await
+    else {
         panic!("a trusted plugin");
     };
     assert!(
@@ -912,13 +935,6 @@ async fn a_page_s_end_ends_every_item_and_follower_it_holds() {
     let (core, windows) = TestCore::new(dir.path()).core();
     let space = core.state.open_space("kind-test").id;
     let window = windows.open("main");
-    fn follow<T: 'static>(
-        sent: &mut Vec<tokio::sync::mpsc::UnboundedReceiver<()>>,
-    ) -> impl FnMut(T) -> bool + Send + 'static {
-        let (sender, sent_to) = tokio::sync::mpsc::unbounded_channel();
-        sent.push(sent_to);
-        move |_| sender.send(()).is_ok()
-    }
     let mut sent = Vec::new();
     core.list_subscribe(&window, pods(&space), follow(&mut sent))
         .await
@@ -961,6 +977,158 @@ async fn a_page_s_end_ends_every_item_and_follower_it_holds() {
         twigo_ipc::ErrorCode::WindowGone,
         "kept after the end"
     );
+}
+
+fn layout(id: &str) -> twigo_ipc::KeyboardLayout {
+    twigo_ipc::KeyboardLayout {
+        id: id.to_owned(),
+        keys: std::collections::BTreeMap::new(),
+    }
+}
+
+/// A sink that says only that it was sent to, into a receiver of `sent`
+/// that closes as the sink goes.
+fn follow<T: 'static>(
+    sent: &mut Vec<tokio::sync::mpsc::UnboundedReceiver<()>>,
+) -> impl FnMut(T) -> bool + Send + 'static {
+    let (sender, sent_to) = tokio::sync::mpsc::unbounded_channel();
+    sent.push(sent_to);
+    move |_| sender.send(()).is_ok()
+}
+
+/// Follows each value a page follows of the app on `window`, each into a
+/// receiver that closes as its follower goes.
+async fn follow_every_value(
+    core: &Arc<Core>,
+    window: &Window,
+    space: &str,
+) -> Vec<tokio::sync::mpsc::UnboundedReceiver<()>> {
+    let mut sent = Vec::new();
+    core.follow_contexts(window, follow(&mut sent)).await;
+    core.follow_problems(window, follow(&mut sent)).await;
+    core.follow_auth(window, "kind-local".to_owned(), follow(&mut sent))
+        .await;
+    core.follow_resources(window, space, follow(&mut sent))
+        .await;
+    core.follow_shell_environment(window, follow(&mut sent))
+        .await;
+    core.follow_keyboard(window, follow(&mut sent)).unwrap();
+    sent
+}
+
+async fn closed(sent: Vec<tokio::sync::mpsc::UnboundedReceiver<()>>, what: &str) {
+    for (kind, mut sent_to) in sent.into_iter().enumerate() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while sent_to.recv().await.is_some() {}
+        })
+        .await
+        .unwrap_or_else(|_| panic!("follower {kind} {what}"));
+    }
+}
+
+#[tokio::test]
+async fn a_page_s_follower_of_a_value_replaces_the_one_before_and_goes_with_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let (watch, _publish) = twigo_keyboard::LayoutWatch::publishing(layout("us"));
+    let (core, windows) = TestCore::new(dir.path())
+        .kubeconfig(UNREACHABLE)
+        .keyboard(watch)
+        .start();
+    core.catalog.contexts().await;
+    let space = core.state.open_space("kind-local").id;
+    let window = windows.open("main");
+
+    let replaced = follow_every_value(&core, &window, &space).await;
+    let kept = follow_every_value(&core, &window, &space).await;
+    closed(replaced, "went as the next of its kind came").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(kept.iter().all(|sent_to| !sent_to.is_closed()));
+    windows.end("main");
+    closed(kept, "went with its page").await;
+}
+
+/// What `sent` gets next, and nothing after it for a while.
+async fn once<T: std::fmt::Debug>(sent: &mut tokio::sync::mpsc::UnboundedReceiver<T>) -> T {
+    let next = tokio::time::timeout(Duration::from_secs(5), sent.recv())
+        .await
+        .expect("sent within five seconds")
+        .unwrap();
+    let again = tokio::time::timeout(Duration::from_millis(300), sent.recv()).await;
+    assert!(again.is_err(), "sent once: {again:?}");
+    next
+}
+
+#[tokio::test]
+async fn the_contexts_come_again_once_for_a_change_of_what_one_lets_through_or_of_the_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window) = running(dir.path(), UNREACHABLE);
+    let (send, mut sent) = sink();
+    let first = core.follow_contexts(&window, send).await;
+    assert_eq!(first.contexts.len(), 4);
+
+    mark_local(&core);
+    let marked = once(&mut sent).await;
+    let local = marked.contexts.iter().find(|c| c.name == "kind-local");
+    assert_eq!(local.unwrap().access.environment, Some(Environment::Local));
+
+    let edited = UNREACHABLE.replace(
+        "  context: { cluster: c, user: u }",
+        "  context: { cluster: c, user: u, namespace: team }",
+    );
+    std::fs::write(dir.path().join("config.new"), &edited).unwrap();
+    std::fs::rename(dir.path().join("config.new"), dir.path().join("config")).unwrap();
+    let listed = once(&mut sent).await;
+    let unmarked = listed.contexts.iter().find(|c| c.name == "kind-unmarked");
+    assert_eq!(unmarked.unwrap().namespace.as_deref(), Some("team"));
+
+    let twice = format!("{edited}- name: kind-local\n  context: {{ cluster: c, user: u }}\n");
+    std::fs::write(dir.path().join("config.new"), twice).unwrap();
+    std::fs::rename(dir.path().join("config.new"), dir.path().join("config")).unwrap();
+    let listed = once(&mut sent).await;
+    assert_eq!(listed.contexts.len(), 5, "{listed:?}");
+}
+
+#[tokio::test]
+async fn a_page_follows_twigo_s_own_problems_and_a_space_s_resources() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
+    let problem = IpcError::new(ErrorCode::KeyboardNotFound, "a problem of this test");
+    let (send, mut sent) = sink();
+    let before = core.follow_problems(&window, send).await;
+    assert!(!before.contains(&problem));
+    twigo_log::problems::report(problem.clone());
+    let told = async { while !sent.recv().await.unwrap().contains(&problem) {} };
+    tokio::time::timeout(Duration::from_secs(5), told)
+        .await
+        .expect("the follower sends the list with it");
+    twigo_log::problems::clear(ErrorCode::KeyboardNotFound);
+
+    let (send, mut sent) = sink();
+    core.follow_resources(&window, "nowhere", send).await;
+    let Some(twigo_ipc::Discovered::Failed { error }) = sent.recv().await else {
+        panic!("a space it does not have fails");
+    };
+    assert_eq!(error.code, ErrorCode::SpaceNotFound);
+}
+
+#[tokio::test]
+async fn a_page_follows_the_keyboard_layout_and_a_watch_that_did_not_start_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let (watch, publish) = twigo_keyboard::LayoutWatch::publishing(layout("us"));
+    let (core, windows) = TestCore::new(dir.path()).keyboard(watch).core();
+    let (send, mut sent) = sink();
+    let first = core.follow_keyboard(&windows.open("main"), send).unwrap();
+    assert_eq!(first.id, "us");
+    publish(layout("ua"));
+    assert_eq!(sent.try_recv().unwrap().id, "ua");
+
+    let other = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(other.path()).core();
+    let refused = core
+        .follow_keyboard(&windows.open("main"), |_| true)
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::KeyboardUnavailable);
 }
 
 #[tokio::test]
@@ -1036,7 +1204,7 @@ async fn protect(core: &Core, window: &Window, request: PlanRequest) -> Result<(
 }
 
 fn access(core: &Core, context: &str) -> twigo_ipc::ContextAccess {
-    let contexts = core.contexts().unwrap();
+    let contexts = core.catalog.current().unwrap().ipc(&core.policy);
     let found = contexts.contexts.into_iter().find(|c| c.name == context);
     found.unwrap().access
 }

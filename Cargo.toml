@@ -35,7 +35,7 @@ twigo-describe = { path = "crates/twigo-describe" }
 twigo-env = { path = "crates/twigo-env" }
 twigo-helm = { path = "crates/twigo-helm" }
 twigo-ipc = { path = "crates/twigo-ipc" }
-twigo-keyboard = { path = "crates/twigo-keyboard" }
+twigo-keyboard = { path = "crates/twigo-keyboard", default-features = false }
 twigo-kinds = { path = "crates/twigo-kinds" }
 twigo-kube = { path = "crates/twigo-kube" }
 twigo-log = { path = "crates/twigo-log" }

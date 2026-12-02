@@ -13,6 +13,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
+use tokio::task::JoinHandle;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::view::Shape;
 use twigo_ipc::{
@@ -71,6 +72,12 @@ pub(crate) enum Follows {
     Approvals,
     Offers,
     Forwards,
+    Contexts,
+    Problems,
+    Auth,
+    Resources,
+    Environment,
+    Keyboard,
 }
 
 /// Ends a follower as it drops: what a page holds of each.
@@ -446,6 +453,11 @@ impl Hash for WindowId {
 impl Unfollow {
     pub(crate) fn new(unfollow: impl FnOnce() + Send + 'static) -> Self {
         Self(Some(Box::new(unfollow)))
+    }
+
+    /// Aborts the follower's `task` as it drops.
+    pub(crate) fn task(task: JoinHandle<()>) -> Self {
+        Self::new(move || task.abort())
     }
 }
 

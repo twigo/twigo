@@ -2,34 +2,38 @@
 //! every change of that layout (ARCHITECTURE 5.2). WebKit has no Keyboard
 //! Map API, so the keybinding service learns the layout from here.
 
+#[cfg(feature = "os")]
 mod keys;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "os", target_os = "linux"))]
 pub mod linux;
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "os", target_os = "macos"))]
 pub mod macos;
 mod watch;
-#[cfg(windows)]
+#[cfg(all(feature = "os", windows))]
 mod win32;
 
+#[cfg(feature = "os")]
 use std::marker::PhantomData;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "os", target_os = "linux"))]
 use linux as platform;
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "os", target_os = "macos"))]
 use macos as platform;
 use twigo_ipc::{ErrorCode, IpcError};
 pub use twigo_ipc::{KeyMapping, KeyboardLayout};
 pub use watch::{LayoutWatch, Subscription};
-#[cfg(windows)]
+#[cfg(all(feature = "os", windows))]
 use win32 as platform;
 
 /// Proof that the caller runs on the UI thread, the only one where the OS's
 /// layout APIs answer for the app: TIS is not thread safe and must run on
 /// the main thread of a UI app, GDK only on the thread that initialised GTK,
 /// and Windows keeps an input language per GUI thread.
+#[cfg(feature = "os")]
 #[derive(Clone, Copy)]
 pub struct MainThread(PhantomData<*const ()>);
 
+#[cfg(feature = "os")]
 impl MainThread {
     /// None off the main thread on macOS, off GTK's thread on Linux, and on
     /// a thread without windows on Windows.

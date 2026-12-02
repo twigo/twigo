@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use twigo_ipc::KeyboardLayout;
 
+#[cfg(feature = "os")]
 use crate::{Error, MainThread, platform};
 
 type Callback = Box<dyn Fn(&KeyboardLayout) + Send + Sync>;
@@ -23,6 +24,7 @@ struct State {
 }
 
 impl Shared {
+    #[cfg(any(feature = "os", feature = "test-util", test))]
     pub(crate) const fn new() -> Self {
         Self {
             state: Mutex::new(State {
@@ -35,6 +37,7 @@ impl Shared {
 
     /// Records the active layout and, if it changed, hands it to every
     /// subscriber.
+    #[cfg(any(feature = "os", feature = "test-util", test))]
     pub(crate) fn publish(&self, layout: KeyboardLayout) {
         let subscribers: Vec<Slot> = {
             let mut state = self.state.lock().expect("layout lock");
@@ -51,6 +54,7 @@ impl Shared {
         }
     }
 
+    #[cfg(feature = "os")]
     fn is_started(&self) -> bool {
         self.state.lock().expect("layout lock").layout.is_some()
     }
@@ -81,6 +85,7 @@ impl Shared {
     }
 }
 
+#[cfg(feature = "os")]
 static ACTIVE: Shared = Shared::new();
 
 /// Follows the active keyboard layout for the rest of the process.
@@ -90,11 +95,22 @@ pub struct LayoutWatch(&'static Shared);
 impl LayoutWatch {
     /// Reads the active layout and starts following it. The OS observer is
     /// installed once per process; later calls share it.
+    #[cfg(feature = "os")]
     pub fn start(main: MainThread) -> Result<Self, Error> {
         if !ACTIVE.is_started() {
             platform::observe(main, &ACTIVE)?;
         }
         Ok(Self(&ACTIVE))
+    }
+
+    /// A watch of its own that starts at `layout` and follows what the
+    /// returned function publishes, off the OS and the main thread: for the
+    /// tests of what follows a watch.
+    #[cfg(feature = "test-util")]
+    pub fn publishing(layout: KeyboardLayout) -> (Self, impl Fn(KeyboardLayout) + Send + Sync) {
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+        shared.publish(layout);
+        (Self(shared), move |layout| shared.publish(layout))
     }
 
     /// The active layout, and a subscription that hands every later one to
