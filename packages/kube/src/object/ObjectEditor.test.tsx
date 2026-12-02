@@ -18,6 +18,7 @@ import { createMockBackend } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
 import { Cluster } from "../../../protocol/src/mock/cluster";
 import { podGenerated } from "../../../protocol/src/mock/kinds";
+import { injecting } from "../../test/inject";
 import { ROLLOUT_STUCK } from "../../test/object";
 import { mountKube, narrowHeaderCopies, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -330,34 +331,23 @@ describe("in the full page", () => {
 });
 
 function changing() {
-  const mock = createMockBackend("ready");
-  let send: ((batch: ObjectBatch) => void) | undefined;
+  const stream = injecting<ObjectBatch>(
+    createMockBackend("ready"),
+    "object_open",
+    "object_ack",
+  );
   let last: Overview | undefined;
-  let seq = 0;
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command !== "object_open")
-        return mock.subscribe(command, request, onMessage);
-      const forward = onMessage as (batch: ObjectBatch) => void;
-      send = forward;
-      return mock.subscribe(command, request, (message) => {
-        const batch = message as ObjectBatch;
-        last = batch.overview ?? last;
-        seq = batch.seq;
-        forward(batch);
-      });
-    },
-  };
+  let read = 0;
   return {
-    backend,
+    backend: stream.backend,
     change: (edit: (overview: Overview) => Overview) => {
-      if (!send || !last) throw new Error("no object batches");
+      for (const batch of stream.seen.slice(read))
+        last = batch.overview ?? last;
+      read = stream.seen.length;
+      if (!last) throw new Error("no object batches");
       last = edit(last);
-      seq += 1;
       act(() => {
-        send?.({
-          seq,
+        stream.inject({
           status: { state: "ready" },
           exists: true,
           overview: last ?? null,

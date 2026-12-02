@@ -51,6 +51,7 @@ export function scriptedBackend() {
   const mock = createMockBackend("ready");
   let send: ((batch: ListBatch) => void) | undefined;
   let view = 0;
+  let seq = 0;
   const backend: Backend = {
     invoke: (command, request) => {
       if (command === "list_set_view") {
@@ -64,12 +65,13 @@ export function scriptedBackend() {
       if (command !== "list_subscribe")
         return mock.subscribe(command, request, onMessage);
       send = onMessage;
+      seq = 0;
       return Promise.resolve(1 as never);
     },
   };
   return {
     backend,
-    send: (batch: ListBatch) => send?.({ ...batch, view }),
+    send: (batch: ListBatch) => send?.({ ...batch, seq: ++seq, view }),
   };
 }
 

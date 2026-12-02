@@ -7,7 +7,13 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { LogBatch, LogPod, StreamState, ViewState } from "@twigo/protocol";
+import type {
+  Backend,
+  LogBatch,
+  LogPod,
+  StreamState,
+  ViewState,
+} from "@twigo/protocol";
 import {
   createMockBackend,
   protect,
@@ -15,6 +21,7 @@ import {
 } from "@twigo/protocol/testing";
 import { WorkbenchView } from "@twigo/workbench";
 import { tabsIn, testWorkbench } from "@twigo/workbench/testing";
+import { injecting } from "../test/inject";
 import { bareTabPaths, settle } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { withTerminalLayout } from "../test/terminal";
@@ -48,8 +55,10 @@ const TARGET = {
   name: "auth-api-1p2si70-e9vxn",
 };
 
-async function mounted(scenario: MockScenario = "shellOneContainer") {
-  const backend = createMockBackend(scenario);
+async function mounted(
+  scenario: MockScenario = "shellOneContainer",
+  backend: Backend = createMockBackend(scenario),
+) {
   const workbench = await testWorkbench(scenario, backend);
   const logs = new LogsTabs(backend, workbench.frames);
   const shells = createExecTabs(workbench);
@@ -243,21 +252,18 @@ const STREAMS: readonly [ViewState, boolean][] = [
 ];
 
 async function hiddenWithLogs() {
-  const mount = await mounted();
-  const subscribe = vi.spyOn(mount.backend, "subscribe");
-  await mount.run("k8s.logs.open", TARGET);
-  const opened = subscribe.mock.calls.find(
-    ([command]) => command === "logs_open",
+  const stream = injecting<LogBatch>(
+    createMockBackend("shellOneContainer"),
+    "logs_open",
+    "logs_ack",
   );
-  if (!opened) throw new Error("no logs session opened");
-  const send = opened[2] as (batch: LogBatch) => void;
+  const mount = await mounted("shellOneContainer", stream.backend);
+  await mount.run("k8s.logs.open", TARGET);
   const emits = vi.spyOn(mount.logs.changes, "emit");
-  let seq = 1000;
   const batch = (change: Partial<LogBatch>) => {
     emits.mockClear();
     act(() => {
-      send({
-        seq: seq++,
+      stream.inject({
         status: { state: "ready" },
         pods: null,
         total: 0,

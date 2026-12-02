@@ -66,7 +66,6 @@ function fakeBackend() {
   let send: ((batch: ObjectBatch) => void) | undefined;
   let resolve: ((id: number) => void) | undefined;
   const calls: [string, unknown][] = [];
-  const driven = drivenFrames();
   const backend: Backend = {
     invoke(command, request) {
       calls.push([command, request]);
@@ -83,8 +82,7 @@ function fakeBackend() {
   return {
     backend,
     calls,
-    frames: driven.frames,
-    draw: driven.draw,
+    frames: drivenFrames().frames,
     send: (b: ObjectBatch) => send?.(b),
     resolve: (id: number) => resolve?.(id),
   };
@@ -98,7 +96,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("a batch keeps the parts it does not carry and is acked on the next frame", async () => {
+test("a batch keeps the parts it does not carry", async () => {
   const fake = fakeBackend();
   const view = new ObjectView(fake.backend, fake.frames, POD, OVERVIEW);
   fake.resolve(7);
@@ -107,8 +105,6 @@ test("a batch keeps the parts it does not carry and is acked on the next frame",
   fake.send(batch(2, { manifest: "{}" }));
   expect(view.getSnapshot().overview).toBe(DOCUMENT);
   expect(view.getSnapshot().manifest).toBe("{}");
-  fake.draw();
-  expect(fake.calls).toContainEqual(["object_ack", { id: 7, seq: 2 }]);
 });
 
 const USAGE: Usage = {
@@ -198,24 +194,6 @@ test("a deleted object drops its document", async () => {
   expect(view.getSnapshot().overview).toBeUndefined();
 });
 
-test("parts set before the id arrives go once it does", async () => {
-  const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, fake.frames, POD, OVERVIEW);
-  const shown = { ...OVERVIEW, manifest: true };
-  view.setAsk(shown);
-  expect(fake.calls.some(([command]) => command === "object_set_parts")).toBe(
-    false,
-  );
-  fake.resolve(3);
-  await vi.runAllTimersAsync();
-  expect(fake.calls).toContainEqual([
-    "object_set_parts",
-    { id: 3, parts: shown },
-  ]);
-  view.close();
-  expect(fake.calls).toContainEqual(["object_close", 3]);
-});
-
 test("the mock answers with the recorded pod under the name asked for", async () => {
   const backend = createMockBackend("live");
   const spaces = backend.invoke("spaces_list", null);
@@ -249,27 +227,6 @@ test("the mock answers with the recorded pod under the name asked for", async ()
     namespace: "payments",
   });
   expect(view.getSnapshot().related?.owners[0]?.target.kind).toBe("ReplicaSet");
-});
-
-test("a batch that comes before the id is acked once the id does", async () => {
-  const fake = fakeBackend();
-  new ObjectView(fake.backend, fake.frames, POD, OVERVIEW);
-  fake.send(batch(1, { overview: DOCUMENT }));
-  fake.draw();
-  expect(fake.calls.some(([command]) => command === "object_ack")).toBe(false);
-  fake.resolve(9);
-  await vi.runAllTimersAsync();
-  fake.draw();
-  expect(fake.calls).toContainEqual(["object_ack", { id: 9, seq: 1 }]);
-});
-
-test("a view closed before its id comes closes the object once it does", async () => {
-  const fake = fakeBackend();
-  const view = new ObjectView(fake.backend, fake.frames, POD, OVERVIEW);
-  view.close();
-  fake.resolve(4);
-  await vi.runAllTimersAsync();
-  expect(fake.calls).toContainEqual(["object_close", 4]);
 });
 
 test("values asked for before the id comes are read once it does", async () => {

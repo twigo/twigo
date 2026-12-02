@@ -689,9 +689,10 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   A window or a view (3.4) that changes while a batch waits for its ack goes out with the ack, not on the next tick.
 - **Credit-based flow control.**
   - Channels have no backpressure, so the frontend acknowledges every `seq`.
+  - Batches of a subscription are numbered from 1 and each is the last one's successor: the one stream client of the webview (`packages/protocol/src/stream.ts`, under the list, an open object, an open release and a logs session) fails its view with `internal.ipc` on a batch that is not the next, since what the missing one carried cannot be asked for again.
   - Rust keeps at most one batch unacknowledged and keeps coalescing while it waits.
   - Memory stays bounded by the number of rows, and a slow frame merges updates instead of queueing them.
-- Delivery pauses while the window is hidden or minimised: the list client acks on an animation frame, which a hidden window does not run, so the batch in flight stays unacknowledged.
+- Delivery pauses while the window is hidden or minimised: the stream client acks on the frame its scheduler gives, an animation frame in the app, which a hidden window does not run, so the batch in flight stays unacknowledged.
   The next flush carries everything that changed in between.
 - On macOS a Channel with this flow control carries 5,300 batches of 2 KB or 460 of 1 MB a second, and 20 subscriptions flushing on the same tick see 3.9 ms at p95 from send to ack ([isolation spike](spikes/tauri-isolation.md)).
 - Rows are serialized once in Rust.

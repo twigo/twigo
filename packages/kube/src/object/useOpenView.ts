@@ -5,7 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { OpenView, ViewState } from "@twigo/protocol";
+import type { Stream, ViewState } from "@twigo/protocol";
 
 const NOTHING = () => () => undefined;
 
@@ -18,7 +18,9 @@ export function useOpenView<
   Q,
   A,
   S extends { readonly status: ViewState },
-  V extends OpenView<A, { readonly seq: number }, S>,
+  V extends Stream<{ readonly seq: number }, S> & {
+    setAsk: (ask: A) => void;
+  },
 >(
   open: (query: Q, ask: A) => V,
   query: Q | undefined,

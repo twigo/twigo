@@ -50,10 +50,8 @@ function batch(seq: number, rest: Partial<ListBatch> = {}): ListBatch {
 function fakeBackend() {
   let send: ((batch: ListBatch) => void) | undefined;
   let resolve: ((id: number) => void) | undefined;
-  let reject: ((error: unknown) => void) | undefined;
   const calls: [string, unknown][] = [];
   const opened = { count: 0 };
-  const driven = drivenFrames();
   const backend: Backend = {
     invoke(command, request) {
       calls.push([command, request]);
@@ -62,23 +60,20 @@ function fakeBackend() {
     subscribe(_command, _request, onMessage) {
       opened.count++;
       send = onMessage;
-      return new Promise((res, rej) => {
+      return new Promise((res) => {
         resolve = res;
-        reject = rej;
       });
     },
   };
   return {
     backend,
     calls,
-    frames: driven.frames,
-    draw: driven.draw,
+    frames: drivenFrames().frames,
     get subscribes() {
       return opened.count;
     },
     send: (b: ListBatch) => send?.(b),
     resolve: (id: number) => resolve?.(id),
-    reject: (error: unknown) => reject?.(error),
   };
 }
 
@@ -201,35 +196,6 @@ test("a batch without parts keeps the previous ones, and a failed list has none"
     unready: [],
     omitted: 0,
   });
-});
-
-test("every seq is acknowledged once, after the next frame", async () => {
-  const fake = fakeBackend();
-  new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
-
-  fake.send(batch(1, { window: { start: 0, ids: [] } }));
-  expect(fake.calls).toEqual([]);
-  fake.draw();
-  expect(fake.calls).toEqual([["list_ack", { id: 7, seq: 1 }]]);
-});
-
-test("a batch that arrives before the subscription id is acknowledged once the id is known", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  view.setWindow(0, 40);
-  fake.send(batch(1, { window: { start: 0, ids: [] } }));
-  fake.draw();
-  expect(fake.calls).toEqual([]);
-
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
-  fake.draw();
-  expect(fake.calls).toEqual([
-    ["list_set_window", { id: 7, start: 0, end: 40, metrics: false }],
-    ["list_ack", { id: 7, seq: 1 }],
-  ]);
 });
 
 test("a window says whether the list reads its metrics, and a change of that alone sends the window again", async () => {
@@ -374,28 +340,4 @@ test("a view Rust refuses keeps the list in error until another is asked, and a 
   await vi.runAllTimersAsync();
   fake.send(batch(3, { view: 4 }));
   expect(list.getSnapshot().status).toEqual({ state: "ready" });
-});
-
-test("a failed subscribe shows the error state", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.reject({ code: "server.forbidden", kind: "forbidden", message: "no" });
-  await vi.runAllTimersAsync();
-  const status = view.getSnapshot().status;
-  expect(status.state).toBe("error");
-  expect(status.state === "error" && status.error).toBeInstanceOf(IpcError);
-  expect(status.state === "error" && status.error.code).toBe(
-    "server.forbidden",
-  );
-});
-
-test("close unsubscribes and ignores later batches", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
-  view.close();
-  fake.send(batch(1, { total: 99 }));
-  expect(view.getSnapshot().total).toBe(0);
-  expect(fake.calls).toEqual([["list_unsubscribe", 7]]);
 });

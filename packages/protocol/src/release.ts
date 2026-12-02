@@ -12,7 +12,7 @@ import type {
   Scrubbed,
   ViewState,
 } from "./generated";
-import { OpenView } from "./openView";
+import { Stream, type Ask } from "./stream";
 
 export interface ReleaseSnapshot {
   /**
@@ -78,11 +78,9 @@ export interface ReleaseAsk {
  * part of one revision is never shown beside another's, so the snapshot drops
  * what it holds when the revision moves.
  */
-export class ReleaseView extends OpenView<
-  ReleaseAsk,
-  ReleaseBatch,
-  ReleaseSnapshot
-> {
+export class ReleaseView extends Stream<ReleaseBatch, ReleaseSnapshot> {
+  readonly #asks: Ask<ReleaseAsk>;
+
   constructor(
     backend: Backend,
     frames: Frames,
@@ -97,20 +95,27 @@ export class ReleaseView extends OpenView<
             { release, revision: ask.revision, parts: ask.parts },
             onBatch,
           ),
-        ask: (id, next) =>
-          backend.invoke("helm_release_set_view", {
-            id,
-            revision: next.revision,
-            parts: next.parts,
-          }),
         ack: (id, seq) => backend.invoke("helm_release_ack", { id, seq }),
         close: (id) => backend.invoke("helm_release_close", id),
         what: "release",
       },
       frames,
       INITIAL_RELEASE,
-      ask,
     );
+    this.#asks = this.ask({
+      sent: ask,
+      same: sameAsk,
+      send: (id, next) =>
+        backend.invoke("helm_release_set_view", {
+          id,
+          revision: next.revision,
+          parts: next.parts,
+        }),
+    });
+  }
+
+  setAsk(ask: ReleaseAsk): void {
+    this.#asks.set(ask);
   }
 
   protected next(
@@ -135,10 +140,6 @@ export class ReleaseView extends OpenView<
       manifest: batch.manifest ?? (kept ? previous.manifest : undefined),
       history: batch.exists ? (batch.history ?? previous.history) : undefined,
     };
-  }
-
-  protected same(a: ReleaseAsk, b: ReleaseAsk): boolean {
-    return sameAsk(a, b);
   }
 }
 

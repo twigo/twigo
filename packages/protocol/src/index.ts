@@ -208,7 +208,7 @@ export {
   type LogsSnapshot,
 } from "./logs";
 export { INITIAL_OBJECT, ObjectView, type ObjectSnapshot } from "./object";
-export type { OpenView } from "./openView";
+export type { Stream } from "./stream";
 export {
   CLUSTER_SESSIONS,
   SHELL_FRAME_BYTES,
