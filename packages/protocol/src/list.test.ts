@@ -2,24 +2,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Backend } from "./backend";
 import { IpcError } from "./error";
 import type { ListBatch, ListQuery, Row } from "./generated";
-import { ListView } from "./list";
+import { ListView, listQuery } from "./list";
 import { drivenFrames } from "./mock/testing";
 
-const QUERY: ListQuery = {
+const QUERY = listQuery({
   space: "s",
   gvr: { group: "", version: "v1", resource: "pods" },
   namespaced: true,
-  namespaces: [],
-  labelSelector: null,
-  fieldSelector: null,
-  owners: null,
-  text: null,
-  columns: null,
-  sort: null,
-  countBy: null,
-  groupBy: null,
-  values: null,
-};
+});
 
 function row(id: string, ...cells: Row["cells"]): Row {
   return {
@@ -76,6 +66,41 @@ function fakeBackend() {
     resolve: (id: number) => resolve?.(id),
   };
 }
+
+test("a query names what it sets, and the rest is none", () => {
+  const { gvr } = QUERY;
+  expect(listQuery({ space: "s", gvr, namespaced: false })).toEqual({
+    space: "s",
+    gvr,
+    namespaced: false,
+    namespaces: [],
+    labelSelector: null,
+    fieldSelector: null,
+    owners: null,
+    text: null,
+    columns: null,
+    sort: null,
+    countBy: null,
+    groupBy: null,
+    values: null,
+  });
+  expect(
+    listQuery({
+      ...QUERY,
+      namespaces: ["a", "b"],
+      owners: ["uid"],
+      text: undefined,
+      countBy: "Status",
+      sort: { column: "Name", descending: true },
+    }),
+  ).toEqual({
+    ...QUERY,
+    namespaces: ["a", "b"],
+    owners: ["uid"],
+    countBy: "Status",
+    sort: { column: "Name", descending: true },
+  });
+});
 
 beforeEach(() => {
   vi.useFakeTimers();

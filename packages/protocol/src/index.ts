@@ -187,6 +187,7 @@ export {
 export {
   INITIAL_SNAPSHOT,
   ListView,
+  listQuery,
   viewOf,
   type ListSnapshot,
   type ViewQuery,

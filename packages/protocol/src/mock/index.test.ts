@@ -25,7 +25,7 @@ import {
   type Pod,
 } from "./cluster";
 import { POD_COUNT } from "./fixtures";
-import { ListView } from "../list";
+import { ListView, listQuery } from "../list";
 import {
   createFrames,
   createMockBackend,
@@ -38,22 +38,12 @@ import { natural } from "./query";
 import { fieldText } from "./sections";
 
 function query(rest: Partial<ListQuery> = {}): ListQuery {
-  return {
+  return listQuery({
     space: "prod-eu",
     gvr: { group: "", version: "v1", resource: "pods" },
     namespaced: true,
-    namespaces: [],
-    labelSelector: null,
-    fieldSelector: null,
-    owners: null,
-    text: null,
-    columns: null,
-    sort: null,
-    countBy: null,
-    groupBy: null,
-    values: null,
     ...rest,
-  };
+  });
 }
 
 async function open(

@@ -7,6 +7,7 @@ import type {
   PlanRequest,
   ShellTarget,
 } from "../generated";
+import { listQuery } from "../list";
 import { Cluster, containerOf, deploymentOf } from "./cluster";
 import { POD_COUNT } from "./fixtures";
 import { createMockBackend, MOCK_SCENARIOS, type MockBackend } from "./index";
@@ -36,21 +37,11 @@ const SHELL: ShellTarget = {
 };
 
 function listOf(resource: string, namespaced: boolean): ListQuery {
-  return {
+  return listQuery({
     space: SPACE,
     gvr: { group: "", version: "v1", resource },
     namespaced,
-    namespaces: [],
-    labelSelector: null,
-    fieldSelector: null,
-    owners: null,
-    text: null,
-    columns: null,
-    sort: null,
-    countBy: null,
-    groupBy: null,
-    values: null,
-  };
+  });
 }
 
 const SOURCE: LogSource = {

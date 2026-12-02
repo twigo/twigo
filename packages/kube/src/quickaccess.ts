@@ -4,6 +4,7 @@ import {
   ListView,
   lowerAscii,
   isRefused,
+  listQuery,
   showsRows,
   toIpcError,
   type Backend,
@@ -390,21 +391,17 @@ export function resourceProvider(
         filter,
       );
       const snapshot = await firstRows(
-        new ListView(backend, frames, {
-          space: space.id,
-          gvr: PODS,
-          namespaced: true,
-          namespaces: [...spaces.state(space.id).namespaces],
-          labelSelector: null,
-          fieldSelector: null,
-          owners: null,
-          text: filter.trim() === "" ? null : filter.trim(),
-          columns: null,
-          sort: null,
-          countBy: null,
-          groupBy: null,
-          values: null,
-        }),
+        new ListView(
+          backend,
+          frames,
+          listQuery({
+            space: space.id,
+            gvr: PODS,
+            namespaced: true,
+            namespaces: [...spaces.state(space.id).namespaces],
+            text: filter.trim() === "" ? null : filter.trim(),
+          }),
+        ),
       );
       const at = (column: string | undefined) =>
         snapshot.columns.findIndex((candidate) => candidate.name === column);

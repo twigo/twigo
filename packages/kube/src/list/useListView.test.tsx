@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
+  listQuery,
   type Backend,
   type ListBatch,
   type ListQuery,
@@ -18,21 +19,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const PODS: ListQuery = {
+const PODS = listQuery({
   space: "prod-eu",
   gvr: { group: "", version: "v1", resource: "pods" },
   namespaced: true,
-  namespaces: [],
-  labelSelector: null,
-  fieldSelector: null,
-  owners: null,
-  text: null,
-  columns: null,
-  sort: null,
-  countBy: null,
-  groupBy: null,
-  values: null,
-};
+});
 
 function batch(metrics: ListBatch["metrics"], view = 0, seq = 1): ListBatch {
   return {

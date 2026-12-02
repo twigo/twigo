@@ -1,4 +1,9 @@
-import { IpcError, ListView, type ListSnapshot } from "@twigo/protocol";
+import {
+  IpcError,
+  ListView,
+  listQuery,
+  type ListSnapshot,
+} from "@twigo/protocol";
 import {
   filtered,
   type PickSource,
@@ -33,21 +38,17 @@ export function comparisons(
     const text = filter.trim();
     const rows = (namespaces: readonly string[]): Promise<ListSnapshot> =>
       firstRows(
-        new ListView(backend, frames, {
-          space: object.space,
-          gvr: object.gvr,
-          namespaced,
-          namespaces: [...namespaces],
-          labelSelector: null,
-          fieldSelector: null,
-          owners: null,
-          text: text === "" ? null : text,
-          columns: null,
-          sort: null,
-          countBy: null,
-          groupBy: null,
-          values: null,
-        }),
+        new ListView(
+          backend,
+          frames,
+          listQuery({
+            space: object.space,
+            gvr: object.gvr,
+            namespaced,
+            namespaces: [...namespaces],
+            text: text === "" ? null : text,
+          }),
+        ),
       );
     let snapshot = await rows([]);
     let notice: string | undefined;

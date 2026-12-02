@@ -11,8 +11,8 @@ import { Columns3 } from "lucide-react";
 import {
   isHelmList,
   isRefused,
+  listQuery,
   showsRows,
-  type ListQuery,
   type Resource,
   type Row,
   type RowGroup,
@@ -144,22 +144,20 @@ function Grid({
   const choices = Object.fromEntries(
     Object.entries(preset.columns).filter(([name]) => !known.has(name)),
   );
-  const query: ListQuery = {
+  const query = listQuery({
     space: input.space,
     gvr,
     namespaced: resource.namespaced,
     namespaces: [...namespacesOf(spaces, input)],
-    labelSelector: input.labels ?? null,
-    fieldSelector: null,
-    owners: null,
+    labelSelector: input.labels,
     text: text === "" ? null : text,
     // Without a text the choices change no rows, so they stay out of the
     // query and a column toggle does not change the view, and the filter never
     // reads a column of a measure's kind, so once a list of the kind has
     // said which those are, their choices stay out too.
     columns: text !== "" && Object.keys(choices).length > 0 ? choices : null,
-    sort: states.sort(uri) ?? null,
-    countBy: countBy ?? null,
+    sort: states.sort(uri),
+    countBy,
     groupBy: preset.group
       ? { column: preset.group, collapsed: [...collapsed].sort() }
       : null,
@@ -167,7 +165,7 @@ function Grid({
       countBy && health?.values
         ? { column: countBy, values: [...health.values] }
         : null,
-  };
+  });
   const {
     snapshot,
     flash,

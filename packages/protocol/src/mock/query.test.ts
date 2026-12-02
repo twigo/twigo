@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { Cell, Column, ListQuery } from "../generated";
+import { listQuery } from "../list";
 import CASES from "../query-cases.json";
 import { compileQuery, queryColumns, runQuery, type QueryRow } from "./query";
 
@@ -18,21 +19,13 @@ test("only the choices' own keys count, not Object.prototype's", () => {
     { name: "Name", kind: "string", priority: 0 },
     { name: "constructor", kind: "string", priority: 1 },
   ];
-  const query: ListQuery = {
+  const query = listQuery({
     space: "kind-test",
     gvr: { group: "", version: "v1", resource: "widgets" },
     namespaced: false,
-    namespaces: [],
-    labelSelector: null,
-    fieldSelector: null,
-    owners: null,
     text: "x",
     columns: {},
-    sort: null,
-    countBy: null,
-    groupBy: null,
-    values: null,
-  };
+  });
   const rows: QueryRow[] = [
     {
       id: "w",
@@ -51,22 +44,12 @@ for (const list of CASES.lists) {
   const server = list.columns as Column[];
   for (const { name, query: partial, window, expect: wanted } of list.cases) {
     test(`${list.name}: ${name}`, () => {
-      const query: ListQuery = {
+      const query = listQuery({
         space: CASES.context,
         gvr: { group: "", version: "v1", resource: list.name },
         namespaced: list.namespaced,
-        namespaces: [],
-        labelSelector: null,
-        fieldSelector: null,
-        owners: null,
-        text: null,
-        columns: null,
-        sort: null,
-        countBy: null,
-        groupBy: null,
-        values: null,
         ...(partial as Partial<ListQuery>),
-      };
+      });
       const columns = queryColumns(server, query);
       if ("refused" in wanted) {
         expect(() => compileQuery(query, columns)).toThrow(

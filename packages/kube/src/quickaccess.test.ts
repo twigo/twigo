@@ -1,6 +1,6 @@
 import { act } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { ListView, type ListQuery, type Resource } from "@twigo/protocol";
+import { ListView, listQuery, type Resource } from "@twigo/protocol";
 import { createFrames, createMockBackend } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
@@ -492,21 +492,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const PODS_OF = (namespaces: string[]): ListQuery => ({
-  space: "prod-eu",
-  gvr: PODS,
-  namespaced: true,
-  namespaces,
-  labelSelector: null,
-  fieldSelector: null,
-  owners: null,
-  text: null,
-  columns: null,
-  sort: null,
-  countBy: null,
-  groupBy: null,
-  values: null,
-});
+const PODS_OF = (namespaces: string[]) =>
+  listQuery({ space: "prod-eu", gvr: PODS, namespaced: true, namespaces });
 
 test("the first rows wait for a part that has not listed, and come with the rows of the others when the wait ends", async () => {
   vi.useFakeTimers();

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ListQuery, ObjectParts } from "../generated";
-import { ListView } from "../list";
+import type { ObjectParts } from "../generated";
+import { ListView, listQuery } from "../list";
 import { LogsSession } from "../logs";
 import { ObjectView } from "../object";
 import { ReleaseView } from "../release";
@@ -25,21 +25,11 @@ const POD = (() => {
   if (!found) throw new Error("no running pod");
   return found;
 })();
-const PODS: ListQuery = {
+const PODS = listQuery({
   space: SPACE,
   gvr: { group: "", version: "v1", resource: "pods" },
   namespaced: true,
-  namespaces: [],
-  labelSelector: null,
-  fieldSelector: null,
-  owners: null,
-  text: null,
-  columns: null,
-  sort: null,
-  countBy: null,
-  groupBy: null,
-  values: null,
-};
+});
 const PARTS: ObjectParts = {
   overview: true,
   manifest: true,
