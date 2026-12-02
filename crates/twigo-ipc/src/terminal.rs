@@ -54,9 +54,6 @@ pub enum TerminalKind {
 pub enum ProxyWhy {
     /// Its context was not `read-write` when it started, unlocked included.
     Mode,
-    /// Its context comes from a provider, with no kubeconfig entry to point
-    /// at.
-    Provider,
     /// The admin's policy file says so for its context.
     PolicyFile,
 }

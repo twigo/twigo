@@ -210,7 +210,6 @@ fn beneath(context: &str, planned: &PlannedChange) -> Option<String> {
             Outlived::PolicyFile { file } => format!("{file} no longer sets its mode"),
             Outlived::Kubeconfig => "its kubeconfig's lock goes".to_owned(),
             Outlived::Type => "its kubeconfig's type goes".to_owned(),
-            Outlived::Provider => "its provider's lock goes".to_owned(),
         })
         .collect();
     let then = if unmarked(&view.after) {
@@ -281,7 +280,6 @@ fn why(source: &ModeSource) -> String {
     match source {
         ModeSource::User { .. } => " by your choice".to_owned(),
         ModeSource::Kubeconfig => " as its kubeconfig says".to_owned(),
-        ModeSource::Provider => " as its provider says".to_owned(),
         ModeSource::Environment { environment } => {
             format!(" as {} by default", name(*environment))
         }
@@ -304,7 +302,6 @@ fn why(source: &ModeSource) -> String {
 fn locked_by(source: &LockSource) -> String {
     match source {
         LockSource::Kubeconfig => "its kubeconfig sets".to_owned(),
-        LockSource::Provider => "its provider sets".to_owned(),
         LockSource::Environment { environment } => {
             format!("{} sets by default", name(*environment))
         }
@@ -324,7 +321,7 @@ fn name(environment: Environment) -> &'static str {
 mod tests {
     use twigo_ipc::Lock;
     use twigo_policy::{
-        Audit, Beneath, Choices, Metadata, Policy, PolicyFile, Protection, ProviderLock, TypeLock,
+        Audit, Beneath, Choices, Metadata, Policy, PolicyFile, Protection, TypeLock,
     };
 
     use super::*;
@@ -491,37 +488,15 @@ mod tests {
         let mark = |environment| Change::Type {
             environment: Some(environment),
         };
-        let provided = Metadata {
-            provider: Some(ProviderLock::Guarded),
-            ..Metadata::default()
-        };
         let locked = Metadata {
             read_only: true,
             ..Metadata::default()
         };
         assert_eq!(
-            said(provided, mark(Environment::Development)),
-            [
-                "It stays guarded as its provider says.",
-                "When its provider's lock goes, it will be read-write.",
-            ]
-        );
-        assert_eq!(
             said(locked, Change::Type { environment: None }),
             [
                 "It stays read-only as its kubeconfig says.",
                 "When its kubeconfig's lock goes, its first write or exec asks what kind-a is.",
-            ]
-        );
-        let both = Metadata {
-            provider: Some(ProviderLock::Guarded),
-            ..locked
-        };
-        assert_eq!(
-            said(both, mark(Environment::Development)),
-            [
-                "It stays read-only as its kubeconfig says.",
-                "When its kubeconfig's lock goes and its provider's lock goes, it will be read-write.",
             ]
         );
         let production = Metadata {
@@ -625,19 +600,12 @@ mod tests {
             .collect();
         let mut metadata = Vec::new();
         for read_only in [false, true] {
-            for provider in [
-                None,
-                Some(ProviderLock::Guarded),
-                Some(ProviderLock::ReadOnly),
-            ] {
-                for environment in [None, Some(TypeLock::Production), Some(TypeLock::Staging)] {
-                    metadata.push(Metadata {
-                        read_only,
-                        provider,
-                        environment,
-                        ..Metadata::default()
-                    });
-                }
+            for environment in [None, Some(TypeLock::Production), Some(TypeLock::Staging)] {
+                metadata.push(Metadata {
+                    read_only,
+                    environment,
+                    ..Metadata::default()
+                });
             }
         }
         let unmarked = |access: &ContextAccess| access.source == ModeSource::Unmarked;

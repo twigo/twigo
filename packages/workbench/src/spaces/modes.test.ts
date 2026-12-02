@@ -117,9 +117,6 @@ test("each source is named in words", () => {
   expect(over({ mode: "read-only", source: { kind: "kubeconfig" } })).toBe(
     "You set this, over its kubeconfig's read-only.",
   );
-  expect(over({ mode: "read-only", source: { kind: "provider" } })).toBe(
-    "You set this, over its provider's read-only.",
-  );
   expect(
     over({
       mode: "guarded",
@@ -127,7 +124,6 @@ test("each source is named in words", () => {
     }),
   ).toBe("You set this, over the guarded default for Staging.");
   expect(describeSource({ kind: "kubeconfig" })).toContain("twigo.readOnly");
-  expect(describeSource({ kind: "provider" })).toContain("provider");
   expect(describeSource({ kind: "environment", environment: "staging" })).toBe(
     "The default for Staging.",
   );

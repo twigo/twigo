@@ -67,14 +67,12 @@ pub enum ModeSource {
     /// policy file's does, quoting nothing of it.
     ProtectionUnreadable { file: String, reason: String },
     /// The person's choice for this context, through a confirmed command.
-    /// `overrides` is the lock it sets aside: what the kubeconfig, the
-    /// provider or the type would give, where that is stricter.
+    /// `overrides` is the lock it sets aside: what the kubeconfig or the type
+    /// would give, where that is stricter.
     User { overrides: Option<Lock> },
     /// `twigo.readOnly` in its kubeconfig metadata with any value but
     /// `false`, the strictest of the locks.
     Kubeconfig,
-    /// Its catalog provider's lock, the strictest of the locks.
-    Provider,
     /// The default of its environment type, the strictest of the locks.
     Environment { environment: Environment },
     /// Nothing marks it: no type, no lock and no choice. It is `guarded`
@@ -82,8 +80,8 @@ pub enum ModeSource {
     Unmarked,
 }
 
-/// A mode that a kubeconfig, a provider or a type gives, which can only
-/// tighten a context.
+/// A mode that a kubeconfig or a type gives, which can only tighten a
+/// context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Lock {
@@ -100,7 +98,6 @@ pub struct Lock {
 )]
 pub enum LockSource {
     Kubeconfig,
-    Provider,
     Environment { environment: Environment },
 }
 
@@ -227,7 +224,6 @@ fn write_source(f: &mut fmt::Formatter<'_>, source: &ModeSource) -> fmt::Result 
         }
         ModeSource::User { .. } => write!(f, " by your choice"),
         ModeSource::Kubeconfig => write!(f, " by its kubeconfig"),
-        ModeSource::Provider => write!(f, " by its provider"),
         ModeSource::Environment { environment } => {
             write!(f, " as {environment:?} by default")
         }

@@ -108,8 +108,8 @@ pub enum Entry<'a> {
     /// cannot go on from (`fatal`).
     Relocked { context: &'a str, by: &'a str },
     /// What the catalog says of a context changed its mode, its source or
-    /// its type, with no command: its kubeconfig was edited, its provider's
-    /// lock came or went, or a source listed it or stopped listing it.
+    /// its type, with no command: its kubeconfig was edited, or a source
+    /// listed it or stopped listing it.
     Catalog {
         context: &'a str,
         before: &'a ContextAccess,

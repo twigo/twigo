@@ -4,8 +4,7 @@ use std::sync::Arc;
 use twigo_ipc::{BlockReason, ContextAccess, Environment, Friction, Mode, ModeSource};
 use twigo_policy::friction::{self, Risk};
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Metadata, Policy, PolicyFile, Protection, ProviderLock,
-    Refused, TypeLock,
+    Actor, Attributes, Audit, Change, Metadata, Policy, PolicyFile, Protection, Refused, TypeLock,
 };
 
 const UNREADABLE: &str = r#"{"version": 1, "modes": {"kind-a": "read-write"}, "environments": {"kind-typed": "development"}, "unlocks": {}}"#;
@@ -346,74 +345,65 @@ fn after_a_start_over_only_an_admin_s_entry_leaves_a_context_read_write_and_no_w
     let (mut checked, mut read_write, mut unmarked) = (0, 0, 0);
     for (index, file) in files.iter().enumerate() {
         for read_only in [false, true] {
-            for provider in [
-                None,
-                Some(ProviderLock::Guarded),
-                Some(ProviderLock::ReadOnly),
-            ] {
-                for environment in [None, Some(TypeLock::Production), Some(TypeLock::Staging)] {
-                    let metadata = Metadata {
-                        read_only,
-                        provider,
-                        environment,
-                        ..Metadata::default()
-                    };
-                    let path = dir
-                        .path()
-                        .join(format!("protection-{index}-{checked}.json"));
-                    std::fs::write(&path, UNREADABLE).unwrap();
-                    let policy = Policy::new(
-                        file.clone(),
-                        move |_| Some(metadata),
-                        Protection::read(&path),
-                        Audit::off(),
-                    );
-                    let verdicts = |policy: &Policy| {
-                        ACTORS
-                            .iter()
-                            .flat_map(|actor| {
-                                risks.iter().map(|risk| unasked(policy, *actor, risk))
-                            })
-                            .collect::<Vec<_>>()
-                    };
-                    let before = verdicts(&policy);
-                    policy.start_over(&typed()).unwrap();
-                    let after = verdicts(&policy);
-                    let access = policy.access("kind-a");
-                    let case = format!("{index} {metadata:?}: {access:?}");
-                    assert!(!unread(&access), "{case}");
-                    for (before, after) in before.iter().zip(&after) {
-                        assert!(!after || *before, "{case}");
-                    }
-                    if access.mode == Mode::ReadWrite {
-                        assert!(
-                            matches!(
-                                access.source,
-                                ModeSource::PolicyFile {
-                                    pattern: Some(_),
-                                    ..
-                                }
-                            ),
-                            "{case}"
-                        );
-                        read_write += 1;
-                    }
-                    if access.source == ModeSource::Unmarked {
-                        for actor in ACTORS {
-                            for attributes in [write(), exec()] {
-                                let refused =
-                                    policy.authorize("kind-a", &attributes, actor).unwrap_err();
-                                assert_eq!(refused.reason, BlockReason::Unmarked, "{case}");
-                            }
-                        }
-                        unmarked += 1;
-                    }
-                    checked += 1;
+            for environment in [None, Some(TypeLock::Production), Some(TypeLock::Staging)] {
+                let metadata = Metadata {
+                    read_only,
+                    environment,
+                    ..Metadata::default()
+                };
+                let path = dir
+                    .path()
+                    .join(format!("protection-{index}-{checked}.json"));
+                std::fs::write(&path, UNREADABLE).unwrap();
+                let policy = Policy::new(
+                    file.clone(),
+                    move |_| Some(metadata),
+                    Protection::read(&path),
+                    Audit::off(),
+                );
+                let verdicts = |policy: &Policy| {
+                    ACTORS
+                        .iter()
+                        .flat_map(|actor| risks.iter().map(|risk| unasked(policy, *actor, risk)))
+                        .collect::<Vec<_>>()
+                };
+                let before = verdicts(&policy);
+                policy.start_over(&typed()).unwrap();
+                let after = verdicts(&policy);
+                let access = policy.access("kind-a");
+                let case = format!("{index} {metadata:?}: {access:?}");
+                assert!(!unread(&access), "{case}");
+                for (before, after) in before.iter().zip(&after) {
+                    assert!(!after || *before, "{case}");
                 }
+                if access.mode == Mode::ReadWrite {
+                    assert!(
+                        matches!(
+                            access.source,
+                            ModeSource::PolicyFile {
+                                pattern: Some(_),
+                                ..
+                            }
+                        ),
+                        "{case}"
+                    );
+                    read_write += 1;
+                }
+                if access.source == ModeSource::Unmarked {
+                    for actor in ACTORS {
+                        for attributes in [write(), exec()] {
+                            let refused =
+                                policy.authorize("kind-a", &attributes, actor).unwrap_err();
+                            assert_eq!(refused.reason, BlockReason::Unmarked, "{case}");
+                        }
+                    }
+                    unmarked += 1;
+                }
+                checked += 1;
             }
         }
     }
-    assert_eq!((checked, read_write, unmarked), (5 * 2 * 3 * 3, 18, 1));
+    assert_eq!((checked, read_write, unmarked), (5 * 2 * 3, 6, 1));
 }
 
 #[test]

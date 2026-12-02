@@ -24,7 +24,6 @@ test.each<ModeSource>([
   { kind: "environment", environment: "production" },
   { kind: "user", overrides: null },
   { kind: "kubeconfig" },
-  { kind: "provider" },
 ])(
   "a lock set by %o may be lifted, and the button plans the unlock of that context",
   (source) => {

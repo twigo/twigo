@@ -28,23 +28,6 @@ pub const UNLOCK: SignedDuration = SignedDuration::from_mins(15);
 /// the UI hears.
 const RELOCK_CHECK: Duration = Duration::from_secs(30);
 
-/// What a provider can lock a context to: a lock only tightens, so it never
-/// says `read-write`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProviderLock {
-    Guarded,
-    ReadOnly,
-}
-
-impl ProviderLock {
-    fn mode(self) -> Mode {
-        match self {
-            ProviderLock::Guarded => Mode::Guarded,
-            ProviderLock::ReadOnly => Mode::ReadOnly,
-        }
-    }
-}
-
 /// What a kubeconfig's `twigo.environment` can lock a context to: a type
 /// there only tightens, so Development and Local say nothing (D16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,8 +60,6 @@ impl TypeLock {
 pub struct Metadata {
     /// `twigo.readOnly` in its kubeconfig, a lock to `read-only`.
     pub read_only: bool,
-    /// What its provider locks it to; kubeconfig contexts have none.
-    pub provider: Option<ProviderLock>,
     /// The type its kubeconfig locks it to.
     pub environment: Option<TypeLock>,
     /// Changes when what it connects to does, or what its kubeconfig says of
@@ -133,18 +114,15 @@ pub struct Beneath {
 }
 
 /// A lock that can go while the person's mode and type stay: an edit of the
-/// admin's file or of a kubeconfig takes it away, or the provider lifts it.
+/// admin's file or of a kubeconfig takes it away.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outlived {
     /// The admin's policy file sets the context's mode.
-    PolicyFile {
-        file: String,
-    },
+    PolicyFile { file: String },
     /// Its kubeconfig's `twigo.readOnly`.
     Kubeconfig,
     /// Its kubeconfig's `twigo.environment`, where that locks.
     Type,
-    Provider,
 }
 
 impl PlannedChange {
@@ -431,7 +409,6 @@ impl Policy {
                 Outlived::PolicyFile { .. } => file = None,
                 Outlived::Kubeconfig => metadata.read_only = false,
                 Outlived::Type => metadata.environment = None,
-                Outlived::Provider => metadata.provider = None,
             }
         }
         self.resolved_as(held, context, Some(metadata), now, file)
@@ -663,8 +640,7 @@ impl Policy {
         };
         let kubeconfig = metadata.read_only.then_some(Outlived::Kubeconfig);
         let environment = metadata.environment.map(|_| Outlived::Type);
-        let provider = metadata.provider.map(|_| Outlived::Provider);
-        [file, kubeconfig, environment, provider]
+        [file, kubeconfig, environment]
             .into_iter()
             .flatten()
             .collect()
@@ -1035,18 +1011,13 @@ fn unlocked_until(now: Timestamp, length: SignedDuration) -> Timestamp {
     now.saturating_add(length).unwrap_or(Timestamp::MAX)
 }
 
-/// The strictest of what the kubeconfig, the provider and the type lock the
-/// context to; of equal ones the kubeconfig's, then the provider's, then the
-/// type's.
+/// The strictest of what the kubeconfig and the type lock the context to; of
+/// equal ones the kubeconfig's.
 fn strictest(metadata: &Metadata, environment: Option<Environment>) -> Option<Lock> {
     let locks = [
         metadata.read_only.then_some(Lock {
             mode: Mode::ReadOnly,
             source: LockSource::Kubeconfig,
-        }),
-        metadata.provider.map(|provider| Lock {
-            mode: provider.mode(),
-            source: LockSource::Provider,
         }),
         environment.map(|environment| Lock {
             mode: default_mode(environment),
@@ -1062,7 +1033,6 @@ fn strictest(metadata: &Metadata, environment: Option<Environment>) -> Option<Lo
 fn mode_source(source: LockSource) -> ModeSource {
     match source {
         LockSource::Kubeconfig => ModeSource::Kubeconfig,
-        LockSource::Provider => ModeSource::Provider,
         LockSource::Environment { environment } => ModeSource::Environment { environment },
     }
 }

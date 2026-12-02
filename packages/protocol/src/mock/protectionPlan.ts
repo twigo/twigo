@@ -294,8 +294,6 @@ function why(source: ModeSource): string {
       return " by your choice";
     case "kubeconfig":
       return " as its kubeconfig says";
-    case "provider":
-      return " as its provider says";
     case "environment":
       return ` as ${ENVIRONMENT_NAME[source.environment]} by default`;
     case "unmarked":
@@ -316,8 +314,6 @@ function lockedBy(source: LockSource): string {
   switch (source.kind) {
     case "kubeconfig":
       return "its kubeconfig sets";
-    case "provider":
-      return "its provider sets";
     case "environment":
       return `${ENVIRONMENT_NAME[source.environment]} sets by default`;
   }

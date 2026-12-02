@@ -40,7 +40,7 @@ pub(crate) fn start_over(core: &Core) -> Result<Planned, IpcError> {
         destructive: false,
         consequences: vec![
             moves,
-            "Every context you marked before asks again: one that an admin's policy file, its kubeconfig or its provider locks keeps that lock, and any other asks what it is before its first write or exec.".to_owned(),
+            "Every context you marked before asks again: one that an admin's policy file or its kubeconfig locks keeps that lock, and any other asks what it is before its first write or exec.".to_owned(),
         ],
         affected: Vec::new(),
         command_line: None,

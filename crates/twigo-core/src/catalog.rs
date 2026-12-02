@@ -151,7 +151,6 @@ impl Contexts {
 fn metadata(context: &kubeconfig::Context, revision: u64) -> Metadata {
     Metadata {
         read_only: context.read_only,
-        provider: None,
         environment: context.environment.and_then(TypeLock::of),
         connection: context.fingerprint.value(),
         revision,

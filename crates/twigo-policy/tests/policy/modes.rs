@@ -6,12 +6,11 @@ use twigo_ipc::{BlockReason, Environment, Friction, Lock, LockSource, Mode, Mode
 use twigo_policy::friction::friction;
 use twigo_policy::{
     Actor, Attributes, Audit, Change, Choices, Gate, Metadata, Policy, PolicyFile, Protection,
-    ProviderLock, Refused, TypeLock,
+    Refused, TypeLock,
 };
 
 const NOTHING: Metadata = Metadata {
     read_only: false,
-    provider: None,
     environment: None,
     connection: 0,
     revision: 0,
@@ -211,60 +210,30 @@ fn the_policy_file_comes_before_the_person_s_choice_and_that_before_any_lock() {
 }
 
 #[test]
-fn the_strictest_lock_wins_and_of_equal_ones_the_kubeconfig_s_then_the_provider_s() {
+fn the_strictest_lock_wins_and_of_equal_ones_the_kubeconfig_s() {
     let (production, staging) = (Some(TypeLock::Production), Some(TypeLock::Staging));
     let environment = |environment| ModeSource::Environment { environment };
     let cases = [
-        (true, None, None, Mode::ReadOnly, ModeSource::Kubeconfig),
+        (true, None, Mode::ReadOnly, ModeSource::Kubeconfig),
+        (true, production, Mode::ReadOnly, ModeSource::Kubeconfig),
+        (true, staging, Mode::ReadOnly, ModeSource::Kubeconfig),
         (
             false,
-            Some(ProviderLock::Guarded),
-            None,
-            Mode::Guarded,
-            ModeSource::Provider,
-        ),
-        (
-            false,
-            Some(ProviderLock::Guarded),
             production,
             Mode::ReadOnly,
             environment(Environment::Production),
         ),
         (
             false,
-            Some(ProviderLock::Guarded),
-            staging,
-            Mode::Guarded,
-            ModeSource::Provider,
-        ),
-        (
-            false,
-            Some(ProviderLock::ReadOnly),
-            production,
-            Mode::ReadOnly,
-            ModeSource::Provider,
-        ),
-        (
-            true,
-            Some(ProviderLock::ReadOnly),
-            production,
-            Mode::ReadOnly,
-            ModeSource::Kubeconfig,
-        ),
-        (true, None, staging, Mode::ReadOnly, ModeSource::Kubeconfig),
-        (
-            false,
-            None,
             staging,
             Mode::Guarded,
             environment(Environment::Staging),
         ),
-        (false, None, None, Mode::Guarded, ModeSource::Unmarked),
+        (false, None, Mode::Guarded, ModeSource::Unmarked),
     ];
-    for (read_only, provider, environment, mode, source) in cases {
+    for (read_only, environment, mode, source) in cases {
         let policy = with_metadata(Metadata {
             read_only,
-            provider,
             environment,
             ..NOTHING
         });
@@ -272,7 +241,7 @@ fn the_strictest_lock_wins_and_of_equal_ones_the_kubeconfig_s_then_the_provider_
         assert_eq!(
             (access.mode, &access.source),
             (mode, &source),
-            "{read_only} {provider:?} {environment:?}"
+            "{read_only} {environment:?}"
         );
     }
 }
@@ -897,10 +866,6 @@ fn a_lasting_change_asks_for_the_name_where_any_set_of_the_locks_that_can_go_sho
         file,
         |context| {
             Some(match context {
-                "provided" => Metadata {
-                    provider: Some(ProviderLock::Guarded),
-                    ..NOTHING
-                },
                 "production" => Metadata {
                     environment: Some(TypeLock::Production),
                     ..NOTHING
@@ -939,8 +904,6 @@ fn a_lasting_change_asks_for_the_name_where_any_set_of_the_locks_that_can_go_sho
     let clear_mode = Change::Mode { mode: None };
     let clear_type = Change::Type { environment: None };
     let asks = [
-        ("provided", mark(Environment::Development), true),
-        ("provided", mark(Environment::Staging), false),
         ("locked-production", mark(Environment::Staging), true),
         ("locked-production", mark(Environment::Production), false),
         ("production", clear_mode, true),
