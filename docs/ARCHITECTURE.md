@@ -2696,6 +2696,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
       An unmarked ask answered with a type has no `approval` line, only the `protection` line of the change it made (below), and one denied is noted `denied` as any other.
       An answer counts only when its waiting request takes it: one that comes after the request went, or after its process ended, is refused and grants nothing, and the window gets the withdrawal.
     - Terminals get only "once" and "for 15 minutes", because a terminal's token lives as long as the shell, and only terminals are offered "for 15 minutes".
+      The policy decides both whom "for 15 minutes" is offered to and what it covers (`Policy::lasting`), and mints both approvals, so the broker only asks it.
       Agents may use the scope "this process" for the rest of one run, except for deletes, which comes with them (M3).
   - For agents, the Rule of Two (6.6) also applies in `read-write` contexts: after untrusted content, their writes, exec-class requests and Secret reads go to the broker one call at a time.
   - The proxy has its own cap on concurrent streams per context (default 16, 3.2).

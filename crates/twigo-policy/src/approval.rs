@@ -2,9 +2,13 @@
 //! proxy (ARCHITECTURE 6.4): the approval a request carries as an extension,
 //! which the gate reads with its attributes.
 //!
-//! Only the approval broker in `twigo-core` constructs one, for a request
-//! whose ask the person answered or that a grant they gave covers: anything
-//! else that attached one would go around the person.
+//! Only the policy constructs one, through
+//! [`Policy::once`](crate::Policy::once) and
+//! [`Policy::lasting`](crate::Policy::lasting), which decides who is offered
+//! a lasting one and what it covers. The approval broker in `twigo-core`
+//! calls them for a request whose ask the person answered or that a grant
+//! they gave covers; anything else that attached one would go around the
+//! person, and any holder of the policy can still call them.
 
 use jiff::Timestamp;
 use twigo_ipc::RequestClass;
@@ -35,7 +39,7 @@ enum Scope {
 
 impl Approval {
     /// The person allowed exactly this request.
-    pub fn once(context: &str, actor: Actor, attributes: &Attributes) -> Self {
+    pub(crate) fn once(context: &str, actor: Actor, attributes: &Attributes) -> Self {
         Self {
             context: context.to_owned(),
             actor,
@@ -49,7 +53,7 @@ impl Approval {
 
     /// The person allowed the process's writes and exec on the context until
     /// `until`, deletes and evictions excepted.
-    pub fn until(context: &str, actor: Actor, until: Timestamp) -> Self {
+    pub(crate) fn until(context: &str, actor: Actor, until: Timestamp) -> Self {
         Self {
             context: context.to_owned(),
             actor,

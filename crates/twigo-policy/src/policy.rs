@@ -23,6 +23,9 @@ use crate::{
 /// How long an unlock lasts.
 pub const UNLOCK: SignedDuration = SignedDuration::from_mins(15);
 
+/// How long a lasting approval lets a terminal's writes and exec through.
+pub const LASTING: SignedDuration = SignedDuration::from_mins(15);
+
 /// How long a relock may lag behind its time while the machine sleeps, as
 /// timers stop with it. The gate reads the clock, so this delays only what
 /// the UI hears.
@@ -504,6 +507,32 @@ impl Policy {
         );
         self.decide(context, access, attributes, actor, Some(&exact))
             .is_ok()
+    }
+
+    /// The person's approval of exactly `actor`'s request of `attributes` on
+    /// `context`: "once".
+    pub fn once(&self, context: &str, actor: Actor, attributes: &Attributes) -> Approval {
+        Approval::once(context, actor, attributes)
+    }
+
+    /// The lasting approval a person may give from `from` on to `actor`'s ask
+    /// on `context`, where `deletes` says that its request deletes and
+    /// `unmarked` that nobody has said what the context is: it lets every
+    /// write and exec of `actor` on `context` through for [`LASTING`], but
+    /// what deletes. Only a terminal is offered one, as its token lives as
+    /// long as its shell; never for a request that deletes, which asks each
+    /// time, and never on a context nobody marked, which that ask asks about.
+    pub fn lasting(
+        &self,
+        context: &str,
+        actor: Actor,
+        deletes: bool,
+        unmarked: bool,
+        from: Timestamp,
+    ) -> Option<Approval> {
+        let offered = actor == Actor::Terminal && !deletes && !unmarked;
+        let until = from.saturating_add(LASTING).unwrap_or(Timestamp::MAX);
+        offered.then(|| Approval::until(context, actor, until))
     }
 
     /// [`Policy::authorize`], for clients built for `connection`, of a

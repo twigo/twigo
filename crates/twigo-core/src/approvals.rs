@@ -2,8 +2,9 @@
 //! the policy proxy in a `guarded` context waits while the window its token
 //! names asks the person, and goes on with the approval they gave, which the
 //! gate in the actor's clients reads. A terminal gets "once" and "for 15
-//! minutes"; every delete asks, with the context's name typed. A window that
-//! follows no asks, or a process with none, is denied at once.
+//! minutes", which the policy offers and mints; every delete asks, with the
+//! context's name typed. A window that follows no asks, or a process with
+//! none, is denied at once.
 //!
 //! On a context nobody marked the ask is what the context is: the type the
 //! person answers marks it, and the request meets the gate anew.
@@ -21,14 +22,12 @@ use twigo_ipc::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, ApprovalId,
     BlockReason, Blocked, Environment, ErrorCode, IpcError, Mode, ModeSource,
 };
-use twigo_policy::{Actor, Approval, Attributes, Entry, Policy};
+use twigo_policy::{Actor, Approval, Attributes, Entry, LASTING, Policy};
 
 use crate::catalog::Contexts;
 use crate::errors;
 use crate::proxy::{Changes, Digest, Holder};
 
-/// How long an answer of "lasting" holds.
-const LASTING: SignedDuration = SignedDuration::from_mins(15);
 /// How long one answer covers a request's repeats: kubectl repeats a refused
 /// upgrade over SPDY after WebSocket, and a write after each `429`, for up
 /// to about 10 s ([`checkWait`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/client-go/rest/with_retry.go#L309-L318)).
@@ -99,9 +98,9 @@ struct Audited {
 enum Resolution {
     Denied,
     Once,
-    /// A grant "for 15 minutes" until then covers it: the person's answer to
-    /// it, or to another ask of its process on its context.
-    Granted(Timestamp),
+    /// A grant "for 15 minutes" covers it with this approval: the person's
+    /// answer to it, or to another ask of its process on its context.
+    Granted(Approval),
     /// The window that would answer went.
     Nobody,
     /// The person said what the context is: its request meets the gate
@@ -113,7 +112,7 @@ enum Resolution {
 /// comes from and its connection stay what they were: a change that went
 /// back again ends it too.
 struct Grant {
-    until: Timestamp,
+    approval: Approval,
     mode: Mode,
     source: ModeSource,
     connection: u64,
@@ -218,7 +217,7 @@ impl Approvals {
                 }
                 Some(Cover::Once { .. }) | None => {}
             }
-            if let Some(approval) = self.lasting(&state, holder, delete) {
+            if let Some(approval) = self.lasting(&state, holder, attributes) {
                 return Outcome::Approved {
                     approval,
                     once: None,
@@ -246,7 +245,7 @@ impl Approvals {
             }
             // A grant given while the detail was read found no ask of this
             // request to spare.
-            if let Some(approval) = self.lasting(&state, holder, delete) {
+            if let Some(approval) = self.lasting(&state, holder, attributes) {
                 return Outcome::Approved {
                     approval,
                     once: None,
@@ -265,8 +264,10 @@ impl Approvals {
                 impersonate: asking.impersonate.clone(),
                 detail,
                 typed: delete && !unmarked,
-                lasting_minutes: (!delete && !unmarked && holder.actor == Actor::Terminal)
-                    .then_some(LASTING.as_mins() as u32),
+                lasting_minutes: self
+                    .policy
+                    .lasting(context, holder.actor, delete, unmarked, Timestamp::now())
+                    .map(|_| LASTING.as_mins() as u32),
                 unmarked,
             };
             let told = state.followers.get_mut(&window).is_some_and(|follower| {
@@ -350,7 +351,7 @@ impl Approvals {
                 Outcome::Denied(message)
             }
             Resolution::Once => {
-                let approval = Approval::once(context, holder.actor, attributes);
+                let approval = self.policy.once(context, holder.actor, attributes);
                 let id = state.onces;
                 state.onces += 1;
                 let cover = Cover::Once {
@@ -364,8 +365,8 @@ impl Approvals {
                     once: Some(Once::taken(self, asking.repeat, id)),
                 }
             }
-            Resolution::Granted(until) => Outcome::Approved {
-                approval: Approval::until(context, holder.actor, until),
+            Resolution::Granted(approval) => Outcome::Approved {
+                approval,
                 once: None,
             },
             Resolution::Nobody => {
@@ -392,18 +393,19 @@ impl Approvals {
     }
 
     /// What a grant "for 15 minutes" of the request's process on its context
-    /// lets through now, but a delete.
-    fn lasting(&self, state: &State, holder: &Holder, delete: bool) -> Option<Approval> {
+    /// lets through now: what its approval covers.
+    fn lasting(&self, state: &State, holder: &Holder, attributes: &Attributes) -> Option<Approval> {
         let context = holder.context.as_str();
         let grant = state.grants.get(&(holder.process, context.to_owned()))?;
-        (!delete && self.holds(context, grant))
-            .then(|| Approval::until(context, holder.actor, grant.until))
+        let covers = grant
+            .approval
+            .covers(context, holder.actor, attributes, Timestamp::now());
+        (covers && self.holds(context, grant)).then(|| grant.approval.clone())
     }
 
     fn holds(&self, context: &str, grant: &Grant) -> bool {
         let access = self.policy.access(context);
-        Timestamp::now() < grant.until
-            && self.policy.changes_of(context) == grant.changes
+        self.policy.changes_of(context) == grant.changes
             && self.policy.revision(context) == grant.revision
             && access.mode == grant.mode
             && access.source == grant.source
@@ -452,6 +454,15 @@ impl Approvals {
             return Err(self.gone(state, answer.id, &pending.window, &pending.audited));
         }
         let ask = &pending.ask;
+        let lasting = match answer.answer {
+            ApprovalAnswer::Lasting => {
+                let (actor, now) = (pending.audited.actor, Timestamp::now());
+                let (deletes, unmarked) = (pending.delete, ask.unmarked);
+                self.policy
+                    .lasting(&ask.context, actor, deletes, unmarked, now)
+            }
+            _ => None,
+        };
         if answer.answer != ApprovalAnswer::Deny
             && ask.typed
             && answer.typed.as_deref() != Some(ask.context.as_str())
@@ -477,7 +488,7 @@ impl Approvals {
                     format!("{} is marked already: allow or deny", ask.context),
                 ));
             }
-            ApprovalAnswer::Lasting if ask.lasting_minutes.is_none() => {
+            ApprovalAnswer::Lasting if lasting.is_none() => {
                 return Err(IpcError::new(
                     ErrorCode::ApprovalOnceOnly,
                     "this can be allowed only once: only a terminal's writes and exec can be allowed for a while, and never a delete",
@@ -489,19 +500,16 @@ impl Approvals {
             ApprovalAnswer::Deny | ApprovalAnswer::Once | ApprovalAnswer::Lasting => {}
         }
         let pending = state.asks.remove(&answer.id.0).expect("found above");
-        let (resolution, audited) = match answer.answer {
-            ApprovalAnswer::Deny => (Resolution::Denied, "denied"),
-            ApprovalAnswer::Once => (Resolution::Once, "once"),
-            ApprovalAnswer::Lasting => {
-                let until = Timestamp::now()
-                    .saturating_add(LASTING)
-                    .unwrap_or(Timestamp::MAX);
-                (Resolution::Granted(until), "lasting")
+        let (resolution, audited) = match (answer.answer, lasting) {
+            (ApprovalAnswer::Deny, _) => (Resolution::Denied, "denied"),
+            (ApprovalAnswer::Once, _) => (Resolution::Once, "once"),
+            (ApprovalAnswer::Lasting, Some(approval)) => (Resolution::Granted(approval), "lasting"),
+            (ApprovalAnswer::Lasting, None) | (ApprovalAnswer::Mark { .. }, _) => {
+                unreachable!("answered above")
             }
-            ApprovalAnswer::Mark { .. } => unreachable!("answered above"),
         };
-        let granted = match resolution {
-            Resolution::Granted(until) => Some(until),
+        let granted = match &resolution {
+            Resolution::Granted(approval) => Some(approval.clone()),
             _ => None,
         };
         if pending.resolve.send(resolution).is_err() {
@@ -509,13 +517,13 @@ impl Approvals {
             return Err(self.gone(state, answer.id, &pending.window, &pending.audited));
         }
         let mut ended = Vec::new();
-        if let Some(until) = granted {
+        if let Some(approval) = granted {
             let context = pending.ask.context.as_str();
-            let grant = self.grant(context, pending.connection, until);
+            let grant = self.grant(context, pending.connection, approval.clone());
             state
                 .grants
                 .insert((pending.process, context.to_owned()), grant);
-            ended = Self::granted(&mut state, pending.process, context, until);
+            ended = Self::granted(&mut state, pending.process, context, &approval);
         }
         drop(state);
         self.audit(&pending.audited, audited);
@@ -578,12 +586,12 @@ impl Approvals {
         )
     }
 
-    /// "For 15 minutes" until `until` on `context`, held to what decides it
-    /// now.
-    fn grant(&self, context: &str, connection: u64, until: Timestamp) -> Grant {
+    /// "For 15 minutes" on `context` as `approval` says, held to what decides
+    /// it now.
+    fn grant(&self, context: &str, connection: u64, approval: Approval) -> Grant {
         let access = self.policy.access(context);
         Grant {
-            until,
+            approval,
             mode: access.mode,
             source: access.source,
             connection,
@@ -599,7 +607,7 @@ impl Approvals {
         state: &mut State,
         process: u64,
         context: &str,
-        until: Timestamp,
+        approval: &Approval,
     ) -> Vec<(Audited, &'static str)> {
         let covered: Vec<u32> = state
             .asks
@@ -620,7 +628,8 @@ impl Approvals {
             {
                 state.followers.remove(&other.window);
             }
-            let taken = other.resolve.send(Resolution::Granted(until)).is_ok();
+            let granted = Resolution::Granted(approval.clone());
+            let taken = other.resolve.send(granted).is_ok();
             ended.push((other.audited, if taken { "lasting" } else { "withdrawn" }));
         }
         ended

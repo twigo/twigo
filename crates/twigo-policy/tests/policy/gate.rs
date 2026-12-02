@@ -1338,23 +1338,89 @@ fn approvals_table() -> Vec<Approved> {
 }
 
 /// Each of [`APPROVALS`] for a request read as `attributes` on the context
-/// `c`.
-fn approvals_for(attributes: &Attributes) -> [Option<Approval>; 8] {
+/// `c`, as `policy` mints them.
+fn approvals_for(policy: &Policy, attributes: &Attributes) -> [Option<Approval>; 8] {
     let now = Timestamp::now();
-    let later = now.checked_add(SignedDuration::from_mins(15)).unwrap();
-    let earlier = now.checked_sub(SignedDuration::from_secs(1)).unwrap();
+    let ended = now
+        .checked_sub(SignedDuration::from_mins(15))
+        .and_then(|then| then.checked_sub(SignedDuration::from_secs(1)))
+        .unwrap();
     let mut elsewhere = attributes.clone();
     elsewhere.path.push_str("-other");
+    let lasting = |context, from| {
+        policy
+            .lasting(context, Actor::Terminal, false, false, from)
+            .unwrap()
+    };
     [
         None,
-        Some(Approval::once("c", Actor::Terminal, attributes)),
-        Some(Approval::once("c", Actor::Terminal, &elsewhere)),
-        Some(Approval::once("d", Actor::Terminal, attributes)),
-        Some(Approval::once("c", Actor::Ui, attributes)),
-        Some(Approval::until("c", Actor::Terminal, later)),
-        Some(Approval::until("c", Actor::Terminal, earlier)),
-        Some(Approval::until("d", Actor::Terminal, later)),
+        Some(policy.once("c", Actor::Terminal, attributes)),
+        Some(policy.once("c", Actor::Terminal, &elsewhere)),
+        Some(policy.once("d", Actor::Terminal, attributes)),
+        Some(policy.once("c", Actor::Ui, attributes)),
+        Some(lasting("c", now)),
+        Some(lasting("c", ended)),
+        Some(lasting("d", now)),
     ]
+}
+
+#[test]
+fn a_lasting_approval_is_offered_only_to_a_terminal_s_writes_and_exec_on_a_marked_context() {
+    let policy = policy_in(Mode::Guarded);
+    let now = Timestamp::now();
+    let offered =
+        |actor, deletes, unmarked| policy.lasting("c", actor, deletes, unmarked, now).is_some();
+    assert!(offered(Actor::Terminal, false, false));
+    assert!(!offered(Actor::Ui, false, false));
+    assert!(!offered(Actor::Terminal, true, false));
+    assert!(!offered(Actor::Terminal, false, true));
+}
+
+#[test]
+fn a_lasting_approval_covers_its_terminal_s_writes_and_exec_there_for_15_minutes() {
+    let policy = policy_in(Mode::Guarded);
+    let now = Timestamp::now();
+    let lasting = policy
+        .lasting("c", Actor::Terminal, false, false, now)
+        .unwrap();
+    let until = now.checked_add(SignedDuration::from_mins(15)).unwrap();
+    let last = until.checked_sub(SignedDuration::from_millis(1)).unwrap();
+    for (request, class) in [
+        (
+            Request::patch("/api/v1/namespaces/a/configmaps/c"),
+            RequestClass::Write,
+        ),
+        (
+            Request::post("/api/v1/namespaces/a/pods/p/exec?command=sh"),
+            RequestClass::Exec,
+        ),
+    ] {
+        let covered = Attributes::of(&request.body(()).unwrap());
+        assert_eq!(covered.class, class, "{}", covered.path);
+        for (context, actor, at, covers) in [
+            ("c", Actor::Terminal, now, true),
+            ("c", Actor::Terminal, last, true),
+            ("c", Actor::Terminal, until, false),
+            ("d", Actor::Terminal, now, false),
+            ("c", Actor::Ui, now, false),
+        ] {
+            let what = format!("{} on {context} for {actor:?} at {at}", covered.path);
+            assert_eq!(
+                lasting.covers(context, actor, &covered, at),
+                covers,
+                "{what}"
+            );
+        }
+    }
+    for delete in [
+        Request::delete("/api/v1/namespaces/a/configmaps/c"),
+        Request::post("/api/v1/namespaces/a/pods/p/eviction"),
+    ] {
+        let delete = Attributes::of(&delete.body(()).unwrap());
+        assert!(delete.deletes, "{}", delete.path);
+        let covers = lasting.covers("c", Actor::Terminal, &delete, now);
+        assert!(!covers, "{}", delete.path);
+    }
 }
 
 #[tokio::test]
@@ -1378,7 +1444,7 @@ async fn a_terminal_s_write_and_exec_pass_guarded_only_with_an_approval_that_cov
             served.keep("c", Some(0), "stable.example.com", "v1", Server::Itself);
             let attributes = policy.gate("c", Actor::Terminal).attributes(&sent);
             assert_eq!(attributes.class, row.class, "{} in {column:?}", row.what);
-            let approvals = approvals_for(&attributes);
+            let approvals = approvals_for(&policy, &attributes);
             for ((approval, answer), named) in approvals.into_iter().zip(answers).zip(APPROVALS) {
                 let reached = Arc::new(Mutex::new(0));
                 let server = {
@@ -1473,7 +1539,7 @@ async fn a_relock_stops_an_approved_request_that_waited_below_the_gate() {
     let write = Request::post("/api/v1/namespaces/a/configmaps")
         .body(())
         .unwrap();
-    let approval = Approval::once("c", Actor::Terminal, &Attributes::of(&write));
+    let approval = policy.once("c", Actor::Terminal, &Attributes::of(&write));
     let reached = Arc::new(Mutex::new(0));
     let release = Arc::new(tokio::sync::Notify::new());
     let gate = policy.gate("c", Actor::Terminal);
