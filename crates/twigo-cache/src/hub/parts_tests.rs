@@ -8,7 +8,7 @@ use twigo_ipc::{ErrorCode, Part, PartState, Parts, ViewState};
 use twigo_kube::client::Budgets;
 
 use super::subscription::status;
-use super::tests::{budget, forbidden, pods, query, reach, ready, settle, until, waits_on};
+use super::tests::{budget, forbidden, names, pods, query, reach, ready, settle, until, waits_on};
 use super::*;
 use crate::cluster::{REFUSED_FOR, RESOLVED_FOR};
 use crate::fake::Fake;
@@ -830,7 +830,7 @@ async fn a_namespace_whose_review_does_not_answer_counts_as_allowed_and_the_next
 
 fn connecting(
     fake: &Fake,
-    failure: IpcError,
+    failure: ConnectError,
 ) -> (Hub, Arc<AtomicBool>, Arc<AtomicUsize>, Arc<Clients>) {
     let clients = fake.clients(Budgets::default());
     let down = Arc::new(AtomicBool::new(true));
@@ -845,6 +845,20 @@ fn connecting(
         })
     };
     (Hub::new(connect), down, tries, clients)
+}
+
+fn counting(fake: &Fake) -> (Hub, Arc<AtomicUsize>, Arc<Clients>) {
+    let clients = fake.clients(Budgets::default());
+    let tries = Arc::new(AtomicUsize::new(0));
+    let connect: Connect = {
+        let (tries, clients) = (Arc::clone(&tries), Arc::clone(&clients));
+        Arc::new(move |_context| {
+            tries.fetch_add(1, Ordering::Relaxed);
+            let clients = Arc::clone(&clients);
+            Box::pin(async move { Ok(clients) })
+        })
+    };
+    (Hub::new(connect), tries, clients)
 }
 
 #[tokio::test(start_paused = true)]
@@ -868,7 +882,7 @@ async fn all_namespaces_wait_for_what_does_not_answer_and_never_take_it_for_a_re
         };
         let fake = Fake::default();
         allowed_in_three(&fake);
-        let (hub, down, tries, _clients) = connecting(&fake, error.clone());
+        let (hub, down, tries, _clients) = connecting(&fake, ConnectError::Other(error.clone()));
         down.store(failing == "the clients", Ordering::Relaxed);
         match failing {
             "the cluster-wide review" => {
@@ -918,7 +932,6 @@ async fn all_namespaces_wait_for_what_does_not_answer_and_never_take_it_for_a_re
 #[tokio::test(start_paused = true)]
 async fn all_namespaces_of_rejected_credentials_say_unauthorized_and_wait_for_a_new_subscription() {
     for rejected in [
-        "the clients",
         "the plugin",
         "the cluster-wide review",
         "the namespaces",
@@ -927,9 +940,7 @@ async fn all_namespaces_of_rejected_credentials_say_unauthorized_and_wait_for_a_
         let fake = Fake::default();
         allowed_in_three(&fake);
         fake.state().reviews_take = Duration::from_secs(1);
-        let error = IpcError::new(ErrorCode::CredentialsPluginFailed, "the plugin failed");
-        let (hub, down, tries, clients) = connecting(&fake, error);
-        down.store(rejected == "the clients", Ordering::Relaxed);
+        let (hub, tries, clients) = counting(&fake);
         {
             let mut state = fake.state();
             match rejected {
@@ -972,7 +983,6 @@ async fn all_namespaces_of_rejected_credentials_say_unauthorized_and_wait_for_a_
         let slots = usage.borrow().requests;
         assert_eq!((slots.held, slots.queued), (0, 0), "{rejected}");
 
-        down.store(false, Ordering::Relaxed);
         {
             let mut state = fake.state();
             state.plugin_timed_out = false;
@@ -986,6 +996,151 @@ async fn all_namespaces_of_rejected_credentials_say_unauthorized_and_wait_for_a_
     }
 }
 
+fn not_trusted() -> IpcError {
+    IpcError::new(
+        ErrorCode::CredentialsUntrusted,
+        "Twigo runs aws only once you trust it",
+    )
+}
+
+fn why_clients_wait() -> [(ConnectError, IpcError); 2] {
+    let invalid = IpcError::new(
+        ErrorCode::ContextInvalid,
+        "the certificate-authority file is gone",
+    );
+    [
+        (ConnectError::Untrusted(not_trusted()), not_trusted()),
+        (ConnectError::Other(invalid.clone()), invalid),
+    ]
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_whose_clients_cannot_be_had_says_why_as_an_error_and_connects_once_they_can() {
+    for (cause, error) in why_clients_wait() {
+        let fake = Fake::default();
+        fake.add("pods", Some("a"), "p1");
+        let (hub, down, tries, _clients) = connecting(&fake, cause);
+        let mut pods = hub.rows(query(&["a"])).await.unwrap();
+        let says = ViewState::Error { error };
+        until(&mut pods, |state| *state == says).await;
+
+        sleep(Duration::from_secs(60)).await;
+        assert_eq!(pods.state(), says);
+        let tried = tries.load(Ordering::Relaxed);
+        assert!(
+            tried > 5,
+            "{says:?}: it asks again, with the backoff: {tried}"
+        );
+
+        down.store(false, Ordering::Relaxed);
+        ready(&mut pods).await;
+        assert_eq!(names(&pods), ["p1"], "{says:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_held_anew_while_its_clients_cannot_be_had_says_it_connects_and_tries_at_once() {
+    for (cause, error) in why_clients_wait() {
+        for listed in [false, true] {
+            let fake = Fake::default();
+            fake.add("pods", Some("a"), "p1");
+            let (hub, down, _tries, _clients) = connecting(&fake, cause.clone());
+            let says = ViewState::Error {
+                error: error.clone(),
+            };
+            let mut first = hub.rows(query(&["a"])).await.unwrap();
+            if listed {
+                down.store(false, Ordering::Relaxed);
+                ready(&mut first).await;
+                down.store(true, Ordering::Relaxed);
+                fake.end_watches();
+            }
+            until(&mut first, |state| *state == says).await;
+
+            down.store(false, Ordering::Relaxed);
+            let began = tokio::time::Instant::now();
+            let mut second = hub.rows(query(&["a"])).await.unwrap();
+            let connecting = if listed {
+                ViewState::Relisting
+            } else {
+                ViewState::Connecting { cause: None }
+            };
+            assert_eq!(second.state(), connecting, "{says:?}, listed: {listed}");
+            ready(&mut second).await;
+            assert!(
+                began.elapsed() < Duration::from_millis(500),
+                "{says:?}, listed: {listed}: it tried after {:?}, within the shortest backoff",
+                began.elapsed()
+            );
+            assert_eq!(names(&second), ["p1"]);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_namespaces_whose_clients_cannot_be_had_say_why_as_an_error_and_come_once_they_can() {
+    for (cause, error) in why_clients_wait() {
+        let fake = Fake::default();
+        allowed_in_three(&fake);
+        let (hub, down, tries, _clients) = connecting(&fake, cause);
+        let mut list = hub.rows(query(&[])).await.unwrap();
+        let mut mirror = Mirror::default();
+        let says = ViewState::Error { error };
+        until_shown(&mut list, &mut mirror, |m| m.status.as_ref() == Some(&says)).await;
+
+        sleep(Duration::from_secs(60)).await;
+        mirror.read(&list);
+        assert_eq!(mirror.status.as_ref(), Some(&says));
+        assert_eq!(
+            hub.namespaces("kind-test").await,
+            Err(says.clone()),
+            "the namespaces' own read says it too"
+        );
+        let tried = tries.load(Ordering::Relaxed);
+        assert!(
+            tried > 5,
+            "{says:?}: it asks again, with the backoff: {tried}"
+        );
+
+        down.store(false, Ordering::Relaxed);
+        until_shown(&mut list, &mut mirror, |m| m.names().len() == 3).await;
+        assert_eq!(mirror.parts, Some(three_of_forty()), "{says:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_review_that_finds_the_plugin_not_trusted_is_waited_out_as_what_does_not_answer() {
+    let fake = Fake::default();
+    allowed_in_three(&fake);
+    let clients = fake.clients(Budgets::default());
+    let tries = Arc::new(AtomicUsize::new(0));
+    let connect: Connect = {
+        let (tries, clients) = (Arc::clone(&tries), Arc::clone(&clients));
+        Arc::new(move |_context| {
+            let clients = Arc::clone(&clients);
+            let review = tries.fetch_add(1, Ordering::Relaxed) == 1;
+            Box::pin(async move {
+                if review {
+                    return Err(ConnectError::Untrusted(not_trusted()));
+                }
+                Ok(clients)
+            })
+        })
+    };
+    let hub = Hub::new(connect);
+    let mut list = hub.rows(query(&[])).await.unwrap();
+    let mut mirror = Mirror::default();
+    until_shown(&mut list, &mut mirror, |m| {
+        matches!(
+            &m.status,
+            Some(ViewState::Connecting { cause: Some(cause) }) if *cause == not_trusted()
+        )
+    })
+    .await;
+    until_shown(&mut list, &mut mirror, |m| m.names().len() == 3).await;
+    assert_eq!(mirror.parts, Some(three_of_forty()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_reader_of_a_list_with_no_part_sees_what_it_waits_on_change() {
     let fake = Fake::default();
@@ -997,7 +1152,7 @@ async fn a_reader_of_a_list_with_no_part_sees_what_it_waits_on_change() {
         ErrorCode::CredentialsPluginTimeout,
         "the credential plugin timed out",
     );
-    let (hub, down, ..) = connecting(&fake, error.clone());
+    let (hub, down, ..) = connecting(&fake, ConnectError::Other(error.clone()));
     down.store(false, Ordering::Relaxed);
     let mut list = hub.rows(query(&[])).await.unwrap();
     assert_eq!(list.state(), ViewState::Connecting { cause: None });

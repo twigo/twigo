@@ -105,7 +105,7 @@ impl Link {
             biased;
             _ = end.changed() => return Err(Over::Ended),
             clients = shared.hub.clients(&shared.config.context) => {
-                clients.map_err(|error| Over::Fault(fault(error)))?
+                clients.map_err(|cause| Over::Fault(fault(cause.into_error())))?
             }
         };
         let mut network = clients.connections().network();

@@ -23,7 +23,7 @@ use twigo_kube::client::Cluster;
 use twigo_kube::discovery::{Cache, Discovery, Error};
 use twigo_kube::kubeconfig::Fingerprint;
 
-use crate::hub::{Hub, Query, RETRY_WITHIN, RowFormat, Subscription};
+use crate::hub::{ConnectError, Hub, Query, RETRY_WITHIN, RowFormat, Subscription};
 use crate::metrics::Api;
 use crate::request::Selectors;
 use crate::table::Row;
@@ -262,8 +262,8 @@ impl Follower {
                 // Whatever server the context now reaches, it is not known.
                 self.abandoned = None;
                 self.known = None;
-                let stop = error.kind == ErrorKind::Unauthorized;
-                return Some(self.failure(error, stop));
+                let stop = matches!(error, ConnectError::Untrusted(_));
+                return Some(self.failure(error.into_error(), stop));
             }
         };
         self.abandoned = Some(clients.connections().abandoned());

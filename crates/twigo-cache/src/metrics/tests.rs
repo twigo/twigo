@@ -13,7 +13,7 @@ use twigo_kube::discovery::Cache;
 use super::*;
 use crate::discovery::Followers;
 use crate::fake::Fake;
-use crate::hub::Connect;
+use crate::hub::{Connect, ConnectError};
 
 const PODS: &str = "/apis/metrics.k8s.io/v1beta1/namespaces/a/pods";
 const CLUSTER_PODS: &str = "/apis/metrics.k8s.io/v1beta1/pods";
@@ -944,10 +944,10 @@ async fn clients_that_a_failed_credential_could_not_build_come_with_the_next_rea
             let refused = refusing.load(std::sync::atomic::Ordering::Relaxed);
             Box::pin(async move {
                 if refused {
-                    return Err(twigo_ipc::IpcError::new(
+                    return Err(ConnectError::Untrusted(twigo_ipc::IpcError::new(
                         twigo_ipc::ErrorCode::CredentialsUntrusted,
                         "Twigo runs aws only once you trust it".to_owned(),
-                    ));
+                    )));
                 }
                 Ok(clients)
             })

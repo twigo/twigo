@@ -45,7 +45,7 @@ use crate::upstream::{Clock, Spec};
 use registry::Registry;
 use subscription::{move_off, settle};
 
-pub use crate::upstream::{Connect, RETRY_WITHIN, backoff, refusal_pause};
+pub use crate::upstream::{Connect, ConnectError, RETRY_WITHIN, backoff, refusal_pause};
 pub use subscription::{Delta, Shown, Subscription, combine};
 
 /// How long an upstream outlives its last subscription.
@@ -161,7 +161,7 @@ impl Hub {
     }
 
     /// The context's clients, as its upstreams get them.
-    pub async fn clients(&self, context: &str) -> Result<Arc<Clients>, IpcError> {
+    pub async fn clients(&self, context: &str) -> Result<Arc<Clients>, ConnectError> {
         (self.inner.connect)(ContextName::new(context)).await
     }
 

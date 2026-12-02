@@ -12,7 +12,7 @@ use k8s_openapi::api::authorization::v1::{
 use kube::Api;
 use kube::api::PostParams;
 use tokio::time::Instant;
-use twigo_ipc::{Access, ErrorKind, IpcError, ViewState};
+use twigo_ipc::{Access, ViewState};
 use twigo_kinds::{Resource, Scope};
 use twigo_kube::client::Clients;
 
@@ -20,7 +20,7 @@ use super::{ContextName, Hub, Query, STALE_FOR};
 use crate::cluster::{Cluster, Resolved};
 use crate::meta::MetaDecoder;
 use crate::request::{Collection, Format, Selectors};
-use crate::upstream::{self, Failure, backoff};
+use crate::upstream::{self, ConnectError, Failure, backoff};
 
 /// The reviews of all namespaces that are under way at once.
 const REVIEWS: usize = 8;
@@ -236,10 +236,7 @@ impl Hub {
         };
         let clients = (self.inner.connect)(context.clone())
             .await
-            .map_err(|error| match error.kind {
-                ErrorKind::Unauthorized => Failure::Unauthorized,
-                _ => Failure::Transient(error),
-            })?;
+            .map_err(|cause| Failure::Transient(cause.into_error()))?;
         let ask = || {
             let review = SelfSubjectAccessReview {
                 spec: SelfSubjectAccessReviewSpec {
@@ -285,11 +282,9 @@ pub(super) fn list_access(resource: &Resource) -> Access {
     }
 }
 
-/// What a subscription waits on while its context's clients fail: their error,
-/// or `unauthorized`, which only a new subscription tries again.
-fn unconnected(error: IpcError) -> ViewState {
-    match error.kind {
-        ErrorKind::Unauthorized => ViewState::Unauthorized,
-        _ => ViewState::Error { error },
+/// What a subscription waits on while its context's clients fail: their error.
+fn unconnected(cause: ConnectError) -> ViewState {
+    ViewState::Error {
+        error: cause.into_error(),
     }
 }

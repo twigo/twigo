@@ -21,7 +21,7 @@ use futures::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 use kube::api::LogParams;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
-use twigo_cache::hub::{Hub, backoff};
+use twigo_cache::hub::{ConnectError, Hub, backoff};
 use twigo_ipc::{ErrorCode, ErrorKind, IpcError, LogSource, Since, StreamState};
 use twigo_kube::client::{Clients, Waiting};
 
@@ -630,10 +630,8 @@ impl Reader {
         events.send(Event::State(StreamState::Connecting)).await;
         let clients = match self.stream.hub.clients(&self.stream.context).await {
             Ok(clients) => clients,
-            Err(error) if error.kind == ErrorKind::Unauthorized => {
-                return Outcome::Unauthorized(error);
-            }
-            Err(error) => return Outcome::Failed(error),
+            Err(ConnectError::Untrusted(error)) => return Outcome::Unauthorized(error),
+            Err(cause) => return Outcome::Failed(cause.into_error()),
         };
         self.read_over(&clients, kind, from, before, events).await
     }

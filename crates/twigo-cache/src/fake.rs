@@ -25,11 +25,10 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 use tower::BoxError;
-use twigo_ipc::IpcError;
 use twigo_kube::client::{Budgets, Clients, Pipe};
 use twigo_kube::credentials::{CredentialError, RunError};
 
-use crate::hub::{Connect, Hub};
+use crate::hub::{Connect, ConnectError, Hub};
 use crate::meta::Labels;
 use crate::upstream::Clock;
 use crate::view::labels::Selector;
@@ -471,7 +470,7 @@ impl Fake {
             let clients = Arc::clone(&clients);
             Arc::new(move |_context| {
                 let clients = Arc::clone(&clients);
-                Box::pin(async move { Ok::<_, IpcError>(clients) })
+                Box::pin(async move { Ok::<_, ConnectError>(clients) })
             })
         };
         let start = Instant::now();

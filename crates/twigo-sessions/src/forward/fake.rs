@@ -14,7 +14,7 @@ use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 use tower::BoxError;
 use twigo_cache::fake::Body;
-use twigo_cache::hub::{Connect, Hub};
+use twigo_cache::hub::{Connect, ConnectError, Hub};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::client::{Budgets, Clients, Pipe};
 
@@ -35,6 +35,7 @@ struct State {
     times_out: bool,
     unauthorized: bool,
     no_context: bool,
+    untrusted: bool,
     clients_fail: bool,
     forbidden: BTreeSet<String>,
 }
@@ -93,22 +94,28 @@ impl Fake {
             let fake = self.clone();
             Arc::new(move |_context| {
                 let clients = Arc::clone(&current.lock().unwrap());
-                let (missing, failing) = {
+                let (missing, untrusted, failing) = {
                     let state = fake.state();
-                    (state.no_context, state.clients_fail)
+                    (state.no_context, state.untrusted, state.clients_fail)
                 };
                 Box::pin(async move {
                     if missing {
-                        return Err(IpcError::new(
+                        return Err(ConnectError::Other(IpcError::new(
                             ErrorCode::ContextNotListed,
                             "no source lists the context \"kind-test\"",
-                        ));
+                        )));
+                    }
+                    if untrusted {
+                        return Err(ConnectError::Untrusted(IpcError::new(
+                            ErrorCode::CredentialsUntrusted,
+                            "Twigo runs aws only once you trust it",
+                        )));
                     }
                     if failing {
-                        return Err(IpcError::new(
+                        return Err(ConnectError::Other(IpcError::new(
                             ErrorCode::ConnectOther,
                             "the context's clients could not be made",
-                        ));
+                        )));
                     }
                     Ok(clients)
                 })
@@ -176,6 +183,11 @@ impl Fake {
 
     pub fn set_no_context(&self, missing: bool) {
         self.state().no_context = missing;
+    }
+
+    /// The context's credential plugin is not trusted yet.
+    pub fn set_untrusted(&self, untrusted: bool) {
+        self.state().untrusted = untrusted;
     }
 
     /// The context's clients cannot be made, in a way that may pass.

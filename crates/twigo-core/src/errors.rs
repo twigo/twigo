@@ -3,6 +3,7 @@
 use std::fmt::Display;
 use std::path::Path;
 
+use twigo_cache::hub::ConnectError;
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_policy::Refused;
 
@@ -35,6 +36,16 @@ impl From<&ClientsError> for IpcError {
             ClientsError::Untrusted(..) => ErrorCode::CredentialsUntrusted,
         };
         IpcError::new(code, error.to_string())
+    }
+}
+
+impl From<&ClientsError> for ConnectError {
+    fn from(error: &ClientsError) -> Self {
+        let cause = IpcError::from(error);
+        match error {
+            ClientsError::Untrusted(..) => ConnectError::Untrusted(cause),
+            _ => ConnectError::Other(cause),
+        }
     }
 }
 

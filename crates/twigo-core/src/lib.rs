@@ -37,7 +37,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::discovery::{Followed, Followers, Resources};
-use twigo_cache::hub::{Connect, Hub, Query, RowFormat};
+use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::{Shape, Spec};
@@ -1452,14 +1452,14 @@ fn connect(core: Weak<Core>) -> Connect {
         let core = core.clone();
         Box::pin(async move {
             let Some(core) = core.upgrade() else {
-                return Err(IpcError::new(
+                return Err(ConnectError::Other(IpcError::new(
                     ErrorCode::AppQuitting,
                     "Twigo is quitting".to_owned(),
-                ));
+                )));
             };
             core.clients(context.as_str())
                 .await
-                .map_err(|error| IpcError::from(&error))
+                .map_err(|error| ConnectError::from(&error))
         })
     })
 }

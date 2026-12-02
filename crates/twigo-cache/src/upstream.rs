@@ -57,10 +57,29 @@ const POLL: Duration = Duration::from_secs(15);
 
 /// Gets a context's clients, or says why the upstream cannot have them.
 pub type Connect = Arc<
-    dyn Fn(ContextName) -> futures::future::BoxFuture<'static, Result<Arc<Clients>, IpcError>>
+    dyn Fn(ContextName) -> futures::future::BoxFuture<'static, Result<Arc<Clients>, ConnectError>>
         + Send
         + Sync,
 >;
+
+/// Why a context's clients could not be had. No request has left Twigo by
+/// then, so the cluster has refused nothing.
+#[derive(Debug, Clone)]
+pub enum ConnectError {
+    /// The context's credential plugin is not trusted yet: trusting it ends
+    /// this, with nothing run.
+    Untrusted(IpcError),
+    /// Any other cause.
+    Other(IpcError),
+}
+
+impl ConnectError {
+    pub fn into_error(self) -> IpcError {
+        match self {
+            ConnectError::Untrusted(error) | ConnectError::Other(error) => error,
+        }
+    }
+}
 
 /// The time now, which stamps what the server answers.
 pub(crate) type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
@@ -99,6 +118,9 @@ enum Phase {
     Stale,
     /// Refused, `forbidden` or an error, while it retries.
     Refused(ViewState),
+    /// The context's clients could not be had, while it retries: a new hold
+    /// ends the wait.
+    Unconnected(ViewState),
     /// `unauthorized`, retried only when someone subscribes again: a retry
     /// by itself would run a credential plugin again.
     Failed(ViewState),
@@ -163,8 +185,20 @@ impl<T: Item> Upstream<T> {
 
     /// Ends the wait of a part whose first list RBAC refused once it has run
     /// [`RETRY_WITHIN`], so the one who subscribes anew finds out within that
-    /// whether the refusal still holds.
+    /// whether the refusal still holds. An upstream that waits for its
+    /// clients shows the try it is about to make, as [`Upstream::restart`]
+    /// does, and makes it now, so a plugin trusted since is not read as
+    /// untrusted again.
     pub fn retry(&self) {
+        self.update(|status| {
+            if matches!(status.phase, Phase::Unconnected(_)) {
+                status.phase = if status.listed {
+                    Phase::Relisting
+                } else {
+                    Phase::Connecting
+                };
+            }
+        });
         self.retry.notify_waiters();
     }
 
@@ -195,7 +229,9 @@ impl<T: Item> Upstream<T> {
             status.cause = None;
         }
         let view = match (&status.phase, status.queued) {
-            (Phase::Failed(view) | Phase::Refused(view), _) => view.clone(),
+            (Phase::Failed(view) | Phase::Refused(view) | Phase::Unconnected(view), _) => {
+                view.clone()
+            }
             (_, true) => ViewState::Queued,
             (Phase::Connecting, _) => ViewState::Connecting {
                 cause: status.cause.clone(),
@@ -402,11 +438,8 @@ where
         loop {
             let clients = match (self.env.connect)(self.spec.context.clone()).await {
                 Ok(clients) => clients,
-                Err(error) if error.kind == ErrorKind::Unauthorized => {
-                    return Err(ViewState::Unauthorized);
-                }
-                Err(error) => {
-                    self.refused(ViewState::Error { error }).await;
+                Err(cause) => {
+                    self.unconnected(cause.into_error()).await;
                     continue;
                 }
             };
@@ -764,11 +797,7 @@ where
     /// wait once it has run [`RETRY_WITHIN`], so a filter typed over many
     /// refused parts asks each at most that often.
     async fn refused(&mut self, view: ViewState) {
-        if let ViewState::Error { error } = &view
-            && self.upstream.current() != view
-        {
-            tracing::warn!(context = %self.spec.context, resource = %self.spec.resource, code = %error.code, "a list is refused");
-        }
+        self.report(&view);
         if matches!(view, ViewState::Forbidden { .. }) && !self.upstream.status().listed {
             // Before the state shows, so a subscription that sees it wakes the wait.
             let retry = self.upstream.retry.notified();
@@ -781,6 +810,30 @@ where
         } else {
             self.set_phase(Phase::Refused(view));
             self.pause().await;
+        }
+    }
+
+    /// Shows why the context's clients could not be had, then waits to try
+    /// again: nothing was run or sent, so a subscription that holds the
+    /// upstream anew ends the wait, since what kept them may have passed.
+    async fn unconnected(&mut self, error: IpcError) {
+        let view = ViewState::Error { error };
+        self.report(&view);
+        let upstream = Arc::clone(&self.upstream);
+        // Before the state shows, so a subscription that sees it wakes the wait.
+        let retry = upstream.retry.notified();
+        self.set_phase(Phase::Unconnected(view));
+        tokio::select! {
+            () = self.pause() => {}
+            () = retry => {}
+        }
+    }
+
+    fn report(&self, view: &ViewState) {
+        if let ViewState::Error { error } = view
+            && self.upstream.current() != *view
+        {
+            tracing::warn!(context = %self.spec.context, resource = %self.spec.resource, code = %error.code, "a list is refused");
         }
     }
 

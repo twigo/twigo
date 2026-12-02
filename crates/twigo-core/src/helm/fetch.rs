@@ -63,7 +63,10 @@ pub(crate) async fn decoded<T: Send + 'static>(
     name: &str,
     decode: fn(&Stored<'_>) -> Result<T, IpcError>,
 ) -> Result<T, Failed> {
-    let clients = hub.clients(context).await.map_err(Failed::Request)?;
+    let clients = hub
+        .clients(context)
+        .await
+        .map_err(|cause| Failed::Request(cause.into_error()))?;
     let (headers, body) = fetched(&clients, namespace, name).await?;
     let read = move || {
         let body = encoding::page(&headers, body).map_err(|_| Failed::Request(damaged()))?;

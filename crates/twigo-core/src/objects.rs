@@ -1315,10 +1315,10 @@ mod tests {
     async fn a_need_the_hub_refuses_reaches_the_describer_when_held() {
         let connect: twigo_cache::hub::Connect = Arc::new(|_context| {
             Box::pin(async {
-                Err(IpcError::new(
+                Err(twigo_cache::hub::ConnectError::Other(IpcError::new(
                     ErrorCode::ConnectOther,
                     "no cluster".to_owned(),
-                ))
+                )))
             })
         });
         let hub = Hub::new(connect);
@@ -1358,10 +1358,10 @@ mod tests {
     async fn a_crashed_containers_last_line_is_read_once_per_restart() {
         let connect: twigo_cache::hub::Connect = Arc::new(|_context| {
             Box::pin(async {
-                Err(IpcError::new(
+                Err(twigo_cache::hub::ConnectError::Other(IpcError::new(
                     ErrorCode::ConnectOther,
                     "no cluster".to_owned(),
-                ))
+                )))
             })
         });
         let hub = Hub::new(connect);

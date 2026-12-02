@@ -3153,6 +3153,38 @@ async fn a_rejected_credential_fails_a_forward_until_its_space_connects() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_plugin_not_trusted_yet_fails_a_forward_until_its_space_connects() {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    fake.set_untrusted(true);
+    let mut forward = start(&fake, pod_target("web-1"), true, Budgets::default());
+    forward.forward.connected();
+    let failed = forward.state("its space's proof fails it", is_failed).await;
+    let ForwardState::Failed { error } = failed.state else {
+        unreachable!("waited for");
+    };
+    assert_eq!(error.code, ErrorCode::CredentialsUntrusted);
+    fake.set_untrusted(false);
+    proven_when_its_space_connects(&mut forward).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forward_failed_for_a_plugin_not_trusted_proves_at_once_when_it_is_trusted() {
+    for lift in [Forward::connected, Forward::signed_in] {
+        let fake = Fake::default();
+        fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+        fake.set_untrusted(true);
+        let mut forward = start(&fake, pod_target("web-1"), true, Budgets::default());
+        forward.forward.connected();
+        forward.state("its space's proof fails it", is_failed).await;
+
+        fake.set_untrusted(false);
+        lift(&forward.forward);
+        forward.ready().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_gate_s_refusal_of_the_upgrade_fails_a_forward_that_worked() {
     let fake = Fake::default();
     fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
