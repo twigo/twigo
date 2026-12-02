@@ -473,7 +473,7 @@ struct Process {
 impl Process {
     async fn start(core: &Core, window: &Window) -> Self {
         let handle = core
-            .proxy_process("Terminal 1", window, "kind-a")
+            .proxy_process_for_tests("Terminal 1", window, "kind-a")
             .await
             .unwrap();
         let kubeconfig: Value =
@@ -953,7 +953,7 @@ async fn the_seventeenth_proxied_stream_gets_a_429_while_the_ui_s_requests_pass(
         .count();
     assert_eq!(watches, 16, "the 17th reached no server");
 
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
     let usage = *clients.usage().borrow();
     assert_eq!(usage.proxied.held, 16);
     assert_eq!(usage.watches.held, 0, "none of the hub's");
@@ -1446,7 +1446,7 @@ async fn once_covers_a_repeat_after_the_proxy_s_own_429() {
         .unwrap();
     let mut events = follow(&core, &window);
     let process = Process::start(&core, &window).await;
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
     let mut open = Vec::new();
     for _ in 0..16 {
         let watch = process
@@ -1492,7 +1492,7 @@ async fn all_streams(process: &Process) -> Vec<(Response<Incoming>, Connection)>
 /// Ends one of `open` and waits until its stream is free.
 async fn free_one(core: &Core, open: &mut Vec<(Response<Incoming>, Connection)>) {
     open.pop();
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
     let freed = tokio::time::timeout(WAIT, async {
         while clients.usage().borrow().proxied.held != open.len() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2046,7 +2046,7 @@ async fn an_exec_is_spliced_and_ends_when_its_context_turns_read_only() {
     let seen = fake.seen();
     assert_eq!(seen[0].headers.get("sec-websocket-key").unwrap(), "a2V5");
     assert_eq!(seen[0].headers.get(UPGRADE).unwrap(), "websocket");
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
     assert_eq!(clients.usage().borrow().sessions.held, 1);
 
     let mut upgraded = TokioIo::new(hyper::upgrade::on(response).await.unwrap());
@@ -2082,7 +2082,7 @@ async fn an_exec_is_spliced_and_ends_when_its_context_turns_read_only() {
 
 /// Until the context's clients hold `proxied` streams and `sessions`.
 async fn held(core: &Core, proxied: usize, sessions: usize) {
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
     let waited = tokio::time::timeout(WAIT, async {
         loop {
             let usage = *clients.usage().borrow();
@@ -2182,7 +2182,7 @@ async fn a_process_s_end_cuts_no_connection_that_wrote_its_answer_and_serves_ano
     let dir = tempfile::tempdir().unwrap();
     let (core, windows) = core(dir.path(), &fake).await;
     let window = windows.open("main");
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
     let other = Process::start(&core, &window).await;
     let big = json!({ "apiVersion": "v1", "kind": "ConfigMap", "metadata": { "name": "big" }, "data": { "k": "x".repeat(1 << 20) } });
     let runs = 40;
@@ -2405,7 +2405,7 @@ async fn a_splice_ends_when_its_context_moves_to_another_cluster() {
     let mut echoed = [0; 4];
     upgraded.read_exact(&mut echoed).await.unwrap();
     held(&core, 0, 1).await;
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
 
     let said = said_of_kind_a(&core).await;
     let moved = kubeconfig("http://127.0.0.1:1", KIND_A);
@@ -2961,7 +2961,7 @@ async fn a_proxy_upgrade_keeps_its_method_where_a_pod_s_stream_folds_it() {
     let window = windows.open("main");
     let mut events = follow(&core, &window);
     let process = Process::start(&core, &window).await;
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
     let mut open = Vec::new();
     while clients.usage().borrow().sessions.held < 64 {
         let (response, connection) = send(process.at(), exec(&process, "p", "sh", true)).await;
@@ -3015,7 +3015,7 @@ async fn a_stream_s_refusal_holds_its_session_until_its_body_ends() {
     let (core, windows) = core(dir.path(), &fake).await;
     let window = windows.open("main");
     let process = Process::start(&core, &window).await;
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
     let (response, connection) = send(process.at(), exec(&process, "holds", "sh", true)).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
@@ -3121,7 +3121,7 @@ async fn a_process_that_ends_while_its_request_is_sent_gets_no_answer_of_the_ser
     let dir = tempfile::tempdir().unwrap();
     let (core, windows) = core(dir.path(), &fake).await;
     let window = windows.open("main");
-    let clients = core.clients("kind-a").await.unwrap();
+    let clients = core.hub().clients("kind-a").await.unwrap();
     let process = Process::start(&core, &window).await;
     let writing = tokio::spawn(send(process.at(), slow(create(&process, "c"))));
     let execing = tokio::spawn(send(process.at(), slow(exec(&process, "p", "sh", true))));

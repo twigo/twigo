@@ -151,7 +151,7 @@ impl Core {
     /// each with a token that maps to the terminal actor, the terminal's
     /// `label`, and the page `window` its asks go to. Async, as the endpoint
     /// it binds the first time serves on the runtime.
-    pub async fn proxy_process(
+    pub(crate) async fn proxy_process(
         &self,
         label: &str,
         window: &Window,
@@ -220,6 +220,18 @@ impl Core {
             proxy: Arc::clone(&self.proxy),
             approvals: Arc::clone(&self.approvals),
         })
+    }
+
+    /// [`Core::proxy_process`] for the tests that run a process of their own,
+    /// with no terminal behind it.
+    #[cfg(feature = "test-util")]
+    pub async fn proxy_process_for_tests(
+        &self,
+        label: &str,
+        window: &Window,
+        context: &str,
+    ) -> Result<ProxyProcess, IpcError> {
+        self.proxy_process(label, window, context).await
     }
 }
 

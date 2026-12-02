@@ -124,7 +124,7 @@ async fn a_policy_proxy_whose_accept_loop_panics_takes_the_fatal_path_at_once() 
         .set_environment("kind-a", Some(Environment::Local))
         .unwrap();
     let _process = core
-        .proxy_process("Terminal 1", &window, "kind-a")
+        .proxy_process_for_tests("Terminal 1", &window, "kind-a")
         .await
         .unwrap();
 

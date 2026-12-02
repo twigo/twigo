@@ -16,7 +16,7 @@ Decided 2026-12-02 (ARCHITECTURE 2.1 "Multiple windows", 5.1, 6.4).
   Tests get one from `TestCore`, the bus's tests from their `Kit`, and the crate's unit tests of a registry, which have no core, from `Pages::default().page()`.
 - A command lands only in the page that sent it: a page asks for its `PageId` before any other command and names it in the `twigo-page` header of each, and a page-bound command takes the shell's `Page` argument, the window's current page while the ids match, else `window.gone`.
   Only `page_id`, which tells a page its own id, resolves a page from the label alone.
-- Only a `Window` plans, runs or cancels a plan, and only a page's terminal gets a policy-proxy process ([decision](command-bus.md)).
+- Only a `Window` plans, runs or cancels a plan, and only a page's terminal gets a policy-proxy process ([decision](command-bus.md)): `Core::clients`, which would hand the UI's clients to a caller with no page, and `Core::proxy_process` are private to the crate, and the integration tests reach them through `Core::hub` and `Core::proxy_process_for_tests`.
 - A new kind of item is a variant of the page's table, and a new follower a slot of the page; never a registry keyed by a label.
 
 ## Why

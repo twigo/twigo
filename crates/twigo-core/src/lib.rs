@@ -6,7 +6,10 @@ mod actions;
 mod approvals;
 mod auth;
 mod bus;
+#[cfg(feature = "test-util")]
 pub mod catalog;
+#[cfg(not(feature = "test-util"))]
+mod catalog;
 mod connections;
 mod delete;
 mod errors;
@@ -70,6 +73,7 @@ use connections::Connections;
 use forward::Forwards;
 use objects::{Opened, Target};
 use proxy::Proxy;
+#[cfg(feature = "test-util")]
 pub use proxy::ProxyProcess;
 use state::State;
 use trust::Trust;
@@ -115,7 +119,7 @@ pub struct Core {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ClientsError {
+pub(crate) enum ClientsError {
     #[error("no source lists the context {0:?}")]
     NoContext(String),
     #[error("the context {0:?}: {1}")]
@@ -285,7 +289,7 @@ impl Core {
     /// The context's clients, once the catalog and the login shell's
     /// environment are known. When this call builds them, the context's
     /// forwards are told that their space connected.
-    pub async fn clients(&self, context: &str) -> Result<Arc<Clients>, ClientsError> {
+    async fn clients(&self, context: &str) -> Result<Arc<Clients>, ClientsError> {
         let contexts = self.catalog.contexts().await;
         let Some(found) = contexts.find(context) else {
             return Err(ClientsError::NoContext(context.to_owned()));

@@ -219,7 +219,7 @@ async fn core(dir: &Path, cluster: &Cluster) -> (Started, Arc<Window>, ProxyProc
         .set_environment(&cluster.context, Some(Environment::Local))
         .unwrap();
     let process = core
-        .proxy_process("Terminal 1", &window, &cluster.context)
+        .proxy_process_for_tests("Terminal 1", &window, &cluster.context)
         .await
         .unwrap();
     (core, window, process)
@@ -662,7 +662,7 @@ async fn sixteen_watches_fill_the_proxy_and_a_get_waits_on_429s_until_one_ends()
     assert_eq!(ui.state(), ViewState::Ready);
     kubectl.passes(&["get", "pods"], "").await;
 
-    let clients = core.clients(&cluster.context).await.unwrap();
+    let clients = core.hub().clients(&cluster.context).await.unwrap();
     let mut watches = Vec::new();
     for started in 1..=16 {
         let mut watch = kubectl.command(&["get", "pods", "-w"]).spawn().unwrap();
