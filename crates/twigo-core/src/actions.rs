@@ -40,6 +40,7 @@ use twigo_policy::Attributes;
 pub(crate) use undo::undo;
 
 use crate::Core;
+use crate::bus::Finished;
 
 pub(crate) const MERGE_PATCH: &str = "application/merge-patch+json";
 pub(crate) const STRATEGIC_MERGE_PATCH: &str = "application/strategic-merge-patch+json";
@@ -183,27 +184,60 @@ pub(crate) async fn lost(attempt: usize) {
     }
 }
 
-/// Sends `patch` to `path` as of `read`, the object just read: with its
+/// What a run's check of the object it just read decides.
+pub(crate) enum Check<T> {
+    /// Write as of that read, keeping what the check read beside it.
+    Write(T),
+    /// End the run without writing, as it says.
+    End(Finished),
+}
+
+/// How a write as of a read went.
+pub(crate) enum AsOf<T> {
+    /// The server's answer to the write, and what the check kept.
+    Written {
+        answer: Value,
+        kept: T,
+    },
+    Ended(Finished),
+}
+
+/// Reads the object at `read`, which `check` refuses, ends the run on or
+/// lets through, and sends `patch` to `patched` as of that read: with its
 /// resourceVersion, so a write in between makes it fail with a `409`
-/// instead of being lost to it. `None` on that `409`.
-pub(crate) async fn patch_as_of(
+/// instead of being lost to it. A write that lost reads again, up to
+/// [`ATTEMPTS`] times, before the run gives up with `changing`.
+pub(crate) async fn write_as_of<T, Checked>(
     clients: &Clients,
-    path: &str,
+    read: &str,
+    patched: &str,
     content_type: &str,
     patch: &Value,
-    read: &Value,
-) -> Result<Option<Value>, IpcError> {
+    mut check: impl FnMut(Value) -> Checked,
+    changing: IpcError,
+) -> Result<AsOf<T>, IpcError>
+where
+    Checked: Future<Output = Result<Check<T>, IpcError>>,
+{
     let mut patch = patch.clone();
-    patch["metadata"]["resourceVersion"] = read["metadata"]["resourceVersion"].clone();
-    match clients
-        .api
-        .request::<Value>(write(Method::PATCH, path, content_type, &patch))
-        .await
-    {
-        Ok(answer) => Ok(Some(answer)),
-        Err(kube::Error::Api(status)) if status.code == 409 => Ok(None),
-        Err(error) => Err(twigo_kube::errors::request(&error)),
+    for attempt in 0..ATTEMPTS {
+        let object = get(clients, read).await?;
+        patch["metadata"]["resourceVersion"] = object["metadata"]["resourceVersion"].clone();
+        let kept = match check(object).await? {
+            Check::Write(kept) => kept,
+            Check::End(finished) => return Ok(AsOf::Ended(finished)),
+        };
+        match clients
+            .api
+            .request::<Value>(write(Method::PATCH, patched, content_type, &patch))
+            .await
+        {
+            Ok(answer) => return Ok(AsOf::Written { answer, kept }),
+            Err(kube::Error::Api(status)) if status.code == 409 => lost(attempt).await,
+            Err(error) => return Err(twigo_kube::errors::request(&error)),
+        }
     }
+    Err(changing)
 }
 
 /// Refuses a run whose read found another object than its plan's: one of

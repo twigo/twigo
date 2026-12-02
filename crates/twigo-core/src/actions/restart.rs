@@ -14,7 +14,7 @@ use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    ATTEMPTS, STRATEGIC_MERGE_PATCH, Target, get, kind_words, lost, patch_as_of, same, sentence,
+    AsOf, Check, STRATEGIC_MERGE_PATCH, Target, get, kind_words, same, sentence, write_as_of,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
@@ -174,28 +174,27 @@ async fn send(
     let patch = json!({
         "spec": { "template": { "metadata": { "annotations": { RESTARTED_AT: now } } } }
     });
-    for attempt in 0..ATTEMPTS {
-        let object = get(&clients, &target.path).await?;
-        same(&object, &uid, &what, "restarted nothing")?;
-        if patch_as_of(
-            &clients,
-            &target.path,
-            STRATEGIC_MERGE_PATCH,
-            &patch,
-            &object,
-        )
-        .await?
-        .is_some()
-        {
-            return Ok(Finished::Done(done));
-        }
-        lost(attempt).await;
-    }
-    Err(IpcError::new(
-        ErrorCode::ActionKeptChanging,
-        format!(
-            "{} kept changing, so Twigo restarted nothing",
-            sentence(&what)
+    let written = write_as_of(
+        &clients,
+        &target.path,
+        &target.path,
+        STRATEGIC_MERGE_PATCH,
+        &patch,
+        async |object: Value| {
+            same(&object, &uid, &what, "restarted nothing")?;
+            Ok(Check::Write(()))
+        },
+        IpcError::new(
+            ErrorCode::ActionKeptChanging,
+            format!(
+                "{} kept changing, so Twigo restarted nothing",
+                sentence(&what)
+            ),
         ),
-    ))
+    )
+    .await?;
+    Ok(match written {
+        AsOf::Written { .. } => Finished::Done(done),
+        AsOf::Ended(finished) => finished,
+    })
 }

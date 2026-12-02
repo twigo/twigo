@@ -13,7 +13,7 @@ use twigo_kinds::NODES;
 use twigo_policy::friction::Risk;
 
 use super::undo::{Asks, Revert, Unchanged};
-use super::{ATTEMPTS, STRATEGIC_MERGE_PATCH, Target, get, lost, patch_as_of, same};
+use super::{AsOf, Check, STRATEGIC_MERGE_PATCH, Target, get, same, write_as_of};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
@@ -144,25 +144,29 @@ async fn send(
 ) -> Result<Finished, IpcError> {
     let clients = cx.clients("changed nothing").await?;
     let name = target.name.clone();
-    let mut answer = None;
-    for attempt in 0..ATTEMPTS {
-        let node = get(&clients, &target.path).await?;
-        same(&node, &uid, &format!("node {name}"), "changed nothing")?;
-        if is(&node, unschedulable) {
-            return Ok(Finished::Done(already(&name, unschedulable)));
-        }
-        let patch = patch(unschedulable);
-        answer = patch_as_of(&clients, &target.path, STRATEGIC_MERGE_PATCH, &patch, &node).await?;
-        if answer.is_some() {
-            break;
-        }
-        lost(attempt).await;
-    }
-    let Some(written) = answer else {
-        return Err(IpcError::new(
+    let written = write_as_of(
+        &clients,
+        &target.path,
+        &target.path,
+        STRATEGIC_MERGE_PATCH,
+        &patch(unschedulable),
+        async |node: Value| {
+            same(&node, &uid, &format!("node {name}"), "changed nothing")?;
+            Ok(if is(&node, unschedulable) {
+                Check::End(Finished::Done(already(&name, unschedulable)))
+            } else {
+                Check::Write(())
+            })
+        },
+        IpcError::new(
             ErrorCode::ActionKeptChanging,
             format!("Node {name} kept changing, so Twigo changed nothing"),
-        ));
+        ),
+    )
+    .await?;
+    let written = match written {
+        AsOf::Written { answer, .. } => answer,
+        AsOf::Ended(finished) => return Ok(finished),
     };
     let text = format!("{done} {name}");
     let back = words(!unschedulable);

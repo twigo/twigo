@@ -17,7 +17,7 @@ use twigo_ipc::{ErrorCode, IpcError};
 use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
-use super::{ATTEMPTS, Target, get, lost, patch_as_of, sentence};
+use super::{AsOf, Check, Target, get, sentence, write_as_of};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
@@ -309,27 +309,31 @@ async fn run(
             format!("{why}, so Twigo left it"),
         )
     };
-    for attempt in 0..ATTEMPTS {
-        let object = get(&clients, &revert.target.path).await?;
-        if object["metadata"]["uid"].as_str() != Some(revert.uid.as_str()) {
-            return Err(left(format!("{what} was replaced since you {past} it")));
-        }
-        if !revert.unchanged.holds(&object) {
-            return Err(left(format!("{what} changed since you {past} it")));
-        }
-        if let Some(how) = ended_since(&revert, &object) {
-            return Err(how);
-        }
-        let path = revert.target.subpath(revert.subresource);
-        if patch_as_of(&clients, &path, revert.content_type, &revert.patch, &object)
-            .await?
-            .is_some()
-        {
-            return Ok(Finished::Done(revert.done.clone()));
-        }
-        lost(attempt).await;
-    }
-    Err(left(format!("{what} kept changing")))
+    let written = write_as_of(
+        &clients,
+        &revert.target.path,
+        &revert.target.subpath(revert.subresource),
+        revert.content_type,
+        &revert.patch,
+        async |object: Value| {
+            if object["metadata"]["uid"].as_str() != Some(revert.uid.as_str()) {
+                return Err(left(format!("{what} was replaced since you {past} it")));
+            }
+            if !revert.unchanged.holds(&object) {
+                return Err(left(format!("{what} changed since you {past} it")));
+            }
+            if let Some(how) = ended_since(&revert, &object) {
+                return Err(how);
+            }
+            Ok(Check::Write(()))
+        },
+        left(format!("{what} kept changing")),
+    )
+    .await?;
+    Ok(match written {
+        AsOf::Written { .. } => Finished::Done(revert.done.clone()),
+        AsOf::Ended(finished) => finished,
+    })
 }
 
 #[cfg(test)]

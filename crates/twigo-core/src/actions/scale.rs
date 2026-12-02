@@ -19,7 +19,7 @@ use twigo_policy::friction::Risk;
 use super::dependents::{Deleted, dependents};
 use super::undo::{Asks, Revert, Unchanged};
 use super::{
-    ATTEMPTS, Found, MERGE_PATCH, Target, find, get, kind_words, lost, patch_as_of, same, sentence,
+    AsOf, Check, Found, MERGE_PATCH, Target, find, get, kind_words, same, sentence, write_as_of,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
@@ -308,44 +308,45 @@ impl Run {
         let what = &self.what;
         let (from, to) = (self.from, u64::from(self.replicas));
         let patch = json!({ "spec": { "replicas": to } });
-        let mut written = None;
-        for attempt in 0..ATTEMPTS {
-            // The scale carries the object's resourceVersion but not its
-            // generation, so the write goes as of the object's read.
-            let object = get(&clients, &target.path).await?;
-            same(&object, &self.uid, what, "scaled nothing")?;
-            let current = get(&clients, &scale).await?;
-            let known = count(target, &current);
-            let now = known.unwrap_or(0);
-            if known == Some(to) {
-                return Ok(Finished::Done(format!(
-                    "{} has {to} replicas already",
-                    sentence(what)
-                )));
-            }
-            if now != from {
-                return Err(IpcError::new(
-                    ErrorCode::ActionObjectChanged,
-                    format!(
-                        "{} has {now} replicas now, not the {from} Twigo asked about, so it scaled nothing",
+        // The scale carries the object's resourceVersion but not its
+        // generation, so the write goes as of the object's read.
+        let written = write_as_of(
+            &clients,
+            &target.path,
+            &scale,
+            MERGE_PATCH,
+            &patch,
+            async |object: serde_json::Value| {
+                same(&object, &self.uid, what, "scaled nothing")?;
+                let current = get(&clients, &scale).await?;
+                let known = count(target, &current);
+                let now = known.unwrap_or(0);
+                if known == Some(to) {
+                    return Ok(Check::End(Finished::Done(format!(
+                        "{} has {to} replicas already",
                         sentence(what)
-                    ),
-                ));
-            }
-            if patch_as_of(&clients, &scale, MERGE_PATCH, &patch, &object)
-                .await?
-                .is_some()
-            {
-                written = Some((object, current));
-                break;
-            }
-            lost(attempt).await;
-        }
-        let Some((object, current)) = written else {
-            return Err(IpcError::new(
+                    ))));
+                }
+                if now != from {
+                    return Err(IpcError::new(
+                        ErrorCode::ActionObjectChanged,
+                        format!(
+                            "{} has {now} replicas now, not the {from} Twigo asked about, so it scaled nothing",
+                            sentence(what)
+                        ),
+                    ));
+                }
+                Ok(Check::Write((object, current)))
+            },
+            IpcError::new(
                 ErrorCode::ActionKeptChanging,
                 format!("{} kept changing, so Twigo scaled nothing", sentence(what)),
-            ));
+            ),
+        )
+        .await?;
+        let (object, current) = match written {
+            AsOf::Written { kept, .. } => kept,
+            AsOf::Ended(finished) => return Ok(finished),
         };
         let done = format!("Scaled {what} to {}", self.replicas);
         // Replicas that may have been unset no undo puts back as they were.

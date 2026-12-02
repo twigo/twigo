@@ -16,7 +16,7 @@ use twigo_kube::client::Clients;
 use twigo_policy::friction::Risk;
 
 use super::undo::{Asks, Revert, Unchanged};
-use super::{ATTEMPTS, MERGE_PATCH, Target, get, kind_words, lost, patch_as_of, same, sentence};
+use super::{AsOf, Check, MERGE_PATCH, Target, get, kind_words, same, sentence, write_as_of};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
@@ -306,27 +306,31 @@ impl Run {
         let clients = cx.clients("changed nothing").await?;
         let what = &self.what;
         let patch = json!({ "spec": { "suspend": self.suspend } });
-        let mut answer = None;
-        for attempt in 0..ATTEMPTS {
-            let object = get(&clients, &target.path).await?;
-            same(&object, &self.uid, what, "changed nothing")?;
-            if is(&object, self.suspend) {
-                return Ok(Finished::Done(already(what, self.suspend)));
-            }
-            if let Some(how) = ended(&object) {
-                return Err(nothing(what, how, self.suspend));
-            }
-            answer = patch_as_of(&clients, &target.path, MERGE_PATCH, &patch, &object).await?;
-            if answer.is_some() {
-                break;
-            }
-            lost(attempt).await;
-        }
-        let Some(written) = answer else {
-            return Err(IpcError::new(
+        let written = write_as_of(
+            &clients,
+            &target.path,
+            &target.path,
+            MERGE_PATCH,
+            &patch,
+            async |object: Value| {
+                same(&object, &self.uid, what, "changed nothing")?;
+                if is(&object, self.suspend) {
+                    return Ok(Check::End(Finished::Done(already(what, self.suspend))));
+                }
+                if let Some(how) = ended(&object) {
+                    return Err(nothing(what, how, self.suspend));
+                }
+                Ok(Check::Write(()))
+            },
+            IpcError::new(
                 ErrorCode::ActionKeptChanging,
                 format!("{} kept changing, so Twigo changed nothing", sentence(what)),
-            ));
+            ),
+        )
+        .await?;
+        let written = match written {
+            AsOf::Written { answer, .. } => answer,
+            AsOf::Ended(finished) => return Ok(finished),
         };
         let (words, back) = (Words::of(self.suspend), Words::of(!self.suspend));
         let done = format!("{} {what}", words.done);
