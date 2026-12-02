@@ -6079,6 +6079,7 @@ dependencies = [
  "twigo-env",
  "twigo-helm",
  "twigo-ipc",
+ "twigo-keyboard",
  "twigo-kinds",
  "twigo-kube",
  "twigo-log",

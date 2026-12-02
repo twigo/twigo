@@ -22,13 +22,12 @@ async fn built(core: &Core, holder: &Holder) -> (Arc<Clients>, Arc<ActorClients>
 #[tokio::test]
 async fn an_actor_s_clients_are_built_again_over_rebuilt_clients_of_the_context() {
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).kubeconfig(KUBECONFIG).start();
+    let (core, windows) = TestCore::new(dir.path()).kubeconfig(KUBECONFIG).start();
     core.catalog.contexts().await;
     let holder = Holder {
         process: 0,
         label: "Terminal 1".into(),
-        window: None,
-        actor: Actor::Terminal,
+        window: windows.open("main").id().clone(),
         context: "kind-a".to_owned(),
         connection: core.policy.connection("kind-a").unwrap(),
         prefix: String::new(),

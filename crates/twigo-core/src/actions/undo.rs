@@ -466,7 +466,7 @@ mod tests {
             "clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]\nusers: [{ name: u, user: {} }]\ncontexts: [{ name: kind-b, context: { cluster: c, user: u } }]\n",
         )
         .unwrap();
-        let core = crate::testing::TestCore::new(dir.path()).core();
+        let (core, _) = crate::testing::TestCore::new(dir.path()).core();
         let (_status, followed) = tokio::sync::watch::channel(twigo_env::Status::Resolved(
             std::sync::Arc::new(twigo_env::ShellEnv::from_iter([])),
         ));

@@ -77,7 +77,8 @@ async fn a_shell_and_an_attach_each_run_as_their_kubectl_line_says() {
     );
     let namespace = cluster.namespace("shell").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let image = helper(
         &Api::<Node>::all(cluster.admin.clone())
             .get(&node)
@@ -110,6 +111,7 @@ async fn a_shell_and_an_attach_each_run_as_their_kubectl_line_says() {
 
     let shell = plan(
         &core,
+        &window,
         PlanRequest::Shell {
             target: target("shell"),
             kind: ShellKind::Shell,
@@ -119,12 +121,13 @@ async fn a_shell_and_an_attach_each_run_as_their_kubectl_line_says() {
     .unwrap();
     assert_eq!(shell.friction, Friction::AtOnce);
     assert!(line(&shell).contains("exec -it shell"), "{}", line(&shell));
-    core.command_cancel("main", shell.id);
+    core.command_cancel(&window, shell.id);
     let printed = kubectl_fed(&shell, &kubeconfig, "echo PICKED-$0-$TERM\n");
     assert!(printed.contains("PICKED-bash-xterm-256color"), "{printed}");
 
     let attach = plan(
         &core,
+        &window,
         PlanRequest::Shell {
             target: target("attach"),
             kind: ShellKind::Attach,
@@ -137,7 +140,7 @@ async fn a_shell_and_an_attach_each_run_as_their_kubectl_line_says() {
         "the container keeps no stdin and no tty: {}",
         line(&attach)
     );
-    core.command_cancel("main", attach.id);
+    core.command_cancel(&window, attach.id);
     let printed = kubectl(&attach, &kubeconfig);
     assert!(printed.contains("tick"), "{printed}");
     cluster.delete(&namespace).await;

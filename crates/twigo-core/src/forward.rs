@@ -1,5 +1,5 @@
 //! The port-forward manager (ARCHITECTURE 4.6): the forwards of every space,
-//! kept in a table of their own that outlives the windows, which follow it.
+//! kept in a table of their own that outlives the pages, which follow it.
 //! A forward's data path is `twigo_sessions::forward`; this holds its spaces,
 //! its policy and what is kept of it.
 
@@ -30,13 +30,12 @@ pub(crate) use saved::{Remembered, Saved, SavedForward};
 
 use crate::catalog::Contexts;
 use crate::proxy::Changes;
-use crate::{Core, actions, errors};
+use crate::windows::{Followers, Follows, Unfollow, WindowId};
+use crate::{Core, Window, actions, errors};
 
 /// A forward's `Changed` goes out at most four times a second, unless its
 /// state changed.
 const BETWEEN: Duration = Duration::from_millis(250);
-
-type Follower = Box<dyn FnMut(ForwardEvent) -> bool + Send>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
@@ -155,8 +154,7 @@ struct Table {
     /// The free port offered in place of one that was busy, by what was
     /// asked: starting on it is a detour, which is not remembered.
     detours: HashMap<Key, u16>,
-    /// One per window: a later follower replaces the earlier.
-    followers: HashMap<Arc<str>, Follower>,
+    followers: Followers<ForwardEvent>,
     /// Until the saved forwards are in, the contexts whose clients were
     /// made, whose forwards are told so then.
     early: Option<HashSet<String>>,
@@ -168,7 +166,7 @@ struct Table {
 
 impl Table {
     fn emit(&mut self, event: &ForwardEvent) {
-        self.followers.retain(|_, send| send(event.clone()));
+        self.followers.tell_all(event);
     }
 
     fn changed(&mut self, id: ForwardId) {
@@ -441,21 +439,28 @@ impl Forwards {
     }
 
     /// `send` gets the forwards of every space now, in the answer, and then
-    /// each change, until it says the window is gone; in place of what the
-    /// window followed before. It must not call back into the manager.
-    pub(crate) fn follow_window(
+    /// each change, until it says the page is gone or the page drops what
+    /// this returns; in place of what the page followed before, and nothing
+    /// for a page that ended. It must not call back into the manager.
+    pub(crate) fn follow(
         &self,
-        window: &str,
+        window: &WindowId,
         send: impl FnMut(ForwardEvent) -> bool + Send + 'static,
-    ) -> Vec<Forward> {
+    ) -> (Vec<Forward>, Option<Unfollow>) {
         let mut table = self.table();
+        if window.ended() {
+            return (Vec::new(), None);
+        }
         let forwards = table.entries.values().map(Entry::forward).collect();
-        table.followers.insert(window.into(), Box::new(send));
-        forwards
-    }
-
-    pub(crate) fn unfollow(&self, window: &str) {
-        self.table().followers.remove(window);
+        let turn = table.followers.insert(window, Box::new(send));
+        let (held, window) = (Arc::downgrade(&self.table), window.clone());
+        let unfollow = Unfollow::new(turn, move || {
+            if let Some(table) = held.upgrade() {
+                let mut table = table.lock().expect("forwards lock");
+                table.followers.remove(&window, turn);
+            }
+        });
+        (forwards, Some(unfollow))
     }
 
     /// Closes every port and connection, and the table: what the state says
@@ -917,10 +922,14 @@ impl Core {
 
     pub fn follow_forwards(
         &self,
-        window: &str,
+        window: &Window,
         send: impl FnMut(ForwardEvent) -> bool + Send + 'static,
     ) -> Vec<Forward> {
-        self.forwards.follow_window(window, send)
+        let (forwards, unfollow) = self.forwards.follow(window.id(), send);
+        if let Some(unfollow) = unfollow {
+            window.follow(Follows::Forwards, unfollow);
+        }
+        forwards
     }
 
     /// Stores the space's forwards as the table has them now, unless it is

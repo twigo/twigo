@@ -186,7 +186,7 @@ live: unknown, result: unknown,
 warnings: Array<string>, } | { "kind": "session", container: string | null, command: Array<string>, tty: boolean, stdin: boolean, } | { "kind": "delete", propagation: string | null, } | { "kind": "unknown", reason: NoDiff, body: string | null, };
 
 /**
- * What the broker tells a window.
+ * What the broker tells a page.
  */
 export type ApprovalEvent = { "event": "asked", ask: ApprovalAsk, } | { "event": "withdrawn", id: ApprovalId, };
 
@@ -493,7 +493,7 @@ export type Environment = "production" | "staging" | "development" | "local";
  * report or an issue may still name it. The test `error_codes` pins
  * every name and kind.
  */
-export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.other-window" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.other-window" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.actor-refused" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found";
+export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found";
 
 export type ErrorKind = "invalidInput" | "notFound" | "conflict" | "forbidden" | "unauthorized" | "permissions" | "timeout" | "unavailable" | "internal";
 
@@ -1563,6 +1563,14 @@ stdin: boolean, } | { "state": "failed", error: IpcError, };
 export type Overview = { header: Header, sections: Array<Section>, };
 
 /**
+ * The page a webview window shows now, which a reload replaces with
+ * another. The page asks for its id once, before any other command, and
+ * names it in the `twigo-page` header of each, so that a command sent
+ * before a reload never lands in the page after it.
+ */
+export type PageId = number;
+
+/**
  * What one part reads. A webview that meets a kind it does not know
  * counts the part without naming it.
  */
@@ -1662,8 +1670,8 @@ expires: string | null, } | { "state": "failed", error: IpcError, output: string
 installHint: string | null, };
 
 /**
- * What a preview prepared, kept in Rust for the window that asked until a
- * plan takes it (`PlanRequest::Apply`) or the window goes; a newer preview
+ * What a preview prepared, kept in Rust for the page that asked until a
+ * plan takes it (`PlanRequest::Apply`) or the page ends; a newer preview
  * of the same object replaces it.
  */
 export type PreviewId = number;
@@ -2373,6 +2381,7 @@ export type Window = {
 start: number, ids: Array<RowId>, };
 
 export type Commands = {
+  page_id: { request: null; response: PageId; message: null };
   spaces_list: { request: null; response: Array<Space>; message: null };
   contexts_watch: { request: null; response: Catalog; message: Catalog };
   context_relock: { request: string; response: null; message: null };
@@ -2445,3 +2454,5 @@ export type Commands = {
   report_open_issue: { request: OpenIssue; response: null; message: null };
   report_save: { request: SaveReport; response: string | null; message: null };
 };
+
+export const PAGE_HEADER = "twigo-page";

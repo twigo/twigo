@@ -1,10 +1,10 @@
 //! The approval broker (ARCHITECTURE 6.4): a process's write or exec through
-//! the policy proxy in a `guarded` context waits while the window its token
+//! the policy proxy in a `guarded` context waits while the page its token
 //! names asks the person, and goes on with the approval they gave, which the
 //! gate in the actor's clients reads. A terminal gets "once" and "for 15
 //! minutes", which the policy offers and mints; every delete asks, with the
-//! context's name typed. A window that follows no asks, or a process with
-//! none, is denied at once.
+//! context's name typed. An ask of a page that follows none or has ended is
+//! denied at once.
 //!
 //! On a context nobody marked the ask is what the context is: the type the
 //! person answers marks it, and the request meets the gate anew.
@@ -27,6 +27,7 @@ use twigo_policy::{Actor, Approval, Asked, Attributes, Connection, LASTING, Poli
 use crate::catalog::Contexts;
 use crate::errors;
 use crate::proxy::{Changes, Digest, Holder};
+use crate::windows::{Followers, Unfollow, WindowId};
 
 /// How long one answer covers a request's repeats: kubectl repeats a refused
 /// upgrade over SPDY after WebSocket, and a write after each `429`, for up
@@ -45,8 +46,7 @@ pub(crate) struct Approvals {
 
 #[derive(Default)]
 struct State {
-    /// One per window: a later follower replaces the earlier.
-    followers: HashMap<Arc<str>, Follower>,
+    followers: Followers<ApprovalEvent>,
     asks: BTreeMap<u32, Pending>,
     /// By process and context.
     grants: HashMap<(u64, String), Grant>,
@@ -76,7 +76,7 @@ impl State {
 type Follower = Box<dyn FnMut(ApprovalEvent) -> bool + Send>;
 
 struct Pending {
-    window: Arc<str>,
+    window: WindowId,
     process: u64,
     /// Its token's connection.
     connection: Connection,
@@ -91,7 +91,6 @@ struct Pending {
 /// What the audit log names of an ask's request: never a value or a token.
 struct Audited {
     context: String,
-    actor: Actor,
     process: Arc<str>,
     verb: String,
     target: String,
@@ -103,7 +102,7 @@ enum Resolution {
     /// A grant "for 15 minutes" covers it with this approval: the person's
     /// answer to it, or to another ask of its process on its context.
     Granted(Approval),
-    /// The window that would answer went.
+    /// The page that would answer ended.
     Nobody,
     /// The person said what the context is: its request meets the gate
     /// anew.
@@ -148,7 +147,7 @@ enum Cover {
 pub(crate) struct Asking<'a> {
     pub holder: &'a Holder,
     pub attributes: &'a Attributes,
-    /// The gate's words for it, should no window ask.
+    /// The gate's words for it, should no page ask.
     pub blocked: Box<Blocked>,
     pub repeat: Digest,
     /// The client's `Kubectl-Command`: a label, never checked.
@@ -209,9 +208,7 @@ impl Approvals {
                     approval,
                     id,
                     taken,
-                }) if !*taken
-                    && approval.covers(context, holder.actor, attributes, Timestamp::now()) =>
-                {
+                }) if !*taken && approval.covers(context, attributes, Timestamp::now()) => {
                     *taken = true;
                     return Outcome::Approved {
                         approval: approval.clone(),
@@ -228,10 +225,7 @@ impl Approvals {
             }
         }
         let unmarked = asking.blocked.reason == BlockReason::Unmarked;
-        let Some(window) = holder.window.clone() else {
-            return self.nobody(&asking);
-        };
-        if !self.state().followers.contains_key(&window) {
+        if !self.state().followers.has(&holder.window) {
             return self.nobody(&asking);
         }
         // Its reads race the process's end like every other send.
@@ -269,24 +263,21 @@ impl Approvals {
                 typed: delete && !unmarked,
                 lasting_minutes: self
                     .steward
-                    .lasting(context, holder.actor, delete, unmarked, Timestamp::now())
+                    .lasting(context, delete, unmarked, Timestamp::now())
                     .map(|_| LASTING.as_mins() as u32),
                 unmarked,
             };
-            let told = state.followers.get_mut(&window).is_some_and(|follower| {
-                follower(ApprovalEvent::Asked {
-                    ask: Box::new(ask.clone()),
-                })
-            });
-            if !told {
-                state.followers.remove(&window);
+            let asked = ApprovalEvent::Asked {
+                ask: Box::new(ask.clone()),
+            };
+            if !state.followers.tell(&holder.window, asked) {
                 drop(state);
                 return self.nobody(&asking);
             }
             state.asks.insert(
                 id,
                 Pending {
-                    window,
+                    window: holder.window.clone(),
                     process: holder.process,
                     connection: holder.connection,
                     ended: holder.ended.clone(),
@@ -326,7 +317,7 @@ impl Approvals {
                     if self.policy.connection(&holder.context) != Some(holder.connection) {
                         return Outcome::Moved;
                     }
-                    match self.policy.authorize(&holder.context, asking.attributes, holder.actor) {
+                    match self.policy.authorize(&holder.context, asking.attributes, Actor::Terminal) {
                         Err(blocked) if blocked.reason == asking.blocked.reason => {}
                         _ => return Outcome::Again,
                     }
@@ -354,7 +345,7 @@ impl Approvals {
                 Outcome::Denied(message)
             }
             Resolution::Once => {
-                let approval = self.steward.once(context, holder.actor, attributes);
+                let approval = self.steward.once(context, attributes);
                 let id = state.onces;
                 state.onces += 1;
                 let cover = Cover::Once {
@@ -380,7 +371,7 @@ impl Approvals {
         }
     }
 
-    /// Denied, as no window could ask; its repeats too.
+    /// Denied, as no page could ask; its repeats too.
     fn nobody(&self, asking: &Asking<'_>) -> Outcome<'_> {
         self.audit(&asking.audited(), "nobody");
         self.unasked(asking)
@@ -400,9 +391,7 @@ impl Approvals {
     fn lasting(&self, state: &State, holder: &Holder, attributes: &Attributes) -> Option<Approval> {
         let context = holder.context.as_str();
         let grant = state.grants.get(&(holder.process, context.to_owned()))?;
-        let covers = grant
-            .approval
-            .covers(context, holder.actor, attributes, Timestamp::now());
+        let covers = grant.approval.covers(context, attributes, Timestamp::now());
         (covers && self.holds(context, grant)).then(|| grant.approval.clone())
     }
 
@@ -416,42 +405,47 @@ impl Approvals {
     }
 
     /// `send` gets each ask still waiting for `window`, then each new one and
-    /// each one withdrawn, until it says the window is gone. It must not call
-    /// back into the broker.
-    pub(crate) fn follow_window(
-        &self,
-        window: &str,
+    /// each one withdrawn, until it says the page is gone or the page drops
+    /// what this returns; none for a page that ended. It must not call back
+    /// into the broker.
+    pub(crate) fn follow(
+        self: &Arc<Self>,
+        window: &WindowId,
         send: impl FnMut(ApprovalEvent) -> bool + Send + 'static,
-    ) {
+    ) -> Option<Unfollow> {
         let mut follower: Follower = Box::new(send);
         let mut state = self.state();
+        if window.ended() {
+            return None;
+        }
         for pending in state.asks.values() {
-            if *pending.window == *window
+            if pending.window == *window
                 && !follower(ApprovalEvent::Asked {
                     ask: Box::new(pending.ask.clone()),
                 })
             {
-                return;
+                return None;
             }
         }
-        state.followers.insert(window.into(), follower);
+        let turn = state.followers.insert(window, follower);
+        let (approvals, window) = (Arc::downgrade(self), window.clone());
+        Some(Unfollow::new(turn, move || {
+            if let Some(approvals) = approvals.upgrade() {
+                approvals.state().followers.remove(&window, turn);
+            }
+        }))
     }
 
     /// The person's answer.
-    pub(crate) fn answer(&self, window: &str, answer: AnswerApproval) -> Result<(), IpcError> {
+    pub(crate) fn answer(&self, window: &WindowId, answer: AnswerApproval) -> Result<(), IpcError> {
         let mut state = self.state();
-        let Some(pending) = state.asks.get(&answer.id.0) else {
+        let pending = state.asks.get(&answer.id.0);
+        let Some(pending) = pending.filter(|pending| pending.window == *window) else {
             return Err(IpcError::new(
                 ErrorCode::ApprovalGone,
                 "the process no longer waits for this answer",
             ));
         };
-        if *pending.window != *window {
-            return Err(IpcError::new(
-                ErrorCode::ApprovalOtherWindow,
-                "another window asks this",
-            ));
-        }
         if pending.ended.is_cancelled() {
             let pending = state.asks.remove(&answer.id.0).expect("found above");
             return Err(self.gone(state, answer.id, &pending.window, &pending.audited));
@@ -459,10 +453,9 @@ impl Approvals {
         let ask = &pending.ask;
         let lasting = match answer.answer {
             ApprovalAnswer::Lasting => {
-                let (actor, now) = (pending.audited.actor, Timestamp::now());
                 let (deletes, unmarked) = (pending.delete, ask.unmarked);
-                self.steward
-                    .lasting(&ask.context, actor, deletes, unmarked, now)
+                let now = Timestamp::now();
+                self.steward.lasting(&ask.context, deletes, unmarked, now)
             }
             _ => None,
         };
@@ -556,7 +549,6 @@ impl Approvals {
                 &pending.ask.context,
                 pending.connection,
                 environment,
-                pending.audited.actor,
                 &pending.audited.process,
             )
             .map_err(|error| errors::refused(&error))?;
@@ -567,20 +559,18 @@ impl Approvals {
         Ok(())
     }
 
-    /// Refuses an answer that no request waits for: the window that asked
+    /// Refuses an answer that no request waits for: the page that asked
     /// gets the withdrawal, and the audit log `withdrawn`.
     fn gone(
         &self,
         mut state: MutexGuard<'_, State>,
         id: ApprovalId,
-        window: &Arc<str>,
+        window: &WindowId,
         audited: &Audited,
     ) -> IpcError {
-        if let Some(follower) = state.followers.get_mut(window)
-            && !follower(ApprovalEvent::Withdrawn { id })
-        {
-            state.followers.remove(window);
-        }
+        state
+            .followers
+            .tell(window, ApprovalEvent::Withdrawn { id });
         drop(state);
         self.audit(audited, "withdrawn");
         IpcError::new(
@@ -604,7 +594,7 @@ impl Approvals {
     }
 
     /// The other asks of `process` on `context` that its new grant covers go
-    /// on under it, withdrawn from their window: every one but a delete's.
+    /// on under it, withdrawn from their page: every one but a delete's.
     /// Says how each ended, for the audit log.
     fn granted(
         state: &mut State,
@@ -626,11 +616,8 @@ impl Approvals {
         let mut ended = Vec::new();
         for id in covered {
             let other = state.asks.remove(&id).expect("listed above");
-            if let Some(follower) = state.followers.get_mut(&other.window)
-                && !follower(ApprovalEvent::Withdrawn { id: ApprovalId(id) })
-            {
-                state.followers.remove(&other.window);
-            }
+            let withdrawn = ApprovalEvent::Withdrawn { id: ApprovalId(id) };
+            state.followers.tell(&other.window, withdrawn);
             let granted = Resolution::Granted(approval.clone());
             let taken = other.resolve.send(granted).is_ok();
             ended.push((other.audited, if taken { "lasting" } else { "withdrawn" }));
@@ -638,25 +625,19 @@ impl Approvals {
         ended
     }
 
-    /// The window went: its asks are withdrawn from what followed them, and
-    /// denied, as nobody can answer them.
-    pub(crate) fn drop_window(&self, window: &str) {
+    /// The page ended, and its follower with it: its asks are denied, as
+    /// nobody can answer them.
+    pub(crate) fn end(&self, window: &WindowId) {
         let mut state = self.state();
-        let mut follower = state.followers.remove(window);
         let gone: Vec<u32> = state
             .asks
             .iter()
-            .filter(|(_, pending)| *pending.window == *window)
+            .filter(|(_, pending)| pending.window == *window)
             .map(|(id, _)| *id)
             .collect();
         let mut ended = Vec::new();
         for id in gone {
             let pending = state.asks.remove(&id).expect("listed above");
-            if let Some(send) = &mut follower
-                && !send(ApprovalEvent::Withdrawn { id: ApprovalId(id) })
-            {
-                follower = None;
-            }
             // Its request may have gone and not withdrawn the ask yet.
             let taken = pending.resolve.send(Resolution::Nobody).is_ok();
             ended.push((pending.audited, if taken { "nobody" } else { "withdrawn" }));
@@ -677,7 +658,6 @@ impl Approvals {
     fn audit(&self, audited: &Audited, answer: &str) {
         let asked = Asked {
             context: &audited.context,
-            actor: audited.actor,
             process: &audited.process,
             verb: &audited.verb,
             target: &audited.target,
@@ -695,7 +675,6 @@ impl Asking<'_> {
     fn audited(&self) -> Audited {
         Audited {
             context: self.holder.context.clone(),
-            actor: self.holder.actor,
             process: Arc::clone(&self.holder.label),
             verb: self.attributes.verb.clone(),
             target: self.attributes.target(),
@@ -821,13 +800,10 @@ impl Drop for Withdraw<'_> {
         let Some(pending) = state.asks.remove(&self.id) else {
             return;
         };
-        if let Some(follower) = state.followers.get_mut(&pending.window)
-            && !follower(ApprovalEvent::Withdrawn {
-                id: ApprovalId(self.id),
-            })
-        {
-            state.followers.remove(&pending.window);
-        }
+        let withdrawn = ApprovalEvent::Withdrawn {
+            id: ApprovalId(self.id),
+        };
+        state.followers.tell(&pending.window, withdrawn);
         drop(state);
         self.approvals.audit(&pending.audited, "withdrawn");
     }
@@ -838,6 +814,7 @@ mod tests {
     use twigo_ipc::{ErrorKind, RequestClass};
 
     use super::*;
+    use crate::windows::{Follows, Pages};
 
     fn ask(id: u32) -> ApprovalAsk {
         ApprovalAsk {
@@ -862,7 +839,6 @@ mod tests {
     fn audited() -> Audited {
         Audited {
             context: "kind-a".to_owned(),
-            actor: Actor::Terminal,
             process: "Terminal 1".into(),
             verb: "create".to_owned(),
             target: "configmaps in a".to_owned(),
@@ -889,9 +865,11 @@ mod tests {
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(Arc::new(steward), catalog);
+        let approvals = Arc::new(Approvals::new(Arc::new(steward), catalog));
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        let unfollow = approvals.follow(window.id(), move |event| events.send(event).is_ok());
+        window.follow(Follows::Approvals, unfollow.unwrap());
         let answer = |id| AnswerApproval {
             id: ApprovalId(id),
             answer: ApprovalAnswer::Once,
@@ -901,7 +879,7 @@ mod tests {
         let (resolve, resolved) = oneshot::channel();
         drop(resolved);
         let pending = Pending {
-            window: "main".into(),
+            window: window.id().clone(),
             process: 0,
             connection: Connection::new(0),
             ended: CancellationToken::new(),
@@ -911,7 +889,7 @@ mod tests {
             resolve,
         };
         approvals.state().asks.insert(7, pending);
-        let refused = approvals.answer("main", answer(7));
+        let refused = approvals.answer(window.id(), answer(7));
         assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
         assert_eq!(
             told.try_recv().unwrap(),
@@ -921,7 +899,7 @@ mod tests {
 
         let (resolve, _resolved) = oneshot::channel();
         let pending = Pending {
-            window: "main".into(),
+            window: window.id().clone(),
             process: 0,
             connection: Connection::new(0),
             ended: CancellationToken::new(),
@@ -931,7 +909,7 @@ mod tests {
             resolve,
         };
         approvals.state().asks.insert(8, pending);
-        approvals.answer("main", answer(8)).unwrap();
+        approvals.answer(window.id(), answer(8)).unwrap();
         assert_eq!(answers(&audit), ["withdrawn", "once"]);
     }
 
@@ -946,13 +924,15 @@ mod tests {
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(Arc::new(steward), catalog);
+        let approvals = Arc::new(Approvals::new(Arc::new(steward), catalog));
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        let unfollow = approvals.follow(window.id(), move |event| events.send(event).is_ok());
+        window.follow(Follows::Approvals, unfollow.unwrap());
         let (resolve, resolved) = oneshot::channel();
         drop(resolved);
         let pending = Pending {
-            window: "main".into(),
+            window: window.id().clone(),
             process: 0,
             connection: Connection::new(0),
             ended: CancellationToken::new(),
@@ -972,7 +952,7 @@ mod tests {
             },
             typed: None,
         };
-        let refused = approvals.answer("main", mark);
+        let refused = approvals.answer(window.id(), mark);
         assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
         assert_eq!(
             told.try_recv().unwrap(),
@@ -991,13 +971,15 @@ mod tests {
             twigo_policy::Audit::off(),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(Arc::new(steward), catalog);
+        let approvals = Arc::new(Approvals::new(Arc::new(steward), catalog));
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        let unfollow = approvals.follow(window.id(), move |event| events.send(event).is_ok());
+        window.follow(Follows::Approvals, unfollow.unwrap());
         let waiting = |id, unmarked| {
             let (resolve, resolved) = oneshot::channel();
             let pending = Pending {
-                window: "main".into(),
+                window: window.id().clone(),
                 process: 0,
                 connection: Connection::new(0),
                 ended: CancellationToken::new(),
@@ -1019,7 +1001,7 @@ mod tests {
             answer: ApprovalAnswer::Lasting,
             typed: None,
         };
-        approvals.answer("main", lasting).unwrap();
+        approvals.answer(window.id(), lasting).unwrap();
         assert_eq!(
             told.try_recv().unwrap(),
             ApprovalEvent::Withdrawn { id: ApprovalId(2) }
@@ -1068,12 +1050,11 @@ mod tests {
         assert!(state.repeats.is_empty(), "gone for good");
     }
 
-    fn holder(window: Option<&str>, ended: &CancellationToken) -> Holder {
+    fn holder(window: &WindowId, ended: &CancellationToken) -> Holder {
         Holder {
             process: 0,
             label: "Terminal 1".into(),
-            window: window.map(Into::into),
-            actor: Actor::Terminal,
+            window: window.clone(),
             context: "kind-a".to_owned(),
             connection: Connection::new(0),
             prefix: String::new(),
@@ -1114,7 +1095,8 @@ mod tests {
         let (_catalog, catalog) = watch::channel(None);
         let approvals = Approvals::new(Arc::new(Steward::of(&policy)), catalog.clone());
         let ended = CancellationToken::new();
-        let holder = holder(None, &ended);
+        let window = Pages::default().page();
+        let holder = holder(window.id(), &ended);
         let attributes = create();
         let asking = asking(&holder, &attributes, [0; 32]);
         ended.cancel();
@@ -1138,11 +1120,13 @@ mod tests {
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(Arc::new(steward), catalog);
+        let approvals = Arc::new(Approvals::new(Arc::new(steward), catalog));
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        let unfollow = approvals.follow(window.id(), move |event| events.send(event).is_ok());
+        window.follow(Follows::Approvals, unfollow.unwrap());
         let ended = CancellationToken::new();
-        let holder = holder(Some("main"), &ended);
+        let holder = holder(window.id(), &ended);
         let attributes = create();
         let detail = ApprovalDetail::Unknown {
             reason: twigo_ipc::NoDiff::NotAResource,
@@ -1158,7 +1142,7 @@ mod tests {
             };
             ended.cancel();
             let answered = approvals.answer(
-                "main",
+                window.id(),
                 AnswerApproval {
                     id: ask.id,
                     answer: ApprovalAnswer::Lasting,
@@ -1186,11 +1170,13 @@ mod tests {
             twigo_policy::Audit::off(),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(Arc::new(steward), catalog);
+        let approvals = Arc::new(Approvals::new(Arc::new(steward), catalog));
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        let unfollow = approvals.follow(window.id(), move |event| events.send(event).is_ok());
+        window.follow(Follows::Approvals, unfollow.unwrap());
         let ended = CancellationToken::new();
-        let holder = holder(Some("main"), &ended);
+        let holder = holder(window.id(), &ended);
         let attributes = create();
         let detail = || ApprovalDetail::Unknown {
             reason: twigo_ipc::NoDiff::NotAResource,
@@ -1214,7 +1200,7 @@ mod tests {
                 answer: ApprovalAnswer::Lasting,
                 typed: None,
             };
-            approvals.answer("main", lasting).unwrap();
+            approvals.answer(window.id(), lasting).unwrap();
             release.send(()).unwrap();
         };
         let all = async { tokio::join!(answered, spared, answering) };

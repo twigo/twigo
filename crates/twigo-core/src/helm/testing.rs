@@ -24,7 +24,7 @@ use twigo_ipc::{
 };
 use twigo_kube::client::{Budgets, Clients};
 
-use crate::Core;
+use crate::{Core, Window};
 
 use super::fetch::secret_name;
 
@@ -261,9 +261,10 @@ impl Watched {
 }
 
 /// A core over the fake's hub, which keeps the fake's clients alive, with
-/// the space of the context `kind-test`.
+/// the space of the context `kind-test` and the page of the window `main`.
 pub(crate) struct Over {
     pub core: Arc<Core>,
+    pub window: Arc<Window>,
     pub space: String,
     _hub: Arc<Clients>,
 }
@@ -271,16 +272,18 @@ pub(crate) struct Over {
 impl Over {
     pub(crate) fn new(fake: &Fake, dir: &Path) -> Self {
         let (hub, clients): (Hub, _) = fake.hub(Budgets::default());
-        let core = Core::over(dir, hub);
+        let (core, windows) = Core::over(dir, hub);
+        let window = windows.open("main");
         let space = core.state.open_space("kind-test").id;
         Self {
             core,
+            window,
             space,
             _hub: clients,
         }
     }
 
-    /// Opens `namespace/name` in the window `main`.
+    /// Opens `namespace/name` in the page.
     pub(crate) async fn open(
         &self,
         namespace: &str,
@@ -300,14 +303,14 @@ impl Over {
         };
         let id = self
             .core
-            .helm_release_open("main", request, send)
+            .helm_release_open(&self.window, request, send)
             .await
             .unwrap();
         (id, watched)
     }
 
     pub(crate) fn ack(&self, id: SubscriptionId) -> impl Fn(u32) + '_ {
-        move |seq| self.core.helm_release_ack("main", Ack { id, seq }).unwrap()
+        move |seq| self.window.helm_release_ack(Ack { id, seq }).unwrap()
     }
 
     /// Runs a plan and gathers its events until the last.
@@ -318,7 +321,9 @@ impl Over {
             typed: None,
         };
         self.core
-            .command_execute("main", execute, move |event| sender.send(event).is_ok())
+            .command_execute(&self.window, execute, move |event| {
+                sender.send(event).is_ok()
+            })
             .await
             .unwrap();
         let mut told = Vec::new();

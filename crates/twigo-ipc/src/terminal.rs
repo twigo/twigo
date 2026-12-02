@@ -106,7 +106,7 @@ pub struct KubeconfigNames {
 pub enum KubeconfigOfferEvent {
     /// New, or in place of the offer of the same id, as more entries came.
     Offered { offer: Box<KubeconfigOffer> },
-    /// Answered, or gone with the app's window.
+    /// Answered, or nothing is left to move.
     Withdrawn { id: KubeconfigOfferId },
     /// The contexts of a proxy terminal's file that are not the proxy's own,
     /// as a tool such as `aws eks update-kubeconfig` writes them, which reach

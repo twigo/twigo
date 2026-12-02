@@ -20,7 +20,7 @@ use kube::config::Kubeconfig;
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use twigo_core::testing::TestCore;
-use twigo_core::{Core, Started};
+use twigo_core::{Core, Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     Ack, Block, EventList, Gvr, ObjectBatch, ObjectParts, ObjectQuery, OpenObject, Related,
@@ -157,30 +157,37 @@ impl Cluster {
 }
 
 /// A core that reads only `kubeconfig`, with a space for `context`.
-fn core(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, String) {
-    let core = TestCore::new(dir).core();
-    let space = core.state.open_space(context).id;
+fn core(dir: &Path, kubeconfig: &Path, context: &str) -> (Started, Arc<Window>, String) {
+    let (core, windows) = TestCore::new(dir).core();
+    let space = core.state().open_space(context).id;
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));
     let kubeconfig = kubeconfig.to_owned();
     let core = core.start_for_tests(followed, Some(kubeconfig));
-    (core, space)
+    (core, windows.open("main"), space)
 }
 
 struct Opened {
-    core: Arc<Core>,
+    window: Arc<Window>,
     id: SubscriptionId,
     batches: mpsc::UnboundedReceiver<ObjectBatch>,
 }
 
 impl Opened {
-    async fn pod(core: &Arc<Core>, space: String, namespace: &str, parts: ObjectParts) -> Self {
-        Self::open(core, space, "pods", namespace, "p1", parts).await
+    async fn pod(
+        core: &Core,
+        window: &Arc<Window>,
+        space: String,
+        namespace: &str,
+        parts: ObjectParts,
+    ) -> Self {
+        Self::open(core, window, space, "pods", namespace, "p1", parts).await
     }
 
     async fn open(
-        core: &Arc<Core>,
+        core: &Core,
+        window: &Arc<Window>,
         space: String,
         resource: &str,
         namespace: &str,
@@ -200,13 +207,13 @@ impl Opened {
             name: name.to_owned(),
         };
         let id = core
-            .object_open("main", OpenObject { object, parts }, move |batch| {
+            .object_open(window, OpenObject { object, parts }, move |batch| {
                 sender.send(batch).is_ok()
             })
             .await
             .unwrap();
         Opened {
-            core: Arc::clone(core),
+            window: Arc::clone(window),
             id,
             batches,
         }
@@ -222,7 +229,7 @@ impl Opened {
             id: self.id,
             seq: batch.seq,
         };
-        self.core.object_ack("main", ack).unwrap();
+        self.window.object_ack(ack).unwrap();
         batch
     }
 
@@ -308,8 +315,8 @@ async fn an_open_object_follows_an_edit_and_its_events_while_they_are_shown() {
     let namespace = cluster.namespace("follow").await;
     let uid = cluster.pod(&namespace, json!([])).await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = core(dir.path(), &cluster.path, &cluster.context);
-    let mut opened = Opened::pod(&core, space, &namespace, OVERVIEW).await;
+    let (core, window, space) = core(dir.path(), &cluster.path, &cluster.context);
+    let mut opened = Opened::pod(&core, &window, space, &namespace, OVERVIEW).await;
 
     let first = tokio::time::timeout(WAIT, opened.batches.recv())
         .await
@@ -321,7 +328,7 @@ async fn an_open_object_follows_an_edit_and_its_events_while_they_are_shown() {
         "no second batch before the first is acknowledged"
     );
     let id = opened.id;
-    core.object_ack("main", Ack { id, seq: first.seq }).unwrap();
+    window.object_ack(Ack { id, seq: first.seq }).unwrap();
     opened
         .until(|batch| {
             fields(batch, "Name")
@@ -331,7 +338,7 @@ async fn an_open_object_follows_an_edit_and_its_events_while_they_are_shown() {
         })
         .await;
     assert_eq!(
-        core.hub.subscribers("events"),
+        core.hub().subscribers("events"),
         1,
         "the overview shows events"
     );
@@ -383,16 +390,14 @@ async fn an_open_object_follows_an_edit_and_its_events_while_they_are_shown() {
         })
         .await;
 
-    core.object_set_parts(
-        "main",
-        SetParts {
+    window
+        .object_set_parts(SetParts {
             id,
             parts: ObjectParts::default(),
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     let released = tokio::time::timeout(WAIT, async {
-        while core.hub.subscribers("events") > 0 {
+        while core.hub().subscribers("events") > 0 {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
@@ -402,7 +407,7 @@ async fn an_open_object_follows_an_edit_and_its_events_while_they_are_shown() {
         "the events' upstream is let go once hidden"
     );
 
-    core.object_close("main", id).unwrap();
+    window.object_close(id).unwrap();
     cluster.delete(&namespace).await;
 }
 
@@ -414,8 +419,8 @@ async fn events_that_may_not_be_listed_say_why() {
     cluster.pod(&namespace, json!([])).await;
     let dir = tempfile::tempdir().unwrap();
     let (kubeconfig, context) = cluster.reader(&namespace, dir.path(), &["pods"]).await;
-    let (core, space) = core(dir.path(), &kubeconfig, &context);
-    let mut opened = Opened::pod(&core, space, &namespace, OVERVIEW).await;
+    let (core, window, space) = core(dir.path(), &kubeconfig, &context);
+    let mut opened = Opened::pod(&core, &window, space, &namespace, OVERVIEW).await;
     let batch = opened
         .until(|batch| events(batch).is_some_and(|list| list.unavailable.is_some()))
         .await;
@@ -431,7 +436,7 @@ async fn events_that_may_not_be_listed_say_why() {
         "events that cannot be listed were never listed"
     );
     assert!(batch.exists, "the pod itself may be read");
-    core.object_close("main", opened.id).unwrap();
+    window.object_close(opened.id).unwrap();
     cluster.delete(&namespace).await;
 }
 
@@ -454,12 +459,12 @@ async fn a_deleted_object_keeps_no_owners() {
     }]);
     cluster.pod(&namespace, owners).await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = core(dir.path(), &cluster.path, &cluster.context);
+    let (core, window, space) = core(dir.path(), &cluster.path, &cluster.context);
     let parts = ObjectParts {
         related: true,
         ..OVERVIEW
     };
-    let mut opened = Opened::pod(&core, space, &namespace, parts).await;
+    let mut opened = Opened::pod(&core, &window, space, &namespace, parts).await;
     opened
         .until(|batch| {
             batch
@@ -476,7 +481,7 @@ async fn a_deleted_object_keeps_no_owners() {
         .until(|batch| !batch.exists && batch.status == ViewState::Ready)
         .await;
     assert_eq!(gone.related, Some(Related::default()));
-    core.object_close("main", opened.id).unwrap();
+    window.object_close(opened.id).unwrap();
     cluster.delete(&namespace).await;
 }
 
@@ -533,14 +538,17 @@ async fn a_describer_follows_the_objects_it_needs_while_the_overview_is_shown() 
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = core(dir.path(), &cluster.path, &cluster.context);
-    let mut opened = Opened::open(&core, space, "services", &namespace, "web", OVERVIEW).await;
+    let (core, window, space) = core(dir.path(), &cluster.path, &cluster.context);
+    let mut opened = Opened::open(
+        &core, &window, space, "services", &namespace, "web", OVERVIEW,
+    )
+    .await;
     opened
         .until(|batch| {
             cell(batch, "core.ports", 0, "Endpoints").as_deref() == Some("10.1.2.3:8080")
         })
         .await;
-    assert_eq!(core.hub.subscribers("endpointslices"), 1);
+    assert_eq!(core.hub().subscribers("endpointslices"), 1);
 
     let edited = slice(&["10.1.2.3", "10.1.2.4"]);
     slices
@@ -558,36 +566,32 @@ async fn a_describer_follows_the_objects_it_needs_while_the_overview_is_shown() 
         })
         .await;
 
-    core.object_set_parts(
-        "main",
-        SetParts {
+    window
+        .object_set_parts(SetParts {
             id: opened.id,
             parts: ObjectParts::default(),
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     let released = tokio::time::timeout(WAIT, async {
-        while core.hub.subscribers("endpointslices") > 0 {
+        while core.hub().subscribers("endpointslices") > 0 {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await;
     assert!(released.is_ok(), "the slices are let go once hidden");
-    core.object_set_parts(
-        "main",
-        SetParts {
+    window
+        .object_set_parts(SetParts {
             id: opened.id,
             parts: OVERVIEW,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     opened
         .until(|batch| {
             cell(batch, "core.ports", 0, "Endpoints").as_deref()
                 == Some("10.1.2.3:8080, 10.1.2.4:8080")
         })
         .await;
-    core.object_close("main", opened.id).unwrap();
+    window.object_close(opened.id).unwrap();
     cluster.delete(&namespace).await;
 }
 
@@ -606,7 +610,7 @@ async fn a_list_with_a_field_selector_keeps_what_the_server_selects() {
         pods.create(&PostParams::default(), &pod).await.unwrap();
     }
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = core(dir.path(), &cluster.path, &cluster.context);
+    let (core, window, space) = core(dir.path(), &cluster.path, &cluster.context);
     let query = twigo_ipc::ListQuery {
         space,
         gvr: Gvr {
@@ -628,23 +632,21 @@ async fn a_list_with_a_field_selector_keeps_what_the_server_selects() {
     };
     let (sender, mut batches) = mpsc::unbounded_channel();
     let id = core
-        .list_subscribe("main", query, move |batch| sender.send(batch).is_ok())
+        .list_subscribe(&window, query, move |batch| sender.send(batch).is_ok())
         .await
         .unwrap();
-    core.list_set_window(
-        "main",
-        twigo_ipc::SetWindow {
+    window
+        .list_set_window(twigo_ipc::SetWindow {
             id,
             start: 0,
             end: u32::MAX,
             metrics: false,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     let ids = tokio::time::timeout(WAIT, async {
         loop {
             let batch = batches.recv().await.expect("the list is open");
-            core.list_ack("main", Ack { id, seq: batch.seq }).unwrap();
+            window.list_ack(Ack { id, seq: batch.seq }).unwrap();
             if batch.status == ViewState::Ready
                 && let Some(window) = batch.window
             {
@@ -660,7 +662,7 @@ async fn a_list_with_a_field_selector_keeps_what_the_server_selects() {
         .filter(|id| id.contains(&format!("/{namespace}/")))
         .collect();
     assert_eq!(mine, [&format!("{}/{namespace}/p1", cluster.context)]);
-    core.list_unsubscribe("main", id).unwrap();
+    window.list_unsubscribe(id).unwrap();
     cluster.delete(&namespace).await;
 }
 
@@ -688,8 +690,11 @@ async fn a_need_that_may_not_be_read_says_why() {
     let (kubeconfig, context) = cluster
         .reader(&namespace, dir.path(), &["services", "events"])
         .await;
-    let (core, space) = core(dir.path(), &kubeconfig, &context);
-    let mut opened = Opened::open(&core, space, "services", &namespace, "web", OVERVIEW).await;
+    let (core, window, space) = core(dir.path(), &kubeconfig, &context);
+    let mut opened = Opened::open(
+        &core, &window, space, "services", &namespace, "web", OVERVIEW,
+    )
+    .await;
     let batch = opened
         .until(|batch| {
             cell(batch, "core.ports", 0, "Endpoints")
@@ -698,7 +703,7 @@ async fn a_need_that_may_not_be_read_says_why() {
         .await;
     let refused = cell(&batch, "core.ports", 0, "Endpoints").unwrap();
     assert!(refused.contains("endpointslices"), "{refused}");
-    core.object_close("main", opened.id).unwrap();
+    window.object_close(opened.id).unwrap();
     cluster.delete(&namespace).await;
 }
 
@@ -751,8 +756,8 @@ async fn a_crashing_containers_finding_has_its_previous_instances_last_line() {
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = core(dir.path(), &cluster.path, &cluster.context);
-    let mut opened = Opened::pod(&core, space, &namespace, OVERVIEW).await;
+    let (core, window, space) = core(dir.path(), &cluster.path, &cluster.context);
+    let mut opened = Opened::pod(&core, &window, space, &namespace, OVERVIEW).await;
     let last_line = |batch: &ObjectBatch| {
         batch
             .overview

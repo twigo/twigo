@@ -150,7 +150,6 @@ fn a_protection_file_that_cannot_be_read_locks_what_the_policy_file_leaves_and_t
             "kind-chosen",
             Connection::new(0),
             Environment::Development,
-            Actor::Terminal,
             "Terminal 1",
         );
         assert!(unread(mark), "{case}");
@@ -226,7 +225,6 @@ fn a_choice_that_cannot_be_saved_is_refused_and_not_held() {
         "kind-a",
         Connection::new(0),
         Environment::Development,
-        Actor::Terminal,
         "Terminal 1",
     );
     assert!(matches!(mark, Err(Refused::Unsaved(..))), "{mark:?}");

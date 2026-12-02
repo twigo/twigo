@@ -10,20 +10,20 @@ use twigo_redact::{secret_value, values};
 
 use super::shell_line;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
-use crate::helm::ShownPage;
-use crate::{Core, errors};
+use crate::helm::{self, ShownPage};
+use crate::objects::Opened;
+use crate::{Window, windows};
 
 pub(crate) fn reveal(
-    core: &Core,
-    window: &str,
+    window: &Window,
     object: SubscriptionId,
     key: String,
 ) -> Result<Planned, IpcError> {
-    let (context, reading) = core.objects.with(window, object, |opened| {
-        (opened.context().to_owned(), opened.reading())
-    })?;
+    let opened = window.held::<Opened>(object)?;
+    let (context, reading) = (opened.context().to_owned(), opened.reading());
+    drop(opened);
     let secret = reading.json()?;
-    let (this, window) = (core.this.clone(), window.to_owned());
+    let page = window.weak();
     let (_, binary) = secret_value(&secret, &key)?;
     let name = secret["metadata"]["name"].as_str().unwrap_or_default();
     let namespace = secret["metadata"]["namespace"].as_str().unwrap_or_default();
@@ -68,10 +68,7 @@ pub(crate) fn reveal(
             run: bus::Run::Sends(Box::new(move |_| {
                 Box::pin(async move {
                     // Read as it runs, and only while the view it is for is open.
-                    let core = this.upgrade().ok_or_else(errors::quitting)?;
-                    let reading = core
-                        .objects
-                        .with(&window, object, |opened| opened.reading())?;
+                    let reading = windows::held::<Opened>(&page, object)?.reading();
                     let (value, binary) = secret_value(&reading.json()?, &key)?;
                     Ok(Finished::Revealed { value, binary })
                 })
@@ -83,20 +80,19 @@ pub(crate) fn reveal(
 /// Plans with the revision the release shows, and refuses at the plan and
 /// at the run once it shows another, or another Secret holds it.
 pub(crate) fn reveal_helm(
-    core: &Core,
-    window: &str,
+    window: &Window,
     release: SubscriptionId,
     revision: u32,
     part: HelmPart,
 ) -> Result<Planned, IpcError> {
-    let (context, namespace, name, shown_page) = core.releases.with(window, release, |opened| {
-        (
-            opened.context().to_owned(),
-            opened.namespace().to_owned(),
-            opened.name().to_owned(),
-            opened.shown(),
-        )
-    })?;
+    let opened = window.held::<helm::Opened>(release)?;
+    let (context, namespace, name, shown_page) = (
+        opened.context().to_owned(),
+        opened.namespace().to_owned(),
+        opened.name().to_owned(),
+        opened.shown(),
+    );
+    drop(opened);
     let ShownPage { page, secret, .. } = shown(shown_page, revision)?;
     let (value, binary) = page.revealed(&part)?;
     let words = Words::of(&part, &page);
@@ -133,7 +129,7 @@ pub(crate) fn reveal_helm(
         HelmPart::Manifest => Some(get("manifest", &[])?),
         _ => None,
     };
-    let (this, window) = (core.this.clone(), window.to_owned());
+    let page = window.weak();
     Ok(Planned {
         question: format!("Reveal {} of {release_words} from {context}?", words.what),
         confirm: "Reveal".to_owned(),
@@ -159,10 +155,8 @@ pub(crate) fn reveal_helm(
             run: bus::Run::Sends(Box::new(move |_| {
                 Box::pin(async move {
                     // Read as it runs, from the revision the editor shows then.
-                    let core = this.upgrade().ok_or_else(errors::quitting)?;
                     let now = shown(
-                        core.releases
-                            .with(&window, release, |opened| opened.shown())?,
+                        windows::held::<helm::Opened>(&page, release)?.shown(),
                         revision,
                     )?;
                     if now.secret != secret {

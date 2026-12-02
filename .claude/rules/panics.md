@@ -14,3 +14,4 @@ paths:
 - A test of a panic arms the name with `twigo_panic::inject::arm` in its own runtime and holds that the item ends or the duty starts again; the supervisor's contract is `crates/twigo-panic`'s own tests.
 - A thread that checks the seam takes `inject::Scope::current()` where it is started and checks through it.
 - A test that starts a core holds what `Core::start_for_tests` returns until its end: dropping it fails the test on a duty's panic nobody armed.
+- A subscriber of `twigo-keyboard`'s layout watch runs in the OS's callback: `Shared::publish` calls it under `catch_unwind` and drops the one that panics, so no callback unwinds.

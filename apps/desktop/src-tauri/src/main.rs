@@ -6,21 +6,20 @@ mod bench;
 mod fatal;
 mod main_window;
 
-use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::future::Future;
+use std::ops::Deref;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tauri::async_runtime::JoinHandle;
-use tauri::ipc::{Channel, InvokeResponseBody, IpcResponse};
+use tauri::ipc::{Channel, CommandArg, CommandItem, InvokeError, InvokeResponseBody, IpcResponse};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, RunEvent, State, Webview, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, Runtime, State, Webview, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use twigo_core::{Core, PolicyFile, ShellFrame};
+use twigo_core::{Core, PolicyFile, ShellFrame, Window, Windows};
 use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed, ApplyRequest,
     ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions, ContextAuth,
@@ -28,13 +27,13 @@ use twigo_ipc::{
     Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues,
     IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
     LogBatch, LogVerbosity, NewTerminal, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease,
-    OpenShell, OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report,
-    ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow,
-    SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment,
-    ShellInput, ShellPod, ShellResize, Space, StartForward, StateEntry, StateSnapshot,
-    SubscriptionId, TerminalSession,
+    OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery,
+    Report, ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource, SetLogView,
+    SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellContainers,
+    ShellEnvironment, ShellInput, ShellPod, ShellResize, Space, StartForward, StateEntry,
+    StateSnapshot, SubscriptionId, TerminalSession,
 };
-use twigo_keyboard::{LayoutWatch, MainThread, Subscription};
+use twigo_keyboard::{LayoutWatch, MainThread};
 use twigo_log::{Facts, Level, Log};
 
 /// The explicit mode's kubeconfig (ARCHITECTURE 5.5): the only source of
@@ -52,7 +51,7 @@ const INJECTED_PANIC: &str = "TWIGO_PANIC";
 /// Whether `result` reached the webview. Tauri's send succeeds for a reloaded
 /// page and a closed window alike, and fails only when the event loop is gone
 /// (tauri 2.12.7), so a failure is for `debug` and whoever sent stops sending.
-/// A follower of a window ends with its replacement or with the window.
+/// A follower of a page ends with its replacement or with the page.
 fn sent(channel: &str, result: tauri::Result<()>) -> bool {
     result
         .inspect_err(|error| tracing::debug!(channel, %error, "could not send to the webview"))
@@ -72,83 +71,32 @@ async fn contained<T>(command: impl Future<Output = Result<T, IpcError>>) -> Res
     answered
 }
 
-/// The layout watch and one subscription per webview, which a reload
-/// replaces.
-struct Keyboard {
-    watch: Result<LayoutWatch, twigo_keyboard::Error>,
-    subscriptions: Mutex<HashMap<String, Subscription>>,
-}
-
 #[tauri::command]
 fn keyboard_layout_watch(
-    webview: Webview,
-    keyboard: State<'_, Keyboard>,
+    window: Page,
+    app: State<'_, App>,
     channel: Channel<KeyboardLayout>,
 ) -> Result<KeyboardLayout, IpcError> {
-    let watch = keyboard.watch.as_ref().map_err(IpcError::from)?;
-    let open = AtomicBool::new(true);
-    let (layout, subscription) = watch.subscribe(move |layout| {
-        if open.load(Ordering::Relaxed)
-            && !sent("the keyboard layout", channel.send(layout.clone()))
-        {
-            open.store(false, Ordering::Relaxed);
-        }
-    });
-    keyboard
-        .subscriptions
-        .lock()
-        .expect("subscriptions lock")
-        .insert(webview.label().to_owned(), subscription);
-    Ok(layout)
-}
-
-/// One task per webview that sends a watched value's changes, which a
-/// reload replaces.
-#[derive(Default)]
-struct Followers(Mutex<HashMap<String, JoinHandle<()>>>);
-
-impl Followers {
-    fn replace(&self, webview: &Webview, follower: JoinHandle<()>) {
-        let replaced = self
-            .0
-            .lock()
-            .expect("followers lock")
-            .insert(webview.label().to_owned(), follower);
-        if let Some(replaced) = replaced {
-            replaced.abort();
-        }
-    }
-
-    fn remove(&self, window: &str) {
-        if let Some(follower) = self.0.lock().expect("followers lock").remove(window) {
-            follower.abort();
-        }
-    }
-}
-
-/// The followers of the login shell's environment.
-struct Shell {
-    followers: Followers,
+    app.core.follow_keyboard(&window, move |layout| {
+        sent("the keyboard layout", channel.send(layout))
+    })
 }
 
 #[tauri::command]
-fn shell_environment_watch(
-    webview: Webview,
+async fn shell_environment_watch(
+    window: Page,
     app: State<'_, App>,
-    shell: State<'_, Shell>,
     channel: Channel<ShellEnvironment>,
 ) -> Result<ShellEnvironment, IpcError> {
-    let mut environment = app.core.follow_shell_environment();
-    let current = environment.current();
-    let follower = tauri::async_runtime::spawn(async move {
-        while let Some(next) = environment.next().await {
-            if !sent("the shell environment", channel.send(next)) {
-                return;
-            }
-        }
-    });
-    shell.followers.replace(&webview, follower);
-    Ok(current)
+    contained(async {
+        Ok(app
+            .core
+            .follow_shell_environment(&window, move |environment| {
+                sent("the shell environment", channel.send(environment))
+            })
+            .await)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -160,98 +108,81 @@ async fn shell_environment_retry(app: State<'_, App>) -> Result<(), IpcError> {
     .await
 }
 
-/// The core and the followers of its catalog, of the active context's
-/// credentials and of the active space's resources.
+/// The core and the pages of its windows.
 struct App {
     core: Arc<Core>,
-    contexts: Followers,
-    problems: Followers,
-    auth: Followers,
-    resources: Followers,
-    /// The labels of the windows that have the focus, which moves from one
-    /// to the next in either order of their events.
-    focused: Mutex<HashSet<String>>,
+    windows: Windows,
 }
 
-impl App {
-    /// A window is gone: its subscriptions and its followers end with it.
-    fn close(&self, window: &str) {
-        self.core.drop_window(window);
-        for followers in [&self.contexts, &self.problems, &self.auth, &self.resources] {
-            followers.remove(window);
-        }
-    }
+/// The page that sent a command, by the id it names in its header: the
+/// page its window shows now, else the command answers `window.gone` and
+/// lands nowhere.
+struct Page(Arc<Window>);
 
-    fn focus(&self, window: &str, focused: bool) {
-        let mut windows = self.focused.lock().expect("focus lock");
-        if focused {
-            windows.insert(window.to_owned());
-        } else {
-            windows.remove(window);
-        }
-        self.core.set_focused(!windows.is_empty());
+impl<'de, R: Runtime> CommandArg<'de, R> for Page {
+    fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
+        let webview = command.message.webview_ref();
+        let named = command.message.headers().get(PageId::HEADER);
+        let page = match named.and_then(|id| id.to_str().ok()?.parse().ok()) {
+            Some(id) => webview
+                .state::<App>()
+                .windows
+                .page(webview.label(), PageId(id)),
+            None => Err(IpcError::new(
+                ErrorCode::WindowGone,
+                format!("a command to the window {} names no page", webview.label()),
+            )),
+        };
+        page.map(Page).map_err(InvokeError::from)
     }
+}
+
+impl Deref for Page {
+    type Target = Window;
+
+    fn deref(&self) -> &Window {
+        &self.0
+    }
+}
+
+#[tauri::command]
+fn page_id(webview: Webview, app: State<'_, App>) -> Result<PageId, IpcError> {
+    app.windows.page_id(webview.label())
 }
 
 /// The task of the core's duties, which the exit ends before the sessions.
 struct Duties(JoinHandle<()>);
 
 #[tauri::command]
-fn problems_watch(
-    webview: Webview,
+async fn problems_watch(
+    window: Page,
     app: State<'_, App>,
     channel: Channel<Vec<IpcError>>,
-) -> Vec<IpcError> {
-    let mut problems = twigo_log::problems::watch();
-    let current = problems.borrow_and_update().clone();
-    let follower = tauri::async_runtime::spawn(async move {
-        while problems.changed().await.is_ok() {
-            let next = problems.borrow_and_update().clone();
-            if !sent("the problems", channel.send(next)) {
-                return;
-            }
-        }
-    });
-    app.problems.replace(&webview, follower);
-    current
+) -> Result<Vec<IpcError>, IpcError> {
+    contained(async {
+        Ok(app
+            .core
+            .follow_problems(&window, move |problems| {
+                sent("the problems", channel.send(problems))
+            })
+            .await)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn contexts_watch(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     channel: Channel<Catalog>,
 ) -> Result<Catalog, IpcError> {
     contained(async {
-        let mut contexts = app.core.catalog.subscribe();
-        let mut access = app.core.access_changes();
-        // Marks what it answers with as seen, so the follower sends only what
-        // comes after.
-        contexts
-            .wait_for(Option::is_some)
-            .await
-            .expect("the catalog lives as long as the app");
-        access.borrow_and_update();
-        let current = app.core.contexts().expect("waited for");
-        let core = Arc::clone(&app.core);
-        let follower = tauri::async_runtime::spawn(async move {
-            loop {
-                tokio::select! {
-                    changed = contexts.changed() => if changed.is_err() { return },
-                    changed = access.changed() => if changed.is_err() { return },
-                }
-                // A change of the catalog can tick both.
-                contexts.borrow_and_update();
-                access.borrow_and_update();
-                if let Some(next) = core.contexts()
-                    && !sent("the contexts", channel.send(next))
-                {
-                    return;
-                }
-            }
-        });
-        app.contexts.replace(&webview, follower);
-        Ok(current)
+        Ok(app
+            .core
+            .follow_contexts(&window, move |catalog| {
+                sent("the contexts", channel.send(catalog))
+            })
+            .await)
     })
     .await
 }
@@ -263,23 +194,23 @@ fn context_relock(app: State<'_, App>, request: String) {
 
 #[tauri::command]
 async fn command_plan(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: PlanRequest,
 ) -> Result<Plan, IpcError> {
-    contained(async { app.core.command_plan(webview.label(), request).await }).await
+    contained(async { app.core.command_plan(&window, request).await }).await
 }
 
 #[tauri::command]
 async fn command_execute(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: Execute,
     channel: Channel<OperationEvent>,
 ) -> Result<(), IpcError> {
     contained(async {
         app.core
-            .command_execute(webview.label(), request, move |event| {
+            .command_execute(&window, request, move |event| {
                 sent("an operation's event", channel.send(event))
             })
             .await
@@ -289,16 +220,17 @@ async fn command_execute(
 
 #[tauri::command]
 async fn apply_preview(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: ApplyRequest,
 ) -> Result<ApplyPreviewed, IpcError> {
-    contained(async { app.core.apply_preview(webview.label(), request).await }).await
+    contained(async { app.core.apply_preview(&window, request).await }).await
 }
 
 #[tauri::command]
-fn command_cancel(webview: Webview, app: State<'_, App>, request: PlanId) {
-    app.core.command_cancel(webview.label(), request);
+fn command_cancel(window: Page, app: State<'_, App>, request: PlanId) -> Result<(), IpcError> {
+    app.core.command_cancel(&window, request);
+    Ok(())
 }
 
 #[tauri::command]
@@ -308,7 +240,7 @@ async fn access_review(app: State<'_, App>, request: AccessQuery) -> Result<Vec<
 
 #[tauri::command]
 fn spaces_list(app: State<'_, App>) -> Vec<Space> {
-    app.core.state.spaces()
+    app.core.spaces_list()
 }
 
 #[tauri::command]
@@ -318,15 +250,12 @@ async fn space_open(app: State<'_, App>, request: String) -> Result<Space, IpcEr
 
 #[tauri::command]
 fn state_load(app: State<'_, App>) -> StateSnapshot {
-    app.core.state.snapshot()
+    app.core.state_load()
 }
 
 #[tauri::command]
 fn state_set(app: State<'_, App>, request: Vec<StateEntry>) -> Result<(), IpcError> {
-    app.core
-        .state
-        .set(request)
-        .map_err(|error| IpcError::from(&error))
+    app.core.state_set(request)
 }
 
 #[tauri::command]
@@ -341,67 +270,50 @@ async fn namespaces_list(app: State<'_, App>, request: String) -> Result<Vec<Str
 
 #[tauri::command]
 async fn context_auth_watch(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: String,
     channel: Channel<ContextAuth>,
 ) -> Result<ContextAuth, IpcError> {
     contained(async {
-        // Commands run concurrently, so the follower replaced last is that of
-        // the watch that answered last: the webview waits for an answer before
-        // its next watch.
-        let mut auth = app.core.follow_auth(request);
-        let current = auth.next().await;
-        let follower = tauri::async_runtime::spawn(async move {
-            loop {
-                let next = auth.next().await;
-                if !sent("the context's credentials", channel.send(next)) {
-                    return;
-                }
-            }
-        });
-        app.auth.replace(&webview, follower);
-        Ok(current)
+        Ok(app
+            .core
+            .follow_auth(&window, request, move |auth| {
+                sent("the context's credentials", channel.send(auth))
+            })
+            .await)
     })
     .await
 }
 
 #[tauri::command]
-fn resources_watch(
-    webview: Webview,
+async fn resources_watch(
+    window: Page,
     app: State<'_, App>,
     request: String,
     channel: Channel<Discovered>,
-) {
-    // Replaced in the order the webview asks, which waits for this answer
-    // before its next watch, so the follower is that of the last space.
-    let core = Arc::clone(&app.core);
-    let follower = tauri::async_runtime::spawn(async move {
-        let send = |next: Discovered| sent("the resources", channel.send(next));
-        let mut resources = match core.follow_resources(&request).await {
-            Ok(resources) => resources,
-            Err(error) => {
-                send(Discovered::Failed { error });
-                return;
-            }
-        };
-        while let Some(next) = resources.next().await
-            && send(next)
-        {}
-    });
-    app.resources.replace(&webview, follower);
+) -> Result<(), IpcError> {
+    contained(async {
+        app.core
+            .follow_resources(&window, &request, move |resources| {
+                sent("the resources", channel.send(resources))
+            })
+            .await;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn list_subscribe(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: ListQuery,
     channel: Channel<ListBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
         app.core
-            .list_subscribe(webview.label(), request, move |batch| {
+            .list_subscribe(&window, request, move |batch| {
                 sent("a list batch", channel.send(batch))
             })
             .await
@@ -410,47 +322,35 @@ async fn list_subscribe(
 }
 
 #[tauri::command]
-fn list_set_window(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SetWindow,
-) -> Result<(), IpcError> {
-    app.core.list_set_window(webview.label(), request)
+fn list_set_window(window: Page, request: SetWindow) -> Result<(), IpcError> {
+    window.list_set_window(request)
 }
 
 #[tauri::command]
-async fn list_set_view(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SetView,
-) -> Result<(), IpcError> {
-    contained(async { app.core.list_set_view(webview.label(), request) }).await
+async fn list_set_view(window: Page, request: SetView) -> Result<(), IpcError> {
+    contained(async { window.list_set_view(request) }).await
 }
 
 #[tauri::command]
-fn list_ack(webview: Webview, app: State<'_, App>, request: Ack) -> Result<(), IpcError> {
-    app.core.list_ack(webview.label(), request)
+fn list_ack(window: Page, request: Ack) -> Result<(), IpcError> {
+    window.list_ack(request)
 }
 
 #[tauri::command]
-fn list_unsubscribe(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SubscriptionId,
-) -> Result<(), IpcError> {
-    app.core.list_unsubscribe(webview.label(), request)
+fn list_unsubscribe(window: Page, request: SubscriptionId) -> Result<(), IpcError> {
+    window.list_unsubscribe(request)
 }
 
 #[tauri::command]
 async fn helm_list_subscribe(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: ReleaseListQuery,
     channel: Channel<ListBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
         app.core
-            .helm_list_subscribe(webview.label(), request, move |batch| {
+            .helm_list_subscribe(&window, request, move |batch| {
                 sent("a list batch", channel.send(batch))
             })
             .await
@@ -460,14 +360,14 @@ async fn helm_list_subscribe(
 
 #[tauri::command]
 async fn helm_release_open(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: OpenRelease,
     channel: Channel<ReleaseBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
         app.core
-            .helm_release_open(webview.label(), request, move |batch| {
+            .helm_release_open(&window, request, move |batch| {
                 sent("a release batch", channel.send(batch))
             })
             .await
@@ -476,26 +376,18 @@ async fn helm_release_open(
 }
 
 #[tauri::command]
-fn helm_release_set_view(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SetReleaseView,
-) -> Result<(), IpcError> {
-    app.core.helm_release_set_view(webview.label(), request)
+fn helm_release_set_view(window: Page, request: SetReleaseView) -> Result<(), IpcError> {
+    window.helm_release_set_view(request)
 }
 
 #[tauri::command]
-fn helm_release_ack(webview: Webview, app: State<'_, App>, request: Ack) -> Result<(), IpcError> {
-    app.core.helm_release_ack(webview.label(), request)
+fn helm_release_ack(window: Page, request: Ack) -> Result<(), IpcError> {
+    window.helm_release_ack(request)
 }
 
 #[tauri::command]
-fn helm_release_close(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SubscriptionId,
-) -> Result<(), IpcError> {
-    app.core.helm_release_close(webview.label(), request)
+fn helm_release_close(window: Page, request: SubscriptionId) -> Result<(), IpcError> {
+    window.helm_release_close(request)
 }
 
 #[tauri::command]
@@ -508,14 +400,14 @@ async fn helm_compare(
 
 #[tauri::command]
 async fn object_open(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: OpenObject,
     channel: Channel<ObjectBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
         app.core
-            .object_open(webview.label(), request, move |batch| {
+            .object_open(&window, request, move |batch| {
                 sent("an object batch", channel.send(batch))
             })
             .await
@@ -524,35 +416,23 @@ async fn object_open(
 }
 
 #[tauri::command]
-fn object_set_parts(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SetParts,
-) -> Result<(), IpcError> {
-    app.core.object_set_parts(webview.label(), request)
+fn object_set_parts(window: Page, request: SetParts) -> Result<(), IpcError> {
+    window.object_set_parts(request)
 }
 
 #[tauri::command]
-fn object_ack(webview: Webview, app: State<'_, App>, request: Ack) -> Result<(), IpcError> {
-    app.core.object_ack(webview.label(), request)
+fn object_ack(window: Page, request: Ack) -> Result<(), IpcError> {
+    window.object_ack(request)
 }
 
 #[tauri::command]
-fn object_values(
-    webview: Webview,
-    app: State<'_, App>,
-    request: GetValues,
-) -> Result<Vec<Option<String>>, IpcError> {
-    app.core.object_values(webview.label(), request)
+fn object_values(window: Page, request: GetValues) -> Result<Vec<Option<String>>, IpcError> {
+    window.object_values(request)
 }
 
 #[tauri::command]
-fn object_close(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SubscriptionId,
-) -> Result<(), IpcError> {
-    app.core.object_close(webview.label(), request)
+fn object_close(window: Page, request: SubscriptionId) -> Result<(), IpcError> {
+    window.object_close(request)
 }
 
 #[tauri::command]
@@ -562,14 +442,14 @@ async fn schema_get(app: State<'_, App>, request: SchemaQuery) -> Result<String,
 
 #[tauri::command]
 async fn logs_open(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: OpenLogs,
     channel: Channel<LogBatch>,
 ) -> Result<SubscriptionId, IpcError> {
     contained(async {
         app.core
-            .logs_open(webview.label(), request, move |batch| {
+            .logs_open(&window, request, move |batch| {
                 sent("a logs batch", channel.send(batch))
             })
             .await
@@ -578,35 +458,23 @@ async fn logs_open(
 }
 
 #[tauri::command]
-fn logs_set_source(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SetLogSource,
-) -> Result<(), IpcError> {
-    app.core.logs_set_source(webview.label(), request)
+fn logs_set_source(window: Page, request: SetLogSource) -> Result<(), IpcError> {
+    window.logs_set_source(request)
 }
 
 #[tauri::command]
-fn logs_set_view(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SetLogView,
-) -> Result<(), IpcError> {
-    app.core.logs_set_view(webview.label(), request)
+fn logs_set_view(window: Page, request: SetLogView) -> Result<(), IpcError> {
+    window.logs_set_view(request)
 }
 
 #[tauri::command]
-fn logs_set_window(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SetLogWindow,
-) -> Result<(), IpcError> {
-    app.core.logs_set_window(webview.label(), request)
+fn logs_set_window(window: Page, request: SetLogWindow) -> Result<(), IpcError> {
+    window.logs_set_window(request)
 }
 
 #[tauri::command]
-fn logs_ack(webview: Webview, app: State<'_, App>, request: Ack) -> Result<(), IpcError> {
-    app.core.logs_ack(webview.label(), request)
+fn logs_ack(window: Page, request: Ack) -> Result<(), IpcError> {
+    window.logs_ack(request)
 }
 
 /// Asks where to save a session's lines, then has the core write them
@@ -614,15 +482,15 @@ fn logs_ack(webview: Webview, app: State<'_, App>, request: Ack) -> Result<(), I
 #[tauri::command]
 async fn logs_download(
     webview: Webview,
-    app: State<'_, App>,
+    window: Page,
     request: DownloadLogs,
 ) -> Result<Option<String>, IpcError> {
     contained(async {
-        let name = app.core.logs_file_name(webview.label(), request.id)?;
+        let name = window.logs_file_name(request.id)?;
         let Some(path) = save_path(&webview, name, ("Logs", &["log", "txt"])).await? else {
             return Ok(None);
         };
-        app.core.logs_write(webview.label(), request, &path).await?;
+        window.logs_write(request, &path).await?;
         Ok(Some(path.display().to_string()))
     })
     .await
@@ -664,12 +532,8 @@ async fn save_path(
 }
 
 #[tauri::command]
-fn logs_close(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SubscriptionId,
-) -> Result<(), IpcError> {
-    app.core.logs_close(webview.label(), request)
+fn logs_close(window: Page, request: SubscriptionId) -> Result<(), IpcError> {
+    window.logs_close(request)
 }
 
 #[tauri::command]
@@ -682,14 +546,13 @@ async fn shell_containers(
 
 #[tauri::command]
 async fn shell_open(
-    webview: Webview,
-    app: State<'_, App>,
+    window: Page,
     request: OpenShell,
     channel: Channel<InvokeResponseBody>,
 ) -> Result<(), IpcError> {
     contained(async {
-        app.core
-            .shell_open(webview.label(), request, move |frame| {
+        window
+            .shell_open(request, move |frame| {
                 let body = match frame {
                     ShellFrame::Output(bytes) => Ok(InvokeResponseBody::Raw(bytes)),
                     ShellFrame::Event(event) => event.body(),
@@ -702,70 +565,52 @@ async fn shell_open(
 }
 
 #[tauri::command]
-async fn shell_input(
-    webview: Webview,
-    app: State<'_, App>,
-    request: ShellInput,
-) -> Result<(), IpcError> {
-    contained(async { app.core.shell_input(webview.label(), request).await }).await
+async fn shell_input(window: Page, request: ShellInput) -> Result<(), IpcError> {
+    contained(async { window.shell_input(request).await }).await
 }
 
 #[tauri::command]
-fn shell_resize(
-    webview: Webview,
-    app: State<'_, App>,
-    request: ShellResize,
-) -> Result<(), IpcError> {
-    app.core.shell_resize(webview.label(), request)
+fn shell_resize(window: Page, request: ShellResize) -> Result<(), IpcError> {
+    window.shell_resize(request)
 }
 
 #[tauri::command]
-fn shell_ack(webview: Webview, app: State<'_, App>, request: ShellAck) -> Result<(), IpcError> {
-    app.core.shell_ack(webview.label(), request)
+fn shell_ack(window: Page, request: ShellAck) -> Result<(), IpcError> {
+    window.shell_ack(request)
 }
 
 #[tauri::command]
 async fn terminal_create(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: NewTerminal,
 ) -> Result<TerminalSession, IpcError> {
-    contained(async { app.core.terminal_create(webview.label(), request).await }).await
+    contained(async { app.core.terminal_create(&window, request).await }).await
 }
 
 #[tauri::command]
 fn kubeconfig_offers_watch(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     channel: Channel<KubeconfigOfferEvent>,
-) -> Vec<KubeconfigOffer> {
-    app.core
-        .follow_kubeconfig_offers(webview.label(), move |event| {
-            sent("a kubeconfig offer", channel.send(event))
-        })
+) -> Result<Vec<KubeconfigOffer>, IpcError> {
+    Ok(app.core.follow_kubeconfig_offers(&window, move |event| {
+        sent("a kubeconfig offer", channel.send(event))
+    }))
 }
 
 #[tauri::command]
 async fn kubeconfig_offer_answer(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: AnswerKubeconfigOffer,
 ) -> Result<(), IpcError> {
-    contained(async {
-        app.core
-            .answer_kubeconfig_offer(webview.label(), request)
-            .await
-    })
-    .await
+    contained(async { app.core.answer_kubeconfig_offer(&window, request).await }).await
 }
 
 #[tauri::command]
-fn shell_close(
-    webview: Webview,
-    app: State<'_, App>,
-    request: SubscriptionId,
-) -> Result<(), IpcError> {
-    app.core.shell_close(webview.label(), request)
+fn shell_close(window: Page, request: SubscriptionId) -> Result<(), IpcError> {
+    window.shell_close(request)
 }
 
 #[tauri::command]
@@ -789,19 +634,24 @@ fn exec_trust(app: State<'_, App>, request: Vec<String>) -> Result<(), IpcError>
 }
 
 #[tauri::command]
-fn approvals_watch(webview: Webview, app: State<'_, App>, channel: Channel<ApprovalEvent>) {
-    app.core.follow_approvals(webview.label(), move |event| {
+fn approvals_watch(
+    window: Page,
+    app: State<'_, App>,
+    channel: Channel<ApprovalEvent>,
+) -> Result<(), IpcError> {
+    app.core.follow_approvals(&window, move |event| {
         sent("an approval's ask", channel.send(event))
     });
+    Ok(())
 }
 
 #[tauri::command]
 fn approval_answer(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     request: AnswerApproval,
 ) -> Result<(), IpcError> {
-    app.core.answer_approval(webview.label(), request)
+    app.core.answer_approval(&window, request)
 }
 
 #[tauri::command]
@@ -840,13 +690,13 @@ async fn forward_remove(app: State<'_, App>, request: ForwardId) -> Result<(), I
 
 #[tauri::command]
 fn forwards_watch(
-    webview: Webview,
+    window: Page,
     app: State<'_, App>,
     channel: Channel<ForwardEvent>,
-) -> Vec<Forward> {
-    app.core.follow_forwards(webview.label(), move |event| {
+) -> Result<Vec<Forward>, IpcError> {
+    Ok(app.core.follow_forwards(&window, move |event| {
         sent("a forward's change", channel.send(event))
-    })
+    }))
 }
 
 #[tauri::command]
@@ -1034,26 +884,16 @@ fn main() {
                 );
                 app.manage(Log::start(&app.path().app_log_dir()?, &facts));
                 let main = MainThread::new().ok_or("Tauri ran setup off the main thread")?;
-                app.manage(Keyboard {
-                    watch: LayoutWatch::start(main),
-                    subscriptions: Mutex::default(),
-                });
-                let core = Core::new(
+                let (core, windows) = Core::new(
                     &app.path().app_data_dir()?,
                     &app.path().app_cache_dir()?,
                     &PolicyFile::default_path(),
+                    LayoutWatch::start(main),
                 );
                 fatal.ready(app.handle(), &core);
-                app.manage(Shell {
-                    followers: Followers::default(),
-                });
                 app.manage(App {
                     core: Arc::clone(&core),
-                    contexts: Followers::default(),
-                    problems: Followers::default(),
-                    auth: Followers::default(),
-                    resources: Followers::default(),
-                    focused: Mutex::default(),
+                    windows,
                 });
                 // Before the duties, so that the fatal path of one that panics
                 // at once finds the window to ask in.
@@ -1070,6 +910,7 @@ fn main() {
             }
         })
         .invoke_handler(fatal.guarded_handler(tauri::generate_handler![
+            page_id,
             keyboard_layout_watch,
             shell_environment_watch,
             shell_environment_retry,
@@ -1142,14 +983,14 @@ fn main() {
             report_open_issue,
             report_save,
         ]))
-        // A page that starts to load, as on a reload, has none of the
-        // subscriptions of the one it replaces.
+        // A page that starts to load, as on a reload, is a new page, which
+        // has nothing of the one it replaces.
         .on_page_load({
             let fatal = fatal.clone();
             move |webview, payload| {
                 fatal.guarded("a page load panicked", || {
                     if payload.event() == PageLoadEvent::Started {
-                        webview.state::<App>().core.drop_window(webview.label());
+                        webview.state::<App>().windows.open(webview.label());
                     }
                 });
             }
@@ -1185,29 +1026,14 @@ fn main() {
     });
 }
 
-/// A window's focus, and a window gone: its subscriptions and its followers
-/// end with it.
+/// A window's focus, and a window gone: its page and its focus end with it.
 fn window_event(window: &tauri::Window, event: &WindowEvent) {
-    let focused = match event {
-        WindowEvent::Focused(focused) => *focused,
-        WindowEvent::Destroyed => false,
-        _ => return,
-    };
-    let app = window.state::<App>();
-    app.focus(window.label(), focused);
-    // A webview window's webview has the window's label.
-    if let WindowEvent::Destroyed = event {
-        app.close(window.label());
-        if let Some(shell) = window.try_state::<Shell>() {
-            shell.followers.remove(window.label());
-        }
-        if let Some(keyboard) = window.try_state::<Keyboard>() {
-            keyboard
-                .subscriptions
-                .lock()
-                .expect("subscriptions lock")
-                .remove(window.label());
-        }
+    let windows = &window.state::<App>().windows;
+    match event {
+        WindowEvent::Focused(focused) => windows.focus(window.label(), *focused),
+        // A webview window's webview has the window's label.
+        WindowEvent::Destroyed => windows.end(window.label()),
+        _ => {}
     }
 }
 
@@ -1245,5 +1071,55 @@ mod tests {
         assert_eq!(event["target"], "twigo");
         assert_eq!(event["fields"]["code"], "server.invalid");
         assert!(!event.to_string().contains("hunter2"), "{event}");
+    }
+
+    #[test]
+    fn a_command_lands_only_in_the_page_its_header_names() {
+        #[tauri::command]
+        fn landed(_window: Page) {}
+        let dir = tempfile::tempdir().unwrap();
+        let (core, windows) = Core::new(
+            dir.path(),
+            &dir.path().join("cache"),
+            &dir.path().join("policy.json"),
+            Err(twigo_keyboard::Error::Unavailable("no keyboard".to_owned())),
+        );
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![landed])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(App { core, windows });
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let windows = &app.state::<App>().windows;
+        windows.open("main");
+        let before = windows.page_id("main").unwrap();
+        windows.open("main");
+        let now = windows.page_id("main").unwrap();
+        let invoke = |page: Option<&str>| {
+            let mut headers = tauri::http::HeaderMap::new();
+            if let Some(page) = page {
+                headers.insert(PageId::HEADER, page.parse().unwrap());
+            }
+            let request = tauri::webview::InvokeRequest {
+                cmd: "landed".to_owned(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body: tauri::ipc::InvokeBody::default(),
+                headers,
+                invoke_key: tauri::test::INVOKE_KEY.to_owned(),
+            };
+            tauri::test::get_ipc_response(&webview, request)
+                .map(drop)
+                .map_err(|error| error["code"].clone())
+        };
+
+        assert_eq!(invoke(Some(&now.0.to_string())), Ok(()));
+        let gone = Err(serde_json::json!("window.gone"));
+        assert_eq!(invoke(Some(&before.0.to_string())), gone);
+        assert_eq!(invoke(None), gone);
+        assert_eq!(invoke(Some("main")), gone);
     }
 }

@@ -24,14 +24,14 @@ use twigo_ipc::{
     KubeconfigOfferEvent, Mode, NewTerminal, ProxyWhy, ShellEnd, ShellEvent, TerminalKind,
     TerminalSession,
 };
-use twigo_kube::client::Actor;
 use twigo_kube::kubeconfig::{Names, Reach, Sources};
 use twigo_policy::Policy;
 use twigo_sessions::shell::Frame;
 use twigo_sessions::terminal::{Spec, Terminal};
 
-use crate::Core;
 use crate::proxy::ProxyProcess;
+use crate::windows::{Follows, WindowId};
+use crate::{Core, Window};
 use directory::Directory;
 pub(crate) use offers::Offers;
 use offers::Source;
@@ -125,7 +125,7 @@ pub(crate) struct Terminals {
     /// `terminals/` in the app's data directory.
     root: PathBuf,
     made: AtomicU64,
-    offers: Arc<Offers>,
+    pub(crate) offers: Arc<Offers>,
     /// What tests run in place of the login shell.
     program: Mutex<Option<(PathBuf, Vec<OsString>)>>,
     /// Twigo's own `ZDOTDIR`, which a terminal app hands its shell, so zsh
@@ -145,10 +145,6 @@ impl Terminals {
             program: Mutex::default(),
             zdotdir: Mutex::new(std::env::var_os("ZDOTDIR")),
         }
-    }
-
-    pub(crate) fn drop_window(&self, window: &str) {
-        self.offers.drop_window(window);
     }
 
     /// Makes every offer anew, as the user's files have changed.
@@ -184,10 +180,9 @@ impl Core {
     /// environment.
     pub async fn terminal_create(
         &self,
-        window: &str,
+        window: &Window,
         request: NewTerminal,
     ) -> Result<TerminalSession, IpcError> {
-        let ticket = self.shells.ticket(window);
         let NewTerminal { context, label } = request;
         let login = self
             .shell_env
@@ -224,9 +219,7 @@ impl Core {
             Directory::create(root, made).map_err(|e| crate::errors::unwritten(root, e))?;
         let (proxy, file, kubeconfig) = match kind {
             TerminalKind::Proxy { .. } => {
-                let process = self
-                    .proxy_process(Actor::Terminal, &label, Some(window), &context)
-                    .await?;
+                let process = self.proxy_process(&label, window, &context).await?;
                 let file = process.kubeconfig().to_owned();
                 let kubeconfig = file.clone().into_os_string();
                 (Some(Arc::new(Mutex::new(Some(process)))), file, kubeconfig)
@@ -272,7 +265,7 @@ impl Core {
         };
         let chained = kind == TerminalKind::Kubeconfig;
         let (watcher, source) = self
-            .watch_offers(window, &label, &context, &file, sources, chained)?
+            .watch_offers(window.id(), &label, &context, &file, sources, chained)?
             .unzip();
         let env =
             environment::environment(&login, &kubeconfig, &startup_env, twigo_env::utf8_locale);
@@ -295,7 +288,7 @@ impl Core {
             proxy,
             _directory: directory,
         };
-        let id = self.shells.keep(ticket, Arc::new(Shell::Local(local)))?;
+        let id = window.keep(Shell::Local(local))?;
         if let Some(source) = source {
             source.session.set(id).expect("set once");
         }
@@ -315,7 +308,7 @@ impl Core {
     /// that leave out its text.
     fn watch_offers(
         &self,
-        window: &str,
+        window: &WindowId,
         label: &str,
         context: &str,
         file: &Path,
@@ -348,7 +341,7 @@ impl Core {
             .transpose()
             .map_err(|_| unparsable())?;
         let source = Arc::new(Source {
-            window: window.into(),
+            window: window.clone(),
             label: label.into(),
             context: context.to_owned(),
             session: OnceLock::new(),
@@ -371,30 +364,34 @@ impl Core {
     /// The offers of `window`'s terminals waiting now; `send` gets the
     /// contexts each of its proxy terminals reaches past the proxy, where
     /// there are any, then each new, changed and withdrawn offer and each
-    /// change of those contexts, in place of what the window followed
-    /// before. It must not call back into the core.
+    /// change of those contexts, in place of what the page followed
+    /// before, until the page ends. It must not call back into the core.
     pub fn follow_kubeconfig_offers(
         &self,
-        window: &str,
+        window: &Window,
         send: impl FnMut(KubeconfigOfferEvent) -> bool + Send + 'static,
     ) -> Vec<KubeconfigOffer> {
-        self.terminals.offers.follow(window, send)
+        let (waiting, unfollow) = self.terminals.offers.follow(window.id(), send);
+        if let Some(unfollow) = unfollow {
+            window.follow(Follows::Offers, unfollow);
+        }
+        waiting
     }
 
     /// Moves an offer's entries into the user's kubeconfig, or dismisses
     /// it, which withdraws it; refused for one that is gone, another
-    /// window's, or of another revision than the one answered, which then
+    /// page's, or of another revision than the one answered, which then
     /// changes nothing. A move that fails leaves the offer waiting, and one that
     /// would leave out more than the offer said moves nothing and makes the
     /// offer anew, refused as a conflict. Async, as the move waits for
     /// kubectl's lock.
     pub async fn answer_kubeconfig_offer(
         &self,
-        window: &str,
+        window: &Window,
         answer: AnswerKubeconfigOffer,
     ) -> Result<(), IpcError> {
         let offers = &self.terminals.offers;
-        let answering = offers.take(window, answer)?;
+        let answering = offers.take(window.id(), answer)?;
         if answer.answer == KubeconfigOfferAnswer::Dismiss {
             offers.withdraw(answering);
             return Ok(());

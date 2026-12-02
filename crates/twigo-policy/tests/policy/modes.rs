@@ -1075,7 +1075,6 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
                 "c",
                 Connection::new(8),
                 Environment::Development,
-                Actor::Terminal,
                 "Terminal 2"
             )
             .unwrap_err(),
@@ -1083,13 +1082,7 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
         "another cluster"
     );
     steward
-        .mark(
-            "c",
-            Connection::new(7),
-            Environment::Staging,
-            Actor::Terminal,
-            "Terminal 2",
-        )
+        .mark("c", Connection::new(7), Environment::Staging, "Terminal 2")
         .unwrap();
     let access = policy.access("c");
     assert_eq!(access.mode, Mode::Guarded);
@@ -1100,7 +1093,6 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
                 "c",
                 Connection::new(7),
                 Environment::Development,
-                Actor::Terminal,
                 "Terminal 3"
             )
             .unwrap_err(),

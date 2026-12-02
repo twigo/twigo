@@ -1,23 +1,24 @@
 //! What the bus gives an action: a context to plan with, and one for its
 //! run (ARCHITECTURE 5.1).
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use jiff::Timestamp;
 use twigo_ipc::{ErrorCode, IpcError, PreviewId};
 use twigo_kube::client::Clients;
 use twigo_policy::{Attributes, Connection};
 
-use super::{Bus, ContextClients, Progress, Ticket};
+use super::{Bus, ContextClients, Progress};
+use crate::Window;
 use crate::actions::Prepared;
 use crate::actions::undo::Revert;
 
-/// What an action plans with: the policy refuses the writes it knows of
-/// before it reads anything, and the clients it reads with are bound to
-/// their connection, the one the plan then runs on.
+/// What an action plans with for a page: the policy refuses the writes it
+/// knows of before it reads anything, and the clients it reads with are bound
+/// to their connection, the one the plan then runs on.
 pub(crate) struct PlanCx<'a> {
     pub(super) bus: &'a Bus,
-    pub(super) ticket: Ticket,
+    pub(super) window: &'a Window,
     /// What the plan stands on once it took a preview or an undo, or read
     /// with clients: the first of them, as a preview's read and the action an
     /// undo puts back came before any read of the plan's own.
@@ -38,6 +39,12 @@ impl PlanCx<'_> {
         self.bus.authorize(context, command, target, writes)
     }
 
+    /// The page the plan is made for, which a session its run opens belongs
+    /// to.
+    pub(crate) fn page(&self) -> Weak<Window> {
+        self.window.weak()
+    }
+
     /// The context's clients, whose connection the plan runs on unless it
     /// stands on one already.
     pub(crate) async fn clients(&mut self, context: &str) -> Result<Arc<Clients>, IpcError> {
@@ -47,10 +54,10 @@ impl PlanCx<'_> {
     }
 
     /// Takes what a preview prepared, with what `start_preview` answered it,
-    /// once the policy lets its writes, so a refused one stays for its window;
+    /// once the policy lets its writes, so a refused one stays for its page;
     /// the plan stands on the connection the preview read with.
     pub(crate) fn take_preview(&mut self, id: PreviewId) -> Result<(Prepared, u64), IpcError> {
-        let (prepared, started) = self.bus.take_preview(&self.ticket.window, id, |prepared| {
+        let (prepared, started) = self.bus.take_preview(self.window, id, |prepared| {
             let (command, target) = prepared.audited();
             self.authorize(&prepared.context, command, &target, &prepared.writes)
         })?;

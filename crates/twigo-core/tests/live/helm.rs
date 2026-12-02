@@ -31,7 +31,7 @@ use kube::config::{AuthInfo, Kubeconfig, NamedAuthInfo};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use twigo_core::testing::TestCore;
-use twigo_core::{Core, Started};
+use twigo_core::{Core, Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     Ack, Block, Cell, Column, Execute, HelmPart, ListBatch, Mode, OpenRelease, OperationEvent,
@@ -189,17 +189,18 @@ impl Cluster {
     }
 }
 
-fn core(dir: &Path, kubeconfig: PathBuf, context: &str) -> (Started, String) {
-    let core = TestCore::new(dir).core();
-    let space = core.state.open_space(context).id;
+fn core(dir: &Path, kubeconfig: PathBuf, context: &str) -> (Started, Arc<Window>, String) {
+    let (core, windows) = TestCore::new(dir).core();
+    let space = core.state().open_space(context).id;
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
         std::iter::empty::<(OsString, OsString)>(),
     ))));
-    (core.start_for_tests(followed, Some(kubeconfig)), space)
+    let core = core.start_for_tests(followed, Some(kubeconfig));
+    (core, windows.open("main"), space)
 }
 
 struct Releases {
-    core: Arc<Core>,
+    window: Arc<Window>,
     id: SubscriptionId,
     batches: mpsc::UnboundedReceiver<ListBatch>,
     columns: Vec<Column>,
@@ -212,7 +213,7 @@ struct Releases {
 }
 
 impl Releases {
-    async fn open(core: &Arc<Core>, space: &str, namespaces: &[&String]) -> Self {
+    async fn open(core: &Core, window: &Arc<Window>, space: &str, namespaces: &[&String]) -> Self {
         let (sender, batches) = mpsc::unbounded_channel();
         let query = ReleaseListQuery {
             space: space.to_owned(),
@@ -225,21 +226,19 @@ impl Releases {
             values: None,
         };
         let id = core
-            .helm_list_subscribe("main", query, move |batch| sender.send(batch).is_ok())
+            .helm_list_subscribe(window, query, move |batch| sender.send(batch).is_ok())
             .await
             .unwrap();
-        core.list_set_window(
-            "main",
-            SetWindow {
+        window
+            .list_set_window(SetWindow {
                 id,
                 start: 0,
                 end: 100,
                 metrics: false,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         Releases {
-            core: Arc::clone(core),
+            window: Arc::clone(window),
             id,
             batches,
             columns: Vec::new(),
@@ -255,14 +254,11 @@ impl Releases {
         let reached = async {
             while !wanted(self) {
                 let batch = self.batches.recv().await.expect("the list is open");
-                self.core
-                    .list_ack(
-                        "main",
-                        Ack {
-                            id: self.id,
-                            seq: batch.seq,
-                        },
-                    )
+                self.window
+                    .list_ack(Ack {
+                        id: self.id,
+                        seq: batch.seq,
+                    })
                     .unwrap();
                 assert!(
                     !matches!(batch.status, ViewState::Error { .. }),
@@ -335,12 +331,12 @@ async fn the_list_shows_what_helm_lists_in_a_read_only_context_and_says_which_na
     let reader = cluster.account().await;
 
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = core(dir.path(), reader, &cluster.context);
-    core.catalog.contexts().await;
+    let (core, window, space) = core(dir.path(), reader, &cluster.context);
+    core.catalog().contexts().await;
     core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
-    let mut list = Releases::open(&core, &space, &[readable, refused]).await;
+    let mut list = Releases::open(&core, &window, &space, &[readable, refused]).await;
     let row = format!("{}/{readable}/app", cluster.context);
     list.until(|list| {
         list.revision(&cluster.context, readable, "app") == Some(2)
@@ -399,7 +395,7 @@ async fn the_list_shows_what_helm_lists_in_a_read_only_context_and_says_which_na
     ));
     assert!(!list.ids.iter().any(|id| id.ends_with("/hidden")));
 
-    core.list_unsubscribe("main", list.id).unwrap();
+    window.list_unsubscribe(list.id).unwrap();
     cluster.delete().await;
 }
 
@@ -424,6 +420,7 @@ struct Shown {
 
 struct Editor {
     core: Arc<Core>,
+    window: Arc<Window>,
     id: SubscriptionId,
     batches: mpsc::UnboundedReceiver<ReleaseBatch>,
     shown: Shown,
@@ -432,7 +429,13 @@ struct Editor {
 }
 
 impl Editor {
-    async fn open(core: &Arc<Core>, space: &str, namespace: &str, name: &str) -> Self {
+    async fn open(
+        core: &Arc<Core>,
+        window: &Arc<Window>,
+        space: &str,
+        namespace: &str,
+        name: &str,
+    ) -> Self {
         let (sender, batches) = mpsc::unbounded_channel();
         let request = OpenRelease {
             release: ReleaseRef {
@@ -444,11 +447,12 @@ impl Editor {
             parts: ALL,
         };
         let id = core
-            .helm_release_open("main", request, move |batch| sender.send(batch).is_ok())
+            .helm_release_open(window, request, move |batch| sender.send(batch).is_ok())
             .await
             .unwrap();
         Editor {
             core: Arc::clone(core),
+            window: Arc::clone(window),
             id,
             batches,
             shown: Shown::default(),
@@ -462,7 +466,7 @@ impl Editor {
             revision: Some(revision),
             parts: ALL,
         };
-        self.core.helm_release_set_view("main", view).unwrap();
+        self.window.helm_release_set_view(view).unwrap();
     }
 
     async fn until(&mut self, wanted: impl Fn(&Shown) -> bool) {
@@ -473,7 +477,7 @@ impl Editor {
                     id: self.id,
                     seq: batch.seq,
                 };
-                self.core.helm_release_ack("main", ack).unwrap();
+                self.window.helm_release_ack(ack).unwrap();
                 assert!(batch.problem.is_none(), "{:?}", batch.problem);
                 self.sent.push(serde_json::to_string(&batch).unwrap());
                 self.shown.revision = batch.revision;
@@ -535,14 +539,16 @@ impl Editor {
             revision,
             part,
         };
-        let plan = self.core.command_plan("main", request).await.unwrap();
+        let plan = self.core.command_plan(&self.window, request).await.unwrap();
         let (sender, mut events) = mpsc::unbounded_channel();
         let execute = Execute {
             plan: plan.id,
             typed: None,
         };
         self.core
-            .command_execute("main", execute, move |event| sender.send(event).is_ok())
+            .command_execute(&self.window, execute, move |event| {
+                sender.send(event).is_ok()
+            })
             .await
             .unwrap();
         loop {
@@ -644,17 +650,17 @@ async fn an_open_release_shows_what_helm_gets_and_no_value_before_a_reveal() {
     ]);
 
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = core(
+    let (core, window, space) = core(
         dir.path(),
         cluster.dir.path().join("kubeconfig"),
         &cluster.context,
     );
-    core.catalog.contexts().await;
-    let mut list = Releases::open(&core, &space, &[namespace]).await;
+    core.catalog().contexts().await;
+    let mut list = Releases::open(&core, &window, &space, &[namespace]).await;
     let row = format!("{}/{namespace}/app", cluster.context);
     list.until(|list| !list.text(&row, "Chart").is_empty())
         .await;
-    let mut editor = Editor::open(&core, &space, namespace, "app").await;
+    let mut editor = Editor::open(&core, &window, &space, namespace, "app").await;
     editor.whole(2, 2).await;
     editor
         .until(|shown| shown.placed == [namespace.as_str(), namespace.as_str()])
@@ -812,8 +818,8 @@ async fn an_open_release_shows_what_helm_gets_and_no_value_before_a_reveal() {
         cluster.listed(namespace)["app"]["chart"].as_str().unwrap()
     );
 
-    core.helm_release_close("main", editor.id).unwrap();
-    core.list_unsubscribe("main", list.id).unwrap();
+    window.helm_release_close(editor.id).unwrap();
+    window.list_unsubscribe(list.id).unwrap();
     cluster.delete().await;
 }
 
@@ -918,12 +924,12 @@ async fn a_release_near_the_limit_opens_while_the_runtime_keeps_ticking() {
     );
 
     let dir = tempfile::tempdir().unwrap();
-    let (core, space) = core(
+    let (core, window, space) = core(
         dir.path(),
         cluster.dir.path().join("kubeconfig"),
         &cluster.context,
     );
-    core.catalog.contexts().await;
+    core.catalog().contexts().await;
     let longest = Arc::new(Mutex::new(Duration::ZERO));
     let ticker = tokio::spawn({
         let longest = Arc::clone(&longest);
@@ -937,7 +943,7 @@ async fn a_release_near_the_limit_opens_while_the_runtime_keeps_ticking() {
             }
         }
     });
-    let mut editor = Editor::open(&core, &space, namespace, "big").await;
+    let mut editor = Editor::open(&core, &window, &space, namespace, "big").await;
     editor
         .until(|shown| shown.overview && shown.manifest.is_some())
         .await;
@@ -950,6 +956,6 @@ async fn a_release_near_the_limit_opens_while_the_runtime_keeps_ticking() {
         "the runtime stood still for {longest:?} while a release of {stored} bytes opened"
     );
 
-    core.helm_release_close("main", editor.id).unwrap();
+    window.helm_release_close(editor.id).unwrap();
     cluster.delete().await;
 }

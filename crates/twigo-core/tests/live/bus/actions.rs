@@ -20,7 +20,7 @@ use twigo_ipc::{
     OperationEvent, Plan, PlanRequest, ShellKind, ShellTarget,
 };
 
-use twigo_core::{Core, Started};
+use twigo_core::{Core, Started, Window, Windows};
 
 use super::{Cluster, WAIT, core, core_over, eventually, kubectl, line, plan, reference, run};
 
@@ -168,7 +168,8 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("scale").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let (context, space) = (&cluster.context, cluster.context.clone());
     let deployments = Api::<Deployment>::namespaced(cluster.admin.clone(), &namespace);
     let pods = Api::<Pod>::namespaced(cluster.admin.clone(), &namespace);
@@ -181,7 +182,7 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
     };
     let replicas = || async { deployments.get("web").await.unwrap().spec.replicas };
 
-    let up = plan(&core, scale(3)).await.unwrap();
+    let up = plan(&core, &window, scale(3)).await.unwrap();
     assert_eq!(up.friction, Friction::AtOnce);
     assert_eq!(
         line(&up),
@@ -189,14 +190,14 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
             "kubectl --context {context} scale deployments.apps web --current-replicas 1 --replicas 3 -n {namespace}"
         )
     );
-    let told = run(&core, &up, None).await.unwrap();
+    let told = run(&core, &window, &up, None).await.unwrap();
     let (text, undo_until) = done(&told);
     assert_eq!(text, "Scaled deployment web to 3");
     assert!(undo_until.is_some());
     assert_eq!(replicas().await, Some(3));
 
     pods_of(&pods, "web", 3).await;
-    let back = plan(&core, undo(&cluster)).await.unwrap();
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
     assert_eq!(back.friction, Friction::AtOnce);
     assert_eq!(
         line(&back),
@@ -204,18 +205,23 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
             "kubectl --context {context} scale deployments.apps web --current-replicas 3 --replicas 1 -n {namespace}"
         )
     );
-    let told = run(&core, &back, None).await.unwrap();
+    let told = run(&core, &window, &back, None).await.unwrap();
     assert_eq!(done(&told), ("Scaled deployment web back to 1", None));
     assert_eq!(replicas().await, Some(1));
-    let nothing = plan(&core, undo(&cluster)).await.unwrap_err();
+    let nothing = plan(&core, &window, undo(&cluster)).await.unwrap_err();
     assert_eq!(nothing.kind, ErrorKind::NotFound);
 
-    run(&core, &plan(&core, scale(2)).await.unwrap(), None)
-        .await
-        .unwrap();
+    run(
+        &core,
+        &window,
+        &plan(&core, &window, scale(2)).await.unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
     merge(&deployments, "web", json!({ "spec": { "replicas": 4 } })).await;
-    let refused = plan(&core, undo(&cluster)).await.unwrap();
-    let told = run(&core, &refused, None).await.unwrap();
+    let refused = plan(&core, &window, undo(&cluster)).await.unwrap();
+    let told = run(&core, &window, &refused, None).await.unwrap();
     let error = failed(&told);
     assert_eq!(
         error.code,
@@ -225,9 +231,9 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
     );
     assert_eq!(replicas().await, Some(4));
 
-    let moved = plan(&core, scale(5)).await.unwrap();
+    let moved = plan(&core, &window, scale(5)).await.unwrap();
     merge(&deployments, "web", json!({ "spec": { "replicas": 3 } })).await;
-    let told = run(&core, &moved, None).await.unwrap();
+    let told = run(&core, &window, &moved, None).await.unwrap();
     let error = failed(&told);
     assert_eq!(
         error.code,
@@ -239,60 +245,65 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
         error.message,
         "Deployment web has 3 replicas now, not the 4 Twigo asked about, so it scaled nothing"
     );
-    let there = plan(&core, scale(4)).await.unwrap();
+    let there = plan(&core, &window, scale(4)).await.unwrap();
     merge(&deployments, "web", json!({ "spec": { "replicas": 4 } })).await;
-    let told = run(&core, &there, None).await.unwrap();
+    let told = run(&core, &window, &there, None).await.unwrap();
     assert_eq!(done(&told), ("Deployment web has 4 replicas already", None));
     assert_eq!(replicas().await, Some(4));
 
     let running = pods_of(&pods, "web", 4).await;
-    let down = plan(&core, scale(0)).await.unwrap();
+    let down = plan(&core, &window, scale(0)).await.unwrap();
     assert_eq!(down.friction, Friction::Confirm);
     let mut going = names(&down, "Its pods go");
     going.sort();
     let mut expected = running;
     expected.sort();
     assert_eq!(going, expected);
-    core.command_cancel("main", down.id);
+    core.command_cancel(&window, down.id);
     kubectl(&down, &kubeconfig);
     assert_eq!(replicas().await, Some(0));
 
-    run(&core, &plan(&core, scale(2)).await.unwrap(), None)
-        .await
-        .unwrap();
+    run(
+        &core,
+        &window,
+        &plan(&core, &window, scale(2)).await.unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
     let running = pods_of(&pods, "web", 2).await;
-    let back = plan(&core, undo(&cluster)).await.unwrap();
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
     assert_eq!(back.friction, Friction::Confirm);
     let mut going = names(&back, "Its pods go");
     going.sort();
     let mut expected = running;
     expected.sort();
     assert_eq!(going, expected);
-    core.command_cancel("main", back.id);
+    core.command_cancel(&window, back.id);
     kubectl(&back, &kubeconfig);
     assert_eq!(replicas().await, Some(0));
-    let same = plan(&core, scale(0)).await.unwrap_err();
+    let same = plan(&core, &window, scale(0)).await.unwrap_err();
     assert_eq!(same.kind, ErrorKind::InvalidInput);
 
     core.policy()
         .set_mode(context, Some(Mode::Guarded))
         .unwrap();
-    let guarded = plan(&core, scale(1)).await.unwrap();
+    let guarded = plan(&core, &window, scale(1)).await.unwrap();
     assert_eq!(
         guarded.friction,
         Friction::Typed {
             text: context.clone()
         }
     );
-    run(&core, &guarded, Some(context)).await.unwrap();
-    let back = plan(&core, undo(&cluster)).await.unwrap();
+    run(&core, &window, &guarded, Some(context)).await.unwrap();
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
     assert_eq!(
         back.friction,
         Friction::Typed {
             text: context.clone()
         }
     );
-    run(&core, &back, Some(context)).await.unwrap();
+    run(&core, &window, &back, Some(context)).await.unwrap();
     assert_eq!(replicas().await, Some(0));
 
     core.policy().set_mode(context, None).unwrap();
@@ -310,6 +321,7 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
         .unwrap();
     let owned = plan(
         &core,
+        &window,
         PlanRequest::Scale {
             space: space.clone(),
             target: reference("apps", "v1", "replicasets", Some(&namespace), &set),
@@ -325,14 +337,14 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
             "Its deployment again controls its replicas and may set them back."
         ]
     );
-    core.command_cancel("main", owned.id);
+    core.command_cancel(&window, owned.id);
 
     let again = PlanRequest::Scale {
         space: space.clone(),
         target: reference("apps", "v1", "deployments", Some(&namespace), "again"),
         replicas: 2,
     };
-    let planned = plan(&core, again).await.unwrap();
+    let planned = plan(&core, &window, again).await.unwrap();
     deployments
         .delete("again", &kube::api::DeleteParams::default())
         .await
@@ -342,7 +354,7 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
     })
     .await;
     create(&deployments, deployment("again", 1, "kwok-node-0")).await;
-    let told = run(&core, &planned, None).await.unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
     let error = failed(&told);
     assert_eq!(
         error.code,
@@ -358,7 +370,8 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
 async fn cordon_and_uncordon_run_at_once_and_their_undo_holds_to_the_field() {
     let cluster = Cluster::connect().await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let nodes = Api::<Node>::all(cluster.admin.clone());
     let name = "kwok-node-5";
@@ -379,49 +392,49 @@ async fn cordon_and_uncordon_run_at_once_and_their_undo_holds_to_the_field() {
             .unwrap_or(false)
     };
 
-    let plan_cordon = plan(&core, cordon(true)).await.unwrap();
+    let plan_cordon = plan(&core, &window, cordon(true)).await.unwrap();
     assert_eq!(plan_cordon.friction, Friction::AtOnce);
     assert_eq!(
         line(&plan_cordon),
         format!("kubectl --context {context} cordon {name}")
     );
-    let told = run(&core, &plan_cordon, None).await.unwrap();
+    let told = run(&core, &window, &plan_cordon, None).await.unwrap();
     assert_eq!(done(&told).0, format!("Cordoned node {name}"));
     assert!(unschedulable().await);
     tokio::time::sleep(Duration::from_secs(2)).await;
-    let back = plan(&core, undo(&cluster)).await.unwrap();
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
     assert_eq!(
         line(&back),
         format!("kubectl --context {context} uncordon {name}")
     );
-    run(&core, &back, None).await.unwrap();
+    run(&core, &window, &back, None).await.unwrap();
     assert!(!unschedulable().await);
 
-    let by_kubectl = plan(&core, cordon(true)).await.unwrap();
-    core.command_cancel("main", by_kubectl.id);
+    let by_kubectl = plan(&core, &window, cordon(true)).await.unwrap();
+    core.command_cancel(&window, by_kubectl.id);
     kubectl(&by_kubectl, &kubeconfig);
     assert!(unschedulable().await);
-    let again = plan(&core, cordon(true)).await.unwrap_err();
+    let again = plan(&core, &window, cordon(true)).await.unwrap_err();
     assert_eq!(again.kind, ErrorKind::InvalidInput);
 
-    let late = plan(&core, cordon(false)).await.unwrap();
+    let late = plan(&core, &window, cordon(false)).await.unwrap();
     merge(&nodes, name, json!({ "spec": { "unschedulable": null } })).await;
-    let told = run(&core, &late, None).await.unwrap();
+    let told = run(&core, &window, &late, None).await.unwrap();
     let expected = format!("Node {name} is not cordoned");
     assert_eq!(done(&told), (expected.as_str(), None));
     assert!(!unschedulable().await);
     merge(&nodes, name, json!({ "spec": { "unschedulable": true } })).await;
 
-    let uncordon = plan(&core, cordon(false)).await.unwrap();
-    run(&core, &uncordon, None).await.unwrap();
+    let uncordon = plan(&core, &window, cordon(false)).await.unwrap();
+    run(&core, &window, &uncordon, None).await.unwrap();
     assert!(!unschedulable().await);
     merge(&nodes, name, json!({ "spec": { "unschedulable": true } })).await;
-    let refused = plan(&core, undo(&cluster)).await.unwrap();
-    let told = run(&core, &refused, None).await.unwrap();
+    let refused = plan(&core, &window, undo(&cluster)).await.unwrap();
+    let told = run(&core, &window, &refused, None).await.unwrap();
     assert_eq!(failed(&told).kind, ErrorKind::Conflict);
     merge(&nodes, name, json!({ "spec": { "unschedulable": null } })).await;
 
-    let uncordon = plan(&core, cordon(false)).await.unwrap_err();
+    let uncordon = plan(&core, &window, cordon(false)).await.unwrap_err();
     assert_eq!(uncordon.kind, ErrorKind::InvalidInput);
 
     let ghost = "twigo-ghost";
@@ -441,6 +454,7 @@ async fn cordon_and_uncordon_run_at_once_and_their_undo_holds_to_the_field() {
     create(&nodes, json!({ "metadata": { "name": ghost } })).await;
     let planned = plan(
         &core,
+        &window,
         PlanRequest::Cordon {
             space: context.clone(),
             node: ghost.to_owned(),
@@ -451,7 +465,7 @@ async fn cordon_and_uncordon_run_at_once_and_their_undo_holds_to_the_field() {
     .unwrap();
     gone().await;
     create(&nodes, json!({ "metadata": { "name": ghost } })).await;
-    let told = run(&core, &planned, None).await.unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
     assert_eq!(
         failed(&told).message,
         format!("Node {ghost} was replaced since Twigo asked, so it changed nothing")
@@ -459,6 +473,7 @@ async fn cordon_and_uncordon_run_at_once_and_their_undo_holds_to_the_field() {
     assert!(!cordoned(&nodes, ghost).await);
     let planned = plan(
         &core,
+        &window,
         PlanRequest::Drain {
             space: context.clone(),
             node: ghost.to_owned(),
@@ -468,7 +483,7 @@ async fn cordon_and_uncordon_run_at_once_and_their_undo_holds_to_the_field() {
     .unwrap();
     gone().await;
     create(&nodes, json!({ "metadata": { "name": ghost } })).await;
-    let told = run(&core, &planned, None).await.unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
     assert_eq!(
         failed(&told).message,
         format!("Node {ghost} was replaced since Twigo asked, so it drained nothing")
@@ -483,7 +498,8 @@ async fn a_restart_stamps_the_template_and_lists_the_pods_it_replaces() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("restart").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let deployments = Api::<Deployment>::namespaced(cluster.admin.clone(), &namespace);
     let pods = Api::<Pod>::namespaced(cluster.admin.clone(), &namespace);
@@ -508,7 +524,7 @@ async fn a_restart_stamps_the_template_and_lists_the_pods_it_replaces() {
             .cloned()
     };
 
-    let planned = plan(&core, restart()).await.unwrap();
+    let planned = plan(&core, &window, restart()).await.unwrap();
     assert_eq!(planned.friction, Friction::Confirm);
     assert_eq!(
         line(&planned),
@@ -519,13 +535,13 @@ async fn a_restart_stamps_the_template_and_lists_the_pods_it_replaces() {
     let mut expected = running;
     expected.sort();
     assert_eq!(replaced, expected);
-    let told = run(&core, &planned, None).await.unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
     assert_eq!(done(&told), ("Restarted deployment web", None));
     let first = stamp().await.expect("the template is stamped");
 
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    let by_kubectl = plan(&core, restart()).await.unwrap();
-    core.command_cancel("main", by_kubectl.id);
+    let by_kubectl = plan(&core, &window, restart()).await.unwrap();
+    core.command_cancel(&window, by_kubectl.id);
     kubectl(&by_kubectl, &kubeconfig);
     let second = stamp().await.expect("kubectl stamps it");
     assert_ne!(first, second);
@@ -561,7 +577,7 @@ async fn a_restart_stamps_the_template_and_lists_the_pods_it_replaces() {
     };
     let (kept, part) = (uids(&pods, "kept").await, uids(&pods, "part").await);
 
-    let planned = plan(&core, restart_set("kept")).await.unwrap();
+    let planned = plan(&core, &window, restart_set("kept")).await.unwrap();
     assert!(planned.affected.is_empty(), "{:?}", planned.affected);
     assert_eq!(
         planned.consequences,
@@ -569,8 +585,8 @@ async fn a_restart_stamps_the_template_and_lists_the_pods_it_replaces() {
             "Its pods keep running: its update strategy is OnDelete, so each takes the new template only once it is deleted."
         ]
     );
-    run(&core, &planned, None).await.unwrap();
-    let planned = plan(&core, restart_set("part")).await.unwrap();
+    run(&core, &window, &planned, None).await.unwrap();
+    let planned = plan(&core, &window, restart_set("part")).await.unwrap();
     let mut replaced = names(&planned, "Replaces");
     replaced.sort();
     assert_eq!(replaced, ["part-3", "part-4"]);
@@ -580,7 +596,7 @@ async fn a_restart_stamps_the_template_and_lists_the_pods_it_replaces() {
             "Its pods from ordinal 3 up are replaced in turn; those below its partition keep running."
         ]
     );
-    run(&core, &planned, None).await.unwrap();
+    run(&core, &window, &planned, None).await.unwrap();
     let rolled = || async {
         let status = sets.get("part").await.unwrap().status.unwrap();
         (status.updated_replicas, status.ready_replicas)
@@ -602,6 +618,7 @@ async fn a_restart_stamps_the_template_and_lists_the_pods_it_replaces() {
     create(&deployments, deployment("renewed", 1, "kwok-node-1")).await;
     let renewed = plan(
         &core,
+        &window,
         PlanRequest::Restart {
             space: context.clone(),
             target: reference("apps", "v1", "deployments", Some(&namespace), "renewed"),
@@ -618,14 +635,14 @@ async fn a_restart_stamps_the_template_and_lists_the_pods_it_replaces() {
     })
     .await;
     create(&deployments, deployment("renewed", 1, "kwok-node-1")).await;
-    let told = run(&core, &renewed, None).await.unwrap();
+    let told = run(&core, &window, &renewed, None).await.unwrap();
     assert_eq!(
         failed(&told).message,
         "Deployment renewed was replaced since Twigo asked, so it restarted nothing"
     );
 
     merge(&deployments, "web", json!({ "spec": { "paused": true } })).await;
-    let paused = plan(&core, restart()).await.unwrap_err();
+    let paused = plan(&core, &window, restart()).await.unwrap_err();
     assert_eq!(paused.kind, ErrorKind::InvalidInput);
     cluster.delete(&namespace).await;
 }
@@ -636,7 +653,8 @@ async fn a_trigger_makes_a_job_of_the_cron_job_s_template_as_kubectl_does() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("trigger").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let cronjobs = Api::<CronJob>::namespaced(cluster.admin.clone(), &namespace);
     let jobs = Api::<Job>::namespaced(cluster.admin.clone(), &namespace);
@@ -675,7 +693,7 @@ async fn a_trigger_makes_a_job_of_the_cron_job_s_template_as_kubectl_does() {
         assert_eq!(owner.controller, Some(true));
     };
 
-    let planned = plan(&core, trigger()).await.unwrap();
+    let planned = plan(&core, &window, trigger()).await.unwrap();
     assert_eq!(planned.friction, Friction::Confirm);
     let job = job_of(&planned);
     assert!(job.starts_with("backup-manual-"), "{job}");
@@ -685,12 +703,12 @@ async fn a_trigger_makes_a_job_of_the_cron_job_s_template_as_kubectl_does() {
             "kubectl --context {context} create job {job} --from cronjob/backup -n {namespace}"
         )
     );
-    let told = run(&core, &planned, None).await.unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
     assert_eq!(done(&told), (format!("Created job {job}").as_str(), None));
     made(jobs.get(&job).await.unwrap());
 
-    let by_kubectl = plan(&core, trigger()).await.unwrap();
-    core.command_cancel("main", by_kubectl.id);
+    let by_kubectl = plan(&core, &window, trigger()).await.unwrap();
+    core.command_cancel(&window, by_kubectl.id);
     kubectl(&by_kubectl, &kubeconfig);
     made(jobs.get(&job_of(&by_kubectl)).await.unwrap());
     cluster.delete(&namespace).await;
@@ -702,7 +720,8 @@ async fn suspend_runs_at_once_a_cron_jobs_resume_asks_and_each_undo_holds_to_the
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("suspend").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let cronjobs = Api::<CronJob>::namespaced(cluster.admin.clone(), &namespace);
     let jobs = Api::<Job>::namespaced(cluster.admin.clone(), &namespace);
@@ -732,7 +751,7 @@ async fn suspend_runs_at_once_a_cron_jobs_resume_asks_and_each_undo_holds_to_the
     let job_suspended =
         || async { jobs.get("held").await.unwrap().spec.unwrap().suspend == Some(true) };
 
-    let planned = plan(&core, suspend("cronjobs", "nightly", true))
+    let planned = plan(&core, &window, suspend("cronjobs", "nightly", true))
         .await
         .unwrap();
     assert_eq!(planned.friction, Friction::AtOnce);
@@ -742,18 +761,19 @@ async fn suspend_runs_at_once_a_cron_jobs_resume_asks_and_each_undo_holds_to_the
             r#"kubectl --context {context} patch cronjobs.batch nightly --type merge -p '{{"spec":{{"suspend":true}}}}' -n {namespace}"#
         )
     );
-    let told = run(&core, &planned, None).await.unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
     assert_eq!(done(&told).0, "Suspended cron job nightly");
     assert!(cronjob_suspended().await);
-    let back = plan(&core, undo(&cluster)).await.unwrap();
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
     assert_eq!(back.friction, Friction::Confirm);
     assert!(!back.destructive);
-    run(&core, &back, None).await.unwrap();
+    run(&core, &window, &back, None).await.unwrap();
     assert!(!cronjob_suspended().await);
 
     run(
         &core,
-        &plan(&core, suspend("cronjobs", "nightly", true))
+        &window,
+        &plan(&core, &window, suspend("cronjobs", "nightly", true))
             .await
             .unwrap(),
         None,
@@ -766,23 +786,24 @@ async fn suspend_runs_at_once_a_cron_jobs_resume_asks_and_each_undo_holds_to_the
         json!({ "spec": { "schedule": "0 1 1 1 *" } }),
     )
     .await;
-    let refused = plan(&core, undo(&cluster)).await.unwrap();
+    let refused = plan(&core, &window, undo(&cluster)).await.unwrap();
     assert_eq!(refused.consequences, [RESUMED]);
-    let told = run(&core, &refused, None).await.unwrap();
+    let told = run(&core, &window, &refused, None).await.unwrap();
     assert_eq!(failed(&told).kind, ErrorKind::Conflict);
     assert!(cronjob_suspended().await);
-    let resume = plan(&core, suspend("cronjobs", "nightly", false))
+    let resume = plan(&core, &window, suspend("cronjobs", "nightly", false))
         .await
         .unwrap();
     assert_eq!(resume.friction, Friction::Confirm);
     assert!(!resume.destructive);
     assert_eq!(resume.consequences, [RESUMED]);
-    core.command_cancel("main", resume.id);
+    core.command_cancel(&window, resume.id);
 
     create(&cronjobs, cronjob("again", false)).await;
     run(
         &core,
-        &plan(&core, suspend("cronjobs", "again", true))
+        &window,
+        &plan(&core, &window, suspend("cronjobs", "again", true))
             .await
             .unwrap(),
         None,
@@ -795,8 +816,8 @@ async fn suspend_runs_at_once_a_cron_jobs_resume_asks_and_each_undo_holds_to_the
         .unwrap();
     create(&cronjobs, cronjob("again", false)).await;
     merge(&cronjobs, "again", json!({ "spec": { "suspend": true } })).await;
-    let refused = plan(&core, undo(&cluster)).await.unwrap();
-    let told = run(&core, &refused, None).await.unwrap();
+    let refused = plan(&core, &window, undo(&cluster)).await.unwrap();
+    let told = run(&core, &window, &refused, None).await.unwrap();
     assert_eq!(
         failed(&told).message,
         "Cron job again was replaced since you suspended it, so Twigo left it"
@@ -834,15 +855,17 @@ async fn suspend_runs_at_once_a_cron_jobs_resume_asks_and_each_undo_holds_to_the
     })
     .await
     .expect("the job's pod waits for a node");
-    let stopping = plan(&core, suspend("jobs", "waiting", true)).await.unwrap();
+    let stopping = plan(&core, &window, suspend("jobs", "waiting", true))
+        .await
+        .unwrap();
     assert_eq!(stopping.friction, Friction::Confirm);
     assert_eq!(names(&stopping, "Its pods stop"), [pending]);
-    run(&core, &stopping, None).await.unwrap();
-    let resumed = plan(&core, suspend("jobs", "waiting", false))
+    run(&core, &window, &stopping, None).await.unwrap();
+    let resumed = plan(&core, &window, suspend("jobs", "waiting", false))
         .await
         .unwrap();
     assert_eq!(resumed.friction, Friction::AtOnce);
-    run(&core, &resumed, None).await.unwrap();
+    run(&core, &window, &resumed, None).await.unwrap();
     eventually("the resumed job runs a pod", || async {
         jobs.get("waiting")
             .await
@@ -852,33 +875,37 @@ async fn suspend_runs_at_once_a_cron_jobs_resume_asks_and_each_undo_holds_to_the
             == Some(1)
     })
     .await;
-    let back = plan(&core, undo(&cluster)).await.unwrap();
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
     assert_eq!(back.friction, Friction::Confirm);
-    core.command_cancel("main", back.id);
+    core.command_cancel(&window, back.id);
 
-    let resume = plan(&core, suspend("jobs", "held", false)).await.unwrap();
-    let told = run(&core, &resume, None).await.unwrap();
+    let resume = plan(&core, &window, suspend("jobs", "held", false))
+        .await
+        .unwrap();
+    let told = run(&core, &window, &resume, None).await.unwrap();
     assert_eq!(done(&told).0, "Resumed job held");
     assert!(!job_suspended().await);
-    let again = plan(&core, suspend("jobs", "held", false))
+    let again = plan(&core, &window, suspend("jobs", "held", false))
         .await
         .unwrap_err();
     assert_eq!(again.kind, ErrorKind::InvalidInput);
-    let by_kubectl = plan(&core, suspend("jobs", "held", true)).await.unwrap();
-    core.command_cancel("main", by_kubectl.id);
+    let by_kubectl = plan(&core, &window, suspend("jobs", "held", true))
+        .await
+        .unwrap();
+    core.command_cancel(&window, by_kubectl.id);
     kubectl(&by_kubectl, &kubeconfig);
     assert!(job_suspended().await);
 
     create(&cronjobs, cronjob("late", false)).await;
-    let late = plan(&core, suspend("cronjobs", "late", true))
+    let late = plan(&core, &window, suspend("cronjobs", "late", true))
         .await
         .unwrap();
     merge(&cronjobs, "late", json!({ "spec": { "suspend": true } })).await;
-    let told = run(&core, &late, None).await.unwrap();
+    let told = run(&core, &window, &late, None).await.unwrap();
     assert_eq!(done(&told), ("Cron job late is suspended already", None));
 
     create(&cronjobs, cronjob("renewed", false)).await;
-    let planned = plan(&core, suspend("cronjobs", "renewed", true))
+    let planned = plan(&core, &window, suspend("cronjobs", "renewed", true))
         .await
         .unwrap();
     cronjobs
@@ -890,7 +917,7 @@ async fn suspend_runs_at_once_a_cron_jobs_resume_asks_and_each_undo_holds_to_the
     })
     .await;
     create(&cronjobs, cronjob("renewed", false)).await;
-    let told = run(&core, &planned, None).await.unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
     assert_eq!(
         failed(&told).message,
         "Cron job renewed was replaced since Twigo asked, so it changed nothing"
@@ -904,7 +931,8 @@ async fn a_job_s_suspend_lists_the_pods_it_owns_and_says_what_it_cannot_read() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("owned").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let jobs = Api::<Job>::namespaced(cluster.admin.clone(), &namespace);
     let pods = Api::<Pod>::namespaced(cluster.admin.clone(), &namespace);
@@ -967,10 +995,10 @@ async fn a_job_s_suspend_lists_the_pods_it_owns_and_says_what_it_cannot_read() {
         target: reference("batch", "v1", "jobs", Some(&namespace), name),
         suspend: true,
     };
-    let stopping = plan(&core, suspend("chosen")).await.unwrap();
+    let stopping = plan(&core, &window, suspend("chosen")).await.unwrap();
     assert_eq!(stopping.friction, Friction::Confirm);
     assert_eq!(names(&stopping, "Its pods stop"), own);
-    core.command_cancel("main", stopping.id);
+    core.command_cancel(&window, stopping.id);
 
     create(
         &Api::<k8s_openapi::api::rbac::v1::Role>::namespaced(cluster.admin.clone(), &namespace),
@@ -981,9 +1009,12 @@ async fn a_job_s_suspend_lists_the_pods_it_owns_and_says_what_it_cannot_read() {
     )
     .await;
     let role = json!({ "kind": "Role", "name": "suspender" });
-    let (_dir, suspender, space) = as_account(&cluster, &namespace, "suspender", role).await;
+    let (_dir, suspender, accounts, space) =
+        as_account(&cluster, &namespace, "suspender", role).await;
+    let suspending = accounts.open("main");
     let blind = plan(
         &suspender,
+        &suspending,
         PlanRequest::Suspend {
             space,
             target: reference("batch", "v1", "jobs", Some(&namespace), "chosen"),
@@ -1000,7 +1031,7 @@ async fn a_job_s_suspend_lists_the_pods_it_owns_and_says_what_it_cannot_read() {
         "{:?}",
         blind.consequences
     );
-    suspender.command_cancel("main", blind.id);
+    suspender.command_cancel(&suspending, blind.id);
 
     create(
         &jobs,
@@ -1025,7 +1056,7 @@ async fn a_job_s_suspend_lists_the_pods_it_owns_and_says_what_it_cannot_read() {
             .any(|condition| condition.type_ == "Complete" && condition.status == "True")
     })
     .await;
-    let ended = plan(&core, suspend("finished")).await.unwrap_err();
+    let ended = plan(&core, &window, suspend("finished")).await.unwrap_err();
     assert_eq!(ended.kind, ErrorKind::InvalidInput);
     assert_eq!(
         ended.message,
@@ -1074,6 +1105,7 @@ const HELD: &str = "A disruption budget holds pod";
 
 async fn running_until<Then, Done>(
     core: &Core,
+    window: &Window,
     plan: &Plan,
     typed: Option<&str>,
     when: &str,
@@ -1085,7 +1117,7 @@ where
 {
     let (sender, mut events) = mpsc::unbounded_channel();
     core.command_execute(
-        "main",
+        window,
         Execute {
             plan: plan.id,
             typed: typed.map(str::to_owned),
@@ -1122,7 +1154,8 @@ async fn a_drain_waits_on_a_budget_then_finishes_and_leaves_daemon_set_pods() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("drain").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let node = "kwok-node-6";
     let nodes = Api::<Node>::all(cluster.admin.clone());
@@ -1168,6 +1201,7 @@ async fn a_drain_waits_on_a_budget_then_finishes_and_leaves_daemon_set_pods() {
 
     let planned = plan(
         &core,
+        &window,
         PlanRequest::Drain {
             space: context.clone(),
             node: node.to_owned(),
@@ -1193,7 +1227,7 @@ async fn a_drain_waits_on_a_budget_then_finishes_and_leaves_daemon_set_pods() {
     assert!(staying.contains(&agent[0]), "{staying:?}");
 
     let mut held = false;
-    let told = running_until(&core, &planned, None, HELD, || {
+    let told = running_until(&core, &window, &planned, None, HELD, || {
         held = true;
         async {
             merge(&nodes, elsewhere, label(Some(&namespace))).await;
@@ -1228,7 +1262,8 @@ async fn a_stopped_drain_leaves_the_node_cordoned_and_says_so() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("stuck").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let node = "kwok-node-7";
     let nodes = Api::<Node>::all(cluster.admin.clone());
     uncordon(&nodes, node).await;
@@ -1255,6 +1290,7 @@ async fn a_stopped_drain_leaves_the_node_cordoned_and_says_so() {
 
     let planned = plan(
         &core,
+        &window,
         PlanRequest::Drain {
             space: cluster.context.clone(),
             node: node.to_owned(),
@@ -1262,8 +1298,8 @@ async fn a_stopped_drain_leaves_the_node_cordoned_and_says_so() {
     )
     .await
     .unwrap();
-    let told = running_until(&core, &planned, None, HELD, || async {
-        core.command_cancel("main", planned.id);
+    let told = running_until(&core, &window, &planned, None, HELD, || async {
+        core.command_cancel(&window, planned.id);
     })
     .await;
     let Some(OperationEvent::Stopped { text }) = told.last() else {
@@ -1292,7 +1328,8 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("forced").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let nodes = Api::<Node>::all(cluster.admin.clone());
     let pods = Api::<Pod>::namespaced(cluster.admin.clone(), &namespace);
@@ -1320,7 +1357,7 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
         node: node.to_owned(),
     };
 
-    let planned = plan(&core, drain(forced)).await.unwrap();
+    let planned = plan(&core, &window, drain(forced)).await.unwrap();
     assert_eq!(
         planned.friction,
         Friction::Typed {
@@ -1346,9 +1383,11 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
         names_in(&planned, "Their emptyDir data goes with them", &namespace),
         scratched
     );
-    let refused = run(&core, &planned, Some(context)).await.unwrap_err();
+    let refused = run(&core, &window, &planned, Some(context))
+        .await
+        .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidInput);
-    let planned = plan(&core, drain(forced)).await.unwrap();
+    let planned = plan(&core, &window, drain(forced)).await.unwrap();
     create(
         &pods,
         json!({
@@ -1358,7 +1397,7 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
     )
     .await;
     pods_of(&pods, "late", 1).await;
-    let told = run(&core, &planned, Some(forced)).await.unwrap();
+    let told = run(&core, &window, &planned, Some(forced)).await.unwrap();
     assert_eq!(
         failed(&told).message,
         format!(
@@ -1367,8 +1406,8 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
     );
     assert!(pods.get_opt("lonely").await.unwrap().is_some());
     assert!(pods.get_opt("late").await.unwrap().is_some());
-    let planned = plan(&core, drain(forced)).await.unwrap();
-    let told = run(&core, &planned, Some(forced)).await.unwrap();
+    let planned = plan(&core, &window, drain(forced)).await.unwrap();
+    let told = run(&core, &window, &planned, Some(forced)).await.unwrap();
     assert_eq!(done(&told).0, format!("Drained node {forced}"));
     assert!(pods.get_opt("lonely").await.unwrap().is_none());
 
@@ -1383,8 +1422,8 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
     }
     let both = pods_of(&pods, "both", 1).await;
     let free = pods_of(&pods, "free", 1).await;
-    let planned = plan(&core, drain(forced)).await.unwrap();
-    let told = run(&core, &planned, Some(forced)).await.unwrap();
+    let planned = plan(&core, &window, drain(forced)).await.unwrap();
+    let told = run(&core, &window, &planned, Some(forced)).await.unwrap();
     let error = failed(&told);
     assert!(
         error.message.starts_with(&format!(
@@ -1401,9 +1440,9 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
     assert!(pods.get_opt(&both[0]).await.unwrap().is_some());
     assert!(cordoned(&nodes, forced).await);
 
-    let by_kubectl = plan(&core, drain(plain)).await.unwrap();
+    let by_kubectl = plan(&core, &window, drain(plain)).await.unwrap();
     assert_eq!(by_kubectl.friction, Friction::Confirm);
-    core.command_cancel("main", by_kubectl.id);
+    core.command_cancel(&window, by_kubectl.id);
     kubectl(&by_kubectl, &kubeconfig);
     assert!(cordoned(&nodes, plain).await);
 
@@ -1431,8 +1470,8 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
     pods_of(&pods, "pinned", 1).await;
     observed(&budgets, "pinned", 1).await;
     let first = pods.get("pinned-0").await.unwrap().metadata.uid;
-    let planned = plan(&core, drain(plain)).await.unwrap();
-    let told = running_until(&core, &planned, None, HELD, || async {
+    let planned = plan(&core, &window, drain(plain)).await.unwrap();
+    let told = running_until(&core, &window, &planned, None, HELD, || async {
         pods.delete(
             "pinned-0",
             &kube::api::DeleteParams {
@@ -1462,7 +1501,8 @@ async fn neither_a_read_only_context_nor_one_nobody_marked_sends_any_of_the_acti
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("locked").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let deployments = Api::<Deployment>::namespaced(cluster.admin.clone(), &namespace);
     let cronjobs = Api::<CronJob>::namespaced(cluster.admin.clone(), &namespace);
@@ -1528,7 +1568,7 @@ async fn neither_a_read_only_context_nor_one_nobody_marked_sends_any_of_the_acti
     });
     core.policy().set_environment(context, None).unwrap();
     for request in requests.iter().chain(&shells) {
-        let blocked = plan(&core, request.clone()).await.unwrap_err();
+        let blocked = plan(&core, &window, request.clone()).await.unwrap_err();
         assert_eq!(blocked.kind, ErrorKind::Permissions, "{request:?}");
         let blocked = blocked.blocked.unwrap();
         assert_eq!(blocked.reason, BlockReason::Unmarked, "{request:?}");
@@ -1537,7 +1577,7 @@ async fn neither_a_read_only_context_nor_one_nobody_marked_sends_any_of_the_acti
         .set_mode(context, Some(Mode::ReadOnly))
         .unwrap();
     for request in requests.iter().chain(&shells) {
-        let blocked = plan(&core, request.clone()).await.unwrap_err();
+        let blocked = plan(&core, &window, request.clone()).await.unwrap_err();
         assert_eq!(blocked.kind, ErrorKind::Permissions, "{request:?}");
         assert_eq!(blocked.blocked.unwrap().mode, Mode::ReadOnly, "{request:?}");
     }
@@ -1570,7 +1610,7 @@ async fn as_account(
     namespace: &str,
     name: &str,
     role: Value,
-) -> (tempfile::TempDir, Started, String) {
+) -> (tempfile::TempDir, Started, Windows, String) {
     let accounts = Api::<ServiceAccount>::namespaced(cluster.admin.clone(), namespace);
     create(&accounts, json!({ "metadata": { "name": name } })).await;
     let mut role_ref = role;
@@ -1620,8 +1660,8 @@ async fn as_account(
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config");
     std::fs::write(&path, serde_json::to_string(&kubeconfig).unwrap()).unwrap();
-    let core = core_over(dir.path(), &path, &context).await;
-    (dir, core, context)
+    let (core, windows) = core_over(dir.path(), &path, &context).await;
+    (dir, core, windows, context)
 }
 
 #[tokio::test]
@@ -1630,7 +1670,7 @@ async fn a_person_without_rights_is_told_so_before_they_try() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("viewer").await;
     let role = json!({ "kind": "ClusterRole", "name": "view" });
-    let (_dir, viewing, viewer) = as_account(&cluster, &namespace, "viewer", role).await;
+    let (_dir, viewing, _, viewer) = as_account(&cluster, &namespace, "viewer", role).await;
 
     let access = |verb: &str, group: &str, resource: &str, subresource: Option<&str>| Access {
         verb: verb.to_owned(),
@@ -1658,7 +1698,7 @@ async fn a_person_without_rights_is_told_so_before_they_try() {
     assert_eq!(answers, [true, false, false, false, false, false]);
 
     let admin_dir = tempfile::tempdir().unwrap();
-    let (admin, _) = core(admin_dir.path(), &cluster).await;
+    let (admin, _, _) = core(admin_dir.path(), &cluster).await;
     let answers = admin
         .access_review(AccessQuery {
             space: cluster.context.clone(),
@@ -1686,7 +1726,7 @@ async fn a_person_without_rights_is_told_so_before_they_try() {
     )
     .await;
     let role = json!({ "kind": "Role", "name": "picker" });
-    let (_dir, picking, picker) = as_account(&cluster, &namespace, "picker", role).await;
+    let (_dir, picking, _, picker) = as_account(&cluster, &namespace, "picker", role).await;
     let named =
         |verb: &str, group: &str, resource: &str, subresource: Option<&str>, name: &str| Access {
             name: Some(name.to_owned()),
@@ -1727,7 +1767,8 @@ async fn a_stateful_set_that_deletes_its_claims_on_scale_down_asks_and_lists_the
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("claims").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let sets = Api::<StatefulSet>::namespaced(cluster.admin.clone(), &namespace);
     let claims = Api::<PersistentVolumeClaim>::namespaced(cluster.admin.clone(), &namespace);
@@ -1771,36 +1812,36 @@ async fn a_stateful_set_that_deletes_its_claims_on_scale_down_asks_and_lists_the
         replicas,
     };
 
-    let shrink = plan(&core, scale("db", 1)).await.unwrap();
+    let shrink = plan(&core, &window, scale("db", 1)).await.unwrap();
     assert_eq!(shrink.friction, Friction::Confirm);
     assert_eq!(names(&shrink, "Their claims go"), ["data-db-1"]);
-    run(&core, &shrink, None).await.unwrap();
+    run(&core, &window, &shrink, None).await.unwrap();
     eventually("the scaled-away pod's claim goes", || async {
         claims.get_opt("data-db-1").await.unwrap().is_none()
     })
     .await;
     assert!(claims.get_opt("data-db-0").await.unwrap().is_some());
 
-    let kept = plan(&core, scale("kept", 1)).await.unwrap();
+    let kept = plan(&core, &window, scale("kept", 1)).await.unwrap();
     assert_eq!(kept.friction, Friction::AtOnce);
     assert!(kept.affected.is_empty(), "{:?}", kept.affected);
 
-    let late = plan(&core, scale("late", 1)).await.unwrap();
+    let late = plan(&core, &window, scale("late", 1)).await.unwrap();
     assert_eq!(names(&late, "Their claims go"), ["data-late-6"]);
-    core.command_cancel("main", late.id);
+    core.command_cancel(&window, late.id);
 
-    let grow = plan(&core, scale("db", 2)).await.unwrap();
+    let grow = plan(&core, &window, scale("db", 2)).await.unwrap();
     assert_eq!(grow.friction, Friction::AtOnce);
-    run(&core, &grow, None).await.unwrap();
+    run(&core, &window, &grow, None).await.unwrap();
     eventually("the new pod's claim is made", || async {
         claims.get_opt("data-db-1").await.unwrap().is_some()
     })
     .await;
-    let back = plan(&core, undo(&cluster)).await.unwrap();
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
     assert_eq!(back.friction, Friction::Confirm);
     assert!(back.destructive);
     assert_eq!(names(&back, "Their claims go"), ["data-db-1"]);
-    core.command_cancel("main", back.id);
+    core.command_cancel(&window, back.id);
 
     create(
         &Api::<k8s_openapi::api::rbac::v1::Role>::namespaced(cluster.admin.clone(), &namespace),
@@ -1815,9 +1856,11 @@ async fn a_stateful_set_that_deletes_its_claims_on_scale_down_asks_and_lists_the
     )
     .await;
     let role = json!({ "kind": "Role", "name": "scaler" });
-    let (_dir, scaler, context) = as_account(&cluster, &namespace, "scaler", role).await;
+    let (_dir, scaler, accounts, context) = as_account(&cluster, &namespace, "scaler", role).await;
+    let scaling = accounts.open("main");
     let blind = plan(
         &scaler,
+        &scaling,
         PlanRequest::Scale {
             space: context,
             target: reference("apps", "v1", "statefulsets", Some(&namespace), "db"),

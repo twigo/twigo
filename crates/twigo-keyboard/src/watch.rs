@@ -1,7 +1,10 @@
+#[cfg(any(feature = "os", feature = "test-util", test))]
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use twigo_ipc::KeyboardLayout;
 
+#[cfg(feature = "os")]
 use crate::{Error, MainThread, platform};
 
 type Callback = Box<dyn Fn(&KeyboardLayout) + Send + Sync>;
@@ -23,6 +26,7 @@ struct State {
 }
 
 impl Shared {
+    #[cfg(any(feature = "os", feature = "test-util", test))]
     pub(crate) const fn new() -> Self {
         Self {
             state: Mutex::new(State {
@@ -34,23 +38,35 @@ impl Shared {
     }
 
     /// Records the active layout and, if it changed, hands it to every
-    /// subscriber.
+    /// subscriber. A subscriber that panics is dropped and the others go on,
+    /// since the OS's callback this runs in cannot unwind.
+    #[cfg(any(feature = "os", feature = "test-util", test))]
     pub(crate) fn publish(&self, layout: KeyboardLayout) {
-        let subscribers: Vec<Slot> = {
+        let subscribers: Vec<(u64, Slot)> = {
             let mut state = self.state.lock().expect("layout lock");
             if state.layout.as_ref() == Some(&layout) {
                 return;
             }
             state.layout = Some(layout.clone());
-            state.subscribers.iter().map(|(_, s)| s.clone()).collect()
+            state
+                .subscribers
+                .iter()
+                .map(|(id, slot)| (*id, slot.clone()))
+                .collect()
         };
-        for subscriber in subscribers {
-            if let Some(on_change) = &*subscriber.lock().unwrap_or_else(PoisonError::into_inner) {
-                on_change(&layout);
+        for (id, subscriber) in subscribers {
+            let mut slot = subscriber.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(on_change) = &*slot else { continue };
+            if catch_unwind(AssertUnwindSafe(|| on_change(&layout))).is_err() {
+                *slot = None;
+                drop(slot);
+                self.unsubscribe(id);
+                tracing::error!("a keyboard layout subscriber panicked and hears no more layouts");
             }
         }
     }
 
+    #[cfg(feature = "os")]
     fn is_started(&self) -> bool {
         self.state.lock().expect("layout lock").layout.is_some()
     }
@@ -81,6 +97,7 @@ impl Shared {
     }
 }
 
+#[cfg(feature = "os")]
 static ACTIVE: Shared = Shared::new();
 
 /// Follows the active keyboard layout for the rest of the process.
@@ -90,6 +107,7 @@ pub struct LayoutWatch(&'static Shared);
 impl LayoutWatch {
     /// Reads the active layout and starts following it. The OS observer is
     /// installed once per process; later calls share it.
+    #[cfg(feature = "os")]
     pub fn start(main: MainThread) -> Result<Self, Error> {
         if !ACTIVE.is_started() {
             platform::observe(main, &ACTIVE)?;
@@ -97,8 +115,19 @@ impl LayoutWatch {
         Ok(Self(&ACTIVE))
     }
 
+    /// A watch of its own that starts at `layout` and follows what the
+    /// returned function publishes, off the OS and the main thread: for the
+    /// tests of what follows a watch.
+    #[cfg(feature = "test-util")]
+    pub fn publishing(layout: KeyboardLayout) -> (Self, impl Fn(KeyboardLayout) + Send + Sync) {
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+        shared.publish(layout);
+        (Self(shared), move |layout| shared.publish(layout))
+    }
+
     /// The active layout, and a subscription that hands every later one to
-    /// `on_change`, on the thread the OS reports it on, until it is dropped.
+    /// `on_change`, on the thread the OS reports it on, until it is dropped
+    /// or `on_change` panics.
     pub fn subscribe(
         &self,
         on_change: impl Fn(&KeyboardLayout) + Send + Sync + 'static,
@@ -125,6 +154,7 @@ impl Drop for Subscription {
 mod tests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
 
@@ -176,6 +206,24 @@ mod tests {
         drop(subscription);
         assert!(*done.lock().unwrap());
         publisher.join().unwrap();
+    }
+
+    #[test]
+    fn a_subscriber_that_panics_is_dropped_and_the_others_go_on() {
+        static SHARED: Shared = Shared::new();
+        SHARED.publish(layout("us"));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let (_, _panicking) = SHARED.subscribe(Box::new(move |_: &KeyboardLayout| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            panic!("a subscriber's bug");
+        }));
+        let (seen, on_change) = recorder();
+        let (_, _kept) = SHARED.subscribe(Box::new(on_change));
+        SHARED.publish(layout("ua"));
+        SHARED.publish(layout("de"));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(*seen.lock().unwrap(), ["ua", "de"]);
     }
 
     #[test]

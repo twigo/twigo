@@ -1,5 +1,6 @@
 fn main() {
     let commands = tauri_build::AppManifest::new().commands(&[
+        "page_id",
         "keyboard_layout_watch",
         "shell_environment_watch",
         "shell_environment_retry",

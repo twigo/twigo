@@ -1,0 +1,36 @@
+# A window's page owns what it asked for
+
+Decided 2026-12-02 (ARCHITECTURE 2.1 "Multiple windows", 5.1, 6.4).
+
+## Decision
+
+- A page of a webview window is a `Window` of the core: a reload ends it and the next page is a new one, as closing the window ends it.
+- A page owns what it asked for: its items, lists, open objects and releases, logs sessions, shells and terminals, in one table with one id counter for every kind; its plans and previews; and its followers, one slot per kind, each holding what removes the follower as it drops.
+  A follow takes its turn from the page before it awaits anything, or, for a registry's follower, as it enters the registry under the registry's lock, and the page keeps the follower of the later turn, so two follows of a kind that interleave leave the later one followed.
+- Every follower of a watched value is the page's: a `Core::follow_*` that takes the page and a sink, answers the value now, and keeps its follower in the page's slot of its kind.
+  The shell keeps nothing per window; a watch binds its channel to a sink, and the keyboard layout's watch, which starts on the main thread, is handed to `Core::new`.
+- Its end is one function, which takes everything out under the page's lock and drops it outside: its items end, its runs stop and its followers go; then its asks are denied and its offers withdrawn, with nothing sent to the page that went.
+- What outlives a call names its page by a `WindowId` that no other page has, never by the window's label: the broker's asks, the offers and their direct contexts, and the proxy's tokens.
+  An ask, an offer or a `keep` that comes after the page ended is denied, not made or refused, never shown in the window's next page.
+- Only the shell makes a `Window`, through the `Windows` that `Core::new` returns beside the core: it opens a page as one starts to load, ends it when the window is destroyed, and tells it which windows have the focus.
+  Tests get one from `TestCore`, the bus's tests from their `Kit`, and the crate's unit tests of a registry, which have no core, from `Pages::default().page()`.
+- A command lands only in the page that sent it: a page asks for its `PageId` before any other command and names it in the `twigo-page` header of each, and a page-bound command takes the shell's `Page` argument, the window's current page while the ids match, else `window.gone`.
+  Only `page_id`, which tells a page its own id, resolves a page from the label alone.
+- Only a `Window` plans, runs or cancels a plan, and only a page's terminal gets a policy-proxy process ([decision](command-bus.md)): `Core::clients`, which would hand the UI's clients to a caller with no page, and `Core::proxy_process` are private to the crate, and the integration tests reach them through `Core::hub` and `Core::proxy_process_for_tests`.
+- A new kind of item is a variant of the page's table, and a new follower a slot of the page; never a registry keyed by a label.
+
+## Why
+
+Nine registries of the core kept a window's state by its label, the lists', objects', releases', logs' and shells', the bus's, the asks', the offers' and the forwards', with two copies of a generation and a ticket that told one page of the window from the next, and the end of a window named each of them.
+A label outlives its page, so whatever kept it reached the next page of the window: a terminal's ask after a reload showed in the new page, and the asks' and offers' withdrawals went to a follower whose page had gone.
+A plan ran for any string that named its window, so nothing in the types said that a person's page made it.
+With the page as a value the core cannot reach another page's state and its end cannot miss a registry, and a new kind of item is a line of the page's table and its methods, where it was a field, its construction, a line of the window's end, its methods and its name.
+The shell still kept six followers of watched values in maps by label, and resolved each command's page from the label, so a command sent before a reload landed in the next page and kept there what it opened.
+A new watched value touched ten places, among them the shell's map, its initialiser and the window's end; the core's `follow_*` and its slot of the page, a variant of `Follows`, take those three, so it touches nine.
+
+## Where it is implemented
+
+- `crates/twigo-core/src/windows.rs`: `Windows`, `Window`, `WindowId`, the table of items and the followers' slots.
+- The bus's plans in `crates/twigo-core/src/bus.rs`, the asks in `approvals.rs`, the offers in `terminal/offers.rs`, the forwards' followers in `forward.rs`, and the proxy's tokens in `proxy/tokens.rs`.
+- The followers of watched values in `crates/twigo-core/src/follow.rs`, `auth.rs` and `shell_environment.rs`.
+- The shell's page load and window events, and its `Page` argument, in `apps/desktop/src-tauri/src/main.rs`; the page's header, whose name `twigo-ipc` renders into `generated.ts`, in `packages/protocol/src/tauri.ts`.

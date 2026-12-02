@@ -1,11 +1,13 @@
 //! What a person allowed a process that reaches a cluster through the policy
 //! proxy (ARCHITECTURE 6.4): the approval a request carries as an extension,
-//! which the gate reads with its attributes.
+//! which the gate reads with its attributes. Only a terminal's process goes
+//! through the proxy, so only a terminal's request takes one, and the gate
+//! consults it only where the actor is a terminal.
 //!
 //! Only the policy constructs one, through
 //! [`Steward::once`](crate::Steward::once) and
-//! [`Steward::lasting`](crate::Steward::lasting), which decides who is
-//! offered a lasting one and what it covers. The approval broker in
+//! [`Steward::lasting`](crate::Steward::lasting), which decides when a
+//! lasting one is offered and what it covers. The approval broker in
 //! `twigo-core` calls them for a request whose ask the person answered or
 //! that a grant they gave covers; anything else that attached one would go
 //! around the person, and only the core holds the steward.
@@ -13,12 +15,11 @@
 use jiff::Timestamp;
 use twigo_ipc::RequestClass;
 
-use crate::{Actor, Attributes};
+use crate::Attributes;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approval {
     context: String,
-    actor: Actor,
     scope: Scope,
 }
 
@@ -39,10 +40,9 @@ enum Scope {
 
 impl Approval {
     /// The person allowed exactly this request.
-    pub(crate) fn once(context: &str, actor: Actor, attributes: &Attributes) -> Self {
+    pub(crate) fn once(context: &str, attributes: &Attributes) -> Self {
         Self {
             context: context.to_owned(),
-            actor,
             scope: Scope::Exact {
                 verb: attributes.verb.clone(),
                 path: attributes.path.clone(),
@@ -53,27 +53,19 @@ impl Approval {
 
     /// The person allowed the process's writes and exec on the context until
     /// `until`, deletes and evictions excepted.
-    pub(crate) fn until(context: &str, actor: Actor, until: Timestamp) -> Self {
+    pub(crate) fn until(context: &str, until: Timestamp) -> Self {
         Self {
             context: context.to_owned(),
-            actor,
             scope: Scope::Until(until),
         }
     }
 
-    /// Whether it lets `actor`'s write or exec of `attributes` through on
-    /// `context` at `now`.
-    pub fn covers(
-        &self,
-        context: &str,
-        actor: Actor,
-        attributes: &Attributes,
-        now: Timestamp,
-    ) -> bool {
+    /// Whether it lets a write or exec of `attributes` through on `context`
+    /// at `now`.
+    pub fn covers(&self, context: &str, attributes: &Attributes, now: Timestamp) -> bool {
         let approvable = matches!(attributes.class, RequestClass::Write | RequestClass::Exec);
         approvable
             && self.context == context
-            && self.actor == actor
             && match &self.scope {
                 Scope::Exact { verb, path, class } => {
                     let folded = attributes.opens_a_pod_stream()
@@ -104,15 +96,15 @@ mod tests {
     fn once_covers_exactly_the_request_it_was_given_for() {
         let now = Timestamp::now();
         let patch = read("PATCH", CONFIGMAP);
-        let once = Approval::once("c", Actor::Terminal, &patch);
-        assert!(once.covers("c", Actor::Terminal, &patch, now));
+        let once = Approval::once("c", &patch);
+        assert!(once.covers("c", &patch, now));
         let with_a_query = read("PATCH", &format!("{CONFIGMAP}?fieldManager=kubectl"));
         assert!(
-            once.covers("c", Actor::Terminal, &with_a_query, now),
+            once.covers("c", &with_a_query, now),
             "the query is no part of what the gate reads of it"
         );
         let later = now.checked_add(SignedDuration::from_hours(24)).unwrap();
-        assert!(once.covers("c", Actor::Terminal, &patch, later));
+        assert!(once.covers("c", &patch, later));
 
         for other in [
             read("PUT", CONFIGMAP),
@@ -121,14 +113,13 @@ mod tests {
             read("PATCH", "/api/v1/namespaces/a/configmaps/c%2Fd"),
         ] {
             assert!(
-                !once.covers("c", Actor::Terminal, &other, now),
+                !once.covers("c", &other, now),
                 "{} {}",
                 other.verb,
                 other.path
             );
         }
-        assert!(!once.covers("d", Actor::Terminal, &patch, now));
-        assert!(!once.covers("c", Actor::Ui, &patch, now));
+        assert!(!once.covers("d", &patch, now));
     }
 
     #[test]
@@ -139,11 +130,11 @@ mod tests {
             .body(())
             .unwrap();
         let exec = Attributes::of(&exec);
-        let once = Approval::once("c", Actor::Terminal, &exec);
-        assert!(once.covers("c", Actor::Terminal, &exec, now));
+        let once = Approval::once("c", &exec);
+        assert!(once.covers("c", &exec, now));
         let mut other_class = exec.clone();
         other_class.class = RequestClass::Write;
-        assert!(!once.covers("c", Actor::Terminal, &other_class, now));
+        assert!(!once.covers("c", &other_class, now));
     }
 
     #[test]
@@ -164,9 +155,9 @@ mod tests {
             let spdy = upgrade("POST", &path, "SPDY/3.1");
             assert!(websocket.opens_a_pod_stream(), "{stream}");
             for (answered, repeat) in [(&websocket, &spdy), (&spdy, &websocket)] {
-                let once = Approval::once("c", Actor::Terminal, answered);
+                let once = Approval::once("c", answered);
                 assert_eq!(
-                    once.covers("c", Actor::Terminal, repeat, now),
+                    once.covers("c", repeat, now),
                     repeat.class != RequestClass::Forward,
                     "{stream}: {} after {}",
                     repeat.verb,
@@ -174,15 +165,15 @@ mod tests {
                 );
             }
             let other = upgrade("POST", "/api/v1/namespaces/a/pods/q/exec", "SPDY/3.1");
-            let once = Approval::once("c", Actor::Terminal, &websocket);
-            assert!(!once.covers("c", Actor::Terminal, &other, now), "{stream}");
+            let once = Approval::once("c", &websocket);
+            assert!(!once.covers("c", &other, now), "{stream}");
         }
         let proxy = "/api/v1/namespaces/a/pods/p/proxy/";
         let get = upgrade("GET", proxy, "websocket");
         let post = upgrade("POST", proxy, "websocket");
         assert!(!get.opens_a_pod_stream());
-        let once = Approval::once("c", Actor::Terminal, &get);
-        assert!(!once.covers("c", Actor::Terminal, &post, now), "a proxy's");
+        let once = Approval::once("c", &get);
+        assert!(!once.covers("c", &post, now), "a proxy's");
         let elsewhere = upgrade(
             "GET",
             "/apis/example.com/v1/namespaces/a/pods/p/exec",
@@ -193,18 +184,15 @@ mod tests {
             "/apis/example.com/v1/namespaces/a/pods/p/exec",
             "SPDY/3.1",
         );
-        let once = Approval::once("c", Actor::Terminal, &elsewhere);
-        assert!(
-            !once.covers("c", Actor::Terminal, &created, now),
-            "another group's"
-        );
+        let once = Approval::once("c", &elsewhere);
+        assert!(!once.covers("c", &created, now), "another group's");
     }
 
     #[test]
     fn a_lasting_one_covers_writes_and_exec_but_deletes_until_its_time() {
         let now = Timestamp::now();
         let until = now.checked_add(SignedDuration::from_mins(15)).unwrap();
-        let lasting = Approval::until("c", Actor::Terminal, until);
+        let lasting = Approval::until("c", until);
         let exec = Attributes::action("create", "pods", Some("exec"), Some("a"), Some("p"));
         for covered in [
             read("POST", "/api/v1/namespaces/a/configmaps"),
@@ -213,13 +201,9 @@ mod tests {
             read("PATCH", "/apis/apps/v1/namespaces/a/deployments/d/scale"),
             exec,
         ] {
+            assert!(lasting.covers("c", &covered, now), "{}", covered.verb);
             assert!(
-                lasting.covers("c", Actor::Terminal, &covered, now),
-                "{}",
-                covered.verb
-            );
-            assert!(
-                !lasting.covers("c", Actor::Terminal, &covered, until),
+                !lasting.covers("c", &covered, until),
                 "{} at its end",
                 covered.verb
             );
@@ -230,15 +214,10 @@ mod tests {
             read("POST", "/api/v1/namespaces/a/pods/p/eviction"),
             read("DELETE", "/api/v1/proxy/namespaces/a/pods/p/x"),
         ] {
-            assert!(
-                !lasting.covers("c", Actor::Terminal, &delete, now),
-                "{}",
-                delete.verb
-            );
+            assert!(!lasting.covers("c", &delete, now), "{}", delete.verb);
         }
         let write = read("PATCH", CONFIGMAP);
-        assert!(!lasting.covers("d", Actor::Terminal, &write, now));
-        assert!(!lasting.covers("c", Actor::Ui, &write, now));
+        assert!(!lasting.covers("d", &write, now));
     }
 
     #[test]
@@ -246,17 +225,7 @@ mod tests {
         let now = Timestamp::now();
         let get = read("GET", CONFIGMAP);
         let until = now.checked_add(SignedDuration::from_mins(15)).unwrap();
-        assert!(!Approval::once("c", Actor::Terminal, &get).covers(
-            "c",
-            Actor::Terminal,
-            &get,
-            now
-        ));
-        assert!(!Approval::until("c", Actor::Terminal, until).covers(
-            "c",
-            Actor::Terminal,
-            &get,
-            now
-        ));
+        assert!(!Approval::once("c", &get).covers("c", &get, now));
+        assert!(!Approval::until("c", until).covers("c", &get, now));
     }
 }

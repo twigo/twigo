@@ -13,10 +13,21 @@ use twigo_kube::credentials::{Exec, RunError, Source, Status};
 use crate::Core;
 use crate::catalog::Contexts;
 use crate::trust::Trusted;
+use crate::windows::{Follows, Unfollow, Window};
 
 impl Core {
-    pub fn follow_auth(self: &Arc<Self>, context: String) -> AuthFollower {
-        AuthFollower {
+    /// How the context gets its credentials; then `send` gets each change,
+    /// until it says the page is gone. The page keeps the follow that took
+    /// its turn last: the watch it asked for last, as the webview sends the
+    /// next only after the answer.
+    pub async fn follow_auth(
+        self: &Arc<Self>,
+        window: &Window,
+        context: String,
+        mut send: impl FnMut(ContextAuth) -> bool + Send + 'static,
+    ) -> ContextAuth {
+        let turn = window.id().turn();
+        let mut auth = AuthFollower {
             contexts: self.catalog.subscribe(),
             trust: self.trust.subscribe(),
             core: Arc::clone(self),
@@ -24,7 +35,18 @@ impl Core {
             status: None,
             plugin: None,
             last: None,
-        }
+        };
+        let current = auth.next().await;
+        let follower = tokio::spawn(async move {
+            loop {
+                let next = auth.next().await;
+                if !send(next) {
+                    return;
+                }
+            }
+        });
+        window.follow(Follows::Auth, Unfollow::task(turn, follower));
+        current
     }
 
     /// The plugins the person has not trusted, with the contexts that use
@@ -85,7 +107,7 @@ impl Core {
     }
 }
 
-pub struct AuthFollower {
+struct AuthFollower {
     core: Arc<Core>,
     context: String,
     contexts: watch::Receiver<Option<Arc<Contexts>>>,
@@ -98,7 +120,7 @@ pub struct AuthFollower {
 
 impl AuthFollower {
     /// The context's credentials at first, then each time they change.
-    pub async fn next(&mut self) -> ContextAuth {
+    async fn next(&mut self) -> ContextAuth {
         loop {
             if self.last.is_some() {
                 self.changed().await;

@@ -11,7 +11,7 @@ use twigo_log::Facts;
 async fn cluster() -> (Started, String, tempfile::TempDir) {
     let twigo_kube::testing::Cluster { path, context, .. } = twigo_kube::testing::cluster().await;
     let dir = tempfile::tempdir().unwrap();
-    let core = TestCore::new(dir.path()).core();
+    let (core, _) = TestCore::new(dir.path()).core();
     let env = ShellEnv::from_iter(Vec::<(OsString, OsString)>::new());
     let (_status, followed) = watch::channel(Status::Resolved(Arc::new(env)));
     let core = core.start_for_tests(followed, Some(path));
@@ -23,7 +23,7 @@ async fn cluster() -> (Started, String, tempfile::TempDir) {
 async fn the_namespaces_and_the_version_come_from_the_cluster() {
     let (core, context, _dir) = cluster().await;
 
-    let space = core.state.open_space(&context);
+    let space = core.state().open_space(&context);
     let namespaces = core.namespaces(&space.id).await.unwrap();
     assert!(
         ["default", "kube-system"]
@@ -51,7 +51,7 @@ async fn the_namespaces_and_the_version_come_from_the_cluster() {
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn a_kinds_schema_comes_from_the_clusters_openapi() {
     let (core, context, dir) = cluster().await;
-    let space = core.state.open_space(&context);
+    let space = core.state().open_space(&context);
     let query = |space: &str, group: &str, version: &str, kind: &str| SchemaQuery {
         space: space.to_owned(),
         group: group.to_owned(),

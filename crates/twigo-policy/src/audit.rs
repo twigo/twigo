@@ -216,11 +216,10 @@ impl From<&Refused> for Why<'_> {
     }
 }
 
-/// A process's request that the policy proxy asked the person about, as an
+/// A terminal's request that the policy proxy asked the person about, as an
 /// `approval` line names it.
 pub struct Asked<'a> {
     pub context: &'a str,
-    pub actor: Actor,
     /// As Twigo named the process: `Terminal 2`.
     pub process: &'a str,
     pub verb: &'a str,
@@ -424,7 +423,7 @@ impl Audit {
     pub fn approval(&self, asked: &Asked<'_>, mode: Mode, answer: &str) {
         self.record(&Entry::Approval {
             context: asked.context,
-            actor: asked.actor.name(),
+            actor: Actor::Terminal.name(),
             process: asked.process,
             verb: asked.verb,
             target: asked.target,

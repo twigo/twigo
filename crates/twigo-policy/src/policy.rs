@@ -655,9 +655,7 @@ impl Policy {
         approval: Option<&Approval>,
     ) -> Result<Mode, Box<Blocked>> {
         let approved = || {
-            approval.is_some_and(|approval| {
-                approval.covers(context, actor, attributes, Timestamp::now())
-            })
+            approval.is_some_and(|approval| approval.covers(context, attributes, Timestamp::now()))
         };
         let unmarked = access.source == ModeSource::Unmarked
             && matches!(attributes.class, RequestClass::Write | RequestClass::Exec);
@@ -980,30 +978,29 @@ impl Steward {
         }
     }
 
-    /// The person's approval of exactly `actor`'s request of `attributes` on
-    /// `context`: "once".
-    pub fn once(&self, context: &str, actor: Actor, attributes: &Attributes) -> Approval {
-        Approval::once(context, actor, attributes)
+    /// The person's approval of exactly a terminal's request of `attributes`
+    /// on `context`: "once".
+    pub fn once(&self, context: &str, attributes: &Attributes) -> Approval {
+        Approval::once(context, attributes)
     }
 
-    /// The lasting approval a person may give from `from` on to `actor`'s ask
-    /// on `context`, where `deletes` says that its request deletes and
+    /// The lasting approval a person may give from `from` on to a terminal's
+    /// ask on `context`, where `deletes` says that its request deletes and
     /// `unmarked` that nobody has said what the context is: it lets every
-    /// write and exec of `actor` on `context` through for [`LASTING`], but
-    /// what deletes. Only a terminal is offered one, as its token lives as
-    /// long as its shell; never for a request that deletes, which asks each
-    /// time, and never on a context nobody marked, which that ask asks about.
+    /// write and exec of the terminal on `context` through for [`LASTING`],
+    /// but what deletes, as its token lives as long as its shell. Never for
+    /// a request that deletes, which asks each time, and never on a context
+    /// nobody marked, which that ask asks about.
     pub fn lasting(
         &self,
         context: &str,
-        actor: Actor,
         deletes: bool,
         unmarked: bool,
         from: Timestamp,
     ) -> Option<Approval> {
-        let offered = actor == Actor::Terminal && !deletes && !unmarked;
+        let offered = !deletes && !unmarked;
         let until = from.saturating_add(LASTING).unwrap_or(Timestamp::MAX);
-        offered.then(|| Approval::until(context, actor, until))
+        offered.then(|| Approval::until(context, until))
     }
 
     /// Makes a change a person confirmed on the context it was planned for,
@@ -1038,15 +1035,14 @@ impl Steward {
     }
 
     /// Marks an unmarked context as `environment`, the answer to the ask of
-    /// `actor`'s process `process`, while nothing has marked it meanwhile
-    /// and it still connects to `connection`, as the ask's request does. The
-    /// audit log records it, naming the process.
+    /// the terminal's process `process`, while nothing has marked it
+    /// meanwhile and it still connects to `connection`, as the ask's request
+    /// does. The audit log records it, naming the process.
     pub fn mark(
         &self,
         context: &str,
         connection: Connection,
         environment: Environment,
-        actor: Actor,
         process: &str,
     ) -> Result<(), Refused> {
         let change = Change::Type {
@@ -1067,7 +1063,7 @@ impl Steward {
             before: &before,
             after: &after,
             by: By::Ask {
-                actor: actor.name(),
+                actor: Actor::Terminal.name(),
                 process,
             },
         });

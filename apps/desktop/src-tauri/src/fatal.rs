@@ -187,7 +187,7 @@ impl Stage {
 /// Writes the state now; a panic is logged, so that the exit or the restart
 /// goes on.
 pub fn flush(core: &Core) {
-    match catch_unwind(AssertUnwindSafe(|| core.state.flush())) {
+    match catch_unwind(AssertUnwindSafe(|| core.state_flush())) {
         Ok(Ok(())) => {}
         Ok(Err(error)) => tracing::error!(%error, "could not save the state"),
         Err(_) => tracing::error!("could not save the state, which panicked"),
@@ -216,10 +216,11 @@ mod tests {
     #[test]
     fn with_no_window_left_the_fatal_path_fails_closed_writes_the_state_and_asks_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::new(
+        let (core, _) = Core::new(
             dir.path(),
             &dir.path().join("cache"),
             &dir.path().join("policy.json"),
+            Err(twigo_keyboard::Error::Unavailable("no keyboard".to_owned())),
         );
         let kubeconfig = dir.path().join("config");
         std::fs::write(
@@ -230,19 +231,18 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
 ",
         )
         .unwrap();
-        core.catalog
+        core.catalog()
             .follow(twigo_core::catalog::sources(Some(kubeconfig), None, None));
         core.policy()
             .set_mode("kind-a", Some(Mode::ReadOnly))
             .unwrap();
         core.policy().unlock("kind-a").unwrap();
-        core.state
-            .set(vec![StateEntry {
-                space: None,
-                key: "kept".to_owned(),
-                value: Some("1".to_owned()),
-            }])
-            .unwrap();
+        core.state_set(vec![StateEntry {
+            space: None,
+            key: "kept".to_owned(),
+            value: Some("1".to_owned()),
+        }])
+        .unwrap();
         let app = mock_app();
         let path = Path::default();
         path.ready(app.handle(), &core);
@@ -256,18 +256,18 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
     #[test]
     fn the_answer_to_the_sheet_is_logged_and_the_state_written_unless_twigo_is_ending() {
         let dir = tempfile::tempdir().unwrap();
-        let core = Core::new(
+        let (core, _) = Core::new(
             dir.path(),
             &dir.path().join("cache"),
             &dir.path().join("policy.json"),
+            Err(twigo_keyboard::Error::Unavailable("no keyboard".to_owned())),
         );
-        core.state
-            .set(vec![StateEntry {
-                space: None,
-                key: "kept".to_owned(),
-                value: Some("1".to_owned()),
-            }])
-            .unwrap();
+        core.state_set(vec![StateEntry {
+            space: None,
+            key: "kept".to_owned(),
+            value: Some("1".to_owned()),
+        }])
+        .unwrap();
         let said = |restart| {
             let events = twigo_log::capture();
             let path = Path::<MockRuntime>::default();

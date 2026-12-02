@@ -1,6 +1,8 @@
 //! The commands the webview invokes. Each Tauri command takes its request as
 //! the `request` argument, a subscription also its channel as `channel`, and
-//! returns `Result<Response, IpcError>`.
+//! returns `Result<Response, IpcError>`. Every invoke names the page it comes
+//! from in the [`PageId::HEADER`], which a command bound to a page answers
+//! `window.gone` for unless it names the page its window shows now.
 
 use ts_rs::TS;
 
@@ -10,8 +12,8 @@ use crate::{
     DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, Forward, ForwardEvent,
     ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, IpcError, KeyboardLayout,
     KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, LogBatch, NewTerminal,
-    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, Plan,
-    PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport,
+    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
+    Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport,
     SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
     SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage,
     ShellPod, ShellResize, Space, StartForward, StateEntry, StateSnapshot, SubscriptionId,
@@ -24,6 +26,17 @@ pub trait Command {
     type Response: TS + 'static;
     /// What the command's channel carries; `()` when it has none.
     type Message: TS + 'static;
+}
+
+/// The id of the page the webview shows now, which the page asks for once,
+/// before any other command.
+pub struct PageIdGet;
+
+impl Command for PageIdGet {
+    const NAME: &'static str = "page_id";
+    type Request = ();
+    type Response = PageId;
+    type Message = ();
 }
 
 pub struct SpacesList;
@@ -521,10 +534,10 @@ impl Command for ExecTrust {
     type Message = ();
 }
 
-/// Follows the asks of the processes that belong to this window
+/// Follows the asks of the processes that belong to this page
 /// (ARCHITECTURE 6.4): sends each waiting ask, then every new one and every
-/// one withdrawn. A window that follows none denies them all, and a later
-/// follower of the same window replaces an earlier one.
+/// one withdrawn. A page that follows none denies them all, and a later
+/// follower of the same page replaces an earlier one.
 pub struct ApprovalsWatch;
 
 impl Command for ApprovalsWatch {
@@ -534,8 +547,8 @@ impl Command for ApprovalsWatch {
     type Message = ApprovalEvent;
 }
 
-/// The person's answer to an ask, refused when the ask is gone or belongs to
-/// another window, or when a typed name does not match.
+/// The person's answer to an ask, refused when its page no longer has the
+/// ask, or when a typed name does not match.
 pub struct ApprovalAnswerSend;
 
 impl Command for ApprovalAnswerSend {
@@ -684,12 +697,12 @@ impl Command for TerminalCreate {
     type Message = ();
 }
 
-/// Follows the offers of this window's terminals to move what a tool wrote
+/// Follows the offers of this page's terminals to move what a tool wrote
 /// into a terminal's own kubeconfig into the user's: answers with those
 /// waiting, then sends each new, changed and withdrawn one. It also sends
-/// the contexts each proxy terminal of the window reaches past the proxy:
+/// the contexts each proxy terminal of the page reaches past the proxy:
 /// at once those of each that has any, then each change. A later follower
-/// of the same window replaces an earlier one.
+/// of the same page replaces an earlier one.
 pub struct KubeconfigOffersWatch;
 
 impl Command for KubeconfigOffersWatch {
@@ -700,8 +713,8 @@ impl Command for KubeconfigOffersWatch {
 }
 
 /// Moves an offer's entries into the user's kubeconfig, or dismisses it;
-/// refused for one that is gone, another window's, or of another revision
-/// than the one answered.
+/// refused for one its page no longer has, or of another revision than the
+/// one answered.
 pub struct KubeconfigOfferAnswerSend;
 
 impl Command for KubeconfigOfferAnswerSend {
@@ -765,7 +778,7 @@ impl Command for ForwardRemove {
 }
 
 /// Follows the forwards of every space: the response has them all, then
-/// each change comes over the channel. A later follower of the same window
+/// each change comes over the channel. A later follower of the same page
 /// replaces an earlier one.
 pub struct ForwardsWatch;
 

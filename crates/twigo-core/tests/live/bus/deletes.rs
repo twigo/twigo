@@ -26,7 +26,8 @@ async fn a_pod_its_replica_set_replaces_counts_down_and_a_cancel_sends_nothing()
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("countdown").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let replica_set: ReplicaSet = serde_json::from_value(json!({
         "metadata": { "name": "web" },
         "spec": {
@@ -62,16 +63,18 @@ async fn a_pod_its_replica_set_replaces_counts_down_and_a_cancel_sends_nothing()
     let uid = pod.metadata.uid.clone().unwrap();
     let pod_ref = || target("pods", Some(&namespace), &name);
 
-    let cancelled = plan_delete(&core, &cluster, pod_ref()).await.unwrap();
+    let cancelled = plan_delete(&core, &window, &cluster, pod_ref())
+        .await
+        .unwrap();
     assert_eq!(cancelled.friction, Friction::Countdown { seconds: 5 });
     assert_eq!(cancelled.consequences, ["Its replica set web replaces it."]);
     assert_eq!(
         cancelled.question,
         format!("Delete pod {name} in {namespace} from {}?", cluster.context)
     );
-    core.command_cancel("main", cancelled.id);
+    core.command_cancel(&window, cancelled.id);
     tokio::time::sleep(Duration::from_secs(6)).await;
-    let refused = run(&core, &cancelled, None).await.unwrap_err();
+    let refused = run(&core, &window, &cancelled, None).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::NotFound);
     assert_eq!(Cluster::uid(&pods, &name).await, Some(uid.clone()));
     assert!(
@@ -79,14 +82,18 @@ async fn a_pod_its_replica_set_replaces_counts_down_and_a_cancel_sends_nothing()
         "a cancelled countdown sent nothing"
     );
 
-    let early = plan_delete(&core, &cluster, pod_ref()).await.unwrap();
-    let refused = run(&core, &early, None).await.unwrap_err();
+    let early = plan_delete(&core, &window, &cluster, pod_ref())
+        .await
+        .unwrap();
+    let refused = run(&core, &window, &early, None).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidInput);
     assert_eq!(Cluster::uid(&pods, &name).await, Some(uid.clone()));
 
-    let plan = plan_delete(&core, &cluster, pod_ref()).await.unwrap();
+    let plan = plan_delete(&core, &window, &cluster, pod_ref())
+        .await
+        .unwrap();
     tokio::time::sleep(Duration::from_secs(5)).await;
-    let told = run(&core, &plan, None).await.unwrap();
+    let told = run(&core, &window, &plan, None).await.unwrap();
     assert_eq!(
         told.last(),
         Some(&OperationEvent::Done {
@@ -104,13 +111,15 @@ async fn each_friction_holds_its_plan_and_each_kubectl_line_does_the_same() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("friction").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let config_maps = Api::<ConfigMap>::namespaced(cluster.admin.clone(), &namespace);
     let context = &cluster.context;
 
     cluster.config_map(&namespace, "by-twigo").await;
     let plan = plan_delete(
         &core,
+        &window,
         &cluster,
         target("configmaps", Some(&namespace), "by-twigo"),
     )
@@ -122,7 +131,7 @@ async fn each_friction_holds_its_plan_and_each_kubectl_line_does_the_same() {
         line(&plan),
         format!("kubectl --context {context} delete configmaps by-twigo -n {namespace}")
     );
-    let told = run(&core, &plan, None).await.unwrap();
+    let told = run(&core, &window, &plan, None).await.unwrap();
     assert!(
         matches!(told.last(), Some(OperationEvent::Done { .. })),
         "{told:?}"
@@ -132,18 +141,19 @@ async fn each_friction_holds_its_plan_and_each_kubectl_line_does_the_same() {
     cluster.config_map(&namespace, "by-kubectl").await;
     let plan = plan_delete(
         &core,
+        &window,
         &cluster,
         target("configmaps", Some(&namespace), "by-kubectl"),
     )
     .await
     .unwrap();
-    core.command_cancel("main", plan.id);
+    core.command_cancel(&window, plan.id);
     kubectl(&plan, &kubeconfig);
     assert_eq!(Cluster::uid(&config_maps, "by-kubectl").await, None);
 
     let typed = cluster.namespace("typed").await;
     let wide = || target("namespaces", None, &typed);
-    let plan = plan_delete(&core, &cluster, wide()).await.unwrap();
+    let plan = plan_delete(&core, &window, &cluster, wide()).await.unwrap();
     assert_eq!(
         plan.friction,
         Friction::Typed {
@@ -151,12 +161,12 @@ async fn each_friction_holds_its_plan_and_each_kubectl_line_does_the_same() {
         }
     );
     assert_eq!(plan.consequences, ["Every object in it goes with it."]);
-    let refused = run(&core, &plan, Some(context)).await.unwrap_err();
+    let refused = run(&core, &window, &plan, Some(context)).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidInput);
     let namespaces = Api::<Namespace>::all(cluster.admin.clone());
     assert!(Cluster::uid(&namespaces, &typed).await.is_some());
-    let plan = plan_delete(&core, &cluster, wide()).await.unwrap();
-    let told = run(&core, &plan, Some(&typed)).await.unwrap();
+    let plan = plan_delete(&core, &window, &cluster, wide()).await.unwrap();
+    let told = run(&core, &window, &plan, Some(&typed)).await.unwrap();
     assert_eq!(
         told,
         [
@@ -172,10 +182,15 @@ async fn each_friction_holds_its_plan_and_each_kubectl_line_does_the_same() {
     assert_eq!(Cluster::uid(&namespaces, &typed).await, None);
 
     let by_kubectl = cluster.namespace("kubectl").await;
-    let plan = plan_delete(&core, &cluster, target("namespaces", None, &by_kubectl))
-        .await
-        .unwrap();
-    core.command_cancel("main", plan.id);
+    let plan = plan_delete(
+        &core,
+        &window,
+        &cluster,
+        target("namespaces", None, &by_kubectl),
+    )
+    .await
+    .unwrap();
+    core.command_cancel(&window, plan.id);
     kubectl(&plan, &kubeconfig);
     assert_eq!(Cluster::uid(&namespaces, &by_kubectl).await, None);
 
@@ -210,7 +225,8 @@ async fn guarded_asks_for_the_context_s_name_and_read_only_sends_nothing() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("modes").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let config_maps = Api::<ConfigMap>::namespaced(cluster.admin.clone(), &namespace);
     let set = |mode| PlanRequest::SetMode {
         context: cluster.context.clone(),
@@ -218,9 +234,10 @@ async fn guarded_asks_for_the_context_s_name_and_read_only_sends_nothing() {
     };
 
     cluster.config_map(&namespace, "guarded").await;
-    protect(&core, set(Mode::Guarded)).await.unwrap();
+    protect(&core, &window, set(Mode::Guarded)).await.unwrap();
     let plan = plan_delete(
         &core,
+        &window,
         &cluster,
         target("configmaps", Some(&namespace), "guarded"),
     )
@@ -236,13 +253,16 @@ async fn guarded_asks_for_the_context_s_name_and_read_only_sends_nothing() {
         plan.context.as_ref().map(|context| context.mode),
         Some(Mode::Guarded)
     );
-    run(&core, &plan, Some(&cluster.context)).await.unwrap();
+    run(&core, &window, &plan, Some(&cluster.context))
+        .await
+        .unwrap();
     assert_eq!(Cluster::uid(&config_maps, "guarded").await, None);
 
     let uid = cluster.config_map(&namespace, "locked").await;
-    protect(&core, set(Mode::ReadOnly)).await.unwrap();
+    protect(&core, &window, set(Mode::ReadOnly)).await.unwrap();
     let blocked = plan_delete(
         &core,
+        &window,
         &cluster,
         target("configmaps", Some(&namespace), "locked"),
     )
@@ -260,17 +280,19 @@ async fn a_plan_never_runs_once_its_context_names_another_cluster() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("moved").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let uid = cluster.config_map(&namespace, "kept").await;
     let plan = plan_delete(
         &core,
+        &window,
         &cluster,
         target("configmaps", Some(&namespace), "kept"),
     )
     .await
     .unwrap();
 
-    let mut contexts = core.catalog.subscribe();
+    let mut contexts = core.catalog().subscribe();
     contexts.borrow_and_update();
     let text = std::fs::read_to_string(&kubeconfig).unwrap();
     assert!(text.contains("https://127.0.0.1:"), "{text}");
@@ -284,7 +306,7 @@ async fn a_plan_never_runs_once_its_context_names_another_cluster() {
         .expect("the catalog reads the new server")
         .unwrap();
 
-    let refused = run(&core, &plan, None).await.unwrap_err();
+    let refused = run(&core, &window, &plan, None).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Conflict);
     let config_maps = Api::<ConfigMap>::namespaced(cluster.admin.clone(), &namespace);
     assert_eq!(Cluster::uid(&config_maps, "kept").await, Some(uid));
@@ -297,7 +319,8 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("reveal").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let secret: Secret = serde_json::from_value(json!({
         "metadata": { "name": "db" },
         "stringData": { "password": "hunter2-live" },
@@ -329,7 +352,7 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
         usage: false,
     };
     let id = core
-        .object_open("main", OpenObject { object, parts }, move |batch| {
+        .object_open(&window, OpenObject { object, parts }, move |batch| {
             sender.send(batch).is_ok()
         })
         .await
@@ -337,7 +360,8 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
     let shown = tokio::time::timeout(WAIT, async {
         loop {
             let batch = batches.recv().await.unwrap();
-            core.object_ack("main", twigo_ipc::Ack { id, seq: batch.seq })
+            window
+                .object_ack(twigo_ipc::Ack { id, seq: batch.seq })
                 .unwrap();
             if batch.exists && batch.manifest.is_some() {
                 return batch;
@@ -360,10 +384,10 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
             object: id,
             key: key.to_owned(),
         };
-        let plan = core.command_plan("main", request).await.unwrap();
+        let plan = core.command_plan(&window, request).await.unwrap();
         assert_eq!(plan.friction, Friction::Confirm);
         assert!(!line(&plan).contains(expected), "{}", line(&plan));
-        let told = run(&core, &plan, None).await.unwrap();
+        let told = run(&core, &window, &plan, None).await.unwrap();
         assert_eq!(
             told,
             [OperationEvent::Revealed {
@@ -376,7 +400,7 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
 
     let closed = core
         .command_plan(
-            "main",
+            &window,
             PlanRequest::Reveal {
                 object: id,
                 key: "password".to_owned(),
@@ -384,14 +408,14 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
         )
         .await
         .unwrap();
-    core.object_close("main", id).unwrap();
-    let told = run(&core, &closed, None).await.unwrap();
+    window.object_close(id).unwrap();
+    let told = run(&core, &window, &closed, None).await.unwrap();
     let [OperationEvent::Failed { error }] = told.as_slice() else {
         panic!("{told:?}");
     };
     assert_eq!(error.kind, ErrorKind::NotFound, "{}", error.message);
 
-    core.state.flush().unwrap();
+    core.state_flush().unwrap();
     for file in ["state.json", "audit.jsonl"] {
         let text = std::fs::read_to_string(dir.path().join(file)).unwrap();
         assert!(!text.contains("hunter2"), "{file}: {text}");
@@ -419,11 +443,13 @@ async fn an_object_replaced_since_the_plan_is_left_standing() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("replaced").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &cluster).await;
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let config_maps = Api::<ConfigMap>::namespaced(cluster.admin.clone(), &namespace);
     cluster.config_map(&namespace, "settings").await;
     let plan = plan_delete(
         &core,
+        &window,
         &cluster,
         target("configmaps", Some(&namespace), "settings"),
     )
@@ -435,7 +461,7 @@ async fn an_object_replaced_since_the_plan_is_left_standing() {
         .unwrap();
     let replacement = cluster.config_map(&namespace, "settings").await;
 
-    let told = run(&core, &plan, None).await.unwrap();
+    let told = run(&core, &window, &plan, None).await.unwrap();
     let [OperationEvent::Failed { error }] = told.as_slice() else {
         panic!("{told:?}");
     };
@@ -454,7 +480,8 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     let first = cluster.namespace("several").await;
     let second = cluster.namespace("several").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     let context = &cluster.context;
     let space = || context.clone();
 
@@ -507,7 +534,7 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
         space: space(),
         targets: vec![reference("apps", "v1", "deployments", Some(&first), "web")],
     };
-    let plan = core.command_plan("main", request).await.unwrap();
+    let plan = core.command_plan(&window, request).await.unwrap();
     assert_eq!(plan.friction, Friction::Confirm);
     let [going] = plan.affected.as_slice() else {
         panic!("{:?}", plan.affected);
@@ -520,7 +547,7 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
         .collect();
     listed.sort();
     assert_eq!(listed, made);
-    let told = run(&core, &plan, None).await.unwrap();
+    let told = run(&core, &window, &plan, None).await.unwrap();
     assert!(
         matches!(told.last(), Some(OperationEvent::Done { .. })),
         "{told:?}"
@@ -539,7 +566,7 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     for (namespace, name) in three {
         cluster.config_map(namespace, name).await;
     }
-    let plan = core.command_plan("main", several(&three)).await.unwrap();
+    let plan = core.command_plan(&window, several(&three)).await.unwrap();
     assert_eq!(
         plan.friction,
         Friction::Typed {
@@ -563,10 +590,10 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
         })
         .collect();
     assert_eq!(line(&plan), lines.join("; "));
-    let refused = run(&core, &plan, Some("3")).await.unwrap_err();
+    let refused = run(&core, &window, &plan, Some("3")).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidInput);
-    let plan = core.command_plan("main", several(&three)).await.unwrap();
-    let told = run(&core, &plan, Some(context)).await.unwrap();
+    let plan = core.command_plan(&window, several(&three)).await.unwrap();
+    let told = run(&core, &window, &plan, Some(context)).await.unwrap();
     assert_eq!(
         told.last(),
         Some(&OperationEvent::Done {
@@ -583,8 +610,8 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     for (namespace, name) in two {
         cluster.config_map(namespace, name).await;
     }
-    let plan = core.command_plan("main", several(&two)).await.unwrap();
-    core.command_cancel("main", plan.id);
+    let plan = core.command_plan(&window, several(&two)).await.unwrap();
+    core.command_cancel(&window, plan.id);
     kubectl(&plan, &kubeconfig);
     for (namespace, name) in two {
         assert_eq!(Cluster::uid(&config_maps(namespace), name).await, None);
@@ -594,13 +621,13 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     for (namespace, name) in two {
         cluster.config_map(namespace, name).await;
     }
-    let plan = core.command_plan("main", several(&two)).await.unwrap();
+    let plan = core.command_plan(&window, several(&two)).await.unwrap();
     config_maps(&first)
         .delete("g", &DeleteParams::default())
         .await
         .unwrap();
     let replacement = cluster.config_map(&first, "g").await;
-    let told = run(&core, &plan, Some(context)).await.unwrap();
+    let told = run(&core, &window, &plan, Some(context)).await.unwrap();
     assert_eq!(
         told.last(),
         Some(&OperationEvent::Done {
@@ -619,7 +646,7 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     for (namespace, name) in &marked[..2] {
         cluster.config_map(namespace, name).await;
     }
-    let plan = core.command_plan("main", several(&marked)).await.unwrap();
+    let plan = core.command_plan(&window, several(&marked)).await.unwrap();
     assert_eq!(
         plan.question,
         format!("Delete 2 config maps in {first} from {context}?")
@@ -630,13 +657,13 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
         "{:?}",
         plan.consequences
     );
-    core.command_cancel("main", plan.id);
+    core.command_cancel(&window, plan.id);
 
     let two = [(&first, "h"), (&first, "i")];
     for (namespace, name) in two {
         cluster.config_map(namespace, name).await;
     }
-    let plan = core.command_plan("main", several(&two)).await.unwrap();
+    let plan = core.command_plan(&window, several(&two)).await.unwrap();
     for (namespace, name) in two {
         config_maps(namespace)
             .delete(name, &DeleteParams::default())
@@ -644,7 +671,7 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
             .unwrap();
         cluster.config_map(namespace, name).await;
     }
-    let told = run(&core, &plan, Some(context)).await.unwrap();
+    let told = run(&core, &window, &plan, Some(context)).await.unwrap();
     let [OperationEvent::Failed { error }] = told.as_slice() else {
         panic!("{told:?}");
     };
@@ -662,14 +689,14 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     .unwrap();
     cluster.config_map(&first, "swapped").await;
     let two = [(&first, "slow"), (&first, "swapped")];
-    let plan = core.command_plan("main", several(&two)).await.unwrap();
+    let plan = core.command_plan(&window, several(&two)).await.unwrap();
     slow.delete("swapped", &DeleteParams::default())
         .await
         .unwrap();
     cluster.config_map(&first, "swapped").await;
     let (sender, mut events) = mpsc::unbounded_channel();
     core.command_execute(
-        "main",
+        &window,
         twigo_ipc::Execute {
             plan: plan.id,
             typed: Some(context.clone()),
@@ -681,7 +708,7 @@ async fn a_delete_lists_what_goes_with_it_and_several_ask_for_the_context_s_name
     let last = tokio::time::timeout(WAIT, async {
         while let Some(event) = events.recv().await {
             match event {
-                OperationEvent::Running { .. } => core.command_cancel("main", plan.id),
+                OperationEvent::Running { .. } => core.command_cancel(&window, plan.id),
                 last => return last,
             }
         }

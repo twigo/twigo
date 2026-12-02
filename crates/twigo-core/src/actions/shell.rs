@@ -17,7 +17,7 @@ use twigo_sessions::shell::{Join, SHELL, Session, Spec};
 use super::{Target, get, shell_line};
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned};
 use crate::terminal::Shell;
-use crate::{Core, errors};
+use crate::{Core, errors, windows};
 
 const DEFAULT_CONTAINER: &str = "kubectl.kubernetes.io/default-container";
 
@@ -113,7 +113,6 @@ async fn relocked(
 pub(crate) async fn shell(
     core: &Core,
     cx: &mut PlanCx<'_>,
-    window: &str,
     target: ShellTarget,
     kind: ShellKind,
 ) -> Result<Planned, IpcError> {
@@ -149,7 +148,7 @@ pub(crate) async fn shell(
     }
     let read = words(kind, &spec, &context);
     let kubectl = kubectl_line(kind, &spec, &context)?;
-    let ticket = core.shells.ticket(window);
+    let page = cx.page();
     let this = core.this.clone();
     let run_context = context.clone();
     let (tty, stdin) = (spec.tty, spec.stdin);
@@ -169,10 +168,8 @@ pub(crate) async fn shell(
                     let policy = Arc::clone(&core.policy);
                     let relocked =
                         relocked(policy, run_context, clients.connection(), exec).boxed();
-                    let id = core.shells.keep(
-                        ticket,
-                        Arc::new(Shell::Pod(Session::park(clients, spec, relocked))),
-                    )?;
+                    let window = page.upgrade().ok_or_else(|| windows::gone("shell"))?;
+                    let id = window.keep(Shell::Pod(Session::park(clients, spec, relocked)))?;
                     Ok(Finished::Session { id, tty, stdin })
                 })
             })),
@@ -439,7 +436,7 @@ contexts: [{ name: kind-c, context: { cluster: c } }]
 ",
         )
         .unwrap();
-        let core = crate::testing::TestCore::new(dir.path()).core();
+        let (core, _) = crate::testing::TestCore::new(dir.path()).core();
         let (_status, followed) = tokio::sync::watch::channel(twigo_env::Status::Resolving);
         let _duties = core.start_for_tests(followed, Some(kubeconfig));
         core.catalog.contexts().await;

@@ -41,7 +41,8 @@ async fn the_helm_line_of_a_reveal_prints_what_it_shows() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("helm").await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, kubeconfig) = core(dir.path(), &cluster).await;
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
     helm(
         dir.path(),
         &kubeconfig,
@@ -63,7 +64,7 @@ async fn the_helm_line_of_a_reveal_prints_what_it_shows() {
         ],
     );
 
-    let space = core.state.open_space(&cluster.context).id;
+    let space = core.state().open_space(&cluster.context).id;
     let (sender, mut batches) = mpsc::unbounded_channel();
     let request = OpenRelease {
         release: ReleaseRef {
@@ -80,14 +81,13 @@ async fn the_helm_line_of_a_reveal_prints_what_it_shows() {
         },
     };
     let id = core
-        .helm_release_open("main", request, move |batch| sender.send(batch).is_ok())
+        .helm_release_open(&window, request, move |batch| sender.send(batch).is_ok())
         .await
         .unwrap();
     tokio::time::timeout(WAIT, async {
         loop {
             let batch = batches.recv().await.unwrap();
-            core.helm_release_ack("main", Ack { id, seq: batch.seq })
-                .unwrap();
+            window.helm_release_ack(Ack { id, seq: batch.seq }).unwrap();
             if batch.overview.is_some() {
                 return;
             }
@@ -111,8 +111,8 @@ async fn the_helm_line_of_a_reveal_prints_what_it_shows() {
                 path: path.clone(),
             },
         };
-        let plan = core.command_plan("main", request).await.unwrap();
-        let told = run(&core, &plan, None).await.unwrap();
+        let plan = core.command_plan(&window, request).await.unwrap();
+        let told = run(&core, &window, &plan, None).await.unwrap();
         let [OperationEvent::Revealed { value, .. }] = told.as_slice() else {
             panic!("{told:?}");
         };
@@ -137,7 +137,7 @@ async fn the_helm_line_of_a_reveal_prints_what_it_shows() {
             path: vec![key("port")],
         },
     };
-    let plan = core.command_plan("main", number).await.unwrap();
+    let plan = core.command_plan(&window, number).await.unwrap();
     assert_eq!(plan.command_line, None, "helm prints a number as a float");
 
     let manifest = PlanRequest::RevealHelm {
@@ -145,8 +145,8 @@ async fn the_helm_line_of_a_reveal_prints_what_it_shows() {
         revision: 1,
         part: HelmPart::Manifest,
     };
-    let plan = core.command_plan("main", manifest).await.unwrap();
-    let told = run(&core, &plan, None).await.unwrap();
+    let plan = core.command_plan(&window, manifest).await.unwrap();
+    let told = run(&core, &window, &plan, None).await.unwrap();
     let [OperationEvent::Revealed { value, .. }] = told.as_slice() else {
         panic!("{told:?}");
     };
@@ -157,6 +157,6 @@ async fn the_helm_line_of_a_reveal_prints_what_it_shows() {
     let printed = helm(dir.path(), &kubeconfig, &["sh", "-c", line(&plan)]);
     assert_eq!(&printed, value, "{}", line(&plan));
 
-    core.helm_release_close("main", id).unwrap();
+    window.helm_release_close(id).unwrap();
     cluster.delete(&namespace).await;
 }

@@ -143,6 +143,7 @@ mod tests {
     use twigo_kube::kubeconfig::Sources;
 
     use super::*;
+    use crate::windows::{Follows, Pages};
 
     #[test]
     fn a_read_that_does_not_parse_is_read_again_200_ms_later_with_no_event() {
@@ -150,8 +151,9 @@ mod tests {
         let file = dir.path().join("kubeconfig");
         std::fs::write(&file, "users:\n- name: half\n  user: [").unwrap();
         let mine = dir.path().join("config");
+        let window = Pages::default().page();
         let source = Arc::new(Source {
-            window: "main".into(),
+            window: window.id().clone(),
             label: "Terminal 1".into(),
             context: "kind-a".to_owned(),
             session: OnceLock::from(SubscriptionId(4)),
@@ -161,11 +163,12 @@ mod tests {
             chained: true,
             stopped: AtomicBool::new(false),
         });
-        let offers = Offers::new();
+        let offers = Arc::new(Offers::new());
         let (told, offered) = mpsc::channel();
-        offers.follow("main", move |event| {
+        let (_, unfollow) = offers.follow(window.id(), move |event| {
             told.send((Instant::now(), event)).is_ok()
         });
+        window.follow(Follows::Offers, unfollow.unwrap());
         let (events, received) = mpsc::channel();
         let followed = Arc::clone(&source);
         let follower = std::thread::spawn(move || {

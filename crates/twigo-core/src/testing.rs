@@ -10,9 +10,10 @@ use http_body_util::{BodyExt, Full};
 use tokio::sync::{Notify, watch};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::Environment;
+use twigo_keyboard::LayoutWatch;
 use twigo_kube::client::{Clients, Pipe};
 
-use crate::{Core, Started};
+use crate::{Core, Started, Windows};
 
 /// A core whose data, cache and admin's policy live in one directory.
 pub struct TestCore {
@@ -21,6 +22,7 @@ pub struct TestCore {
     policy: Option<String>,
     marks: Vec<(String, Environment)>,
     serving: Option<crate::connections::Serving>,
+    keyboard: Result<LayoutWatch, twigo_keyboard::Error>,
 }
 
 impl TestCore {
@@ -31,6 +33,7 @@ impl TestCore {
             policy: None,
             marks: Vec::new(),
             serving: None,
+            keyboard: no_keyboard(),
         }
     }
 
@@ -49,6 +52,12 @@ impl TestCore {
     /// Marks `context` once the catalog lists it, as a person would.
     pub fn mark(mut self, context: &str, environment: Environment) -> Self {
         self.marks.push((context.to_owned(), environment));
+        self
+    }
+
+    /// The keyboard layout's watch its pages follow, where it has one.
+    pub fn keyboard(mut self, watch: LayoutWatch) -> Self {
+        self.keyboard = Ok(watch);
         self
     }
 
@@ -72,41 +81,42 @@ impl TestCore {
         self
     }
 
-    /// The core, not started.
-    pub fn core(&self) -> Arc<Core> {
+    /// The core, not started, with what opens its pages.
+    pub fn core(&self) -> (Arc<Core>, Windows) {
         if let Some(text) = &self.kubeconfig {
             std::fs::write(self.dir.join("config"), text).expect("the kubeconfig is written");
         }
         if let Some(text) = &self.policy {
             std::fs::write(self.dir.join("policy.json"), text).expect("the policy is written");
         }
-        let core = Core::new(
+        let (core, windows) = Core::new(
             &self.dir,
             &self.dir.join("cache"),
             &self.dir.join("policy.json"),
+            self.keyboard.clone(),
         );
         if let Some(serving) = &self.serving {
             core.connections.serve(Arc::clone(serving));
         }
-        core
+        (core, windows)
     }
 
     /// The core started with the login shell's environment resolved, its
     /// kubeconfig the only source; marks need [`TestCore::started`].
-    pub fn start(self) -> Started {
+    pub fn start(self) -> (Started, Windows) {
         assert!(self.marks.is_empty(), "marks wait for the catalog: started");
-        let (core, kubeconfig) = (self.core(), self.kubeconfig_path());
+        let ((core, windows), kubeconfig) = (self.core(), self.kubeconfig_path());
         let (_status, followed) = watch::channel(Status::Resolved(Arc::new(ShellEnv::from_iter(
             std::iter::empty::<(std::ffi::OsString, std::ffi::OsString)>(),
         ))));
-        core.start_for_tests(followed, kubeconfig)
+        (core.start_for_tests(followed, kubeconfig), windows)
     }
 
     /// [`TestCore::start`], with its marks set once the catalog lists their
     /// contexts.
-    pub async fn started(mut self) -> Started {
+    pub async fn started(mut self) -> (Started, Windows) {
         let marks = std::mem::take(&mut self.marks);
-        let core = self.start();
+        let (core, windows) = self.start();
         if !marks.is_empty() {
             core.catalog.contexts().await;
         }
@@ -115,12 +125,19 @@ impl TestCore {
                 .set_environment(&context, Some(environment))
                 .expect("the mark is kept");
         }
-        core
+        (core, windows)
     }
 
     fn kubeconfig_path(&self) -> Option<PathBuf> {
         self.kubeconfig.as_ref().map(|_| self.dir.join("config"))
     }
+}
+
+/// What a test's core has of the keyboard unless the test gives it a watch.
+pub(crate) fn no_keyboard() -> Result<LayoutWatch, twigo_keyboard::Error> {
+    Err(twigo_keyboard::Error::Unavailable(
+        "a test's core follows no keyboard".to_owned(),
+    ))
 }
 
 type Answer = dyn Fn(&str, usize) -> (u16, String) + Send + Sync;

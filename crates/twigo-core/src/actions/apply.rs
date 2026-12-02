@@ -1,6 +1,6 @@
 //! Applies an edit (ARCHITECTURE 6.5): a preview builds the apply
 //! configuration ([`twigo_apply::apply`]), dry-runs it and keeps what it
-//! prepared in Rust for the window that asked; the plan of its id sends
+//! prepared in Rust for the page that asked; the plan of its id sends
 //! exactly that, once.
 //!
 //! The configuration holds a Secret's real values, since Twigo may own keys
@@ -70,8 +70,8 @@ use super::dependents::{Deleted, dependents};
 use super::{
     ATTEMPTS, Found, Target, attributes, find, get, kind_words, lost, sentence, shell_line, write,
 };
-use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Previewed, RunCx};
+use crate::{Core, Window};
 
 /// What a preview prepared, sent by the plan of its id.
 pub(crate) struct Prepared {
@@ -142,7 +142,7 @@ struct RecreateStep {
     body: Value,
 }
 
-/// Keeps what a preview prepared for the window that asked; only the try
+/// Keeps what a preview prepared for the page that asked; only the try
 /// that ends the preview calls it.
 pub(crate) type Keep<'a> = &'a (dyn Fn(Prepared) -> Result<PreviewId, IpcError> + Send + Sync);
 
@@ -662,7 +662,7 @@ fn inexact(paths: &[String]) -> IpcError {
 /// landed between the read and the dry-run, up to [`ATTEMPTS`] times.
 pub(crate) async fn preview(
     core: &Core,
-    window: &str,
+    window: &Window,
     request: ApplyRequest,
 ) -> Result<ApplyPreviewed, IpcError> {
     let ApplyRequest {
@@ -672,7 +672,6 @@ pub(crate) async fn preview(
         force,
         drop: dropped,
     } = request;
-    let ticket = core.bus.ticket(window);
     let context = core.context(&space)?;
     let object = previewed(&context, opened.as_ref(), &edited);
     let started = core.bus.start_preview(window, &object);
@@ -714,7 +713,7 @@ pub(crate) async fn preview(
         async |target| previewable(core, &clients, target).await,
     )
     .await?;
-    let keep = |prepared: Prepared| core.bus.keep_preview(&ticket, started, prepared);
+    let keep = |prepared: Prepared| core.bus.keep_preview(window, started, prepared);
 
     let secret = target.is_secret();
     let group = target.resource.group.clone();
