@@ -6,7 +6,7 @@ import type { ShellTerminal } from "./terminal";
  * Puts a tab's terminal into the element the returned callback ref is given
  * while it shows, fits it to the element, and gives it the focus when the
  * panel is shown again with this tab active. `space` is the tab's, whose
- * panel decides whether the tab is on screen.
+ * panel is the one that shows again.
  */
 export function useTerminalHost(
   tab: ShellTerminal | undefined,
@@ -16,9 +16,8 @@ export function useTerminalHost(
   const { spaces, editors, quickAccess } = useWorkbench();
   useChanges(spaces.changes);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const editorShown = useEditorShown();
+  const shown = useEditorShown();
   const panelVisible = space ? spaces.state(space).parts.panel.visible : false;
-  const shown = editorShown && panelVisible;
 
   useLayoutEffect(() => {
     if (!tab || !container) return;

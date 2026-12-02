@@ -136,6 +136,51 @@ test("a batch is published at once and acknowledged on the next frame, never bef
   expect(fakeStream.calls).toEqual([["ack", 7, 1]]);
 });
 
+test("a view that does not show applies its batch and holds the ack until it shows, whether it hid before the batch, after it or before the id", async () => {
+  const before = fake();
+  await before.open(7);
+  before.stream.setShown(false);
+  before.send(1);
+  before.draw();
+  expect(before.stream.getSnapshot().value).toBe("1");
+  expect(before.calls).toEqual([]);
+  before.stream.setShown(true);
+  before.draw();
+  before.draw();
+  expect(before.calls).toEqual([["ack", 7, 1]]);
+
+  const after = fake();
+  await after.open(7);
+  after.send(1);
+  after.stream.setShown(false);
+  after.draw();
+  expect(after.calls).toEqual([]);
+  after.stream.setShown(true);
+  after.draw();
+  expect(after.calls).toEqual([["ack", 7, 1]]);
+
+  const early = fake();
+  early.stream.setShown(false);
+  early.send(1);
+  await early.open(7);
+  early.draw();
+  expect(early.calls).toEqual([]);
+  early.stream.setShown(true);
+  early.draw();
+  expect(early.calls).toEqual([["ack", 7, 1]]);
+});
+
+test("a view that shows again with nothing held acknowledges nothing", async () => {
+  const fakeStream = fake();
+  await fakeStream.open(7);
+  fakeStream.send(1);
+  fakeStream.draw();
+  fakeStream.stream.setShown(false);
+  fakeStream.stream.setShown(true);
+  fakeStream.draw();
+  expect(fakeStream.calls).toEqual([["ack", 7, 1]]);
+});
+
 test("a batch that comes before the id waits for it: the asks made meanwhile go out once, as the last of them, and then the ack", async () => {
   const fakeStream = fake();
   fakeStream.stream.window.set(10);

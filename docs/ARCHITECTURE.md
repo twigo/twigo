@@ -694,6 +694,8 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - Memory stays bounded by the number of rows, and a slow frame merges updates instead of queueing them.
 - Delivery pauses while the window is hidden or minimised: the stream client acks on the frame its scheduler gives, an animation frame in the app, which a hidden window does not run, so the batch in flight stays unacknowledged.
   The next flush carries everything that changed in between.
+- A view that does not show holds its ack the same way: the list editor's details, an open object with its embedded lists and an open release, whose editor is behind another tab, under a maximized panel or in a hidden panel, apply the batch they have and acknowledge nothing, so Rust sends them no more and coalesces until they show, when the client acks that batch.
+  What passes nothing to the hold flows whether it shows or not: the list editor's list, whose batches carry the rows and the worst health that the explorer shows for a kind whose list is open and that the status bar shows for the active list, which stays the list under a maximized panel; the logs, whose batches carry the state that the status bar's count and the tab's mark show, while Rust's drain keeps their buffer bounded; and the home's tallies, quick access, the diff editors' `useManifest` and the compare picker.
 - On macOS a Channel with this flow control carries 5,300 batches of 2 KB or 460 of 1 MB a second, and 20 subscriptions flushing on the same tick see 3.9 ms at p95 from send to ack ([isolation spike](spikes/tauri-isolation.md)).
 - Rows are serialized once in Rust.
   The frontend uses the browser's native `JSON.parse`.

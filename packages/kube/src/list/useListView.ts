@@ -52,12 +52,14 @@ const never = () => () => undefined;
  * the scopes the old subscription read keep their reader and their samples,
  * and the new one starts with the metrics state the old one said. The
  * window, and whether the list reads its metric columns, always go to the
- * newest subscription, and the second never opens another.
+ * newest subscription, and the second never opens another. A list that
+ * does not show holds the acknowledgement of the batch it has.
  */
 export function useListView(
   backend: Backend,
   frames: Frames,
   query: ListQuery | undefined,
+  shown = true,
 ) {
   const key = query && JSON.stringify({ ...query, ...NO_VIEW });
   const shape = query && JSON.stringify(viewOf(query));
@@ -69,6 +71,7 @@ export function useListView(
   const shownOnce = useRef(false);
   const window = useRef<readonly [number, number]>([0, 40]);
   const reads = useRef(false);
+  const showing = useRef(shown);
   const newest = useRef<ListView>(undefined);
   const current = useRef<Live>(undefined);
   /** Ends the subscription on screen, which its successor's first batch replaces. */
@@ -100,6 +103,7 @@ export function useListView(
     newest.current = view;
     view.setMetrics(reads.current);
     view.setWindow(...window.current);
+    view.setShown(showing.current);
     let shown = false;
     const record = view.subscribe(() => {
       flash.record(view.getSnapshot(), performance.now());
@@ -133,6 +137,12 @@ export function useListView(
   }, [shape]);
 
   useEffect(() => leave, [leave]);
+
+  useEffect(() => {
+    showing.current = shown;
+    newest.current?.setShown(shown);
+    current.current?.view.setShown(shown);
+  }, [shown]);
 
   const setWindow = useCallback((start: number, end: number) => {
     window.current = [start, end];

@@ -120,13 +120,19 @@ function ObjectPage({
   const wide = useHeld(useClientWidth(element), FULL_PAGE);
   const asked =
     tab === "overview" && visible && input !== undefined && hasUsage(input.gvr);
-  const { snapshot, values, id } = useObject(backend, frames, query, {
-    overview: true,
-    manifest: tab === "yaml" || editing,
-    events: tab === "events",
-    related: tab === "related",
-    usage: asked,
-  });
+  const { snapshot, values, id } = useObject(
+    backend,
+    frames,
+    query,
+    {
+      overview: true,
+      manifest: tab === "yaml" || editing,
+      events: tab === "events",
+      related: tab === "related",
+      usage: asked,
+    },
+    visible,
+  );
   const reveal = useSecretReveal(id);
   const page = tab === "overview";
   const filtered = useFiltered(pages, uri) && page;

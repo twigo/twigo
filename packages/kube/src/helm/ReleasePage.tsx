@@ -23,6 +23,7 @@ import {
   ErrorMessage,
   type ErrorLike,
   useChanges,
+  useEditorShown,
   useWorkbench,
 } from "@twigo/workbench";
 import { useResources } from "../discovery";
@@ -201,15 +202,22 @@ export function ReleasePage({
     namespace: release.namespace,
     name: release.name,
   };
-  const { snapshot, id } = useRelease(backend, frames, ref, {
-    revision: release.revision ?? null,
-    parts: {
-      overview: true,
-      values: tab === "values",
-      manifest: tab === "manifest",
-      history: tab === "history",
+  const editorShown = useEditorShown();
+  const { snapshot, id } = useRelease(
+    backend,
+    frames,
+    ref,
+    {
+      revision: release.revision ?? null,
+      parts: {
+        overview: true,
+        values: tab === "values",
+        manifest: tab === "manifest",
+        history: tab === "history",
+      },
     },
-  });
+    editorShown,
+  );
   const { revision, previous, epoch } = snapshot;
   const shown = states.shown(uri, epoch);
   const marked =

@@ -33,7 +33,8 @@ export interface Ask<T> {
  * once the last is acknowledged (ARCHITECTURE 3.5), so a batch that is not
  * the next fails the view: it missed something, and what it missed cannot be
  * asked for again. Each batch is published, then acknowledged on the next
- * frame.
+ * frame, unless the view does not show: it then holds the batch, so Rust sends
+ * nothing more and coalesces, and acknowledges it once the view shows.
  */
 export abstract class Stream<
   B extends { readonly seq: number },
@@ -48,6 +49,7 @@ export abstract class Stream<
   readonly #asks: (() => void)[] = [];
   #closed = false;
   #broken = false;
+  #shown = true;
   #seq = 0;
   #unacked: number | undefined;
 
@@ -97,6 +99,12 @@ export abstract class Stream<
         );
       return id;
     });
+  }
+
+  setShown(shown: boolean): void {
+    if (shown === this.#shown) return;
+    this.#shown = shown;
+    if (shown) this.#ack();
   }
 
   close(): void {
@@ -172,7 +180,13 @@ export abstract class Stream<
     if (seq === undefined || this.#id === undefined) return;
     this.#frames(() => {
       const id = this.#id;
-      if (this.#closed || id === undefined || this.#unacked !== seq) return;
+      if (
+        this.#closed ||
+        id === undefined ||
+        !this.#shown ||
+        this.#unacked !== seq
+      )
+        return;
       this.#unacked = undefined;
       this.#calls.ack(id, seq).catch((error: unknown) => {
         this.fail(error);

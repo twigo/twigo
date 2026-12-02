@@ -260,7 +260,7 @@ async function hiddenWithLogs() {
   const mount = await mounted("shellOneContainer", stream.backend);
   await mount.run("k8s.logs.open", TARGET);
   const emits = vi.spyOn(mount.logs.changes, "emit");
-  const batch = (change: Partial<LogBatch>) => {
+  const batch = async (change: Partial<LogBatch>) => {
     emits.mockClear();
     act(() => {
       stream.inject({
@@ -276,6 +276,7 @@ async function hiddenWithLogs() {
         ...change,
       });
     });
+    await settle(3);
     return emits.mock.calls.length;
   };
   await mount.run("workbench.action.closePanel");
@@ -290,13 +291,13 @@ test.each(STREAMS)(
     const { batch, logs } = await hiddenWithLogs();
     const [uri] = tabsIn("panel");
     if (!uri) throw new Error("no logs tab");
-    expect(batch({ status: { state: "ready" } })).toBe(0);
+    expect(await batch({ status: { state: "ready" } })).toBe(0);
     expect(counted()).toBe(true);
 
-    expect(batch({ status })).toBe(shown ? 0 : 1);
+    expect(await batch({ status })).toBe(shown ? 0 : 1);
     expect(counted()).toBe(shown);
     expect(logs.state(uri)).toBe(shown ? "running" : "failed");
-    expect(batch({ status: { state: "ready" } })).toBe(shown ? 0 : 1);
+    expect(await batch({ status: { state: "ready" } })).toBe(shown ? 0 : 1);
     expect(counted()).toBe(true);
   },
 );
@@ -331,16 +332,26 @@ const podsWith = (...streams: StreamState[]): LogPod[] => [
   },
 ];
 
+test("a logs session in a hidden panel acknowledges each batch, so the core keeps sending what its count and its tab's mark show", async () => {
+  const { batch, backend } = await hiddenWithLogs();
+  const invoke = vi.spyOn(backend, "invoke");
+  const acked = () => invoke.mock.calls.filter(([c]) => c === "logs_ack");
+  await batch({ pods: podsWith({ state: "following" }) });
+  expect(acked()).toHaveLength(1);
+  await batch({ pods: podsWith({ state: "ended" }) });
+  expect(acked()).toHaveLength(2);
+});
+
 test.each(POD_STREAMS)(
   "a logs session whose only stream is %j is counted: %s",
   async (stream, shown) => {
     const { batch } = await hiddenWithLogs();
-    batch({ pods: podsWith({ state: "following" }) });
+    await batch({ pods: podsWith({ state: "following" }) });
     expect(counted()).toBe(true);
 
-    batch({ pods: podsWith(stream) });
+    await batch({ pods: podsWith(stream) });
     expect(counted()).toBe(shown);
-    batch({ pods: podsWith({ state: "following" }) });
+    await batch({ pods: podsWith({ state: "following" }) });
     expect(counted()).toBe(true);
   },
 );
@@ -350,34 +361,34 @@ test("the tab of a logs session says connecting, then running, then ended as its
   const [uri] = tabsIn("panel");
   if (!uri) throw new Error("no logs tab");
   const says = () => workbench.editors.resolve(uri)?.session?.state(uri);
-  expect(batch({ pods: podsWith({ state: "connecting" }) })).toBe(1);
+  expect(await batch({ pods: podsWith({ state: "connecting" }) })).toBe(1);
   expect(says()).toBe("connecting");
-  expect(batch({ pods: podsWith({ state: "following" }) })).toBe(1);
+  expect(await batch({ pods: podsWith({ state: "following" }) })).toBe(1);
   expect(says()).toBe("running");
   expect(
-    batch({ pods: podsWith({ state: "following" }, { state: "ended" }) }),
+    await batch({ pods: podsWith({ state: "following" }, { state: "ended" }) }),
   ).toBe(0);
-  expect(batch({ pods: podsWith({ state: "ended" }) })).toBe(1);
+  expect(await batch({ pods: podsWith({ state: "ended" }) })).toBe(1);
   expect(says()).toBe("ended");
 });
 
 test("a logs session is counted while one of its streams reads, though the others ended", async () => {
   const { batch } = await hiddenWithLogs();
   expect(
-    batch({ pods: podsWith({ state: "ended" }, { state: "following" }) }),
+    await batch({ pods: podsWith({ state: "ended" }, { state: "following" }) }),
   ).toBe(0);
   expect(counted()).toBe(true);
   expect(
-    batch({ pods: podsWith({ state: "ended" }, { state: "ended" }) }),
+    await batch({ pods: podsWith({ state: "ended" }, { state: "ended" }) }),
   ).toBe(1);
   expect(counted()).toBe(false);
 });
 
 test("a logs session whose pods are known and none, as of a workload at zero replicas, waits for them and is counted", async () => {
   const { batch } = await hiddenWithLogs();
-  expect(batch({ pods: podsWith({ state: "ended" }) })).toBe(1);
+  expect(await batch({ pods: podsWith({ state: "ended" }) })).toBe(1);
   expect(counted()).toBe(false);
-  expect(batch({ pods: [] })).toBe(1);
+  expect(await batch({ pods: [] })).toBe(1);
   expect(counted()).toBe(true);
 });
 

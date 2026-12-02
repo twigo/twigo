@@ -340,6 +340,7 @@ function changing() {
   let read = 0;
   return {
     backend: stream.backend,
+    sent: stream.sent,
     change: (edit: (overview: Overview) => Overview) => {
       for (const batch of stream.seen.slice(read))
         last = batch.overview ?? last;
@@ -516,6 +517,35 @@ describe("one header on every view", () => {
       expect(verbs("CronJob"), name).toContain("Resume");
       expect(verbs("CronJob"), name).not.toContain("Suspend");
     }
+  });
+
+  test("an object behind another tab gets no batch after the one it holds, and the coalesced one once it shows", async () => {
+    const { backend, change, sent } = changing();
+    const workbench = await openEditor(DEPLOYMENT, backend);
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/list/v1/pods");
+    });
+    await settle();
+    const ready = (value: string) => {
+      change((overview) => printing(overview, { Ready: value }));
+    };
+    ready("1/4");
+    await settle();
+    const held = sent.length;
+    ready("2/4");
+    ready("3/4");
+    await settle();
+    expect(sent).toHaveLength(held);
+
+    act(() => {
+      workbench.editors.activate(DEPLOYMENT);
+    });
+    await settle();
+    expect(sent).toHaveLength(held + 1);
+    const pill = within(
+      within(page("Deployment")).getByRole("group", { name: "Verdict" }),
+    ).getByText(/^\d+\/\d+$/);
+    expect(pill.textContent).toBe("3/4");
   });
 });
 

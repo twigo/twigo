@@ -74,6 +74,10 @@ function fake() {
           ? [request as RequestOf<"list_set_view">]
           : [],
       ),
+    acks: () =>
+      invoked.flatMap(([command, request]) =>
+        command === "list_ack" ? [request as RequestOf<"list_ack">] : [],
+      ),
     subscriptions: () => sends.length,
     defer: () => {
       deferred = true;
@@ -186,4 +190,76 @@ test.each([
   await list.ask(other);
   list.send(1, batch(null));
   expect(list.metrics()).toBeNull();
+});
+
+async function showing(first: ListQuery) {
+  const list = fake();
+  const frames = createFrames();
+  const view = renderHook(
+    ({ query, shown }) => useListView(list.backend, frames, query, shown),
+    { initialProps: { query: first, shown: true } },
+  );
+  const settled = () => act(() => vi.advanceTimersByTimeAsync(100));
+  await settled();
+  return {
+    ...list,
+    settled,
+    ask: async (query: ListQuery, shown: boolean) => {
+      view.rerender({ query, shown });
+      await settled();
+    },
+  };
+}
+
+test("a subscription made while the list does not show holds the ack of its first batch", async () => {
+  const list = await showing(PODS);
+  list.send(0, batch(null));
+  await list.settled();
+  expect(list.acks()).toEqual([{ id: 1, seq: 1 }]);
+
+  await list.ask(PODS, false);
+  await list.ask({ ...PODS, namespaces: ["auth"] }, false);
+  list.send(1, batch(null));
+  await list.settled();
+  expect(list.acks()).toEqual([{ id: 1, seq: 1 }]);
+
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  expect(list.acks()).toEqual([
+    { id: 1, seq: 1 },
+    { id: 2, seq: 1 },
+  ]);
+});
+
+test("the subscription on screen holds its acks too while its successor waits for a first batch", async () => {
+  const list = await showing(PODS);
+  list.send(0, batch(null));
+  await list.settled();
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  await list.ask({ ...PODS, namespaces: ["auth"] }, false);
+  list.send(0, batch(null, 0, 2));
+  await list.settled();
+  expect(list.acks()).toEqual([{ id: 1, seq: 1 }]);
+
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  expect(list.acks()).toEqual([
+    { id: 1, seq: 1 },
+    { id: 1, seq: 2 },
+  ]);
+});
+
+test("a subscription made while the list shows holds the ack of its first batch once the list hides before it comes", async () => {
+  const list = await showing(PODS);
+  list.send(0, batch(null));
+  await list.settled();
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  await list.ask({ ...PODS, namespaces: ["auth"] }, false);
+  list.send(1, batch(null));
+  await list.settled();
+  expect(list.acks()).toEqual([{ id: 1, seq: 1 }]);
+
+  await list.ask({ ...PODS, namespaces: ["auth"] }, true);
+  expect(list.acks()).toEqual([
+    { id: 1, seq: 1 },
+    { id: 2, seq: 1 },
+  ]);
 });

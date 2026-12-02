@@ -125,6 +125,7 @@ function Panel({
       related: tab === "related",
       usage: asked,
     },
+    visible,
   );
   const reveal = useSecretReveal(id);
   const open = (target: ObjectRef) => {

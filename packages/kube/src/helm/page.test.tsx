@@ -132,6 +132,7 @@ function core() {
       if (!base) throw new Error("no release is open");
       stream.inject({ ...base, ...batch });
     },
+    sent: stream.sent,
     opened: stream.opened,
   };
 }
@@ -908,4 +909,36 @@ test("History's Compare with Previous compares with the revision before that Hel
       part: "values",
     }),
   );
+});
+
+test("a release behind another tab gets no batch after the one it holds, and the coalesced one once it shows", async () => {
+  const { backend, send, sent } = core();
+  const workbench = await mountKube(backend);
+  const uri = release("alpha");
+  act(() => {
+    workbench.editors.open(uri);
+  });
+  await settle(8);
+  act(() => {
+    workbench.editors.open("twigo://prod-eu/list/v1/pods");
+  });
+  await settle();
+  act(() => {
+    send({});
+  });
+  await settle();
+  const held = sent.length;
+  act(() => {
+    send({});
+    send(NOTHING_LEFT);
+  });
+  await settle();
+  expect(sent).toHaveLength(held);
+
+  act(() => {
+    workbench.editors.activate(uri);
+  });
+  await settle(3);
+  expect(sent).toHaveLength(held + 1);
+  expect(page("alpha").textContent).toContain("This release is gone");
 });

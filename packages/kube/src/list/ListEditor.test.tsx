@@ -7,10 +7,17 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend } from "@twigo/protocol";
+import type { Backend, ListBatch } from "@twigo/protocol";
 import { createMockBackend, SCRAPE_MS } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
-import { hoverIcons, mountKube, openList, settle } from "../../test/workbench";
+import { injecting } from "../../test/inject";
+import {
+  hoverIcons,
+  mountKube,
+  openList,
+  scriptedBackend,
+  settle,
+} from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { cellTone } from "../columns";
 import { DWELL_MS } from "../Details";
@@ -1019,4 +1026,81 @@ test("under StrictMode a list keeps what is picked in it as its space comes back
   } finally {
     configure({ reactStrictMode: false });
   }
+});
+
+const PODS_URI = "twigo://prod-eu/list/v1/pods";
+const podsBatch = (
+  crashing: number,
+  first = false,
+): Omit<ListBatch, "seq"> => ({
+  view: 0,
+  total: 3 + crashing,
+  columns: first
+    ? [
+        { name: "Name", kind: "string", priority: 0 },
+        { name: "Status", kind: "string", priority: 0 },
+      ]
+    : null,
+  window: first ? { start: 0, ids: ["a", "b", "c"] } : null,
+  upserts: first
+    ? ["a", "b", "c"].map((id) => ({
+        id,
+        created: null,
+        received: "2026-11-16T12:00:00.000Z",
+        generated: null,
+        cells: [id, "Running"],
+      }))
+    : [],
+  status: { state: "ready" },
+  counts: [
+    { value: "Running", count: 3 },
+    ...(crashing > 0 ? [{ value: "CrashLoopBackOff", count: crashing }] : []),
+  ],
+  groups: null,
+  metrics: null,
+});
+
+async function podsList() {
+  const stream = injecting<ListBatch>(
+    scriptedBackend().backend,
+    "list_subscribe",
+    "list_ack",
+  );
+  const workbench = await openList(stream.backend, PODS_URI);
+  const send = async (crashing: number, first = false) => {
+    act(() => {
+      stream.inject(podsBatch(crashing, first));
+    });
+    await settle();
+  };
+  await send(0, true);
+  return { workbench, send };
+}
+
+test("the explorer's and the status bar's counts follow the active list while a maximized panel covers it", async () => {
+  const { workbench, send } = await podsList();
+  const pods = () =>
+    within(screen.getByRole("tree", { name: "Resources" })).getByRole(
+      "treeitem",
+      { name: /^Pods/ },
+    );
+  expect(pods().textContent).toBe("Pods3");
+  expect(pods().querySelector(".bg-error")).toBeNull();
+  expect(screen.getByText("3 pods")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /failing$/ })).toBeNull();
+
+  act(() => {
+    workbench.spaces.setPart(workbench.spaces.active?.id ?? "", "panel", {
+      visible: true,
+      maximized: true,
+    });
+  });
+  await settle();
+  await send(0);
+  await send(4);
+  expect(workbench.editors.active).toBe(PODS_URI);
+  expect(pods().textContent).toBe("Pods7");
+  expect(pods().querySelector(".bg-error")).not.toBeNull();
+  expect(screen.getByText("7 pods")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "4 failing" })).toBeTruthy();
 });

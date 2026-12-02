@@ -21,13 +21,20 @@ export function useObject(
   frames: Frames,
   query: ObjectQuery | undefined,
   parts: ObjectParts,
+  shown = true,
 ) {
   const open = useCallback(
     (query: ObjectQuery, parts: ObjectParts) =>
       new ObjectView(backend, frames, query, parts),
     [backend, frames],
   );
-  const { snapshot, current, id } = useOpenView(open, query, parts, INITIAL);
+  const { snapshot, current, id } = useOpenView(
+    open,
+    query,
+    parts,
+    INITIAL,
+    shown,
+  );
   const values = useMemo(
     () => current && ((keys: readonly string[]) => current.values(keys)),
     [current],

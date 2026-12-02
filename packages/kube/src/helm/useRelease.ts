@@ -17,12 +17,13 @@ export function useRelease(
   frames: Frames,
   release: ReleaseRef | undefined,
   ask: ReleaseAsk,
+  shown = true,
 ) {
   const open = useCallback(
     (release: ReleaseRef, ask: ReleaseAsk) =>
       new ReleaseView(backend, frames, release, ask),
     [backend, frames],
   );
-  const { snapshot, id } = useOpenView(open, release, ask, INITIAL);
+  const { snapshot, id } = useOpenView(open, release, ask, INITIAL, shown);
   return { snapshot, id };
 }

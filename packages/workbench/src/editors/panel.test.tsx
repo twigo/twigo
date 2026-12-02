@@ -46,6 +46,13 @@ async function mounted(backend = createMockBackend("ready")) {
     title: nameOf,
     component: Shown,
   });
+  workbench.editors.register({
+    id: "test.panelshown",
+    kind: "panelshown",
+    area: "panel",
+    title: nameOf,
+    component: Shown,
+  });
   render(<WorkbenchView workbench={workbench} />);
   const space = () => workbench.spaces.active?.id ?? "";
   const panel = () => workbench.spaces.state(space()).parts.panel;
@@ -88,6 +95,27 @@ test("an editor is shown only while it is the active tab of its group and no max
     workbench.spaces.setPart(space(), "panel", { maximized: false });
   });
   expect(shown.get("twigo://prod-eu/shown/b")).toBe(true);
+});
+
+test("an editor of the panel is shown only while it is the active tab of its group and the panel shows, maximized or not", async () => {
+  const { workbench, editors, space } = await mounted();
+  const uri = "twigo://prod-eu/panelshown/a";
+  act(() => {
+    editors.open(uri);
+  });
+  expect(shown.get(uri)).toBe(true);
+  act(() => {
+    workbench.spaces.setPart(space(), "panel", { maximized: true });
+  });
+  expect(shown.get(uri)).toBe(true);
+  act(() => {
+    workbench.spaces.setPart(space(), "panel", { visible: false });
+  });
+  expect(shown.get(uri)).toBe(false);
+  act(() => {
+    workbench.spaces.setPart(space(), "panel", { visible: true });
+  });
+  expect(shown.get(uri)).toBe(true);
 });
 
 test("a focus that fell to the page goes to the panel when it is maximized over the editors", async () => {

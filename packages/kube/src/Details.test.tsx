@@ -29,6 +29,7 @@ import {
   settle,
 } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
+import { injecting } from "../test/inject";
 import { NO_HEADER, ROLLOUT_STUCK } from "../test/object";
 
 vi.mock("./edit/YamlEditor", () => ({ default: () => <div /> }));
@@ -614,6 +615,61 @@ describe("in a wide editor", () => {
     await settle();
     expect(tab("Events").textContent).toBe("Events2");
     expect(tab("Overview").textContent).toBe("Overview");
+  });
+
+  test("the details of a list behind another tab get no batch after the one they hold, and the coalesced one once the list shows", async () => {
+    const stream = injecting<ObjectBatch>(
+      createMockBackend("ready"),
+      "object_open",
+      "object_ack",
+    );
+    const uri = "twigo://prod-eu/list/apps/v1/deployments";
+    const workbench = await openList(stream.backend, uri);
+    fireEvent.click(rows()[0] ?? document.body);
+    await settle(12);
+    const base = stream.seen[stream.seen.length - 1];
+    const overview = base?.overview;
+    if (!base || !overview) throw new Error("no object batch");
+    const ready = (value: string): Omit<ObjectBatch, "seq"> => ({
+      ...base,
+      overview: {
+        ...overview,
+        header: {
+          ...overview.header,
+          printed: overview.header.printed.map((cell) =>
+            cell.column === "Ready" ? { ...cell, value } : cell,
+          ),
+        },
+      },
+    });
+    act(() => {
+      workbench.editors.open("twigo://prod-eu/list/v1/pods");
+    });
+    await settle();
+    act(() => {
+      stream.inject(ready("10/40"));
+    });
+    await settle();
+    const held = stream.sent.length;
+    for (const value of ["20/40", "30/40"]) {
+      act(() => {
+        stream.inject(ready(value));
+      });
+    }
+    await settle();
+    expect(stream.sent).toHaveLength(held);
+
+    act(() => {
+      workbench.editors.activate(uri);
+    });
+    await settle();
+    expect(stream.sent).toHaveLength(held + 1);
+    const aside = screen.getByRole("complementary", {
+      name: "Deployment details",
+    });
+    expect(
+      within(aside).getByRole("group", { name: "Verdict" }).textContent,
+    ).toMatch(/^30\/40/);
   });
 });
 
