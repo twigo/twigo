@@ -31,6 +31,7 @@ use twigo_sessions::shell::Frame;
 use twigo_sessions::terminal::{Spec, Terminal};
 
 use crate::proxy::ProxyProcess;
+use crate::windows::WindowId;
 use crate::{Core, Window};
 use directory::Directory;
 pub(crate) use offers::Offers;
@@ -147,7 +148,7 @@ impl Terminals {
         }
     }
 
-    pub(crate) fn drop_window(&self, window: &str) {
+    pub(crate) fn drop_window(&self, window: &WindowId) {
         self.offers.drop_window(window);
     }
 
@@ -224,7 +225,7 @@ impl Core {
         let (proxy, file, kubeconfig) = match kind {
             TerminalKind::Proxy { .. } => {
                 let process = self
-                    .proxy_process(Actor::Terminal, &label, Some(window.label()), &context)
+                    .proxy_process(Actor::Terminal, &label, Some(window), &context)
                     .await?;
                 let file = process.kubeconfig().to_owned();
                 let kubeconfig = file.clone().into_os_string();
@@ -271,7 +272,7 @@ impl Core {
         };
         let chained = kind == TerminalKind::Kubeconfig;
         let (watcher, source) = self
-            .watch_offers(window.label(), &label, &context, &file, sources, chained)?
+            .watch_offers(window.id(), &label, &context, &file, sources, chained)?
             .unzip();
         let env =
             environment::environment(&login, &kubeconfig, &startup_env, twigo_env::utf8_locale);
@@ -314,7 +315,7 @@ impl Core {
     /// that leave out its text.
     fn watch_offers(
         &self,
-        window: &str,
+        window: &WindowId,
         label: &str,
         context: &str,
         file: &Path,
@@ -347,7 +348,7 @@ impl Core {
             .transpose()
             .map_err(|_| unparsable())?;
         let source = Arc::new(Source {
-            window: window.into(),
+            window: window.clone(),
             label: label.into(),
             context: context.to_owned(),
             session: OnceLock::new(),
@@ -370,14 +371,14 @@ impl Core {
     /// The offers of `window`'s terminals waiting now; `send` gets the
     /// contexts each of its proxy terminals reaches past the proxy, where
     /// there are any, then each new, changed and withdrawn offer and each
-    /// change of those contexts, in place of what the window followed
-    /// before. It must not call back into the core.
+    /// change of those contexts, in place of what the page followed before.
+    /// It must not call back into the core.
     pub fn follow_kubeconfig_offers(
         &self,
         window: &Window,
         send: impl FnMut(KubeconfigOfferEvent) -> bool + Send + 'static,
     ) -> Vec<KubeconfigOffer> {
-        self.terminals.offers.follow(window.label(), send)
+        self.terminals.offers.follow(window.id(), send)
     }
 
     /// Moves an offer's entries into the user's kubeconfig, or dismisses
@@ -393,7 +394,7 @@ impl Core {
         answer: AnswerKubeconfigOffer,
     ) -> Result<(), IpcError> {
         let offers = &self.terminals.offers;
-        let answering = offers.take(window.label(), answer)?;
+        let answering = offers.take(window.id(), answer)?;
         if answer.answer == KubeconfigOfferAnswer::Dismiss {
             offers.withdraw(answering);
             return Ok(());

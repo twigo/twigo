@@ -838,6 +838,24 @@ async fn a_label_without_a_page_answers_window_gone() {
 }
 
 #[tokio::test]
+async fn a_page_that_ended_keeps_no_follower() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let first = windows.open("main");
+    windows.open("main");
+    let (approvals, asked) = tokio::sync::mpsc::unbounded_channel();
+    core.follow_approvals(&first, move |event| approvals.send(event).is_ok());
+    let (offers, offered) = tokio::sync::mpsc::unbounded_channel();
+    let waiting = core.follow_kubeconfig_offers(&first, move |event| offers.send(event).is_ok());
+    let (forwards, forwarded) = tokio::sync::mpsc::unbounded_channel();
+    let listed = core.follow_forwards(&first, move |event| forwards.send(event).is_ok());
+    assert!(waiting.is_empty() && listed.is_empty());
+    assert!(asked.is_closed() && asked.is_empty());
+    assert!(offered.is_closed() && offered.is_empty());
+    assert!(forwarded.is_closed() && forwarded.is_empty());
+}
+
+#[tokio::test]
 async fn an_id_of_another_kind_is_not_found_and_no_page_reuses_an_id() {
     let dir = tempfile::tempdir().unwrap();
     let (core, windows) = TestCore::new(dir.path()).core();

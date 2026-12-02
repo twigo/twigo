@@ -12,6 +12,8 @@ use tokio_util::sync::CancellationToken;
 use twigo_kube::client::Actor;
 use twigo_policy::Connection;
 
+use crate::windows::WindowId;
+
 pub(crate) type Digest = [u8; 32];
 
 /// A token as its kubeconfig holds it, written once and dropped: it has no
@@ -67,8 +69,8 @@ pub(crate) struct Holder {
     pub process: u64,
     /// As Twigo named the process: `Terminal 2`.
     pub label: Arc<str>,
-    /// The window its asks go to; none denies them all.
-    pub window: Option<Arc<str>>,
+    /// The page its asks go to; none denies them all.
+    pub window: Option<WindowId>,
     pub actor: Actor,
     pub context: String,
     /// The context's connection when the token was given: the token never

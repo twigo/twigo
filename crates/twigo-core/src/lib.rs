@@ -762,24 +762,24 @@ impl Core {
         actions::containers(self, request).await
     }
 
-    /// The asks of the processes whose window is `window` (ARCHITECTURE
-    /// 6.4): `send` gets each one waiting, then each new one and each one
-    /// withdrawn, until it says the window is gone, and in place of what the
-    /// window followed before. It must not call back into the core.
+    /// The asks of the processes whose page is `window` (ARCHITECTURE 6.4):
+    /// `send` gets each one waiting, then each new one and each one
+    /// withdrawn, until it says the page is gone, and in place of what the
+    /// page followed before. It must not call back into the core.
     pub fn follow_approvals(
         &self,
         window: &Window,
         send: impl FnMut(ApprovalEvent) -> bool + Send + 'static,
     ) {
-        self.approvals.follow_window(window.label(), send);
+        self.approvals.follow_window(window.id(), send);
     }
 
     /// The person's answer to an ask of `window`'s, refused for one that is
-    /// gone or another window's, for a delete's without the context's name
+    /// gone or another page's, for a delete's without the context's name
     /// typed, and for one that does not fit the ask; a type given to an
     /// unmarked context's ask is kept with the person's choices.
     pub fn answer_approval(&self, window: &Window, answer: AnswerApproval) -> Result<(), IpcError> {
-        self.approvals.answer(window.label(), answer)
+        self.approvals.answer(window.id(), answer)
     }
 
     /// Retires every connection on wake, and those whose route moved on a

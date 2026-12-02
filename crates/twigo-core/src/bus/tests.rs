@@ -205,8 +205,8 @@ impl Kit {
             .catalog_changed("kind-a", Some(before), Some(after));
     }
 
-    fn page(&self, label: &str) -> Arc<Window> {
-        self.pages.page(label)
+    fn page(&self) -> Arc<Window> {
+        self.pages.page()
     }
 
     fn execute(&self, window: &Window, plan: PlanId, typed: Option<&str>) -> Result<(), IpcError> {
@@ -233,8 +233,8 @@ fn code(executed: Result<(), IpcError>) -> Result<(), ErrorCode> {
 #[tokio::test]
 async fn a_plan_runs_once_and_only_from_its_own_window() {
     let kit = Kit::new();
-    let window = kit.page("main");
-    let other = kit.page("other");
+    let window = kit.page();
+    let other = kit.page();
     let runs = Runs::default();
     let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     assert_eq!(plan.friction, Friction::Confirm);
@@ -255,7 +255,7 @@ async fn a_plan_runs_once_and_only_from_its_own_window() {
 #[tokio::test]
 async fn a_typed_friction_runs_only_with_its_name_typed() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let wide = || Risk::Wide {
         name: "payments".to_owned(),
@@ -290,7 +290,7 @@ async fn a_typed_friction_runs_only_with_its_name_typed() {
 #[tokio::test]
 async fn a_countdown_runs_only_once_it_has_ended_and_a_cancel_drops_it() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     tokio::time::pause();
     let plan = new_plan(&kit.bus, &window, Risk::Replaced, &runs);
@@ -320,7 +320,7 @@ async fn a_countdown_runs_only_once_it_has_ended_and_a_cancel_drops_it() {
 #[tokio::test]
 async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     kit.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
@@ -368,7 +368,7 @@ async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
 #[tokio::test]
 async fn a_plan_whose_writes_the_mode_refuses_is_not_kept_and_leaves_one_line() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
     let refused = kit
@@ -387,7 +387,7 @@ async fn a_plan_whose_writes_the_mode_refuses_is_not_kept_and_leaves_one_line() 
 #[tokio::test]
 async fn a_plan_stands_on_the_first_cluster_it_read_from() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let mut cx = kit.bus.plan(&window);
     cx.clients("kind-a").await.unwrap();
@@ -402,7 +402,7 @@ async fn a_plan_stands_on_the_first_cluster_it_read_from() {
 #[tokio::test]
 async fn a_plan_never_runs_on_another_cluster_its_context_names_now() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     kit.moved();
@@ -417,7 +417,7 @@ async fn a_plan_never_runs_on_another_cluster_its_context_names_now() {
 async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing() {
     let server = Script::new(|_, _| (200, CONFIG_MAP.to_owned()));
     let kit = Kit::serving(server.clone());
-    let window = kit.page("main");
+    let window = kit.page();
     let mut planned = planned(Risk::Lasting, &Runs::default());
     on_context(&mut planned).run = Run::Sends(Box::new(|cx: RunCx| {
         Box::pin(async move {
@@ -447,7 +447,7 @@ async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing(
 #[tokio::test]
 async fn a_plan_stands_on_the_cluster_of_the_preview_or_the_undo_it_was_made_from() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let elsewhere = Some(Connection::new(7));
     let object = previewed("m");
@@ -480,7 +480,7 @@ async fn a_plan_stands_on_the_cluster_of_the_preview_or_the_undo_it_was_made_fro
 #[tokio::test]
 async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let object = previewed("m");
     let started = kit.bus.start_preview(&window, &object);
     let mut prepared = Prepared::of(object);
@@ -518,7 +518,7 @@ async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window()
 #[tokio::test]
 async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let waiting = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     let started = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
@@ -559,7 +559,7 @@ async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
 #[tokio::test]
 async fn the_audit_log_has_what_a_person_confirmed_and_how_it_ended() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     kit.execute(&window, plan.id, None).unwrap();
@@ -581,7 +581,7 @@ async fn the_audit_log_has_what_a_person_confirmed_and_how_it_ended() {
 #[tokio::test]
 async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let endings: [fn() -> Result<Finished, IpcError>; 3] = [
         || Ok(Finished::Done("Deleted config map m".to_owned())),
@@ -634,7 +634,7 @@ fn a_run_dropped_before_it_ended_leaves_its_line_failed() {
         .unwrap();
     let (kit, _window) = runtime.block_on(async {
         let kit = Kit::new();
-        let window = kit.page("main");
+        let window = kit.page();
         let runs = Runs::default();
         let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
         kit.execute(&window, plan.id, None).unwrap();
@@ -654,7 +654,7 @@ fn a_run_dropped_before_it_ended_leaves_its_line_failed() {
 #[tokio::test]
 async fn a_plan_asked_for_by_a_page_that_reloaded_is_not_kept() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let cx = kit.bus.plan(&window);
     window.end();
@@ -665,7 +665,7 @@ async fn a_plan_asked_for_by_a_page_that_reloaded_is_not_kept() {
 #[tokio::test]
 async fn a_preview_asked_for_by_a_page_that_reloaded_is_not_kept() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let object = previewed("m");
     let started = kit.bus.start_preview(&window, &object);
     window.end();
@@ -679,7 +679,7 @@ async fn a_preview_asked_for_by_a_page_that_reloaded_is_not_kept() {
 #[tokio::test]
 async fn a_plan_taken_before_its_page_reloaded_does_not_run() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     kit.bus.take(&window, plan.id).unwrap();
@@ -696,7 +696,7 @@ async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
         |line| line.starts_with("GET "),
     );
     let kit = Kit::serving(server.clone());
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let planning = tokio::spawn({
         let (bus, runs, window) = (Arc::clone(&kit.bus), Arc::clone(&runs), Arc::clone(&window));
@@ -727,7 +727,7 @@ async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
 #[tokio::test]
 async fn a_newer_preview_stops_a_plan_still_being_built_from_an_older_one() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let object = previewed("m");
     let older = kit.bus.start_preview(&window, &object);
@@ -743,8 +743,8 @@ async fn a_newer_preview_stops_a_plan_still_being_built_from_an_older_one() {
 #[tokio::test]
 async fn a_newer_preview_drops_a_plan_made_from_an_older_one_and_no_other() {
     let kit = Kit::new();
-    let window = kit.page("main");
-    let second = kit.page("other");
+    let window = kit.page();
+    let second = kit.page();
     let runs = Runs::default();
     let object = previewed("m");
     let started = kit.bus.start_preview(&window, &object);
@@ -772,7 +772,7 @@ async fn a_newer_preview_drops_a_plan_made_from_an_older_one_and_no_other() {
 #[tokio::test]
 async fn a_plan_the_gate_refuses_as_it_starts_leaves_a_line_and_a_wrong_name_leaves_none() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     kit.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
 
@@ -807,7 +807,7 @@ async fn a_plan_the_gate_refuses_as_it_starts_leaves_a_line_and_a_wrong_name_lea
 #[tokio::test]
 async fn a_plan_whose_run_panics_ends_failed_with_its_line_and_is_not_kept() {
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let mut planned = planned(Risk::Lasting, &runs);
     on_context(&mut planned).run = Run::Sends(Box::new(|cx: RunCx| {
@@ -847,7 +847,7 @@ async fn a_failed_command_leaves_its_code_and_none_of_the_server_s_words_in_the_
  {
     let logged = twigo_log::capture();
     let kit = Kit::new();
-    let window = kit.page("main");
+    let window = kit.page();
     let runs = Runs::default();
     let mut planned = planned(Risk::Lasting, &runs);
     on_context(&mut planned).run = Run::Sends(Box::new(|_: RunCx| {

@@ -472,11 +472,11 @@ struct Process {
 }
 
 impl Process {
-    async fn start(core: &Core, window: Option<&str>) -> Self {
+    async fn start(core: &Core, window: Option<&Window>) -> Self {
         Self::start_as(core, Actor::Terminal, window).await
     }
 
-    async fn start_as(core: &Core, actor: Actor, window: Option<&str>) -> Self {
+    async fn start_as(core: &Core, actor: Actor, window: Option<&Window>) -> Self {
         let handle = core
             .proxy_process(actor, "Terminal 1", window, "kind-a")
             .await
@@ -751,9 +751,10 @@ async fn a_process_s_kubeconfig_names_every_context_and_goes_with_its_handle() {
 async fn only_a_terminal_reaches_a_cluster_through_the_proxy() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &fake).await;
+    let (core, windows) = core(dir.path(), &fake).await;
+    let window = windows.open("main");
     let refused = core
-        .proxy_process(Actor::Ui, "Terminal 1", Some("main"), "kind-a")
+        .proxy_process(Actor::Ui, "Terminal 1", Some(&window), "kind-a")
         .await;
     let Err(error) = refused else {
         panic!("the UI got a kubeconfig");
@@ -761,7 +762,7 @@ async fn only_a_terminal_reaches_a_cluster_through_the_proxy() {
     assert_eq!(error.kind, ErrorKind::InvalidInput, "{}", error.message);
     assert!(!dir.path().join("proxy").exists());
     let process = core
-        .proxy_process(Actor::Terminal, "Terminal 1", Some("main"), "kind-a")
+        .proxy_process(Actor::Terminal, "Terminal 1", Some(&window), "kind-a")
         .await
         .unwrap();
     assert!(process.kubeconfig().exists());
@@ -1003,11 +1004,12 @@ async fn the_seventeenth_proxied_stream_gets_a_429_while_the_ui_s_requests_pass(
 async fn in_guarded_a_write_with_no_window_to_ask_is_denied_and_not_sent() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
-    let (core, _) = core(dir.path(), &fake).await;
+    let (core, windows) = core(dir.path(), &fake).await;
+    let window = windows.open("main");
     core.policy()
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
-    for window in [None, Some("main")] {
+    for window in [None, Some(&*window)] {
         let process = Process::start(&core, window).await;
         let (status, message) = refused(process.at(), create(&process, "c")).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -1036,7 +1038,7 @@ async fn a_dry_run_kube_apiserver_may_not_serve_itself_is_a_write_and_no_ask_dry
     let (core, windows) = core(dir.path(), &fake).await;
     let window = windows.open("main");
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let dry_run = |path: &str| {
         process
             .request("PATCH", "kind-a", &format!("{path}?dryRun=All"))
@@ -1134,7 +1136,7 @@ async fn once_sends_the_write_once_and_its_repeat_asks_again_after_it_reached_th
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let first = tokio::spawn(send(process.at(), create(&process, "c")));
     let ask = asked(&mut events).await;
@@ -1184,7 +1186,7 @@ async fn a_create_is_named_as_its_dry_run_stores_it_or_by_its_path_alone() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let reviews = "/apis/authorization.k8s.io/v1/subjectaccessreviews";
     for (path, sent, named) in [
         (
@@ -1226,7 +1228,7 @@ async fn lasting_lets_later_writes_through_but_deletes_until_the_mode_changes() 
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let first = tokio::spawn(send(process.at(), create(&process, "one")));
     let ask = asked(&mut events).await;
@@ -1323,8 +1325,8 @@ async fn lasting_lets_through_the_writes_of_its_process_already_waiting_but_a_de
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
-    let other = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
+    let other = Process::start(&core, Some(&window)).await;
 
     let first = tokio::spawn(send(process.at(), create(&process, "one")));
     let answered = asked(&mut events).await;
@@ -1403,7 +1405,7 @@ async fn once_covers_no_repeat_while_its_request_is_under_way() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let first = tokio::spawn(send(process.at(), slow(create(&process, "c"))));
     let ask = asked(&mut events).await;
@@ -1440,7 +1442,7 @@ async fn once_covers_no_rerun_once_its_request_reached_the_server_and_its_client
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let first = tokio::spawn(send(process.at(), slow(create(&process, "c"))));
     let ask = asked(&mut events).await;
@@ -1465,7 +1467,7 @@ async fn once_covers_a_repeat_after_the_proxy_s_own_429() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let clients = core.clients("kind-a").await.unwrap();
     let mut open = Vec::new();
     for _ in 0..16 {
@@ -1546,7 +1548,7 @@ async fn a_given_back_once_is_taken_by_one_repeat_at_a_time() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let mut open = all_streams(&process).await;
     let first = tokio::spawn(send(process.at(), slow(create(&process, "c"))));
@@ -1575,7 +1577,7 @@ async fn a_given_back_once_covers_no_repeat_that_acts_as_someone_else() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let first = as_nobody(exec(&process, "refuses", "sh", true));
     let websocket = tokio::spawn(send(process.at(), first));
@@ -1629,7 +1631,7 @@ async fn no_word_of_the_server_s_about_a_secret_reaches_its_ask() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let unsaid = "Twigo does not show its words, which may quote the Secret's values";
     let shown = |ask: &ApprovalAsk| {
         let text = serde_json::to_string(ask).unwrap();
@@ -1706,7 +1708,7 @@ async fn no_word_of_the_server_s_about_a_helm_release_nor_a_body_of_one_reaches_
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let unsaid =
         "Twigo does not show its words, which may quote the Helm release the ConfigMap holds";
     let path = format!("{CONFIGMAPS}/{RELEASE}");
@@ -1770,7 +1772,7 @@ async fn a_dry_run_the_server_refuses_is_told_with_its_code_and_its_own_words() 
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let patching = process
         .request("PATCH", "kind-a", &format!("{CONFIGMAPS}/vetoed"))
         .header("content-type", "application/merge-patch+json")
@@ -1805,7 +1807,7 @@ async fn a_given_back_once_covers_no_repeat_of_another_content_type() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let patch = |kind: &str| {
         process
             .request("PATCH", "kind-a", &format!("{CONFIGMAPS}/c"))
@@ -1892,7 +1894,7 @@ async fn lasting_ends_with_a_change_of_what_the_catalog_says_that_went_back() {
         ("its environment", marked("{ environment: Staging }")),
         ("its listing", kubeconfig(&server, "")),
     ] {
-        let process = Process::start(&core, Some("main")).await;
+        let process = Process::start(&core, Some(&window)).await;
         let granted = tokio::spawn(send(process.at(), create(&process, "one")));
         let ask = asked(&mut events).await;
         answer_with(&core, &window, &ask, ApprovalAnswer::Lasting, None);
@@ -1916,7 +1918,7 @@ async fn lasting_ends_with_a_change_of_what_the_catalog_says_that_went_back() {
     );
     assert_eq!(fake.writes(Method::POST), 4, "the grants' first writes");
 
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let granted = tokio::spawn(send(process.at(), create(&process, "one")));
     let ask = asked(&mut events).await;
     answer_with(&core, &window, &ask, ApprovalAnswer::Lasting, None);
@@ -1953,7 +1955,7 @@ async fn a_denial_covers_the_request_s_repeat() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let first = tokio::spawn(send(process.at(), create(&process, "c")));
     let ask = asked(&mut events).await;
@@ -1976,7 +1978,7 @@ async fn an_ask_says_every_identity_the_request_acts_as() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let mut acting = create(&process, "c");
     for (name, value) in [
         ("impersonate-user", "x"),
@@ -2017,7 +2019,7 @@ async fn an_ask_is_withdrawn_when_its_client_goes() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let client = tokio::spawn(send(process.at(), create(&process, "c")));
     let ask = asked(&mut events).await;
@@ -2442,7 +2444,7 @@ async fn no_audit_line_holds_a_token() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     for answer in [
         ApprovalAnswer::Once,
         ApprovalAnswer::Deny,
@@ -2484,7 +2486,7 @@ async fn each_request_the_proxy_stops_or_lets_on_leaves_one_request_line() {
     let (core, windows) = core(dir.path(), &fake).await;
     let window = windows.open("main");
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     core.policy()
         .set_mode("kind-a", Some(Mode::ReadOnly))
@@ -2588,7 +2590,7 @@ async fn a_request_whose_context_moves_while_its_ask_waits_is_refused_with_its_r
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let refusing = tokio::spawn(refused(process.at(), create(&process, "c")));
     let ask = asked(&mut events).await;
@@ -2632,7 +2634,7 @@ async fn a_delete_is_allowed_only_with_its_context_s_name_typed() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let deleting = tokio::spawn(send(process.at(), delete(&process, "c")));
     let ask = asked(&mut events).await;
     assert!(ask.typed);
@@ -2699,7 +2701,7 @@ async fn an_exec_asks_with_what_it_runs_and_one_answer_covers_its_spdy_repeat() 
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let websocket = tokio::spawn(send(process.at(), exec(&process, "p", "sh", true)));
     let ask = asked(&mut events).await;
@@ -2781,7 +2783,7 @@ async fn an_upgrade_header_goes_only_with_a_pod_s_stream_or_a_proxy() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     for (method, path) in [
         ("GET", "/api/v1/namespaces/a/pods/x"),
         ("DELETE", "/api/v1/namespaces/a/pods/x"),
@@ -2819,7 +2821,7 @@ async fn a_delete_asks_for_the_typed_name_whatever_its_class_and_no_grant_covers
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let first = tokio::spawn(send(process.at(), create(&process, "one")));
     let ask = asked(&mut events).await;
     answer_with(&core, &window, &ask, ApprovalAnswer::Lasting, None);
@@ -2873,7 +2875,7 @@ async fn an_eviction_asks_as_a_delete_does_and_no_grant_covers_it() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let evicting = tokio::spawn(send(process.at(), evict(&process, "p")));
     let eviction = asked(&mut events).await;
@@ -2942,7 +2944,7 @@ async fn a_proxy_s_answer_reached_its_backend_so_a_once_covers_no_repeat() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let path = "/api/v1/namespaces/a/pods/refuses/proxy/";
     let first = tokio::spawn(send(process.at(), upgraded(&process, "GET", path)));
     let ask = asked(&mut events).await;
@@ -2970,7 +2972,7 @@ async fn a_proxy_upgrade_keeps_its_method_where_a_pod_s_stream_folds_it() {
     let (core, windows) = core(dir.path(), &fake).await;
     let window = windows.open("main");
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let clients = core.clients("kind-a").await.unwrap();
     let mut open = Vec::new();
     while clients.usage().borrow().sessions.held < 64 {
@@ -3087,7 +3089,7 @@ async fn a_write_whose_body_ends_after_its_process_did_is_neither_sent_nor_asked
         ),
     ] {
         core.policy().set_mode("kind-a", Some(mode)).unwrap();
-        let process = Process::start(&core, Some("main")).await;
+        let process = Process::start(&core, Some(&window)).await;
         let at = process.at();
         let stream = TcpStream::connect(at.address).await.unwrap();
         let stream = at
@@ -3163,7 +3165,7 @@ async fn an_answer_given_as_the_process_ends_sends_nothing() {
         .unwrap();
     let mut events = follow(&core, &window);
     for _ in 0..8 {
-        let process = Process::start(&core, Some("main")).await;
+        let process = Process::start(&core, Some(&window)).await;
         let execing = tokio::spawn(send(process.at(), exec(&process, "p", "sh", true)));
         let writing = tokio::spawn(send(process.at(), create(&process, "c")));
         let asks = [asked(&mut events).await, asked(&mut events).await];
@@ -3189,7 +3191,7 @@ async fn an_ask_its_window_cannot_answer_any_more_is_withdrawn_from_it() {
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let relocked = tokio::spawn(send(process.at(), create(&process, "relocked")));
     let ask = asked(&mut events).await;
@@ -3224,7 +3226,7 @@ async fn an_ask_its_window_cannot_answer_any_more_is_withdrawn_from_it() {
     core.policy()
         .set_mode("kind-a", Some(Mode::Guarded))
         .unwrap();
-    let ended = Process::start(&core, Some("main")).await;
+    let ended = Process::start(&core, Some(&window)).await;
     let revoked = tokio::spawn(send(ended.at(), create(&ended, "revoked")));
     let ask = asked(&mut events).await;
     drop(ended.handle);
@@ -3247,6 +3249,35 @@ async fn an_ask_its_window_cannot_answer_any_more_is_withdrawn_from_it() {
 }
 
 #[tokio::test]
+async fn an_ask_after_its_page_reloaded_is_denied_and_never_shown_in_the_next_page() {
+    let fake = Fake::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = core(dir.path(), &fake).await;
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
+    let first = windows.open("main");
+    let process = Process::start(&core, Some(&first)).await;
+    let reloaded = windows.open("main");
+    let mut next = follow(&core, &reloaded);
+    let mut late = follow(&core, &first);
+
+    let denied = tokio::time::timeout(WAIT, refused(process.at(), create(&process, "c")))
+        .await
+        .expect("denied without an ask");
+    assert_eq!(denied.0, StatusCode::FORBIDDEN);
+    assert!(denied.1.contains("nothing can ask"), "{}", denied.1);
+    assert!(next.try_recv().is_err());
+    assert_eq!(late.recv().await, None);
+    let answers: Vec<Value> = audited(dir.path(), "approval")
+        .into_iter()
+        .map(|line| line["answer"].clone())
+        .collect();
+    assert_eq!(answers, ["nobody"]);
+    assert_eq!(fake.writes(Method::POST), 0);
+}
+
+#[tokio::test]
 async fn a_later_follower_of_the_window_replaces_the_earlier_and_gets_what_still_waits() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
@@ -3258,7 +3289,7 @@ async fn a_later_follower_of_the_window_replaces_the_earlier_and_gets_what_still
     let another = windows.open("another");
     let mut earlier = follow(&core, &window);
     let mut elsewhere = follow(&core, &another);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let sent = tokio::spawn(send(process.at(), create(&process, "c")));
     let ask = asked(&mut earlier).await;
@@ -3312,7 +3343,7 @@ async fn a_write_on_a_context_nobody_marked_asks_what_it_is_and_goes_once_it_is_
     let (core, windows) = unmarked(dir.path(), &fake).await;
     let window = windows.open("main");
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let sent = tokio::spawn(send(process.at(), create(&process, "c")));
     let ask = asked(&mut events).await;
@@ -3358,7 +3389,7 @@ async fn marked_staging_a_write_asks_again_and_marked_production_it_is_refused_i
     let (core, windows) = unmarked(dir.path(), &fake).await;
     let window = windows.open("main");
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let sent = tokio::spawn(send(process.at(), create(&process, "c")));
     let ask = asked(&mut events).await;
@@ -3396,7 +3427,7 @@ async fn an_unmarked_ask_of_a_delete_asks_for_no_name_and_the_ask_after_its_type
     let (core, windows) = unmarked(dir.path(), &fake).await;
     let window = windows.open("main");
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
 
     let deleting = tokio::spawn(send(process.at(), delete(&process, "c")));
     let ask = asked(&mut events).await;
@@ -3423,7 +3454,7 @@ async fn each_answer_to_an_unmarked_ask_leaves_its_request_line_and_a_type_no_ap
     let (core, windows) = unmarked(dir.path(), &fake).await;
     let window = windows.open("main");
     let mut events = follow(&core, &window);
-    let process = Process::start(&core, Some("main")).await;
+    let process = Process::start(&core, Some(&window)).await;
     let answers = [
         ("c", ApprovalAnswer::Deny, StatusCode::FORBIDDEN),
         ("d", marked(Environment::Production), StatusCode::FORBIDDEN),
@@ -3478,8 +3509,8 @@ async fn a_mark_given_one_ask_or_a_plan_withdraws_the_other_unmarked_asks_and_de
     let window = windows.open("main");
     let mut events = follow(&core, &window);
     let (one, other) = (
-        Process::start(&core, Some("main")).await,
-        Process::start(&core, Some("main")).await,
+        Process::start(&core, Some(&window)).await,
+        Process::start(&core, Some(&window)).await,
     );
     let first = tokio::spawn(send(one.at(), create(&one, "c")));
     let first_ask = asked(&mut events).await;

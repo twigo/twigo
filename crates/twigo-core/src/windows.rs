@@ -2,13 +2,15 @@
 //! windows"). A [`Window`] is one page of one: a reload ends it and the next
 //! page is a new one, as closing the window ends it. It owns what the page
 //! asked for, its items and its plans, so a page reaches only its own, and its
-//! end ends all of it.
+//! end ends all of it. What outlives a call names its page by its
+//! [`WindowId`], which no other page has.
 //! Only the shell opens and ends pages, through the [`Windows`] that
 //! [`Core::new`] hands it.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use twigo_cache::batcher::Batcher;
@@ -36,21 +38,28 @@ pub(crate) struct Pages {
     labels: Mutex<HashMap<String, Arc<Window>>>,
     /// Numbers every item of every page, so that no id names two.
     items: Arc<AtomicU32>,
+    numbers: AtomicU64,
 }
 
 /// One page of a webview window, which owns the items it opened.
 pub struct Window {
-    /// The label of its webview window.
-    label: Arc<str>,
+    id: WindowId,
     this: Weak<Window>,
     items: Arc<AtomicU32>,
     page: Mutex<Page>,
 }
 
+/// A page as what outlives a call names it, without holding it: by a number
+/// no other page has, and whether it has ended.
+#[derive(Clone)]
+pub(crate) struct WindowId {
+    number: u64,
+    /// Set at its end, under its page's lock.
+    ended: Arc<AtomicBool>,
+}
+
 #[derive(Default)]
 pub(crate) struct Page {
-    /// Set at its end, after which it keeps nothing.
-    pub(crate) ended: bool,
     items: HashMap<SubscriptionId, Item>,
     pub(crate) plans: Plans,
 }
@@ -104,7 +113,7 @@ impl Windows {
     /// ends the page it replaces.
     pub fn open(&self, label: &str) -> Arc<Window> {
         let pages = &self.core.pages;
-        let window = pages.page(label);
+        let window = pages.page();
         let replaced = pages.labels().insert(label.to_owned(), Arc::clone(&window));
         if let Some(replaced) = replaced {
             self.end_page(&replaced);
@@ -135,18 +144,21 @@ impl Windows {
     fn end_page(&self, window: &Window) {
         window.end();
         let core = &self.core;
-        core.approvals.drop_window(&window.label);
-        core.terminals.drop_window(&window.label);
-        core.forwards.unfollow(&window.label);
+        core.approvals.drop_window(&window.id);
+        core.terminals.drop_window(&window.id);
+        core.forwards.unfollow(&window.id);
     }
 }
 
 impl Pages {
-    /// A new page of the window `label`, which no other page shares an item
-    /// id with.
-    pub(crate) fn page(&self, label: &str) -> Arc<Window> {
+    /// A new page, which no other page shares an item id with.
+    pub(crate) fn page(&self) -> Arc<Window> {
+        let id = WindowId {
+            number: self.numbers.fetch_add(1, Ordering::Relaxed),
+            ended: Arc::default(),
+        };
         Arc::new_cyclic(|this| Window {
-            label: label.into(),
+            id,
             this: this.clone(),
             items: Arc::clone(&self.items),
             page: Mutex::default(),
@@ -165,8 +177,13 @@ impl Pages {
 }
 
 impl Window {
-    pub(crate) fn label(&self) -> &str {
-        &self.label
+    pub(crate) fn id(&self) -> &WindowId {
+        &self.id
+    }
+
+    /// Whether the page has ended; under its lock, final.
+    pub(crate) fn ended(&self) -> bool {
+        self.id.ended()
     }
 
     /// Itself, for what outlives a call.
@@ -182,7 +199,7 @@ impl Window {
     pub(crate) fn keep<T: Kind>(&self, held: T) -> Result<SubscriptionId, IpcError> {
         let item = T::item(Arc::new(held));
         let mut page = self.page();
-        if page.ended {
+        if self.ended() {
             return Err(gone(T::WHAT));
         }
         let id = SubscriptionId(self.items.fetch_add(1, Ordering::Relaxed) + 1);
@@ -225,7 +242,7 @@ impl Window {
     pub(crate) fn end(&self) {
         let (items, plans) = {
             let mut page = self.page();
-            page.ended = true;
+            self.id.ended.store(true, Ordering::Release);
             (
                 std::mem::take(&mut page.items),
                 std::mem::take(&mut page.plans),
@@ -363,6 +380,26 @@ impl Window {
 
     pub fn shell_close(&self, id: SubscriptionId) -> Result<(), IpcError> {
         self.remove::<Shell>(id)
+    }
+}
+
+impl WindowId {
+    pub(crate) fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+}
+
+impl PartialEq for WindowId {
+    fn eq(&self, other: &Self) -> bool {
+        self.number == other.number
+    }
+}
+
+impl Eq for WindowId {}
+
+impl Hash for WindowId {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.number.hash(state);
     }
 }
 

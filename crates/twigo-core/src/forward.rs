@@ -1,5 +1,5 @@
 //! The port-forward manager (ARCHITECTURE 4.6): the forwards of every space,
-//! kept in a table of their own that outlives the windows, which follow it.
+//! kept in a table of their own that outlives the pages, which follow it.
 //! A forward's data path is `twigo_sessions::forward`; this holds its spaces,
 //! its policy and what is kept of it.
 
@@ -30,6 +30,7 @@ pub(crate) use saved::{Remembered, Saved, SavedForward};
 
 use crate::catalog::Contexts;
 use crate::proxy::Changes;
+use crate::windows::WindowId;
 use crate::{Core, Window, actions, errors};
 
 /// A forward's `Changed` goes out at most four times a second, unless its
@@ -155,8 +156,8 @@ struct Table {
     /// The free port offered in place of one that was busy, by what was
     /// asked: starting on it is a detour, which is not remembered.
     detours: HashMap<Key, u16>,
-    /// One per window: a later follower replaces the earlier.
-    followers: HashMap<Arc<str>, Follower>,
+    /// One per page: a later follower replaces the earlier.
+    followers: HashMap<WindowId, Follower>,
     /// Until the saved forwards are in, the contexts whose clients were
     /// made, whose forwards are told so then.
     early: Option<HashSet<String>>,
@@ -441,20 +442,24 @@ impl Forwards {
     }
 
     /// `send` gets the forwards of every space now, in the answer, and then
-    /// each change, until it says the window is gone; in place of what the
-    /// window followed before. It must not call back into the manager.
+    /// each change, until it says the page is gone; in place of what the page
+    /// followed before, and nothing where the page has ended. It must not call
+    /// back into the manager.
     pub(crate) fn follow_window(
         &self,
-        window: &str,
+        window: &WindowId,
         send: impl FnMut(ForwardEvent) -> bool + Send + 'static,
     ) -> Vec<Forward> {
         let mut table = self.table();
+        if window.ended() {
+            return Vec::new();
+        }
         let forwards = table.entries.values().map(Entry::forward).collect();
-        table.followers.insert(window.into(), Box::new(send));
+        table.followers.insert(window.clone(), Box::new(send));
         forwards
     }
 
-    pub(crate) fn unfollow(&self, window: &str) {
+    pub(crate) fn unfollow(&self, window: &WindowId) {
         self.table().followers.remove(window);
     }
 
@@ -920,7 +925,7 @@ impl Core {
         window: &Window,
         send: impl FnMut(ForwardEvent) -> bool + Send + 'static,
     ) -> Vec<Forward> {
-        self.forwards.follow_window(window.label(), send)
+        self.forwards.follow_window(window.id(), send)
     }
 
     /// Stores the space's forwards as the table has them now, unless it is

@@ -1,10 +1,10 @@
 //! The approval broker (ARCHITECTURE 6.4): a process's write or exec through
-//! the policy proxy in a `guarded` context waits while the window its token
+//! the policy proxy in a `guarded` context waits while the page its token
 //! names asks the person, and goes on with the approval they gave, which the
 //! gate in the actor's clients reads. A terminal gets "once" and "for 15
 //! minutes", which the policy offers and mints; every delete asks, with the
-//! context's name typed. A window that follows no asks, or a process with
-//! none, is denied at once.
+//! context's name typed. A page that follows no asks or has ended, or a
+//! process with none, is denied at once.
 //!
 //! On a context nobody marked the ask is what the context is: the type the
 //! person answers marks it, and the request meets the gate anew.
@@ -27,6 +27,7 @@ use twigo_policy::{Actor, Approval, Asked, Attributes, Connection, LASTING, Poli
 use crate::catalog::Contexts;
 use crate::errors;
 use crate::proxy::{Changes, Digest, Holder};
+use crate::windows::WindowId;
 
 /// How long one answer covers a request's repeats: kubectl repeats a refused
 /// upgrade over SPDY after WebSocket, and a write after each `429`, for up
@@ -45,8 +46,8 @@ pub(crate) struct Approvals {
 
 #[derive(Default)]
 struct State {
-    /// One per window: a later follower replaces the earlier.
-    followers: HashMap<Arc<str>, Follower>,
+    /// One per page: a later follower replaces the earlier.
+    followers: HashMap<WindowId, Follower>,
     asks: BTreeMap<u32, Pending>,
     /// By process and context.
     grants: HashMap<(u64, String), Grant>,
@@ -76,7 +77,7 @@ impl State {
 type Follower = Box<dyn FnMut(ApprovalEvent) -> bool + Send>;
 
 struct Pending {
-    window: Arc<str>,
+    window: WindowId,
     process: u64,
     /// Its token's connection.
     connection: Connection,
@@ -103,7 +104,7 @@ enum Resolution {
     /// A grant "for 15 minutes" covers it with this approval: the person's
     /// answer to it, or to another ask of its process on its context.
     Granted(Approval),
-    /// The window that would answer went.
+    /// The page that would answer ended.
     Nobody,
     /// The person said what the context is: its request meets the gate
     /// anew.
@@ -148,7 +149,7 @@ enum Cover {
 pub(crate) struct Asking<'a> {
     pub holder: &'a Holder,
     pub attributes: &'a Attributes,
-    /// The gate's words for it, should no window ask.
+    /// The gate's words for it, should no page ask.
     pub blocked: Box<Blocked>,
     pub repeat: Digest,
     /// The client's `Kubectl-Command`: a label, never checked.
@@ -380,7 +381,7 @@ impl Approvals {
         }
     }
 
-    /// Denied, as no window could ask; its repeats too.
+    /// Denied, as no page could ask; its repeats too.
     fn nobody(&self, asking: &Asking<'_>) -> Outcome<'_> {
         self.audit(&asking.audited(), "nobody");
         self.unasked(asking)
@@ -416,17 +417,20 @@ impl Approvals {
     }
 
     /// `send` gets each ask still waiting for `window`, then each new one and
-    /// each one withdrawn, until it says the window is gone. It must not call
-    /// back into the broker.
+    /// each one withdrawn, until it says the page is gone; nothing where the
+    /// page has ended. It must not call back into the broker.
     pub(crate) fn follow_window(
         &self,
-        window: &str,
+        window: &WindowId,
         send: impl FnMut(ApprovalEvent) -> bool + Send + 'static,
     ) {
         let mut follower: Follower = Box::new(send);
         let mut state = self.state();
+        if window.ended() {
+            return;
+        }
         for pending in state.asks.values() {
-            if *pending.window == *window
+            if pending.window == *window
                 && !follower(ApprovalEvent::Asked {
                     ask: Box::new(pending.ask.clone()),
                 })
@@ -434,11 +438,11 @@ impl Approvals {
                 return;
             }
         }
-        state.followers.insert(window.into(), follower);
+        state.followers.insert(window.clone(), follower);
     }
 
     /// The person's answer.
-    pub(crate) fn answer(&self, window: &str, answer: AnswerApproval) -> Result<(), IpcError> {
+    pub(crate) fn answer(&self, window: &WindowId, answer: AnswerApproval) -> Result<(), IpcError> {
         let mut state = self.state();
         let Some(pending) = state.asks.get(&answer.id.0) else {
             return Err(IpcError::new(
@@ -446,7 +450,7 @@ impl Approvals {
                 "the process no longer waits for this answer",
             ));
         };
-        if *pending.window != *window {
+        if pending.window != *window {
             return Err(IpcError::new(
                 ErrorCode::ApprovalOtherWindow,
                 "another window asks this",
@@ -567,13 +571,13 @@ impl Approvals {
         Ok(())
     }
 
-    /// Refuses an answer that no request waits for: the window that asked
+    /// Refuses an answer that no request waits for: the page that asked
     /// gets the withdrawal, and the audit log `withdrawn`.
     fn gone(
         &self,
         mut state: MutexGuard<'_, State>,
         id: ApprovalId,
-        window: &Arc<str>,
+        window: &WindowId,
         audited: &Audited,
     ) -> IpcError {
         if let Some(follower) = state.followers.get_mut(window)
@@ -604,7 +608,7 @@ impl Approvals {
     }
 
     /// The other asks of `process` on `context` that its new grant covers go
-    /// on under it, withdrawn from their window: every one but a delete's.
+    /// on under it, withdrawn from their page: every one but a delete's.
     /// Says how each ended, for the audit log.
     fn granted(
         state: &mut State,
@@ -638,15 +642,15 @@ impl Approvals {
         ended
     }
 
-    /// The window went: its asks are withdrawn from what followed them, and
+    /// The page ended: its asks are withdrawn from what followed them, and
     /// denied, as nobody can answer them.
-    pub(crate) fn drop_window(&self, window: &str) {
+    pub(crate) fn drop_window(&self, window: &WindowId) {
         let mut state = self.state();
         let mut follower = state.followers.remove(window);
         let gone: Vec<u32> = state
             .asks
             .iter()
-            .filter(|(_, pending)| *pending.window == *window)
+            .filter(|(_, pending)| pending.window == *window)
             .map(|(id, _)| *id)
             .collect();
         let mut ended = Vec::new();
@@ -838,6 +842,7 @@ mod tests {
     use twigo_ipc::{ErrorKind, RequestClass};
 
     use super::*;
+    use crate::windows::Pages;
 
     fn ask(id: u32) -> ApprovalAsk {
         ApprovalAsk {
@@ -891,7 +896,8 @@ mod tests {
         let (_catalog, catalog) = watch::channel(None);
         let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        approvals.follow_window(window.id(), move |event| events.send(event).is_ok());
         let answer = |id| AnswerApproval {
             id: ApprovalId(id),
             answer: ApprovalAnswer::Once,
@@ -901,7 +907,7 @@ mod tests {
         let (resolve, resolved) = oneshot::channel();
         drop(resolved);
         let pending = Pending {
-            window: "main".into(),
+            window: window.id().clone(),
             process: 0,
             connection: Connection::new(0),
             ended: CancellationToken::new(),
@@ -911,7 +917,7 @@ mod tests {
             resolve,
         };
         approvals.state().asks.insert(7, pending);
-        let refused = approvals.answer("main", answer(7));
+        let refused = approvals.answer(window.id(), answer(7));
         assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
         assert_eq!(
             told.try_recv().unwrap(),
@@ -921,7 +927,7 @@ mod tests {
 
         let (resolve, _resolved) = oneshot::channel();
         let pending = Pending {
-            window: "main".into(),
+            window: window.id().clone(),
             process: 0,
             connection: Connection::new(0),
             ended: CancellationToken::new(),
@@ -931,7 +937,7 @@ mod tests {
             resolve,
         };
         approvals.state().asks.insert(8, pending);
-        approvals.answer("main", answer(8)).unwrap();
+        approvals.answer(window.id(), answer(8)).unwrap();
         assert_eq!(answers(&audit), ["withdrawn", "once"]);
     }
 
@@ -948,11 +954,12 @@ mod tests {
         let (_catalog, catalog) = watch::channel(None);
         let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        approvals.follow_window(window.id(), move |event| events.send(event).is_ok());
         let (resolve, resolved) = oneshot::channel();
         drop(resolved);
         let pending = Pending {
-            window: "main".into(),
+            window: window.id().clone(),
             process: 0,
             connection: Connection::new(0),
             ended: CancellationToken::new(),
@@ -972,7 +979,7 @@ mod tests {
             },
             typed: None,
         };
-        let refused = approvals.answer("main", mark);
+        let refused = approvals.answer(window.id(), mark);
         assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
         assert_eq!(
             told.try_recv().unwrap(),
@@ -993,11 +1000,12 @@ mod tests {
         let (_catalog, catalog) = watch::channel(None);
         let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        approvals.follow_window(window.id(), move |event| events.send(event).is_ok());
         let waiting = |id, unmarked| {
             let (resolve, resolved) = oneshot::channel();
             let pending = Pending {
-                window: "main".into(),
+                window: window.id().clone(),
                 process: 0,
                 connection: Connection::new(0),
                 ended: CancellationToken::new(),
@@ -1019,7 +1027,7 @@ mod tests {
             answer: ApprovalAnswer::Lasting,
             typed: None,
         };
-        approvals.answer("main", lasting).unwrap();
+        approvals.answer(window.id(), lasting).unwrap();
         assert_eq!(
             told.try_recv().unwrap(),
             ApprovalEvent::Withdrawn { id: ApprovalId(2) }
@@ -1068,11 +1076,11 @@ mod tests {
         assert!(state.repeats.is_empty(), "gone for good");
     }
 
-    fn holder(window: Option<&str>, ended: &CancellationToken) -> Holder {
+    fn holder(window: Option<&WindowId>, ended: &CancellationToken) -> Holder {
         Holder {
             process: 0,
             label: "Terminal 1".into(),
-            window: window.map(Into::into),
+            window: window.cloned(),
             actor: Actor::Terminal,
             context: "kind-a".to_owned(),
             connection: Connection::new(0),
@@ -1140,9 +1148,10 @@ mod tests {
         let (_catalog, catalog) = watch::channel(None);
         let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        approvals.follow_window(window.id(), move |event| events.send(event).is_ok());
         let ended = CancellationToken::new();
-        let holder = holder(Some("main"), &ended);
+        let holder = holder(Some(window.id()), &ended);
         let attributes = create();
         let detail = ApprovalDetail::Unknown {
             reason: twigo_ipc::NoDiff::NotAResource,
@@ -1158,7 +1167,7 @@ mod tests {
             };
             ended.cancel();
             let answered = approvals.answer(
-                "main",
+                window.id(),
                 AnswerApproval {
                     id: ask.id,
                     answer: ApprovalAnswer::Lasting,
@@ -1188,9 +1197,10 @@ mod tests {
         let (_catalog, catalog) = watch::channel(None);
         let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
-        approvals.follow_window("main", move |event| events.send(event).is_ok());
+        let window = Pages::default().page();
+        approvals.follow_window(window.id(), move |event| events.send(event).is_ok());
         let ended = CancellationToken::new();
-        let holder = holder(Some("main"), &ended);
+        let holder = holder(Some(window.id()), &ended);
         let attributes = create();
         let detail = || ApprovalDetail::Unknown {
             reason: twigo_ipc::NoDiff::NotAResource,
@@ -1214,7 +1224,7 @@ mod tests {
                 answer: ApprovalAnswer::Lasting,
                 typed: None,
             };
-            approvals.answer("main", lasting).unwrap();
+            approvals.answer(window.id(), lasting).unwrap();
             release.send(()).unwrap();
         };
         let all = async { tokio::join!(answered, spared, answering) };

@@ -27,10 +27,10 @@ use twigo_ipc::{ErrorCode, IpcError, RequestClass};
 use twigo_kube::client::{Actor, ActorClients, Build, Clients};
 use twigo_policy::{Attributes, Connection, Policy};
 
-use crate::Core;
 use crate::approvals::Approvals;
 use crate::catalog::Contexts;
 use crate::delete::deleted;
+use crate::{Core, Window};
 pub(crate) use tokens::{Digest, Holder};
 
 /// The proxy's endpoint, its tokens and the actors' clients it sends with.
@@ -150,15 +150,15 @@ impl Core {
     /// A process's kubeconfig through the proxy (ARCHITECTURE 6.4): one
     /// context per context the catalog lists now, `context` the current one,
     /// each with a token that maps to `actor`, the process's `label`, and the
-    /// `window` its asks go to; with none, every ask is denied. Async, as the
-    /// endpoint it binds the first time serves on the runtime. Only a
+    /// page `window` its asks go to; with none, every ask is denied. Async, as
+    /// the endpoint it binds the first time serves on the runtime. Only a
     /// terminal gets one: the gate lets the UI's writes through `guarded`
     /// unasked.
     pub async fn proxy_process(
         &self,
         actor: Actor,
         label: &str,
-        window: Option<&str>,
+        window: Option<&Window>,
         context: &str,
     ) -> Result<ProxyProcess, IpcError> {
         if actor != Actor::Terminal {
@@ -187,7 +187,7 @@ impl Core {
             })?;
         let id = self.proxy.processes.fetch_add(1, Ordering::Relaxed);
         let ended = CancellationToken::new();
-        let (label, window): (Arc<str>, Option<Arc<str>>) = (label.into(), window.map(Into::into));
+        let (label, window): (Arc<str>, _) = (label.into(), window.map(Window::id));
         let mut entries = Vec::new();
         let mut issued = Vec::new();
         for listed in contexts.iter() {
@@ -203,7 +203,7 @@ impl Core {
             let holder = Holder {
                 process: id,
                 label: Arc::clone(&label),
-                window: window.clone(),
+                window: window.cloned(),
                 actor,
                 context: listed.name.clone(),
                 connection,

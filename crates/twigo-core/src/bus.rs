@@ -378,7 +378,7 @@ impl Bus {
         };
         let id = PlanId(self.next_plan.fetch_add(1, Ordering::Relaxed) + 1);
         let mut page = window.page();
-        if page.ended {
+        if window.ended() {
             return Err(IpcError::new(
                 ErrorCode::WindowGone,
                 "the page that asked for the plan is gone",
@@ -444,7 +444,7 @@ impl Bus {
     ) -> Result<PreviewId, IpcError> {
         let id = PreviewId(self.next_preview.fetch_add(1, Ordering::Relaxed) + 1);
         let mut page = window.page();
-        if page.ended {
+        if window.ended() {
             return Err(IpcError::new(
                 ErrorCode::WindowGone,
                 "the page that asked for the preview is gone",
@@ -501,7 +501,7 @@ impl Bus {
     /// refused once the page ended since it was taken.
     fn run(&self, window: &Window, id: PlanId, stop: Stop) -> Result<(), IpcError> {
         let mut page = window.page();
-        if page.ended {
+        if window.ended() {
             return Err(IpcError::new(
                 ErrorCode::WindowGone,
                 "the page that ran the plan is gone",

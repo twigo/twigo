@@ -111,7 +111,8 @@ async fn a_policy_proxy_whose_accept_loop_panics_takes_the_fatal_path_at_once() 
     inject::arm("policy proxy", 1);
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), ONE);
-    let core = core(dir.path());
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let window = windows.open("main");
     let (told, mut fatal) = mpsc::unbounded_channel();
     let (_status, followed) = resolved();
     let supervising = tokio::spawn(core.start_following(
@@ -124,7 +125,7 @@ async fn a_policy_proxy_whose_accept_loop_panics_takes_the_fatal_path_at_once() 
         .set_environment("kind-a", Some(Environment::Local))
         .unwrap();
     let _process = core
-        .proxy_process(Actor::Terminal, "Terminal 1", Some("main"), "kind-a")
+        .proxy_process(Actor::Terminal, "Terminal 1", Some(&window), "kind-a")
         .await
         .unwrap();
 

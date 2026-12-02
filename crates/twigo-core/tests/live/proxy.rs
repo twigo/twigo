@@ -223,7 +223,7 @@ async fn core(dir: &Path, cluster: &Cluster) -> (Started, Arc<Window>, ProxyProc
         .proxy_process(
             Actor::Terminal,
             "Terminal 1",
-            Some("main"),
+            Some(&window),
             &cluster.context,
         )
         .await
