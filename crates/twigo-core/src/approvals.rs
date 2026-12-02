@@ -3,8 +3,8 @@
 //! names asks the person, and goes on with the approval they gave, which the
 //! gate in the actor's clients reads. A terminal gets "once" and "for 15
 //! minutes", which the policy offers and mints; every delete asks, with the
-//! context's name typed. A page that follows no asks or has ended, or a
-//! process with none, is denied at once.
+//! context's name typed. An ask of a page that follows none or has ended is
+//! denied at once.
 //!
 //! On a context nobody marked the ask is what the context is: the type the
 //! person answers marks it, and the request meets the gate anew.

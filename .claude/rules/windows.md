@@ -9,6 +9,6 @@ paths:
 - A page owns what it asked for: a new kind of item is a variant of the page's table in `crates/twigo-core/src/windows.rs`, and a new follower a slot of the page; never a registry keyed by a window's label ([decision](../../docs/decisions/windows.md)).
 - A follower of a watched value is a `Core::follow_*` that takes the page and a sink and keeps its follower in the page's slot of its kind; the shell's handler only binds its channel to the sink.
 - A follow takes its turn, `window.id().turn()`, before it awaits anything, and a registry's follower takes it in `Followers::insert`, under the registry's lock; the `Unfollow` it hands the page carries it, and the later turn is the one the page keeps.
-- A page-bound command takes the shell's `Page` argument, the page its `twigo-page` header names; nothing resolves a page from the label alone.
+- A page-bound command takes the shell's `Page` argument, the page its `twigo-page` header names; only `page_id` resolves a page from the label alone.
 - What outlives a call names its page by `WindowId`, and refuses or denies once the page has ended.
-- Only the shell mints a `Window`, through the `Windows` that `Core::new` returns; a test takes one from `TestCore`.
+- Only the shell mints a `Window`, through the `Windows` that `Core::new` returns; a test takes one from `TestCore`, and a unit test of the crate with no core from `Pages::default().page()`.

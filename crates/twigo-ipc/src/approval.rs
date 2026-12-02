@@ -1,7 +1,7 @@
 //! The approval broker (ARCHITECTURE 6.4): a process that reaches a cluster
 //! through the policy proxy asks before a write or an exec in a `guarded`
-//! context, and the person answers in the window the process belongs to.
-//! Nothing passes while an ask waits, and a window that cannot ask denies.
+//! context, and the person answers in the page the process belongs to.
+//! Nothing passes while an ask waits, and a page that cannot ask denies.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -123,7 +123,7 @@ pub enum NoDiff {
     NotAResource,
 }
 
-/// What the broker tells a window.
+/// What the broker tells a page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "event",

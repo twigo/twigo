@@ -40,7 +40,7 @@ fn secrets(context: String, namespaces: Vec<String>) -> Query {
 }
 
 /// The list of `query`'s releases in `context`, whose batches go through
-/// `send` until it says the window is gone.
+/// `send` until it says the page is gone.
 pub(crate) async fn list(
     hub: &Hub,
     context: String,
@@ -81,7 +81,7 @@ pub(crate) async fn list(
 
 /// The release `request` opens in `context`, whose overview places its
 /// objects by `discovery`, and whose batches go through `send` until it says
-/// the window is gone.
+/// the page is gone.
 pub(crate) async fn open(
     hub: &Hub,
     context: String,

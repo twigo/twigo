@@ -186,7 +186,7 @@ live: unknown, result: unknown,
 warnings: Array<string>, } | { "kind": "session", container: string | null, command: Array<string>, tty: boolean, stdin: boolean, } | { "kind": "delete", propagation: string | null, } | { "kind": "unknown", reason: NoDiff, body: string | null, };
 
 /**
- * What the broker tells a window.
+ * What the broker tells a page.
  */
 export type ApprovalEvent = { "event": "asked", ask: ApprovalAsk, } | { "event": "withdrawn", id: ApprovalId, };
 
@@ -1670,8 +1670,8 @@ expires: string | null, } | { "state": "failed", error: IpcError, output: string
 installHint: string | null, };
 
 /**
- * What a preview prepared, kept in Rust for the window that asked until a
- * plan takes it (`PlanRequest::Apply`) or the window goes; a newer preview
+ * What a preview prepared, kept in Rust for the page that asked until a
+ * plan takes it (`PlanRequest::Apply`) or the page ends; a newer preview
  * of the same object replaces it.
  */
 export type PreviewId = number;

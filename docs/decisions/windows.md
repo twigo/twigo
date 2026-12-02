@@ -13,9 +13,9 @@ Decided 2026-12-02 (ARCHITECTURE 2.1 "Multiple windows", 5.1, 6.4).
 - What outlives a call names its page by a `WindowId` that no other page has, never by the window's label: the broker's asks, the offers and their direct contexts, and the proxy's tokens.
   An ask, an offer or a `keep` that comes after the page ended is denied, not made or refused, never shown in the window's next page.
 - Only the shell makes a `Window`, through the `Windows` that `Core::new` returns beside the core: it opens a page as one starts to load, ends it when the window is destroyed, and tells it which windows have the focus.
-  Tests get one from `TestCore`, and the bus's tests from their `Kit`.
+  Tests get one from `TestCore`, the bus's tests from their `Kit`, and the crate's unit tests of a registry, which have no core, from `Pages::default().page()`.
 - A command lands only in the page that sent it: a page asks for its `PageId` before any other command and names it in the `twigo-page` header of each, and a page-bound command takes the shell's `Page` argument, the window's current page while the ids match, else `window.gone`.
-  Nothing resolves a page from the label alone.
+  Only `page_id`, which tells a page its own id, resolves a page from the label alone.
 - Only a `Window` plans, runs or cancels a plan, and only a page's terminal gets a policy-proxy process ([decision](command-bus.md)).
 - A new kind of item is a variant of the page's table, and a new follower a slot of the page; never a registry keyed by a label.
 

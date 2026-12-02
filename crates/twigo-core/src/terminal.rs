@@ -380,7 +380,7 @@ impl Core {
 
     /// Moves an offer's entries into the user's kubeconfig, or dismisses
     /// it, which withdraws it; refused for one that is gone, another
-    /// window's, or of another revision than the one answered, which then
+    /// page's, or of another revision than the one answered, which then
     /// changes nothing. A move that fails leaves the offer waiting, and one that
     /// would leave out more than the offer said moves nothing and makes the
     /// offer anew, refused as a conflict. Async, as the move waits for

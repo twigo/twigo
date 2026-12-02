@@ -534,10 +534,10 @@ impl Command for ExecTrust {
     type Message = ();
 }
 
-/// Follows the asks of the processes that belong to this window
+/// Follows the asks of the processes that belong to this page
 /// (ARCHITECTURE 6.4): sends each waiting ask, then every new one and every
-/// one withdrawn. A window that follows none denies them all, and a later
-/// follower of the same window replaces an earlier one.
+/// one withdrawn. A page that follows none denies them all, and a later
+/// follower of the same page replaces an earlier one.
 pub struct ApprovalsWatch;
 
 impl Command for ApprovalsWatch {
@@ -697,12 +697,12 @@ impl Command for TerminalCreate {
     type Message = ();
 }
 
-/// Follows the offers of this window's terminals to move what a tool wrote
+/// Follows the offers of this page's terminals to move what a tool wrote
 /// into a terminal's own kubeconfig into the user's: answers with those
 /// waiting, then sends each new, changed and withdrawn one. It also sends
-/// the contexts each proxy terminal of the window reaches past the proxy:
+/// the contexts each proxy terminal of the page reaches past the proxy:
 /// at once those of each that has any, then each change. A later follower
-/// of the same window replaces an earlier one.
+/// of the same page replaces an earlier one.
 pub struct KubeconfigOffersWatch;
 
 impl Command for KubeconfigOffersWatch {
@@ -778,7 +778,7 @@ impl Command for ForwardRemove {
 }
 
 /// Follows the forwards of every space: the response has them all, then
-/// each change comes over the channel. A later follower of the same window
+/// each change comes over the channel. A later follower of the same page
 /// replaces an earlier one.
 pub struct ForwardsWatch;
 
