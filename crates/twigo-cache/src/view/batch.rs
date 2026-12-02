@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use twigo_ipc::{
-    self as ipc, ListBatch, MetricsState, Parts, RowGroup, RowId, ValueCount, ViewState,
+    self as ipc, ListBatch, ListedRows, MetricsState, Parts, RowGroup, RowId, ValueCount, ViewState,
 };
 
 #[cfg(test)]
@@ -38,6 +38,11 @@ impl QueryView {
     pub fn set_window(&mut self, start: u32, end: u32) {
         self.dirty |= self.window != (start, end);
         self.window = (start, end);
+    }
+
+    /// The rows that match, those of collapsed groups included.
+    fn total(&self) -> u32 {
+        u32::try_from(self.index.len()).unwrap_or(u32::MAX)
     }
 
     /// The matching rows per value of the count column, largest first.
@@ -119,6 +124,20 @@ impl QueryView {
             .collect()
     }
 
+    /// What a read of the first `rows` rows answers, with the state and the parts of the list
+    /// the rows come from: the total, the columns and the counts as a first batch has them, and
+    /// the rows in the query's order.
+    pub fn listed(&self, rows: u32, status: ViewState, parts: Parts) -> ListedRows {
+        ListedRows {
+            total: self.total(),
+            columns: self.layout.wire.clone(),
+            rows: self.ordered(0..rows),
+            counts: self.counts(),
+            status,
+            parts,
+        }
+    }
+
     /// What changed for the webview since the last batch, if anything did:
     /// the window when its rows or their order changed, the rows that
     /// entered it or changed, and the total, the status, the parts, the
@@ -145,7 +164,6 @@ impl QueryView {
         if columns_changed {
             self.sent.rows.clear();
         }
-        let total = self.index.len();
         let shown = self.shown();
         let ids: Vec<Arc<str>> = shown.iter().map(|entry| Arc::clone(&entry.id)).collect();
         let window_changed = first || self.window.0 != self.sent.start || ids != self.sent.ids;
@@ -173,7 +191,7 @@ impl QueryView {
             }
             rows.insert(Arc::clone(&entry.id), (Arc::clone(&tracked.row), usage));
         }
-        let total = u32::try_from(total).unwrap_or(u32::MAX);
+        let total = self.total();
         let counts = self.counts();
         let counts_changed = first || counts != self.sent.counts;
         let groups = self.groups();

@@ -271,7 +271,11 @@ pub(crate) struct Over {
 
 impl Over {
     pub(crate) fn new(fake: &Fake, dir: &Path) -> Self {
-        let (hub, clients): (Hub, _) = fake.hub(Budgets::default());
+        let (hub, clients) = fake.hub(Budgets::default());
+        Self::with(hub, clients, dir)
+    }
+
+    pub(crate) fn with(hub: Hub, clients: Arc<Clients>, dir: &Path) -> Self {
         let (core, windows) = Core::over(dir, hub);
         let window = windows.open("main");
         let space = core.state.open_space("kind-test").id;

@@ -28,14 +28,14 @@ use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed, ApplyRequest,
     ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions, ContextAuth,
     DiagnosticsEntry, DiagnosticsLevel, Discovered, DownloadLogs, ErrorCode, ExecReview, Execute,
-    Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues,
-    IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
-    LogBatch, LogVerbosity, NewTerminal, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease,
-    OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery,
-    Report, ResumeForward, SEND_HEADER, SaveReport, SchemaQuery, SetLogLevel, SetLogSource,
-    SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
-    ShellContainers, ShellEnvironment, ShellInput, ShellPod, ShellResize, Space, StartForward,
-    StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
+    FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget,
+    GetValues, IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch,
+    ListQuery, ListedRows, LogBatch, LogVerbosity, NewTerminal, ObjectBatch, OpenIssue, OpenLogs,
+    OpenObject, OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest,
+    ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SEND_HEADER, SaveReport, SchemaQuery,
+    SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView,
+    SetWindow, ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellPod, ShellResize,
+    Space, StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
 };
 use twigo_keyboard::{LayoutWatch, MainThread};
 use twigo_log::{Facts, Level, Log};
@@ -380,6 +380,11 @@ async fn list_subscribe(
             .await
     })
     .await
+}
+
+#[tauri::command]
+async fn list_query(app: State<'_, App>, request: FirstRows) -> Result<ListedRows, IpcError> {
+    contained(async { app.core.list_query(request).await }).await
 }
 
 #[tauri::command]
@@ -998,6 +1003,7 @@ fn main() {
             context_auth_watch,
             resources_watch,
             list_subscribe,
+            list_query,
             list_set_window,
             list_set_view,
             list_ack,

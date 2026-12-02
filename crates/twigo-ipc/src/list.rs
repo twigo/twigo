@@ -132,6 +132,30 @@ pub struct SetView {
     pub values: Option<ColumnValues>,
 }
 
+/// A list read once, with no subscription: the first `rows` of the rows `query` keeps, in its
+/// order. A `group_by` orders them by group as a list does and leaves out the rows of its
+/// collapsed groups. The answer has no CPU and Memory columns, so a sort by either is by Name,
+/// as for any column the list lacks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FirstRows {
+    pub query: ListQuery,
+    pub rows: u32,
+}
+
+/// What [`FirstRows`] reads, as a list's batch holds it once its parts have settled: `rows` come
+/// in the query's order with the cells of `columns`, and the rest is as [`ListBatch`] says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ListedRows {
+    pub total: u32,
+    /// Empty until a part has listed.
+    pub columns: Vec<Column>,
+    pub rows: Vec<Row>,
+    /// With `count_by`, as [`ListBatch::counts`] says.
+    pub counts: Option<Vec<ValueCount>>,
+    pub status: ViewState,
+    pub parts: Parts,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Ack {
     pub id: SubscriptionId,

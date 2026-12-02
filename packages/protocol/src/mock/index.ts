@@ -11,6 +11,7 @@ import type {
   Column,
   KeyboardLayout,
   ListBatch,
+  ListedRows,
   ListQuery,
   MetricsState,
   Report,
@@ -738,6 +739,20 @@ export function createMockBackend(
       console.info("[report_save]", request);
       return `~/Downloads/twigo-report-${new Date().toISOString().slice(0, 10)}.txt`;
     },
+    list_query: ({ query, rows }) => {
+      const list = listOf(
+        query,
+        kindOf(query),
+        query.gvr.resource,
+        () => undefined,
+        true,
+      );
+      try {
+        return list.read(rows);
+      } finally {
+        list.close();
+      }
+    },
     namespaces_list: (id) => {
       space(id);
       if (lists === "forbidden" || scenario === "rbacTypedNamespaces") {
@@ -977,13 +992,31 @@ export function createMockBackend(
     };
   };
 
-  /** A list of `kind`, whose refusals name `refused`: Secrets, which a release is read from. */
-  const openList = (
+  const kindOf = (query: ListQuery): MockKind => {
+    const { group, version, resource } = query.gvr;
+    const kind = KINDS[`${group}/${version}/${resource}`];
+    if (!kind) {
+      space(query.space);
+      throw new IpcError(
+        "apply.kind-not-served",
+        `the mock backend serves only pods, nodes, deployments, jobs and events, not ${resource}`,
+      );
+    }
+    return kind;
+  };
+
+  /**
+   * A list of `kind`, whose refusals name `refused`: Secrets, which a release is read from. A
+   * list `once` joins no metrics, as Rust's read does, and starts in the state its scenario
+   * settles in.
+   */
+  const listOf = (
     query: ListQuery,
     kind: MockKind,
     refused: string,
     onMessage: (batch: ListBatch) => void,
-  ): number => {
+    once: boolean,
+  ): Subscription => {
     const [context] = space(query.space).contexts;
     if (context === undefined) {
       throw new IpcError(
@@ -994,7 +1027,7 @@ export function createMockBackend(
     const selected = parseFields(query.fieldSelector, kind);
     const served = queryColumns(printedColumns(query.gvr, kind.columns), query);
     const join =
-      kind.metrics && metrics.served
+      kind.metrics && metrics.served && !once
         ? new MetricsJoin(metrics, metricsAt(served), context, query.namespaces)
         : undefined;
     const columns = join
@@ -1005,7 +1038,6 @@ export function createMockBackend(
         ]
       : served;
     const compiled = compileQuery(query, columns);
-    const id = nextId++;
     const forbidden: ViewState = {
       state: "forbidden",
       verb: "list",
@@ -1028,24 +1060,32 @@ export function createMockBackend(
           : lists === "live" && ANONYMOUS.includes(context)
             ? PINNED.unauthorized
             : lists;
-    subscriptions.set(
-      id,
-      new Subscription(
-        compiled,
-        typeof selected === "string" ? () => true : selected,
-        columns,
-        kind,
-        cluster(context),
-        state,
-        new MockParts(
-          { ...query, gvr: { ...query.gvr, resource: refused } },
-          scenario,
-          cluster(context).resolved,
-        ),
-        onMessage,
-        join,
+    return new Subscription(
+      compiled,
+      typeof selected === "string" ? () => true : selected,
+      columns,
+      kind,
+      cluster(context),
+      once && typeof state === "string" ? settled(state) : state,
+      new MockParts(
+        { ...query, gvr: { ...query.gvr, resource: refused } },
+        scenario,
+        cluster(context).resolved,
       ),
+      onMessage,
+      join,
     );
+  };
+
+  const openList = (
+    query: ListQuery,
+    kind: MockKind,
+    refused: string,
+    onMessage: (batch: ListBatch) => void,
+  ): number => {
+    const list = listOf(query, kind, refused, onMessage, false);
+    const id = nextId++;
+    subscriptions.set(id, list);
     if (lists === "live" && churn === undefined) {
       churn =
         changesPerSecond === undefined
@@ -1061,18 +1101,8 @@ export function createMockBackend(
       onMessage: (message: MessageOf<C>) => void,
     ) => ResponseOf<C>;
   } = {
-    list_subscribe: (query, onMessage) => {
-      const { group, version, resource } = query.gvr;
-      const kind = KINDS[`${group}/${version}/${resource}`];
-      if (!kind) {
-        space(query.space);
-        throw new IpcError(
-          "apply.kind-not-served",
-          `the mock backend serves only pods, nodes, deployments, jobs and events, not ${resource}`,
-        );
-      }
-      return openList(query, kind, resource, onMessage);
-    },
+    list_subscribe: (query, onMessage) =>
+      openList(query, kindOf(query), query.gvr.resource, onMessage),
     helm_list_subscribe: (request, onMessage) =>
       openList(listQueryOf(request), HELM_KIND, "secrets", onMessage),
     helm_release_open: ({ release: ref, revision, parts }, onMessage) => {
@@ -1364,6 +1394,11 @@ const PINNED: Readonly<
   },
 };
 
+/** The state a scenario's list settles in: the one it pins, or ready for a live list. */
+function settled(scenario: Exclude<ListScenario, "forbidden">): ViewState {
+  return scenario === "live" ? PINNED.ready : PINNED[scenario];
+}
+
 const NO_COLUMNS: readonly Column[] = [];
 
 /** The batcher of one subscription: one unacknowledged batch at a time, the latest state wins. */
@@ -1542,6 +1577,28 @@ class Subscription {
   /** The ids of this subscription's window that live in `context`. */
   windowIds(context: string): RowId[] {
     return this.#sent.ids.filter((id) => id.startsWith(`${context}/`));
+  }
+
+  /**
+   * What a list read once answers as its parts stand: the first `rows` of the rows the query
+   * keeps, in its order. A list that has listed leaves its upstream synced for the next one.
+   */
+  read(rows: number): ListedRows {
+    let view = this.#parts.at(this.#timeline);
+    if (view.resolving) {
+      this.#parts.resolved();
+      view = this.#parts.at(this.#timeline);
+    }
+    const found = this.#rows(view);
+    if (view.status.state === "ready") this.#cluster.synced.add(this.#listed);
+    return {
+      total: found.rows.length,
+      columns: view.knows ? [...this.#columns] : [],
+      rows: found.readable.slice(0, rows).map(wireRow),
+      counts: found.counts,
+      status: view.status,
+      parts: view.parts,
+    };
   }
 
   #later(ms: number, status: ViewState, then?: () => void): void {

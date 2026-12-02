@@ -603,6 +603,14 @@ previous: boolean,
  */
 lastLine: string | null, };
 
+/**
+ * A list read once, with no subscription: the first `rows` of the rows `query` keeps, in its
+ * order. A `group_by` orders them by group as a list does and leaves out the rows of its
+ * collapsed groups. The answer has no CPU and Memory columns, so a sort by either is by Name,
+ * as for any column the list lacks.
+ */
+export type FirstRows = { query: ListQuery, rows: number, };
+
 export type Fold = "open" | "folded" | "finding";
 
 export type Forward = { id: ForwardId, target: ForwardTarget, 
@@ -1069,6 +1077,20 @@ groupBy: Grouping | null,
  * theirs; a column the list lacks keeps every row.
  */
 values: ColumnValues | null, };
+
+/**
+ * What [`FirstRows`] reads, as a list's batch holds it once its parts have settled: `rows` come
+ * in the query's order with the cells of `columns`, and the rest is as [`ListBatch`] says.
+ */
+export type ListedRows = { total: number, 
+/**
+ * Empty until a part has listed.
+ */
+columns: Array<Column>, rows: Array<Row>, 
+/**
+ * With `count_by`, as [`ListBatch::counts`] says.
+ */
+counts: Array<ValueCount> | null, status: ViewState, parts: Parts, };
 
 /**
  * A mode that a kubeconfig or a type gives, which can only tighten a
@@ -2395,6 +2417,7 @@ export type Commands = {
   namespaces_list: { request: string; response: Array<string>; message: null };
   cluster_version: { request: string; response: ClusterVersion; message: null };
   list_subscribe: { request: ListQuery; response: SubscriptionId; message: ListBatch };
+  list_query: { request: FirstRows; response: ListedRows; message: null };
   list_set_window: { request: SetWindow; response: null; message: null };
   list_set_view: { request: SetView; response: null; message: null };
   list_ack: { request: Ack; response: null; message: null };
