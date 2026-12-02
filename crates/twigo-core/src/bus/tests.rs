@@ -332,6 +332,12 @@ async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
             },
         })]
     );
+    assert_eq!(
+        audit_bytes(kit.dir.path()),
+        [
+            r#"{"event":"refused","context":"kind-a","mode":"guarded","source":{"kind":"user","overrides":null},"command":"delete","target":"configmaps/m in a","why":{"kind":"friction","planned":{"kind":"confirm"},"now":{"kind":"typed","text":"kind-a"}}}"#
+        ]
+    );
 
     let typed = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
     assert_eq!(
@@ -358,16 +364,10 @@ async fn a_plan_whose_writes_the_mode_refuses_is_not_kept_and_leaves_one_line() 
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::PolicyBlocked);
     assert_eq!(
-        kit.audit(),
-        [json!({
-            "event": "refused",
-            "context": "kind-a",
-            "command": "delete",
-            "target": "configmaps/m in a",
-            "mode": "read-only",
-            "source": { "kind": "user", "overrides": null },
-            "why": { "kind": "gate", "reason": "mode" },
-        })]
+        audit_bytes(kit.dir.path()),
+        [
+            r#"{"event":"refused","context":"kind-a","mode":"read-only","source":{"kind":"user","overrides":null},"command":"delete","target":"configmaps/m in a","why":{"kind":"gate","reason":"mode"}}"#
+        ]
     );
 }
 
@@ -562,6 +562,53 @@ async fn the_audit_log_has_what_a_person_confirmed_and_how_it_ended() {
     assert_eq!(lines[1]["outcome"], "stopped");
     assert_eq!(lines[1]["message"], "stopped");
     assert!(lines[1].get("codes").is_none());
+}
+
+#[tokio::test]
+async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes() {
+    let kit = Kit::new();
+    let runs = Runs::default();
+    let endings: [fn() -> Result<Finished, IpcError>; 3] = [
+        || Ok(Finished::Done("Deleted config map m".to_owned())),
+        || {
+            Ok(Finished::Stopped {
+                text: "Stopped waiting for config map m".to_owned(),
+                failed: vec![IpcError::new(ErrorCode::ServerForbidden, "forbidden")],
+            })
+        },
+        || Err(IpcError::new(ErrorCode::ServerInvalid, "invalid")),
+    ];
+    for (ran, ending) in endings.into_iter().enumerate() {
+        let mut planned = planned(Risk::Lasting, &runs);
+        on_context(&mut planned).run =
+            Run::Sends(Box::new(move |_: RunCx| Box::pin(async move { ending() })));
+        let plan = kit.bus.keep(kit.bus.plan("main"), planned).unwrap();
+        kit.execute("main", plan.id, None).unwrap();
+        until("the run's end is logged", || {
+            kit.audit().len() == 2 * (ran + 1)
+        })
+        .await;
+    }
+
+    let confirmed = r#"{"event":"confirmed","context":"kind-a","command":"delete","target":"configmaps/m in a","mode":"read-write","friction":{"kind":"confirm"}}"#;
+    let ended = |how: &str| {
+        format!(
+            r#"{{"event":"ended","context":"kind-a","command":"delete","target":"configmaps/m in a",{how}}}"#
+        )
+    };
+    assert_eq!(
+        audit_bytes(kit.dir.path()),
+        [
+            confirmed.to_owned(),
+            ended(r#""outcome":"done","message":"Deleted config map m""#),
+            confirmed.to_owned(),
+            ended(
+                r#""outcome":"stopped","message":"Stopped waiting for config map m","codes":["server.forbidden"]"#
+            ),
+            confirmed.to_owned(),
+            ended(r#""outcome":"failed","codes":["server.invalid"]"#),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1621,6 +1668,26 @@ async fn clearing_a_mark_asks_for_the_name_so_two_steps_lower_no_more_than_one()
 }
 
 #[tokio::test]
+async fn the_line_of_a_change_of_protection_keeps_its_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = running_with(dir.path(), PRODUCTION);
+    let plan = core
+        .command_plan("main", set_mode(Mode::ReadWrite))
+        .await
+        .unwrap();
+    execute(&core, "main", plan.id, Some("kind-prod"))
+        .await
+        .unwrap();
+    let production = r#"{"kind":"environment","environment":"production"}"#;
+    assert_eq!(
+        audit_bytes(dir.path()),
+        [format!(
+            r#"{{"event":"protection","context":"kind-prod","change":{{"kind":"mode","mode":"read-write"}},"before":{{"mode":"read-only","source":{production},"environment":"production","unlockedUntil":null}},"after":{{"mode":"read-write","source":{{"kind":"user","overrides":{{"mode":"read-only","source":{production}}}}},"environment":"production","unlockedUntil":null}},"by":{{"kind":"plan","friction":{{"kind":"typed","text":"kind-prod"}}}}}}"#
+        )]
+    );
+}
+
+#[tokio::test]
 async fn a_protection_plan_runs_only_while_the_context_stands_as_it_was_planned() {
     let dir = tempfile::tempdir().unwrap();
     let core = running_with(dir.path(), PRODUCTION);
@@ -1820,6 +1887,15 @@ async fn starting_over_asks_for_the_file_s_name_on_no_context_and_its_run_record
             "friction": { "kind": "typed", "text": "protection.json" },
         })]
     );
+    assert_eq!(
+        audit_bytes(dir.path()),
+        [format!(
+            r#"{{"event":"startedOver","file":{},"reason":{},"aside":{},"friction":{{"kind":"typed","text":"protection.json"}}}}"#,
+            json!(file),
+            json!(reason),
+            json!(aside)
+        )]
+    );
 
     let refused = core
         .command_plan("main", PlanRequest::StartOver)
@@ -1980,6 +2056,18 @@ fn audit(dir: &Path) -> Vec<Value> {
             let mut line: Value = serde_json::from_str(line).unwrap();
             line.as_object_mut().unwrap().remove("at");
             line
+        })
+        .collect()
+}
+
+fn audit_bytes(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("audit.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let (at, rest) = line.split_once(r#"","#).unwrap();
+            assert!(at.starts_with(r#"{"at":""#), "{line}");
+            format!("{{{rest}")
         })
         .collect()
 }

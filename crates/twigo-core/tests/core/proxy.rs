@@ -2485,6 +2485,14 @@ async fn each_request_the_proxy_stops_or_lets_on_leaves_one_request_line() {
             create("read-only", json!("mode")),
         ]
     );
+    let approval = audit
+        .lines()
+        .find(|line| line.contains(r#""event":"approval""#))
+        .unwrap();
+    assert_eq!(
+        approval.split_once(r#"","#).unwrap().1,
+        r#""event":"approval","context":"kind-a","actor":"terminal","process":"Terminal 1","verb":"create","target":"configmaps in a","mode":"guarded","answer":"denied"}"#
+    );
 }
 
 #[tokio::test]
