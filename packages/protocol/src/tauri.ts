@@ -8,9 +8,7 @@ import type {
   SubscriptionCommand,
 } from "./backend";
 import { toIpcError } from "./error";
-
-/** The header that names the page a command comes from, as `PageId::HEADER` in twigo-ipc reads it. */
-const PAGE_HEADER = "twigo-page";
+import { PAGE_HEADER } from "./generated";
 
 function rethrow(error: unknown): never {
   throw toIpcError(error);
@@ -19,16 +17,21 @@ function rethrow(error: unknown): never {
 /**
  * Rust through Tauri, for the page this webview shows. Its first command asks
  * for the page's id, which every command after it names in a header, so that
- * a command sent before a reload never lands in the page after it. The
+ * a command sent before a reload never lands in the page after it. A failed
+ * ask answers its command with why, and the next command asks again. The
  * headers are a plain object, since Tauri's `postMessage` fallback sends them
  * as JSON.
  */
 export function createTauriBackend(): Backend {
   let page: Promise<Record<string, string>> | undefined;
   const named = () =>
-    (page ??= invoke<ResponseOf<"page_id">>("page_id").then((id) => ({
-      [PAGE_HEADER]: String(id),
-    })));
+    (page ??= invoke<ResponseOf<"page_id">>("page_id").then(
+      (id) => ({ [PAGE_HEADER]: String(id) }),
+      (error: unknown) => {
+        page = undefined;
+        throw error;
+      },
+    ));
   return {
     async invoke<C extends PlainCommand>(command: C, request: RequestOf<C>) {
       const headers = await named().catch(rethrow);

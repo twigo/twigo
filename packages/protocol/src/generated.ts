@@ -2454,3 +2454,5 @@ export type Commands = {
   report_open_issue: { request: OpenIssue; response: null; message: null };
   report_save: { request: SaveReport; response: string | null; message: null };
 };
+
+export const PAGE_HEADER = "twigo-page";

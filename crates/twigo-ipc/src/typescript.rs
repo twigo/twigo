@@ -19,10 +19,11 @@ use crate::command::{
     ShellSendInput, ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate,
     UrlOpen,
 };
-use crate::{ErrorCode, ShellEvent};
+use crate::{ErrorCode, PageId, ShellEvent};
 
 /// The TypeScript module of `packages/protocol`: every type the commands
-/// reach, and the `Commands` table that types its invoke client.
+/// reach, the `Commands` table that types its invoke client, and the name of
+/// the header that names a command's page.
 pub fn typescript() -> String {
     let mut module = Module {
         cfg: Config::new().with_large_int("number"),
@@ -115,6 +116,12 @@ pub fn typescript() -> String {
     out.push_str("\nexport type Commands = {\n");
     out.push_str(&module.commands);
     out.push_str("};\n");
+    writeln!(
+        out,
+        "\nexport const PAGE_HEADER = {};",
+        serde_json::to_string(PageId::HEADER).expect("a header serializes")
+    )
+    .expect("writing to a String cannot fail");
     out
 }
 

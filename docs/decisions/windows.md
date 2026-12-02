@@ -33,4 +33,4 @@ A new watched value touched ten places, among them the shell's map, its initiali
 - `crates/twigo-core/src/windows.rs`: `Windows`, `Window`, `WindowId`, the table of items and the followers' slots.
 - The bus's plans in `crates/twigo-core/src/bus.rs`, the asks in `approvals.rs`, the offers in `terminal/offers.rs`, the forwards' followers in `forward.rs`, and the proxy's tokens in `proxy/tokens.rs`.
 - The followers of watched values in `crates/twigo-core/src/follow.rs`, `auth.rs` and `shell_environment.rs`.
-- The shell's page load and window events, and its `Page` argument, in `apps/desktop/src-tauri/src/main.rs`; the page's header in `packages/protocol/src/tauri.ts`.
+- The shell's page load and window events, and its `Page` argument, in `apps/desktop/src-tauri/src/main.rs`; the page's header, whose name `twigo-ipc` renders into `generated.ts`, in `packages/protocol/src/tauri.ts`.
