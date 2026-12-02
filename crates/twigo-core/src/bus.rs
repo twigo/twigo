@@ -264,7 +264,7 @@ impl Stop {
 }
 
 /// A plan as it waits to run.
-pub(crate) struct Waiting {
+struct Waiting {
     pub planned: Planned,
     pub friction: Friction,
     pub since: Instant,
@@ -472,7 +472,7 @@ impl Bus {
     /// Takes what a preview prepared, so none is applied twice, with what
     /// `start_preview` answered it, once `allowed` lets it; refused previews
     /// stay for their window.
-    pub(crate) fn take_preview(
+    fn take_preview(
         &self,
         window: &str,
         id: PreviewId,
@@ -496,11 +496,7 @@ impl Bus {
 
     /// Takes a plan that waits to run, so none runs twice, and where its
     /// window stood.
-    pub(crate) fn take(
-        &self,
-        window: &str,
-        id: PlanId,
-    ) -> Result<(Box<Waiting>, Ticket), IpcError> {
+    fn take(&self, window: &str, id: PlanId) -> Result<(Box<Waiting>, Ticket), IpcError> {
         let mut inner = self.inner();
         let held = inner.windows.get_mut(window).and_then(|held| {
             matches!(held.entries.get(&id), Some(Entry::Waiting(_))).then_some(held)
@@ -523,7 +519,7 @@ impl Bus {
 
     /// Notes a plan as running, so a cancel or the window's drop stops it;
     /// refused once the window was dropped since it was taken.
-    pub(crate) fn run(&self, ticket: Ticket, id: PlanId, stop: Stop) -> Result<(), IpcError> {
+    fn run(&self, ticket: Ticket, id: PlanId, stop: Stop) -> Result<(), IpcError> {
         let mut inner = self.inner();
         let window = inner.windows.entry(ticket.window).or_default();
         if window.generation != ticket.generation {
@@ -536,7 +532,7 @@ impl Bus {
         Ok(())
     }
 
-    pub(crate) fn ended(&self, window: &str, id: PlanId) {
+    fn ended(&self, window: &str, id: PlanId) {
         if let Some(window) = self.inner().windows.get_mut(window) {
             window.entries.remove(&id);
         }
