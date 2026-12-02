@@ -847,17 +847,29 @@ async fn a_window_reaches_only_its_own_logs_and_a_reload_closes_them() {
 }
 
 #[tokio::test]
-async fn a_label_without_a_page_answers_window_gone() {
+async fn a_command_from_the_page_before_a_reload_finds_it_gone_and_leaves_the_next_page_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let (_core, windows) = TestCore::new(dir.path()).core();
-    let gone = || windows.current("main").map(drop).unwrap_err().code;
-    assert_eq!(gone(), twigo_ipc::ErrorCode::WindowGone);
+    let (watch, publish) = twigo_keyboard::LayoutWatch::publishing(layout("us"));
+    let (core, windows) = TestCore::new(dir.path()).keyboard(watch).core();
+    let gone = ErrorCode::WindowGone;
+    assert_eq!(windows.page_id("main").unwrap_err().code, gone);
     let first = windows.open("main");
-    assert!(Arc::ptr_eq(&windows.current("main").unwrap(), &first));
-    let second = windows.open("main");
-    assert!(Arc::ptr_eq(&windows.current("main").unwrap(), &second));
+    let before = windows.page_id("main").unwrap();
+    assert!(Arc::ptr_eq(&windows.page("main", before).unwrap(), &first));
+
+    let next = windows.open("main");
+    let now = windows.page_id("main").unwrap();
+    assert!(Arc::ptr_eq(&windows.page("main", now).unwrap(), &next));
+    let (send, mut sent) = sink();
+    let landed = windows
+        .page("main", before)
+        .and_then(|page| core.follow_keyboard(&page, send));
+    assert_eq!(landed.unwrap_err().code, gone);
+    publish(layout("ua"));
+    assert!(sent.try_recv().is_err(), "nothing follows in the next page");
+
     windows.end("main");
-    assert_eq!(gone(), twigo_ipc::ErrorCode::WindowGone);
+    assert_eq!(windows.page("main", now).map(drop).unwrap_err().code, gone);
 }
 
 #[tokio::test]

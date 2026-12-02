@@ -17,6 +17,7 @@ mod keyboard;
 mod list;
 mod logs;
 mod object;
+mod page;
 mod report;
 mod schema;
 mod shell;
@@ -72,6 +73,7 @@ pub use object::{
     Related, RelatedObject, Section, SetParts, Span, Tone, TreeNode, TreeValue, Usage, Value,
     Vital,
 };
+pub use page::PageId;
 pub use report::{Fact, FactId, Hidden, OpenIssue, Report, SaveReport};
 pub use schema::SchemaQuery;
 pub use shell::{

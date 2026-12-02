@@ -1,0 +1,14 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// The page a webview window shows now, which a reload replaces with
+/// another. The page asks for its id once, before any other command, and
+/// names it in the `twigo-page` header of each, so that a command sent
+/// before a reload never lands in the page after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+pub struct PageId(pub u64);
+
+impl PageId {
+    /// The header of an invoke that names the page it comes from.
+    pub const HEADER: &str = "twigo-page";
+}

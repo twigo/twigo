@@ -1,6 +1,8 @@
 //! The commands the webview invokes. Each Tauri command takes its request as
 //! the `request` argument, a subscription also its channel as `channel`, and
-//! returns `Result<Response, IpcError>`.
+//! returns `Result<Response, IpcError>`. Every invoke names the page it comes
+//! from in the [`PageId::HEADER`], which a command bound to a page answers
+//! `window.gone` for unless it names the page its window shows now.
 
 use ts_rs::TS;
 
@@ -10,8 +12,8 @@ use crate::{
     DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, Forward, ForwardEvent,
     ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, IpcError, KeyboardLayout,
     KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, LogBatch, NewTerminal,
-    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, Plan,
-    PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport,
+    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
+    Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport,
     SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
     SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage,
     ShellPod, ShellResize, Space, StartForward, StateEntry, StateSnapshot, SubscriptionId,
@@ -24,6 +26,17 @@ pub trait Command {
     type Response: TS + 'static;
     /// What the command's channel carries; `()` when it has none.
     type Message: TS + 'static;
+}
+
+/// The id of the page the webview shows now, which the page asks for once,
+/// before any other command.
+pub struct PageIdGet;
+
+impl Command for PageIdGet {
+    const NAME: &'static str = "page_id";
+    type Request = ();
+    type Response = PageId;
+    type Message = ();
 }
 
 pub struct SpacesList;

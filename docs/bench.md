@@ -65,7 +65,7 @@ Nothing of it ships.
   A bench build refuses to start without `TWIGO_BENCH`, and its driver stops at once without `TWIGO_BENCH_SESSIONS`.
 - **The webview.**
   `vite build --mode bench` builds `apps/desktop/bench`, an entry of its own, into `apps/desktop/dist-bench`; the shipping build never sees it.
-  It boots the workbench as `src/main.tsx` does, on `tauriBackend`, through a probe that stamps every list batch with `performance.now()` on arrival, before the view applies it.
+  It boots the workbench as `src/main.tsx` does, on `createTauriBackend()`, through a probe that stamps every list batch with `performance.now()` on arrival, before the view applies it.
   Until M1 step 7 it ran on the mock backend, whose numbers the [first results](#results-at-5k-pods-on-the-mock) keep.
 - **The configuration.**
   `src-tauri/tauri.bench.conf.json` points the build at that entry and gives the app the identifier `io.twigo.ide.bench`, so a run neither hands over to the user's Twigo through the single-instance lock nor reads or writes its window state; the harness deletes the bench app's window state before each run.

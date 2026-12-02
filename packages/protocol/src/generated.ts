@@ -1563,6 +1563,14 @@ stdin: boolean, } | { "state": "failed", error: IpcError, };
 export type Overview = { header: Header, sections: Array<Section>, };
 
 /**
+ * The page a webview window shows now, which a reload replaces with
+ * another. The page asks for its id once, before any other command, and
+ * names it in the `twigo-page` header of each, so that a command sent
+ * before a reload never lands in the page after it.
+ */
+export type PageId = number;
+
+/**
  * What one part reads. A webview that meets a kind it does not know
  * counts the part without naming it.
  */
@@ -2373,6 +2381,7 @@ export type Window = {
 start: number, ids: Array<RowId>, };
 
 export type Commands = {
+  page_id: { request: null; response: PageId; message: null };
   spaces_list: { request: null; response: Array<Space>; message: null };
   contexts_watch: { request: null; response: Catalog; message: Catalog };
   context_relock: { request: string; response: null; message: null };

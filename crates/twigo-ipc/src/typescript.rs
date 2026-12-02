@@ -13,10 +13,11 @@ use crate::command::{
     KeyboardLayoutWatch, KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck, ListSetView,
     ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet, LogReveal, LogsAck, LogsClose,
     LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, NamespacesList, ObjectAck,
-    ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue,
-    ReportProblem, ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge, ShellClose,
-    ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput,
-    ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen,
+    ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, PageIdGet, ProblemsWatch,
+    ReportOpenIssue, ReportProblem, ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge,
+    ShellClose, ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen,
+    ShellSendInput, ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate,
+    UrlOpen,
 };
 use crate::{ErrorCode, ShellEvent};
 
@@ -29,6 +30,7 @@ pub fn typescript() -> String {
         declarations: BTreeMap::new(),
         commands: String::new(),
     };
+    module.command::<PageIdGet>();
     module.command::<SpacesList>();
     module.command::<ContextsWatch>();
     module.command::<ContextRelock>();

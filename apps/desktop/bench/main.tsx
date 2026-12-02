@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { registerKube } from "@twigo/kube";
-import { tauriBackend, toIpcError } from "@twigo/protocol";
+import { createTauriBackend, toIpcError } from "@twigo/protocol";
 import {
   createWorkbench,
   platformOf,
@@ -127,7 +127,7 @@ function failed(name: "failure" | "sessions-failure") {
 
 async function run(container: HTMLElement) {
   const target = await invoke<Target>("plugin:twigo-bench|setup");
-  const probe = new Probe(tauriBackend);
+  const probe = new Probe(createTauriBackend());
   const workbench = await createWorkbench(
     probe.backend,
     platformOf(navigator.userAgent),

@@ -216,4 +216,4 @@ export {
   ShellSession,
   type ShellOutput,
 } from "./shell";
-export { tauriBackend } from "./tauri";
+export { createTauriBackend } from "./tauri";

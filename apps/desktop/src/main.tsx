@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { isTauri } from "@tauri-apps/api/core";
 import { registerKube } from "@twigo/kube";
-import { tauriBackend, toIpcError, type Backend } from "@twigo/protocol";
+import { createTauriBackend, toIpcError, type Backend } from "@twigo/protocol";
 import { createWorkbench, platformOf, WorkbenchView } from "@twigo/workbench";
 import { StartupFailure } from "./App";
 import { logWebviewErrors } from "./diagnostics";
@@ -47,7 +47,7 @@ async function start(backend: Backend) {
   return <WorkbenchView workbench={workbench} />;
 }
 
-const backend = mocked ? await browserBackend() : tauriBackend;
+const backend = mocked ? await browserBackend() : createTauriBackend();
 const log = logWebviewErrors(backend);
 
 const view = await start(backend).catch((error: unknown) => {

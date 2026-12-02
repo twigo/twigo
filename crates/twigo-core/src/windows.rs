@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::view::Shape;
 use twigo_ipc::{
-    Ack, DownloadLogs, ErrorCode, GetValues, IpcError, OpenShell, SetLogSource, SetLogView,
+    Ack, DownloadLogs, ErrorCode, GetValues, IpcError, OpenShell, PageId, SetLogSource, SetLogView,
     SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellInput, ShellResize,
     SubscriptionId,
 };
@@ -58,7 +58,7 @@ pub struct Window {
 /// no other page has, and whether it has ended.
 #[derive(Clone)]
 pub(crate) struct WindowId {
-    number: u64,
+    number: PageId,
     /// Set at its end, under its page's lock.
     ended: Arc<AtomicBool>,
 }
@@ -179,12 +179,29 @@ impl Windows {
         self.core.set_focused(!labels.is_empty());
     }
 
-    /// The page the window `label` shows now.
-    pub fn current(&self, label: &str) -> Result<Arc<Window>, IpcError> {
-        self.core.pages.labels().get(label).cloned().ok_or_else(|| {
+    /// The id of the page the window `label` shows now, which the page names
+    /// in every command it sends.
+    pub fn page_id(&self, label: &str) -> Result<PageId, IpcError> {
+        let pages = self.core.pages.labels();
+        let page = pages.get(label).ok_or_else(|| {
             IpcError::new(
                 ErrorCode::WindowGone,
                 format!("the window {label} shows no page"),
+            )
+        })?;
+        Ok(page.id.number)
+    }
+
+    /// The page the window `label` shows now, where a command lands only if
+    /// it names that page: one sent before a reload or as the window closed
+    /// finds it gone.
+    pub fn page(&self, label: &str, id: PageId) -> Result<Arc<Window>, IpcError> {
+        let pages = self.core.pages.labels();
+        let page = pages.get(label).filter(|page| page.id.number == id);
+        page.cloned().ok_or_else(|| {
+            IpcError::new(
+                ErrorCode::WindowGone,
+                format!("the window {label} no longer shows the page {}", id.0),
             )
         })
     }
@@ -203,7 +220,7 @@ impl Pages {
     /// A new page, which no other page shares an item id with.
     pub(crate) fn page(&self) -> Arc<Window> {
         let id = WindowId {
-            number: self.numbers.fetch_add(1, Ordering::Relaxed),
+            number: PageId(self.numbers.fetch_add(1, Ordering::Relaxed)),
             ended: Arc::default(),
         };
         Arc::new_cyclic(|this| Window {
