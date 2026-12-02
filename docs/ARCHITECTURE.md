@@ -192,6 +192,7 @@ The hook of `twigo-log` records every panic first (4.10).
 - **The login shell's environment** is resolved by `Core::start` too, beside the duties, under `twigo_panic::contain` and not as a duty, since a resolution runs once and again only when the person retries (6.1).
   A resolution that panics leaves Twigo's own environment with `internal.panic`, as one that fails leaves it with its reason, so the catalog follows that environment's sources and Retry resolves again.
 - **An item**, a list, an open object or Helm release, a logs tab, a pod shell, a terminal or a forward, ends where it panicked and is not started again: its owner sends the end the item already has, with the code `internal.panic`, which is a list's last batch in the state `error`, an object's, a release's or a logs tab's error, `Failed` for a shell or a terminal, and `failed` for a forward, which the person can resume.
+  A list, an open object or release and a logs tab run on the flush kernel (3.5), which sends that end numbered one after the last batch it sent.
   A logs tab's download asked of a session that panicked answers `internal.panic`.
   A Helm revision's decode runs on the blocking pool as an item of its own, so a release Secret that panics it marks its own row or revision with `internal.panic`, and the list or the release goes on.
   A hub upstream that panicked ends `Failed`, so the next list that holds it starts it, and a store a panic poisoned is emptied before that.
@@ -664,8 +665,13 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   - a delete wins;
   - add followed by delete sends nothing;
   - add followed by modify is sent as add.
-- One task per subscription flushes on a tokio interval (`MissedTickBehavior::Skip`) that each batch restarts, so 50 ms after its last batch, or sooner when the window or the view changes.
+- One flush kernel, `twigo_cache::flush`, runs every item that sends batches with flow control: a list, a logs tab, an open object and an open release.
+  An item supplies only what is its own: how it takes what the webview asks, the batch it builds for a number, its own events and the end it sends when it panics.
+- One task per item flushes on a tokio interval (`MissedTickBehavior::Skip`) that each batch restarts, so 50 ms after its last batch, or sooner when the item moves: a list's window or view changes, a logs tab's window changes.
+  An open object's or release's change of parts goes out on the next tick.
   The interval waits while a batch is unacknowledged, so a hidden window wakes nothing, and an ack later than the tick flushes at once.
+  A logs tab is the one exception: to drain its streams into its bounded buffer it ticks every 50 ms, a batch neither restarting its interval nor stopping it, so lines enter the buffer however often its window moves.
+  It sends nothing before the ack, after which it sends at the next tick, or at once when its window moved meanwhile.
   A tick with nothing unacknowledged that finds nothing changed, a hidden window's too, drains the parts and the metrics and computes no batch: the view computes one only when its rows, window, shape, samples or the metrics' state changed since the last, or its status or parts differ from those it sent; an open object parses its JSON when it changes, not on each tick.
   A window or a view (3.4) that changes while a batch waits for its ack goes out with the ack, not on the next tick.
 - **Credit-based flow control.**
