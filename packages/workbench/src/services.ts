@@ -28,6 +28,7 @@ import { SpaceStatus } from "./spaces/status";
 import { Spaces } from "./spaces/store";
 import { StateStore } from "./state/store";
 import { Views } from "./views/registry";
+import { newest, Watch } from "./watch";
 import { registerCore } from "./core";
 import { Zoom } from "./zoom";
 
@@ -204,25 +205,20 @@ export async function createWorkbench(
   platform: Platform,
   frames: Frames,
 ): Promise<Workbench> {
-  // Tauri sends channel messages apart from the command's response, so a
-  // change may arrive first; the watch reads the layout as it subscribes, so
-  // such a change is the newer layout.
-  const target: { workbench?: Workbench; early?: KeyboardLayout } = {};
-  const layout = await backend.subscribe(
-    "keyboard_layout_watch",
-    null,
-    (next) => {
-      if (target.workbench) target.workbench.keybindings.setLayout(next);
-      else target.early = next;
-    },
-  );
+  const target: { workbench?: Workbench } = {};
   const state = await StateStore.load(backend, (error) => {
     target.workbench?.report(error);
   });
+  const layout = new Watch<KeyboardLayout>(
+    (on) => backend.subscribe("keyboard_layout_watch", null, on),
+    (next) => {
+      target.workbench?.keybindings.setLayout(next);
+    },
+  );
   const workbench = new Workbench(
     backend,
     platform,
-    target.early ?? layout,
+    newest(await layout.start()),
     state,
     frames,
   );

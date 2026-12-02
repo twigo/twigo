@@ -4,7 +4,10 @@ import type {
   ForwardEvent,
   ForwardId,
 } from "@twigo/protocol";
-import { Changes } from "@twigo/workbench";
+import { Changes, Watch } from "@twigo/workbench";
+
+const idOf = (event: ForwardEvent): ForwardId =>
+  event.event === "changed" ? event.forward.id : event.id;
 
 /**
  * The port-forwards of every space, as the core keeps them (ARCHITECTURE
@@ -14,8 +17,6 @@ import { Changes } from "@twigo/workbench";
 export class Forwards {
   readonly changes = new Changes();
   readonly #byId = new Map<ForwardId, Forward>();
-  /** The forwards an event told of before the watch answered, which are newer than its list. */
-  readonly #told = new Set<ForwardId>();
   readonly #settling = new Map<
     ForwardId,
     Set<(forward: Forward | undefined) => void>
@@ -87,19 +88,18 @@ export class Forwards {
 
   /** Follows the core's forwards; a later watch of the window replaces this one. */
   async watch(): Promise<void> {
-    const first = await this.backend.subscribe(
-      "forwards_watch",
-      null,
+    const watch = new Watch<readonly Forward[], ForwardEvent>(
+      (on) => this.backend.subscribe("forwards_watch", null, on),
       (event) => {
         this.#apply(event);
       },
     );
-    // Tauri sends channel messages apart from the command's response, so an
-    // event may arrive first; it is newer than the list.
-    for (const forward of first) {
-      if (!this.#told.has(forward.id)) this.#byId.set(forward.id, forward);
+    const { snapshot, early } = await watch.start();
+    for (const event of early) this.#apply(event);
+    const told = new Set(early.map(idOf));
+    for (const forward of snapshot) {
+      if (!told.has(forward.id)) this.#byId.set(forward.id, forward);
     }
-    this.#told.clear();
     this.#loaded = true;
     this.#changed();
   }
@@ -121,8 +121,7 @@ export class Forwards {
   }
 
   #apply(event: ForwardEvent): void {
-    const id = event.event === "changed" ? event.forward.id : event.id;
-    if (!this.#loaded) this.#told.add(id);
+    const id = idOf(event);
     if (event.event === "changed") this.#byId.set(id, event.forward);
     else {
       this.#reselect(id);

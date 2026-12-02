@@ -228,6 +228,9 @@ One core process serves every window.
 A window's page is a `Window` of the core (`crates/twigo-core/src/windows.rs`): a reload ends it and the next page is a new one, as closing the window ends it ([decision](decisions/windows.md)).
 It owns what the page asked for: its items, the lists, open objects and releases, logs sessions, shells and terminals, in one table whose ids come from one counter, so no id names two items; its plans and previews; and its followers, one of each kind, the later follow in place of the one before whatever order the steps of two follows come in: of the asks, the terminals' offers, the forwards, the contexts, Twigo's own problems, a context's credentials, a space's resources, the login shell's environment and the keyboard layout.
 Each follower is a `Core::follow_*` that takes the page and a sink, answers the value now where its command does, and keeps what sends each change in the page's slot of its kind, so the shell keeps nothing per window: its handlers bind a channel to a sink.
+The webview follows each but the asks and a space's resources, which answer null and still subscribe by hand, through one `Watch` (`packages/workbench/src/watch.ts`).
+A channel's messages come apart from the command's response, so what arrives before the answer is newer than it and is handed over with it, and what arrives after goes to the service's handler.
+A follower that Rust cannot stop is closed in the webview, which then hears no more of it; one whose answer failed is not closed, since Rust keeps it, and the handler hears what its channel sends.
 The keyboard layout's watch needs the main thread only to start, so `setup` starts it and hands it to `Core::new`, and a watch that could not start answers why.
 The network's watch the core starts itself: `setup` hands `Core::start` the function `twigo_netmon::Watch::start`, which the core calls.
 So a page reaches only its own, and a plan runs only from the page that made it (5.1).

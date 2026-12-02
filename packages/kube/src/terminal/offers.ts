@@ -7,7 +7,7 @@ import {
   type KubeconfigOfferId,
   type SubscriptionId,
 } from "@twigo/protocol";
-import { Changes } from "@twigo/workbench";
+import { Changes, Watch } from "@twigo/workbench";
 
 const NONE: readonly string[] = [];
 
@@ -23,8 +23,6 @@ export class KubeconfigOffers {
   #offers: readonly KubeconfigOffer[] = [];
   readonly #answering = new Set<KubeconfigOfferId>();
   readonly #direct = new Map<SubscriptionId, readonly string[]>();
-  /** The ids that events told of before the response to the watch, which is older than they are. */
-  #early: Set<KubeconfigOfferId> | undefined = new Set();
 
   constructor(
     private readonly backend: Backend,
@@ -47,16 +45,24 @@ export class KubeconfigOffers {
 
   /** Follows the core; it answers with the offers that wait, and a later watch of the window replaces this one. */
   async watch(): Promise<void> {
-    const waiting = await this.backend.subscribe(
-      "kubeconfig_offers_watch",
-      null,
+    const watch = new Watch<readonly KubeconfigOffer[], KubeconfigOfferEvent>(
+      (on) => this.backend.subscribe("kubeconfig_offers_watch", null, on),
       (event) => {
         this.#told(event);
       },
     );
-    const early = this.#early;
-    this.#early = undefined;
-    const rest = waiting.filter(({ id }) => !early?.has(id));
+    const { snapshot, early } = await watch.start();
+    for (const event of early) this.#told(event);
+    const told = new Set(
+      early.flatMap((event) =>
+        event.event === "offered"
+          ? [event.offer.id]
+          : event.event === "withdrawn"
+            ? [event.id]
+            : [],
+      ),
+    );
+    const rest = snapshot.filter(({ id }) => !told.has(id));
     if (rest.length > 0) {
       this.#offers = [...rest, ...this.#offers];
       this.changes.emit();
@@ -100,7 +106,6 @@ export class KubeconfigOffers {
       this.changes.emit();
       return;
     }
-    this.#early?.add(event.event === "offered" ? event.offer.id : event.id);
     if (event.event === "withdrawn") {
       this.#remove(event.id);
       return;

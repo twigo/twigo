@@ -1,6 +1,7 @@
 import type { Backend, ShellEnvironment } from "@twigo/protocol";
 import { Changes } from "./changes";
 import type { ContextKeys } from "./contextkey/service";
+import { newest, Watch } from "./watch";
 
 /**
  * Where the login shell's environment stands, as Rust reports it
@@ -38,17 +39,13 @@ export class ShellEnvironmentStatus {
   }
 
   async watch(): Promise<void> {
-    // A change sent before the answer is newer than the answer.
-    const early = { changed: false };
-    const answer = await this.backend.subscribe(
-      "shell_environment_watch",
-      null,
+    const watch = new Watch<ShellEnvironment>(
+      (on) => this.backend.subscribe("shell_environment_watch", null, on),
       (next) => {
-        early.changed = true;
         this.#set(next);
       },
     );
-    if (!early.changed) this.#set(answer);
+    this.#set(newest(await watch.start()));
   }
 
   async retry(): Promise<void> {

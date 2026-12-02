@@ -1,0 +1,19 @@
+import { expect, test, vi } from "vitest";
+import type { Backend } from "@twigo/protocol";
+import { ContextKeys } from "./contextkey/service";
+import { ShellEnvironmentStatus } from "./environment";
+
+test("a change that arrives before the answer is the newer state", async () => {
+  const backend = {
+    invoke: vi.fn(),
+    subscribe: vi.fn(
+      (_command: string, _request: unknown, on: (next: unknown) => void) => {
+        on({ state: "resolved" });
+        return Promise.resolve({ state: "resolving" });
+      },
+    ),
+  } as unknown as Backend;
+  const status = new ShellEnvironmentStatus(backend, new ContextKeys());
+  await status.watch();
+  expect(status.current).toEqual({ state: "resolved" });
+});

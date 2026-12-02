@@ -1,5 +1,6 @@
 import type { Backend } from "@twigo/protocol";
 import type { ErrorLike } from "../errors";
+import { newest, Watch } from "../watch";
 
 /**
  * What Twigo's own files could not do, as Rust lists it (ARCHITECTURE 4.10):
@@ -7,7 +8,6 @@ import type { ErrorLike } from "../errors";
  */
 export class Problems {
   #list: readonly ErrorLike[] = [];
-  #listed = false;
 
   /** `announce` is told of each problem whose code the list did not hold before, `cleared` of each code it holds no more, so a problem that returns is told again. */
   constructor(
@@ -21,22 +21,18 @@ export class Problems {
   }
 
   async watch(): Promise<void> {
-    const first = await this.backend.subscribe(
-      "problems_watch",
-      null,
+    const watch = new Watch<readonly ErrorLike[]>(
+      (on) => this.backend.subscribe("problems_watch", null, on),
       (next) => {
         this.#set(next);
       },
     );
-    // Tauri sends channel messages apart from the command's response, so a
-    // change may arrive first; it is the newer list.
-    if (!this.#listed) this.#set(first);
+    this.#set(newest(await watch.start()));
   }
 
   #set(list: readonly ErrorLike[]): void {
     const before = new Set(this.#list.map(({ code }) => code));
     const now = new Set(list.map(({ code }) => code));
-    this.#listed = true;
     this.#list = list;
     for (const problem of list) {
       if (!before.has(problem.code)) this.announce(problem);
