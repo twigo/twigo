@@ -7,6 +7,7 @@ use twigo_ipc::{
     ReleaseParts, ValueStep,
 };
 
+use crate::bus::Acts;
 use crate::helm::testing::{self, Over};
 
 const OVERVIEW: ReleaseParts = ReleaseParts {
@@ -223,15 +224,20 @@ async fn a_reveal_asks_for_a_confirmation_outside_read_write() {
         (Mode::ReadWrite, Friction::AtOnce),
     ] {
         let planned = super::reveal_helm(&over.core, "main", id, 1, HelmPart::Notes).unwrap();
+        let Acts::OnContext(on) = &planned.acts else {
+            panic!("a Reveal acts on its context");
+        };
         let access = ContextAccess {
             mode,
             source: ModeSource::User { overrides: None },
             environment: None,
             unlocked_until: None,
         };
-        let ticket = over.core.bus.ticket("main");
-        let plan = over.core.bus.keep(ticket, planned, |_| access).unwrap();
-        assert_eq!(plan.friction, friction, "{mode:?}");
+        assert_eq!(
+            twigo_policy::friction::friction(&on.risk, &on.context, &access),
+            friction,
+            "{mode:?}"
+        );
     }
 }
 

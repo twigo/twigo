@@ -12,18 +12,19 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
-    Affected, ContextAccess, ErrorCode, Friction, IpcError, OperationEvent, Plan, PlanContext,
-    PlanId, PreviewId, SubscriptionId,
+    Affected, ContextAccess, ErrorCode, Execute, Friction, IpcError, OperationEvent, Plan,
+    PlanContext, PlanId, PreviewId, SubscriptionId,
 };
-use twigo_policy::friction::{self, Risk};
-use twigo_policy::{Attributes, Connection, PlannedChange};
+use twigo_policy::friction::{self, Risk, covers};
+use twigo_policy::{Actor, Attributes, Connection, Entry as Line, On, PlannedChange, Policy, Why};
 
-use crate::actions::Prepared;
-use crate::actions::undo::Revert;
+use crate::actions::undo::{Revert, Undos};
+use crate::actions::{self, Prepared};
 
 /// The object previews are of, by what a request names, as a manifest's
 /// resource is known only once discovery answers, and that may fail.
@@ -269,10 +270,13 @@ enum Entry {
 }
 
 /// Every window's plans, keyed by the window and the plan, so a window runs
-/// only its own and a reload drops its own.
-#[derive(Default)]
+/// only its own and a reload drops its own, and what keeps and runs them:
+/// the policy, which decides on each and records them in the audit log, and
+/// each space's undo.
 pub(crate) struct Bus {
     inner: Mutex<Inner>,
+    policy: Arc<Policy>,
+    undos: Arc<Undos>,
 }
 
 #[derive(Default)]
@@ -304,6 +308,14 @@ pub(crate) struct Ticket {
 }
 
 impl Bus {
+    pub(crate) fn new(policy: Arc<Policy>, undos: Arc<Undos>) -> Self {
+        Self {
+            inner: Mutex::default(),
+            policy,
+            undos,
+        }
+    }
+
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().expect("bus lock")
     }
@@ -320,18 +332,16 @@ impl Bus {
         }
     }
 
-    /// Keeps a plan to run, with the friction it asks for: on its context,
-    /// what its risk asks for there, where it lets through what `access`
-    /// says of it now.
-    pub(crate) fn keep(
-        &self,
-        ticket: Ticket,
-        planned: Planned,
-        access: impl FnOnce(&str) -> ContextAccess,
-    ) -> Result<Plan, IpcError> {
+    /// Keeps a plan to run once the policy lets its whole list, which may
+    /// hold writes its reads added, with the friction it asks for: on its
+    /// context, what its risk asks for in what the context lets through now.
+    pub(crate) fn keep(&self, ticket: Ticket, planned: Planned) -> Result<Plan, IpcError> {
+        if let Acts::OnContext(on) = &planned.acts {
+            self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
+        }
         let (context, friction) = match &planned.acts {
             Acts::OnContext(on) => {
-                let access = access(&on.context);
+                let access = self.policy.access(&on.context);
                 let friction = friction::friction(&on.risk, &on.context, &access);
                 let context = PlanContext {
                     name: on.context.clone(),
@@ -538,6 +548,217 @@ impl Bus {
             }
         }
     }
+
+    /// Runs a plan once its friction is met, whose events go through `send`;
+    /// a run that sends goes in a task of its own, so this needs the runtime.
+    pub(crate) fn execute(
+        self: &Arc<Self>,
+        window: &str,
+        request: Execute,
+        send: impl FnMut(OperationEvent) -> bool + Send + 'static,
+    ) -> Result<(), IpcError> {
+        let (waiting, ticket) = self.take(window, request.plan)?;
+        let Waiting {
+            planned,
+            friction: planned_friction,
+            since,
+        } = *waiting;
+        let on = match planned.acts {
+            Acts::OnContext(on) => *on,
+            Acts::StartsOver { done, .. } => {
+                met(&planned_friction, since, request.typed.as_deref())?;
+                self.start_over(&planned_friction)?;
+                done_at_once(send, done);
+                return Ok(());
+            }
+        };
+        let access = self.stands(&on, planned.command, &planned.target, &planned_friction)?;
+        met(&planned_friction, since, request.typed.as_deref())?;
+        self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
+        let OnContext {
+            context,
+            connection,
+            space,
+            run,
+            ..
+        } = on;
+        let run = match run {
+            Run::Sends(run) => run,
+            Run::Protects { change, done } => {
+                self.protect(&context, &change, &planned_friction)?;
+                done_at_once(send, done);
+                return Ok(());
+            }
+        };
+
+        let (progress, stop) = Progress::new(send);
+        self.run(ticket, request.plan, stop)?;
+        self.policy.audit().record(&Line::Confirmed {
+            context: &context,
+            command: planned.command,
+            target: &planned.target,
+            mode: access.mode,
+            friction: &planned_friction,
+        });
+        let (bus, window) = (Arc::clone(self), window.to_owned());
+        let (command, target) = (planned.command, planned.target);
+        let ticket = space.as_deref().map(|space| self.undos.started(space));
+        tokio::spawn(async move {
+            // A panic ends the plan as failed here, with the undo and the bus
+            // entry freed. A plan is never retried: a write must not go out
+            // twice.
+            let ended = twigo_panic::contain("plan run", run(progress.clone()))
+                .await
+                .unwrap_or_else(|_| Err(IpcError::panicked("this run")));
+            let undo_until = space.zip(ticket).and_then(|(space, ticket)| {
+                let revert = ended.as_ref().ok().and_then(Finished::revert);
+                bus.undos
+                    .ended(&space, ticket, revert.map(|revert| (revert, connection)))
+            });
+            let (event, outcome, message, codes) = match ended {
+                Ok(finished) => {
+                    let (event, outcome, message, codes) = finished.told(undo_until);
+                    (event, outcome, Some(message), codes)
+                }
+                Err(error) => {
+                    let code = error.code;
+                    (OperationEvent::Failed { error }, "failed", None, vec![code])
+                }
+            };
+            if let Some(code) = codes.first() {
+                tracing::info!(%context, command, outcome, %code, "a command ended in error");
+            }
+            bus.policy.audit().record(&Line::Ended {
+                context: &context,
+                command,
+                target: &target,
+                outcome,
+                message: message.as_deref(),
+                codes: &codes,
+            });
+            progress.tell(event);
+            bus.ended(&window, request.plan);
+        });
+        Ok(())
+    }
+
+    /// What a plan's context lets through now, as `on` runs there: refused
+    /// where it names another cluster than when the plan was made, or asks
+    /// for more than `planned_friction` now, which the audit log records.
+    fn stands(
+        &self,
+        on: &OnContext,
+        command: &str,
+        target: &str,
+        planned_friction: &Friction,
+    ) -> Result<ContextAccess, IpcError> {
+        let context = &on.context;
+        if self.policy.connection(context) != on.connection {
+            return Err(IpcError::new(
+                ErrorCode::ActionClusterChanged,
+                format!(
+                    "{context} names another cluster now than when Twigo asked, so it sent nothing"
+                ),
+            ));
+        }
+        let access = self.policy.access(context);
+        let asked = friction::friction(&on.risk, context, &access);
+        if !covers(planned_friction, &asked) {
+            self.policy.audit().record(&Line::Refused {
+                on: Some(On {
+                    context,
+                    mode: access.mode,
+                    source: &access.source,
+                }),
+                command,
+                target,
+                why: Why::Friction {
+                    planned: planned_friction,
+                    now: &asked,
+                },
+            });
+            return Err(IpcError::new(
+                ErrorCode::ActionModeChanged,
+                format!(
+                    "{context} is {} now, which asks for more than you confirmed, so Twigo sent nothing",
+                    access.mode.name()
+                ),
+            ));
+        }
+        Ok(access)
+    }
+
+    /// Starts over from the person's protection file as a person confirmed
+    /// through `friction`; the policy records it in the audit log, in place
+    /// of the bus's lines.
+    fn start_over(&self, friction: &Friction) -> Result<(), IpcError> {
+        self.policy
+            .start_over(friction)
+            .map_err(|error| actions::start_over_refused(&self.policy, &error))
+    }
+
+    /// Makes a change of protection a person confirmed through `friction`,
+    /// while the context stands as it was planned; the policy keeps it and
+    /// records it in the audit log, in place of the bus's lines.
+    fn protect(
+        &self,
+        context: &str,
+        change: &PlannedChange,
+        friction: &Friction,
+    ) -> Result<(), IpcError> {
+        self.policy
+            .change(context, change, friction)
+            .map_err(|error| actions::refused(&self.policy, context, change.change, &error))
+    }
+
+    /// Whether the UI may send `writes` on `context` now. A command the gate
+    /// refuses leaves one `refused` line in the audit log, not one per write.
+    pub(crate) fn authorize(
+        &self,
+        context: &str,
+        command: &str,
+        target: &str,
+        writes: &[Attributes],
+    ) -> Result<(), IpcError> {
+        for write in writes {
+            if let Err(blocked) = self.policy.authorize(context, write, Actor::Ui) {
+                self.policy
+                    .audit()
+                    .gate_refused(context, command, target, &blocked);
+                return Err(IpcError::from(*blocked));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether the person went through `friction`, which a plan kept `since`:
+/// its countdown ended, or `typed` is its text.
+fn met(friction: &Friction, since: Instant, typed: Option<&str>) -> Result<(), IpcError> {
+    match friction {
+        Friction::Countdown { seconds }
+            if since.elapsed() < Duration::from_secs((*seconds).into()) =>
+        {
+            Err(IpcError::new(
+                ErrorCode::ConfirmCountdown,
+                "the countdown has not ended",
+            ))
+        }
+        Friction::Typed { text } if typed != Some(text.as_str()) => Err(IpcError::new(
+            ErrorCode::ConfirmNameMismatch,
+            format!("type {text} to confirm"),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Tells a plan that ran at once, as a change of protection does, that it is
+/// done, as `text` says.
+fn done_at_once(mut send: impl FnMut(OperationEvent) -> bool, text: String) {
+    send(OperationEvent::Done {
+        text,
+        undo_until: None,
+    });
 }
 
 #[cfg(test)]

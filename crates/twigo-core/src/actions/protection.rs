@@ -5,7 +5,7 @@
 
 use twigo_ipc::{ContextAccess, Environment, Friction, IpcError, LockSource, Mode, ModeSource};
 use twigo_policy::friction::{friction, keeps};
-use twigo_policy::{Change, Entry, On, Outlived, PlannedChange, Refused, UNLOCK, Why};
+use twigo_policy::{Change, Entry, On, Outlived, PlannedChange, Policy, Refused, UNLOCK, Why};
 
 use crate::bus::{self, Acts, OnContext, Planned};
 use crate::{Core, errors};
@@ -19,7 +19,7 @@ pub(crate) async fn protection(
     let planned = core
         .policy
         .plan(&context, change)
-        .map_err(|error| refused(core, &context, change, &error))?;
+        .map_err(|error| refused(&core.policy, &context, change, &error))?;
     let Words {
         question,
         confirm,
@@ -61,9 +61,9 @@ fn command(change: Change) -> &'static str {
 
 /// What the webview is told of a change the policy refused, once the audit
 /// log has it.
-pub(crate) fn refused(core: &Core, context: &str, change: Change, error: &Refused) -> IpcError {
-    let access = core.policy.access(context);
-    core.policy.audit().record(&Entry::Refused {
+pub(crate) fn refused(policy: &Policy, context: &str, change: Change, error: &Refused) -> IpcError {
+    let access = policy.access(context);
+    policy.audit().record(&Entry::Refused {
         on: Some(On {
             context,
             mode: access.mode,

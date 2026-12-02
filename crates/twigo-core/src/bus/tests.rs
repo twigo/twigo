@@ -88,11 +88,7 @@ fn on_context(planned: &mut Planned) -> &mut OnContext {
 async fn new_plan(core: &Core, window: &str, risk: Risk, runs: &Runs) -> twigo_ipc::Plan {
     core.catalog.contexts().await;
     let ticket = core.bus.ticket(window);
-    core.bus
-        .keep(ticket, planned(core, risk, runs), |context| {
-            core.policy.access(context)
-        })
-        .unwrap()
+    core.bus.keep(ticket, planned(core, risk, runs)).unwrap()
 }
 
 /// The events a run sends.
@@ -389,9 +385,7 @@ async fn a_plan_asked_for_by_a_page_that_reloaded_is_not_kept() {
     core.drop_window("main");
     let refused = core
         .bus
-        .keep(ticket, planned(&core, Risk::Lasting, &runs), |context| {
-            core.policy.access(context)
-        })
+        .keep(ticket, planned(&core, Risk::Lasting, &runs))
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Unavailable);
 }
@@ -809,8 +803,7 @@ async fn plan_started(
     let ticket = core.bus.ticket(window);
     let mut planned = planned(core, Risk::Reviewed, runs);
     on_context(&mut planned).previewed = Some((object.clone(), started));
-    core.bus
-        .keep(ticket, planned, |context| core.policy.access(context))
+    core.bus.keep(ticket, planned)
 }
 
 #[tokio::test]
@@ -2015,10 +2008,7 @@ async fn a_plan_whose_run_panics_ends_failed_with_its_line_and_is_not_kept() {
         })
     }));
     let ticket = core.bus.ticket("main");
-    let plan = core
-        .bus
-        .keep(ticket, planned, |context| core.policy.access(context))
-        .unwrap();
+    let plan = core.bus.keep(ticket, planned).unwrap();
     let (told, send) = events();
     let request = Execute {
         plan: plan.id,
@@ -2064,10 +2054,7 @@ async fn a_failed_command_leaves_its_code_and_none_of_the_server_s_words_in_the_
         })
     }));
     let ticket = core.bus.ticket("main");
-    let plan = core
-        .bus
-        .keep(ticket, planned, |context| core.policy.access(context))
-        .unwrap();
+    let plan = core.bus.keep(ticket, planned).unwrap();
     let (_told, send) = events();
     let request = Execute {
         plan: plan.id,

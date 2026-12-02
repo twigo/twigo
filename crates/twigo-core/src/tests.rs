@@ -8,7 +8,7 @@ use twigo_env::{Failure, Reason, ShellEnv, Status};
 
 use super::*;
 use crate::testing::TestCore;
-use twigo_ipc::{BlockReason, Environment, ErrorKind, Mode, ModeSource, Sort, ViewState};
+use twigo_ipc::{BlockReason, Environment, ErrorKind, Friction, Mode, ModeSource, Sort, ViewState};
 
 fn env(kubeconfig: &Path) -> Arc<ShellEnv> {
     Arc::new(ShellEnv::from_iter([(

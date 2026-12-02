@@ -5,7 +5,7 @@
 //! kubectl command.
 
 use twigo_ipc::IpcError;
-use twigo_policy::{Entry, Refused, StartOver, Why};
+use twigo_policy::{Entry, Policy, Refused, StartOver, Why};
 
 use crate::bus::{Acts, Planned};
 use crate::{Core, errors};
@@ -22,7 +22,7 @@ pub(crate) fn start_over(core: &Core) -> Result<Planned, IpcError> {
     } = core
         .policy
         .plan_start_over()
-        .map_err(|error| start_over_refused(core, &error))?;
+        .map_err(|error| start_over_refused(&core.policy, &error))?;
     let moves = match aside {
         Some(aside) => format!(
             "It moves {file}, which cannot be read ({reason}), to {aside}, in place of any file there."
@@ -51,11 +51,11 @@ pub(crate) fn start_over(core: &Core) -> Result<Planned, IpcError> {
 
 /// What the webview is told of a start over the policy refused, once the
 /// audit log has it.
-pub(crate) fn start_over_refused(core: &Core, error: &Refused) -> IpcError {
-    core.policy.audit().record(&Entry::Refused {
+pub(crate) fn start_over_refused(policy: &Policy, error: &Refused) -> IpcError {
+    policy.audit().record(&Entry::Refused {
         on: None,
         command: COMMAND,
-        target: &core.policy.protection_file(),
+        target: &policy.protection_file(),
         why: Why::from(error),
     });
     errors::refused(error)

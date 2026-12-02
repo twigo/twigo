@@ -30,11 +30,9 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::sync::watch;
-use tokio::time::Instant;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::discovery::{Followed, Followers, Resources};
 use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat};
@@ -44,12 +42,11 @@ use twigo_cache::view::{Shape, Spec};
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent, ClusterVersion,
-    CompareRevisions, ComparedRevisions, DownloadLogs, ErrorCode, Execute, Friction, GetValues,
-    IpcError, ListBatch, ListQuery, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
-    OpenShell, OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery,
-    SchemaQuery, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView,
-    SetWindow, ShellAck, ShellContainers, ShellInput, ShellPod, ShellResize, SubscriptionId,
-    ViewState,
+    CompareRevisions, ComparedRevisions, DownloadLogs, ErrorCode, Execute, GetValues, IpcError,
+    ListBatch, ListQuery, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease, OpenShell,
+    OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery,
+    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
+    ShellContainers, ShellInput, ShellPod, ShellResize, SubscriptionId, ViewState,
 };
 use twigo_kinds::Resource;
 use twigo_kube::client::{Actor, Clients, ProxyEnv};
@@ -60,15 +57,14 @@ use twigo_kube::kubeconfig;
 use twigo_kube::openapi;
 use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
-use twigo_policy::friction::{covers, friction};
-use twigo_policy::{Audit, Change, Entry, On, PlannedChange, Policy, Protection, Why};
+use twigo_policy::{Audit, Change, Policy, Protection};
 use twigo_sessions::logs::Session;
 pub use twigo_sessions::shell::Frame as ShellFrame;
 
 use actions::undo::Undos;
 use approvals::Approvals;
 pub use auth::AuthFollower;
-use bus::{Acts, Bus, Finished, OnContext, Progress, Run, Waiting};
+use bus::Bus;
 use catalog::Catalog;
 use connections::Connections;
 use forward::Forwards;
@@ -196,9 +192,11 @@ impl Core {
             .audited_by(Arc::clone(&policy))
             .supervised_by(reporter.clone());
         let approvals = Arc::new(Approvals::new(Arc::clone(&policy), catalog.subscribe()));
+        let undos = Arc::<Undos>::default();
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
         Arc::new_cyclic(|core| {
             let hub = hub(core.clone());
+            let bus = Arc::new(Bus::new(Arc::clone(&policy), Arc::clone(&undos)));
             Self {
                 this: core.clone(),
                 forwards: Forwards::new(Arc::clone(&policy), catalog.subscribe(), hub.clone()),
@@ -214,8 +212,8 @@ impl Core {
                 logs: Subscriptions::new("logs"),
                 shells: Subscriptions::new("shell"),
                 terminals: terminal::Terminals::new(data.join("terminals")),
-                bus: Arc::default(),
-                undos: Arc::default(),
+                bus,
+                undos,
                 openapi: openapi::Cache::new(cache.join("openapi")),
                 state,
                 catalog,
@@ -472,11 +470,7 @@ impl Core {
             }
             PlanRequest::StartOver => actions::start_over(self)?,
         };
-        if let Acts::OnContext(on) = &planned.acts {
-            self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
-        }
-        self.bus
-            .keep(ticket, planned, |context| self.policy.access(context))
+        self.bus.keep(ticket, planned)
     }
 
     /// Runs a plan once its friction is met, whose events go through `send`.
@@ -488,163 +482,7 @@ impl Core {
         request: Execute,
         send: impl FnMut(OperationEvent) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
-        let (waiting, ticket) = self.bus.take(window, request.plan)?;
-        let Waiting {
-            planned,
-            friction: planned_friction,
-            since,
-        } = *waiting;
-        let on = match planned.acts {
-            Acts::OnContext(on) => *on,
-            Acts::StartsOver { done, .. } => {
-                met(&planned_friction, since, request.typed.as_deref())?;
-                self.start_over(&planned_friction)?;
-                done_at_once(send, done);
-                return Ok(());
-            }
-        };
-        let access = self.stands(&on, planned.command, &planned.target, &planned_friction)?;
-        met(&planned_friction, since, request.typed.as_deref())?;
-        self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
-        let OnContext {
-            context,
-            connection,
-            space,
-            run,
-            ..
-        } = on;
-        let run = match run {
-            Run::Sends(run) => run,
-            Run::Protects { change, done } => {
-                self.protect(&context, &change, &planned_friction)?;
-                done_at_once(send, done);
-                return Ok(());
-            }
-        };
-
-        let (progress, stop) = Progress::new(send);
-        self.bus.run(ticket, request.plan, stop)?;
-        let audit = |entry: &Entry<'_>| self.policy.audit().record(entry);
-        audit(&Entry::Confirmed {
-            context: &context,
-            command: planned.command,
-            target: &planned.target,
-            mode: access.mode,
-            friction: &planned_friction,
-        });
-        let (bus, undos, policy, window) = (
-            Arc::clone(&self.bus),
-            Arc::clone(&self.undos),
-            Arc::clone(&self.policy),
-            window.to_owned(),
-        );
-        let (command, target) = (planned.command, planned.target);
-        let ticket = space.as_deref().map(|space| undos.started(space));
-        tokio::spawn(async move {
-            // A panic ends the plan as failed here, with the undo and the bus
-            // entry freed. A plan is never retried: a write must not go out
-            // twice.
-            let ended = twigo_panic::contain("plan run", run(progress.clone()))
-                .await
-                .unwrap_or_else(|_| Err(IpcError::panicked("this run")));
-            let undo_until = space.zip(ticket).and_then(|(space, ticket)| {
-                let revert = ended.as_ref().ok().and_then(Finished::revert);
-                undos.ended(&space, ticket, revert.map(|revert| (revert, connection)))
-            });
-            let (event, outcome, message, codes) = match ended {
-                Ok(finished) => {
-                    let (event, outcome, message, codes) = finished.told(undo_until);
-                    (event, outcome, Some(message), codes)
-                }
-                Err(error) => {
-                    let code = error.code;
-                    (OperationEvent::Failed { error }, "failed", None, vec![code])
-                }
-            };
-            if let Some(code) = codes.first() {
-                tracing::info!(%context, command, outcome, %code, "a command ended in error");
-            }
-            policy.audit().record(&Entry::Ended {
-                context: &context,
-                command,
-                target: &target,
-                outcome,
-                message: message.as_deref(),
-                codes: &codes,
-            });
-            progress.tell(event);
-            bus.ended(&window, request.plan);
-        });
-        Ok(())
-    }
-
-    /// What a plan's context lets through now, as `on` runs there: refused
-    /// where it names another cluster than when the plan was made, or asks
-    /// for more than `planned_friction` now, which the audit log records.
-    fn stands(
-        &self,
-        on: &OnContext,
-        command: &str,
-        target: &str,
-        planned_friction: &Friction,
-    ) -> Result<twigo_ipc::ContextAccess, IpcError> {
-        let context = &on.context;
-        if self.policy.connection(context) != on.connection {
-            return Err(IpcError::new(
-                ErrorCode::ActionClusterChanged,
-                format!(
-                    "{context} names another cluster now than when Twigo asked, so it sent nothing"
-                ),
-            ));
-        }
-        let access = self.policy.access(context);
-        let asked = friction(&on.risk, context, &access);
-        if !covers(planned_friction, &asked) {
-            self.policy.audit().record(&Entry::Refused {
-                on: Some(On {
-                    context,
-                    mode: access.mode,
-                    source: &access.source,
-                }),
-                command,
-                target,
-                why: Why::Friction {
-                    planned: planned_friction,
-                    now: &asked,
-                },
-            });
-            return Err(IpcError::new(
-                ErrorCode::ActionModeChanged,
-                format!(
-                    "{context} is {} now, which asks for more than you confirmed, so Twigo sent nothing",
-                    access.mode.name()
-                ),
-            ));
-        }
-        Ok(access)
-    }
-
-    /// Starts over from the person's protection file as a person confirmed
-    /// through `friction`; the policy records it in the audit log, in place
-    /// of the bus's lines.
-    fn start_over(&self, friction: &Friction) -> Result<(), IpcError> {
-        self.policy
-            .start_over(friction)
-            .map_err(|error| actions::start_over_refused(self, &error))
-    }
-
-    /// Makes a change of protection a person confirmed through `friction`,
-    /// while the context stands as it was planned; the policy keeps it and
-    /// records it in the audit log, in place of the bus's lines.
-    fn protect(
-        &self,
-        context: &str,
-        change: &PlannedChange,
-        friction: &Friction,
-    ) -> Result<(), IpcError> {
-        self.policy
-            .change(context, change, friction)
-            .map_err(|error| actions::refused(self, context, change.change, &error))
+        self.bus.execute(window, request, send)
     }
 
     /// Builds an edit's apply configuration and dry-runs it (ARCHITECTURE
@@ -687,18 +525,7 @@ impl Core {
         target: &str,
         writes: &[twigo_policy::Attributes],
     ) -> Result<(), IpcError> {
-        for write in writes {
-            if let Err(blocked) =
-                self.policy
-                    .authorize(context, write, twigo_kube::client::Actor::Ui)
-            {
-                self.policy
-                    .audit()
-                    .gate_refused(context, command, target, &blocked);
-                return Err(IpcError::from(*blocked));
-            }
-        }
-        Ok(())
+        self.bus.authorize(context, command, target, writes)
     }
 
     pub async fn cluster_version(&self, context: &str) -> Result<ClusterVersion, IpcError> {
@@ -1406,35 +1233,6 @@ impl Failures {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-}
-
-/// Whether the person went through `friction`, which a plan kept `since`:
-/// its countdown ended, or `typed` is its text.
-fn met(friction: &Friction, since: Instant, typed: Option<&str>) -> Result<(), IpcError> {
-    match friction {
-        Friction::Countdown { seconds }
-            if since.elapsed() < Duration::from_secs((*seconds).into()) =>
-        {
-            Err(IpcError::new(
-                ErrorCode::ConfirmCountdown,
-                "the countdown has not ended",
-            ))
-        }
-        Friction::Typed { text } if typed != Some(text.as_str()) => Err(IpcError::new(
-            ErrorCode::ConfirmNameMismatch,
-            format!("type {text} to confirm"),
-        )),
-        _ => Ok(()),
-    }
-}
-
-/// Tells a plan that ran at once, as a change of protection does, that it is
-/// done, as `text` says.
-fn done_at_once(mut send: impl FnMut(OperationEvent) -> bool, text: String) {
-    send(OperationEvent::Done {
-        text,
-        undo_until: None,
-    });
 }
 
 /// Why a read of the namespaces gave up: the last failure's cause when the
