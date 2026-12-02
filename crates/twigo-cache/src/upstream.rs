@@ -23,8 +23,9 @@ use jiff::Timestamp;
 use kube::client::Body;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
-use twigo_ipc::{ErrorCode, ErrorKind, IpcError, ViewState};
+use twigo_ipc::{ErrorCode, IpcError, ViewState};
 use twigo_kube::client::{Build, Clients, Waiting};
+use twigo_kube::errors::{Class, classify};
 
 use crate::cluster::{Cluster, REFUSED_FOR};
 use crate::decode::{Decode, DecodeError, Event};
@@ -62,22 +63,27 @@ pub type Connect = Arc<
         + Sync,
 >;
 
-/// Why a context's clients could not be had. No request has left Twigo by
-/// then, so the cluster has refused nothing.
+/// Why a context's clients could not be had, with the class a reader
+/// branches on: no request has left Twigo by then, so the cluster has refused
+/// nothing, and a plugin that is not trusted yet is a `Credential` that
+/// trusting it ends with nothing run.
 #[derive(Debug, Clone)]
-pub enum ConnectError {
-    /// The context's credential plugin is not trusted yet: trusting it ends
-    /// this, with nothing run.
-    Untrusted(IpcError),
-    /// Any other cause.
-    Other(IpcError),
+pub struct ConnectError {
+    error: IpcError,
+    class: Class,
 }
 
 impl ConnectError {
+    pub fn new(error: IpcError, class: Class) -> Self {
+        Self { error, class }
+    }
+
+    pub fn class(&self) -> Class {
+        self.class
+    }
+
     pub fn into_error(self) -> IpcError {
-        match self {
-            ConnectError::Untrusted(error) | ConnectError::Other(error) => error,
-        }
+        self.error
     }
 }
 
@@ -1002,21 +1008,17 @@ impl Failure {
 }
 
 pub(crate) fn failure(error: &kube::Error, verb: &str, resource: &str) -> Failure {
-    if twigo_kube::errors::no_credential(error) {
-        return Failure::Unauthorized;
-    }
-    if matches!(error, kube::Error::Api(status) if status.code == 410) {
-        return Failure::Gone;
-    }
-    let error = twigo_kube::errors::request(error);
-    match error.kind {
-        ErrorKind::Unavailable | ErrorKind::Timeout => Failure::Transient(error),
-        ErrorKind::Unauthorized => Failure::Unauthorized,
-        ErrorKind::Forbidden => Failure::Refused(ViewState::Forbidden {
+    match classify(error) {
+        Class::Credential { .. } => Failure::Unauthorized,
+        Class::Gone => Failure::Gone,
+        Class::Transient => Failure::Transient(twigo_kube::errors::request(error)),
+        Class::Forbidden => Failure::Refused(ViewState::Forbidden {
             verb: verb.to_owned(),
             resource: resource.to_owned(),
         }),
-        _ => Failure::Refused(ViewState::Error { error }),
+        Class::NotFound | Class::Blocked | Class::Refused => Failure::Refused(ViewState::Error {
+            error: twigo_kube::errors::request(error),
+        }),
     }
 }
 
@@ -1026,6 +1028,46 @@ mod tests {
 
     use super::*;
     use crate::table::Row;
+
+    #[test]
+    fn a_failure_goes_the_way_its_class_says() {
+        use twigo_kube::credentials::{CredentialError, RunError};
+
+        let api = |code| {
+            kube::Error::Api(Box::new(
+                kube::core::Status::failure("no", "Reason").with_code(code),
+            ))
+        };
+        assert!(matches!(failure(&api(410), "list", "pods"), Failure::Gone));
+        assert!(matches!(
+            failure(&api(401), "list", "pods"),
+            Failure::Unauthorized
+        ));
+        let slow = RunError::Timeout {
+            command: "aws".to_owned(),
+            after: std::time::Duration::from_secs(120),
+        };
+        let slow = kube::Error::Service(CredentialError::Run(slow).into());
+        assert!(matches!(
+            failure(&slow, "list", "pods"),
+            Failure::Unauthorized
+        ));
+        let Failure::Refused(forbidden) = failure(&api(403), "list", "pods") else {
+            panic!("a 403 is a refusal");
+        };
+        assert_eq!(
+            forbidden,
+            ViewState::Forbidden {
+                verb: "list".to_owned(),
+                resource: "pods".to_owned()
+            }
+        );
+        let Failure::Refused(ViewState::Error { error }) = failure(&api(404), "list", "pods")
+        else {
+            panic!("a 404 is a refusal");
+        };
+        assert_eq!(error.code, ErrorCode::ServerNotFound);
+    }
 
     #[test]
     fn a_gateways_503_with_a_json_body_is_a_wait_not_a_refusal() {

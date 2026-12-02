@@ -1870,10 +1870,13 @@ async fn an_all_namespaces_list_whose_context_has_no_clients_leaves_one_event_wi
     let events = twigo_log::capture();
     let connect: Connect = Arc::new(|_context| {
         Box::pin(async {
-            Err(ConnectError::Other(IpcError::new(
-                ErrorCode::ContextInvalid,
-                "the certificate-authority file is gone",
-            )))
+            Err(ConnectError::new(
+                IpcError::new(
+                    ErrorCode::ContextInvalid,
+                    "the certificate-authority file is gone",
+                ),
+                twigo_kube::errors::Class::Refused,
+            ))
         })
     });
     let hub = Hub::new(connect);

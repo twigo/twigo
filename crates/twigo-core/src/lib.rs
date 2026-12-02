@@ -55,6 +55,7 @@ use twigo_kinds::Resource;
 use twigo_kube::client::{Actor, Clients, ProxyEnv};
 use twigo_kube::credentials::{Exec, ExecError, OidcError, Provider, Registry, Source, Timeouts};
 use twigo_kube::discovery::Cache;
+use twigo_kube::errors::Class;
 use twigo_kube::kubeconfig;
 use twigo_kube::openapi;
 use twigo_netmon::Event;
@@ -1452,10 +1453,10 @@ fn connect(core: Weak<Core>) -> Connect {
         let core = core.clone();
         Box::pin(async move {
             let Some(core) = core.upgrade() else {
-                return Err(ConnectError::Other(IpcError::new(
-                    ErrorCode::AppQuitting,
-                    "Twigo is quitting".to_owned(),
-                )));
+                return Err(ConnectError::new(
+                    IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting".to_owned()),
+                    Class::Transient,
+                ));
             };
             core.clients(context.as_str())
                 .await

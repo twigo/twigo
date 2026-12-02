@@ -21,9 +21,10 @@ use futures::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 use kube::api::LogParams;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
-use twigo_cache::hub::{ConnectError, Hub, backoff};
-use twigo_ipc::{ErrorCode, ErrorKind, IpcError, LogSource, Since, StreamState};
+use twigo_cache::hub::{Hub, backoff};
+use twigo_ipc::{ErrorCode, IpcError, LogSource, Since, StreamState};
 use twigo_kube::client::{Clients, Waiting};
+use twigo_kube::errors::{Class, classify};
 
 use crate::logs::buffer::{Kind, Origin};
 use crate::logs::level::level;
@@ -158,7 +159,10 @@ enum Outcome {
     },
     /// The body broke, which says nothing of the instance.
     Broken,
-    Failed(IpcError),
+    Failed {
+        error: IpcError,
+        class: Class,
+    },
     /// The kubelet could not read the instance's log and said why in the
     /// body, after the zero-byte write that sends its headers
     /// (`GetKubeletContainerLogs`, kubernetes v1.37.0), as when it has
@@ -166,6 +170,15 @@ enum Outcome {
     Unreadable(IpcError),
     /// Rejected credentials: retrying would run a plugin by itself.
     Unauthorized(IpcError),
+}
+
+/// How a request or a connect that failed ends a read: rejected credentials
+/// stop it, anything else is waited out.
+fn refused(error: IpcError, class: Class) -> Outcome {
+    match class {
+        Class::Credential { .. } => Outcome::Unauthorized(error),
+        class => Outcome::Failed { error, class },
+    }
 }
 
 /// What the rest of an old instance's log held of the lines read.
@@ -417,7 +430,7 @@ impl Reader {
                     }
                     self.pause(pod).await;
                 }
-                Outcome::Failed(error) | Outcome::Unreadable(error) => {
+                Outcome::Failed { error, .. } | Outcome::Unreadable(error) => {
                     events
                         .send(Event::State(StreamState::Error { error }))
                         .await;
@@ -505,9 +518,10 @@ impl Reader {
                 }
                 // The kubelet's 400, that it has no previous instance, is
                 // final.
-                Outcome::Failed(error)
-                    if matches!(error.kind, ErrorKind::Unavailable | ErrorKind::Timeout) =>
-                {
+                Outcome::Failed {
+                    error,
+                    class: Class::Transient,
+                } => {
                     events
                         .send(Event::State(StreamState::Error { error }))
                         .await;
@@ -587,7 +601,7 @@ impl Reader {
                         .await;
                     return;
                 }
-                Outcome::Failed(error) => {
+                Outcome::Failed { error, .. } => {
                     events
                         .send(Event::State(StreamState::Error { error }))
                         .await;
@@ -630,8 +644,10 @@ impl Reader {
         events.send(Event::State(StreamState::Connecting)).await;
         let clients = match self.stream.hub.clients(&self.stream.context).await {
             Ok(clients) => clients,
-            Err(ConnectError::Untrusted(error)) => return Outcome::Unauthorized(error),
-            Err(cause) => return Outcome::Failed(cause.into_error()),
+            Err(cause) => {
+                let class = cause.class();
+                return refused(cause.into_error(), class);
+            }
         };
         self.read_over(&clients, kind, from, before, events).await
     }
@@ -663,10 +679,13 @@ impl Reader {
             match kube::core::Request::new(path).logs(&self.stream.origin.pod, &params) {
                 Ok(request) => request,
                 Err(error) => {
-                    return Outcome::Failed(IpcError::new(
-                        ErrorCode::InternalRequest,
-                        format!("could not build the log request: {error}"),
-                    ));
+                    return Outcome::Failed {
+                        error: IpcError::new(
+                            ErrorCode::InternalRequest,
+                            format!("could not build the log request: {error}"),
+                        ),
+                        class: Class::Refused,
+                    };
                 }
             };
         let (queued, mut waiting) = watch::channel(false);
@@ -705,16 +724,7 @@ impl Reader {
         };
         let lines = match opened {
             Ok(lines) => lines,
-            Err(error) if twigo_kube::errors::no_credential(&error) => {
-                return Outcome::Unauthorized(twigo_kube::errors::request(&error));
-            }
-            Err(error) => {
-                let error = twigo_kube::errors::request(&error);
-                if error.kind == ErrorKind::Unauthorized {
-                    return Outcome::Unauthorized(error);
-                }
-                return Outcome::Failed(error);
-            }
+            Err(error) => return refused(twigo_kube::errors::request(&error), classify(&error)),
         };
         events.send(Event::State(StreamState::Following)).await;
         let mut lines = std::pin::pin!(lines);
@@ -871,6 +881,7 @@ mod tests {
 
     use serde_json::json;
     use tokio_util::task::AbortOnDropHandle;
+    use twigo_ipc::ErrorKind;
 
     use super::resume::{SECOND, second};
     use super::*;

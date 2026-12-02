@@ -7,6 +7,7 @@ use tokio::time::{Instant, sleep, timeout};
 use twigo_ipc::{Discovered, ErrorCode, ErrorKind, IpcError};
 use twigo_kube::client::{Budgets, Clients};
 use twigo_kube::discovery::Cache;
+use twigo_kube::errors::Class;
 use twigo_kube::kubeconfig::Fingerprint;
 
 use super::*;
@@ -322,10 +323,13 @@ async fn a_stopped_follower_leaves_rebuilt_clients_to_the_next_one() {
 #[tokio::test(start_paused = true)]
 async fn an_untrusted_plugin_stops_the_follower() {
     let fake = fake();
-    let current = Arc::new(Mutex::new(Err(ConnectError::Untrusted(IpcError::new(
-        ErrorCode::CredentialsUntrusted,
-        "Twigo runs aws only once you trust it".to_owned(),
-    )))));
+    let current = Arc::new(Mutex::new(Err(ConnectError::new(
+        IpcError::new(
+            ErrorCode::CredentialsUntrusted,
+            "Twigo runs aws only once you trust it".to_owned(),
+        ),
+        Class::Credential { unanswered: false },
+    ))));
     let cache = tempfile::tempdir().unwrap();
     let mut follower = over(Hub::new(swapping(&current)), cache.path()).await;
     assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
@@ -349,10 +353,10 @@ async fn clients_that_cannot_be_built_fail_rather_than_show_the_last_server() {
 
     rebuild(
         &current,
-        Err(ConnectError::Other(IpcError::new(
-            ErrorCode::ConnectOther,
-            "no such file: ca.pem".to_owned(),
-        ))),
+        Err(ConnectError::new(
+            IpcError::new(ErrorCode::ConnectOther, "no such file: ca.pem".to_owned()),
+            Class::Refused,
+        )),
     );
     assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unavailable);
 }
@@ -404,10 +408,13 @@ async fn a_stopped_follower_restarts_once_its_kubeconfig_entry_changes() {
 #[tokio::test(start_paused = true)]
 async fn clients_refused_for_an_untrusted_plugin_come_once_the_entry_changes() {
     let fake = fake();
-    let current = Arc::new(Mutex::new(Err(ConnectError::Untrusted(IpcError::new(
-        ErrorCode::CredentialsUntrusted,
-        "Twigo runs aws only once you trust it".to_owned(),
-    )))));
+    let current = Arc::new(Mutex::new(Err(ConnectError::new(
+        IpcError::new(
+            ErrorCode::CredentialsUntrusted,
+            "Twigo runs aws only once you trust it".to_owned(),
+        ),
+        Class::Credential { unanswered: false },
+    ))));
     let (edit, entry) = watch::channel(Some(fingerprint("https://a.example:6443")));
     let cache = tempfile::tempdir().unwrap();
     let mut follower = edited_over(Hub::new(swapping(&current)), cache.path(), entry).await;

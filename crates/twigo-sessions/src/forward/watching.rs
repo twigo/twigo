@@ -208,7 +208,9 @@ fn counted(states: &[ViewState], found: bool) -> &[ViewState] {
 /// restarts (ARCHITECTURE 3.2).
 fn refusal(states: &[ViewState]) -> Option<Known> {
     if let Some(rejected) = states.iter().find(|state| rejects(state)) {
-        return rejected.refusal().map(|error| Known::Fault(error.into()));
+        return rejected
+            .refusal()
+            .map(|error| Known::Fault(Cause::credential(error)));
     }
     states
         .iter()

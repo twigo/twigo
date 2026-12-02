@@ -17,13 +17,14 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
-use twigo_ipc::{Discovered, ErrorKind, IpcError, ViewState};
+use twigo_ipc::{Discovered, IpcError, ViewState};
 use twigo_kinds::{API_SERVICES, CUSTOM_RESOURCE_DEFINITIONS, Kind};
 use twigo_kube::client::Cluster;
 use twigo_kube::discovery::{Cache, Discovery, Error};
+use twigo_kube::errors::{Class, classify};
 use twigo_kube::kubeconfig::Fingerprint;
 
-use crate::hub::{ConnectError, Hub, Query, RETRY_WITHIN, RowFormat, Subscription};
+use crate::hub::{Hub, Query, RETRY_WITHIN, RowFormat, Subscription};
 use crate::metrics::Api;
 use crate::request::Selectors;
 use crate::table::Row;
@@ -262,7 +263,7 @@ impl Follower {
                 // Whatever server the context now reaches, it is not known.
                 self.abandoned = None;
                 self.known = None;
-                let stop = matches!(error, ConnectError::Untrusted(_));
+                let stop = matches!(error.class(), Class::Credential { .. });
                 return Some(self.failure(error.into_error(), stop));
             }
         };
@@ -307,8 +308,7 @@ impl Follower {
             Err(error) => {
                 let stop = match &error {
                     Error::Request(request) => {
-                        twigo_kube::errors::no_credential(request)
-                            || twigo_kube::errors::request(request).kind == ErrorKind::Unauthorized
+                        matches!(classify(request), Class::Credential { .. })
                     }
                     Error::NotAggregated { .. } | Error::Decode { .. } => false,
                 };

@@ -17,6 +17,7 @@ use twigo_cache::fake::Body;
 use twigo_cache::hub::{Connect, ConnectError, Hub};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::client::{Budgets, Clients, Pipe};
+use twigo_kube::errors::Class;
 
 pub const NAMESPACE: &str = "shop";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
@@ -100,22 +101,31 @@ impl Fake {
                 };
                 Box::pin(async move {
                     if missing {
-                        return Err(ConnectError::Other(IpcError::new(
-                            ErrorCode::ContextNotListed,
-                            "no source lists the context \"kind-test\"",
-                        )));
+                        return Err(ConnectError::new(
+                            IpcError::new(
+                                ErrorCode::ContextNotListed,
+                                "no source lists the context \"kind-test\"",
+                            ),
+                            Class::NotFound,
+                        ));
                     }
                     if untrusted {
-                        return Err(ConnectError::Untrusted(IpcError::new(
-                            ErrorCode::CredentialsUntrusted,
-                            "Twigo runs aws only once you trust it",
-                        )));
+                        return Err(ConnectError::new(
+                            IpcError::new(
+                                ErrorCode::CredentialsUntrusted,
+                                "Twigo runs aws only once you trust it",
+                            ),
+                            Class::Credential { unanswered: false },
+                        ));
                     }
                     if failing {
-                        return Err(ConnectError::Other(IpcError::new(
-                            ErrorCode::ConnectOther,
-                            "the context's clients could not be made",
-                        )));
+                        return Err(ConnectError::new(
+                            IpcError::new(
+                                ErrorCode::ConnectOther,
+                                "the context's clients could not be made",
+                            ),
+                            Class::Refused,
+                        ));
                     }
                     Ok(clients)
                 })

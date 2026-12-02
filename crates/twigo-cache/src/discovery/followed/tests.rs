@@ -6,6 +6,7 @@ use serde_json::json;
 use tokio::time::{Instant, sleep, timeout};
 use twigo_ipc::{Discovered, IpcError};
 use twigo_kube::client::{Budgets, Clients};
+use twigo_kube::errors::Class;
 
 use super::*;
 use crate::discovery::RECHECKS;
@@ -460,10 +461,13 @@ async fn clients_that_cannot_be_built_after_an_answer_leave_what_it_confirmed_ke
     ));
     assert!(first.api().borrow().columns(Kind::Pods));
 
-    let broken = Err(ConnectError::Other(IpcError::new(
-        twigo_ipc::ErrorCode::ConnectOther,
-        "no such file: ca.pem".to_owned(),
-    )));
+    let broken = Err(ConnectError::new(
+        IpcError::new(
+            twigo_ipc::ErrorCode::ConnectOther,
+            "no such file: ca.pem".to_owned(),
+        ),
+        Class::Refused,
+    ));
     let replaced = std::mem::replace(&mut *current.lock().unwrap(), broken);
     replaced.unwrap().connections().abandon();
     assert!(matches!(

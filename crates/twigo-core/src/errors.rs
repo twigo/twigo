@@ -5,6 +5,7 @@ use std::path::Path;
 
 use twigo_cache::hub::ConnectError;
 use twigo_ipc::{ErrorCode, IpcError};
+use twigo_kube::errors::Class;
 use twigo_policy::Refused;
 
 use crate::ClientsError;
@@ -41,11 +42,14 @@ impl From<&ClientsError> for IpcError {
 
 impl From<&ClientsError> for ConnectError {
     fn from(error: &ClientsError) -> Self {
-        let cause = IpcError::from(error);
-        match error {
-            ClientsError::Untrusted(..) => ConnectError::Untrusted(cause),
-            _ => ConnectError::Other(cause),
-        }
+        let class = match error {
+            ClientsError::Untrusted(..) => Class::Credential { unanswered: false },
+            ClientsError::NoContext(_) | ClientsError::NoPlugin(_) => Class::NotFound,
+            ClientsError::Invalid(..) | ClientsError::Oidc(..) | ClientsError::Connect(..) => {
+                Class::Refused
+            }
+        };
+        ConnectError::new(IpcError::from(error), class)
     }
 }
 

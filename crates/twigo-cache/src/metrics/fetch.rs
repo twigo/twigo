@@ -6,6 +6,7 @@ use http_body_util::BodyExt;
 use kube::client::Body;
 use twigo_kinds::{Resource, Scope as Path};
 use twigo_kube::client::Clients;
+use twigo_kube::errors::{Class, classify};
 
 use super::sample::{self, Samples};
 use super::{GROUP, Kind, Scope};
@@ -60,7 +61,7 @@ pub(super) async fn fetch(
         .body(Body::from(Vec::new()))
         .expect("a path and constant headers form a valid request");
     let response = clients.api.send(request).await.map_err(|error| {
-        if twigo_kube::errors::no_credential(&error) {
+        if matches!(classify(&error), Class::Credential { .. }) {
             Failure::Unauthorized
         } else {
             Failure::Unavailable
@@ -84,7 +85,25 @@ pub(super) async fn fetch(
 
 #[cfg(test)]
 mod tests {
+    use twigo_kube::client::Budgets;
+
     use super::*;
+    use crate::fake::Fake;
+
+    #[tokio::test]
+    async fn a_plugin_that_timed_out_is_no_answer_to_ask_again_by_itself_and_a_refused_connection_is()
+     {
+        let fake = Fake::default();
+        fake.serve_metrics("v1beta1");
+        let clients = fake.clients(Budgets::default());
+        let poll = || fetch(&clients, Kind::Pods, "v1beta1", &Scope::Cluster, None);
+
+        fake.state().plugin_timed_out = true;
+        assert!(matches!(poll().await, Err(Failure::Unauthorized)));
+        fake.state().plugin_timed_out = false;
+        fake.state().refused = true;
+        assert!(matches!(poll().await, Err(Failure::Unavailable)));
+    }
 
     #[test]
     fn a_scope_is_a_path_and_a_pod_alone_a_field_selector() {

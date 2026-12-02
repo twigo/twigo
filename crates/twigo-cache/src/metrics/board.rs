@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Semaphore, watch};
 use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{ErrorCode, MetricsState};
+use twigo_kube::errors::Class;
 use twigo_log::Repeats;
 
 use super::fetch::{Failure, fetch};
 use super::refusals::Refusals;
 use super::sample::{Sample, Samples};
 use super::{Api, Context, INTERVAL, Kind, worse};
-use crate::hub::{ConnectError, Hub};
+use crate::hub::Hub;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Scope {
@@ -507,7 +508,7 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
             Ok(clients) => clients,
             Err(error) => {
                 board.land(&scope, MetricsState::Unavailable, Samples::default(), None);
-                if matches!(error, ConnectError::Untrusted(_)) {
+                if matches!(error.class(), Class::Credential { .. }) {
                     if again.changed().await.is_err() {
                         return;
                     }

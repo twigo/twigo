@@ -37,6 +37,7 @@ pub(crate) use trigger::trigger;
 use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
+use twigo_kube::errors::Class;
 use twigo_policy::{Attributes, Connection};
 pub(crate) use undo::undo;
 
@@ -159,8 +160,8 @@ pub(crate) async fn find(clients: &Clients, path: &str) -> Result<Found, IpcErro
         Ok(object) => Ok(Found::Object(object)),
         Err(error) => {
             let refused = twigo_kube::errors::request(&error);
-            match error {
-                kube::Error::Api(status) if status.code == 404 => Ok(Found::Missing(refused)),
+            match twigo_kube::errors::classify(&error) {
+                Class::NotFound => Ok(Found::Missing(refused)),
                 _ => Err(refused),
             }
         }

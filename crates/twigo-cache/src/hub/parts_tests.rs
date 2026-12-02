@@ -6,6 +6,7 @@ use http::StatusCode;
 use tokio::time::sleep;
 use twigo_ipc::{ErrorCode, Part, PartState, Parts, ViewState};
 use twigo_kube::client::Budgets;
+use twigo_kube::errors::Class;
 
 use super::subscription::status;
 use super::tests::{budget, forbidden, names, pods, query, reach, ready, settle, until, waits_on};
@@ -882,7 +883,10 @@ async fn all_namespaces_wait_for_what_does_not_answer_and_never_take_it_for_a_re
         };
         let fake = Fake::default();
         allowed_in_three(&fake);
-        let (hub, down, tries, _clients) = connecting(&fake, ConnectError::Other(error.clone()));
+        let (hub, down, tries, _clients) = connecting(
+            &fake,
+            ConnectError::new(error.clone(), Class::Credential { unanswered: true }),
+        );
         down.store(failing == "the clients", Ordering::Relaxed);
         match failing {
             "the cluster-wide review" => {
@@ -1009,8 +1013,11 @@ fn why_clients_wait() -> [(ConnectError, IpcError); 2] {
         "the certificate-authority file is gone",
     );
     [
-        (ConnectError::Untrusted(not_trusted()), not_trusted()),
-        (ConnectError::Other(invalid.clone()), invalid),
+        (
+            ConnectError::new(not_trusted(), Class::Credential { unanswered: false }),
+            not_trusted(),
+        ),
+        (ConnectError::new(invalid.clone(), Class::Refused), invalid),
     ]
 }
 
@@ -1121,7 +1128,10 @@ async fn a_review_that_finds_the_plugin_not_trusted_is_waited_out_as_what_does_n
             let review = tries.fetch_add(1, Ordering::Relaxed) == 1;
             Box::pin(async move {
                 if review {
-                    return Err(ConnectError::Untrusted(not_trusted()));
+                    return Err(ConnectError::new(
+                        not_trusted(),
+                        Class::Credential { unanswered: false },
+                    ));
                 }
                 Ok(clients)
             })
@@ -1152,7 +1162,10 @@ async fn a_reader_of_a_list_with_no_part_sees_what_it_waits_on_change() {
         ErrorCode::CredentialsPluginTimeout,
         "the credential plugin timed out",
     );
-    let (hub, down, ..) = connecting(&fake, ConnectError::Other(error.clone()));
+    let (hub, down, ..) = connecting(
+        &fake,
+        ConnectError::new(error.clone(), Class::Credential { unanswered: true }),
+    );
     down.store(false, Ordering::Relaxed);
     let mut list = hub.rows(query(&[])).await.unwrap();
     assert_eq!(list.state(), ViewState::Connecting { cause: None });
