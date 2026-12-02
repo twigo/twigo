@@ -147,10 +147,9 @@ async fn a_resolution_that_panics_leaves_twigo_s_own_environment_and_a_retry_res
         move |why| fatal.lock().unwrap().push(why)
     }));
 
+    let page = windows.open("main");
     let (send, mut environment) = sink();
-    let mut shown = core
-        .follow_shell_environment(&windows.open("main"), send)
-        .await;
+    let mut shown = core.follow_shell_environment(&page, send).await;
     let answered = async {
         loop {
             if shown != twigo_ipc::ShellEnvironment::Resolving {
@@ -169,12 +168,8 @@ async fn a_resolution_that_panics_leaves_twigo_s_own_environment_and_a_retry_res
     names(&core, &["kind-own"]).await;
 
     core.retry_shell_environment().await;
-    let resolved = async {
-        while environment.recv().await.unwrap() != twigo_ipc::ShellEnvironment::Resolved {}
-    };
-    tokio::time::timeout(Duration::from_secs(5), resolved)
-        .await
-        .expect("the follower sees the retry resolve");
+    let resolved = core.follow_shell_environment(&page, |_| true).await;
+    assert_eq!(resolved, twigo_ipc::ShellEnvironment::Resolved);
     names(&core, &["kind-shell"]).await;
     duties.abort();
     assert!(fatal.lock().unwrap().is_empty());
@@ -1195,6 +1190,65 @@ async fn a_page_s_follower_of_a_value_replaces_the_one_before_and_goes_with_the_
     closed(kept, "went with its page").await;
 }
 
+fn refusing<T: 'static>(
+    sent: &mut Vec<tokio::sync::mpsc::UnboundedReceiver<()>>,
+) -> impl FnMut(T) -> bool + Send + 'static {
+    let (sender, sent_to) = tokio::sync::mpsc::unbounded_channel();
+    sent.push(sent_to);
+    move |_| {
+        let _ = sender.send(());
+        false
+    }
+}
+
+#[tokio::test]
+async fn a_follower_whose_sink_refuses_a_send_sends_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let (watch, publish) = twigo_keyboard::LayoutWatch::publishing(layout("us"));
+    let (core, windows) = TestCore::new(dir.path())
+        .kubeconfig(UNREACHABLE)
+        .keyboard(watch)
+        .start();
+    core.catalog.contexts().await;
+    let space = core.state.open_space("kind-local").id;
+    let window = windows.open("main");
+    let mut sent = Vec::new();
+    core.follow_contexts(&window, refusing(&mut sent)).await;
+    core.follow_problems(&window, refusing(&mut sent)).await;
+    core.follow_auth(&window, "kind-new".to_owned(), refusing(&mut sent))
+        .await;
+    core.follow_resources(&window, &space, refusing(&mut sent))
+        .await;
+    core.follow_shell_environment(&window, refusing(&mut sent))
+        .await;
+    core.follow_keyboard(&window, refusing(&mut sent)).unwrap();
+
+    mark_local(&core);
+    twigo_log::problems::report(IpcError::new(
+        ErrorCode::KeyboardUnavailable,
+        "a problem of this test",
+    ));
+    let added = format!("{UNREACHABLE}- name: kind-new\n  context: {{ cluster: c, user: u }}\n");
+    std::fs::write(dir.path().join("config.new"), added).unwrap();
+    std::fs::rename(dir.path().join("config.new"), dir.path().join("config")).unwrap();
+    core.environment.panicked();
+    publish(layout("ua"));
+
+    for (kind, mut sent_to) in sent.into_iter().enumerate() {
+        let sends = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut sends = 0;
+            while sent_to.recv().await.is_some() {
+                sends += 1;
+            }
+            sends
+        })
+        .await
+        .unwrap_or_else(|_| panic!("follower {kind} went on after its sink refused a send"));
+        assert_eq!(sends, 1, "follower {kind}");
+    }
+    twigo_log::problems::clear(ErrorCode::KeyboardUnavailable);
+}
+
 /// What `sent` gets next, and nothing after it for a while.
 async fn once<T: std::fmt::Debug>(sent: &mut tokio::sync::mpsc::UnboundedReceiver<T>) -> T {
     let next = tokio::time::timeout(Duration::from_secs(5), sent.recv())
@@ -1223,8 +1277,17 @@ async fn the_contexts_come_again_once_for_a_change_of_what_one_lets_through_or_o
         "  context: { cluster: c, user: u }",
         "  context: { cluster: c, user: u, namespace: team }",
     );
-    std::fs::write(dir.path().join("config.new"), &edited).unwrap();
-    std::fs::rename(dir.path().join("config.new"), dir.path().join("config")).unwrap();
+    let (mut catalog, mut access) = (core.catalog.subscribe(), core.policy.changes());
+    catalog.borrow_and_update();
+    access.borrow_and_update();
+    let config = dir.path().join("config");
+    std::fs::write(&config, &edited).unwrap();
+    core.catalog
+        .follow(catalog::sources(Some(config), None, None));
+    assert!(
+        catalog.has_changed().unwrap() && access.has_changed().unwrap(),
+        "the edit ticks both before the follower runs"
+    );
     let listed = once(&mut sent).await;
     let unmarked = listed.contexts.iter().find(|c| c.name == "kind-unmarked");
     assert_eq!(unmarked.unwrap().namespace.as_deref(), Some("team"));

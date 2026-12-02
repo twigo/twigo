@@ -40,10 +40,12 @@ impl Core {
         let follower = tokio::spawn(async move {
             loop {
                 tokio::select! {
+                    biased;
                     changed = contexts.changed() => if changed.is_err() { return },
                     changed = access.changed() => if changed.is_err() { return },
                 }
-                // A change of the catalog can tick both.
+                // A change of the catalog can tick both, and the catalog's
+                // branch is polled first: this leaves them one send.
                 access.borrow_and_update();
                 let listed = contexts.borrow_and_update().clone();
                 if let Some(listed) = listed
