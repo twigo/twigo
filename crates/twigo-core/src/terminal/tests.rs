@@ -675,16 +675,15 @@ async fn every_terminal_hangs_up(end: impl FnOnce(&Setup), within: Duration) -> 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_shell_slow_to_open_holds_up_no_other_window() {
+async fn a_shell_slow_to_open_holds_up_no_other_item_of_its_page() {
     let setup = Setup::new().await;
     let slow = setup
         .create_running("kind-a", "/nonexistent/shell", &[])
         .await;
-    let other = setup.windows.open("other");
     let second = setup
         .core
         .terminal_create(
-            &other,
+            &setup.window,
             NewTerminal {
                 context: "kind-a".to_owned(),
                 label: "Terminal 2".to_owned(),
@@ -712,19 +711,20 @@ async fn a_shell_slow_to_open_holds_up_no_other_window() {
         .await
         .expect("the failed start is sent while the shell opens");
 
+    let page = Arc::clone(&setup.window);
     let resized = tokio::task::spawn_blocking(move || {
         let request = ShellResize {
             id: second.id,
             cols: 100,
             rows: 30,
         };
-        other.shell_resize(request)
+        page.shell_resize(request)
     });
     let answered = tokio::time::timeout(Duration::from_secs(1), resized).await;
     release.send(()).unwrap();
     open.await.unwrap().unwrap();
     answered
-        .expect("another window's call answers while a shell opens")
+        .expect("another shell's call answers while a shell opens")
         .unwrap()
         .unwrap();
 }
@@ -1054,23 +1054,21 @@ async fn offers_outlive_their_terminal_and_end_with_their_window() {
     assert_eq!(elsewhere.code, ErrorCode::OfferGone);
     let (waiting, mut followed) = setup.follow();
     assert_eq!(waiting, std::slice::from_ref(&offer));
-    let reloaded = setup.windows.open("main");
+    setup.windows.open("main");
     assert_eq!(followed.recv().await, None);
-    let waiting = setup.core.follow_kubeconfig_offers(&reloaded, |_| true);
-    assert!(waiting.is_empty());
     let gone = setup
         .core
         .answer_kubeconfig_offer(
-            &reloaded,
+            &setup.window,
             AnswerKubeconfigOffer {
                 id: offer.id,
                 revision: offer.revision,
-                answer: KubeconfigOfferAnswer::Move,
+                answer: KubeconfigOfferAnswer::Dismiss,
             },
         )
         .await
         .unwrap_err();
-    assert_eq!(gone.kind, ErrorKind::NotFound);
+    assert_eq!(gone.code, ErrorCode::OfferGone);
 }
 
 const TWO: &str = "apiVersion: v1

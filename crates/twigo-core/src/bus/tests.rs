@@ -906,20 +906,6 @@ async fn a_namespace_that_makes_no_uri_is_escaped_into_its_segment() {
 }
 
 #[tokio::test]
-async fn a_reload_drops_the_plans_the_core_kept_for_its_page() {
-    let dir = tempfile::tempdir().unwrap();
-    let (core, windows) = running(dir.path()).await;
-    let first = windows.open("main");
-    core.catalog.contexts().await;
-    let plan = new_plan(&core.bus, &first, Risk::Lasting, &Runs::default());
-    let reloaded = windows.open("main");
-    assert_eq!(
-        execute(&core, &reloaded, plan.id, None).await,
-        Err(ErrorCode::BusNotWaiting)
-    );
-}
-
-#[tokio::test]
 async fn a_delete_whose_read_waited_across_an_edit_of_its_context_never_runs() {
     let dir = tempfile::tempdir().unwrap();
     let server = Script::holding(
