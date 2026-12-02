@@ -611,6 +611,30 @@ async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes(
     );
 }
 
+#[test]
+fn a_run_dropped_before_it_ended_leaves_its_line_failed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let kit = runtime.block_on(async {
+        let kit = Kit::new();
+        let runs = Runs::default();
+        let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+        kit.execute("main", plan.id, None).unwrap();
+        until("the run starts", || *runs.lock().unwrap() == 1).await;
+        kit
+    });
+    assert_eq!(kit.audit().len(), 1);
+    drop(runtime);
+
+    let lines = kit.audit();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[1]["event"], "ended");
+    assert_eq!(lines[1]["outcome"], "failed");
+    assert!(lines[1].get("codes").is_none());
+}
+
 #[tokio::test]
 async fn a_plan_asked_for_by_a_page_that_reloaded_is_not_kept() {
     let kit = Kit::new();

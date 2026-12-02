@@ -624,7 +624,7 @@ impl Bus {
 
         let (progress, stop) = Progress::new(send);
         self.run(ticket, request.plan, stop)?;
-        self.policy.audit().confirmed(
+        let confirmed = self.policy.audit().confirmed(
             &context,
             planned.command,
             &planned.target,
@@ -632,7 +632,7 @@ impl Bus {
             &planned_friction,
         );
         let (bus, window) = (Arc::clone(self), window.to_owned());
-        let (command, target) = (planned.command, planned.target);
+        let command = planned.command;
         let ticket = space.as_deref().map(|space| self.undos.started(space));
         let cx = RunCx {
             progress: progress.clone(),
@@ -665,14 +665,7 @@ impl Bus {
             if let Some(code) = codes.first() {
                 tracing::info!(%context, command, outcome, %code, "a command ended in error");
             }
-            bus.policy.audit().ended(
-                &context,
-                command,
-                &target,
-                outcome,
-                message.as_deref(),
-                &codes,
-            );
+            confirmed.ended(outcome, message.as_deref(), &codes);
             progress.tell(event);
             bus.ended(&window, request.plan);
         });

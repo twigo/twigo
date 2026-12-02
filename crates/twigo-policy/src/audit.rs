@@ -33,6 +33,8 @@ const LIMITS: Limits = Limits {
 };
 
 /// Where entries go; nowhere for the tools and tests that own their clusters.
+/// A clone writes to the same log.
+#[derive(Clone)]
 pub struct Audit {
     log: Option<Rotating>,
 }
@@ -393,7 +395,7 @@ impl Audit {
     }
 
     /// A person confirmed `command` on `target` in `context`, whose mode was
-    /// `mode`, through `friction`.
+    /// `mode`, through `friction`: what it returns records how it ended.
     pub fn confirmed(
         &self,
         context: &str,
@@ -401,7 +403,7 @@ impl Audit {
         target: &str,
         mode: Mode,
         friction: &Friction,
-    ) {
+    ) -> Confirmed {
         self.record(&Entry::Confirmed {
             context,
             command,
@@ -409,27 +411,13 @@ impl Audit {
             mode,
             friction,
         });
-    }
-
-    /// A command a person confirmed ended: `done`, `stopped` or `failed`,
-    /// with Twigo's sentence where it finished and the codes of what failed.
-    pub fn ended(
-        &self,
-        context: &str,
-        command: &str,
-        target: &str,
-        outcome: &str,
-        message: Option<&str>,
-        codes: &[ErrorCode],
-    ) {
-        self.record(&Entry::Ended {
-            context,
-            command,
-            target,
-            outcome,
-            message,
-            codes,
-        });
+        Confirmed {
+            audit: self.clone(),
+            context: context.to_owned(),
+            command: command.to_owned(),
+            target: target.to_owned(),
+            ended: false,
+        }
     }
 
     /// How a process's ask ended, in a context whose mode is `mode` now.
@@ -452,6 +440,46 @@ impl Audit {
     }
 }
 
+/// A command a person confirmed, whose `ended` line it writes once: as the
+/// run says, or `failed`, with no code, where it is dropped before, as when
+/// the run's task is dropped or a panic goes past what contains it.
+#[must_use = "dropping it records the command as failed"]
+pub struct Confirmed {
+    audit: Audit,
+    context: String,
+    command: String,
+    target: String,
+    ended: bool,
+}
+
+impl Confirmed {
+    /// Records how the command ended: `done`, `stopped` or `failed`, with
+    /// Twigo's sentence where it finished and the codes of what failed.
+    pub fn ended(mut self, outcome: &str, message: Option<&str>, codes: &[ErrorCode]) {
+        self.end(outcome, message, codes);
+    }
+
+    fn end(&mut self, outcome: &str, message: Option<&str>, codes: &[ErrorCode]) {
+        self.ended = true;
+        self.audit.record(&Entry::Ended {
+            context: &self.context,
+            command: &self.command,
+            target: &self.target,
+            outcome,
+            message,
+            codes,
+        });
+    }
+}
+
+impl Drop for Confirmed {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.end("failed", None, &[]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -469,6 +497,48 @@ mod tests {
             .borrow()
             .iter()
             .any(|problem| problem.code == code)
+    }
+
+    #[test]
+    fn a_confirmed_command_dropped_before_it_ended_is_recorded_failed_and_one_that_ended_once() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("audit.jsonl");
+        let audit = Audit::open(&path);
+        let confirmed = || {
+            audit.confirmed(
+                "kind-a",
+                "delete",
+                "configmaps/m in a",
+                Mode::ReadWrite,
+                &Friction::Confirm,
+            )
+        };
+        drop(confirmed());
+        confirmed().ended("done", Some("Deleted config map m"), &[]);
+
+        let lines: Vec<String> = std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (_, rest) = line.split_once(r#"","#).unwrap();
+                format!("{{{rest}")
+            })
+            .collect();
+        let line = r#"{"event":"confirmed","context":"kind-a","command":"delete","target":"configmaps/m in a","mode":"read-write","friction":{"kind":"confirm"}}"#;
+        let ended = |how: &str| {
+            format!(
+                r#"{{"event":"ended","context":"kind-a","command":"delete","target":"configmaps/m in a",{how}}}"#
+            )
+        };
+        assert_eq!(
+            lines,
+            [
+                line.to_owned(),
+                ended(r#""outcome":"failed""#),
+                line.to_owned(),
+                ended(r#""outcome":"done","message":"Deleted config map m""#),
+            ]
+        );
     }
 
     #[test]
