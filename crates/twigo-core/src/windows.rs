@@ -7,7 +7,7 @@
 //! Only the shell opens and ends pages, through the [`Windows`] that
 //! [`Core::new`] hands it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -28,9 +28,13 @@ use crate::objects::Opened;
 use crate::terminal::Shell;
 use crate::{Core, ShellFrame, helm, report};
 
-/// What opens, finds and ends the pages of the core it came with.
+/// What opens, finds and ends the pages of the core it came with, and
+/// tells it whether any of its windows has the focus.
 pub struct Windows {
     core: Arc<Core>,
+    /// The labels of the windows that have the focus, which moves from one
+    /// to the next in either order of their events.
+    focused: Mutex<HashSet<String>>,
 }
 
 /// The core's pages, by the label of their webview window.
@@ -136,7 +140,10 @@ items! {
 
 impl Windows {
     pub(crate) fn new(core: Arc<Core>) -> Self {
-        Self { core }
+        Self {
+            core,
+            focused: Mutex::default(),
+        }
     }
 
     /// Opens a page of the window `label`, as a page starts to load, and
@@ -151,12 +158,25 @@ impl Windows {
         window
     }
 
-    /// Ends the page of the window `label`, which closed.
+    /// Ends the page of the window `label`, which closed, and its focus.
     pub fn end(&self, label: &str) {
         let ended = self.core.pages.labels().remove(label);
         if let Some(ended) = ended {
             self.end_page(&ended);
         }
+        self.focus(label, false);
+    }
+
+    /// The window `label` gained or lost the focus, which a reload of its
+    /// page keeps.
+    pub fn focus(&self, label: &str, focused: bool) {
+        let mut labels = self.focused.lock().expect("focus lock");
+        if focused {
+            labels.insert(label.to_owned());
+        } else {
+            labels.remove(label);
+        }
+        self.core.set_focused(!labels.is_empty());
     }
 
     /// The page the window `label` shows now.

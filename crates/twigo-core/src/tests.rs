@@ -861,6 +861,34 @@ async fn a_label_without_a_page_answers_window_gone() {
 }
 
 #[tokio::test]
+async fn the_focus_stays_while_any_window_has_it_through_a_reload_until_its_window_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let focused = || *core.focused.borrow();
+    windows.open("main");
+    windows.open("explorer");
+
+    windows.focus("main", true);
+    windows.focus("explorer", true);
+    windows.focus("main", false);
+    assert!(
+        focused(),
+        "the focus moved to the explorer before the main lost it"
+    );
+    windows.focus("explorer", false);
+    windows.focus("main", true);
+    assert!(
+        focused(),
+        "the main gained the focus after the explorer lost it"
+    );
+
+    windows.open("main");
+    assert!(focused(), "a reload keeps the focus");
+    windows.end("main");
+    assert!(!focused(), "the window with the focus closed");
+}
+
+#[tokio::test]
 async fn a_page_that_ended_keeps_no_follower() {
     let dir = tempfile::tempdir().unwrap();
     let (core, windows) = TestCore::new(dir.path()).core();

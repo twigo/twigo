@@ -6,12 +6,11 @@ mod bench;
 mod fatal;
 mod main_window;
 
-use std::collections::HashSet;
 use std::ffi::OsString;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tauri::async_runtime::JoinHandle;
 use tauri::ipc::{Channel, InvokeResponseBody, IpcResponse};
@@ -114,25 +113,12 @@ async fn shell_environment_retry(app: State<'_, App>) -> Result<(), IpcError> {
 struct App {
     core: Arc<Core>,
     windows: Windows,
-    /// The labels of the windows that have the focus, which moves from one
-    /// to the next in either order of their events.
-    focused: Mutex<HashSet<String>>,
 }
 
 impl App {
     /// The page the webview shows now, which answers its commands.
     fn page(&self, webview: &Webview) -> Result<Arc<Window>, IpcError> {
         self.windows.current(webview.label())
-    }
-
-    fn focus(&self, window: &str, focused: bool) {
-        let mut windows = self.focused.lock().expect("focus lock");
-        if focused {
-            windows.insert(window.to_owned());
-        } else {
-            windows.remove(window);
-        }
-        self.core.set_focused(!windows.is_empty());
     }
 }
 
@@ -976,7 +962,6 @@ fn main() {
                 app.manage(App {
                     core: Arc::clone(&core),
                     windows,
-                    focused: Mutex::default(),
                 });
                 // Before the duties, so that the fatal path of one that panics
                 // at once finds the window to ask in.
@@ -1108,18 +1093,14 @@ fn main() {
     });
 }
 
-/// A window's focus, and a window gone: its page ends with it.
+/// A window's focus, and a window gone: its page and its focus end with it.
 fn window_event(window: &tauri::Window, event: &WindowEvent) {
-    let focused = match event {
-        WindowEvent::Focused(focused) => *focused,
-        WindowEvent::Destroyed => false,
-        _ => return,
-    };
-    let app = window.state::<App>();
-    app.focus(window.label(), focused);
-    // A webview window's webview has the window's label.
-    if let WindowEvent::Destroyed = event {
-        app.windows.end(window.label());
+    let windows = &window.state::<App>().windows;
+    match event {
+        WindowEvent::Focused(focused) => windows.focus(window.label(), *focused),
+        // A webview window's webview has the window's label.
+        WindowEvent::Destroyed => windows.end(window.label()),
+        _ => {}
     }
 }
 

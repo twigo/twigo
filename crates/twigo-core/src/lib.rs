@@ -249,7 +249,7 @@ impl Core {
         (core, windows)
     }
 
-    pub fn set_focused(&self, focused: bool) {
+    pub(crate) fn set_focused(&self, focused: bool) {
         self.focused.send_replace(focused);
     }
 
