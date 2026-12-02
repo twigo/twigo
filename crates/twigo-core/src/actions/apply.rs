@@ -54,7 +54,7 @@ use twigo_apply::apply::{
 };
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
-    ErrorCode, ErrorKind, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
+    ErrorCode, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
 };
 use twigo_kinds::{Resource, is_segment};
 use twigo_kube::client::{Clients, Server};
@@ -69,7 +69,8 @@ use twigo_redact::{
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    ATTEMPTS, Target, attributes, clients_for, get, kind_words, lost, sentence, shell_line, write,
+    ATTEMPTS, Found, Target, attributes, clients_for, find, get, kind_words, lost, sentence,
+    shell_line, write,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned, Previewed, Progress};
@@ -554,12 +555,9 @@ async fn send_held(
                 let Some(expected) = comparable_to else {
                     return Ok(Err(kube::Error::Api(status)));
                 };
-                let now = match get(clients, &target.path).await {
-                    Ok(now) => now,
-                    Err(gone) if gone.kind == ErrorKind::NotFound => {
-                        return Ok(Err(kube::Error::Api(status)));
-                    }
-                    Err(failed) => return Err(failed),
+                let now = match find(clients, &target.path).await? {
+                    Found::Object(now) => now,
+                    Found::Missing(_) => return Ok(Err(kube::Error::Api(status))),
                 };
                 if comparable_with_owners(&now) != *expected {
                     return Ok(Err(kube::Error::Api(status)));
@@ -742,10 +740,10 @@ pub(crate) async fn preview(
         None => None,
     };
 
-    let mut live = match get(&clients, &target.path).await {
-        Ok(live) => Some(live),
-        Err(error) if error.kind == ErrorKind::NotFound && opened.is_none() => None,
-        Err(error) => return Err(error),
+    let mut live = match find(&clients, &target.path).await? {
+        Found::Object(live) => Some(live),
+        Found::Missing(_) if opened.is_none() => None,
+        Found::Missing(gone) => return Err(gone),
     };
     let mut attempt = 0;
     loop {
@@ -900,10 +898,9 @@ async fn read_again(
     target: &Target,
     read: &Value,
 ) -> Result<Option<Value>, IpcError> {
-    match get(clients, &target.path).await {
-        Ok(now) => Ok((comparable(&now) == comparable(read)).then_some(now)),
-        Err(gone) if gone.kind == ErrorKind::NotFound => Ok(None),
-        Err(failed) => Err(failed),
+    match find(clients, &target.path).await? {
+        Found::Object(now) => Ok((comparable(&now) == comparable(read)).then_some(now)),
+        Found::Missing(_) => Ok(None),
     }
 }
 
@@ -1803,8 +1800,8 @@ impl Recreate {
         }
         progress.running(format!("Waiting for {what} to go"));
         loop {
-            match get(&clients, &target.path).await {
-                Err(error) if error.kind == ErrorKind::NotFound => break,
+            match find(&clients, &target.path).await {
+                Ok(Found::Missing(_)) => break,
                 Err(error) => {
                     return Err(IpcError::new(
                         error.code,
@@ -1814,10 +1811,12 @@ impl Recreate {
                         ),
                     ));
                 }
-                Ok(object) if object["metadata"]["uid"].as_str() != Some(step.uid.as_str()) => {
+                Ok(Found::Object(object))
+                    if object["metadata"]["uid"].as_str() != Some(step.uid.as_str()) =>
+                {
                     break;
                 }
-                Ok(_) => {}
+                Ok(Found::Object(_)) => {}
             }
             tokio::select! {
                 () = progress.stopped() => {
@@ -1890,7 +1889,7 @@ mod tests {
     use bytes::Bytes;
     use http_body_util::Full;
     use serde_json::json;
-    use twigo_ipc::ResourceRef;
+    use twigo_ipc::{ErrorKind, ResourceRef};
     use twigo_kube::client::{Budgets, Pipe};
     use twigo_redact::HIDDEN;
 

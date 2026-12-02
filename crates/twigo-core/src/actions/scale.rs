@@ -14,7 +14,7 @@ use std::sync::Weak;
 
 use http::Method;
 use serde_json::json;
-use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ObjectRef, ResourceRef};
+use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::PERSISTENT_VOLUME_CLAIMS;
 use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
@@ -22,7 +22,8 @@ use twigo_policy::friction::Risk;
 use super::dependents::{Deleted, dependents};
 use super::undo::{Asks, Revert, Unchanged};
 use super::{
-    ATTEMPTS, MERGE_PATCH, Target, clients_for, get, kind_words, lost, patch_as_of, same, sentence,
+    ATTEMPTS, Found, MERGE_PATCH, Target, clients_for, find, get, kind_words, lost, patch_as_of,
+    same, sentence,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
@@ -222,18 +223,18 @@ async fn claims(
         for template in &templates {
             let name = format!("{template}-{}-{ordinal}", target.name);
             let read = match resource.object_path(Some(&namespace), &name) {
-                Ok(path) => get(clients, &path).await,
+                Ok(path) => find(clients, &path).await,
                 Err(error) => Err(error),
             };
             match read {
-                Ok(_) => claims.push(ObjectRef {
+                Ok(Found::Object(_)) => claims.push(ObjectRef {
                     group: String::new(),
                     version: "v1".to_owned(),
                     kind: "PersistentVolumeClaim".to_owned(),
                     namespace: Some(namespace.clone()),
                     name,
                 }),
-                Err(error) if error.kind == ErrorKind::NotFound => {}
+                Ok(Found::Missing(_)) => {}
                 Err(_) => unread.push(format!("claim {name}")),
             }
         }

@@ -14,14 +14,14 @@ use kube::api::{DeleteParams, Preconditions, PropagationPolicy};
 use serde_json::Value;
 use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::{Selectors, field_value};
-use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ResourceRef};
+use twigo_ipc::{Affected, ErrorCode, IpcError, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    Target, clients_for, counted, get, kind_words, object_ref, plural, sentence, shell_line,
+    Found, Target, clients_for, counted, find, kind_words, object_ref, plural, sentence, shell_line,
 };
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned, Progress};
@@ -84,16 +84,15 @@ pub(crate) async fn delete(
         .clients(&context)
         .await
         .map_err(|error| IpcError::from(&error))?;
-    let read = join_all(targets.iter().map(|target| get(&clients, &target.path))).await;
+    let read = join_all(targets.iter().map(|target| find(&clients, &target.path))).await;
     let (mut kept, mut gone, mut missing) = (Vec::new(), Vec::new(), None);
     for (target, read) in targets.into_iter().zip(read) {
-        match read {
-            Ok(object) => kept.push((target, object)),
-            Err(error) if error.kind == ErrorKind::NotFound => {
+        match read? {
+            Found::Object(object) => kept.push((target, object)),
+            Found::Missing(error) => {
                 gone.push(target.name.clone());
                 missing.get_or_insert(error);
             }
-            Err(error) => return Err(error),
         }
     }
     if let (true, Some(error)) = (kept.is_empty(), missing) {

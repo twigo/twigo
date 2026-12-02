@@ -20,14 +20,16 @@ use k8s_openapi::api::core::v1::Pod;
 use serde_json::json;
 use twigo_cache::hub::{Query, RowFormat};
 use twigo_cache::request::{Selectors, field_value};
-use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ObjectRef};
+use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef};
 use twigo_kinds::{DAEMON_SETS, PODS};
 use twigo_kube::client::Clients;
 use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
 use super::cordon::{node, patch};
-use super::{STRATEGIC_MERGE_PATCH, Target, attributes, clients_for, counted, get, same, write};
+use super::{
+    Found, STRATEGIC_MERGE_PATCH, Target, attributes, clients_for, counted, find, get, same, write,
+};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned, Progress};
 
@@ -235,11 +237,7 @@ async fn sorted(clients: &Clients, node: &str) -> Result<Vec<(Pod, Fate)>, IpcEr
                 Some(exists) => *exists,
                 None => {
                     let path = resource.object_path(Some(&key.0), &key.1)?;
-                    let exists = match get(clients, &path).await {
-                        Ok(_) => true,
-                        Err(error) if error.kind == ErrorKind::NotFound => false,
-                        Err(error) => return Err(error),
-                    };
+                    let exists = matches!(find(clients, &path).await?, Found::Object(_));
                     daemon_sets.insert(key, exists);
                     exists
                 }
@@ -596,9 +594,10 @@ async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool
 /// Whether the pod the drain listed is gone: none of its name, or one of
 /// another uid.
 async fn went(clients: &Clients, path: &str, pod: &Pod) -> bool {
-    match get(clients, path).await {
-        Ok(now) => now["metadata"]["uid"].as_str() != pod.metadata.uid.as_deref(),
-        Err(error) => error.kind == ErrorKind::NotFound,
+    match find(clients, path).await {
+        Ok(Found::Object(now)) => now["metadata"]["uid"].as_str() != pod.metadata.uid.as_deref(),
+        Ok(Found::Missing(_)) => true,
+        Err(_) => false,
     }
 }
 

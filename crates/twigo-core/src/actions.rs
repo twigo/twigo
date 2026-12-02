@@ -142,16 +142,37 @@ pub(crate) fn attributes(method: Method, path: &str) -> Attributes {
     )
 }
 
-/// The object at `path`, as JSON.
-pub(crate) async fn get(clients: &Clients, path: &str) -> Result<Value, IpcError> {
+/// What a read of an object found.
+pub(crate) enum Found {
+    Object(Value),
+    /// The server's `404`, as the error it answers with.
+    Missing(IpcError),
+}
+
+/// The object at `path`, as JSON, or the server's `404`, which a read of an
+/// object that may be gone tells from a failure.
+pub(crate) async fn find(clients: &Clients, path: &str) -> Result<Found, IpcError> {
     let request = http::Request::get(path)
         .body(Vec::new())
         .expect("an object's path makes a request");
-    clients
-        .api
-        .request(request)
-        .await
-        .map_err(|error| twigo_kube::errors::request(&error))
+    match clients.api.request(request).await {
+        Ok(object) => Ok(Found::Object(object)),
+        Err(error) => {
+            let refused = twigo_kube::errors::request(&error);
+            match error {
+                kube::Error::Api(status) if status.code == 404 => Ok(Found::Missing(refused)),
+                _ => Err(refused),
+            }
+        }
+    }
+}
+
+/// The object at `path`, as JSON, which must be there.
+pub(crate) async fn get(clients: &Clients, path: &str) -> Result<Value, IpcError> {
+    match find(clients, path).await? {
+        Found::Object(object) => Ok(object),
+        Found::Missing(error) => Err(error),
+    }
 }
 
 /// Waits after the try `attempt` of a write that lost to another, longer
@@ -325,7 +346,55 @@ pub(crate) fn shell_line(words: &[&str]) -> Result<String, IpcError> {
 
 #[cfg(test)]
 mod tests {
+    use twigo_kube::client::Budgets;
+
     use super::*;
+    use crate::testing::Script;
+
+    fn status(code: u16, reason: &str, message: &str) -> (u16, String) {
+        let status = serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "reason": reason,
+            "code": code,
+            "message": message,
+        });
+        (code, status.to_string())
+    }
+
+    #[tokio::test]
+    async fn a_404_is_a_missing_object_with_the_servers_words_and_any_other_refusal_fails() {
+        let script = Script::new(|line, _| match line {
+            "GET /api/v1/namespaces/a/pods/here" => (200, r#"{"kind":"Pod"}"#.to_owned()),
+            "GET /api/v1/namespaces/a/pods/gone" => {
+                status(404, "NotFound", "pods \"gone\" not found")
+            }
+            _ => status(403, "Forbidden", "pods \"hidden\" is forbidden"),
+        });
+        let clients = Clients::over(script.pipe(), Budgets::default());
+        let path = |name: &str| format!("/api/v1/namespaces/a/pods/{name}");
+
+        assert!(matches!(
+            find(&clients, &path("here")).await,
+            Ok(Found::Object(object)) if object["kind"] == "Pod"
+        ));
+        let Ok(Found::Missing(gone)) = find(&clients, &path("gone")).await else {
+            panic!("a 404 is a missing object");
+        };
+        assert_eq!(gone.code, ErrorCode::ServerNotFound);
+        assert_eq!(gone.message, "pods \"gone\" not found");
+        let refused = find(&clients, &path("hidden")).await.err();
+        assert_eq!(
+            refused.map(|error| error.code),
+            Some(ErrorCode::ServerForbidden)
+        );
+
+        let required = get(&clients, &path("gone")).await.unwrap_err();
+        assert_eq!(required.code, gone.code);
+        assert_eq!(required.message, gone.message);
+        assert_eq!(required.server, gone.server);
+    }
 
     #[test]
     fn a_kind_reads_as_words_and_keeps_its_acronyms() {
