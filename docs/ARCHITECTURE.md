@@ -227,7 +227,8 @@ One core process serves every window.
 A window's page is a `Window` of the core (`crates/twigo-core/src/windows.rs`): a reload ends it and the next page is a new one, as closing the window ends it ([decision](decisions/windows.md)).
 It owns what the page asked for: its items, the lists, open objects and releases, logs sessions, shells and terminals, in one table whose ids come from one counter, so no id names two items; its plans and previews; and its followers, one of each kind, the later follow in place of the one before whatever order the steps of two follows come in: of the asks, the terminals' offers, the forwards, the contexts, Twigo's own problems, a context's credentials, a space's resources, the login shell's environment and the keyboard layout.
 Each follower is a `Core::follow_*` that takes the page and a sink, answers the value now where its command does, and keeps what sends each change in the page's slot of its kind, so the shell keeps nothing per window: its handlers bind a channel to a sink.
-The keyboard layout's watch needs the main thread only to start, so `setup` starts it and hands it to `Core::new`, as it hands the network's watch to `Core::start`, and a watch that could not start answers why.
+The keyboard layout's watch needs the main thread only to start, so `setup` starts it and hands it to `Core::new`, and a watch that could not start answers why.
+The network's watch the core starts itself: `setup` hands `Core::start` the function `twigo_netmon::Watch::start`, which the core calls.
 So a page reaches only its own, and a plan runs only from the page that made it (5.1).
 Its end is one function: its items end, its runs stop and its followers go, then its asks are denied and its offers withdrawn, with nothing sent to the page that went.
 What outlives a call, the broker's asks, the offers and the proxy's tokens, names its page by a `WindowId` that no other page has, so an ask or an offer that comes after its page ended is denied or not made, never shown in the window's next page.
@@ -314,7 +315,7 @@ Why these crates:
 - `twigo-panic` holds what containing a panic needs once, so the crates that spawn an item or join a task do not each write it: it depends on no other crate of Twigo, and `twigo-kube`, `twigo-cache`, `twigo-sessions`, `twigo-core` and the app use it.
 - `twigo-keyboard` keeps the OS's keyboard APIs out of `apps/desktop`.
   It needs no Tauri, and its tests read named layouts without a window.
-  The APIs are its `os` feature, which only the app turns on, so `twigo-core` holds the watch the app started and builds with no OS library, as the cluster tests' jobs build it.
+  The APIs are its `os` feature, on by default for the crate's own tests, which the workspace dependency's `default-features = false` keeps off for `twigo-core` and the app's own dependency line turns on, so `twigo-core` holds the watch the app started and builds with no OS library, as the cluster tests' jobs build it.
 - `twigo-netmon` keeps the OS's power and network notifications out of the transport, which only learns that the machine woke or the network changed.
 - Three parts that 2.1 draws as planned have no crate yet:
   - the extension runtime, with the extensions of 7.2: the wasmtime host, manifests, capability enforcement and the registry client, and the WIT package `twigo:extension` with its Rust guest SDK;
