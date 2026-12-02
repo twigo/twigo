@@ -274,7 +274,7 @@ Why these crates:
 - `twigo-apply` is pure too: it builds the apply configuration of an edit and parses the OpenAPI document that says how the server merges each field, while `twigo-kube` fetches a document and checks its bytes against the hash in their URL, and `twigo-core` runs the preview.
   Its tests need no cluster, client or runtime: besides made-up ones, they run on documents and objects recorded from kind.
 - `twigo-kinds` is pure: what Twigo knows of Kubernetes' resources whatever the cluster, so the hub, the sessions, the describers and the core spell a resource, its paths and a quantity alike.
-  Its table of kinds says what each kind's controller makes, which logs, port-forwards, the Related tab and a delete read, so none keeps a list of its own.
+  Its table of kinds says what each kind's controller makes, which logs, the Related tab and a delete read, so none keeps a list of its own; port-forwards keep the list of kinds they forward to and read from the table how each one's pods are reached.
   What a pod's status says is its too, since the describers and logs read it alike, so `twigo-sessions` does not depend on `twigo-describe`.
 - `twigo-policy` sits under everything that can reach a cluster.
   `twigo-kube` builds its gate into every client, so the crate holds no Kubernetes client of its own.
