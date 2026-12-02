@@ -20,7 +20,7 @@ use other as platform;
 
 use std::time::Duration;
 
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -33,7 +33,7 @@ pub enum Event {
 const QUIET: Duration = Duration::from_secs(1);
 
 pub struct Watch {
-    events: UnboundedReceiver<Event>,
+    events: Coalescer,
     _listeners: platform::Listeners,
 }
 
@@ -42,71 +42,84 @@ impl Watch {
     /// is reported and left out.
     pub fn start() -> Self {
         let (raw, raw_events) = mpsc::unbounded_channel();
-        let (events, received) = mpsc::unbounded_channel();
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "uncontained: a panic ends the events, so the core's network duty ends, is logged and is not started again; only the log shows the panic"
-        )]
-        tokio::spawn(coalesce(raw_events, events));
         Self {
-            events: received,
+            events: Coalescer::new(raw_events),
             _listeners: platform::Listeners::start(raw),
         }
     }
 
+    /// The next wake or network change. It runs in the caller's task, so a
+    /// panic of it is the caller's.
     pub async fn next(&mut self) -> Option<Event> {
-        self.events.recv().await
+        self.events.next().await
     }
 }
 
 /// Passes wakes on at once and a burst of network changes once it has been
 /// quiet for [`QUIET`].
-async fn coalesce(mut raw: UnboundedReceiver<Event>, events: UnboundedSender<Event>) {
-    while let Some(event) = raw.recv().await {
-        if event == Event::NetworkChanged {
-            loop {
-                match tokio::time::timeout(QUIET, raw.recv()).await {
-                    Ok(Some(Event::NetworkChanged)) => {}
-                    Ok(Some(Event::Woke)) => {
-                        if events.send(Event::Woke).is_err() {
-                            return;
-                        }
-                    }
-                    Ok(None) | Err(_) => break,
+struct Coalescer {
+    raw: UnboundedReceiver<Event>,
+    /// A burst of network changes is under way, waiting for its quiet.
+    changing: bool,
+}
+
+impl Coalescer {
+    fn new(raw: UnboundedReceiver<Event>) -> Self {
+        Self {
+            raw,
+            changing: false,
+        }
+    }
+
+    async fn next(&mut self) -> Option<Event> {
+        twigo_panic::inject::check("network events");
+        loop {
+            if !self.changing {
+                match self.raw.recv().await? {
+                    Event::Woke => return Some(Event::Woke),
+                    Event::NetworkChanged => self.changing = true,
                 }
             }
-        }
-        if events.send(event).is_err() {
-            return;
+            match tokio::time::timeout(QUIET, self.raw.recv()).await {
+                Ok(Some(Event::NetworkChanged)) => {}
+                Ok(Some(Event::Woke)) => return Some(Event::Woke),
+                Ok(None) | Err(_) => {
+                    self.changing = false;
+                    return Some(Event::NetworkChanged);
+                }
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use tokio::time::{Instant, sleep};
+
     use super::*;
 
     #[tokio::test(start_paused = true)]
     async fn a_burst_of_network_changes_comes_once_and_a_wake_at_once() {
         let (raw, raw_events) = mpsc::unbounded_channel();
-        let (events, mut received) = mpsc::unbounded_channel();
-        tokio::spawn(coalesce(raw_events, events));
+        let mut events = Coalescer::new(raw_events);
+        let begun = Instant::now();
+        let burst = async {
+            for _ in 0..5 {
+                raw.send(Event::NetworkChanged).unwrap();
+                sleep(Duration::from_millis(500)).await;
+            }
+            raw.send(Event::Woke).unwrap();
+        };
+        let (woke, ()) = tokio::join!(events.next(), burst);
+        assert_eq!(woke, Some(Event::Woke));
+        assert_eq!(begun.elapsed(), Duration::from_millis(2500));
 
-        for _ in 0..5 {
-            raw.send(Event::NetworkChanged).unwrap();
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        raw.send(Event::Woke).unwrap();
-        assert_eq!(received.recv().await, Some(Event::Woke));
-        assert!(received.try_recv().is_err(), "the burst is still going");
-
-        tokio::time::sleep(QUIET).await;
-        assert_eq!(received.recv().await, Some(Event::NetworkChanged));
-        assert!(received.try_recv().is_err());
+        assert_eq!(events.next().await, Some(Event::NetworkChanged));
+        assert_eq!(begun.elapsed(), Duration::from_millis(2500) + QUIET);
 
         raw.send(Event::NetworkChanged).unwrap();
         drop(raw);
-        assert_eq!(received.recv().await, Some(Event::NetworkChanged));
-        assert_eq!(received.recv().await, None);
+        assert_eq!(events.next().await, Some(Event::NetworkChanged));
+        assert_eq!(events.next().await, None);
     }
 }

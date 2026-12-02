@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -1855,6 +1856,42 @@ async fn a_wake_retires_the_connections_and_a_network_change_that_moved_no_route
     core.network_event(Event::Woke);
     assert!(retired.has_changed().unwrap());
     assert!(network.has_changed().unwrap());
+}
+
+static NETWORK_STARTS: AtomicUsize = AtomicUsize::new(0);
+
+fn counted_network() -> twigo_netmon::Watch {
+    NETWORK_STARTS.fetch_add(1, Ordering::SeqCst);
+    twigo_netmon::Watch::start()
+}
+
+#[tokio::test]
+async fn a_panic_of_the_network_events_ends_the_network_duty_and_it_starts_again() {
+    twigo_panic::inject::arm("network events", 1);
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _) = TestCore::new(dir.path()).core();
+    let (_status, followed) = watch::channel(Status::Resolving);
+    let fatal = Arc::new(Mutex::new(Vec::new()));
+    let supervisor = core.supervisor(followed, None, Some(counted_network), {
+        let fatal = Arc::clone(&fatal);
+        move |why| fatal.lock().unwrap().push(why.to_string())
+    });
+    let duties = tokio::spawn(core.supervise(supervisor));
+
+    let restarted = tokio::time::timeout(Duration::from_secs(5), async {
+        while NETWORK_STARTS.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    restarted
+        .await
+        .expect("the duty starts its watch again within five seconds");
+    assert_eq!(twigo_panic::inject::armed("network events"), 0);
+    assert!(
+        fatal.lock().unwrap().is_empty(),
+        "one panic is no fatal one"
+    );
+    duties.abort();
 }
 
 #[tokio::test]

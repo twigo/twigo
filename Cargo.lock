@@ -6250,6 +6250,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "twigo-panic",
  "zbus",
 ]
 

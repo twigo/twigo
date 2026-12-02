@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
+twigo-panic.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2.workspace = true
