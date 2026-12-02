@@ -344,26 +344,6 @@ async fn the_api_server_does_not_always_treat_dry_run_as_a_dry_run() {
         .await
         .unwrap_err();
     assert!(is_blocked(&refused));
-    let agent = clients.actor(Actor::Agent).unwrap();
-    let refused = agent
-        .api
-        .request_text(
-            http::Request::builder()
-                .method("PATCH")
-                .uri(format!(
-                    "/api/v1/namespaces/{}/secrets/s?dryRun=All",
-                    cluster.namespace
-                ))
-                .header(http::header::CONTENT_TYPE, "application/merge-patch+json")
-                .body(b"{}".to_vec())
-                .unwrap(),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(
-        errors::request(&refused).blocked.unwrap().reason,
-        BlockReason::NoApproval
-    );
 
     cluster.delete().await;
 }

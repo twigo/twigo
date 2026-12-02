@@ -123,13 +123,6 @@ impl Attributes {
         }
     }
 
-    /// Whether what it asks of a Secret is answered with the Secret: a write's
-    /// answer is what it stored, values included, and an empty patch stores
-    /// nothing new.
-    pub(crate) fn writes_a_secret(&self) -> bool {
-        self.class == RequestClass::Write && self.resource.as_deref() == Some("secrets")
-    }
-
     /// Whether it opens an exec, an attach or a port-forward of a pod, which
     /// kubectl sends over WebSocket as a `GET` and, refused, again over SPDY
     /// as a `POST`: RBAC's `get` and `create` of one thing

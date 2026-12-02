@@ -308,14 +308,7 @@ fn unasked(policy: &Policy, actor: Actor, risk: &Risk) -> bool {
         )
 }
 
-const ACTORS: [Actor; 6] = [
-    Actor::Ui,
-    Actor::Terminal,
-    Actor::Helm,
-    Actor::Mcp,
-    Actor::Extension { secrets: true },
-    Actor::Agent,
-];
+const ACTORS: [Actor; 2] = [Actor::Ui, Actor::Terminal];
 
 #[test]
 fn after_a_start_over_only_an_admin_s_entry_leaves_a_context_read_write_and_no_write_or_exec_passes_unasked_that_did_not()
@@ -438,14 +431,14 @@ fn a_forward_that_read_only_refused_under_an_admin_s_allow_port_forward_false_pa
             .collect::<Vec<_>>()
     };
     for context in ["kind-a", "kind-typed", "kind-locked"] {
-        assert_eq!(passes(context), [false; 6], "{context}");
+        assert_eq!(passes(context), [false; 2], "{context}");
     }
 
     policy.start_over(&typed()).unwrap();
 
     assert_eq!(policy.access("kind-a").source, ModeSource::Unmarked);
-    assert_eq!(passes("kind-a"), [true; 6]);
+    assert_eq!(passes("kind-a"), [true; 2]);
     assert_eq!(policy.access("kind-typed").mode, Mode::Guarded);
-    assert_eq!(passes("kind-typed"), [true; 6]);
-    assert_eq!(passes("kind-locked"), [false; 6]);
+    assert_eq!(passes("kind-typed"), [true; 2]);
+    assert_eq!(passes("kind-locked"), [false; 2]);
 }

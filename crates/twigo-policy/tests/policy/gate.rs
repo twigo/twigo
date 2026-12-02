@@ -937,15 +937,7 @@ fn a_context_nobody_marked_refuses_every_actor_s_write_and_exec() {
     let exec = Attributes::action("create", "pods", Some("exec"), Some("a"), Some("p"));
     let forward = Attributes::action("create", "pods", Some("portforward"), Some("a"), Some("p"));
     let policy = unmarked();
-    let actors = [
-        Actor::Ui,
-        Actor::Terminal,
-        Actor::Helm,
-        Actor::Mcp,
-        Actor::Extension { secrets: true },
-        Actor::Agent,
-    ];
-    for actor in actors {
+    for actor in [Actor::Ui, Actor::Terminal] {
         for attributes in [&write, &exec] {
             let blocked = policy.authorize("c", attributes, actor).unwrap_err();
             assert_eq!(blocked.reason, BlockReason::Unmarked, "{actor:?}");
@@ -978,21 +970,10 @@ fn a_read_only_context_lets_a_port_forward_through_unless_the_file_says_no() {
 }
 
 #[test]
-fn reading_a_secret_is_decided_by_the_actor_and_not_the_mode() {
+fn both_actors_read_a_secret_in_every_mode() {
     let read = Attributes::action("get", "secrets", None, Some("a"), Some("s"));
     assert_eq!(read.class, RequestClass::SecretRead);
-    let cases = [
-        (Actor::Ui, None),
-        (Actor::Terminal, None),
-        (Actor::Helm, None),
-        (Actor::Mcp, None),
-        (Actor::Extension { secrets: true }, None),
-        (
-            Actor::Extension { secrets: false },
-            Some(BlockReason::NoGrant),
-        ),
-        (Actor::Agent, Some(BlockReason::NoApproval)),
-    ];
+    let cases = [(Actor::Ui, None), (Actor::Terminal, None)];
     for column in COLUMNS {
         let policy = column.policy();
         for (actor, reason) in cases {
@@ -1003,35 +984,6 @@ fn reading_a_secret_is_decided_by_the_actor_and_not_the_mode() {
 }
 
 #[test]
-fn a_write_to_a_secret_answers_with_it_so_it_needs_what_reading_one_does() {
-    let patch = Request::patch("/api/v1/namespaces/a/secrets/s")
-        .body(())
-        .unwrap();
-    let patch = Attributes::of(&patch);
-    let delete = Request::delete("/api/v1/namespaces/a/secrets")
-        .body(())
-        .unwrap();
-    let delete = Attributes::of(&delete);
-    let policy = policy_in(Mode::ReadWrite);
-    for write in [&patch, &delete] {
-        assert_eq!(write.class, RequestClass::Write);
-        policy.authorize("c", write, Actor::Ui).unwrap();
-        policy.authorize("c", write, Actor::Terminal).unwrap();
-        policy
-            .authorize("c", write, Actor::Extension { secrets: true })
-            .unwrap();
-        let no_grant = policy
-            .authorize("c", write, Actor::Extension { secrets: false })
-            .unwrap_err();
-        assert_eq!(no_grant.reason, BlockReason::NoGrant);
-        let agent = policy.authorize("c", write, Actor::Agent).unwrap_err();
-        assert_eq!(agent.reason, BlockReason::NoApproval);
-    }
-    let configmap = Attributes::action("patch", "configmaps", None, Some("a"), Some("c"));
-    policy.authorize("c", &configmap, Actor::Agent).unwrap();
-}
-
-#[test]
 fn only_what_an_exact_approval_lets_through_is_approvable() {
     let write = Attributes::action("patch", "deployments", None, Some("a"), Some("d"));
     let exec = Attributes::action("create", "pods", Some("exec"), Some("a"), Some("p"));
@@ -1039,18 +991,10 @@ fn only_what_an_exact_approval_lets_through_is_approvable() {
         .body(())
         .unwrap();
     let secret = Attributes::of(&secret);
-    let read = Attributes::action("get", "secrets", None, Some("a"), Some("s"));
     let guarded = policy_in(Mode::Guarded);
-    for actor in [Actor::Terminal, Actor::Helm, Actor::Agent] {
-        assert!(guarded.approvable("c", &write, actor), "{actor:?}");
-        assert!(guarded.approvable("c", &exec, actor), "{actor:?}");
-    }
+    assert!(guarded.approvable("c", &write, Actor::Terminal));
+    assert!(guarded.approvable("c", &exec, Actor::Terminal));
     assert!(guarded.approvable("c", &secret, Actor::Terminal));
-    for column in COLUMNS {
-        let policy = column.policy();
-        assert!(!policy.approvable("c", &secret, Actor::Agent), "{column:?}");
-        assert!(!policy.approvable("c", &read, Actor::Agent), "{column:?}");
-    }
     let read_only = policy_in(Mode::ReadOnly);
     assert!(!read_only.approvable("c", &write, Actor::Terminal));
 }
@@ -1062,10 +1006,10 @@ fn in_guarded_only_the_ui_writes_since_its_commands_confirm_and_others_need_an_a
     let policy = policy_in(Mode::Guarded);
     for attributes in [&write, &exec] {
         policy.authorize("c", attributes, Actor::Ui).unwrap();
-        for actor in [Actor::Terminal, Actor::Helm, Actor::Agent, Actor::Mcp] {
-            let blocked = policy.authorize("c", attributes, actor).unwrap_err();
-            assert_eq!(blocked.reason, BlockReason::NoApproval, "{actor:?}");
-        }
+        let blocked = policy
+            .authorize("c", attributes, Actor::Terminal)
+            .unwrap_err();
+        assert_eq!(blocked.reason, BlockReason::NoApproval);
     }
     let policy = policy_in(Mode::ReadWrite);
     policy.authorize("c", &write, Actor::Terminal).unwrap();
@@ -1406,7 +1350,7 @@ fn approvals_for(attributes: &Attributes) -> [Option<Approval>; 8] {
         Some(Approval::once("c", Actor::Terminal, attributes)),
         Some(Approval::once("c", Actor::Terminal, &elsewhere)),
         Some(Approval::once("d", Actor::Terminal, attributes)),
-        Some(Approval::once("c", Actor::Agent, attributes)),
+        Some(Approval::once("c", Actor::Ui, attributes)),
         Some(Approval::until("c", Actor::Terminal, later)),
         Some(Approval::until("c", Actor::Terminal, earlier)),
         Some(Approval::until("d", Actor::Terminal, later)),

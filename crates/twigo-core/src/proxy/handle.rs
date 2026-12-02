@@ -244,8 +244,7 @@ struct Decided<'a> {
 /// The gate's decision without an approval, asked only to know whether to
 /// ask the person: the request still meets the gate with whatever approval
 /// the broker gives it. Only what an exact approval would let through is
-/// asked about: no answer lets through an agent's read of a Secret, nor its
-/// write to one. On a context nobody marked the person is asked what it is,
+/// asked about. On a context nobody marked the person is asked what it is,
 /// and the request meets the gate anew with that answer, as it does when the
 /// context's access changes while it waits.
 async fn decide<'a>(

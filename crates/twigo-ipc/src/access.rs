@@ -157,8 +157,6 @@ pub enum RequestClass {
 pub enum BlockReason {
     /// The context's mode.
     Mode,
-    /// The actor has no grant for it, whatever the mode.
-    NoGrant,
     /// It needs a person's approval, and nothing can ask.
     NoApproval,
     /// A write or an exec on a context nobody marked: the person says what
@@ -197,7 +195,6 @@ impl fmt::Display for Blocked {
                 write!(f, "{context} is {mode}")?;
                 write_source(f, source)?;
             }
-            BlockReason::NoGrant => write!(f, "this actor has no grant for it on {context}")?,
             BlockReason::NoApproval => {
                 write!(f, "{context} asks for an approval, and nothing can ask")?;
             }

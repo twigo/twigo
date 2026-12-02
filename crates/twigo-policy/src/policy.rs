@@ -496,8 +496,7 @@ impl Policy {
 
     /// Whether a person's approval of exactly this request would let it
     /// through now: what the gate refuses for want of an approval that no
-    /// answer can give, such as an agent's write to a Secret, is never asked
-    /// about.
+    /// answer can give is never asked about.
     pub fn approvable(&self, context: &str, attributes: &Attributes, actor: Actor) -> bool {
         let (access, exact) = (
             self.access(context),
@@ -572,26 +571,17 @@ impl Policy {
                 approved,
             )
         };
-        decided
-            .and_then(|()| {
-                if attributes.writes_a_secret() {
-                    actor.read_secrets()
-                } else {
-                    Ok(())
-                }
+        decided.map(|()| access.mode).map_err(|reason| {
+            Box::new(Blocked {
+                context: context.to_owned(),
+                mode: access.mode,
+                source: access.source,
+                class: attributes.class,
+                reason,
+                verb: attributes.verb.clone(),
+                target: attributes.target(),
             })
-            .map(|()| access.mode)
-            .map_err(|reason| {
-                Box::new(Blocked {
-                    context: context.to_owned(),
-                    mode: access.mode,
-                    source: access.source,
-                    class: attributes.class,
-                    reason,
-                    verb: attributes.verb.clone(),
-                    target: attributes.target(),
-                })
-            })
+        })
     }
 
     /// What `change` would leave `context` with now: refused where no source

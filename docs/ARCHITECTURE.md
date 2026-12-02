@@ -2640,7 +2640,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   - exec: `pods/exec`, `pods/attach`, every `nodes/*/proxy` request (it reaches the kubelet, including its exec), and any other request that carries an `Upgrade` header or uses a proxy subresource.
     A `CONNECT` counts too, and so does a path with an empty, `.` or `..` segment, which a server or a proxy in front of it may clean into another.
 
-  A write to `secrets` also needs what reading one needs, since its answer is the stored Secret and an empty patch changes nothing.
+  A write to `secrets` also needs what reading one needs, since its answer is the stored Secret and an empty patch changes nothing: the UI and terminals read Secrets, so this binds only a principal that may not, which brings the rule with it.
 
   The mode allows or blocks every other class.
   In `guarded` the UI's writes and exec pass, since its commands confirm above the layer and the command bus checks that they did (5.1); anyone else's pass only with an approval the broker attached to the request (below).

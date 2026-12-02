@@ -149,10 +149,8 @@ impl Core {
     /// each with a token that maps to `actor`, the process's `label`, and the
     /// `window` its asks go to; with none, every ask is denied. Async, as the
     /// endpoint it binds the first time serves on the runtime. Only a
-    /// terminal, `helm` or an agent gets one: the gate lets the UI's writes
-    /// through `guarded` unasked, Twigo's MCP tools read Secrets on the
-    /// premise that they return only keys and sizes, and an extension
-    /// reaches clusters through `host-kube`.
+    /// terminal gets one: the gate lets the UI's writes through `guarded`
+    /// unasked.
     pub async fn proxy_process(
         &self,
         actor: Actor,
@@ -160,11 +158,11 @@ impl Core {
         window: Option<&str>,
         context: &str,
     ) -> Result<ProxyProcess, IpcError> {
-        if !matches!(actor, Actor::Terminal | Actor::Helm | Actor::Agent) {
+        if actor != Actor::Terminal {
             return Err(IpcError::new(
                 ErrorCode::ProxyActorRefused,
                 format!(
-                    "only a terminal, helm or an agent reaches a cluster through the policy proxy, never the actor {}",
+                    "only a terminal reaches a cluster through the policy proxy, never the actor {}",
                     actor.name()
                 ),
             ));

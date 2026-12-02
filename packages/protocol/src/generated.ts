@@ -202,7 +202,7 @@ readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "
 /**
  * Why the gate stopped it.
  */
-export type BlockReason = "mode" | "noGrant" | "noApproval" | "unmarked";
+export type BlockReason = "mode" | "noApproval" | "unmarked";
 
 /**
  * A request the gate stopped before it left the process.

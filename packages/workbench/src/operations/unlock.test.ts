@@ -49,7 +49,6 @@ test("a refusal that is not the mode of a read-only context, and any other error
   const none = (error: unknown) => unlockAction(operationsOf(vi.fn()), error);
   expect(none(refusal(source, { mode: "guarded" }))).toBeUndefined();
   expect(none(refusal(source, { reason: "noApproval" }))).toBeUndefined();
-  expect(none(refusal(source, { reason: "noGrant" }))).toBeUndefined();
   expect(none(refusal(source, { reason: "unmarked" }))).toBeUndefined();
   expect(
     none(new IpcError("forward.not-found", "no forward 41")),
@@ -78,5 +77,4 @@ test.each<[ModeSource, boolean]>([
   if (!blocked) throw new Error("no refusal");
   expect(canUnlock(blocked)).toBe(lifted);
   expect(canUnlock({ ...blocked, mode: "guarded" })).toBe(false);
-  expect(canUnlock({ ...blocked, reason: "noGrant" })).toBe(false);
 });

@@ -1,10 +1,9 @@
 //! The approval broker (ARCHITECTURE 6.4): a process's write or exec through
 //! the policy proxy in a `guarded` context waits while the window its token
 //! names asks the person, and goes on with the approval they gave, which the
-//! gate in the actor's clients reads. Terminals get "once" and "for 15
-//! minutes", `helm` and agents "once"; every delete asks, with the context's
-//! name typed. A window that follows no asks, or a process with none, is
-//! denied at once.
+//! gate in the actor's clients reads. A terminal gets "once" and "for 15
+//! minutes"; every delete asks, with the context's name typed. A window that
+//! follows no asks, or a process with none, is denied at once.
 //!
 //! On a context nobody marked the ask is what the context is: the type the
 //! person answers marks it, and the request meets the gate anew.

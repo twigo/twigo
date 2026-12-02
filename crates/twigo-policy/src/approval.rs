@@ -124,7 +124,7 @@ mod tests {
             );
         }
         assert!(!once.covers("d", Actor::Terminal, &patch, now));
-        assert!(!once.covers("c", Actor::Agent, &patch, now));
+        assert!(!once.covers("c", Actor::Ui, &patch, now));
     }
 
     #[test]
@@ -234,7 +234,7 @@ mod tests {
         }
         let write = read("PATCH", CONFIGMAP);
         assert!(!lasting.covers("d", Actor::Terminal, &write, now));
-        assert!(!lasting.covers("c", Actor::Helm, &write, now));
+        assert!(!lasting.covers("c", Actor::Ui, &write, now));
     }
 
     #[test]
