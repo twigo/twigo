@@ -430,7 +430,7 @@ impl Core {
         window: &Window,
         request: PlanRequest,
     ) -> Result<Plan, IpcError> {
-        let mut cx = self.bus.plan(window.label());
+        let mut cx = self.bus.plan(window);
         let planned = match request {
             PlanRequest::Delete { space, targets } => {
                 actions::delete(self, &mut cx, &space, targets).await?
@@ -472,7 +472,7 @@ impl Core {
                 actions::apply(&mut cx, space, preview).await?
             }
             PlanRequest::Shell { target, kind } => {
-                actions::shell(self, &mut cx, window, target, kind).await?
+                actions::shell(self, &mut cx, target, kind).await?
             }
             PlanRequest::SetMode { context, mode } => {
                 actions::protection(self, context, Change::Mode { mode }).await?
@@ -498,11 +498,11 @@ impl Core {
         request: Execute,
         send: impl FnMut(OperationEvent) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
-        self.bus.execute(window.label(), request, send)
+        self.bus.execute(window, request, send)
     }
 
     /// Builds an edit's apply configuration and dry-runs it (ARCHITECTURE
-    /// 6.5), keeping what it prepared for this window; it writes nothing.
+    /// 6.5), keeping what it prepared for this page; it writes nothing.
     pub async fn apply_preview(
         &self,
         window: &Window,
@@ -529,7 +529,7 @@ impl Core {
 
     /// Drops a plan that has not run, or stops one that runs.
     pub fn command_cancel(&self, window: &Window, id: PlanId) {
-        self.bus.cancel(window.label(), id);
+        self.bus.cancel(window, id);
     }
 
     pub async fn cluster_version(&self, context: &str) -> Result<ClusterVersion, IpcError> {

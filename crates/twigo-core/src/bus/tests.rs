@@ -23,6 +23,7 @@ use super::{
 use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
 use crate::testing::{Script, TestCore};
+use crate::windows::Pages;
 use crate::{Core, ShellFrame, Started, Window, Windows};
 
 const KUBECONFIG: &str = "
@@ -131,10 +132,11 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
 
 /// A bus over a policy of its own and no core, whose one context, `kind-a`,
 /// is marked Local and listed as reaching the cluster `listed` says, and
-/// whose clients reach `serving` over `script`.
+/// whose clients reach `serving` over `script`, with pages of its own.
 struct Kit {
     dir: tempfile::TempDir,
     bus: Arc<Bus>,
+    pages: Pages,
     policy: Arc<Policy>,
     undos: Arc<Undos>,
     listed: Arc<Mutex<Metadata>>,
@@ -180,6 +182,7 @@ impl Kit {
         Self {
             dir,
             bus,
+            pages: Pages::default(),
             policy,
             undos,
             listed,
@@ -202,7 +205,11 @@ impl Kit {
             .catalog_changed("kind-a", Some(before), Some(after));
     }
 
-    fn execute(&self, window: &str, plan: PlanId, typed: Option<&str>) -> Result<(), IpcError> {
+    fn page(&self, label: &str) -> Arc<Window> {
+        self.pages.page(label)
+    }
+
+    fn execute(&self, window: &Window, plan: PlanId, typed: Option<&str>) -> Result<(), IpcError> {
         let request = Execute {
             plan,
             typed: typed.map(str::to_owned),
@@ -215,7 +222,7 @@ impl Kit {
     }
 }
 
-fn new_plan(bus: &Bus, window: &str, risk: Risk, runs: &Runs) -> twigo_ipc::Plan {
+fn new_plan(bus: &Bus, window: &Window, risk: Risk, runs: &Runs) -> twigo_ipc::Plan {
     bus.keep(bus.plan(window), planned(risk, runs)).unwrap()
 }
 
@@ -226,31 +233,34 @@ fn code(executed: Result<(), IpcError>) -> Result<(), ErrorCode> {
 #[tokio::test]
 async fn a_plan_runs_once_and_only_from_its_own_window() {
     let kit = Kit::new();
+    let window = kit.page("main");
+    let other = kit.page("other");
     let runs = Runs::default();
-    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     assert_eq!(plan.friction, Friction::Confirm);
 
     assert_eq!(
-        code(kit.execute("other", plan.id, None)),
+        code(kit.execute(&other, plan.id, None)),
         Err(ErrorCode::BusNotWaiting)
     );
-    kit.execute("main", plan.id, None).unwrap();
+    kit.execute(&window, plan.id, None).unwrap();
     assert_eq!(
-        code(kit.execute("main", plan.id, None)),
+        code(kit.execute(&window, plan.id, None)),
         Err(ErrorCode::BusNotWaiting)
     );
     until("the run starts", || *runs.lock().unwrap() == 1).await;
-    kit.bus.cancel("main", plan.id);
+    kit.bus.cancel(&window, plan.id);
 }
 
 #[tokio::test]
 async fn a_typed_friction_runs_only_with_its_name_typed() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
     let wide = || Risk::Wide {
         name: "payments".to_owned(),
     };
-    let plan = new_plan(&kit.bus, "main", wide(), &runs);
+    let plan = new_plan(&kit.bus, &window, wide(), &runs);
     assert_eq!(
         plan.friction,
         Friction::Typed {
@@ -258,62 +268,64 @@ async fn a_typed_friction_runs_only_with_its_name_typed() {
         }
     );
     assert_eq!(
-        code(kit.execute("main", plan.id, None)),
+        code(kit.execute(&window, plan.id, None)),
         Err(ErrorCode::ConfirmNameMismatch)
     );
     assert_eq!(
-        code(kit.execute("main", plan.id, Some("payments"))),
+        code(kit.execute(&window, plan.id, Some("payments"))),
         Err(ErrorCode::BusNotWaiting),
         "a refused plan is spent"
     );
-    let plan = new_plan(&kit.bus, "main", wide(), &runs);
+    let plan = new_plan(&kit.bus, &window, wide(), &runs);
     assert_eq!(
-        code(kit.execute("main", plan.id, Some("Payments"))),
+        code(kit.execute(&window, plan.id, Some("Payments"))),
         Err(ErrorCode::ConfirmNameMismatch)
     );
-    let plan = new_plan(&kit.bus, "main", wide(), &runs);
-    kit.execute("main", plan.id, Some("payments")).unwrap();
+    let plan = new_plan(&kit.bus, &window, wide(), &runs);
+    kit.execute(&window, plan.id, Some("payments")).unwrap();
     until("the run starts", || *runs.lock().unwrap() == 1).await;
-    kit.bus.cancel("main", plan.id);
+    kit.bus.cancel(&window, plan.id);
 }
 
 #[tokio::test]
 async fn a_countdown_runs_only_once_it_has_ended_and_a_cancel_drops_it() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
     tokio::time::pause();
-    let plan = new_plan(&kit.bus, "main", Risk::Replaced, &runs);
+    let plan = new_plan(&kit.bus, &window, Risk::Replaced, &runs);
     assert_eq!(plan.friction, Friction::Countdown { seconds: 5 });
     tokio::time::advance(Duration::from_millis(4_900)).await;
     assert_eq!(
-        code(kit.execute("main", plan.id, None)),
+        code(kit.execute(&window, plan.id, None)),
         Err(ErrorCode::ConfirmCountdown)
     );
 
-    let cancelled = new_plan(&kit.bus, "main", Risk::Replaced, &runs);
+    let cancelled = new_plan(&kit.bus, &window, Risk::Replaced, &runs);
     tokio::time::advance(Duration::from_secs(5)).await;
-    kit.bus.cancel("main", cancelled.id);
+    kit.bus.cancel(&window, cancelled.id);
     assert_eq!(
-        code(kit.execute("main", cancelled.id, None)),
+        code(kit.execute(&window, cancelled.id, None)),
         Err(ErrorCode::BusNotWaiting)
     );
 
-    let ended = new_plan(&kit.bus, "main", Risk::Replaced, &runs);
+    let ended = new_plan(&kit.bus, &window, Risk::Replaced, &runs);
     tokio::time::advance(Duration::from_secs(5)).await;
-    kit.execute("main", ended.id, None).unwrap();
+    kit.execute(&window, ended.id, None).unwrap();
     tokio::time::resume();
     until("the run starts", || *runs.lock().unwrap() == 1).await;
-    kit.bus.cancel("main", ended.id);
+    kit.bus.cancel(&window, ended.id);
 }
 
 #[tokio::test]
 async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
-    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     kit.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
     assert_eq!(
-        code(kit.execute("main", plan.id, None)),
+        code(kit.execute(&window, plan.id, None)),
         Err(ErrorCode::ActionModeChanged)
     );
     assert_eq!(
@@ -339,7 +351,7 @@ async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
         ]
     );
 
-    let typed = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    let typed = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     assert_eq!(
         typed.friction,
         Friction::Typed {
@@ -347,7 +359,7 @@ async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
         }
     );
     kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
-    let blocked = kit.execute("main", typed.id, Some("kind-a")).unwrap_err();
+    let blocked = kit.execute(&window, typed.id, Some("kind-a")).unwrap_err();
     assert_eq!(blocked.code, ErrorCode::PolicyBlocked);
     assert_eq!(blocked.blocked.unwrap().mode, Mode::ReadOnly);
     assert_eq!(*runs.lock().unwrap(), 0);
@@ -356,11 +368,12 @@ async fn a_mode_that_asks_for_more_than_the_plan_did_refuses_it() {
 #[tokio::test]
 async fn a_plan_whose_writes_the_mode_refuses_is_not_kept_and_leaves_one_line() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
     kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
     let refused = kit
         .bus
-        .keep(kit.bus.plan("main"), planned(Risk::Lasting, &runs))
+        .keep(kit.bus.plan(&window), planned(Risk::Lasting, &runs))
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::PolicyBlocked);
     assert_eq!(
@@ -374,25 +387,27 @@ async fn a_plan_whose_writes_the_mode_refuses_is_not_kept_and_leaves_one_line() 
 #[tokio::test]
 async fn a_plan_stands_on_the_first_cluster_it_read_from() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
-    let mut cx = kit.bus.plan("main");
+    let mut cx = kit.bus.plan(&window);
     cx.clients("kind-a").await.unwrap();
     *kit.serving.lock().unwrap() = Connection::new(2);
     cx.clients("kind-a").await.unwrap();
     let plan = kit.bus.keep(cx, planned(Risk::Lasting, &runs)).unwrap();
-    kit.execute("main", plan.id, None).unwrap();
+    kit.execute(&window, plan.id, None).unwrap();
     until("the run starts", || *runs.lock().unwrap() == 1).await;
-    kit.bus.cancel("main", plan.id);
+    kit.bus.cancel(&window, plan.id);
 }
 
 #[tokio::test]
 async fn a_plan_never_runs_on_another_cluster_its_context_names_now() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
-    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     kit.moved();
     assert_eq!(
-        code(kit.execute("main", plan.id, None)),
+        code(kit.execute(&window, plan.id, None)),
         Err(ErrorCode::ActionClusterChanged)
     );
     assert_eq!(*runs.lock().unwrap(), 0);
@@ -402,6 +417,7 @@ async fn a_plan_never_runs_on_another_cluster_its_context_names_now() {
 async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing() {
     let server = Script::new(|_, _| (200, CONFIG_MAP.to_owned()));
     let kit = Kit::serving(server.clone());
+    let window = kit.page("main");
     let mut planned = planned(Risk::Lasting, &Runs::default());
     on_context(&mut planned).run = Run::Sends(Box::new(|cx: RunCx| {
         Box::pin(async move {
@@ -410,14 +426,14 @@ async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing(
             Ok(Finished::Done("Deleted config map m".to_owned()))
         })
     }));
-    let plan = kit.bus.keep(kit.bus.plan("main"), planned).unwrap();
+    let plan = kit.bus.keep(kit.bus.plan(&window), planned).unwrap();
     *kit.serving.lock().unwrap() = Connection::new(2);
     let (told, send) = events();
     let request = Execute {
         plan: plan.id,
         typed: None,
     };
-    kit.bus.execute("main", request, send).unwrap();
+    kit.bus.execute(&window, request, send).unwrap();
 
     until("the run ends", || !told.lock().unwrap().is_empty()).await;
     let told = told.lock().unwrap();
@@ -431,17 +447,15 @@ async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing(
 #[tokio::test]
 async fn a_plan_stands_on_the_cluster_of_the_preview_or_the_undo_it_was_made_from() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
     let elsewhere = Some(Connection::new(7));
     let object = previewed("m");
-    let started = kit.bus.start_preview("main", &object);
+    let started = kit.bus.start_preview(&window, &object);
     let mut prepared = Prepared::of(object.clone());
     prepared.connection = elsewhere;
-    let preview = kit
-        .bus
-        .keep_preview(&kit.bus.ticket("main"), started, prepared)
-        .unwrap();
-    let mut cx = kit.bus.plan("main");
+    let preview = kit.bus.keep_preview(&window, started, prepared).unwrap();
+    let mut cx = kit.bus.plan(&window);
     cx.take_preview(preview).unwrap();
     let mut planned_from = planned(Risk::Reviewed, &runs);
     on_context(&mut planned_from).previewed = Some((object, started));
@@ -450,13 +464,13 @@ async fn a_plan_stands_on_the_cluster_of_the_preview_or_the_undo_it_was_made_fro
     let action = kit.undos.started("kind-a");
     kit.undos
         .ended("kind-a", action, Some((revert(), elsewhere)));
-    let mut cx = kit.bus.plan("main");
+    let mut cx = kit.bus.plan(&window);
     assert_eq!(cx.undo("kind-a").map(|(_, on, _)| on), Some(elsewhere));
     let from_undo = kit.bus.keep(cx, planned(Risk::Lasting, &runs)).unwrap();
 
     for plan in [from_preview, from_undo] {
         assert_eq!(
-            code(kit.execute("main", plan.id, None)),
+            code(kit.execute(&window, plan.id, None)),
             Err(ErrorCode::ActionClusterChanged)
         );
     }
@@ -466,8 +480,9 @@ async fn a_plan_stands_on_the_cluster_of_the_preview_or_the_undo_it_was_made_fro
 #[tokio::test]
 async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let object = previewed("m");
-    let started = kit.bus.start_preview("main", &object);
+    let started = kit.bus.start_preview(&window, &object);
     let mut prepared = Prepared::of(object);
     prepared.writes = vec![Attributes::action(
         "patch",
@@ -476,13 +491,10 @@ async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window()
         Some("a"),
         Some("m"),
     )];
-    let preview = kit
-        .bus
-        .keep_preview(&kit.bus.ticket("main"), started, prepared)
-        .unwrap();
+    let preview = kit.bus.keep_preview(&window, started, prepared).unwrap();
     kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
 
-    let refused = kit.bus.plan("main").take_preview(preview).err();
+    let refused = kit.bus.plan(&window).take_preview(preview).err();
     assert_eq!(
         refused.map(|error| error.code),
         Some(ErrorCode::PolicyBlocked)
@@ -500,24 +512,25 @@ async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window()
         })]
     );
     kit.policy.set_mode("kind-a", None).unwrap();
-    assert!(kit.bus.plan("main").take_preview(preview).is_ok());
+    assert!(kit.bus.plan(&window).take_preview(preview).is_ok());
 }
 
 #[tokio::test]
 async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
-    let waiting = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
-    let started = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    let waiting = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
+    let started = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     let (events, send) = events();
     let request = Execute {
         plan: started.id,
         typed: None,
     };
-    kit.bus.execute("main", request, send).unwrap();
+    kit.bus.execute(&window, request, send).unwrap();
     until("the run starts", || *runs.lock().unwrap() == 1).await;
 
-    kit.bus.drop_window("main");
+    window.end();
     until("the run stops", || {
         events
             .lock()
@@ -538,7 +551,7 @@ async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
         ]
     );
     assert_eq!(
-        code(kit.execute("main", waiting.id, None)),
+        code(kit.execute(&window, waiting.id, None)),
         Err(ErrorCode::BusNotWaiting)
     );
 }
@@ -546,11 +559,12 @@ async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
 #[tokio::test]
 async fn the_audit_log_has_what_a_person_confirmed_and_how_it_ended() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
-    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
-    kit.execute("main", plan.id, None).unwrap();
+    let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
+    kit.execute(&window, plan.id, None).unwrap();
     until("the run starts", || *runs.lock().unwrap() == 1).await;
-    kit.bus.cancel("main", plan.id);
+    kit.bus.cancel(&window, plan.id);
 
     until("the run's end is logged", || kit.audit().len() == 2).await;
     let lines = kit.audit();
@@ -567,6 +581,7 @@ async fn the_audit_log_has_what_a_person_confirmed_and_how_it_ended() {
 #[tokio::test]
 async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
     let endings: [fn() -> Result<Finished, IpcError>; 3] = [
         || Ok(Finished::Done("Deleted config map m".to_owned())),
@@ -582,8 +597,8 @@ async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes(
         let mut planned = planned(Risk::Lasting, &runs);
         on_context(&mut planned).run =
             Run::Sends(Box::new(move |_: RunCx| Box::pin(async move { ending() })));
-        let plan = kit.bus.keep(kit.bus.plan("main"), planned).unwrap();
-        kit.execute("main", plan.id, None).unwrap();
+        let plan = kit.bus.keep(kit.bus.plan(&window), planned).unwrap();
+        kit.execute(&window, plan.id, None).unwrap();
         until("the run's end is logged", || {
             kit.audit().len() == 2 * (ran + 1)
         })
@@ -617,13 +632,14 @@ fn a_run_dropped_before_it_ended_leaves_its_line_failed() {
         .enable_all()
         .build()
         .unwrap();
-    let kit = runtime.block_on(async {
+    let (kit, _window) = runtime.block_on(async {
         let kit = Kit::new();
+        let window = kit.page("main");
         let runs = Runs::default();
-        let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
-        kit.execute("main", plan.id, None).unwrap();
+        let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
+        kit.execute(&window, plan.id, None).unwrap();
         until("the run starts", || *runs.lock().unwrap() == 1).await;
-        kit
+        (kit, window)
     });
     assert_eq!(kit.audit().len(), 1);
     drop(runtime);
@@ -638,22 +654,38 @@ fn a_run_dropped_before_it_ended_leaves_its_line_failed() {
 #[tokio::test]
 async fn a_plan_asked_for_by_a_page_that_reloaded_is_not_kept() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
-    let cx = kit.bus.plan("main");
-    kit.bus.drop_window("main");
+    let cx = kit.bus.plan(&window);
+    window.end();
     let refused = kit.bus.keep(cx, planned(Risk::Lasting, &runs)).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::WindowGone);
+}
+
+#[tokio::test]
+async fn a_preview_asked_for_by_a_page_that_reloaded_is_not_kept() {
+    let kit = Kit::new();
+    let window = kit.page("main");
+    let object = previewed("m");
+    let started = kit.bus.start_preview(&window, &object);
+    window.end();
+    let refused = kit
+        .bus
+        .keep_preview(&window, started, Prepared::of(object))
+        .unwrap_err();
     assert_eq!(refused.code, ErrorCode::WindowGone);
 }
 
 #[tokio::test]
 async fn a_plan_taken_before_its_page_reloaded_does_not_run() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
-    let plan = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
-    let (_, ticket) = kit.bus.take("main", plan.id).unwrap();
-    kit.bus.drop_window("main");
+    let plan = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
+    kit.bus.take(&window, plan.id).unwrap();
+    window.end();
     let (_, stop) = Progress::new(|_| true);
-    let refused = kit.bus.run(ticket, plan.id, stop).unwrap_err();
+    let refused = kit.bus.run(&window, plan.id, stop).unwrap_err();
     assert_eq!(refused.code, ErrorCode::WindowGone);
 }
 
@@ -664,11 +696,12 @@ async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
         |line| line.starts_with("GET "),
     );
     let kit = Kit::serving(server.clone());
+    let window = kit.page("main");
     let runs = Runs::default();
     let planning = tokio::spawn({
-        let (bus, runs) = (Arc::clone(&kit.bus), Arc::clone(&runs));
+        let (bus, runs, window) = (Arc::clone(&kit.bus), Arc::clone(&runs), Arc::clone(&window));
         async move {
-            let mut cx = bus.plan("main");
+            let mut cx = bus.plan(&window);
             let clients = cx.clients("kind-a").await?;
             crate::actions::get(&clients, "/api/v1/namespaces/a/configmaps/m").await?;
             bus.keep(cx, planned(Risk::Lasting, &runs))
@@ -684,7 +717,7 @@ async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
     let plan = planning.await.unwrap().unwrap();
 
     assert_eq!(
-        code(kit.execute("main", plan.id, None)),
+        code(kit.execute(&window, plan.id, None)),
         Err(ErrorCode::ActionClusterChanged)
     );
     assert_eq!(*runs.lock().unwrap(), 0);
@@ -694,40 +727,43 @@ async fn a_plan_whose_read_waited_across_an_edit_of_its_context_never_runs() {
 #[tokio::test]
 async fn a_newer_preview_stops_a_plan_still_being_built_from_an_older_one() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
     let object = previewed("m");
-    let older = kit.bus.start_preview("main", &object);
-    let newer = kit.bus.start_preview("main", &object);
+    let older = kit.bus.start_preview(&window, &object);
+    let newer = kit.bus.start_preview(&window, &object);
 
-    let refused = plan_started(&kit.bus, "main", &object, older, &runs).unwrap_err();
+    let refused = plan_started(&kit.bus, &window, &object, older, &runs).unwrap_err();
     assert_eq!(refused.code, ErrorCode::BusPreviewReplaced);
 
-    let kept = plan_started(&kit.bus, "main", &object, newer, &runs).unwrap();
-    kit.bus.cancel("main", kept.id);
+    let kept = plan_started(&kit.bus, &window, &object, newer, &runs).unwrap();
+    kit.bus.cancel(&window, kept.id);
 }
 
 #[tokio::test]
 async fn a_newer_preview_drops_a_plan_made_from_an_older_one_and_no_other() {
     let kit = Kit::new();
+    let window = kit.page("main");
+    let second = kit.page("other");
     let runs = Runs::default();
     let object = previewed("m");
-    let started = kit.bus.start_preview("main", &object);
-    let older = plan_started(&kit.bus, "main", &object, started, &runs).unwrap();
-    let other = plan_of(&kit.bus, "main", &previewed("n"), &runs);
-    let unrelated = new_plan(&kit.bus, "main", Risk::Reviewed, &runs);
-    let elsewhere = plan_of(&kit.bus, "other", &object, &runs);
+    let started = kit.bus.start_preview(&window, &object);
+    let older = plan_started(&kit.bus, &window, &object, started, &runs).unwrap();
+    let other = plan_of(&kit.bus, &window, &previewed("n"), &runs);
+    let unrelated = new_plan(&kit.bus, &window, Risk::Reviewed, &runs);
+    let elsewhere = plan_of(&kit.bus, &second, &object, &runs);
 
-    kit.bus.start_preview("main", &object);
+    kit.bus.start_preview(&window, &object);
 
     assert_eq!(
-        code(kit.execute("main", older.id, None)),
+        code(kit.execute(&window, older.id, None)),
         Err(ErrorCode::BusNotWaiting)
     );
     assert_eq!(*runs.lock().unwrap(), 0, "the older plan never ran");
     for (window, plan) in [
-        ("main", &other),
-        ("main", &unrelated),
-        ("other", &elsewhere),
+        (&window, &other),
+        (&window, &unrelated),
+        (&second, &elsewhere),
     ] {
         kit.bus.cancel(window, plan.id);
     }
@@ -736,20 +772,21 @@ async fn a_newer_preview_drops_a_plan_made_from_an_older_one_and_no_other() {
 #[tokio::test]
 async fn a_plan_the_gate_refuses_as_it_starts_leaves_a_line_and_a_wrong_name_leaves_none() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
     kit.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
 
-    let wrong = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    let wrong = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     assert_eq!(
-        code(kit.execute("main", wrong.id, Some("kind-b"))),
+        code(kit.execute(&window, wrong.id, Some("kind-b"))),
         Err(ErrorCode::ConfirmNameMismatch)
     );
     assert_eq!(kit.audit(), Vec::<Value>::new());
 
-    let locked = new_plan(&kit.bus, "main", Risk::Lasting, &runs);
+    let locked = new_plan(&kit.bus, &window, Risk::Lasting, &runs);
     kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
     assert_eq!(
-        code(kit.execute("main", locked.id, Some("kind-a"))),
+        code(kit.execute(&window, locked.id, Some("kind-a"))),
         Err(ErrorCode::PolicyBlocked)
     );
     assert_eq!(*runs.lock().unwrap(), 0);
@@ -770,6 +807,7 @@ async fn a_plan_the_gate_refuses_as_it_starts_leaves_a_line_and_a_wrong_name_lea
 #[tokio::test]
 async fn a_plan_whose_run_panics_ends_failed_with_its_line_and_is_not_kept() {
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
     let mut planned = planned(Risk::Lasting, &runs);
     on_context(&mut planned).run = Run::Sends(Box::new(|cx: RunCx| {
@@ -778,13 +816,13 @@ async fn a_plan_whose_run_panics_ends_failed_with_its_line_and_is_not_kept() {
             panic!("a run's bug");
         })
     }));
-    let plan = kit.bus.keep(kit.bus.plan("main"), planned).unwrap();
+    let plan = kit.bus.keep(kit.bus.plan(&window), planned).unwrap();
     let (told, send) = events();
     let request = Execute {
         plan: plan.id,
         typed: None,
     };
-    kit.bus.execute("main", request, send).unwrap();
+    kit.bus.execute(&window, request, send).unwrap();
 
     until("the run's end is logged", || kit.audit().len() == 2).await;
     {
@@ -799,7 +837,7 @@ async fn a_plan_whose_run_panics_ends_failed_with_its_line_and_is_not_kept() {
     assert_eq!(lines[1]["outcome"], "failed");
     assert_eq!(lines[1]["codes"], json!(["internal.panic"]));
     until("the bus lets the plan go", || {
-        kit.bus.inner().windows["main"].entries.is_empty()
+        window.page().plans.entries.is_empty()
     })
     .await;
 }
@@ -809,6 +847,7 @@ async fn a_failed_command_leaves_its_code_and_none_of_the_server_s_words_in_the_
  {
     let logged = twigo_log::capture();
     let kit = Kit::new();
+    let window = kit.page("main");
     let runs = Runs::default();
     let mut planned = planned(Risk::Lasting, &runs);
     on_context(&mut planned).run = Run::Sends(Box::new(|_: RunCx| {
@@ -819,8 +858,8 @@ async fn a_failed_command_leaves_its_code_and_none_of_the_server_s_words_in_the_
             ))
         })
     }));
-    let plan = kit.bus.keep(kit.bus.plan("main"), planned).unwrap();
-    kit.execute("main", plan.id, None).unwrap();
+    let plan = kit.bus.keep(kit.bus.plan(&window), planned).unwrap();
+    kit.execute(&window, plan.id, None).unwrap();
     until("the run's end is logged", || kit.audit().len() == 2).await;
 
     let lines: Vec<_> = logged
@@ -871,9 +910,9 @@ async fn a_namespace_that_makes_no_uri_is_escaped_into_its_segment() {
 async fn a_reload_drops_the_plans_the_core_kept_for_its_page() {
     let dir = tempfile::tempdir().unwrap();
     let (core, windows) = running(dir.path()).await;
-    let _first = windows.open("main");
+    let first = windows.open("main");
     core.catalog.contexts().await;
-    let plan = new_plan(&core.bus, "main", Risk::Lasting, &Runs::default());
+    let plan = new_plan(&core.bus, &first, Risk::Lasting, &Runs::default());
     let reloaded = windows.open("main");
     assert_eq!(
         execute(&core, &reloaded, plan.id, None).await,
@@ -1247,14 +1286,14 @@ fn previewed(name: &str) -> Previewed {
     }
 }
 
-fn plan_of(bus: &Bus, window: &str, object: &Previewed, runs: &Runs) -> twigo_ipc::Plan {
+fn plan_of(bus: &Bus, window: &Window, object: &Previewed, runs: &Runs) -> twigo_ipc::Plan {
     let started = bus.start_preview(window, object);
     plan_started(bus, window, object, started, runs).unwrap()
 }
 
 fn plan_started(
     bus: &Bus,
-    window: &str,
+    window: &Window,
     object: &Previewed,
     started: u64,
     runs: &Runs,
@@ -1296,14 +1335,13 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
     core.state.open_space("kind-a");
     let object = previewed("m");
     let runs = Runs::default();
-    let waiting = plan_of(&core.bus, "main", &object, &runs);
-    let started = core.bus.start_preview("main", &object);
-    let ticket = core.bus.ticket("main");
+    let waiting = plan_of(&core.bus, &window, &object, &runs);
+    let started = core.bus.start_preview(&window, &object);
     let kept = core
         .bus
-        .keep_preview(&ticket, started, Prepared::of(object.clone()))
+        .keep_preview(&window, started, Prepared::of(object.clone()))
         .unwrap();
-    let waiting_after = plan_started(&core.bus, "main", &object, started, &runs).unwrap();
+    let waiting_after = plan_started(&core.bus, &window, &object, started, &runs).unwrap();
 
     let refused = core
         .apply_preview(
@@ -1324,7 +1362,7 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
     assert!(refused.is_err(), "{refused:?}");
 
     assert!(
-        core.bus.take_preview("main", kept, |_| Ok(())).is_err(),
+        core.bus.take_preview(&window, kept, |_| Ok(())).is_err(),
         "the older preview is gone"
     );
     assert_eq!(

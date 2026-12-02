@@ -17,7 +17,7 @@ use twigo_sessions::shell::{Join, SHELL, Session, Spec};
 use super::{Target, get, shell_line};
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned};
 use crate::terminal::Shell;
-use crate::{Core, Window, errors, windows};
+use crate::{Core, errors, windows};
 
 const DEFAULT_CONTAINER: &str = "kubectl.kubernetes.io/default-container";
 
@@ -113,7 +113,6 @@ async fn relocked(
 pub(crate) async fn shell(
     core: &Core,
     cx: &mut PlanCx<'_>,
-    window: &Window,
     target: ShellTarget,
     kind: ShellKind,
 ) -> Result<Planned, IpcError> {
@@ -149,7 +148,7 @@ pub(crate) async fn shell(
     }
     let read = words(kind, &spec, &context);
     let kubectl = kubectl_line(kind, &spec, &context)?;
-    let page = window.weak();
+    let page = cx.page();
     let this = core.this.clone();
     let run_context = context.clone();
     let (tty, stdin) = (spec.tty, spec.stdin);

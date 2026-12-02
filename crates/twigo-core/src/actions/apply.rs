@@ -1,6 +1,6 @@
 //! Applies an edit (ARCHITECTURE 6.5): a preview builds the apply
 //! configuration ([`twigo_apply::apply`]), dry-runs it and keeps what it
-//! prepared in Rust for the window that asked; the plan of its id sends
+//! prepared in Rust for the page that asked; the plan of its id sends
 //! exactly that, once.
 //!
 //! The configuration holds a Secret's real values, since Twigo may own keys
@@ -142,7 +142,7 @@ struct RecreateStep {
     body: Value,
 }
 
-/// Keeps what a preview prepared for the window that asked; only the try
+/// Keeps what a preview prepared for the page that asked; only the try
 /// that ends the preview calls it.
 pub(crate) type Keep<'a> = &'a (dyn Fn(Prepared) -> Result<PreviewId, IpcError> + Send + Sync);
 
@@ -672,10 +672,9 @@ pub(crate) async fn preview(
         force,
         drop: dropped,
     } = request;
-    let ticket = core.bus.ticket(window.label());
     let context = core.context(&space)?;
     let object = previewed(&context, opened.as_ref(), &edited);
-    let started = core.bus.start_preview(window.label(), &object);
+    let started = core.bus.start_preview(window, &object);
     let opened_target = opened
         .as_ref()
         .map(|opened| Target::in_ref(context.clone(), opened.target.clone()))
@@ -714,7 +713,7 @@ pub(crate) async fn preview(
         async |target| previewable(core, &clients, target).await,
     )
     .await?;
-    let keep = |prepared: Prepared| core.bus.keep_preview(&ticket, started, prepared);
+    let keep = |prepared: Prepared| core.bus.keep_preview(window, started, prepared);
 
     let secret = target.is_secret();
     let group = target.resource.group.clone();

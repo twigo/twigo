@@ -4,13 +4,14 @@
 //! mode, or for a start over, which acts on no context, the protection file's
 //! name typed. The webview draws the friction and runs the plan by its id,
 //! with what proves the friction was met: the typed name, the countdown
-//! passed. A plan runs once, from the window it was made for, on the cluster
+//! passed. A plan runs once, from the page it was made for, on the cluster
 //! it was planned on; the policy decides again as it starts, and the gate
 //! below every client as each request goes out.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::future::BoxFuture;
@@ -28,7 +29,7 @@ use twigo_policy::{
 
 use crate::actions::undo::{Revert, Undos};
 use crate::actions::{self, Prepared};
-use crate::errors;
+use crate::{Window, errors};
 
 mod cx;
 
@@ -286,31 +287,10 @@ enum Entry {
     Running(Stop),
 }
 
-/// Every window's plans, keyed by the window and the plan, so a window runs
-/// only its own and a reload drops its own, and what keeps and runs them:
-/// the policy, which decides on each and records them in the audit log, the
-/// clients of each context, and each space's undo.
-pub(crate) struct Bus {
-    inner: Mutex<Inner>,
-    policy: Arc<Policy>,
-    /// What makes a change of protection and starts over.
-    steward: Arc<Steward>,
-    clients: ContextClients,
-    undos: Arc<Undos>,
-}
-
+/// A page's plans, its previews and the newest preview of each object, which
+/// end with the page (`Window::end`), so a page runs only its own.
 #[derive(Default)]
-struct Inner {
-    next: u32,
-    next_preview: u32,
-    next_started: u64,
-    windows: HashMap<String, Window>,
-}
-
-#[derive(Default)]
-struct Window {
-    /// Counts the drops, so a plan a dropped page asked for is not kept.
-    generation: u64,
+pub(crate) struct Plans {
     entries: HashMap<PlanId, Entry>,
     /// What each preview prepared, with what `start_preview` answered it,
     /// until a plan takes it or a newer preview of the same object starts.
@@ -318,19 +298,38 @@ struct Window {
     /// The newest preview started of each object, so an older one that
     /// finishes later keeps nothing.
     started: HashMap<Previewed, u64>,
+    next_started: u64,
 }
 
-/// Where a window stood when it asked for a plan, which may wait on the
-/// network.
-pub(crate) struct Ticket {
-    window: String,
-    generation: u64,
+impl Plans {
+    /// Stops the runs of a page that ended; what waits drops with them.
+    pub(crate) fn stop(self) {
+        for entry in self.entries.into_values() {
+            if let Entry::Running(stop) = entry {
+                stop.stop();
+            }
+        }
+    }
+}
+
+/// What keeps the plans of each page and runs them: the policy, which
+/// decides on each and records them in the audit log, the clients of each
+/// context, and each space's undo.
+pub(crate) struct Bus {
+    next_plan: AtomicU32,
+    next_preview: AtomicU32,
+    policy: Arc<Policy>,
+    /// What makes a change of protection and starts over.
+    steward: Arc<Steward>,
+    clients: ContextClients,
+    undos: Arc<Undos>,
 }
 
 impl Bus {
     pub(crate) fn new(steward: Arc<Steward>, clients: ContextClients, undos: Arc<Undos>) -> Self {
         Self {
-            inner: Mutex::default(),
+            next_plan: AtomicU32::new(0),
+            next_preview: AtomicU32::new(0),
             policy: Arc::clone(steward.policy()),
             steward,
             clients,
@@ -338,28 +337,12 @@ impl Bus {
         }
     }
 
-    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().expect("bus lock")
-    }
-
-    pub(crate) fn ticket(&self, window: &str) -> Ticket {
-        let generation = self
-            .inner()
-            .windows
-            .get(window)
-            .map_or(0, |window| window.generation);
-        Ticket {
-            window: window.to_owned(),
-            generation,
-        }
-    }
-
-    /// What a plan a window asks for is made with, from where the window
-    /// stands now, since planning may wait on the network.
-    pub(crate) fn plan(&self, window: &str) -> PlanCx<'_> {
+    /// What a plan `window` asks for is made with, since planning may wait
+    /// on the network.
+    pub(crate) fn plan<'a>(&'a self, window: &'a Window) -> PlanCx<'a> {
         PlanCx {
             bus: self,
-            ticket: self.ticket(window),
+            window,
             connection: None,
         }
     }
@@ -371,7 +354,7 @@ impl Bus {
     /// policy planned.
     pub(crate) fn keep(&self, cx: PlanCx<'_>, planned: Planned) -> Result<Plan, IpcError> {
         let PlanCx {
-            ticket, connection, ..
+            window, connection, ..
         } = cx;
         if let Acts::OnContext(on) = &planned.acts {
             self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
@@ -393,18 +376,17 @@ impl Bus {
             }
             Acts::StartsOver { start_over, .. } => (None, start_over.friction().clone(), None),
         };
-        let mut inner = self.inner();
-        inner.next += 1;
-        let id = PlanId(inner.next);
-        let window = inner.windows.entry(ticket.window).or_default();
-        if window.generation != ticket.generation {
+        let id = PlanId(self.next_plan.fetch_add(1, Ordering::Relaxed) + 1);
+        let mut page = window.page();
+        if page.ended {
             return Err(IpcError::new(
                 ErrorCode::WindowGone,
                 "the page that asked for the plan is gone",
             ));
         }
+        let plans = &mut page.plans;
         if let Some((object, started)) = planned.previewed()
-            && window.started.get(object) != Some(started)
+            && plans.started.get(object) != Some(started)
         {
             return Err(IpcError::new(
                 ErrorCode::BusPreviewReplaced,
@@ -423,7 +405,7 @@ impl Bus {
             command_line: planned.command_line.clone(),
             doing: planned.doing.clone(),
         };
-        window.entries.insert(
+        plans.entries.insert(
             id,
             Entry::Waiting(Box::new(Waiting {
                 planned,
@@ -439,18 +421,16 @@ impl Bus {
     /// diff it answered, so it stops being runnable now, whether it is kept
     /// or a plan made from it waits, whatever this one answers. Returns what
     /// `keep_preview` asks for.
-    pub(crate) fn start_preview(&self, window: &str, object: &Previewed) -> u64 {
-        let mut inner = self.inner();
-        inner.next_started += 1;
-        let started = inner.next_started;
-        let window = inner.windows.entry(window.to_owned()).or_default();
-        window
-            .previews
-            .retain(|_, (kept, _)| kept.object != *object);
-        window.entries.retain(|_, entry| {
+    pub(crate) fn start_preview(&self, window: &Window, object: &Previewed) -> u64 {
+        let mut page = window.page();
+        let plans = &mut page.plans;
+        plans.next_started += 1;
+        let started = plans.next_started;
+        plans.previews.retain(|_, (kept, _)| kept.object != *object);
+        plans.entries.retain(|_, entry| {
             !matches!(entry, Entry::Waiting(waiting) if waiting.planned.previewed().is_some_and(|(previewed, _)| previewed == object))
         });
-        window.started.insert(object.clone(), started);
+        plans.started.insert(object.clone(), started);
         started
     }
 
@@ -458,109 +438,82 @@ impl Bus {
     /// has started since.
     pub(crate) fn keep_preview(
         &self,
-        ticket: &Ticket,
+        window: &Window,
         started: u64,
         prepared: Prepared,
     ) -> Result<PreviewId, IpcError> {
-        let mut inner = self.inner();
-        inner.next_preview += 1;
-        let id = PreviewId(inner.next_preview);
-        let window = inner.windows.entry(ticket.window.clone()).or_default();
-        if window.generation != ticket.generation {
+        let id = PreviewId(self.next_preview.fetch_add(1, Ordering::Relaxed) + 1);
+        let mut page = window.page();
+        if page.ended {
             return Err(IpcError::new(
                 ErrorCode::WindowGone,
                 "the page that asked for the preview is gone",
             ));
         }
-        if window.started.get(&prepared.object) != Some(&started) {
+        let plans = &mut page.plans;
+        if plans.started.get(&prepared.object) != Some(&started) {
             return Err(IpcError::new(
                 ErrorCode::BusPreviewReplaced,
                 "a newer preview of this object replaced this one",
             ));
         }
-        window.previews.insert(id, (prepared, started));
+        plans.previews.insert(id, (prepared, started));
         Ok(id)
     }
 
     /// Takes what a preview prepared, so none is applied twice, with what
     /// `start_preview` answered it, once `allowed` lets it; refused previews
-    /// stay for their window.
+    /// stay for their page.
     fn take_preview(
         &self,
-        window: &str,
+        window: &Window,
         id: PreviewId,
         allowed: impl FnOnce(&Prepared) -> Result<(), IpcError>,
     ) -> Result<(Prepared, u64), IpcError> {
-        let mut inner = self.inner();
-        let held = inner.windows.get_mut(window);
-        let Some((prepared, _)) = held.as_ref().and_then(|held| held.previews.get(&id)) else {
+        let mut page = window.page();
+        let previews = &mut page.plans.previews;
+        let Some((prepared, _)) = previews.get(&id) else {
             return Err(IpcError::new(
                 ErrorCode::BusNotWaiting,
                 format!("no preview {} waits to apply", id.0),
             ));
         };
         allowed(prepared)?;
-        Ok(held
-            .expect("found in it")
-            .previews
-            .remove(&id)
-            .expect("found in it"))
+        Ok(previews.remove(&id).expect("found in it"))
     }
 
-    /// Takes a plan that waits to run, so none runs twice, and where its
-    /// window stood.
-    fn take(&self, window: &str, id: PlanId) -> Result<(Box<Waiting>, Ticket), IpcError> {
-        let mut inner = self.inner();
-        let held = inner.windows.get_mut(window).and_then(|held| {
-            matches!(held.entries.get(&id), Some(Entry::Waiting(_))).then_some(held)
-        });
-        let Some(held) = held else {
+    /// Takes a plan that waits to run, so none runs twice.
+    fn take(&self, window: &Window, id: PlanId) -> Result<Box<Waiting>, IpcError> {
+        let entries = &mut window.page().plans.entries;
+        if !matches!(entries.get(&id), Some(Entry::Waiting(_))) {
             return Err(IpcError::new(
                 ErrorCode::BusNotWaiting,
                 format!("no plan {} waits to run", id.0),
             ));
-        };
-        let Some(Entry::Waiting(waiting)) = held.entries.remove(&id) else {
+        }
+        let Some(Entry::Waiting(waiting)) = entries.remove(&id) else {
             unreachable!("looked at under the same lock");
         };
-        let ticket = Ticket {
-            window: window.to_owned(),
-            generation: held.generation,
-        };
-        Ok((waiting, ticket))
+        Ok(waiting)
     }
 
-    /// Notes a plan as running, so a cancel or the window's drop stops it;
-    /// refused once the window was dropped since it was taken.
-    fn run(&self, ticket: Ticket, id: PlanId, stop: Stop) -> Result<(), IpcError> {
-        let mut inner = self.inner();
-        let window = inner.windows.entry(ticket.window).or_default();
-        if window.generation != ticket.generation {
+    /// Notes a plan as running, so a cancel or its page's end stops it;
+    /// refused once the page ended since it was taken.
+    fn run(&self, window: &Window, id: PlanId, stop: Stop) -> Result<(), IpcError> {
+        let mut page = window.page();
+        if page.ended {
             return Err(IpcError::new(
                 ErrorCode::WindowGone,
                 "the page that ran the plan is gone",
             ));
         }
-        window.entries.insert(id, Entry::Running(stop));
+        page.plans.entries.insert(id, Entry::Running(stop));
         Ok(())
     }
 
-    fn ended(&self, window: &str, id: PlanId) {
-        if let Some(window) = self.inner().windows.get_mut(window) {
-            window.entries.remove(&id);
-        }
-    }
-
     /// Drops a plan that waits, or stops one that runs.
-    pub(crate) fn cancel(&self, window: &str, id: PlanId) {
-        let mut inner = self.inner();
-        let Some(entries) = inner
-            .windows
-            .get_mut(window)
-            .map(|window| &mut window.entries)
-        else {
-            return;
-        };
+    pub(crate) fn cancel(&self, window: &Window, id: PlanId) {
+        let entries = &mut window.page().plans.entries;
         match entries.get(&id) {
             Some(Entry::Waiting(_)) => {
                 entries.remove(&id);
@@ -570,32 +523,15 @@ impl Bus {
         }
     }
 
-    /// Drops a reloading or closing window's plans and stops its runs.
-    pub(crate) fn drop_window(&self, window: &str) {
-        let dropped = {
-            let mut inner = self.inner();
-            let window = inner.windows.entry(window.to_owned()).or_default();
-            window.generation += 1;
-            window.previews.clear();
-            window.started.clear();
-            std::mem::take(&mut window.entries)
-        };
-        for entry in dropped.into_values() {
-            if let Entry::Running(stop) = entry {
-                stop.stop();
-            }
-        }
-    }
-
     /// Runs a plan once its friction is met, whose events go through `send`;
     /// a run that sends goes in a task of its own, so this needs the runtime.
     pub(crate) fn execute(
         self: &Arc<Self>,
-        window: &str,
+        window: &Window,
         request: Execute,
         send: impl FnMut(OperationEvent) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
-        let (waiting, ticket) = self.take(window, request.plan)?;
+        let waiting = self.take(window, request.plan)?;
         let Waiting {
             planned,
             friction: planned_friction,
@@ -637,7 +573,7 @@ impl Bus {
         self.authorize(&context, planned.command, &planned.target, &writes)?;
 
         let (progress, stop) = Progress::new(send);
-        self.run(ticket, request.plan, stop)?;
+        self.run(window, request.plan, stop)?;
         let confirmed = self.policy.audit().confirmed(
             &context,
             planned.command,
@@ -645,7 +581,7 @@ impl Bus {
             access.mode,
             &planned_friction,
         );
-        let (bus, window) = (Arc::clone(self), window.to_owned());
+        let (bus, page) = (Arc::clone(self), window.weak());
         let command = planned.command;
         let ticket = space.as_deref().map(|space| self.undos.started(space));
         let cx = RunCx {
@@ -681,7 +617,9 @@ impl Bus {
             }
             confirmed.ended(outcome, message.as_deref(), &codes);
             progress.tell(event);
-            bus.ended(&window, request.plan);
+            if let Some(window) = page.upgrade() {
+                window.page().plans.entries.remove(&request.plan);
+            }
         });
         Ok(())
     }

@@ -1,7 +1,8 @@
 //! The pages of Twigo's webview windows (ARCHITECTURE 2.1, "Multiple
 //! windows"). A [`Window`] is one page of one: a reload ends it and the next
 //! page is a new one, as closing the window ends it. It owns what the page
-//! asked for, so a page reaches only its own, and its end ends all of it.
+//! asked for, its items and its plans, so a page reaches only its own, and its
+//! end ends all of it.
 //! Only the shell opens and ends pages, through the [`Windows`] that
 //! [`Core::new`] hands it.
 
@@ -19,6 +20,7 @@ use twigo_ipc::{
 };
 use twigo_sessions::logs::Session;
 
+use crate::bus::Plans;
 use crate::objects::Opened;
 use crate::terminal::Shell;
 use crate::{Core, ShellFrame, helm, report};
@@ -46,10 +48,11 @@ pub struct Window {
 }
 
 #[derive(Default)]
-struct Page {
+pub(crate) struct Page {
     /// Set at its end, after which it keeps nothing.
-    ended: bool,
+    pub(crate) ended: bool,
     items: HashMap<SubscriptionId, Item>,
+    pub(crate) plans: Plans,
 }
 
 /// A kind of item a page holds, as the errors name it.
@@ -101,12 +104,7 @@ impl Windows {
     /// ends the page it replaces.
     pub fn open(&self, label: &str) -> Arc<Window> {
         let pages = &self.core.pages;
-        let window = Arc::new_cyclic(|this| Window {
-            label: label.into(),
-            this: this.clone(),
-            items: Arc::clone(&pages.items),
-            page: Mutex::default(),
-        });
+        let window = pages.page(label);
         let replaced = pages.labels().insert(label.to_owned(), Arc::clone(&window));
         if let Some(replaced) = replaced {
             self.end_page(&replaced);
@@ -132,12 +130,11 @@ impl Windows {
         })
     }
 
-    /// Ends what `window` opened, and the plans, asks, offers and followers
-    /// the core keeps for its window. The forwards stay.
+    /// Ends what `window` opened and planned, and the asks, offers and
+    /// followers the core keeps for its window. The forwards stay.
     fn end_page(&self, window: &Window) {
         window.end();
         let core = &self.core;
-        core.bus.drop_window(&window.label);
         core.approvals.drop_window(&window.label);
         core.terminals.drop_window(&window.label);
         core.forwards.unfollow(&window.label);
@@ -145,6 +142,17 @@ impl Windows {
 }
 
 impl Pages {
+    /// A new page of the window `label`, which no other page shares an item
+    /// id with.
+    pub(crate) fn page(&self, label: &str) -> Arc<Window> {
+        Arc::new_cyclic(|this| Window {
+            label: label.into(),
+            this: this.clone(),
+            items: Arc::clone(&self.items),
+            page: Mutex::default(),
+        })
+    }
+
     fn labels(&self) -> MutexGuard<'_, HashMap<String, Arc<Window>>> {
         self.labels.lock().expect("pages lock")
     }
@@ -166,7 +174,7 @@ impl Window {
         self.this.clone()
     }
 
-    fn page(&self) -> MutexGuard<'_, Page> {
+    pub(crate) fn page(&self) -> MutexGuard<'_, Page> {
         self.page.lock().expect("page lock")
     }
 
@@ -212,15 +220,19 @@ impl Window {
         removed.map(drop).ok_or_else(|| missing::<T>(id))
     }
 
-    /// Ends the page's items, outside its lock, and refuses what it is
-    /// asked to keep from now on.
-    fn end(&self) {
-        let items = {
+    /// Ends the page's items and plans, outside its lock: its items end, its
+    /// runs stop, and what it is asked to keep from now on is refused.
+    pub(crate) fn end(&self) {
+        let (items, plans) = {
             let mut page = self.page();
             page.ended = true;
-            std::mem::take(&mut page.items)
+            (
+                std::mem::take(&mut page.items),
+                std::mem::take(&mut page.plans),
+            )
         };
         drop(items);
+        plans.stop();
     }
 
     pub fn list_set_window(&self, request: SetWindow) -> Result<(), IpcError> {
