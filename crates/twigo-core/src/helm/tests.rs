@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -8,13 +9,14 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::fake::Fake;
-use twigo_cache::hub::Hub;
+use twigo_cache::hub::{Connect, ConnectError, Hub};
 use twigo_cache::view::Shape;
 use twigo_ipc::{
-    Cell, Column, ColumnKind, ErrorCode, ListBatch, Part, PartState, Parts, ReleaseListQuery, Row,
-    RowId, SetView, Sort, SubscriptionId, ViewState,
+    Cell, Column, ColumnKind, ErrorCode, IpcError, ListBatch, Part, PartState, Parts,
+    ReleaseListQuery, Row, RowId, SetView, Sort, SubscriptionId, ViewState,
 };
 use twigo_kube::client::{Budgets, Clients};
+use twigo_kube::errors::Class;
 
 use super::fetch::secret_name;
 use super::*;
@@ -105,7 +107,11 @@ struct Rig {
 
 impl Rig {
     async fn new(fake: Fake, query: ReleaseListQuery) -> Self {
-        let (hub, clients) = fake.hub(Budgets::default());
+        let hub = fake.hub(Budgets::default());
+        Self::on(hub, fake, query).await
+    }
+
+    async fn on((hub, clients): (Hub, Arc<Clients>), fake: Fake, query: ReleaseListQuery) -> Self {
         let (sender, batches) = mpsc::unbounded_channel();
         let batcher = list(&hub, "kind-test".to_owned(), query, move |batch| {
             sender.send(batch).is_ok()
@@ -743,13 +749,16 @@ async fn a_failing_request_is_asked_again_with_growing_pauses_and_a_refused_one_
     let mut rig = Rig::over(&["a"], |fake| {
         revision(fake, "a", "down", 1, "deployed");
         revision(fake, "a", "refused", 1, "deployed");
+        revision(fake, "a", "rejected", 1, "deployed");
         fake.state().no_endpoints.insert(path("down", 1));
         fake.state().forbidden.insert(path("refused", 1));
+        fake.state().unauthorized.insert(path("rejected", 1));
     })
     .await;
-    rig.until("both failures", |seen| {
+    rig.until("the three failures", |seen| {
         seen.text("a", "down", "Problem") == ErrorCode::ServerUnavailable.wire()
             && seen.text("a", "refused", "Problem") == ErrorCode::ServerForbidden.wire()
+            && seen.text("a", "rejected", "Problem") == ErrorCode::ServerUnauthorized.wire()
     })
     .await;
 
@@ -759,10 +768,57 @@ async fn a_failing_request_is_asked_again_with_growing_pauses_and_a_refused_one_
         (25..=64).contains(&down),
         "{down} GETs in 150 s, where pauses of 0.5 s growing to 2.5-5 s give 26 to 62"
     );
-    let refused = testing::gets(&rig.fake, "a", "refused", 1);
+    for release in ["refused", "rejected"] {
+        let asked = testing::gets(&rig.fake, "a", release, 1);
+        assert!(
+            (3..=6).contains(&asked),
+            "{asked} GETs of {release} in 150 s, where pauses of 30-60 s give 3 to 6"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_whose_plugin_failed_is_asked_again_as_a_refusal_is_and_not_with_the_backoff() {
+    let fake = Fake::default();
+    let clients = fake.clients(Budgets::default());
+    let down = Arc::new(AtomicBool::new(false));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let connect: Connect = {
+        let (down, asked, clients) = (Arc::clone(&down), Arc::clone(&asked), Arc::clone(&clients));
+        Arc::new(move |_context| {
+            let clients = Arc::clone(&clients);
+            let down = down.load(Ordering::Relaxed);
+            if down {
+                asked.fetch_add(1, Ordering::Relaxed);
+            }
+            Box::pin(async move {
+                if down {
+                    return Err(ConnectError::new(
+                        IpcError::new(
+                            ErrorCode::CredentialsPluginFailed,
+                            "the credential plugin failed",
+                        ),
+                        Class::Credential { unanswered: false },
+                    ));
+                }
+                Ok(clients)
+            })
+        })
+    };
+    let mut rig = Rig::on((Hub::new(connect), clients), fake, query(&["a"])).await;
+    rig.drain_for(Duration::from_secs(1)).await;
+    down.store(true, Ordering::Relaxed);
+    revision(&rig.fake, "a", "app", 1, "deployed");
+    rig.until("the failure", |seen| {
+        seen.text("a", "app", "Problem") == ErrorCode::CredentialsPluginFailed.wire()
+    })
+    .await;
+
+    rig.drain_for(Duration::from_secs(100)).await;
+    let asked = asked.load(Ordering::Relaxed);
     assert!(
-        (3..=6).contains(&refused),
-        "{refused} GETs in 150 s, where pauses of 30-60 s give 3 to 6"
+        (2..=4).contains(&asked),
+        "{asked} tries in 100 s, where pauses of 30-60 s give 2 to 4 and the backoff 20 or more"
     );
 }
 

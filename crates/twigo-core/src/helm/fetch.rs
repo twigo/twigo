@@ -21,6 +21,7 @@ use twigo_helm::Stored;
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kinds::SECRETS;
 use twigo_kube::client::Clients;
+use twigo_kube::errors::{Class, classify};
 
 /// The seam of one revision's decode, as `TWIGO_PANIC` names it.
 pub(crate) const DECODE: &str = "helm decode";
@@ -39,8 +40,8 @@ pub(crate) fn secret_name(release: &str, revision: u32) -> String {
 pub(crate) enum Failed {
     /// The request failed: no clients for the context, a lost connection, a
     /// refusal, a server's error, or an answer Twigo cannot read. It says
-    /// nothing of the revision.
-    Request(IpcError),
+    /// nothing of the revision, and its class says how to ask again.
+    Request(IpcError, Class),
     /// The Secret is gone, or what it holds cannot be read, which stands
     /// until it changes.
     Read(IpcError),
@@ -49,7 +50,7 @@ pub(crate) enum Failed {
 impl Failed {
     pub(crate) fn error(self) -> IpcError {
         match self {
-            Failed::Request(error) | Failed::Read(error) => error,
+            Failed::Request(error, _) | Failed::Read(error) => error,
         }
     }
 }
@@ -63,13 +64,13 @@ pub(crate) async fn decoded<T: Send + 'static>(
     name: &str,
     decode: fn(&Stored<'_>) -> Result<T, IpcError>,
 ) -> Result<T, Failed> {
-    let clients = hub
-        .clients(context)
-        .await
-        .map_err(|cause| Failed::Request(cause.into_error()))?;
+    let clients = hub.clients(context).await.map_err(|cause| {
+        let class = cause.class();
+        Failed::Request(cause.into_error(), class)
+    })?;
     let (headers, body) = fetched(&clients, namespace, name).await?;
     let read = move || {
-        let body = encoding::page(&headers, body).map_err(|_| Failed::Request(damaged()))?;
+        let body = encoding::page(&headers, body).map_err(|_| damaged())?;
         read(body, decode)
     };
     twigo_panic::contain(DECODE, twigo_panic::blocking(read))
@@ -77,10 +78,14 @@ pub(crate) async fn decoded<T: Send + 'static>(
         .unwrap_or_else(|_| Err(Failed::Read(IpcError::panicked("reading this revision"))))
 }
 
-fn damaged() -> IpcError {
-    IpcError::new(
-        ErrorCode::AnswerUndecodable,
-        "the server's gzip of the Secret is damaged",
+fn damaged() -> Failed {
+    undecodable("the server's gzip of the Secret is damaged")
+}
+
+fn undecodable(what: &str) -> Failed {
+    Failed::Request(
+        IpcError::new(ErrorCode::AnswerUndecodable, what.to_owned()),
+        Class::Refused,
     )
 }
 
@@ -99,7 +104,8 @@ async fn fetched(
         .header(ACCEPT_ENCODING, encoding::GZIP)
         .body(Body::from(Vec::new()))
         .expect("a checked path and constant headers form a valid request");
-    let failed = |error: kube::Error| Failed::Request(twigo_kube::errors::request(&error));
+    let failed =
+        |error: kube::Error| Failed::Request(twigo_kube::errors::request(&error), classify(&error));
     let (parts, body) = clients
         .api
         .send(request)
@@ -114,8 +120,7 @@ async fn fetched(
             format!("Helm no longer keeps the revision in {name}"),
         ))),
         status => {
-            let body =
-                encoding::page(&parts.headers, body).map_err(|_| Failed::Request(damaged()))?;
+            let body = encoding::page(&parts.headers, body).map_err(|_| damaged())?;
             Err(failed(twigo_kube::errors::refused(status, &body)))
         }
     }
@@ -152,8 +157,6 @@ struct Data<'a> {
 /// the body dropped before `decode` reads it; an answer that is no Secret
 /// Twigo can read fails as its request.
 fn read<T>(body: Bytes, decode: fn(&Stored<'_>) -> Result<T, IpcError>) -> Result<T, Failed> {
-    let undecodable =
-        |what: &str| Failed::Request(IpcError::new(ErrorCode::AnswerUndecodable, what.to_owned()));
     let secret: Secret<'_> = serde_json::from_slice(&body).map_err(|error| {
         undecodable(&format!(
             "the Secret is not one Twigo can read: it breaks at line {}, column {}",

@@ -406,7 +406,7 @@ async fn run(
         for answer in landed.drain(..) {
             match answer {
                 Answer::Page(revision, stamp, page) => {
-                    let kept = !matches!(page, Err(Failed::Request(_)));
+                    let kept = !matches!(page, Err(Failed::Request(..)));
                     if pages.answered((), stamp, page, |page| Shown { revision, page }) && kept {
                         gone = None;
                         dirty.page = true;
