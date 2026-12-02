@@ -24,6 +24,8 @@ use crate::upstream::{self, ConnectError, Failure, backoff};
 
 /// The reviews of all namespaces that are under way at once.
 const REVIEWS: usize = 8;
+/// The seam of a renewal of the kept namespaces, as `TWIGO_PANIC` names it.
+const RENEWAL: &str = "namespaces renewal";
 
 impl Hub {
     /// The names of the context's namespaces, sorted, from one list of their
@@ -106,9 +108,16 @@ impl Hub {
             let (hub, query) = (self.clone(), query.clone());
             #[expect(
                 clippy::disallowed_methods,
-                reason = "detached refresh of the kept namespaces: a panic loses it, the next resolve renews again, and the log shows it"
+                reason = "an item: the renewal of the kept namespaces runs under contain; a panic leaves the set unsettled, so the next resolve renews again"
             )]
-            tokio::spawn(async move { hub.renew(&query, &clients, &cluster).await });
+            tokio::spawn(async move {
+                if twigo_panic::contain(RENEWAL, hub.renew(&query, &clients, &cluster))
+                    .await
+                    .is_err()
+                {
+                    cluster.set_unsettled(&clients, &access);
+                }
+            });
         }
         Ok(kept.resolved)
     }

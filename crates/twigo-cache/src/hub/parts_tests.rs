@@ -669,6 +669,29 @@ async fn a_renewal_that_does_not_settle_keeps_the_set_and_the_next_list_resolves
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_renewal_that_panics_leaves_the_next_list_to_renew_the_set() {
+    let fake = Fake::default();
+    let hub = resolved_to_two(&fake).await;
+    sleep(RESOLVED_FOR + Duration::from_secs(1)).await;
+    twigo_panic::inject::arm("namespaces renewal", 1);
+    let renewing = hub.rows(query(&[])).await.unwrap();
+    sleep(Duration::from_secs(10)).await;
+    assert_eq!(twigo_panic::inject::armed("namespaces renewal"), 0);
+
+    fake.add("namespaces", None, "ns-40");
+    fake.allow(Some("ns-40"), "list", "pods");
+    pods_in(&fake, &["ns-40"]);
+    let resolving = hub.rows(query(&[])).await.unwrap();
+    sleep(Duration::from_secs(10)).await;
+    let mut later = hub.rows(query(&[])).await.unwrap();
+    let mut mirror = Mirror::default();
+    until_shown(&mut later, &mut mirror, |m| m.names().len() == 3).await;
+    assert_eq!(mirror.names(), ["p-ns-05", "p-ns-18", "p-ns-40"]);
+    assert_eq!(mirror.parts.as_ref().unwrap().omitted, 38);
+    drop((renewing, resolving));
+}
+
+#[tokio::test(start_paused = true)]
 async fn all_namespaces_say_connecting_until_their_reviews_are_in() {
     let fake = Fake::default();
     forty_namespaces(&fake);
