@@ -1,13 +1,12 @@
 //! The flush kernel (ARCHITECTURE 3.5): the one loop that sends the batches of an item a person
 //! opens, a list, a logs tab, an open object or release, with flow control.
 //!
-//! One task per item flushes on a 50 ms interval that each batch restarts, or sooner when the
-//! item says it moved, and keeps at most one batch unacknowledged: while one waits the interval
-//! is not polled, so a hidden window, which acknowledges nothing, wakes the task for nothing; an
-//! ack that comes after the tick flushes at once, and what the owner asked meanwhile goes out
-//! with it. An item that [drains](Batches::DRAINS) polls the interval while a batch waits, so
-//! its late ack waits for the next tick. The batches are numbered from 1, each one more than the
-//! last, the one that ends an item that panicked included.
+//! One task per item flushes on a 50 ms interval that each batch restarts, or sooner when the item
+//! says it moved, and keeps at most one batch unacknowledged: while one waits the interval is not
+//! polled, so a hidden window, which acknowledges nothing, wakes nothing; an ack that comes after
+//! the tick flushes at once, and what the owner asked meanwhile goes out with it, but for an item
+//! that [drains](Batches::DRAINS), whose late ack waits for the next tick. The batches are
+//! numbered from 1, each one more than the last, the one that ends an item that panicked included.
 //!
 //! What an item owns is a [`Batches`]: how it takes what its owner asks, what it does on a tick,
 //! the batch it builds for a number, its own events, and the batch that ends it. The owner keeps
@@ -29,8 +28,9 @@ pub trait Batches: Send + 'static {
 
     type Batch: Send + 'static;
 
-    /// The item drains something that is bounded while a batch waits for its ack: the task goes
-    /// on ticking then, and [`Batches::tick`] runs on each.
+    /// The item drains something that is bounded: the task goes on ticking while a batch waits,
+    /// and a batch does not restart the interval, so [`Batches::tick`] runs every [`FLUSH`]
+    /// however often the item moves.
     const DRAINS: bool = false;
 
     /// Applies what was asked since the last look; whether the item moved, so that a batch goes
@@ -193,7 +193,9 @@ async fn run<B: Batches>(
         if !send(batch) {
             return;
         }
-        interval.reset();
+        if !B::DRAINS {
+            interval.reset();
+        }
     }
 }
 
@@ -492,6 +494,23 @@ mod tests {
         rig.running.ack(1);
         let (_, second) = rig.next().await;
         assert_eq!(second, 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_item_that_drains_is_ticked_every_interval_however_often_it_moves() {
+        let mut rig = rig::<true>(true);
+        rig.moved();
+        let (_, first) = rig.next().await;
+        rig.running.ack(first);
+        let ticked = rig.seen.ticks.load(Ordering::Relaxed);
+        for _ in 0..50 {
+            rig.moved();
+            sleep(FLUSH * 2 / 5).await;
+            while let Ok((_, seq)) = rig.batches.try_recv() {
+                rig.running.ack(seq);
+            }
+        }
+        assert!(rig.seen.ticks.load(Ordering::Relaxed) >= ticked + 19);
     }
 
     #[tokio::test(start_paused = true)]
