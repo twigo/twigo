@@ -551,18 +551,6 @@ impl Policy {
         }
     }
 
-    /// Whether a person's approval of exactly this request would let it
-    /// through now: what the gate refuses for want of an approval that no
-    /// answer can give is never asked about.
-    pub fn approvable(&self, context: &str, attributes: &Attributes, actor: Actor) -> bool {
-        let (access, exact) = (
-            self.access(context),
-            Approval::once(context, actor, attributes),
-        );
-        self.decide(context, access, attributes, actor, Some(&exact))
-            .is_ok()
-    }
-
     /// The person's approval of exactly `actor`'s request of `attributes` on
     /// `context`: "once".
     pub fn once(&self, context: &str, actor: Actor, attributes: &Attributes) -> Approval {

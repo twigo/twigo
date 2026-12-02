@@ -241,8 +241,7 @@ struct Decided<'a> {
 
 /// The gate's decision without an approval, asked only to know whether to
 /// ask the person: the request still meets the gate with whatever approval
-/// the broker gives it. Only what an exact approval would let through is
-/// asked about. On a context nobody marked the person is asked what it is,
+/// the broker gives it. On a context nobody marked the person is asked what it is,
 /// and the request meets the gate anew with that answer, as it does when the
 /// context's access changes while it waits.
 async fn decide<'a>(
@@ -261,14 +260,7 @@ async fn decide<'a>(
         {
             Ok(()) => return Ok(Decided::default()),
             Err(blocked) if blocked.reason == BlockReason::Unmarked => blocked,
-            Err(blocked)
-                if blocked.reason == BlockReason::NoApproval
-                    && core
-                        .policy
-                        .approvable(&holder.context, attributes, holder.actor) =>
-            {
-                blocked
-            }
+            Err(blocked) if blocked.reason == BlockReason::NoApproval => blocked,
             Err(blocked) => {
                 stopped(core, holder, attributes, blocked.mode, blocked.reason);
                 return Err(Refusal::blocked(&blocked));

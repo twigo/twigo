@@ -943,7 +943,6 @@ fn a_context_nobody_marked_refuses_every_actor_s_write_and_exec() {
             let blocked = policy.authorize("c", attributes, actor).unwrap_err();
             assert_eq!(blocked.reason, BlockReason::Unmarked, "{actor:?}");
             assert_eq!(blocked.mode, Mode::Guarded, "{actor:?}");
-            assert!(!policy.approvable("c", attributes, actor), "{actor:?}");
         }
         policy.authorize("c", &forward, actor).unwrap();
     }
@@ -982,22 +981,6 @@ fn both_actors_read_a_secret_in_every_mode() {
             assert_eq!(got, reason, "{actor:?} in {column:?}");
         }
     }
-}
-
-#[test]
-fn only_what_an_exact_approval_lets_through_is_approvable() {
-    let write = Attributes::action("patch", "deployments", None, Some("a"), Some("d"));
-    let exec = Attributes::action("create", "pods", Some("exec"), Some("a"), Some("p"));
-    let secret = Request::post("/api/v1/namespaces/a/secrets")
-        .body(())
-        .unwrap();
-    let secret = Attributes::of(&secret);
-    let guarded = policy_in(Mode::Guarded);
-    assert!(guarded.approvable("c", &write, Actor::Terminal));
-    assert!(guarded.approvable("c", &exec, Actor::Terminal));
-    assert!(guarded.approvable("c", &secret, Actor::Terminal));
-    let read_only = policy_in(Mode::ReadOnly);
-    assert!(!read_only.approvable("c", &write, Actor::Terminal));
 }
 
 #[test]
