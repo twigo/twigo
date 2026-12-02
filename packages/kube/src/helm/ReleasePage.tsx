@@ -186,7 +186,7 @@ export function ReleasePage({
   onReopen,
 }: ReleasePageProps) {
   const workbench = useWorkbench();
-  const { backend, keys, menus, spaces, colors } = workbench;
+  const { backend, frames, keys, menus, spaces, colors } = workbench;
   const { releases: states } = services;
   useChanges(states.changes);
   useChanges(menus.changes);
@@ -201,7 +201,7 @@ export function ReleasePage({
     namespace: release.namespace,
     name: release.name,
   };
-  const { snapshot, id } = useRelease(backend, ref, {
+  const { snapshot, id } = useRelease(backend, frames, ref, {
     revision: release.revision ?? null,
     parts: {
       overview: true,

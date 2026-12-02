@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import {
   INITIAL_OBJECT,
   ObjectView,
   type Backend,
+  type Frames,
   type ObjectParts,
   type ObjectQuery,
   type ObjectRef,
@@ -12,23 +13,21 @@ import { sameGvr, type Loaded } from "../discovery";
 import { objectUri, type ObjectInput } from "../uri";
 import { useOpenView } from "./useOpenView";
 
-const open = (backend: Backend, query: ObjectQuery, parts: ObjectParts) =>
-  new ObjectView(backend, query, parts);
 const INITIAL = () => INITIAL_OBJECT;
 
 /** An open object while `query` names one, following the parts that `parts` asks for. */
 export function useObject(
   backend: Backend,
+  frames: Frames,
   query: ObjectQuery | undefined,
   parts: ObjectParts,
 ) {
-  const { snapshot, current, id } = useOpenView(
-    backend,
-    open,
-    query,
-    parts,
-    INITIAL,
+  const open = useCallback(
+    (query: ObjectQuery, parts: ObjectParts) =>
+      new ObjectView(backend, frames, query, parts),
+    [backend, frames],
   );
+  const { snapshot, current, id } = useOpenView(open, query, parts, INITIAL);
   const values = useMemo(
     () => current && ((keys: readonly string[]) => current.values(keys)),
     [current],

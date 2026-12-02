@@ -10,6 +10,7 @@ import {
   ListView,
   viewOf,
   type Backend,
+  type Frames,
   type ListQuery,
   type ViewQuery,
 } from "@twigo/protocol";
@@ -53,7 +54,11 @@ const never = () => () => undefined;
  * window, and whether the list reads its metric columns, always go to the
  * newest subscription, and the second never opens another.
  */
-export function useListView(backend: Backend, query: ListQuery | undefined) {
+export function useListView(
+  backend: Backend,
+  frames: Frames,
+  query: ListQuery | undefined,
+) {
   const key = query && JSON.stringify({ ...query, ...NO_VIEW });
   const shape = query && JSON.stringify(viewOf(query));
   const asked = useRef(query);
@@ -85,6 +90,7 @@ export function useListView(backend: Backend, query: ListQuery | undefined) {
     const before = current.current;
     const view = new ListView(
       backend,
+      frames,
       query,
       before && sameList(before.query, query)
         ? before.view.getSnapshot().metrics
@@ -118,7 +124,7 @@ export function useListView(backend: Backend, query: ListQuery | undefined) {
     return () => {
       if (!shown) end();
     };
-  }, [backend, key, leave]);
+  }, [backend, frames, key, leave]);
 
   useEffect(() => {
     if (shape !== undefined) {

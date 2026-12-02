@@ -1,6 +1,7 @@
 import { FrameAcks } from "./acks";
 import type { Backend } from "./backend";
 import { IpcError, toIpcError } from "./error";
+import type { Frames } from "./frames";
 import { isHelmList, releaseListQuery } from "./helm";
 import type {
   Cell,
@@ -73,8 +74,8 @@ export function viewOf(query: ListQuery): ViewQuery {
 
 /**
  * One list subscription as a store for `useSyncExternalStore`. It applies each
- * batch, then acknowledges its seq on the next animation frame, so Rust sends
- * at most one batch per frame and coalesces the rest (ARCHITECTURE 3.5).
+ * batch, then acknowledges its seq on the next frame, so Rust sends at most
+ * one batch per frame and coalesces the rest (ARCHITECTURE 3.5).
  *
  * Its view changes in place: `setView` numbers each change and sends it, and
  * the snapshot's `view` is that of the latest batch, so `queryOf` says which
@@ -85,13 +86,7 @@ export class ListView {
   readonly #listeners = new Set<() => void>();
   #snapshot = INITIAL_SNAPSHOT;
   #id: SubscriptionId | undefined;
-  readonly #acks = new FrameAcks(
-    (id, seq) => this.#backend.invoke("list_ack", { id, seq }),
-    () => this.#closed,
-    (error) => {
-      this.#fail(error);
-    },
-  );
+  readonly #acks: FrameAcks;
   #window: [number, number] | undefined;
   #metrics = false;
   #closed = false;
@@ -108,12 +103,21 @@ export class ListView {
    */
   constructor(
     backend: Backend,
+    frames: Frames,
     query: ListQuery,
     metrics: ServedMetrics | null = null,
   ) {
     this.#snapshot =
       metrics === null ? INITIAL_SNAPSHOT : { ...INITIAL_SNAPSHOT, metrics };
     this.#backend = backend;
+    this.#acks = new FrameAcks(
+      (id, seq) => backend.invoke("list_ack", { id, seq }),
+      () => this.#closed,
+      (error) => {
+        this.#fail(error);
+      },
+      frames,
+    );
     this.#queries.set(0, query);
     this.#asked = 0;
     const onBatch = (batch: ListBatch) => {

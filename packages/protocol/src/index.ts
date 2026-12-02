@@ -8,6 +8,7 @@ export type {
   SubscriptionCommand,
 } from "./backend";
 export { IpcError, toIpcError } from "./error";
+export { animationFrames, type Frames } from "./frames";
 export { lowerAscii, parseText, type TextFilter } from "./textFilter";
 export type {
   Access,

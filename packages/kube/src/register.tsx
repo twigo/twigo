@@ -277,7 +277,7 @@ export function registerKube(workbench: Workbench): void {
     },
     { key: "/", command: "k8s.object.filter", when: "pageFocus" },
   ]);
-  const logs = new LogsTabs(workbench.backend);
+  const logs = new LogsTabs(workbench.backend, workbench.frames);
   const shells = createExecTabs(workbench);
   const terminals = createTerminalTabs(workbench);
   registerLogs(workbench, logs, paths);

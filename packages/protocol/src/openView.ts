@@ -1,5 +1,6 @@
 import { FrameAcks } from "./acks";
 import { IpcError, toIpcError } from "./error";
+import type { Frames } from "./frames";
 import type { SubscriptionId, ViewState } from "./generated";
 
 export interface OpenCalls<A, B> {
@@ -14,7 +15,7 @@ export interface OpenCalls<A, B> {
 /**
  * One open subscription as a store for `useSyncExternalStore` (ARCHITECTURE
  * 4.3): Rust follows only what its views ask for, each batch carries what
- * changed, and it is acknowledged on the next animation frame, as a list's is.
+ * changed, and it is acknowledged on the next frame, as a list's is.
  */
 export abstract class OpenView<
   A,
@@ -31,7 +32,12 @@ export abstract class OpenView<
   readonly #acks: FrameAcks;
   #closed = false;
 
-  protected constructor(calls: OpenCalls<A, B>, initial: S, ask: A) {
+  protected constructor(
+    calls: OpenCalls<A, B>,
+    frames: Frames,
+    initial: S,
+    ask: A,
+  ) {
     this.#calls = calls;
     this.#snapshot = initial;
     this.#ask = ask;
@@ -42,6 +48,7 @@ export abstract class OpenView<
       (error) => {
         this.#fail(error);
       },
+      frames,
     );
     this.#opened = calls.open((batch) => {
       if (this.#closed) return;

@@ -6,6 +6,7 @@ import {
   type ListQuery,
   type RequestOf,
 } from "@twigo/protocol";
+import { createFrames } from "@twigo/protocol/testing";
 import { useListView } from "./useListView";
 
 beforeEach(() => {
@@ -90,9 +91,13 @@ function fake() {
 
 async function shown(first: ListQuery) {
   const list = fake();
-  const view = renderHook(({ query }) => useListView(list.backend, query), {
-    initialProps: { query: first },
-  });
+  const frames = createFrames();
+  const view = renderHook(
+    ({ query }) => useListView(list.backend, frames, query),
+    {
+      initialProps: { query: first },
+    },
+  );
   await act(() => vi.advanceTimersByTimeAsync(10));
   return {
     ...list,
@@ -145,9 +150,13 @@ test("a change of the view part is sent to the subscription the list has, and it
 test("changes of the view before the subscription has its id go out once, as the last", async () => {
   const list = fake();
   list.defer();
-  const view = renderHook(({ query }) => useListView(list.backend, query), {
-    initialProps: { query: PODS },
-  });
+  const frames = createFrames();
+  const view = renderHook(
+    ({ query }) => useListView(list.backend, frames, query),
+    {
+      initialProps: { query: PODS },
+    },
+  );
   view.rerender({ query: { ...PODS, text: "a" } });
   view.rerender({ query: { ...PODS, text: "ab" } });
   await act(() => vi.advanceTimersByTimeAsync(10));

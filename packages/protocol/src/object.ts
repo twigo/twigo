@@ -1,4 +1,5 @@
 import type { Backend } from "./backend";
+import type { Frames } from "./frames";
 import type {
   EventList,
   ObjectBatch,
@@ -49,7 +50,12 @@ export class ObjectView extends OpenView<
 > {
   readonly #backend: Backend;
 
-  constructor(backend: Backend, object: ObjectQuery, parts: ObjectParts) {
+  constructor(
+    backend: Backend,
+    frames: Frames,
+    object: ObjectQuery,
+    parts: ObjectParts,
+  ) {
     super(
       {
         open: (onBatch) =>
@@ -60,6 +66,7 @@ export class ObjectView extends OpenView<
         close: (id) => backend.invoke("object_close", id),
         what: "object",
       },
+      frames,
       INITIAL_OBJECT,
       parts,
     );

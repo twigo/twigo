@@ -113,11 +113,12 @@ function isSecret(manifest: string | undefined): boolean {
 
 /** The object as it is on the server, followed for as long as the diff is open, and why not when it cannot be. */
 function useManifest(discovery: Discovery, space: string, uri: string) {
-  const { backend } = useWorkbench();
+  const { backend, frames } = useWorkbench();
   const resources = useResources(discovery, space);
   const input = parseObjectUri(uri);
   const { snapshot } = useObject(
     backend,
+    frames,
     input && objectQuery(input, resources),
     {
       overview: false,

@@ -1,4 +1,5 @@
 import type { Backend } from "./backend";
+import type { Frames } from "./frames";
 import type {
   IpcError as Wire,
   Overview,
@@ -82,7 +83,12 @@ export class ReleaseView extends OpenView<
   ReleaseBatch,
   ReleaseSnapshot
 > {
-  constructor(backend: Backend, release: ReleaseRef, ask: ReleaseAsk) {
+  constructor(
+    backend: Backend,
+    frames: Frames,
+    release: ReleaseRef,
+    ask: ReleaseAsk,
+  ) {
     super(
       {
         open: (onBatch) =>
@@ -101,6 +107,7 @@ export class ReleaseView extends OpenView<
         close: (id) => backend.invoke("helm_release_close", id),
         what: "release",
       },
+      frames,
       INITIAL_RELEASE,
       ask,
     );

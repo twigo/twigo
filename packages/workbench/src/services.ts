@@ -1,4 +1,4 @@
-import type { Backend, KeyboardLayout } from "@twigo/protocol";
+import type { Backend, Frames, KeyboardLayout } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
 import { notify, type ActionGroups } from "@twigo/ui";
 import { Approvals } from "./approvals/service";
@@ -100,6 +100,7 @@ export class Workbench {
     readonly platform: Platform,
     layout: KeyboardLayout,
     readonly state: StateStore,
+    readonly frames: Frames,
   ) {
     this.keys.set("platform", platform);
     this.keybindings = new Keybindings(
@@ -201,6 +202,7 @@ export class Workbench {
 export async function createWorkbench(
   backend: Backend,
   platform: Platform,
+  frames: Frames,
 ): Promise<Workbench> {
   // Tauri sends channel messages apart from the command's response, so a
   // change may arrive first; the watch reads the layout as it subscribes, so
@@ -222,6 +224,7 @@ export async function createWorkbench(
     platform,
     target.early ?? layout,
     state,
+    frames,
   );
   target.workbench = workbench;
   registerCore(workbench);

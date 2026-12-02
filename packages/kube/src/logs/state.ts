@@ -1,6 +1,7 @@
 import {
   LogsSession,
   type Backend,
+  type Frames,
   type LogSource,
   type LogsSnapshot,
   type LogTarget,
@@ -117,7 +118,10 @@ export class LogsTabs {
   /** The pods each tab saw join, from their Joined entries, which stand out in its lines. */
   readonly #joined = new Map<string, Set<string>>();
 
-  constructor(private readonly backend: Backend) {}
+  constructor(
+    private readonly backend: Backend,
+    private readonly frames: Frames,
+  ) {}
 
   get(uri: string): LogsTab {
     return this.#tabs.get(uri) ?? INITIAL;
@@ -269,7 +273,11 @@ export class LogsTabs {
     let session = this.#sessions.get(uri);
     if (!session) {
       const { source, view } = this.get(uri);
-      const opened = new LogsSession(this.backend, { target, source, view });
+      const opened = new LogsSession(this.backend, this.frames, {
+        target,
+        source,
+        view,
+      });
       opened.subscribe(() => {
         this.#onBatch(uri, opened.getSnapshot());
       });

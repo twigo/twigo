@@ -16,7 +16,11 @@ import {
   vi,
 } from "vitest";
 import type { Backend, ListBatch, ListQuery } from "@twigo/protocol";
-import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
+import {
+  createFrames,
+  createMockBackend,
+  type MockScenario,
+} from "@twigo/protocol/testing";
 import { StateStore, Workbench, WorkbenchView } from "@twigo/workbench";
 import { carriesCode } from "@twigo/workbench/testing";
 import { byHealth } from "../columns";
@@ -92,6 +96,7 @@ async function home(scenario: MockScenario = "ready") {
     "mac",
     { id: "us", keys: {} },
     await state,
+    createFrames(),
   );
   registerKube(workbench);
   const loaded = Promise.all([

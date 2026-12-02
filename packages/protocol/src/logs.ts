@@ -2,6 +2,7 @@ import { sameData } from "@twigo/utils";
 import { FrameAcks } from "./acks";
 import type { Backend } from "./backend";
 import { toIpcError, type IpcError } from "./error";
+import type { Frames } from "./frames";
 import type {
   Histogram,
   LogBatch,
@@ -78,7 +79,7 @@ export const INITIAL_LOGS: LogsSnapshot = {
  * One logs tab's session as a store for `useSyncExternalStore`
  * (ARCHITECTURE 4.6): the buffer lives in Rust, which merges the entries in
  * time order and sends the window's; each batch is acknowledged on the next
- * animation frame, as a list's is.
+ * frame, as a list's is.
  */
 export class LogsSession {
   readonly #backend: Backend;
@@ -90,13 +91,7 @@ export class LogsSession {
   #view: LogView;
   #window: LogWindow | undefined;
   #sent: { source: LogSource; view: LogView; window: LogWindow | undefined };
-  readonly #acks = new FrameAcks(
-    (id, seq) => this.#backend.invoke("logs_ack", { id, seq }),
-    () => this.#closed,
-    (error) => {
-      this.#fail(error);
-    },
-  );
+  readonly #acks: FrameAcks;
   #closed = false;
   /** Source and view changes sent and not refused, as Rust counts those it applied. */
   #changes = 0;
@@ -105,8 +100,16 @@ export class LogsSession {
     view: IpcError | undefined;
   } = { source: undefined, view: undefined };
 
-  constructor(backend: Backend, request: OpenLogs) {
+  constructor(backend: Backend, frames: Frames, request: OpenLogs) {
     this.#backend = backend;
+    this.#acks = new FrameAcks(
+      (id, seq) => backend.invoke("logs_ack", { id, seq }),
+      () => this.#closed,
+      (error) => {
+        this.#fail(error);
+      },
+      frames,
+    );
     this.#source = request.source;
     this.#view = request.view;
     this.#sent = {

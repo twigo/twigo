@@ -86,8 +86,17 @@ function ObjectPage({
   onReopen,
 }: ObjectEditorProps & { onReopen: () => void }) {
   const workbench = useWorkbench();
-  const { backend, editors, commands, keys, menus, catalog, spaces, colors } =
-    workbench;
+  const {
+    backend,
+    frames,
+    editors,
+    commands,
+    keys,
+    menus,
+    catalog,
+    spaces,
+    colors,
+  } = workbench;
   const input = useMemo(() => parseObjectUri(uri), [uri]);
   const resources = useResources(discovery, input?.space ?? "");
   useChanges(tabs.changes);
@@ -111,7 +120,7 @@ function ObjectPage({
   const wide = useHeld(useClientWidth(element), FULL_PAGE);
   const asked =
     tab === "overview" && visible && input !== undefined && hasUsage(input.gvr);
-  const { snapshot, values, id } = useObject(backend, query, {
+  const { snapshot, values, id } = useObject(backend, frames, query, {
     overview: true,
     manifest: tab === "yaml" || editing,
     events: tab === "events",

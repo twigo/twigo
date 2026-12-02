@@ -6,6 +6,7 @@ import type {
   ObjectQuery,
   Overview,
 } from "@twigo/protocol";
+import { createFrames } from "@twigo/protocol/testing";
 import { useObject } from "./useObject";
 import { NO_HEADER } from "../../test/object";
 
@@ -83,10 +84,11 @@ function backend() {
 
 test("an object opened again shows nothing of the view it closed", async () => {
   const { fake, closed, send } = backend();
+  const frames = createFrames();
   const { result, rerender } = renderHook<
     ReturnType<typeof useObject>,
     { query: ObjectQuery | undefined }
-  >(({ query }) => useObject(fake, query, PARTS), {
+  >(({ query }) => useObject(fake, frames, query, PARTS), {
     initialProps: { query: A },
   });
   await act(() => vi.runAllTimersAsync());

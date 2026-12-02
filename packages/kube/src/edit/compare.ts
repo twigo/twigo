@@ -29,11 +29,11 @@ export function comparisons(
   return async (filter) => {
     const object = parseObjectUri(uri);
     if (!object) return [];
-    const { backend, recent, spaces } = workbench;
+    const { backend, frames, recent, spaces } = workbench;
     const text = filter.trim();
     const rows = (namespaces: readonly string[]): Promise<ListSnapshot> =>
       firstRows(
-        new ListView(backend, {
+        new ListView(backend, frames, {
           space: object.space,
           gvr: object.gvr,
           namespaced,

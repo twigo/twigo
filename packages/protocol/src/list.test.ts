@@ -3,6 +3,7 @@ import type { Backend } from "./backend";
 import { IpcError } from "./error";
 import type { ListBatch, ListQuery, Row } from "./generated";
 import { ListView } from "./list";
+import { drivenFrames } from "./mock/testing";
 
 const QUERY: ListQuery = {
   space: "s",
@@ -52,6 +53,7 @@ function fakeBackend() {
   let reject: ((error: unknown) => void) | undefined;
   const calls: [string, unknown][] = [];
   const opened = { count: 0 };
+  const driven = drivenFrames();
   const backend: Backend = {
     invoke(command, request) {
       calls.push([command, request]);
@@ -69,6 +71,8 @@ function fakeBackend() {
   return {
     backend,
     calls,
+    frames: driven.frames,
+    draw: driven.draw,
     get subscribes() {
       return opened.count;
     },
@@ -88,7 +92,7 @@ afterEach(() => {
 
 test("a batch replaces the window and reports the cells it changed", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
 
@@ -115,7 +119,7 @@ test("a batch replaces the window and reports the cells it changed", async () =>
 
 test("the rows a batch does not upsert are the objects they were, so a grid draws only the ones that changed", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
 
@@ -144,7 +148,7 @@ test("the rows a batch does not upsert are the objects they were, so a grid draw
 
 test("a batch without counts keeps the previous ones", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   const counts = [{ value: "Running", count: 2 }];
@@ -156,7 +160,7 @@ test("a batch without counts keeps the previous ones", async () => {
 
 test("a batch without groups keeps the previous ones", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   const groups = [{ value: "alpha", rows: 2, counts: [] }];
@@ -169,7 +173,7 @@ test("a batch without groups keeps the previous ones", async () => {
 
 test("a batch without parts keeps the previous ones, and a failed list has none", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   const parts = {
@@ -201,26 +205,27 @@ test("a batch without parts keeps the previous ones, and a failed list has none"
 
 test("every seq is acknowledged once, after the next frame", async () => {
   const fake = fakeBackend();
-  new ListView(fake.backend, QUERY);
+  new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
 
   fake.send(batch(1, { window: { start: 0, ids: [] } }));
   expect(fake.calls).toEqual([]);
-  vi.advanceTimersToNextFrame();
+  fake.draw();
   expect(fake.calls).toEqual([["list_ack", { id: 7, seq: 1 }]]);
 });
 
 test("a batch that arrives before the subscription id is acknowledged once the id is known", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   view.setWindow(0, 40);
   fake.send(batch(1, { window: { start: 0, ids: [] } }));
-  vi.advanceTimersToNextFrame();
+  fake.draw();
   expect(fake.calls).toEqual([]);
 
   fake.resolve(7);
   await vi.runAllTimersAsync();
+  fake.draw();
   expect(fake.calls).toEqual([
     ["list_set_window", { id: 7, start: 0, end: 40, metrics: false }],
     ["list_ack", { id: 7, seq: 1 }],
@@ -229,7 +234,7 @@ test("a batch that arrives before the subscription id is acknowledged once the i
 
 test("a window says whether the list reads its metrics, and a change of that alone sends the window again", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   view.setMetrics(true);
   view.setWindow(0, 40);
   fake.resolve(7);
@@ -248,7 +253,7 @@ test("a window says whether the list reads its metrics, and a change of that alo
 
 test("metrics asked for before any window wait for it", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   view.setMetrics(true);
@@ -261,7 +266,7 @@ test("metrics asked for before any window wait for it", async () => {
 
 test("a batch's metrics state stays until another comes", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   expect(view.getSnapshot().metrics).toBeNull();
@@ -274,7 +279,7 @@ test("a batch's metrics state stays until another comes", async () => {
 
 test("a batch that tells a list that metrics are absent fails the view, since Rust never does", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   fake.send(batch(1, { metrics: "ready" }));
@@ -295,7 +300,7 @@ const view = (text: string | null, sort: ListQuery["sort"] = null) => ({
 
 test("a view change is numbered and sent once the id is known, before the window, and the same view again sends nothing", async () => {
   const fake = fakeBackend();
-  const list = new ListView(fake.backend, QUERY);
+  const list = new ListView(fake.backend, fake.frames, QUERY);
   list.setWindow(0, 40);
   list.setView(view("a"));
   list.setView(view("ab"));
@@ -319,7 +324,7 @@ test("a view change is numbered and sent once the id is known, before the window
 
 test("the query the rows answer is the one of the view the latest batch names, and older ones are forgotten", async () => {
   const fake = fakeBackend();
-  const list = new ListView(fake.backend, QUERY);
+  const list = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   list.setView(view("a"));
@@ -351,7 +356,7 @@ test("a view Rust refuses keeps the list in error until another is asked, and a 
       ? Promise.reject(new IpcError("filter.invalid-regex", "no regex"))
       : invoke(command as never, request as never);
   };
-  const list = new ListView(fake.backend, QUERY);
+  const list = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   list.setView(view("/(/"));
@@ -373,7 +378,7 @@ test("a view Rust refuses keeps the list in error until another is asked, and a 
 
 test("a failed subscribe shows the error state", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.reject({ code: "server.forbidden", kind: "forbidden", message: "no" });
   await vi.runAllTimersAsync();
   const status = view.getSnapshot().status;
@@ -386,7 +391,7 @@ test("a failed subscribe shows the error state", async () => {
 
 test("close unsubscribes and ignores later batches", async () => {
   const fake = fakeBackend();
-  const view = new ListView(fake.backend, QUERY);
+  const view = new ListView(fake.backend, fake.frames, QUERY);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   view.close();

@@ -9,6 +9,7 @@ import type {
 } from "./generated";
 import { IpcError } from "./error";
 import { LogsSession } from "./logs";
+import { createFrames, createMockBackend, drivenFrames } from "./mock/testing";
 
 const SOURCE: LogSource = {
   containers: { type: "default" },
@@ -50,6 +51,7 @@ function fakeBackend() {
   let send: ((batch: LogBatch) => void) | undefined;
   let resolve: ((id: number) => void) | undefined;
   const calls: [string, unknown][] = [];
+  const driven = drivenFrames();
   const backend: Backend = {
     invoke(command, request) {
       calls.push([command, request]);
@@ -66,6 +68,8 @@ function fakeBackend() {
   return {
     backend,
     calls,
+    frames: driven.frames,
+    draw: driven.draw,
     send: (b: LogBatch) => send?.(b),
     resolve: (id: number) => resolve?.(id),
   };
@@ -76,12 +80,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
 test("what changes before the id arrives goes once it does, and only what changed", async () => {
   const fake = fakeBackend();
-  const session = new LogsSession(fake.backend, OPEN);
+  const session = new LogsSession(fake.backend, fake.frames, OPEN);
   const view = { ...VIEW, search: "refused" };
   session.setView(view);
   session.setWindow({ type: "tail", count: 60 });
@@ -101,7 +106,7 @@ test("what changes before the id arrives goes once it does, and only what change
 
 test("a batch keeps what it does not carry and is acked on the next frame", async () => {
   const fake = fakeBackend();
-  const session = new LogsSession(fake.backend, OPEN);
+  const session = new LogsSession(fake.backend, fake.frames, OPEN);
   fake.resolve(2);
   await vi.runAllTimersAsync();
   const pods = [
@@ -121,13 +126,14 @@ test("a batch keeps what it does not carry and is acked on the next frame", asyn
     total: 4,
     dropped: 1,
   });
-  await vi.runAllTimersAsync();
+  expect(fake.calls).not.toContainEqual(["logs_ack", { id: 2, seq: 2 }]);
+  fake.draw();
   expect(fake.calls).toContainEqual(["logs_ack", { id: 2, seq: 2 }]);
 });
 
 test("a session closed before its id arrives closes once it does", async () => {
   const fake = fakeBackend();
-  const session = new LogsSession(fake.backend, OPEN);
+  const session = new LogsSession(fake.backend, fake.frames, OPEN);
   session.close();
   fake.resolve(9);
   await vi.runAllTimersAsync();
@@ -145,7 +151,7 @@ test("a refused view stays refused through later batches until a view is taken",
       );
     return invoke(command as never, request as never);
   };
-  const session = new LogsSession(fake.backend, OPEN);
+  const session = new LogsSession(fake.backend, fake.frames, OPEN);
   fake.resolve(5);
   await vi.runAllTimersAsync();
   session.setView({ ...VIEW, filter: "/(/" });
@@ -165,7 +171,7 @@ test("a refused view stays refused through later batches until a view is taken",
 
 test("a batch's arrived and changes come as Rust counts them, the old view's included", async () => {
   const fake = fakeBackend();
-  const session = new LogsSession(fake.backend, OPEN);
+  const session = new LogsSession(fake.backend, fake.frames, OPEN);
   fake.resolve(3);
   await vi.runAllTimersAsync();
   fake.send(batch(1, { arrived: 12_000 }));
@@ -197,7 +203,7 @@ test("a change sent is not settled until a batch counts it or Rust refuses it", 
       );
     return invoke(command as never, request as never);
   };
-  const session = new LogsSession(fake.backend, OPEN);
+  const session = new LogsSession(fake.backend, fake.frames, OPEN);
   fake.resolve(7);
   await vi.runAllTimersAsync();
   expect(session.getSnapshot().settled).toBe(true);
@@ -211,4 +217,19 @@ test("a change sent is not settled until a batch counts it or Rust refuses it", 
   expect(session.getSnapshot().settled).toBe(false);
   await vi.runAllTimersAsync();
   expect(session.getSnapshot().settled).toBe(true);
+});
+
+test("a mock's session is acknowledged through its frames, and needs no requestAnimationFrame", async () => {
+  vi.stubGlobal("requestAnimationFrame", undefined);
+  const backend = createMockBackend();
+  const invoke = vi.spyOn(backend, "invoke");
+  const session = new LogsSession(backend, createFrames(), {
+    ...OPEN,
+    target: { ...OPEN.target, space: "prod-eu" },
+  });
+  session.setWindow({ type: "tail", count: 60 });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(session.getSnapshot().seq).toBe(1);
+  expect(invoke).toHaveBeenCalledWith("logs_ack", { id: 1, seq: 1 });
+  session.close();
 });

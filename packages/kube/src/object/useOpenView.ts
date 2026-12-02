@@ -5,7 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { Backend, OpenView, ViewState } from "@twigo/protocol";
+import type { OpenView, ViewState } from "@twigo/protocol";
 
 const NOTHING = () => () => undefined;
 
@@ -20,8 +20,7 @@ export function useOpenView<
   S extends { readonly status: ViewState },
   V extends OpenView<A, { readonly seq: number }, S>,
 >(
-  backend: Backend,
-  open: (backend: Backend, query: Q, ask: A) => V,
+  open: (query: Q, ask: A) => V,
   query: Q | undefined,
   ask: A,
   initial: () => S,
@@ -35,11 +34,7 @@ export function useOpenView<
   }, [asking]);
   useEffect(() => {
     if (key === undefined) return;
-    const view = open(
-      backend,
-      JSON.parse(key) as Q,
-      JSON.parse(asked.current) as A,
-    );
+    const view = open(JSON.parse(key) as Q, JSON.parse(asked.current) as A);
     const first = view.subscribe(() => {
       first();
       setLive({ key, view });
@@ -49,7 +44,7 @@ export function useOpenView<
       view.close();
       setLive((shown) => (shown?.view === view ? undefined : shown));
     };
-  }, [backend, open, key]);
+  }, [open, key]);
   const current = live?.key === key ? live?.view : undefined;
   useEffect(() => {
     current?.setAsk(JSON.parse(asking) as A);

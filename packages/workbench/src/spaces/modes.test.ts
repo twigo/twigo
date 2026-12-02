@@ -1,7 +1,11 @@
 import { act } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ContextAccess, Lock } from "@twigo/protocol";
-import { createMockBackend, UNMARKED } from "@twigo/protocol/testing";
+import {
+  createFrames,
+  createMockBackend,
+  UNMARKED,
+} from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { registerCore } from "../core";
 import { Workbench } from "../services";
@@ -283,6 +287,7 @@ test("before the catalog is read the commands are off, rather than doing nothing
     "mac",
     { id: "us", keys: {} },
     state,
+    createFrames(),
   );
   registerCore(workbench);
   void workbench.catalog.watch();

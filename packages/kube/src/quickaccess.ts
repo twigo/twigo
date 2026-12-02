@@ -370,7 +370,7 @@ export function resourceProvider(
   workbench: Workbench,
   { selection, discovery }: Pick<ListServices, "selection" | "discovery">,
 ): QuickAccessProvider {
-  const { spaces, backend, editors, recent } = workbench;
+  const { spaces, backend, frames, editors, recent } = workbench;
   const picks = new WeakMap<
     QuickPickItem,
     { space: string; columns: readonly Column[]; row: Row }
@@ -390,7 +390,7 @@ export function resourceProvider(
         filter,
       );
       const snapshot = await firstRows(
-        new ListView(backend, {
+        new ListView(backend, frames, {
           space: space.id,
           gvr: PODS,
           namespaced: true,

@@ -76,7 +76,7 @@ function Panel({
   onReopen: () => void;
 }) {
   const workbench = useWorkbench();
-  const { backend, keys, menus } = workbench;
+  const { backend, frames, keys, menus } = workbench;
   const { discovery, selection, states } = services;
   useChanges(states.changes);
   useChanges(menus.changes);
@@ -116,6 +116,7 @@ function Panel({
   const asked = tab === "overview" && visible && hasUsage(gvr);
   const { snapshot, values, id } = useObject(
     backend,
+    frames,
     rested === query ? query : undefined,
     {
       overview: true,
