@@ -117,7 +117,7 @@ test("a silent sign-in found past its moment shows the panel at once", async () 
   expect(credentials.panelOpen).toBe(true);
 });
 
-test("a watch waits for the one before it to answer, since Rust keeps the follower that answered last", async () => {
+test("a watch waits for the one before it to answer, since Rust keeps the follower that took its turn last", async () => {
   const mock = createMockBackend("ready");
   const watched: string[] = [];
   const gate: { release?: () => void } = {};

@@ -84,8 +84,9 @@ impl Core {
 
     /// The resources a space's context serves: `send` gets them, or why
     /// they cannot be read, then each change, until it says the page is
-    /// gone. The page's follower is that of the space it asked for last.
-    /// Async, as it spawns.
+    /// gone. The page keeps the follow that took its turn last: the space it
+    /// asked for last, as the webview sends the next watch only after the
+    /// answer. Async, as it spawns.
     pub async fn follow_resources(
         self: &Arc<Self>,
         window: &Window,

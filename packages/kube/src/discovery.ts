@@ -37,7 +37,9 @@ export class Discovery {
   #ready: number;
   /**
    * The last watch asked for, which the next waits on: Rust keeps one
-   * follower per webview, that of the watch it answered last, at once.
+   * follower per page, that of the follow that took its turn last, and two
+   * watches in flight may take their turns in either order, so the next is
+   * sent only once the one before has answered.
    */
   #watching: Promise<void> = Promise.resolve();
 

@@ -1,6 +1,6 @@
 //! The login shell's environment (ARCHITECTURE 6.1), which the core
-//! resolves as it starts and again when the person retries, and which the
-//! windows follow.
+//! resolves as it starts and again when the person retries, and which each
+//! page follows.
 
 use twigo_env::{Reason, Status};
 use twigo_ipc::{ErrorCode, IpcError, ShellEnvironment};

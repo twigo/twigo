@@ -17,8 +17,9 @@ use crate::windows::{Follows, Unfollow, Window};
 
 impl Core {
     /// How the context gets its credentials; then `send` gets each change,
-    /// until it says the page is gone. The page's follower is that of the
-    /// watch it asked for last, whichever answers first.
+    /// until it says the page is gone. The page keeps the follow that took
+    /// its turn last: the watch it asked for last, as the webview sends the
+    /// next only after the answer.
     pub async fn follow_auth(
         self: &Arc<Self>,
         window: &Window,

@@ -39,7 +39,10 @@ export class Credentials {
   #arming: ReturnType<typeof setTimeout> | undefined;
   /**
    * The last watch asked for, which the next waits on: Rust keeps one
-   * follower per webview, that of the watch that answered last.
+   * follower per page, that of the follow that took its turn last, and two
+   * watches in flight may take their turns in either order, so the next is
+   * sent only once the one before has answered, and not at all for a context
+   * left meanwhile.
    */
   #watching: Promise<void> = Promise.resolve();
 
