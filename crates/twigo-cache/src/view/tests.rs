@@ -1215,6 +1215,23 @@ fn random_change_sets(
                 .collect();
             let shown: Vec<&str> = rig.view.sent.ids.iter().map(|id| &**id).collect();
             assert_eq!(shown, window, "seed {seed}: {query:?}");
+            let ordered = |range: std::ops::Range<u32>| -> Vec<String> {
+                rig.view
+                    .ordered(range)
+                    .into_iter()
+                    .map(|row| row.id.0)
+                    .collect()
+            };
+            assert_eq!(ordered(start..end), window, "seed {seed}: ordered");
+            let (from, to) = (start / 2, end / 2 + 1);
+            let other: Vec<&str> = expected
+                .readable
+                .iter()
+                .skip(from as usize)
+                .take(to.saturating_sub(from) as usize)
+                .map(String::as_str)
+                .collect();
+            assert_eq!(ordered(from..to), other, "seed {seed}: another range");
             assert_eq!(
                 rig.view.sent.total as usize,
                 expected.every.len(),

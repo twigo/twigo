@@ -86,7 +86,12 @@ impl QueryView {
 
     /// The window's entries, of the rows it reads.
     pub(super) fn shown(&self) -> Vec<&Entry> {
-        let (start, end) = (self.window.0 as usize, self.window.1 as usize);
+        self.read(self.window.0..self.window.1)
+    }
+
+    /// The entries from `wanted.start` up to `wanted.end`, of the rows a window reads.
+    fn read(&self, wanted: Range<u32>) -> Vec<&Entry> {
+        let (start, end) = (wanted.start as usize, wanted.end as usize);
         let mut shown = Vec::new();
         let mut before = 0;
         for range in self.readable() {
@@ -98,6 +103,20 @@ impl QueryView {
             before += range.len();
         }
         shown
+    }
+
+    /// The matching rows from `range.start` up to `range.end`, in the query's order, as the
+    /// webview gets them: the rows a window of that range reads, with the cells of the columns
+    /// it holds.
+    pub(super) fn ordered(&self, range: Range<u32>) -> Vec<ipc::Row> {
+        self.read(range)
+            .into_iter()
+            .map(|entry| {
+                let tracked = &self.rows[&entry.row];
+                self.layout
+                    .wire_row(&tracked.row, tracked.sample.as_deref(), &tracked.id)
+            })
+            .collect()
     }
 
     /// What changed for the webview since the last batch, if anything did:
