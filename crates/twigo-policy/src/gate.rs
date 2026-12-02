@@ -11,7 +11,7 @@ use std::task::{Context, Poll};
 use http::Request;
 use tower::{BoxError, Layer, Service};
 
-use crate::{Actor, Approval, Attributes, Policy, Server};
+use crate::{Actor, Approval, Attributes, Connection, Policy, Server};
 
 /// An actor's way through the policy on one context.
 #[derive(Clone)]
@@ -21,7 +21,7 @@ pub struct Gate {
     actor: Actor,
     /// What the context's connection was when the gate was made: its clients
     /// reach that, whatever the name means later.
-    connection: Option<u64>,
+    connection: Option<Connection>,
 }
 
 impl Gate {
@@ -29,7 +29,7 @@ impl Gate {
         policy: Arc<Policy>,
         context: &str,
         actor: Actor,
-        connection: Option<u64>,
+        connection: Option<Connection>,
     ) -> Self {
         Self {
             connection,
@@ -59,7 +59,7 @@ impl Gate {
 
     /// What its clients reach: the context's connection as it was when the
     /// gate was made.
-    pub fn connection(&self) -> Option<u64> {
+    pub fn connection(&self) -> Option<Connection> {
         self.connection
     }
 

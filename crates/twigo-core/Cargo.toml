@@ -10,8 +10,9 @@ publish.workspace = true
 
 [features]
 # `Core::set_terminal_program` and `set_terminal_zdotdir`, for the tests that run a shell of
-# their own, `Core::start_for_tests`, whose supervisor fails a test on a panic nobody armed, and
-# `testing`, whose cores reach a test's server over twigo-kube's in-memory pipe.
+# their own, `Core::start_for_tests`, whose supervisor fails a test on a panic nobody armed,
+# `Core::policy`, for the tests that set what a context lets through, and `testing`, whose cores
+# reach a test's server over twigo-kube's in-memory pipe.
 test-util = ["dep:tower", "twigo-kube/test-util", "twigo-panic/inject"]
 # The tests that need a Kubernetes cluster, which `TWIGO_TEST_KUBECONFIG` names: without the feature
 # their targets are not built.

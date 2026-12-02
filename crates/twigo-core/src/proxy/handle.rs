@@ -24,7 +24,7 @@ use super::refusal::Refusal;
 use super::server::Writing;
 use super::splice::{Reach, Upgrade};
 use super::tokens::{self, Digest, Holder};
-use super::{Changes, Ends, forward, headers, splice};
+use super::{Ends, forward, headers, splice};
 use crate::Core;
 use crate::approvals::{Asking, Once, Outcome, detail};
 
@@ -83,10 +83,8 @@ async fn serve(
         attributes = actor.attributes(&request) => attributes,
     };
     let (parts, ()) = request.into_parts();
-    // Before anything is sent, so a relock meanwhile reaches what it opens.
-    let changes = Changes::new(&core.policy, &core.catalog.subscribe());
     let decided = decide(core, &holder, &actor, &attributes, &parts, &body, reach).await?;
-    let ends = Ends::new(Arc::clone(&core.policy), changes, &holder, attributes);
+    let ends = Ends::new(Arc::clone(&core.policy), &holder, attributes);
     let sent = match client.zip(reach) {
         Some((client, reach)) => {
             let upgrade = Upgrade {
@@ -243,9 +241,7 @@ struct Decided<'a> {
 
 /// The gate's decision without an approval, asked only to know whether to
 /// ask the person: the request still meets the gate with whatever approval
-/// the broker gives it. Only what an exact approval would let through is
-/// asked about: no answer lets through an agent's read of a Secret, nor its
-/// write to one. On a context nobody marked the person is asked what it is,
+/// the broker gives it. On a context nobody marked the person is asked what it is,
 /// and the request meets the gate anew with that answer, as it does when the
 /// context's access changes while it waits.
 async fn decide<'a>(
@@ -264,14 +260,7 @@ async fn decide<'a>(
         {
             Ok(()) => return Ok(Decided::default()),
             Err(blocked) if blocked.reason == BlockReason::Unmarked => blocked,
-            Err(blocked)
-                if blocked.reason == BlockReason::NoApproval
-                    && core
-                        .policy
-                        .approvable(&holder.context, attributes, holder.actor) =>
-            {
-                blocked
-            }
+            Err(blocked) if blocked.reason == BlockReason::NoApproval => blocked,
             Err(blocked) => {
                 stopped(core, holder, attributes, blocked.mode, blocked.reason);
                 return Err(Refusal::blocked(&blocked));

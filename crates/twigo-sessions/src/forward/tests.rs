@@ -18,6 +18,7 @@ use twigo_cache::request::Selectors;
 use twigo_ipc::{BusyWhy, ErrorCode, ErrorKind, ForwardState, Gvr, IpcError, ViewState};
 use twigo_kinds::{DAEMON_SETS, DEPLOYMENTS, PODS, REPLICA_SETS, Reach, SERVICES, STATEFUL_SETS};
 use twigo_kube::client::Budgets;
+use twigo_kube::credentials::{CredentialError, RunError};
 
 use super::connect::{Connect, Connected};
 use super::fake::{Fake, NAMESPACE, Renew};
@@ -137,6 +138,7 @@ struct Pods(Arc<Mutex<PodsState>>);
 
 struct PodsState {
     refused: HashMap<String, u16>,
+    without_credential: HashMap<String, RunError>,
     refusal_delay: Duration,
     blocked: Option<String>,
     connects: Vec<(String, u16)>,
@@ -148,6 +150,7 @@ impl Pods {
         let (served, receiver) = mpsc::unbounded_channel();
         let pods = Self(Arc::new(Mutex::new(PodsState {
             refused: HashMap::new(),
+            without_credential: HashMap::new(),
             refusal_delay: Duration::ZERO,
             blocked: None,
             connects: Vec::new(),
@@ -161,7 +164,14 @@ impl Pods {
     }
 
     fn allow(&self, pod: &str) {
-        self.0.lock().unwrap().refused.remove(pod);
+        let mut state = self.0.lock().unwrap();
+        state.refused.remove(pod);
+        state.without_credential.remove(pod);
+    }
+
+    fn fail_the_plugin(&self, pod: &str, run: RunError) {
+        let mut state = self.0.lock().unwrap();
+        state.without_credential.insert(pod.to_owned(), run);
     }
 
     fn answer_refusals_after(&self, delay: Duration) {
@@ -199,6 +209,10 @@ impl Connect for Pods {
                 target: format!("pods/{pod}/portforward in {NAMESPACE}"),
             };
             return ready(Err(kube::Error::Service(Box::new(blocked)))).boxed();
+        }
+        if let Some(run) = state.without_credential.get(pod) {
+            let failed = CredentialError::Run(run.clone());
+            return ready(Err(kube::Error::Service(Box::new(failed)))).boxed();
         }
         if let Some(code) = state.refused.get(pod) {
             let status = kube::core::Status::failure(
@@ -3150,6 +3164,90 @@ async fn a_rejected_credential_fails_a_forward_until_its_space_connects() {
         .await;
     tokio::task::yield_now().await;
     proven_when_its_space_connects(&mut forward).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plugin_that_timed_out_or_panicked_on_the_upgrade_passes_and_one_that_failed_fails_a_forward()
+ {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    let mut forward = start(&fake, pod_target("web-1"), false, Budgets::default());
+    forward.ready().await;
+
+    let ran_out = [
+        RunError::Timeout {
+            command: "aws".to_owned(),
+            after: Duration::from_secs(120),
+        },
+        RunError::Panicked("aws".to_owned()),
+    ];
+    for run in ran_out {
+        forward.pods.fail_the_plugin("web-1", run);
+        let mut client = forward.client();
+        forward.state("the forward waits", is_reconnecting).await;
+        let mut left = Vec::new();
+        within("its connection closes", client.read_to_end(&mut left))
+            .await
+            .unwrap();
+        forward.pods.allow("web-1");
+        wakes_and_serves(&mut forward, b"again").await;
+    }
+
+    let exit = RunError::Exit {
+        command: "aws".to_owned(),
+        status: "exit status: 1".to_owned(),
+    };
+    forward.pods.fail_the_plugin("web-1", exit);
+    let mut client = forward.client();
+    let failed = forward
+        .state("the plugin's failure fails it", is_failed)
+        .await;
+    let ForwardState::Failed { error } = failed.state else {
+        unreachable!("waited for");
+    };
+    assert_eq!(error.code, ErrorCode::CredentialsPluginFailed);
+    let mut left = Vec::new();
+    within("its connection closes", client.read_to_end(&mut left))
+        .await
+        .unwrap();
+    forward.pods.allow("web-1");
+    forward
+        .until("it has no connections", |status| status.connections == 0)
+        .await;
+    tokio::task::yield_now().await;
+    proven_when_its_space_connects(&mut forward).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plugin_not_trusted_yet_fails_a_forward_until_its_space_connects() {
+    let fake = Fake::default();
+    fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+    fake.set_untrusted(true);
+    let mut forward = start(&fake, pod_target("web-1"), true, Budgets::default());
+    forward.forward.connected();
+    let failed = forward.state("its space's proof fails it", is_failed).await;
+    let ForwardState::Failed { error } = failed.state else {
+        unreachable!("waited for");
+    };
+    assert_eq!(error.code, ErrorCode::CredentialsUntrusted);
+    fake.set_untrusted(false);
+    proven_when_its_space_connects(&mut forward).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forward_failed_for_a_plugin_not_trusted_proves_at_once_when_it_is_trusted() {
+    for lift in [Forward::connected, Forward::signed_in] {
+        let fake = Fake::default();
+        fake.put("pods", pod_json("web-1", true, &[("http", 8080)]));
+        fake.set_untrusted(true);
+        let mut forward = start(&fake, pod_target("web-1"), true, Budgets::default());
+        forward.forward.connected();
+        forward.state("its space's proof fails it", is_failed).await;
+
+        fake.set_untrusted(false);
+        lift(&forward.forward);
+        forward.ready().await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

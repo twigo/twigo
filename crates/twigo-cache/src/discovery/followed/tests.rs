@@ -6,11 +6,12 @@ use serde_json::json;
 use tokio::time::{Instant, sleep, timeout};
 use twigo_ipc::{Discovered, IpcError};
 use twigo_kube::client::{Budgets, Clients};
+use twigo_kube::errors::Class;
 
 use super::*;
 use crate::discovery::RECHECKS;
 use crate::fake::{Fake, fingerprint};
-use crate::hub::{Connect, Hub};
+use crate::hub::{Connect, ConnectError, Hub};
 use crate::metrics::{GROUP, IN_FLIGHT, Kind, Poller, Scope};
 
 const APIS: &str = "/apis";
@@ -440,7 +441,7 @@ async fn a_follower_started_again_begins_from_what_its_predecessor_confirmed_and
 #[tokio::test(start_paused = true)]
 async fn clients_that_cannot_be_built_after_an_answer_leave_what_it_confirmed_kept() {
     let fake = fake();
-    let current: Arc<std::sync::Mutex<Result<Arc<Clients>, IpcError>>> =
+    let current: Arc<std::sync::Mutex<Result<Arc<Clients>, ConnectError>>> =
         Arc::new(std::sync::Mutex::new(Ok(fake.clients(Budgets::default()))));
     let connect: Connect = {
         let current = Arc::clone(&current);
@@ -460,9 +461,12 @@ async fn clients_that_cannot_be_built_after_an_answer_leave_what_it_confirmed_ke
     ));
     assert!(first.api().borrow().columns(Kind::Pods));
 
-    let broken = Err(IpcError::new(
-        twigo_ipc::ErrorCode::ConnectOther,
-        "no such file: ca.pem".to_owned(),
+    let broken = Err(ConnectError::new(
+        IpcError::new(
+            twigo_ipc::ErrorCode::ConnectOther,
+            "no such file: ca.pem".to_owned(),
+        ),
+        Class::Refused,
     ));
     let replaced = std::mem::replace(&mut *current.lock().unwrap(), broken);
     replaced.unwrap().connections().abandon();

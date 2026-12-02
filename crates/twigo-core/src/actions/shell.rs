@@ -8,16 +8,16 @@ use std::sync::Arc;
 
 use futures::FutureExt;
 use serde_json::Value;
-use twigo_ipc::{ErrorCode, IpcError, ShellContainers, ShellKind, ShellPod, ShellTarget};
+use twigo_ipc::{ErrorCode, IpcError, ShellContainers, ShellEnd, ShellKind, ShellPod, ShellTarget};
 use twigo_kinds::PODS;
 use twigo_policy::friction::Risk;
-use twigo_policy::{Actor, Attributes, Policy};
+use twigo_policy::{Actor, Attributes, Connection, Ended, Policy};
 use twigo_sessions::shell::{Join, SHELL, Session, Spec};
 
-use super::{Target, clients_for, get, shell_line};
-use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use super::{Target, get, shell_line};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned};
 use crate::terminal::Shell;
+use crate::{Core, errors};
 
 const DEFAULT_CONTAINER: &str = "kubectl.kubernetes.io/default-container";
 
@@ -93,23 +93,26 @@ fn name(pod: &Value) -> &str {
     pod["metadata"]["name"].as_str().unwrap_or_default()
 }
 
-/// Ends once the gate refuses the session's `exec` on `context`: when it is
-/// read-only, as a relock or an unlock running out leaves it, or nobody has
-/// said what it is any more.
-async fn relocked(policy: Arc<Policy>, context: String, exec: Attributes) {
-    let mut changes = policy.changes();
-    loop {
-        changes.borrow_and_update();
-        if policy.authorize(&context, &exec, Actor::Ui).is_err() {
-            return;
-        }
-        // The policy this holds keeps its sender.
-        let _ = changes.changed().await;
+/// How the session ends once the gate refuses its `exec` on `context`,
+/// whatever any approval says: relocked when it is read-only, as a relock or
+/// an unlock running out leaves it, or nobody has said what it is any more;
+/// its connection lost once `context` names another connection than the
+/// session's clients were built for, as their abandonment says too.
+async fn relocked(
+    policy: Arc<Policy>,
+    context: String,
+    connection: Option<Connection>,
+    exec: Attributes,
+) -> ShellEnd {
+    match policy.ends(&context, connection, &exec, Actor::Ui).await {
+        Ended::Moved => ShellEnd::ConnectionLost,
+        Ended::Refused => ShellEnd::Relocked,
     }
 }
 
 pub(crate) async fn shell(
     core: &Core,
+    cx: &mut PlanCx<'_>,
     window: &str,
     target: ShellTarget,
     kind: ShellKind,
@@ -138,18 +141,14 @@ pub(crate) async fn shell(
         ShellKind::Attach => "attach",
     };
     let named = format!("{}, container {}", writes[0].target(), spec.container);
-    core.authorize(&context, command, &named, &writes)?;
+    cx.authorize(&context, command, &named, &writes)?;
     if kind == ShellKind::Attach {
-        let clients = core
-            .clients(&context)
-            .await
-            .map_err(|error| IpcError::from(&error))?;
+        let clients = cx.clients(&context).await?;
         let live = get(&clients, &object.path).await?;
         (spec.stdin, spec.tty) = attach_settings(&live, &spec.container)?;
     }
     let read = words(kind, &spec, &context);
     let kubectl = kubectl_line(kind, &spec, &context)?;
-    let connection = core.policy.connection(&context);
     let ticket = core.shells.ticket(window);
     let this = core.this.clone();
     let run_context = context.clone();
@@ -160,16 +159,16 @@ pub(crate) async fn shell(
         acts: Acts::OnContext(Box::new(OnContext {
             writes,
             context,
-            connection,
             space: None,
             risk: Risk::Shell,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| {
+            run: bus::Run::Sends(Box::new(move |cx| {
                 Box::pin(async move {
-                    let (core, clients) =
-                        clients_for(&this, &run_context, connection, "opened nothing").await?;
+                    let clients = cx.clients("opened nothing").await?;
+                    let core = this.upgrade().ok_or_else(errors::quitting)?;
+                    let policy = Arc::clone(&core.policy);
                     let relocked =
-                        relocked(Arc::clone(&core.policy), run_context.clone(), exec).boxed();
+                        relocked(policy, run_context, clients.connection(), exec).boxed();
                     let id = core.shells.keep(
                         ticket,
                         Arc::new(Shell::Pod(Session::park(clients, spec, relocked))),
@@ -286,6 +285,7 @@ mod tests {
     use jiff::SignedDuration;
     use serde_json::json;
     use twigo_ipc::{Environment, ErrorKind, Mode};
+    use twigo_policy::{Audit, Metadata, PolicyFile, Protection};
 
     use super::*;
 
@@ -395,12 +395,14 @@ mod tests {
     async fn a_relock_ends_the_wait_of_a_context_that_was_not_read_only() {
         let policy = Policy::open();
         production_unlocked(&policy, SignedDuration::from_mins(15));
-        let mut waiting = relocked(Arc::clone(&policy), "c".to_owned(), exec()).boxed();
+        let connection = policy.connection("c");
+        let mut waiting = relocked(Arc::clone(&policy), "c".to_owned(), connection, exec()).boxed();
         assert!((&mut waiting).now_or_never().is_none(), "guarded: it waits");
         policy.relock("c");
-        tokio::time::timeout(Duration::from_secs(5), waiting)
+        let end = tokio::time::timeout(Duration::from_secs(5), waiting)
             .await
             .expect("a relock ends it");
+        assert_eq!(end, ShellEnd::Relocked);
     }
 
     #[tokio::test]
@@ -411,7 +413,8 @@ mod tests {
             let policy = Arc::clone(&policy);
             async move { policy.follow_unlocks().await }
         });
-        let mut waiting = relocked(Arc::clone(&policy), "c".to_owned(), exec()).boxed();
+        let connection = policy.connection("c");
+        let mut waiting = relocked(Arc::clone(&policy), "c".to_owned(), connection, exec()).boxed();
         assert!(
             (&mut waiting).now_or_never().is_none(),
             "unlocked: it waits"
@@ -446,7 +449,9 @@ contexts: [{ name: kind-c, context: { cluster: c } }]
         core.policy
             .unlock_for("kind-c", SignedDuration::from_millis(200))
             .unwrap();
-        let mut waiting = relocked(Arc::clone(&core.policy), "kind-c".to_owned(), exec()).boxed();
+        let connection = core.policy.connection("kind-c");
+        let policy = Arc::clone(&core.policy);
+        let mut waiting = relocked(policy, "kind-c".to_owned(), connection, exec()).boxed();
         assert!(
             (&mut waiting).now_or_never().is_none(),
             "unlocked: it waits"
@@ -472,7 +477,8 @@ contexts: [{ name: kind-c, context: { cluster: c } }]
     #[tokio::test]
     async fn a_context_changed_to_another_mode_leaves_the_wait_alone() {
         let policy = Policy::open();
-        let mut waiting = relocked(Arc::clone(&policy), "c".to_owned(), exec()).boxed();
+        let connection = policy.connection("c");
+        let mut waiting = relocked(Arc::clone(&policy), "c".to_owned(), connection, exec()).boxed();
         assert!((&mut waiting).now_or_never().is_none());
         policy.set_mode("c", Some(Mode::Guarded)).unwrap();
         policy.set_mode("other", Some(Mode::ReadOnly)).unwrap();
@@ -487,12 +493,45 @@ contexts: [{ name: kind-c, context: { cluster: c } }]
     #[tokio::test]
     async fn a_context_nobody_marks_any_more_ends_the_wait() {
         let policy = Policy::open();
-        let mut waiting = relocked(Arc::clone(&policy), "c".to_owned(), exec()).boxed();
+        let connection = policy.connection("c");
+        let mut waiting = relocked(Arc::clone(&policy), "c".to_owned(), connection, exec()).boxed();
         assert!((&mut waiting).now_or_never().is_none());
         policy.set_environment("c", None).unwrap();
         tokio::time::timeout(Duration::from_secs(5), waiting)
             .await
             .expect("an unmarked context refuses its exec");
+    }
+
+    #[tokio::test]
+    async fn a_context_that_names_another_connection_ends_the_wait_as_a_lost_connection() {
+        let listed = Arc::new(std::sync::Mutex::new(Metadata::default()));
+        let policy = {
+            let listed = Arc::clone(&listed);
+            Policy::new(
+                PolicyFile::default(),
+                move |_| Some(*listed.lock().unwrap()),
+                Protection::default(),
+                Audit::off(),
+            )
+            .0
+        };
+        policy
+            .set_environment("c", Some(Environment::Local))
+            .unwrap();
+        let connection = policy.connection("c");
+        let mut waiting = relocked(Arc::clone(&policy), "c".to_owned(), connection, exec()).boxed();
+        assert!((&mut waiting).now_or_never().is_none(), "local: it waits");
+        let before = *listed.lock().unwrap();
+        let moved = Metadata {
+            connection: Connection::new(7),
+            ..before
+        };
+        *listed.lock().unwrap() = moved;
+        policy.catalog_changed("c", Some(before), Some(moved));
+        let end = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("a move ends it");
+        assert_eq!(end, ShellEnd::ConnectionLost);
     }
 
     #[test]

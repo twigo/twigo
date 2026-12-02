@@ -5,9 +5,9 @@
 //!
 //! A request that fails says nothing of the revision and shows only on the
 //! version of the Secret it was for. It is asked again once the hub's
-//! backoff has passed, or RBAC's no has had the time the hub gives it to
-//! pass, or at once after a relist; its pause grows while that Secret's
-//! requests fail.
+//! backoff has passed, or, after a refusal or a failed credential, once RBAC's
+//! no has had the time the hub gives it to pass, or at once after a relist;
+//! its pause grows while that Secret's requests fail.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -16,7 +16,8 @@ use backon::ExponentialBackoff;
 use tokio::time::Instant;
 use twigo_cache::hub::{backoff, refusal_pause};
 use twigo_cache::meta::Meta;
-use twigo_ipc::{ErrorCode, IpcError};
+use twigo_ipc::IpcError;
+use twigo_kube::errors::Class;
 
 use super::fetch::Failed;
 
@@ -122,9 +123,10 @@ impl<K: Eq + Hash, T> Reads<K, T> {
         self.asked.remove(&key);
         let last = self.failed.remove(&key);
         match read {
-            Err(Failed::Request(error)) => {
+            Err(Failed::Request(error, class)) => {
                 let last = last.filter(|last| last.stamp.same_secret(&stamp));
-                self.failed.insert(key, Failing::after(last, stamp, error));
+                self.failed
+                    .insert(key, Failing::after(last, stamp, error, class));
             }
             read => {
                 self.done
@@ -181,11 +183,13 @@ struct Failing {
 }
 
 impl Failing {
-    /// `error` of the request for `stamp`; after `last`, the pause grows.
-    fn after(last: Option<Failing>, stamp: Stamp, error: IpcError) -> Self {
+    /// `error` of the request for `stamp`, of `class`; after `last`, the
+    /// pause grows. A refusal or a failed credential waits as the hub waits
+    /// out RBAC's no, since asking again would run the plugin again.
+    fn after(last: Option<Failing>, stamp: Stamp, error: IpcError, class: Class) -> Self {
         let mut backoff = last.map_or_else(backoff, |last| last.backoff);
-        let pause = match error.code {
-            ErrorCode::ServerForbidden | ErrorCode::ServerUnauthorized => refusal_pause(),
+        let pause = match class {
+            Class::Forbidden | Class::Credential { .. } => refusal_pause(),
             _ => backoff
                 .next()
                 .expect("the backoff has no maximum of attempts"),

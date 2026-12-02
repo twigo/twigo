@@ -9,11 +9,12 @@ use tokio::time::{Instant, sleep, timeout};
 use twigo_ipc::MetricsState;
 use twigo_kube::client::{Budgets, Clients};
 use twigo_kube::discovery::Cache;
+use twigo_kube::errors::Class;
 
 use super::*;
 use crate::discovery::Followers;
 use crate::fake::Fake;
-use crate::hub::Connect;
+use crate::hub::{Connect, ConnectError};
 
 const PODS: &str = "/apis/metrics.k8s.io/v1beta1/namespaces/a/pods";
 const CLUSTER_PODS: &str = "/apis/metrics.k8s.io/v1beta1/pods";
@@ -944,9 +945,12 @@ async fn clients_that_a_failed_credential_could_not_build_come_with_the_next_rea
             let refused = refusing.load(std::sync::atomic::Ordering::Relaxed);
             Box::pin(async move {
                 if refused {
-                    return Err(twigo_ipc::IpcError::new(
-                        twigo_ipc::ErrorCode::CredentialsUntrusted,
-                        "Twigo runs aws only once you trust it".to_owned(),
+                    return Err(ConnectError::new(
+                        twigo_ipc::IpcError::new(
+                            twigo_ipc::ErrorCode::CredentialsUntrusted,
+                            "Twigo runs aws only once you trust it".to_owned(),
+                        ),
+                        Class::Credential { unanswered: false },
                     ));
                 }
                 Ok(clients)

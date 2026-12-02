@@ -49,8 +49,6 @@ function reason(why: ProxyWhy, context: string): string {
   switch (why) {
     case "mode":
       return `${context} was not read-write when this terminal started.`;
-    case "provider":
-      return `${context} comes from a provider, so it has no kubeconfig entry to point at.`;
     case "policyFile":
       return `Your administrator's policy file sends ${context} through the proxy.`;
   }

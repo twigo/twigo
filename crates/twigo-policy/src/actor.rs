@@ -10,16 +10,6 @@ pub enum Actor {
     Ui,
     /// A terminal, reading Secrets as the user's own shell does.
     Terminal,
-    /// `helm`, whose release storage is Secrets.
-    Helm,
-    /// Twigo's MCP tools, which read inside the core and return keys and
-    /// sizes only.
-    Mcp,
-    Extension {
-        /// Its named `secrets` grant.
-        secrets: bool,
-    },
-    Agent,
 }
 
 impl Actor {
@@ -28,15 +18,11 @@ impl Actor {
         match self {
             Actor::Ui => "ui",
             Actor::Terminal => "terminal",
-            Actor::Helm => "helm",
-            Actor::Mcp => "mcp",
-            Actor::Extension { .. } => "extension",
-            Actor::Agent => "agent",
         }
     }
 
-    /// What the mode does with the class: reads and dry runs always pass,
-    /// and the class of reading a Secret is the actor's, not the mode's. In
+    /// What the mode does with the class: reads, dry runs and reads of
+    /// Secrets always pass, as both actors read Secrets in any mode. In
     /// `guarded` a write or an exec of anyone but the UI passes only when
     /// `approved` says the person allowed it.
     pub(crate) fn decide(
@@ -47,8 +33,7 @@ impl Actor {
         approved: impl Fn() -> bool,
     ) -> Result<(), BlockReason> {
         match (class, mode) {
-            (RequestClass::Read | RequestClass::DryRun, _) => Ok(()),
-            (RequestClass::SecretRead, _) => self.read_secrets(),
+            (RequestClass::Read | RequestClass::DryRun | RequestClass::SecretRead, _) => Ok(()),
             (_, Mode::ReadWrite) | (RequestClass::Forward, Mode::Guarded) => Ok(()),
             (RequestClass::Forward, Mode::ReadOnly) if allow_port_forward => Ok(()),
             (RequestClass::Write | RequestClass::Exec, Mode::Guarded)
@@ -60,15 +45,6 @@ impl Actor {
                 Err(BlockReason::NoApproval)
             }
             (_, Mode::ReadOnly) => Err(BlockReason::Mode),
-        }
-    }
-
-    pub(crate) fn read_secrets(self) -> Result<(), BlockReason> {
-        match self {
-            Actor::Ui | Actor::Terminal | Actor::Helm | Actor::Mcp => Ok(()),
-            Actor::Extension { secrets: true } => Ok(()),
-            Actor::Extension { secrets: false } => Err(BlockReason::NoGrant),
-            Actor::Agent => Err(BlockReason::NoApproval),
         }
     }
 }

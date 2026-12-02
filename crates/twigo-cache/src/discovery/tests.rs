@@ -7,11 +7,12 @@ use tokio::time::{Instant, sleep, timeout};
 use twigo_ipc::{Discovered, ErrorCode, ErrorKind, IpcError};
 use twigo_kube::client::{Budgets, Clients};
 use twigo_kube::discovery::Cache;
+use twigo_kube::errors::Class;
 use twigo_kube::kubeconfig::Fingerprint;
 
 use super::*;
 use crate::fake::{Fake, fingerprint};
-use crate::hub::Connect;
+use crate::hub::{Connect, ConnectError};
 
 const CRDS: &str = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions";
 const APISERVICES: &str = "/apis/apiregistration.k8s.io/v1/apiservices";
@@ -321,31 +322,25 @@ async fn a_stopped_follower_leaves_rebuilt_clients_to_the_next_one() {
 
 #[tokio::test(start_paused = true)]
 async fn an_untrusted_plugin_stops_the_follower() {
-    let connects = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let connect: Connect = {
-        let connects = Arc::clone(&connects);
-        Arc::new(move |_context| {
-            connects.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Box::pin(async {
-                Err(IpcError::new(
-                    ErrorCode::CredentialsUntrusted,
-                    "Twigo runs aws only once you trust it".to_owned(),
-                ))
-            })
-        })
-    };
+    let fake = fake();
+    let current = Arc::new(Mutex::new(Err(ConnectError::new(
+        IpcError::new(
+            ErrorCode::CredentialsUntrusted,
+            "Twigo runs aws only once you trust it".to_owned(),
+        ),
+        Class::Credential { unanswered: false },
+    ))));
     let cache = tempfile::tempdir().unwrap();
-    let mut follower = over(Hub::new(connect), cache.path()).await;
+    let mut follower = over(Hub::new(swapping(&current)), cache.path()).await;
     assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unauthorized);
 
-    sleep(Duration::from_secs(1)).await;
-    let before = connects.load(std::sync::atomic::Ordering::Relaxed);
+    *current.lock().unwrap() = Ok(fake.clients(Budgets::default()));
     assert!(
         timeout(Duration::from_secs(600), follower.next())
             .await
             .is_err()
     );
-    assert_eq!(connects.load(std::sync::atomic::Ordering::Relaxed), before);
+    assert_eq!(asked(&fake, "/apis"), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -358,15 +353,15 @@ async fn clients_that_cannot_be_built_fail_rather_than_show_the_last_server() {
 
     rebuild(
         &current,
-        Err(IpcError::new(
-            ErrorCode::ConnectOther,
-            "no such file: ca.pem".to_owned(),
+        Err(ConnectError::new(
+            IpcError::new(ErrorCode::ConnectOther, "no such file: ca.pem".to_owned()),
+            Class::Refused,
         )),
     );
     assert_eq!(failure(&next(&mut follower).await), ErrorKind::Unavailable);
 }
 
-type Current = Arc<Mutex<Result<Arc<Clients>, IpcError>>>;
+type Current = Arc<Mutex<Result<Arc<Clients>, ConnectError>>>;
 
 fn swapping(current: &Current) -> Connect {
     let current = Arc::clone(current);
@@ -376,7 +371,7 @@ fn swapping(current: &Current) -> Connect {
     })
 }
 
-fn rebuild(current: &Current, next: Result<Arc<Clients>, IpcError>) {
+fn rebuild(current: &Current, next: Result<Arc<Clients>, ConnectError>) {
     let replaced = std::mem::replace(&mut *current.lock().unwrap(), next);
     if let Ok(replaced) = replaced {
         replaced.connections().abandon();
@@ -413,9 +408,12 @@ async fn a_stopped_follower_restarts_once_its_kubeconfig_entry_changes() {
 #[tokio::test(start_paused = true)]
 async fn clients_refused_for_an_untrusted_plugin_come_once_the_entry_changes() {
     let fake = fake();
-    let current = Arc::new(Mutex::new(Err(IpcError::new(
-        ErrorCode::CredentialsUntrusted,
-        "Twigo runs aws only once you trust it".to_owned(),
+    let current = Arc::new(Mutex::new(Err(ConnectError::new(
+        IpcError::new(
+            ErrorCode::CredentialsUntrusted,
+            "Twigo runs aws only once you trust it".to_owned(),
+        ),
+        Class::Credential { unanswered: false },
     ))));
     let (edit, entry) = watch::channel(Some(fingerprint("https://a.example:6443")));
     let cache = tempfile::tempdir().unwrap();

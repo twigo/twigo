@@ -11,24 +11,23 @@
 //! node cordoned and says so.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Weak;
 use std::time::Duration;
 
 use futures::future::join_all;
 use http::Method;
 use k8s_openapi::api::core::v1::Pod;
 use serde_json::json;
-use twigo_cache::hub::{Query, RowFormat};
+use twigo_cache::hub::{Hub, Query, RowFormat};
 use twigo_cache::request::{Selectors, field_value};
-use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ObjectRef};
+use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef};
 use twigo_kinds::{DAEMON_SETS, PODS};
 use twigo_kube::client::Clients;
 use twigo_policy::friction::Risk;
 
 use super::cordon::{node, patch};
-use super::{STRATEGIC_MERGE_PATCH, Target, attributes, clients_for, counted, get, same, write};
+use super::{Found, STRATEGIC_MERGE_PATCH, Target, attributes, counted, find, get, same, write};
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned, Progress};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Progress, RunCx};
 
 /// How long kubectl waits before it asks again to evict a pod a budget
 /// held back (`EvictErrorRetryDelay` in `pkg/cmd/drain`).
@@ -58,20 +57,22 @@ struct Flags {
     empty_dir: bool,
 }
 
-pub(crate) async fn drain(core: &Core, space: &str, name: String) -> Result<Planned, IpcError> {
+pub(crate) async fn drain(
+    core: &Core,
+    cx: &mut PlanCx<'_>,
+    space: &str,
+    name: String,
+) -> Result<Planned, IpcError> {
     let target = node(core.context(space)?, name)?;
     let cordon = target.attributes(Method::PATCH, None);
     let named = format!("nodes/{}", target.name);
-    core.authorize(
+    cx.authorize(
         &target.context,
         "drain",
         &named,
         std::slice::from_ref(&cordon),
     )?;
-    let clients = core
-        .clients(&target.context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
+    let clients = cx.clients(&target.context).await?;
     let uid = get(&clients, &target.path).await?["metadata"]["uid"]
         .as_str()
         .unwrap_or_default()
@@ -173,15 +174,13 @@ pub(crate) async fn drain(core: &Core, space: &str, name: String) -> Result<Plan
     ];
     let name = target.name.clone();
     let context = target.context.clone();
-    let connection = clients.connection();
     let forced_uids = pods
         .iter()
         .filter(|(_, fate)| matches!(fate, Fate::Force { .. }))
         .filter_map(|(pod, _)| pod.metadata.uid.clone())
         .collect();
     let run = Run {
-        core: core.this.clone(),
-        connection,
+        hub: core.hub.clone(),
         target,
         uid,
         forced: forced_uids,
@@ -203,11 +202,10 @@ pub(crate) async fn drain(core: &Core, space: &str, name: String) -> Result<Plan
         acts: Acts::OnContext(Box::new(OnContext {
             writes,
             context,
-            connection,
             space: Some(space.to_owned()),
             risk,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |progress| Box::pin(run.run(progress)))),
+            run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
         })),
     })
 }
@@ -234,11 +232,7 @@ async fn sorted(clients: &Clients, node: &str) -> Result<Vec<(Pod, Fate)>, IpcEr
                 Some(exists) => *exists,
                 None => {
                     let path = resource.object_path(Some(&key.0), &key.1)?;
-                    let exists = match get(clients, &path).await {
-                        Ok(_) => true,
-                        Err(error) if error.kind == ErrorKind::NotFound => false,
-                        Err(error) => return Err(error),
-                    };
+                    let exists = matches!(find(clients, &path).await?, Found::Object(_));
                     daemon_sets.insert(key, exists);
                     exists
                 }
@@ -350,8 +344,7 @@ async fn pods_on(clients: &Clients, node: &str) -> Result<Vec<Pod>, IpcError> {
 }
 
 struct Run {
-    core: Weak<Core>,
-    connection: Option<u64>,
+    hub: Hub,
     target: Target,
     /// The node its plan read.
     uid: String,
@@ -361,16 +354,11 @@ struct Run {
 }
 
 impl Run {
-    async fn run(self, progress: Progress) -> Result<Finished, IpcError> {
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let target = &self.target;
         let name = &target.name;
-        let (core, clients) = clients_for(
-            &self.core,
-            &target.context,
-            self.connection,
-            "drained nothing",
-        )
-        .await?;
+        let clients = cx.clients("drained nothing").await?;
+        let progress = &cx.progress;
         let node = get(&clients, &target.path).await?;
         same(&node, &self.uid, &format!("node {name}"), "drained nothing")?;
         if node["spec"]["unschedulable"] != true {
@@ -420,7 +408,7 @@ impl Run {
             .collect();
         let total = evicted.len();
         // Listed while the evictions go, so none that goes is missed.
-        let mut followed = core
+        let mut followed = self
             .hub
             .rows(Query {
                 context: target.context.clone(),
@@ -442,7 +430,7 @@ impl Run {
         // and the failures are told once the rest have gone. A stop sends no
         // more and lets those in flight answer, so it knows what went.
         let results = join_all(evicted.iter().map(|pod| {
-            let (clients, progress) = (&clients, &progress);
+            let clients = &clients;
             async move {
                 (
                     pod.metadata.uid.clone(),
@@ -595,9 +583,10 @@ async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool
 /// Whether the pod the drain listed is gone: none of its name, or one of
 /// another uid.
 async fn went(clients: &Clients, path: &str, pod: &Pod) -> bool {
-    match get(clients, path).await {
-        Ok(now) => now["metadata"]["uid"].as_str() != pod.metadata.uid.as_deref(),
-        Err(error) => error.kind == ErrorKind::NotFound,
+    match find(clients, path).await {
+        Ok(Found::Object(now)) => now["metadata"]["uid"].as_str() != pod.metadata.uid.as_deref(),
+        Ok(Found::Missing(_)) => true,
+        Err(_) => false,
     }
 }
 

@@ -4,8 +4,8 @@
 //! while the context stands as it was planned.
 
 use twigo_ipc::{ContextAccess, Environment, Friction, IpcError, LockSource, Mode, ModeSource};
-use twigo_policy::friction::{friction, keeps};
-use twigo_policy::{Change, Entry, On, Outlived, PlannedChange, Refused, UNLOCK, Why};
+use twigo_policy::friction::keeps;
+use twigo_policy::{Change, Outlived, PlannedChange, Policy, Refused, UNLOCK};
 
 use crate::bus::{self, Acts, OnContext, Planned};
 use crate::{Core, errors};
@@ -19,7 +19,7 @@ pub(crate) async fn protection(
     let planned = core
         .policy
         .plan(&context, change)
-        .map_err(|error| refused(core, &context, change, &error))?;
+        .map_err(|error| refused(&core.policy, &context, change, &error))?;
     let Words {
         question,
         confirm,
@@ -37,7 +37,6 @@ pub(crate) async fn protection(
         command_line: None,
         doing,
         acts: Acts::OnContext(Box::new(OnContext {
-            connection: core.policy.connection(&context),
             space: None,
             risk: planned.risk(),
             writes: Vec::new(),
@@ -61,18 +60,11 @@ fn command(change: Change) -> &'static str {
 
 /// What the webview is told of a change the policy refused, once the audit
 /// log has it.
-pub(crate) fn refused(core: &Core, context: &str, change: Change, error: &Refused) -> IpcError {
-    let access = core.policy.access(context);
-    core.policy.audit().record(&Entry::Refused {
-        on: Some(On {
-            context,
-            mode: access.mode,
-            source: &access.source,
-        }),
-        command: command(change),
-        target: context,
-        why: Why::from(error),
-    });
+pub(crate) fn refused(policy: &Policy, context: &str, change: Change, error: &Refused) -> IpcError {
+    let access = policy.access(context);
+    policy
+        .audit()
+        .change_refused(context, &access, command(change), error);
     errors::refused(error)
 }
 
@@ -86,7 +78,7 @@ struct Words {
 fn words(context: &str, planned: &PlannedChange) -> Words {
     let mode = planned.after.mode.name();
     let minutes = UNLOCK.as_mins();
-    match planned.change {
+    match planned.change() {
         Change::Mode { mode: Some(_) } => Words {
             question: format!("Make {context} {mode}?"),
             confirm: format!("Make {mode}"),
@@ -133,7 +125,7 @@ fn words(context: &str, planned: &PlannedChange) -> Words {
 /// person's mode sets aside, and the end of an unlock.
 fn consequences(context: &str, planned: &PlannedChange) -> Vec<String> {
     let PlannedChange { before, after, .. } = planned;
-    let unlock = planned.change == Change::Unlock;
+    let unlock = planned.change() == Change::Unlock;
     let was = if before.source == ModeSource::Unmarked {
         None
     } else if before.unlocked_until.is_some() {
@@ -187,10 +179,7 @@ fn consequences(context: &str, planned: &PlannedChange) -> Vec<String> {
 fn beneath(context: &str, planned: &PlannedChange) -> Option<String> {
     let now = &planned.after;
     let unmarked = |access: &ContextAccess| access.source == ModeSource::Unmarked;
-    let typed = matches!(
-        friction(&planned.risk(), context, &planned.before),
-        Friction::Typed { .. }
-    );
+    let typed = matches!(planned.friction(), Friction::Typed { .. });
     let hidden = typed && keeps(&planned.before, now);
     let view = planned
         .beneath
@@ -210,7 +199,6 @@ fn beneath(context: &str, planned: &PlannedChange) -> Option<String> {
             Outlived::PolicyFile { file } => format!("{file} no longer sets its mode"),
             Outlived::Kubeconfig => "its kubeconfig's lock goes".to_owned(),
             Outlived::Type => "its kubeconfig's type goes".to_owned(),
-            Outlived::Provider => "its provider's lock goes".to_owned(),
         })
         .collect();
     let then = if unmarked(&view.after) {
@@ -281,7 +269,6 @@ fn why(source: &ModeSource) -> String {
     match source {
         ModeSource::User { .. } => " by your choice".to_owned(),
         ModeSource::Kubeconfig => " as its kubeconfig says".to_owned(),
-        ModeSource::Provider => " as its provider says".to_owned(),
         ModeSource::Environment { environment } => {
             format!(" as {} by default", name(*environment))
         }
@@ -304,7 +291,6 @@ fn why(source: &ModeSource) -> String {
 fn locked_by(source: &LockSource) -> String {
     match source {
         LockSource::Kubeconfig => "its kubeconfig sets".to_owned(),
-        LockSource::Provider => "its provider sets".to_owned(),
         LockSource::Environment { environment } => {
             format!("{} sets by default", name(*environment))
         }
@@ -323,8 +309,9 @@ fn name(environment: Environment) -> &'static str {
 #[cfg(test)]
 mod tests {
     use twigo_ipc::Lock;
+    use twigo_policy::friction::friction;
     use twigo_policy::{
-        Audit, Beneath, Choices, Metadata, Policy, PolicyFile, Protection, ProviderLock, TypeLock,
+        Audit, Beneath, Choices, Metadata, Policy, PolicyFile, Protection, TypeLock,
     };
 
     use super::*;
@@ -479,7 +466,7 @@ mod tests {
     #[test]
     fn a_change_locks_hide_says_what_it_gives_under_the_least_strict_set_of_locks_gone() {
         let plan = |metadata: Metadata, change| {
-            let policy = Policy::new(
+            let (policy, _) = Policy::new(
                 PolicyFile::default(),
                 move |_| Some(metadata),
                 Protection::default(),
@@ -491,37 +478,15 @@ mod tests {
         let mark = |environment| Change::Type {
             environment: Some(environment),
         };
-        let provided = Metadata {
-            provider: Some(ProviderLock::Guarded),
-            ..Metadata::default()
-        };
         let locked = Metadata {
             read_only: true,
             ..Metadata::default()
         };
         assert_eq!(
-            said(provided, mark(Environment::Development)),
-            [
-                "It stays guarded as its provider says.",
-                "When its provider's lock goes, it will be read-write.",
-            ]
-        );
-        assert_eq!(
             said(locked, Change::Type { environment: None }),
             [
                 "It stays read-only as its kubeconfig says.",
                 "When its kubeconfig's lock goes, its first write or exec asks what kind-a is.",
-            ]
-        );
-        let both = Metadata {
-            provider: Some(ProviderLock::Guarded),
-            ..locked
-        };
-        assert_eq!(
-            said(both, mark(Environment::Development)),
-            [
-                "It stays read-only as its kubeconfig says.",
-                "When its kubeconfig's lock goes and its provider's lock goes, it will be read-write.",
             ]
         );
         let production = Metadata {
@@ -557,7 +522,7 @@ mod tests {
             ..locked
         };
         let cleared = |mode| {
-            let policy = Policy::new(
+            let (policy, _) = Policy::new(
                 PolicyFile::default(),
                 move |_| Some(staging),
                 Protection::holding(Choices {
@@ -625,19 +590,12 @@ mod tests {
             .collect();
         let mut metadata = Vec::new();
         for read_only in [false, true] {
-            for provider in [
-                None,
-                Some(ProviderLock::Guarded),
-                Some(ProviderLock::ReadOnly),
-            ] {
-                for environment in [None, Some(TypeLock::Production), Some(TypeLock::Staging)] {
-                    metadata.push(Metadata {
-                        read_only,
-                        provider,
-                        environment,
-                        ..Metadata::default()
-                    });
-                }
+            for environment in [None, Some(TypeLock::Production), Some(TypeLock::Staging)] {
+                metadata.push(Metadata {
+                    read_only,
+                    environment,
+                    ..Metadata::default()
+                });
             }
         }
         let unmarked = |access: &ContextAccess| access.source == ModeSource::Unmarked;
@@ -647,7 +605,7 @@ mod tests {
         let mut check =
             |file: &PolicyFile, metadata: Metadata, choices: Choices, unlock, change| {
                 let case = format!("{metadata:?} {choices:?} unlocked {unlock} {change:?}");
-                let policy = Policy::new(
+                let (policy, _) = Policy::new(
                     file.clone(),
                     move |_| Some(metadata),
                     Protection::holding(choices),

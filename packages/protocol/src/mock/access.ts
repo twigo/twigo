@@ -186,7 +186,7 @@ export class MockAccess {
     return this.#changed.get(name) ?? 0;
   }
 
-  /** The locks that hold a context and can go: the policy file, its kubeconfig's `readOnly`, then its kubeconfig's type. The mock has no provider's lock. */
+  /** The locks that hold a context and can go: the policy file, its kubeconfig's `readOnly`, then its kubeconfig's type. */
   locks(name: string): Outlived[] {
     this.#fixture(name);
     return [

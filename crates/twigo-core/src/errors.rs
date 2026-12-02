@@ -3,8 +3,11 @@
 use std::fmt::Display;
 use std::path::Path;
 
+use twigo_cache::hub::ConnectError;
 use twigo_ipc::{ErrorCode, IpcError};
+use twigo_kube::errors::Class;
 use twigo_policy::Refused;
+use twigo_policy::friction::Unmet;
 
 use crate::ClientsError;
 
@@ -15,6 +18,11 @@ pub(crate) fn unlisted(context: &str) -> IpcError {
         ErrorCode::ContextNotListed,
         format!("no source lists the context {context:?}"),
     )
+}
+
+/// The core is gone, as it is once the app quits.
+pub(crate) fn quitting() -> IpcError {
+    IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting")
 }
 
 /// A file Twigo writes for the person or a process could not be written.
@@ -38,6 +46,19 @@ impl From<&ClientsError> for IpcError {
     }
 }
 
+impl From<&ClientsError> for ConnectError {
+    fn from(error: &ClientsError) -> Self {
+        let class = match error {
+            ClientsError::Untrusted(..) => Class::Credential { unanswered: false },
+            ClientsError::NoContext(_) | ClientsError::NoPlugin(_) => Class::NotFound,
+            ClientsError::Invalid(..) | ClientsError::Oidc(..) | ClientsError::Connect(..) => {
+                Class::Refused
+            }
+        };
+        ConnectError::new(IpcError::from(error), class)
+    }
+}
+
 pub(crate) fn refused(error: &Refused) -> IpcError {
     let code = match error {
         Refused::PolicyFile(..) => ErrorCode::PolicyFileSetsMode,
@@ -50,6 +71,15 @@ pub(crate) fn refused(error: &Refused) -> IpcError {
         Refused::NotLocked(..) => ErrorCode::PolicyNotLocked,
         Refused::Unlisted(context) => return unlisted(context),
         Refused::Changed(_) => ErrorCode::PolicyChanged,
+    };
+    IpcError::new(code, error.to_string())
+}
+
+/// What the webview is told of a friction the person did not go through.
+pub(crate) fn unmet(error: &Unmet) -> IpcError {
+    let code = match error {
+        Unmet::Countdown => ErrorCode::ConfirmCountdown,
+        Unmet::Typed(_) => ErrorCode::ConfirmNameMismatch,
     };
     IpcError::new(code, error.to_string())
 }

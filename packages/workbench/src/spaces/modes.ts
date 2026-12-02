@@ -142,8 +142,6 @@ function describeLock({ mode, source }: Lock): string {
   switch (source.kind) {
     case "kubeconfig":
       return `its kubeconfig's ${mode}`;
-    case "provider":
-      return `its provider's ${mode}`;
     case "environment":
       return `the ${mode} default for ${environmentLabel(source.environment)}`;
   }
@@ -164,8 +162,6 @@ export function describeSource(source: ModeSource): string {
         : `You set this, over ${describeLock(source.overrides)}.`;
     case "kubeconfig":
       return "twigo.readOnly in its kubeconfig sets this.";
-    case "provider":
-      return "Its provider sets this.";
     case "environment":
       return `The default for ${environmentLabel(source.environment)}.`;
     case "unmarked":

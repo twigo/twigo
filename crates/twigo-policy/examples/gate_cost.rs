@@ -133,7 +133,7 @@ where
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         PolicyFile::default(),
         |_| Some(Metadata::default()),
         Protection::default(),

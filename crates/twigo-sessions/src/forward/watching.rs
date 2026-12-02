@@ -207,15 +207,25 @@ fn counted(states: &[ViewState], found: bool) -> &[ViewState] {
 /// may pass, a 403 too, which an API server answers for a while after it
 /// restarts (ARCHITECTURE 3.2).
 fn refusal(states: &[ViewState]) -> Option<Known> {
-    if states.contains(&ViewState::Unauthorized) {
-        return ViewState::Unauthorized
+    if let Some(rejected) = states.iter().find(|state| rejects(state)) {
+        return rejected
             .refusal()
-            .map(|error| Known::Fault(error.into()));
+            .map(|error| Known::Fault(Cause::credential(error)));
     }
     states
         .iter()
         .find_map(ViewState::refusal)
         .map(Known::Refused)
+}
+
+/// Whether a state says that no credential is to be had: the cluster
+/// rejected it, or the context's plugin is not trusted yet.
+fn rejects(state: &ViewState) -> bool {
+    match state {
+        ViewState::Unauthorized => true,
+        ViewState::Error { error } => error.code == ErrorCode::CredentialsUntrusted,
+        _ => false,
+    }
 }
 
 /// Why nothing is listed yet, when it is known: a subscription is queued for

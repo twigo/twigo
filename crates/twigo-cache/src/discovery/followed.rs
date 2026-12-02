@@ -13,7 +13,7 @@ use twigo_kube::discovery::Cache;
 use twigo_kube::kubeconfig::Fingerprint;
 
 use super::{Follower, Retry};
-use crate::hub::Hub;
+use crate::hub::{ContextName, Hub};
 use crate::metrics::Api;
 
 /// The seam of a context's follower, as `TWIGO_PANIC` names it.
@@ -25,7 +25,7 @@ const ITEM: &str = "discovery follower";
 pub struct Followers {
     hub: Hub,
     cache: Arc<Cache>,
-    contexts: Mutex<HashMap<String, Arc<Slot>>>,
+    contexts: Mutex<HashMap<ContextName, Arc<Slot>>>,
 }
 
 #[derive(Default)]
@@ -69,7 +69,7 @@ impl Followers {
             self.contexts
                 .lock()
                 .expect("followers lock")
-                .entry(context.to_owned())
+                .entry(ContextName::new(context))
                 .or_default(),
         );
         if let Some(followed) = live(&slot.followed.lock().expect("followed lock")) {

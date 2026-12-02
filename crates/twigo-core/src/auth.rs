@@ -9,7 +9,6 @@ use twigo_ipc::{
     ContextAuth, EnvVar, ErrorCode, ExecPlugin, ExecReview, IpcError, PluginStatus, ReviewedPlugin,
 };
 use twigo_kube::credentials::{Exec, RunError, Source, Status};
-use twigo_policy::Entry;
 
 use crate::Core;
 use crate::catalog::Contexts;
@@ -79,10 +78,8 @@ impl Core {
             .map(|exec| (exec.trust_digest(), exec.command().to_owned()))
             .collect();
         for digest in &new {
-            self.policy.audit().record(&Entry::Trusted {
-                digest,
-                program: programs.get(digest).map(String::as_str),
-            });
+            let program = programs.get(digest).map(String::as_str);
+            self.policy.audit().trusted(digest, program);
         }
         Ok(())
     }

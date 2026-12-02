@@ -51,7 +51,7 @@ A lost key cost the person their locks: a context they had made `read-only` over
 - A `trust.json` lost the same way only has each plugin ask again before it runs, so starting it anew leaves nothing looser than the person set, and spares them a file to restore before any plugin can be trusted.
 - A choice held before it is written lasts for the run only, and the person believes a lock holds that the next start does not have.
 - Starting over spares the person a file manager and a restart to get out of read-only.
-  It is weighed as unmarking every context the file held `read-only`, which from there asks for the name typed, here the file's: with their choices gone a context an admin's entry sets keeps that mode, and any other is `read-only` or `guarded` by its kubeconfig, its type there or its provider, or unmarked, which asks what it is before its first write or exec, while a port-forward that `read-only` refused under an admin's `readOnly.allowPortForward: false` passes without an answer once the context is unmarked or `guarded`.
+  It is weighed as unmarking every context the file held `read-only`, which from there asks for the name typed, here the file's: with their choices gone a context an admin's entry sets keeps that mode, and any other is `read-only` or `guarded` by its kubeconfig or its type there, or unmarked, which asks what it is before its first write or exec, while a port-forward that `read-only` refused under an admin's `readOnly.allowPortForward: false` passes without an answer once the context is unmarked or `guarded`.
   The file moves rather than goes, so what a newer build wrote is still there to restore.
 
 ## Consequences

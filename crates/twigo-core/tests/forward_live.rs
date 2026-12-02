@@ -723,8 +723,8 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
         .find(&cluster.context)
         .expect("the catalog lists it");
     let gate = second
-        .policy
-        .gate_for(&cluster.context, Actor::Ui, context.fingerprint.value());
+        .policy()
+        .gate_for(&cluster.context, Actor::Ui, context.fingerprint.into());
     let (_, built) = second
         .connections
         .clients(context, &ProxyEnv::default(), None, gate)
@@ -887,7 +887,7 @@ async fn a_mode_that_refuses_forwards_ends_them_and_sends_nothing() {
     .await;
     let before = cluster.started_with(1).await;
 
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadOnly))
         .unwrap();
     state(&core, started.id, "the forward fails", |state| {
@@ -933,7 +933,7 @@ async fn a_mode_that_refuses_forwards_ends_them_and_sends_nothing() {
         "since the mode turned no request reached the API server's route"
     );
 
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::ReadWrite))
         .unwrap();
     state(

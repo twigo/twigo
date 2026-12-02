@@ -180,7 +180,7 @@ impl Connections {
         if let Some(built) = built
             .as_mut()
             .and_then(|built| built.as_mut())
-            .filter(|built| Arc::ptr_eq(&built.clients, clients))
+            .filter(|built| built.clients.build() == clients.build())
         {
             built.version = Some(version.to_owned());
         }

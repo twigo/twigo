@@ -23,12 +23,14 @@ use jiff::Timestamp;
 use kube::client::Body;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
-use twigo_ipc::{ErrorCode, ErrorKind, IpcError, ViewState};
-use twigo_kube::client::{Clients, Waiting};
+use twigo_ipc::{ErrorCode, IpcError, ViewState};
+use twigo_kube::client::{Build, Clients, Waiting};
+use twigo_kube::errors::{Class, classify};
 
 use crate::cluster::{Cluster, REFUSED_FOR};
 use crate::decode::{Decode, DecodeError, Event};
 use crate::encoding;
+use crate::hub::ContextName;
 use crate::request::{self, Collection, Format, Selectors, WatchFrom};
 use crate::store::{Item, Items, Store};
 
@@ -56,10 +58,34 @@ const POLL: Duration = Duration::from_secs(15);
 
 /// Gets a context's clients, or says why the upstream cannot have them.
 pub type Connect = Arc<
-    dyn Fn(String) -> futures::future::BoxFuture<'static, Result<Arc<Clients>, IpcError>>
+    dyn Fn(ContextName) -> futures::future::BoxFuture<'static, Result<Arc<Clients>, ConnectError>>
         + Send
         + Sync,
 >;
+
+/// Why a context's clients could not be had, with the class a reader
+/// branches on: no request has left Twigo by then, so the cluster has refused
+/// nothing, and a plugin that is not trusted yet is a `Credential` that
+/// trusting it ends with nothing run.
+#[derive(Debug, Clone)]
+pub struct ConnectError {
+    error: IpcError,
+    class: Class,
+}
+
+impl ConnectError {
+    pub fn new(error: IpcError, class: Class) -> Self {
+        Self { error, class }
+    }
+
+    pub fn class(&self) -> Class {
+        self.class
+    }
+
+    pub fn into_error(self) -> IpcError {
+        self.error
+    }
+}
 
 /// The time now, which stamps what the server answers.
 pub(crate) type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
@@ -67,7 +93,7 @@ pub(crate) type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 /// What an upstream watches.
 #[derive(Debug, Clone)]
 pub(crate) struct Spec {
-    pub context: String,
+    pub context: ContextName,
     /// The group-version, which the cluster keeps what it learnt of lists by.
     pub group: String,
     pub version: String,
@@ -98,6 +124,9 @@ enum Phase {
     Stale,
     /// Refused, `forbidden` or an error, while it retries.
     Refused(ViewState),
+    /// The context's clients could not be had, while it retries: a new hold
+    /// ends the wait.
+    Unconnected(ViewState),
     /// `unauthorized`, retried only when someone subscribes again: a retry
     /// by itself would run a credential plugin again.
     Failed(ViewState),
@@ -162,8 +191,20 @@ impl<T: Item> Upstream<T> {
 
     /// Ends the wait of a part whose first list RBAC refused once it has run
     /// [`RETRY_WITHIN`], so the one who subscribes anew finds out within that
-    /// whether the refusal still holds.
+    /// whether the refusal still holds. An upstream that waits for its
+    /// clients shows the try it is about to make, as [`Upstream::restart`]
+    /// does, and makes it now, so a plugin trusted since is not read as
+    /// untrusted again.
     pub fn retry(&self) {
+        self.update(|status| {
+            if matches!(status.phase, Phase::Unconnected(_)) {
+                status.phase = if status.listed {
+                    Phase::Relisting
+                } else {
+                    Phase::Connecting
+                };
+            }
+        });
         self.retry.notify_waiters();
     }
 
@@ -194,7 +235,9 @@ impl<T: Item> Upstream<T> {
             status.cause = None;
         }
         let view = match (&status.phase, status.queued) {
-            (Phase::Failed(view) | Phase::Refused(view), _) => view.clone(),
+            (Phase::Failed(view) | Phase::Refused(view) | Phase::Unconnected(view), _) => {
+                view.clone()
+            }
             (_, true) => ViewState::Queued,
             (Phase::Connecting, _) => ViewState::Connecting {
                 cause: status.cause.clone(),
@@ -273,7 +316,7 @@ async fn start<D: Decode>(
         spec,
         decoder,
         upstream,
-        clients: None,
+        build: None,
         backoff: backoff(),
         unwatchable: false,
     };
@@ -374,8 +417,8 @@ struct Run<D: Decode> {
     spec: Spec,
     decoder: D,
     upstream: Arc<Upstream<D::Item>>,
-    /// The clients the store's items came over.
-    clients: Option<Arc<Clients>>,
+    /// The build of the clients the store's items came over.
+    build: Option<Build>,
     backoff: ExponentialBackoff,
     watch_waiting: Waiting,
     list_waiting: Waiting,
@@ -401,23 +444,16 @@ where
         loop {
             let clients = match (self.env.connect)(self.spec.context.clone()).await {
                 Ok(clients) => clients,
-                Err(error) if error.kind == ErrorKind::Unauthorized => {
-                    return Err(ViewState::Unauthorized);
-                }
-                Err(error) => {
-                    self.refused(ViewState::Error { error }).await;
+                Err(cause) => {
+                    self.unconnected(cause.into_error()).await;
                     continue;
                 }
             };
-            if self
-                .clients
-                .as_ref()
-                .is_some_and(|held| !Arc::ptr_eq(held, &clients))
-            {
+            if self.build.is_some_and(|held| held != clients.build()) {
                 // Rebuilt clients may reach another server.
                 next = Next::List;
             }
-            self.clients = Some(Arc::clone(&clients));
+            self.build = Some(clients.build());
             let outcome = match next {
                 Next::List => self.list(&clients).await,
                 Next::Watch(from) => self.stream(&clients, None, from).await,
@@ -767,11 +803,7 @@ where
     /// wait once it has run [`RETRY_WITHIN`], so a filter typed over many
     /// refused parts asks each at most that often.
     async fn refused(&mut self, view: ViewState) {
-        if let ViewState::Error { error } = &view
-            && self.upstream.current() != view
-        {
-            tracing::warn!(context = %self.spec.context, resource = %self.spec.resource, code = %error.code, "a list is refused");
-        }
+        self.report(&view);
         if matches!(view, ViewState::Forbidden { .. }) && !self.upstream.status().listed {
             // Before the state shows, so a subscription that sees it wakes the wait.
             let retry = self.upstream.retry.notified();
@@ -784,6 +816,30 @@ where
         } else {
             self.set_phase(Phase::Refused(view));
             self.pause().await;
+        }
+    }
+
+    /// Shows why the context's clients could not be had, then waits to try
+    /// again: nothing was run or sent, so a subscription that holds the
+    /// upstream anew ends the wait, since what kept them may have passed.
+    async fn unconnected(&mut self, error: IpcError) {
+        let view = ViewState::Error { error };
+        self.report(&view);
+        let upstream = Arc::clone(&self.upstream);
+        // Before the state shows, so a subscription that sees it wakes the wait.
+        let retry = upstream.retry.notified();
+        self.set_phase(Phase::Unconnected(view));
+        tokio::select! {
+            () = self.pause() => {}
+            () = retry => {}
+        }
+    }
+
+    fn report(&self, view: &ViewState) {
+        if let ViewState::Error { error } = view
+            && self.upstream.current() != *view
+        {
+            tracing::warn!(context = %self.spec.context, resource = %self.spec.resource, code = %error.code, "a list is refused");
         }
     }
 
@@ -952,21 +1008,17 @@ impl Failure {
 }
 
 pub(crate) fn failure(error: &kube::Error, verb: &str, resource: &str) -> Failure {
-    if twigo_kube::errors::no_credential(error) {
-        return Failure::Unauthorized;
-    }
-    if matches!(error, kube::Error::Api(status) if status.code == 410) {
-        return Failure::Gone;
-    }
-    let error = twigo_kube::errors::request(error);
-    match error.kind {
-        ErrorKind::Unavailable | ErrorKind::Timeout => Failure::Transient(error),
-        ErrorKind::Unauthorized => Failure::Unauthorized,
-        ErrorKind::Forbidden => Failure::Refused(ViewState::Forbidden {
+    match classify(error) {
+        Class::Credential { .. } => Failure::Unauthorized,
+        Class::Gone => Failure::Gone,
+        Class::Transient => Failure::Transient(twigo_kube::errors::request(error)),
+        Class::Forbidden => Failure::Refused(ViewState::Forbidden {
             verb: verb.to_owned(),
             resource: resource.to_owned(),
         }),
-        _ => Failure::Refused(ViewState::Error { error }),
+        Class::NotFound | Class::Blocked | Class::Refused => Failure::Refused(ViewState::Error {
+            error: twigo_kube::errors::request(error),
+        }),
     }
 }
 
@@ -976,6 +1028,46 @@ mod tests {
 
     use super::*;
     use crate::table::Row;
+
+    #[test]
+    fn a_failure_goes_the_way_its_class_says() {
+        use twigo_kube::credentials::{CredentialError, RunError};
+
+        let api = |code| {
+            kube::Error::Api(Box::new(
+                kube::core::Status::failure("no", "Reason").with_code(code),
+            ))
+        };
+        assert!(matches!(failure(&api(410), "list", "pods"), Failure::Gone));
+        assert!(matches!(
+            failure(&api(401), "list", "pods"),
+            Failure::Unauthorized
+        ));
+        let slow = RunError::Timeout {
+            command: "aws".to_owned(),
+            after: std::time::Duration::from_secs(120),
+        };
+        let slow = kube::Error::Service(CredentialError::Run(slow).into());
+        assert!(matches!(
+            failure(&slow, "list", "pods"),
+            Failure::Unauthorized
+        ));
+        let Failure::Refused(forbidden) = failure(&api(403), "list", "pods") else {
+            panic!("a 403 is a refusal");
+        };
+        assert_eq!(
+            forbidden,
+            ViewState::Forbidden {
+                verb: "list".to_owned(),
+                resource: "pods".to_owned()
+            }
+        );
+        let Failure::Refused(ViewState::Error { error }) = failure(&api(404), "list", "pods")
+        else {
+            panic!("a 404 is a refusal");
+        };
+        assert_eq!(error.code, ErrorCode::ServerNotFound);
+    }
 
     #[test]
     fn a_gateways_503_with_a_json_body_is_a_wait_not_a_refusal() {

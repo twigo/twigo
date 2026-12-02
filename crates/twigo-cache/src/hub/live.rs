@@ -307,7 +307,10 @@ async fn lists_stream_on_1_37_and_come_in_pages_before() {
         .map(|column| column.name.to_string())
         .collect();
     assert_eq!(columns, POD_COLUMNS);
-    let streams = hub.inner.cluster(&live.context).streams(&clients, "", "v1");
+    let streams = hub
+        .inner
+        .cluster(&ContextName::new(&live.context))
+        .streams(&clients, "", "v1");
     assert_eq!(streams, live.minor().await >= 37);
 
     live.pod(&namespace, "p4").await;
@@ -324,7 +327,7 @@ async fn a_watch_resumed_from_a_compacted_version_relists() {
     live.pod(&namespace, "p2").await;
     let (hub, _clients) = live.hub(None);
     let key = Key {
-        context: live.context.clone(),
+        context: ContextName::new(&live.context),
         resource: live.query(&[]).resource,
         format: Format::Table,
         scope: Scope::Namespace(namespace.clone()),
@@ -333,7 +336,7 @@ async fn a_watch_resumed_from_a_compacted_version_relists() {
     let env = || Env {
         connect: Arc::clone(&hub.inner.connect),
         clock: Arc::clone(&hub.inner.clock),
-        cluster: hub.inner.cluster(&live.context),
+        cluster: hub.inner.cluster(&key.context),
         waiting: Arc::new(|_| {}),
     };
     let upstream = Arc::new(Upstream::<Row>::new());

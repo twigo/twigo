@@ -8,6 +8,7 @@ mod actor;
 mod approval;
 mod attributes;
 mod audit;
+mod connection;
 mod file;
 pub mod friction;
 mod gate;
@@ -19,12 +20,13 @@ mod served;
 pub use actor::Actor;
 pub use approval::Approval;
 pub use attributes::Attributes;
-pub use audit::{Audit, By, Entry, On, Why};
+pub use audit::{Asked, Audit, Confirmed};
+pub use connection::Connection;
 pub use file::PolicyFile;
 pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked};
 pub use policy::{
-    Beneath, Change, Metadata, Outlived, PlannedChange, Policy, ProviderLock, Refused, StartOver,
-    TypeLock, UNLOCK,
+    Beneath, Change, Ended, LASTING, Metadata, NotMade, Outlived, PlannedChange, Policy, Refused,
+    StartOver, Steward, TypeLock, UNLOCK,
 };
 pub use private::{write_private, write_whole};
 pub use protection::{Choices, Protection};

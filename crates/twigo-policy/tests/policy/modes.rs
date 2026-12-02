@@ -3,17 +3,16 @@ use std::time::Duration;
 
 use jiff::SignedDuration;
 use twigo_ipc::{BlockReason, Environment, Friction, Lock, LockSource, Mode, ModeSource};
-use twigo_policy::friction::friction;
+use twigo_policy::friction::{Unmet, friction};
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Choices, Gate, Metadata, Policy, PolicyFile, Protection,
-    ProviderLock, Refused, TypeLock,
+    Actor, Attributes, Audit, Change, Choices, Connection, Gate, Metadata, NotMade, Policy,
+    PolicyFile, Protection, Refused, Steward, TypeLock,
 };
 
 const NOTHING: Metadata = Metadata {
     read_only: false,
-    provider: None,
     environment: None,
-    connection: 0,
+    connection: Connection::new(0),
     revision: 0,
 };
 
@@ -45,6 +44,7 @@ fn with_metadata(metadata: Metadata) -> Arc<Policy> {
         Protection::default(),
         Audit::off(),
     )
+    .0
 }
 
 fn write() -> Attributes {
@@ -164,7 +164,7 @@ fn the_policy_file_comes_before_the_person_s_choice_and_that_before_any_lock() {
         environment: Some(TypeLock::Production),
         ..NOTHING
     };
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         entries,
         move |_| Some(locked),
         Protection::default(),
@@ -211,60 +211,30 @@ fn the_policy_file_comes_before_the_person_s_choice_and_that_before_any_lock() {
 }
 
 #[test]
-fn the_strictest_lock_wins_and_of_equal_ones_the_kubeconfig_s_then_the_provider_s() {
+fn the_strictest_lock_wins_and_of_equal_ones_the_kubeconfig_s() {
     let (production, staging) = (Some(TypeLock::Production), Some(TypeLock::Staging));
     let environment = |environment| ModeSource::Environment { environment };
     let cases = [
-        (true, None, None, Mode::ReadOnly, ModeSource::Kubeconfig),
+        (true, None, Mode::ReadOnly, ModeSource::Kubeconfig),
+        (true, production, Mode::ReadOnly, ModeSource::Kubeconfig),
+        (true, staging, Mode::ReadOnly, ModeSource::Kubeconfig),
         (
             false,
-            Some(ProviderLock::Guarded),
-            None,
-            Mode::Guarded,
-            ModeSource::Provider,
-        ),
-        (
-            false,
-            Some(ProviderLock::Guarded),
             production,
             Mode::ReadOnly,
             environment(Environment::Production),
         ),
         (
             false,
-            Some(ProviderLock::Guarded),
-            staging,
-            Mode::Guarded,
-            ModeSource::Provider,
-        ),
-        (
-            false,
-            Some(ProviderLock::ReadOnly),
-            production,
-            Mode::ReadOnly,
-            ModeSource::Provider,
-        ),
-        (
-            true,
-            Some(ProviderLock::ReadOnly),
-            production,
-            Mode::ReadOnly,
-            ModeSource::Kubeconfig,
-        ),
-        (true, None, staging, Mode::ReadOnly, ModeSource::Kubeconfig),
-        (
-            false,
-            None,
             staging,
             Mode::Guarded,
             environment(Environment::Staging),
         ),
-        (false, None, None, Mode::Guarded, ModeSource::Unmarked),
+        (false, None, Mode::Guarded, ModeSource::Unmarked),
     ];
-    for (read_only, provider, environment, mode, source) in cases {
+    for (read_only, environment, mode, source) in cases {
         let policy = with_metadata(Metadata {
             read_only,
-            provider,
             environment,
             ..NOTHING
         });
@@ -272,7 +242,7 @@ fn the_strictest_lock_wins_and_of_equal_ones_the_kubeconfig_s_then_the_provider_
         assert_eq!(
             (access.mode, &access.source),
             (mode, &source),
-            "{read_only} {provider:?} {environment:?}"
+            "{read_only} {environment:?}"
         );
     }
 }
@@ -288,6 +258,7 @@ fn the_catalog_is_read_anew_for_every_request() {
             local(),
             Audit::off(),
         )
+        .0
     };
     let gate = write();
     policy.authorize("c", &gate, Actor::Ui).unwrap();
@@ -305,7 +276,7 @@ fn of_several_matching_entries_the_strictest_wins_and_globs_cross_slashes() {
             "arn:aws:eks:*:cluster/prod": "read-only"
         }}"#,
     );
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         entries,
         |_| Some(NOTHING),
         Protection::default(),
@@ -333,7 +304,7 @@ fn a_policy_file_that_cannot_be_read_locks_every_context_and_says_so() {
         r#"{"terminal": {"usePolicyProxy": "prod-*"}}"#,
     ] {
         let (_dir, unreadable) = file(text);
-        let policy = Policy::new(
+        let (policy, _) = Policy::new(
             unreadable,
             |_| Some(NOTHING),
             Protection::default(),
@@ -358,7 +329,7 @@ fn a_policy_file_that_cannot_be_read_locks_every_context_and_says_so() {
 }
 
 fn reason_of(file: PolicyFile) -> String {
-    let policy = Policy::new(file, |_| Some(NOTHING), Protection::default(), Audit::off());
+    let (policy, _) = Policy::new(file, |_| Some(NOTHING), Protection::default(), Audit::off());
     match policy.access("anything").source {
         ModeSource::PolicyFile {
             pattern: None,
@@ -394,7 +365,7 @@ fn a_policy_file_that_cannot_be_read_says_why_by_its_place_and_quotes_none_of_it
 #[test]
 fn the_policy_file_has_terminals_of_the_contexts_it_names_use_the_proxy() {
     let (_dir, proxied) = file(r#"{"terminal": {"usePolicyProxy": ["prod-*", "arn:aws:eks:*"]}}"#);
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         proxied,
         |_| Some(NOTHING),
         Protection::default(),
@@ -409,7 +380,7 @@ fn the_policy_file_has_terminals_of_the_contexts_it_names_use_the_proxy() {
 #[test]
 fn a_missing_policy_file_sets_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         PolicyFile::read(&dir.path().join("absent.json")),
         |_| Some(NOTHING),
         Protection::default(),
@@ -422,7 +393,7 @@ fn a_missing_policy_file_sets_nothing() {
 #[test]
 fn a_policy_file_entry_refuses_a_mode_and_an_unlock_and_holds_its_mode_under_a_type() {
     let (_dir, entries) = file(r#"{"contexts": {"prod-*": "read-only"}}"#);
-    let policy = Policy::new(
+    let (policy, steward) = Policy::new(
         entries,
         |_| Some(NOTHING),
         Protection::default(),
@@ -453,8 +424,7 @@ fn a_policy_file_entry_refuses_a_mode_and_an_unlock_and_holds_its_mode_under_a_t
     let planned = policy.plan("prod-eu", local).unwrap();
     assert_eq!(planned.after.mode, Mode::ReadOnly);
     assert_eq!(planned.after.source, planned.before.source);
-    let typed = friction(&planned.risk(), "prod-eu", &planned.before);
-    policy.change("prod-eu", &planned, &typed).unwrap();
+    steward.change(&planned, Some("prod-eu")).unwrap();
     let access = policy.access("prod-eu");
     assert_eq!(access.environment, Some(Environment::Local));
     assert_eq!(access.mode, Mode::ReadOnly);
@@ -542,6 +512,7 @@ fn an_unlock_holds_only_for_what_it_was_given_on() {
             local(),
             Audit::off(),
         )
+        .0
     };
     policy.unlock("c").unwrap();
     assert_eq!(policy.access("c").mode, Mode::Guarded);
@@ -549,14 +520,14 @@ fn an_unlock_holds_only_for_what_it_was_given_on() {
     // Its kubeconfig opens the context and locks it again, or moves it to
     // another cluster and back: another fingerprint, then the same again.
     *metadata.lock().unwrap() = Metadata {
-        connection: 1,
+        connection: Connection::new(1),
         ..NOTHING
     };
     let open = policy.access("c");
     assert_eq!((open.mode, open.unlocked_until), (Mode::ReadWrite, None));
     *metadata.lock().unwrap() = Metadata {
         read_only: true,
-        connection: 0,
+        connection: Connection::new(0),
         ..NOTHING
     };
     let locked = policy.access("c");
@@ -581,6 +552,7 @@ fn a_context_no_source_lists_lets_no_write_through_whatever_was_chosen() {
                 Protection::default(),
                 Audit::off(),
             )
+            .0
         };
         let built = policy.gate("gone", Actor::Ui);
         *listed.lock().unwrap() = None;
@@ -742,7 +714,7 @@ fn the_blocked_error_names_the_rule() {
     );
 
     let (_dir, entries) = file(r#"{"contexts": {"prod-*": "read-only"}}"#);
-    let by_file = Policy::new(
+    let (by_file, _) = Policy::new(
         entries,
         |_| Some(NOTHING),
         Protection::default(),
@@ -776,7 +748,7 @@ fn a_gate_holds_its_clients_to_what_they_were_built_for() {
         };
         let answers = answers.map(|answer| answer.map_err(|mode| (mode, by_file.clone())));
         let metadata = Arc::new(Mutex::new(Metadata {
-            connection: 1,
+            connection: Connection::new(1),
             ..NOTHING
         }));
         let policy = {
@@ -787,6 +759,7 @@ fn a_gate_holds_its_clients_to_what_they_were_built_for() {
                 local(),
                 Audit::off(),
             )
+            .0
         };
         let gates = || [Actor::Ui, Actor::Terminal].map(|actor| policy.gate("c", actor));
         let built = gates();
@@ -796,7 +769,7 @@ fn a_gate_holds_its_clients_to_what_they_were_built_for() {
             "{entry}"
         );
 
-        metadata.lock().unwrap().connection = 2;
+        metadata.lock().unwrap().connection = Connection::new(2);
         for gate in &built {
             assert_eq!(
                 through(gate, posted()),
@@ -824,7 +797,7 @@ fn audited(path: &std::path::Path) -> Vec<serde_json::Value> {
 fn audited_policy(metadata: Metadata) -> (tempfile::TempDir, std::path::PathBuf, Arc<Policy>) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("audit.jsonl");
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         PolicyFile::default(),
         move |_| Some(metadata),
         Protection::default(),
@@ -839,6 +812,7 @@ fn a_planned_change_says_what_it_leaves_and_the_log_records_it_once_with_its_fri
         read_only: true,
         ..NOTHING
     });
+    let steward = Steward::of(&policy);
     let change = Change::Mode {
         mode: Some(Mode::ReadWrite),
     };
@@ -859,10 +833,7 @@ fn a_planned_change_says_what_it_leaves_and_the_log_records_it_once_with_its_fri
     assert_eq!(policy.access("c"), planned.before, "a plan changes nothing");
     assert!(audited(&path).is_empty());
 
-    let typed = Friction::Typed {
-        text: "c".to_owned(),
-    };
-    policy.change("c", &planned, &typed).unwrap();
+    steward.change(&planned, Some("c")).unwrap();
     assert_eq!(policy.access("c"), planned.after);
     let lines = audited(&path);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -891,16 +862,47 @@ fn a_planned_change_says_what_it_leaves_and_the_log_records_it_once_with_its_fri
 }
 
 #[test]
+fn a_change_is_made_only_with_the_name_its_plan_asked_for_typed_and_records_that_friction() {
+    let (_dir, path, policy) = audited_policy(Metadata {
+        read_only: true,
+        ..NOTHING
+    });
+    let steward = Steward::of(&policy);
+    let lower = Change::Mode {
+        mode: Some(Mode::ReadWrite),
+    };
+    let planned = policy.plan("c", lower).unwrap();
+    let typed = Friction::Typed {
+        text: "c".to_owned(),
+    };
+    assert_eq!(planned.friction(), &typed);
+    for wrong in [None, Some("d")] {
+        assert_eq!(
+            steward.change(&planned, wrong),
+            Err(NotMade::Unmet(Unmet::Typed("c".to_owned()))),
+            "{wrong:?}"
+        );
+    }
+    assert_eq!(policy.access("c"), planned.before);
+    assert!(audited(&path).is_empty());
+
+    steward.change(&planned, Some("c")).unwrap();
+    assert_eq!(policy.access("c"), planned.after);
+    let lines = audited(&path);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        lines[0]["by"],
+        serde_json::json!({"kind": "plan", "friction": {"kind": "typed", "text": "c"}})
+    );
+}
+
+#[test]
 fn a_lasting_change_asks_for_the_name_where_any_set_of_the_locks_that_can_go_shows_it_lowering() {
     let (_dir, file) = file(r#"{"contexts": {"filed": "guarded", "filed-locked": "read-only"}}"#);
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         file,
         |context| {
             Some(match context {
-                "provided" => Metadata {
-                    provider: Some(ProviderLock::Guarded),
-                    ..NOTHING
-                },
                 "production" => Metadata {
                     environment: Some(TypeLock::Production),
                     ..NOTHING
@@ -939,8 +941,6 @@ fn a_lasting_change_asks_for_the_name_where_any_set_of_the_locks_that_can_go_sho
     let clear_mode = Change::Mode { mode: None };
     let clear_type = Change::Type { environment: None };
     let asks = [
-        ("provided", mark(Environment::Development), true),
-        ("provided", mark(Environment::Staging), false),
         ("locked-production", mark(Environment::Staging), true),
         ("locked-production", mark(Environment::Production), false),
         ("production", clear_mode, true),
@@ -983,20 +983,19 @@ fn a_plan_holds_only_while_the_context_stands_as_it_was_planned() {
             Protection::default(),
             Audit::off(),
         )
+        .0
     };
+    let steward = Steward::of(&policy);
     let lower = Change::Mode {
         mode: Some(Mode::ReadWrite),
-    };
-    let typed = Friction::Typed {
-        text: "c".to_owned(),
     };
     let refused_after = |what: &str, meanwhile: &dyn Fn()| {
         let planned = policy.plan("c", lower).unwrap();
         meanwhile();
         let before = policy.access("c");
         assert_eq!(
-            policy.change("c", &planned, &typed).unwrap_err(),
-            Refused::Changed("c".to_owned()),
+            steward.change(&planned, Some("c")).unwrap_err(),
+            NotMade::Refused(Refused::Changed("c".to_owned())),
             "{what}"
         );
         assert_eq!(policy.access("c"), before, "{what}: nothing changed");
@@ -1015,11 +1014,11 @@ fn a_plan_holds_only_while_the_context_stands_as_it_was_planned() {
         metadata.lock().unwrap().revision += 1;
     });
     let planned = policy.plan("c", lower).unwrap();
-    policy.change("c", &planned, &typed).unwrap();
+    steward.change(&planned, Some("c")).unwrap();
     assert_eq!(policy.access("c").mode, Mode::ReadWrite);
     assert_eq!(
-        policy.change("c", &planned, &typed).unwrap_err(),
-        Refused::Changed("c".to_owned()),
+        steward.change(&planned, Some("c")).unwrap_err(),
+        NotMade::Refused(Refused::Changed("c".to_owned())),
         "a plan runs once"
     );
 }
@@ -1030,6 +1029,7 @@ fn a_plan_made_under_an_unlock_is_refused_once_the_unlock_ran_out_before_anythin
         read_only: true,
         ..NOTHING
     });
+    let steward = Steward::of(&policy);
     policy
         .unlock_for("c", SignedDuration::from_millis(20))
         .unwrap();
@@ -1039,12 +1039,9 @@ fn a_plan_made_under_an_unlock_is_refused_once_the_unlock_ran_out_before_anythin
     let planned = policy.plan("c", lower).unwrap();
     assert_eq!(planned.before.mode, Mode::Guarded);
     std::thread::sleep(Duration::from_millis(40));
-    let typed = Friction::Typed {
-        text: "c".to_owned(),
-    };
     assert_eq!(
-        policy.change("c", &planned, &typed).unwrap_err(),
-        Refused::Changed("c".to_owned())
+        steward.change(&planned, Some("c")).unwrap_err(),
+        NotMade::Refused(Refused::Changed("c".to_owned()))
     );
     assert_eq!(policy.access("c").mode, Mode::ReadOnly);
 }
@@ -1052,6 +1049,7 @@ fn a_plan_made_under_an_unlock_is_refused_once_the_unlock_ran_out_before_anythin
 #[test]
 fn an_unlock_is_planned_only_for_a_read_only_context() {
     let policy = Policy::open();
+    let steward = Steward::of(&policy);
     assert!(matches!(
         policy.plan("c", Change::Unlock),
         Err(Refused::NotLocked(_, "read-write"))
@@ -1060,21 +1058,22 @@ fn an_unlock_is_planned_only_for_a_read_only_context() {
     let planned = policy.plan("c", Change::Unlock).unwrap();
     assert_eq!(planned.after.mode, Mode::Guarded);
     assert!(planned.after.unlocked_until.is_some());
-    policy.change("c", &planned, &Friction::Confirm).unwrap();
+    steward.change(&planned, None).unwrap();
     assert_eq!(policy.access("c").mode, Mode::Guarded);
 }
 
 #[test]
 fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() {
     let (_dir, path, policy) = audited_policy(Metadata {
-        connection: 7,
+        connection: Connection::new(7),
         ..NOTHING
     });
+    let steward = Steward::of(&policy);
     assert_eq!(
-        policy
+        steward
             .mark(
                 "c",
-                8,
+                Connection::new(8),
                 Environment::Development,
                 Actor::Terminal,
                 "Terminal 2"
@@ -1083,17 +1082,23 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
         Refused::Changed("c".to_owned()),
         "another cluster"
     );
-    policy
-        .mark("c", 7, Environment::Staging, Actor::Terminal, "Terminal 2")
+    steward
+        .mark(
+            "c",
+            Connection::new(7),
+            Environment::Staging,
+            Actor::Terminal,
+            "Terminal 2",
+        )
         .unwrap();
     let access = policy.access("c");
     assert_eq!(access.mode, Mode::Guarded);
     assert_eq!(access.environment, Some(Environment::Staging));
     assert_eq!(
-        policy
+        steward
             .mark(
                 "c",
-                7,
+                Connection::new(7),
                 Environment::Development,
                 Actor::Terminal,
                 "Terminal 3"
@@ -1120,7 +1125,7 @@ fn a_process_s_answer_marks_only_a_context_still_unmarked_on_the_same_cluster() 
 async fn the_log_records_each_unlock_s_end_and_why() {
     let metadata = Arc::new(Mutex::new(Some(Metadata {
         read_only: true,
-        connection: 1,
+        connection: Connection::new(1),
         ..NOTHING
     })));
     let dir = tempfile::tempdir().unwrap();
@@ -1133,6 +1138,7 @@ async fn the_log_records_each_unlock_s_end_and_why() {
             Protection::default(),
             Audit::open(&path),
         )
+        .0
     };
     let follower = {
         let policy = Arc::clone(&policy);
@@ -1155,7 +1161,7 @@ async fn the_log_records_each_unlock_s_end_and_why() {
         .await
         .expect("the unlock ran out");
     policy.unlock("c").unwrap();
-    metadata.lock().unwrap().as_mut().unwrap().connection = 2;
+    metadata.lock().unwrap().as_mut().unwrap().connection = Connection::new(2);
     assert_eq!(policy.access("c").mode, Mode::ReadOnly);
     policy.unlock("c").unwrap();
     *metadata.lock().unwrap() = None;
@@ -1209,31 +1215,31 @@ fn the_fatal_path_ends_every_unlock_at_once_and_the_log_says_so() {
 fn the_log_records_what_a_change_of_the_catalog_did_to_a_context_s_access_once() {
     let locked = Metadata {
         read_only: true,
-        connection: 1,
+        connection: Connection::new(1),
         ..NOTHING
     };
     let (_filed, filed) = entries(r#""e": "guarded""#);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("audit.jsonl");
-    let policy = Policy::new(
+    let (policy, _) = Policy::new(
         filed,
         move |_| Some(locked),
         Protection::default(),
         Audit::open(&path),
     );
     let open = Metadata {
-        connection: 1,
+        connection: Connection::new(1),
         ..NOTHING
     };
     policy.catalog_changed("c", Some(locked), Some(open));
     let elsewhere = Metadata {
-        connection: 2,
+        connection: Connection::new(2),
         ..NOTHING
     };
     policy.catalog_changed("c", Some(open), Some(elsewhere));
     policy.unlock("c").unwrap();
     let moved = Metadata {
-        connection: 2,
+        connection: Connection::new(2),
         ..locked
     };
     policy.catalog_changed("c", Some(locked), Some(moved));

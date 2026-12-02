@@ -9,8 +9,9 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# `Gate::unrestricted` and `Policy::open`, and `Policy::set_mode`, `set_environment`, `unlock` and `unlock_for`,
-# which change a context's protection unplanned and unrecorded, for tests and the bench.
+# `Gate::unrestricted` and `Policy::open`, `Policy::set_mode`, `set_environment`, `unlock` and `unlock_for`,
+# which change a context's protection unplanned and unrecorded, and `Steward::of`, which makes the steward
+# of a policy a test holds, for tests and the bench.
 test-util = []
 
 [lints]

@@ -31,7 +31,7 @@ test("a terminal with the person's credentials says so, and warns once its conte
 });
 
 test("a terminal through the proxy says the context's mode now, and what made it so", () => {
-  const words = (why: "mode" | "provider" | "policyFile") =>
+  const words = (why: "mode" | "policyFile") =>
     describeKind(zsh({ kind: "proxy", why }), "prod-eu", "read-only", []);
   expect(words("mode")).toMatchObject({
     credentials: "proxy",
@@ -41,7 +41,6 @@ test("a terminal through the proxy says the context's mode now, and what made it
   expect(words("mode").why).toContain(
     "prod-eu was not read-write when this terminal started.",
   );
-  expect(words("provider").why).toContain("prod-eu comes from a provider");
   expect(words("policyFile").why).toContain(
     "Your administrator's policy file sends prod-eu through the proxy.",
   );

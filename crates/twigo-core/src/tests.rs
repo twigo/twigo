@@ -8,7 +8,7 @@ use twigo_env::{Failure, Reason, ShellEnv, Status};
 
 use super::*;
 use crate::testing::TestCore;
-use twigo_ipc::{BlockReason, Environment, ErrorKind, Mode, ModeSource, Sort, ViewState};
+use twigo_ipc::{BlockReason, Environment, ErrorKind, Friction, Mode, ModeSource, Sort, ViewState};
 
 fn env(kubeconfig: &Path) -> Arc<ShellEnv> {
     Arc::new(ShellEnv::from_iter([(
@@ -303,6 +303,32 @@ async fn the_audit_log_names_each_plugin_trusted_by_its_digest_and_program_alone
     assert_eq!(lines[0]["digest"], digest);
     let program = plugins.dir.path().join("plugin");
     assert_eq!(lines[0]["program"], program.display().to_string());
+}
+
+#[tokio::test]
+async fn the_line_of_a_plugin_trusted_keeps_its_bytes() {
+    let plugins = Plugins::new(1, false);
+    let (core, data) = plugins.core().await;
+    let digest = core.review().await.plugins[0].plugin.digest.clone();
+    core.trust_plugins(vec![digest.clone()]).unwrap();
+
+    let text = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let (at, rest) = line.split_once(r#"","#).unwrap();
+            assert!(at.starts_with(r#"{"at":""#), "{line}");
+            format!("{{{rest}")
+        })
+        .collect();
+    let program = plugins.dir.path().join("plugin").display().to_string();
+    let program = serde_json::to_string(&program).unwrap();
+    assert_eq!(
+        lines,
+        [format!(
+            r#"{{"event":"trusted","digest":"{digest}","program":{program}}}"#
+        )]
+    );
 }
 
 #[tokio::test]

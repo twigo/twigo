@@ -2,6 +2,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use kube::config::{NamedAuthInfo, NamedCluster, NamedContext};
 use serde::Serialize;
+use twigo_policy::Connection;
 
 /// What a context's connection is built from: its context, cluster and user
 /// entries and the files they reference (ARCHITECTURE 6.3). Contexts whose
@@ -13,10 +14,6 @@ use serde::Serialize;
 pub struct Fingerprint(u64);
 
 impl Fingerprint {
-    pub fn value(self) -> u64 {
-        self.0
-    }
-
     pub(super) fn of(
         context: &NamedContext,
         cluster: Option<&NamedCluster>,
@@ -46,6 +43,12 @@ impl Fingerprint {
             }
         }
         Self(hasher.finish())
+    }
+}
+
+impl From<Fingerprint> for Connection {
+    fn from(fingerprint: Fingerprint) -> Self {
+        Connection::new(fingerprint.0)
     }
 }
 

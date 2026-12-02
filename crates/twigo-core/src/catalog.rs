@@ -151,9 +151,8 @@ impl Contexts {
 fn metadata(context: &kubeconfig::Context, revision: u64) -> Metadata {
     Metadata {
         read_only: context.read_only,
-        provider: None,
         environment: context.environment.and_then(TypeLock::of),
-        connection: context.fingerprint.value(),
+        connection: context.fingerprint.into(),
         revision,
     }
 }
@@ -216,8 +215,10 @@ impl Default for Catalog {
 
 impl Catalog {
     /// The catalog, whose changes after its first read `policy` is told of
-    /// as each is published, before anything reads it: a lock an edit takes
-    /// away leaves a line in the audit log.
+    /// as each is published, under the channel's write lock, before anything
+    /// reads it: a lock an edit takes away leaves a line in the audit log,
+    /// and what the policy's tick wakes waits for the lock, so it reads the
+    /// change.
     pub fn audited_by(self, policy: Arc<Policy>) -> Self {
         Self {
             policy: Some(policy),

@@ -15,6 +15,7 @@ mod served;
 mod user_agent;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use hyper::rt::{Read, Write};
@@ -81,7 +82,8 @@ pub struct Clients {
     /// The UI's exec, attach and port-forward: their WebSocket upgrade needs
     /// HTTP/1.1.
     pub sessions: Client,
-    cluster: String,
+    build: Build,
+    cluster: Cluster,
     counter: Counter,
     connections: Connections,
     gate: Gate,
@@ -89,6 +91,67 @@ pub struct Clients {
 }
 
 type BuildActor = Arc<dyn Fn(&Gate) -> Result<ActorClients, Error> + Send + Sync>;
+
+/// Which clients these are: every [`Clients`] built takes one of its own, so
+/// what was learnt over clients a rebuild replaced, which may reach another
+/// server, is not read as theirs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Build(u64);
+
+impl Build {
+    fn next() -> Self {
+        static BUILT: AtomicU64 = AtomicU64::new(0);
+        Self(BUILT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// The cluster clients reach: its URL, the name they check its certificate
+/// against, and the certificates they trust it with, since a cluster
+/// recreated at the same address may get a CA of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cluster(String);
+
+impl Cluster {
+    /// The cluster's URL, its `tls-server-name`, and a digest of the CAs it
+    /// is trusted with, or a word for the system's roots or any certificate.
+    fn of(config: &Config) -> Self {
+        let trust = match &config.root_cert {
+            _ if config.accept_invalid_certs => "any certificate".to_owned(),
+            None => "the system's roots".to_owned(),
+            Some(certificates) => {
+                let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+                for certificate in certificates {
+                    context.update(&(certificate.len() as u64).to_be_bytes());
+                    context.update(certificate);
+                }
+                context.finish().as_ref()[..16]
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect()
+            }
+        };
+        Self(match &config.tls_server_name {
+            Some(name) => format!("{} as {name} trusting {trust}", config.cluster_url),
+            None => format!("{} trusting {trust}", config.cluster_url),
+        })
+    }
+
+    /// A cluster said by its text: for the tests of what is kept by cluster.
+    #[cfg(feature = "test-util")]
+    pub fn named(cluster: &str) -> Self {
+        Self(cluster.to_owned())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The URL it starts with, which is how a log names a cluster: what
+    /// follows only tells clusters of one address apart.
+    pub fn url(&self) -> &str {
+        self.0.split_once(' ').map_or(&self.0, |(url, _)| url)
+    }
+}
 
 /// An actor's two clients (ARCHITECTURE 6.4), which carry its gate over the
 /// context's shared connections and stream counter.
@@ -319,7 +382,8 @@ impl Clients {
         Ok(Clients {
             api: ui.api,
             sessions: ui.sessions,
-            cluster: cluster(&config),
+            build: Build::next(),
+            cluster: Cluster::of(&config),
             counter,
             connections,
             gate,
@@ -360,15 +424,16 @@ impl Clients {
         self.counter.try_admit(class, party(actor))
     }
 
-    /// The cluster they reach: its URL, the name they check its certificate
-    /// against, and the certificates they trust it with, since a cluster
-    /// recreated at the same address may get a CA of its own.
-    pub fn cluster(&self) -> &str {
+    pub fn build(&self) -> Build {
+        self.build
+    }
+
+    pub fn cluster(&self) -> &Cluster {
         &self.cluster
     }
 
     /// The context's connection they were built for (`Gate::connection`).
-    pub fn connection(&self) -> Option<u64> {
+    pub fn connection(&self) -> Option<twigo_policy::Connection> {
         self.gate.connection()
     }
 
@@ -376,7 +441,7 @@ impl Clients {
     /// tells clusters apart.
     #[cfg(feature = "test-util")]
     pub fn reaching(mut self, cluster: &str) -> Self {
-        self.cluster = cluster.to_owned();
+        self.cluster = Cluster::named(cluster);
         self
     }
 
@@ -387,36 +452,6 @@ impl Clients {
     pub fn connections(&self) -> &Connections {
         &self.connections
     }
-}
-
-/// The cluster's URL, its `tls-server-name`, and a digest of the CAs it is
-/// trusted with, or a word for the system's roots or any certificate.
-fn cluster(config: &Config) -> String {
-    let trust = match &config.root_cert {
-        _ if config.accept_invalid_certs => "any certificate".to_owned(),
-        None => "the system's roots".to_owned(),
-        Some(certificates) => {
-            let mut context = ring::digest::Context::new(&ring::digest::SHA256);
-            for certificate in certificates {
-                context.update(&(certificate.len() as u64).to_be_bytes());
-                context.update(certificate);
-            }
-            context.finish().as_ref()[..16]
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect()
-        }
-    };
-    match &config.tls_server_name {
-        Some(name) => format!("{} as {name} trusting {trust}", config.cluster_url),
-        None => format!("{} trusting {trust}", config.cluster_url),
-    }
-}
-
-/// The URL a [`Clients::cluster`] starts with, which is how a log names a
-/// cluster: what follows only tells clusters of one address apart.
-pub fn cluster_url(cluster: &str) -> &str {
-    cluster.split_once(' ').map_or(cluster, |(url, _)| url)
 }
 
 /// The config without what kube would get credentials from itself: the
@@ -662,12 +697,14 @@ users:
             let mut config = Config::new(http::Uri::from_static("https://192.168.49.2:8443"));
             config.root_cert = certificates;
             config.accept_invalid_certs = any;
-            cluster(&config)
+            Cluster::of(&config)
         };
         let first = with(Some(vec![b"ca-1".to_vec()]), false);
         assert!(
-            first.starts_with("https://192.168.49.2:8443/ trusting "),
-            "{first}"
+            first
+                .as_str()
+                .starts_with("https://192.168.49.2:8443/ trusting "),
+            "{first:?}"
         );
         assert_eq!(first, with(Some(vec![b"ca-1".to_vec()]), false));
         assert_ne!(first, with(Some(vec![b"ca-2".to_vec()]), false));
@@ -675,16 +712,37 @@ users:
             with(Some(vec![b"ab".to_vec(), b"c".to_vec()]), false),
             with(Some(vec![b"a".to_vec(), b"bc".to_vec()]), false)
         );
-        assert!(with(None, false).ends_with("trusting the system's roots"));
+        assert!(
+            with(None, false)
+                .as_str()
+                .ends_with("trusting the system's roots")
+        );
         let mut named = Config::new(http::Uri::from_static("https://192.168.49.2:8443"));
         named.tls_server_name = Some("b.example".to_owned());
         assert_eq!(
-            cluster(&named),
+            Cluster::of(&named).as_str(),
             "https://192.168.49.2:8443/ as b.example trusting the system's roots"
         );
-        assert!(with(Some(vec![b"ca-1".to_vec()]), true).ends_with("trusting any certificate"));
-        for cluster in [first.as_str(), &cluster(&named)] {
-            assert_eq!(cluster_url(cluster), "https://192.168.49.2:8443/");
+        assert!(
+            with(Some(vec![b"ca-1".to_vec()]), true)
+                .as_str()
+                .ends_with("trusting any certificate")
+        );
+        for cluster in [first, Cluster::of(&named)] {
+            assert_eq!(cluster.url(), "https://192.168.49.2:8443/");
         }
+    }
+
+    #[tokio::test]
+    async fn clients_built_from_one_config_are_builds_of_their_own() {
+        let pipe = || {
+            Pipe::new(tower::service_fn(|_| async {
+                Ok::<_, Infallible>(http::Response::new(Full::new(Bytes::new())))
+            }))
+        };
+        let first = Clients::over(pipe(), Budgets::default());
+        let second = Clients::over(pipe(), Budgets::default());
+        assert_eq!(first.cluster(), second.cluster());
+        assert_ne!(first.build(), second.build());
     }
 }

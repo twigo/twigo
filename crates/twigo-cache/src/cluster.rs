@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use futures::FutureExt;
@@ -13,7 +13,7 @@ use futures::future::{BoxFuture, Shared};
 use tokio::time::Instant;
 
 use twigo_ipc::{Access, IpcError, ViewState};
-use twigo_kube::client::Clients;
+use twigo_kube::client::{Build, Clients};
 
 use crate::upstream::Failure;
 
@@ -66,7 +66,8 @@ pub(crate) struct Cluster {
 
 #[derive(Default)]
 struct Facts {
-    clients: Weak<Clients>,
+    /// The build of the clients they were learnt over.
+    build: Option<Build>,
     /// The group-versions, each by its group and version, whose streaming
     /// lists were refused or came uncompressed; an APIService serves one.
     paged: HashSet<(String, String)>,
@@ -85,14 +86,14 @@ impl Cluster {
     /// failed to give it (ARCHITECTURE 3.2, "Initial list").
     pub fn streams(&self, clients: &Arc<Clients>, group: &str, version: &str) -> bool {
         !self
-            .facts(clients)
+            .facts(clients.build())
             .paged
             .contains(&(group.to_owned(), version.to_owned()))
     }
 
     /// The group-version's lists come in pages from now on.
     pub fn page(&self, clients: &Arc<Clients>, group: &str, version: &str) {
-        self.facts(clients)
+        self.facts(clients.build())
             .paged
             .insert((group.to_owned(), version.to_owned()));
     }
@@ -111,7 +112,7 @@ impl Cluster {
     ) -> Result<bool, Failure> {
         let asked: Asked = (namespace.map(str::to_owned), access.clone());
         let review = {
-            let mut facts = self.facts(clients);
+            let mut facts = self.facts(clients.build());
             if let Some(&(may, at)) = facts.may.get(&asked)
                 && (may || at.elapsed() < REFUSED_FOR)
             {
@@ -121,7 +122,7 @@ impl Cluster {
                 .reviewing
                 .entry(asked.clone())
                 .or_insert_with(|| {
-                    let (cluster, clients, ask) = (Arc::clone(self), Arc::clone(clients), ask());
+                    let (cluster, build, ask) = (Arc::clone(self), clients.build(), ask());
                     let review = tokio::spawn(async move {
                         let may = AssertUnwindSafe(ask)
                             .catch_unwind()
@@ -131,7 +132,7 @@ impl Cluster {
                                     error: IpcError::panicked("this access check"),
                                 }))
                             });
-                        let mut facts = cluster.facts(&clients);
+                        let mut facts = cluster.facts(build);
                         facts.reviewing.remove(&asked);
                         if let Ok(may) = may {
                             facts.may.insert(asked, (may, Instant::now()));
@@ -153,7 +154,7 @@ impl Cluster {
     /// which the cluster-wide yes and a refusal come to, lasts
     /// [`REFUSED_FOR`], as a review's no.
     pub fn resolved(&self, clients: &Arc<Clients>, access: &Access) -> Option<Kept> {
-        let mut facts = self.facts(clients);
+        let mut facts = self.facts(clients.build());
         let memo = facts
             .resolved
             .get_mut(&(access.group.clone(), access.resource.clone()))?;
@@ -178,7 +179,7 @@ impl Cluster {
         } else {
             RESOLVED_FOR
         };
-        self.facts(clients).resolved.insert(
+        self.facts(clients.build()).resolved.insert(
             (access.group.clone(), access.resource.clone()),
             Memo {
                 resolved,
@@ -192,7 +193,7 @@ impl Cluster {
     /// renews as it is, for the next list to resolve again.
     pub fn set_unsettled(&self, clients: &Arc<Clients>, access: &Access) {
         if let Some(memo) = self
-            .facts(clients)
+            .facts(clients.build())
             .resolved
             .get_mut(&(access.group.clone(), access.resource.clone()))
         {
@@ -200,11 +201,11 @@ impl Cluster {
         }
     }
 
-    fn facts(&self, clients: &Arc<Clients>) -> MutexGuard<'_, Facts> {
+    fn facts(&self, build: Build) -> MutexGuard<'_, Facts> {
         let mut facts = self.facts.lock().expect("cluster lock");
-        if !std::ptr::eq(facts.clients.as_ptr(), Arc::as_ptr(clients)) {
+        if facts.build != Some(build) {
             *facts = Facts {
-                clients: Arc::downgrade(clients),
+                build: Some(build),
                 ..Facts::default()
             };
         }

@@ -30,44 +30,41 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::sync::watch;
-use tokio::time::Instant;
 use twigo_cache::batcher::Batcher;
 use twigo_cache::discovery::{Followed, Followers, Resources};
-use twigo_cache::hub::{Connect, Hub, Query, RowFormat};
+use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat};
 use twigo_cache::metrics::{Kind, Opening, Poller};
 use twigo_cache::request::Selectors;
 use twigo_cache::view::{Shape, Spec};
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent, ClusterVersion,
-    CompareRevisions, ComparedRevisions, DownloadLogs, ErrorCode, Execute, Friction, GetValues,
-    IpcError, ListBatch, ListQuery, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
-    OpenShell, OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery,
-    SchemaQuery, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView,
-    SetWindow, ShellAck, ShellContainers, ShellInput, ShellPod, ShellResize, SubscriptionId,
-    ViewState,
+    CompareRevisions, ComparedRevisions, DownloadLogs, ErrorCode, Execute, GetValues, IpcError,
+    ListBatch, ListQuery, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease, OpenShell,
+    OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery,
+    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
+    ShellContainers, ShellInput, ShellPod, ShellResize, SubscriptionId, ViewState,
 };
 use twigo_kinds::Resource;
 use twigo_kube::client::{Actor, Clients, ProxyEnv};
 use twigo_kube::credentials::{Exec, ExecError, OidcError, Provider, Registry, Source, Timeouts};
 use twigo_kube::discovery::Cache;
+use twigo_kube::errors::Class;
 use twigo_kube::kubeconfig;
 use twigo_kube::openapi;
 use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
-use twigo_policy::friction::{covers, friction};
-use twigo_policy::{Audit, Change, Entry, On, PlannedChange, Policy, Protection, Why};
+use twigo_policy::{Audit, Change, Policy, Protection};
 use twigo_sessions::logs::Session;
 pub use twigo_sessions::shell::Frame as ShellFrame;
 
 use actions::undo::Undos;
 use approvals::Approvals;
 pub use auth::AuthFollower;
-use bus::{Acts, Bus, Finished, OnContext, Progress, Run, Waiting};
+use bus::{Bus, ContextClients};
 use catalog::Catalog;
 use connections::Connections;
 use forward::Forwards;
@@ -90,7 +87,7 @@ pub struct Core {
     pub hub: Hub,
     followers: Followers,
     metrics: Poller,
-    pub policy: Arc<Policy>,
+    policy: Arc<Policy>,
     proxy: Arc<Proxy>,
     approvals: Arc<Approvals>,
     lists: Subscriptions<Batcher>,
@@ -185,19 +182,26 @@ impl Core {
         let state = State::open(data.join("state.json"));
         state.report_to(reporter.clone());
         let catalog = Catalog::default();
-        let policy = Policy::new(
+        let (policy, steward) = Policy::new(
             PolicyFile::read(policy_file),
             catalog.metadata(),
             Protection::read(&data.join("protection.json")),
             Audit::open(&data.join("audit.jsonl")),
         );
+        let steward = Arc::new(steward);
         let catalog = catalog
             .audited_by(Arc::clone(&policy))
             .supervised_by(reporter.clone());
-        let approvals = Arc::new(Approvals::new(Arc::clone(&policy), catalog.subscribe()));
+        let approvals = Arc::new(Approvals::new(Arc::clone(&steward), catalog.subscribe()));
+        let undos = Arc::<Undos>::default();
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
         Arc::new_cyclic(|core| {
             let hub = hub(core.clone());
+            let bus = Arc::new(Bus::new(
+                steward,
+                context_clients(core.clone()),
+                Arc::clone(&undos),
+            ));
             Self {
                 this: core.clone(),
                 forwards: Forwards::new(Arc::clone(&policy), catalog.subscribe(), hub.clone()),
@@ -213,8 +217,8 @@ impl Core {
                 logs: Subscriptions::new("logs"),
                 shells: Subscriptions::new("shell"),
                 terminals: terminal::Terminals::new(data.join("terminals")),
-                bus: Arc::default(),
-                undos: Arc::default(),
+                bus,
+                undos,
                 openapi: openapi::Cache::new(cache.join("openapi")),
                 state,
                 catalog,
@@ -292,7 +296,7 @@ impl Core {
                 // Of what the clients are built from, not of the catalog as
                 // it may be by now.
                 self.policy
-                    .gate_for(context, Actor::Ui, found.fingerprint.value()),
+                    .gate_for(context, Actor::Ui, found.fingerprint.into()),
             )
             .await
             .map_err(|error| ClientsError::Connect(context.to_owned(), Box::new(error)))?;
@@ -401,6 +405,16 @@ impl Core {
             .map(|listed| listed.ipc(&self.policy))
     }
 
+    /// Ticks at every change of what a context lets through.
+    pub fn access_changes(&self) -> watch::Receiver<u64> {
+        self.policy.changes()
+    }
+
+    /// Ends the person's unlock of `context` now.
+    pub fn relock(&self, context: &str) {
+        self.policy.relock(context);
+    }
+
     async fn listed(&self, context: &str) -> Result<(), IpcError> {
         match self.catalog.contexts().await.find(context) {
             Some(_) => Ok(()),
@@ -417,36 +431,38 @@ impl Core {
     /// What a command will do and the friction it asks for (ARCHITECTURE
     /// 5.1, 6.4), refused by the policy before anything is asked.
     pub async fn command_plan(&self, window: &str, request: PlanRequest) -> Result<Plan, IpcError> {
-        let ticket = self.bus.ticket(window);
+        let mut cx = self.bus.plan(window);
         let planned = match request {
             PlanRequest::Delete { space, targets } => {
-                actions::delete(self, &space, targets).await?
+                actions::delete(self, &mut cx, &space, targets).await?
             }
             PlanRequest::Scale {
                 space,
                 target,
                 replicas,
-            } => actions::scale(self, &space, target, replicas).await?,
+            } => actions::scale(self, &mut cx, &space, target, replicas).await?,
             PlanRequest::Restart { space, target } => {
-                actions::restart(self, &space, target).await?
+                actions::restart(self, &mut cx, &space, target).await?
             }
             PlanRequest::Cordon {
                 space,
                 node,
                 unschedulable,
-            } => actions::cordon(self, &space, node, unschedulable).await?,
-            PlanRequest::Drain { space, node } => actions::drain(self, &space, node).await?,
+            } => actions::cordon(self, &mut cx, &space, node, unschedulable).await?,
+            PlanRequest::Drain { space, node } => {
+                actions::drain(self, &mut cx, &space, node).await?
+            }
             PlanRequest::Trigger {
                 space,
                 namespace,
                 name,
-            } => actions::trigger(self, &space, namespace, name).await?,
+            } => actions::trigger(self, &mut cx, &space, namespace, name).await?,
             PlanRequest::Suspend {
                 space,
                 target,
                 suspend,
-            } => actions::suspend(self, &space, target, suspend).await?,
-            PlanRequest::Undo { space } => actions::undo(self, &space).await?,
+            } => actions::suspend(self, &mut cx, &space, target, suspend).await?,
+            PlanRequest::Undo { space } => actions::undo(self, &mut cx, &space).await?,
             PlanRequest::Reveal { object, key } => actions::reveal(self, window, object, key)?,
             PlanRequest::RevealHelm {
                 release,
@@ -454,10 +470,10 @@ impl Core {
                 part,
             } => actions::reveal_helm(self, window, release, revision, part)?,
             PlanRequest::Apply { space, preview } => {
-                actions::apply(self, window, space, preview).await?
+                actions::apply(&mut cx, space, preview).await?
             }
             PlanRequest::Shell { target, kind } => {
-                actions::shell(self, window, target, kind).await?
+                actions::shell(self, &mut cx, window, target, kind).await?
             }
             PlanRequest::SetMode { context, mode } => {
                 actions::protection(self, context, Change::Mode { mode }).await?
@@ -471,11 +487,7 @@ impl Core {
             }
             PlanRequest::StartOver => actions::start_over(self)?,
         };
-        if let Acts::OnContext(on) = &planned.acts {
-            self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
-        }
-        self.bus
-            .keep(ticket, planned, |context| self.policy.access(context))
+        self.bus.keep(cx, planned)
     }
 
     /// Runs a plan once its friction is met, whose events go through `send`.
@@ -487,163 +499,7 @@ impl Core {
         request: Execute,
         send: impl FnMut(OperationEvent) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
-        let (waiting, ticket) = self.bus.take(window, request.plan)?;
-        let Waiting {
-            planned,
-            friction: planned_friction,
-            since,
-        } = *waiting;
-        let on = match planned.acts {
-            Acts::OnContext(on) => *on,
-            Acts::StartsOver { done, .. } => {
-                met(&planned_friction, since, request.typed.as_deref())?;
-                self.start_over(&planned_friction)?;
-                done_at_once(send, done);
-                return Ok(());
-            }
-        };
-        let access = self.stands(&on, planned.command, &planned.target, &planned_friction)?;
-        met(&planned_friction, since, request.typed.as_deref())?;
-        self.authorize(&on.context, planned.command, &planned.target, &on.writes)?;
-        let OnContext {
-            context,
-            connection,
-            space,
-            run,
-            ..
-        } = on;
-        let run = match run {
-            Run::Sends(run) => run,
-            Run::Protects { change, done } => {
-                self.protect(&context, &change, &planned_friction)?;
-                done_at_once(send, done);
-                return Ok(());
-            }
-        };
-
-        let (progress, stop) = Progress::new(send);
-        self.bus.run(ticket, request.plan, stop)?;
-        let audit = |entry: &Entry<'_>| self.policy.audit().record(entry);
-        audit(&Entry::Confirmed {
-            context: &context,
-            command: planned.command,
-            target: &planned.target,
-            mode: access.mode,
-            friction: &planned_friction,
-        });
-        let (bus, undos, policy, window) = (
-            Arc::clone(&self.bus),
-            Arc::clone(&self.undos),
-            Arc::clone(&self.policy),
-            window.to_owned(),
-        );
-        let (command, target) = (planned.command, planned.target);
-        let ticket = space.as_deref().map(|space| undos.started(space));
-        tokio::spawn(async move {
-            // A panic ends the plan as failed here, with the undo and the bus
-            // entry freed. A plan is never retried: a write must not go out
-            // twice.
-            let ended = twigo_panic::contain("plan run", run(progress.clone()))
-                .await
-                .unwrap_or_else(|_| Err(IpcError::panicked("this run")));
-            let undo_until = space.zip(ticket).and_then(|(space, ticket)| {
-                let revert = ended.as_ref().ok().and_then(Finished::revert);
-                undos.ended(&space, ticket, revert.map(|revert| (revert, connection)))
-            });
-            let (event, outcome, message, codes) = match ended {
-                Ok(finished) => {
-                    let (event, outcome, message, codes) = finished.told(undo_until);
-                    (event, outcome, Some(message), codes)
-                }
-                Err(error) => {
-                    let code = error.code;
-                    (OperationEvent::Failed { error }, "failed", None, vec![code])
-                }
-            };
-            if let Some(code) = codes.first() {
-                tracing::info!(%context, command, outcome, %code, "a command ended in error");
-            }
-            policy.audit().record(&Entry::Ended {
-                context: &context,
-                command,
-                target: &target,
-                outcome,
-                message: message.as_deref(),
-                codes: &codes,
-            });
-            progress.tell(event);
-            bus.ended(&window, request.plan);
-        });
-        Ok(())
-    }
-
-    /// What a plan's context lets through now, as `on` runs there: refused
-    /// where it names another cluster than when the plan was made, or asks
-    /// for more than `planned_friction` now, which the audit log records.
-    fn stands(
-        &self,
-        on: &OnContext,
-        command: &str,
-        target: &str,
-        planned_friction: &Friction,
-    ) -> Result<twigo_ipc::ContextAccess, IpcError> {
-        let context = &on.context;
-        if self.policy.connection(context) != on.connection {
-            return Err(IpcError::new(
-                ErrorCode::ActionClusterChanged,
-                format!(
-                    "{context} names another cluster now than when Twigo asked, so it sent nothing"
-                ),
-            ));
-        }
-        let access = self.policy.access(context);
-        let asked = friction(&on.risk, context, &access);
-        if !covers(planned_friction, &asked) {
-            self.policy.audit().record(&Entry::Refused {
-                on: Some(On {
-                    context,
-                    mode: access.mode,
-                    source: &access.source,
-                }),
-                command,
-                target,
-                why: Why::Friction {
-                    planned: planned_friction,
-                    now: &asked,
-                },
-            });
-            return Err(IpcError::new(
-                ErrorCode::ActionModeChanged,
-                format!(
-                    "{context} is {} now, which asks for more than you confirmed, so Twigo sent nothing",
-                    access.mode.name()
-                ),
-            ));
-        }
-        Ok(access)
-    }
-
-    /// Starts over from the person's protection file as a person confirmed
-    /// through `friction`; the policy records it in the audit log, in place
-    /// of the bus's lines.
-    fn start_over(&self, friction: &Friction) -> Result<(), IpcError> {
-        self.policy
-            .start_over(friction)
-            .map_err(|error| actions::start_over_refused(self, &error))
-    }
-
-    /// Makes a change of protection a person confirmed through `friction`,
-    /// while the context stands as it was planned; the policy keeps it and
-    /// records it in the audit log, in place of the bus's lines.
-    fn protect(
-        &self,
-        context: &str,
-        change: &PlannedChange,
-        friction: &Friction,
-    ) -> Result<(), IpcError> {
-        self.policy
-            .change(context, change, friction)
-            .map_err(|error| actions::refused(self, context, change.change, &error))
+        self.bus.execute(window, request, send)
     }
 
     /// Builds an edit's apply configuration and dry-runs it (ARCHITECTURE
@@ -675,29 +531,6 @@ impl Core {
     /// Drops a plan that has not run, or stops one that runs.
     pub fn command_cancel(&self, window: &str, id: PlanId) {
         self.bus.cancel(window, id);
-    }
-
-    /// Whether the UI may send `writes` on `context` now. A command the gate
-    /// refuses leaves one `refused` line in the audit log, not one per write.
-    pub(crate) fn authorize(
-        &self,
-        context: &str,
-        command: &str,
-        target: &str,
-        writes: &[twigo_policy::Attributes],
-    ) -> Result<(), IpcError> {
-        for write in writes {
-            if let Err(blocked) =
-                self.policy
-                    .authorize(context, write, twigo_kube::client::Actor::Ui)
-            {
-                self.policy
-                    .audit()
-                    .gate_refused(context, command, target, &blocked);
-                return Err(IpcError::from(*blocked));
-            }
-        }
-        Ok(())
     }
 
     pub async fn cluster_version(&self, context: &str) -> Result<ClusterVersion, IpcError> {
@@ -1190,6 +1023,12 @@ impl Core {
         self.supervise(self.supervisor(status, explicit, None, fatal))
     }
 
+    /// The policy, for the tests that set what a context lets through.
+    #[cfg(feature = "test-util")]
+    pub fn policy(&self) -> &Arc<Policy> {
+        &self.policy
+    }
+
     /// [`Core::start_following`] on the runtime, whose duties fail the test
     /// on the fatal path and on a panic nobody armed.
     #[cfg(feature = "test-util")]
@@ -1407,35 +1246,6 @@ impl Failures {
     }
 }
 
-/// Whether the person went through `friction`, which a plan kept `since`:
-/// its countdown ended, or `typed` is its text.
-fn met(friction: &Friction, since: Instant, typed: Option<&str>) -> Result<(), IpcError> {
-    match friction {
-        Friction::Countdown { seconds }
-            if since.elapsed() < Duration::from_secs((*seconds).into()) =>
-        {
-            Err(IpcError::new(
-                ErrorCode::ConfirmCountdown,
-                "the countdown has not ended",
-            ))
-        }
-        Friction::Typed { text } if typed != Some(text.as_str()) => Err(IpcError::new(
-            ErrorCode::ConfirmNameMismatch,
-            format!("type {text} to confirm"),
-        )),
-        _ => Ok(()),
-    }
-}
-
-/// Tells a plan that ran at once, as a change of protection does, that it is
-/// done, as `text` says.
-fn done_at_once(mut send: impl FnMut(OperationEvent) -> bool, text: String) {
-    send(OperationEvent::Done {
-        text,
-        undo_until: None,
-    });
-}
-
 /// Why a read of the namespaces gave up: the last failure's cause when the
 /// hub kept one, else the refusal it ended on.
 fn namespaces_unavailable(state: ViewState) -> IpcError {
@@ -1446,20 +1256,30 @@ fn namespaces_unavailable(state: ViewState) -> IpcError {
     .unwrap_or_else(|| IpcError::new(ErrorCode::ConnectOther, "the cluster is unavailable"))
 }
 
+/// How the bus gets a context's clients: through the core while it lives.
+fn context_clients(core: Weak<Core>) -> ContextClients {
+    Arc::new(move |context| {
+        let (core, context) = (core.clone(), context.to_owned());
+        Box::pin(async move {
+            let core = core.upgrade().ok_or_else(errors::quitting)?;
+            core.clients(&context)
+                .await
+                .map_err(|error| IpcError::from(&error))
+        })
+    })
+}
+
 /// How the hub gets a context's clients: through the core, while it lives.
 fn connect(core: Weak<Core>) -> Connect {
     Arc::new(move |context| {
         let core = core.clone();
         Box::pin(async move {
             let Some(core) = core.upgrade() else {
-                return Err(IpcError::new(
-                    ErrorCode::AppQuitting,
-                    "Twigo is quitting".to_owned(),
-                ));
+                return Err(ConnectError::new(errors::quitting(), Class::Transient));
             };
-            core.clients(&context)
+            core.clients(context.as_str())
                 .await
-                .map_err(|error| IpcError::from(&error))
+                .map_err(|error| ConnectError::from(&error))
         })
     })
 }

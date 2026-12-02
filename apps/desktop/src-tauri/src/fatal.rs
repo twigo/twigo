@@ -232,10 +232,10 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
         .unwrap();
         core.catalog
             .follow(twigo_core::catalog::sources(Some(kubeconfig), None, None));
-        core.policy
+        core.policy()
             .set_mode("kind-a", Some(Mode::ReadOnly))
             .unwrap();
-        core.policy.unlock("kind-a").unwrap();
+        core.policy().unlock("kind-a").unwrap();
         core.state
             .set(vec![StateEntry {
                 space: None,
@@ -248,7 +248,7 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
         path.ready(app.handle(), &core);
 
         path.run("a window event panicked");
-        assert_eq!(core.policy.access("kind-a").unlocked_until, None);
+        assert_eq!(core.policy().access("kind-a").unlocked_until, None);
         let state = std::fs::read_to_string(dir.path().join("state.json")).unwrap_or_default();
         assert!(state.contains("kept"), "{state}");
     }

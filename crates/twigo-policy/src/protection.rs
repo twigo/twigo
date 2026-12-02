@@ -25,11 +25,12 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 use twigo_ipc::{Environment, ErrorCode, IpcError, Mode, ModeSource};
 use twigo_log::problems;
 
 use crate::file::unparsed;
-use crate::{Refused, StartOver};
+use crate::{Refused, StartOver, friction};
 
 /// Bumped when the file's shape changes.
 const VERSION: u32 = 1;
@@ -184,16 +185,13 @@ impl Unreadable {
             Look::Missing => None,
             Look::Unreadable(_) => Some(aside(&self.path).display().to_string()),
         };
+        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
         Ok(StartOver {
             file: self.file(),
-            name: self
-                .path
-                .file_name()
-                .unwrap_or(self.path.as_os_str())
-                .to_string_lossy()
-                .into_owned(),
             reason: self.reason.clone(),
             aside,
+            friction: friction::start_over(&name.to_string_lossy()),
+            since: Instant::now(),
         })
     }
 

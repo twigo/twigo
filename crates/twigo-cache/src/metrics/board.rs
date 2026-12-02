@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::{Semaphore, watch};
 use tokio_util::task::AbortOnDropHandle;
-use twigo_ipc::{ErrorCode, ErrorKind, MetricsState};
+use twigo_ipc::{ErrorCode, MetricsState};
+use twigo_kube::errors::Class;
 use twigo_log::Repeats;
 
 use super::fetch::{Failure, fetch};
@@ -507,7 +508,7 @@ async fn poll(board: Arc<Board>, scope: Scope, mut again: watch::Receiver<()>) {
             Ok(clients) => clients,
             Err(error) => {
                 board.land(&scope, MetricsState::Unavailable, Samples::default(), None);
-                if error.kind == ErrorKind::Unauthorized {
+                if matches!(error.class(), Class::Credential { .. }) {
                     if again.changed().await.is_err() {
                         return;
                     }

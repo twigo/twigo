@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use twigo_ipc::{Environment, ErrorCode, Friction, Mode, ModeSource};
+use twigo_ipc::{Environment, ErrorCode, Mode, ModeSource};
 use twigo_log::problems;
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Metadata, Policy, PolicyFile, Protection, Refused, TypeLock,
+    Actor, Attributes, Audit, Change, Connection, Metadata, NotMade, Policy, PolicyFile,
+    Protection, Refused, Steward, TypeLock,
 };
 
 fn opened(dir: &Path, protection: &Path) -> Arc<Policy> {
@@ -23,6 +24,7 @@ fn opened(dir: &Path, protection: &Path) -> Arc<Policy> {
         Protection::read(protection),
         Audit::off(),
     )
+    .0
 }
 
 fn write() -> Attributes {
@@ -80,6 +82,7 @@ fn a_protection_file_that_cannot_be_read_locks_what_the_policy_file_leaves_and_t
         }
         problems::clear(ErrorCode::ProtectionUnreadable);
         let policy = opened(dir.path(), &path);
+        let steward = Steward::of(&policy);
         assert!(
             problems::watch()
                 .borrow()
@@ -143,9 +146,9 @@ fn a_protection_file_that_cannot_be_read_locks_what_the_policy_file_leaves_and_t
         ));
         assert!(unread(policy.set_environment("kind-typed", None)));
         assert!(unread(policy.unlock("kind-chosen")));
-        let mark = policy.mark(
+        let mark = steward.mark(
             "kind-chosen",
-            0,
+            Connection::new(0),
             Environment::Development,
             Actor::Terminal,
             "Terminal 1",
@@ -165,6 +168,7 @@ fn a_missing_protection_file_holds_no_choice_and_the_first_choice_writes_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested").join("protection.json");
     let policy = opened(dir.path(), &path);
+    let steward = Steward::of(&policy);
     assert_eq!(policy.access("kind-a").source, ModeSource::Unmarked);
     assert!(!path.exists());
 
@@ -176,9 +180,7 @@ fn a_missing_protection_file_holds_no_choice_and_the_first_choice_writes_it() {
             },
         )
         .unwrap();
-    policy
-        .change("kind-a", &planned, &Friction::AtOnce)
-        .unwrap();
+    steward.change(&planned, None).unwrap();
     assert!(path.exists());
     #[cfg(unix)]
     {
@@ -199,6 +201,7 @@ fn a_choice_that_cannot_be_saved_is_refused_and_not_held() {
     let blocked = dir.path().join("a-file");
     let path: PathBuf = blocked.join("protection.json");
     let policy = opened(dir.path(), &path);
+    let steward = Steward::of(&policy);
     std::fs::write(&blocked, "").unwrap();
     let before = policy.access("kind-a");
 
@@ -210,15 +213,18 @@ fn a_choice_that_cannot_be_saved_is_refused_and_not_held() {
             },
         )
         .unwrap();
-    let refused = policy.change("kind-a", &planned, &Friction::AtOnce);
-    assert!(matches!(refused, Err(Refused::Unsaved(..))), "{refused:?}");
+    let refused = steward.change(&planned, None);
+    assert!(
+        matches!(refused, Err(NotMade::Refused(Refused::Unsaved(..)))),
+        "{refused:?}"
+    );
     assert!(matches!(
         policy.set_mode("kind-a", Some(Mode::ReadWrite)),
         Err(Refused::Unsaved(..))
     ));
-    let mark = policy.mark(
+    let mark = steward.mark(
         "kind-a",
-        0,
+        Connection::new(0),
         Environment::Development,
         Actor::Terminal,
         "Terminal 1",
@@ -249,6 +255,7 @@ fn a_choice_whose_save_fails_holds_only_where_the_file_reads_back_as_written() {
     std::fs::create_dir(&kept).unwrap();
     let path = kept.join("protection.json");
     let policy = opened(dir.path(), &path);
+    let steward = Steward::of(&policy);
     std::fs::write(&path, &production).unwrap();
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o500)).unwrap();
     let marked = Change::Type {
@@ -256,13 +263,16 @@ fn a_choice_whose_save_fails_holds_only_where_the_file_reads_back_as_written() {
     };
 
     let planned = policy.plan("kind-a", marked).unwrap();
-    let refused = policy.change("kind-a", &planned, &Friction::AtOnce);
-    assert!(matches!(refused, Err(Refused::Unsaved(..))), "{refused:?}");
+    let refused = steward.change(&planned, None);
+    assert!(
+        matches!(refused, Err(NotMade::Refused(Refused::Unsaved(..)))),
+        "{refused:?}"
+    );
     assert_eq!(policy.access("kind-a").source, ModeSource::Unmarked);
 
     std::fs::write(&path, &development).unwrap();
     let planned = policy.plan("kind-a", marked).unwrap();
-    let held = policy.change("kind-a", &planned, &Friction::AtOnce);
+    let held = steward.change(&planned, None);
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o700)).unwrap();
     held.unwrap();
     let access = policy.access("kind-a");
@@ -285,6 +295,7 @@ fn kept(path: &Path) -> Arc<Policy> {
         Protection::read(path),
         Audit::off(),
     )
+    .0
 }
 
 #[test]

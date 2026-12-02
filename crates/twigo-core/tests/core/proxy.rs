@@ -36,6 +36,7 @@ use twigo_ipc::{
     ErrorCode, ErrorKind, Execute, Mode, ModeSource, NoDiff, PlanRequest, RequestClass,
 };
 use twigo_kube::client::Pipe;
+use twigo_kube::kubeconfig::Fingerprint;
 use twigo_policy::Actor;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -438,7 +439,7 @@ contexts:{kind_a}
 async fn core(dir: &Path, fake: &Fake) -> Started {
     let core = unmarked(dir, fake).await;
     for context in ["kind-a", "kind-b"] {
-        core.policy
+        core.policy()
             .set_environment(context, Some(Environment::Local))
             .unwrap();
     }
@@ -741,37 +742,23 @@ async fn a_process_s_kubeconfig_names_every_context_and_goes_with_its_handle() {
 }
 
 #[tokio::test]
-async fn only_a_terminal_helm_or_an_agent_reaches_a_cluster_through_the_proxy() {
+async fn only_a_terminal_reaches_a_cluster_through_the_proxy() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    for actor in [
-        Actor::Ui,
-        Actor::Mcp,
-        Actor::Extension { secrets: true },
-        Actor::Extension { secrets: false },
-    ] {
-        let refused = core
-            .proxy_process(actor, "Terminal 1", Some("main"), "kind-a")
-            .await;
-        let Err(error) = refused else {
-            panic!("{actor:?} got a kubeconfig");
-        };
-        assert_eq!(
-            error.kind,
-            ErrorKind::InvalidInput,
-            "{actor:?}: {}",
-            error.message
-        );
-        assert!(!dir.path().join("proxy").exists(), "{actor:?}");
-    }
-    for actor in [Actor::Terminal, Actor::Helm, Actor::Agent] {
-        let process = core
-            .proxy_process(actor, "Terminal 1", Some("main"), "kind-a")
-            .await
-            .unwrap();
-        assert!(process.kubeconfig().exists(), "{actor:?}");
-    }
+    let refused = core
+        .proxy_process(Actor::Ui, "Terminal 1", Some("main"), "kind-a")
+        .await;
+    let Err(error) = refused else {
+        panic!("the UI got a kubeconfig");
+    };
+    assert_eq!(error.kind, ErrorKind::InvalidInput, "{}", error.message);
+    assert!(!dir.path().join("proxy").exists());
+    let process = core
+        .proxy_process(Actor::Terminal, "Terminal 1", Some("main"), "kind-a")
+        .await
+        .unwrap();
+    assert!(process.kubeconfig().exists());
 }
 
 #[tokio::test]
@@ -1011,7 +998,9 @@ async fn in_guarded_a_write_with_no_window_to_ask_is_denied_and_not_sent() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     for window in [None, Some("main")] {
         let process = Process::start(&core, window).await;
         let (status, message) = refused(process.at(), create(&process, "c")).await;
@@ -1054,13 +1043,15 @@ async fn a_dry_run_kube_apiserver_may_not_serve_itself_is_a_write_and_no_ask_dry
         (aggregated, NoDiff::Aggregated),
         (unread, NoDiff::Unverified),
     ] {
-        core.policy
+        core.policy()
             .set_mode("kind-a", Some(Mode::ReadOnly))
             .unwrap();
         let (status, _) = refused(process.at(), dry_run(path)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
 
-        core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+        core.policy()
+            .set_mode("kind-a", Some(Mode::Guarded))
+            .unwrap();
         let sending = tokio::spawn(send(process.at(), dry_run(path)));
         let ask = asked(&mut events).await;
         assert_eq!(ask.class, RequestClass::Write, "{path}");
@@ -1099,7 +1090,7 @@ async fn a_dry_run_to_a_group_whose_name_cuts_the_apiservice_url_short_stays_a_w
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadOnly))
         .unwrap();
     let process = Process::start(&core, None).await;
@@ -1131,7 +1122,9 @@ async fn once_sends_the_write_once_and_its_repeat_asks_again_after_it_reached_th
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -1178,7 +1171,9 @@ async fn a_create_is_named_as_its_dry_run_stores_it_or_by_its_path_alone() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let reviews = "/apis/authorization.k8s.io/v1/subjectaccessreviews";
@@ -1217,7 +1212,9 @@ async fn lasting_lets_later_writes_through_but_deletes_until_the_mode_changes() 
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -1291,10 +1288,12 @@ async fn lasting_lets_later_writes_through_but_deletes_until_the_mode_changes() 
     );
     assert_eq!(gone.unwrap_err().kind, ErrorKind::NotFound);
 
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadWrite))
         .unwrap();
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let after = tokio::spawn(send(process.at(), create(&process, "two")));
     let ask = asked(&mut events).await;
     assert_eq!(ask.verb, "create", "the grant ended with the mode's change");
@@ -1308,7 +1307,9 @@ async fn lasting_lets_through_the_writes_of_its_process_already_waiting_but_a_de
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let other = Process::start(&core, Some("main")).await;
@@ -1352,74 +1353,6 @@ async fn lasting_lets_through_the_writes_of_its_process_already_waiting_but_a_de
     assert_eq!(answers, ["lasting", "lasting", "once", "denied"]);
 }
 
-#[tokio::test]
-async fn a_request_no_answer_can_allow_is_refused_without_an_ask() {
-    let fake = Fake::start().await;
-    let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path(), &fake).await;
-    let mut events = follow(&core, "main");
-    let agent = Process::start_as(&core, Actor::Agent, Some("main")).await;
-    let read = agent
-        .request("GET", "kind-a", "/api/v1/namespaces/a/secrets/s")
-        .body(empty())
-        .unwrap();
-    let (status, message) = refused(agent.at(), read).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(message.contains("nothing can ask"), "{message}");
-    let secret = json!({ "apiVersion": "v1", "kind": "Secret", "metadata": { "name": "s" }, "stringData": { "k": "v" } });
-    for mode in [Mode::ReadWrite, Mode::Guarded] {
-        core.policy.set_mode("kind-a", Some(mode)).unwrap();
-        let write = agent
-            .request("POST", "kind-a", "/api/v1/namespaces/a/secrets")
-            .header("content-type", "application/json")
-            .body(json_body(&secret))
-            .unwrap();
-        let (status, message) = refused(agent.at(), write).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{mode:?}");
-        assert!(message.contains("nothing can ask"), "{mode:?}: {message}");
-    }
-    assert!(events.try_recv().is_err(), "nothing asked");
-    let seen = fake.seen();
-    assert!(seen.is_empty(), "not even a dry run: {seen:?}");
-}
-
-#[tokio::test]
-async fn only_a_terminal_is_offered_an_answer_for_15_minutes() {
-    let fake = Fake::start().await;
-    let dir = tempfile::tempdir().unwrap();
-    let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
-    let mut events = follow(&core, "main");
-    for actor in [Actor::Agent, Actor::Helm] {
-        let process = Process::start_as(&core, actor, Some("main")).await;
-        let sending = tokio::spawn(send(process.at(), create(&process, "c")));
-        let ask = asked(&mut events).await;
-        assert_eq!(ask.lasting_minutes, None, "{actor:?}");
-        let lasting = core.answer_approval(
-            "main",
-            AnswerApproval {
-                id: ask.id,
-                answer: ApprovalAnswer::Lasting,
-                typed: None,
-            },
-        );
-        assert_eq!(
-            lasting.unwrap_err().kind,
-            ErrorKind::InvalidInput,
-            "{actor:?}"
-        );
-        assert_eq!(fake.writes(Method::POST), 0, "{actor:?}");
-        answer_with(&core, &ask, ApprovalAnswer::Deny, None);
-        assert_eq!(sending.await.unwrap().0.status(), StatusCode::FORBIDDEN);
-    }
-    let terminal = Process::start(&core, Some("main")).await;
-    let sending = tokio::spawn(send(terminal.at(), create(&terminal, "c")));
-    let ask = asked(&mut events).await;
-    assert_eq!(ask.lasting_minutes, Some(15));
-    answer_with(&core, &ask, ApprovalAnswer::Lasting, None);
-    assert_eq!(sending.await.unwrap().0.status(), StatusCode::CREATED);
-}
-
 /// `request`, with `slow=1` added to its query.
 fn slow(mut request: Request<Full<Bytes>>) -> Request<Full<Bytes>> {
     let uri = request.uri().to_string();
@@ -1447,7 +1380,9 @@ async fn once_covers_no_repeat_while_its_request_is_under_way() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -1481,7 +1416,9 @@ async fn once_covers_no_rerun_once_its_request_reached_the_server_and_its_client
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -1503,7 +1440,9 @@ async fn once_covers_a_repeat_after_the_proxy_s_own_429() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let clients = core.clients("kind-a").await.unwrap();
@@ -1581,7 +1520,9 @@ async fn a_given_back_once_is_taken_by_one_repeat_at_a_time() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -1607,7 +1548,9 @@ async fn a_given_back_once_covers_no_repeat_that_acts_as_someone_else() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -1658,7 +1601,9 @@ async fn no_word_of_the_server_s_about_a_secret_reaches_its_ask() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let unsaid = "Twigo does not show its words, which may quote the Secret's values";
@@ -1732,7 +1677,9 @@ async fn no_word_of_the_server_s_about_a_helm_release_nor_a_body_of_one_reaches_
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let unsaid =
@@ -1793,7 +1740,9 @@ async fn a_dry_run_the_server_refuses_is_told_with_its_code_and_its_own_words() 
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let patching = process
@@ -1825,7 +1774,9 @@ async fn a_given_back_once_covers_no_repeat_of_another_content_type() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let patch = |kind: &str| {
@@ -1854,14 +1805,10 @@ async fn a_given_back_once_covers_no_repeat_of_another_content_type() {
 }
 
 /// What the catalog says of `kind-a` for its mode, none while it lists none.
-async fn said_of_kind_a(core: &Core) -> Option<(bool, Option<Environment>, u64)> {
+async fn said_of_kind_a(core: &Core) -> Option<(bool, Option<Environment>, Fingerprint)> {
     let contexts = core.catalog.contexts().await;
     let found = contexts.find("kind-a")?;
-    Some((
-        found.read_only,
-        found.environment,
-        found.fingerprint.value(),
-    ))
+    Some((found.read_only, found.environment, found.fingerprint))
 }
 
 /// Writes `text` to the core's kubeconfig and waits until what the catalog
@@ -1870,7 +1817,7 @@ async fn rewrite(
     core: &Core,
     dir: &Path,
     text: &str,
-    said: Option<(bool, Option<Environment>, u64)>,
+    said: Option<(bool, Option<Environment>, Fingerprint)>,
     wanted: bool,
 ) {
     std::fs::write(dir.join("config"), text).unwrap();
@@ -1889,7 +1836,9 @@ async fn lasting_ends_with_a_change_of_what_the_catalog_says_that_went_back() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let server = format!("http://{}", fake.address);
     let first = kubeconfig(&server, KIND_A);
@@ -1922,7 +1871,7 @@ async fn lasting_ends_with_a_change_of_what_the_catalog_says_that_went_back() {
         assert_eq!(granted.await.unwrap().0.status(), StatusCode::CREATED);
         rewrite(&core, dir.path(), &changed, said, false).await;
         rewrite(&core, dir.path(), &first, said, true).await;
-        assert_eq!(core.policy.access("kind-a").mode, Mode::Guarded, "{what}");
+        assert_eq!(core.policy().access("kind-a").mode, Mode::Guarded, "{what}");
 
         let after = tokio::spawn(send(process.at(), create(&process, "two")));
         match tokio::time::timeout(WAIT, events.recv()).await {
@@ -1946,7 +1895,7 @@ async fn lasting_ends_with_a_change_of_what_the_catalog_says_that_went_back() {
     assert_eq!(granted.await.unwrap().0.status(), StatusCode::CREATED);
     let kind_b = || async {
         let contexts = core.catalog.contexts().await;
-        contexts.find("kind-b").unwrap().fingerprint.value()
+        contexts.find("kind-b").unwrap().fingerprint
     };
     let before = kind_b().await;
     let other = first.replace("user: nobody }", "user: nobody, namespace: b }");
@@ -1971,7 +1920,9 @@ async fn a_denial_covers_the_request_s_repeat() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -1991,7 +1942,9 @@ async fn an_ask_says_every_identity_the_request_acts_as() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let mut acting = create(&process, "c");
@@ -2029,7 +1982,9 @@ async fn an_ask_is_withdrawn_when_its_client_goes() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -2088,12 +2043,14 @@ async fn an_exec_is_spliced_and_ends_when_its_context_turns_read_only() {
     upgraded.read_exact(&mut echoed).await.unwrap();
     assert_eq!(&echoed, b"ping");
 
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     upgraded.write_all(b"more").await.unwrap();
     upgraded.read_exact(&mut echoed).await.unwrap();
     assert_eq!(&echoed, b"more", "guarded ends no session");
 
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadOnly))
         .unwrap();
     let mut rest = Vec::new();
@@ -2299,10 +2256,12 @@ async fn a_relock_ends_an_exec_class_answer_without_an_upgrade_and_leaves_a_read
     let mut refusal = refusal.into_body();
     held(&core, 3, 1).await;
 
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     assert!(still_open(&mut node).await, "guarded ends none");
     assert!(still_open(&mut refusal).await, "guarded ends none");
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadOnly))
         .unwrap();
     assert!(ends(node).await, "read-only ends the node's proxy");
@@ -2331,7 +2290,7 @@ async fn a_relock_leaves_a_write_s_answer_and_a_forward_s_that_read_only_allows(
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadWrite))
         .unwrap();
     let process = Process::start(&core, None).await;
@@ -2368,9 +2327,11 @@ async fn a_relock_leaves_a_write_s_answer_and_a_forward_s_that_read_only_allows(
         forward.into_body(),
         exec.into_body(),
     );
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     assert!(still_open(&mut binding).await);
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadOnly))
         .unwrap();
     assert!(
@@ -2404,7 +2365,7 @@ async fn a_relock_ends_a_forward_class_answer_where_read_only_refuses_port_forwa
     let process = Process::start(&core, None).await;
     let (service, _service) = held_open(&process, "/api/v1/namespaces/a/services/s/proxy/x").await;
     held(&core, 1, 0).await;
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadOnly))
         .unwrap();
     assert!(ends(service).await);
@@ -2445,7 +2406,9 @@ async fn no_audit_line_holds_a_token() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     for answer in [
@@ -2489,28 +2452,24 @@ async fn each_request_the_proxy_stops_or_lets_on_leaves_one_request_line() {
     let core = core(dir.path(), &fake).await;
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
-    let agent = Process::start_as(&core, Actor::Agent, Some("main")).await;
 
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadOnly))
         .unwrap();
     refused(process.at(), create(&process, "c")).await;
     refused(process.at(), exec(&process, "p", "sh", true)).await;
 
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let denied = tokio::spawn(send(process.at(), create(&process, "c")));
     let ask = asked(&mut events).await;
     answer_with(&core, &ask, ApprovalAnswer::Deny, None);
     assert_eq!(denied.await.unwrap().0.status(), StatusCode::FORBIDDEN);
 
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadWrite))
         .unwrap();
-    let secret = agent
-        .request("GET", "kind-a", "/api/v1/namespaces/a/secrets/s")
-        .body(empty())
-        .unwrap();
-    refused(agent.at(), secret).await;
     let (created, _connection) = send(process.at(), create(&process, "c")).await;
     assert_eq!(created.status(), StatusCode::CREATED);
 
@@ -2572,17 +2531,17 @@ async fn each_request_the_proxy_stops_or_lets_on_leaves_one_request_line() {
                 "mode": "guarded", "answer": "denied",
             }),
             create("guarded", json!("noApproval")),
-            request(
-                "agent",
-                "get",
-                "secrets/s in a",
-                "secretRead",
-                "read-write",
-                json!("noApproval")
-            ),
             create("read-write", Value::Null),
             create("read-only", json!("mode")),
         ]
+    );
+    let approval = audit
+        .lines()
+        .find(|line| line.contains(r#""event":"approval""#))
+        .unwrap();
+    assert_eq!(
+        approval.split_once(r#"","#).unwrap().1,
+        r#""event":"approval","context":"kind-a","actor":"terminal","process":"Terminal 1","verb":"create","target":"configmaps in a","mode":"guarded","answer":"denied"}"#
     );
 }
 
@@ -2591,7 +2550,9 @@ async fn a_request_whose_context_moves_while_its_ask_waits_is_refused_with_its_r
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -2632,7 +2593,9 @@ async fn a_delete_is_allowed_only_with_its_context_s_name_typed() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let deleting = tokio::spawn(send(process.at(), delete(&process, "c")));
@@ -2696,7 +2659,9 @@ async fn an_exec_asks_with_what_it_runs_and_one_answer_covers_its_spdy_repeat() 
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -2775,7 +2740,9 @@ async fn an_upgrade_header_goes_only_with_a_pod_s_stream_or_a_proxy() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     for (method, path) in [
@@ -2810,7 +2777,9 @@ async fn a_delete_asks_for_the_typed_name_whatever_its_class_and_no_grant_covers
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let first = tokio::spawn(send(process.at(), create(&process, "one")));
@@ -2861,7 +2830,9 @@ async fn an_eviction_asks_as_a_delete_does_and_no_grant_covers_it() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
@@ -2921,7 +2892,9 @@ async fn a_proxy_s_answer_reached_its_backend_so_a_once_covers_no_repeat() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
     let path = "/api/v1/namespaces/a/pods/refuses/proxy/";
@@ -2958,7 +2931,9 @@ async fn a_proxy_upgrade_keeps_its_method_where_a_pod_s_stream_folds_it() {
         assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
         open.push((response, connection));
     }
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let full = |response: Response<Incoming>| {
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     };
@@ -3063,7 +3038,7 @@ async fn a_write_whose_body_ends_after_its_process_did_is_neither_sent_nor_asked
             json!({ "spec": { "schedule": "* * * * *" } }),
         ),
     ] {
-        core.policy.set_mode("kind-a", Some(mode)).unwrap();
+        core.policy().set_mode("kind-a", Some(mode)).unwrap();
         let process = Process::start(&core, Some("main")).await;
         let at = process.at();
         let stream = TcpStream::connect(at.address).await.unwrap();
@@ -3134,7 +3109,9 @@ async fn an_answer_given_as_the_process_ends_sends_nothing() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     for _ in 0..8 {
         let process = Process::start(&core, Some("main")).await;
@@ -3158,13 +3135,15 @@ async fn an_ask_its_window_cannot_answer_any_more_is_withdrawn_from_it() {
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut events = follow(&core, "main");
     let process = Process::start(&core, Some("main")).await;
 
     let relocked = tokio::spawn(send(process.at(), create(&process, "relocked")));
     let ask = asked(&mut events).await;
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadOnly))
         .unwrap();
     withdrawn(&mut events, &ask).await;
@@ -3175,10 +3154,12 @@ async fn an_ask_its_window_cannot_answer_any_more_is_withdrawn_from_it() {
         "as the new mode says"
     );
 
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let opened = tokio::spawn(send(process.at(), create(&process, "opened")));
     let ask = asked(&mut events).await;
-    core.policy
+    core.policy()
         .set_mode("kind-a", Some(Mode::ReadWrite))
         .unwrap();
     withdrawn(&mut events, &ask).await;
@@ -3190,7 +3171,9 @@ async fn an_ask_its_window_cannot_answer_any_more_is_withdrawn_from_it() {
     );
     assert_eq!(fake.writes(Method::POST), 1);
 
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let ended = Process::start(&core, Some("main")).await;
     let revoked = tokio::spawn(send(ended.at(), create(&ended, "revoked")));
     let ask = asked(&mut events).await;
@@ -3218,7 +3201,9 @@ async fn a_later_follower_of_the_window_replaces_the_earlier_and_gets_what_still
     let fake = Fake::start().await;
     let dir = tempfile::tempdir().unwrap();
     let core = core(dir.path(), &fake).await;
-    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode("kind-a", Some(Mode::Guarded))
+        .unwrap();
     let mut earlier = follow(&core, "main");
     let mut elsewhere = follow(&core, "another");
     let process = Process::start(&core, Some("main")).await;
@@ -3278,14 +3263,14 @@ async fn a_write_on_a_context_nobody_marked_asks_what_it_is_and_goes_once_it_is_
     for answer in [ApprovalAnswer::Once, ApprovalAnswer::Lasting] {
         assert_eq!(answered(&core, &ask, answer), Err(ErrorKind::InvalidInput));
     }
-    assert_eq!(core.policy.access("kind-a").source, ModeSource::Unmarked);
+    assert_eq!(core.policy().access("kind-a").source, ModeSource::Unmarked);
     assert_eq!(fake.writes(Method::POST), 0, "nothing sent while it asks");
 
     answered(&core, &ask, marked(Environment::Development)).unwrap();
     let (response, _connection) = sent.await.unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(fake.writes(Method::POST), 1);
-    let access = core.policy.access("kind-a");
+    let access = core.policy().access("kind-a");
     assert_eq!(access.mode, Mode::ReadWrite);
     assert_eq!(access.environment, Some(Environment::Development));
     let kept: Value =
@@ -3324,11 +3309,11 @@ async fn marked_staging_a_write_asks_again_and_marked_production_it_is_refused_i
         Err(ErrorKind::InvalidInput),
         "a type answers only a context nobody marked"
     );
-    assert_eq!(core.policy.access("kind-a").mode, Mode::Guarded);
+    assert_eq!(core.policy().access("kind-a").mode, Mode::Guarded);
     answered(&core, &again, ApprovalAnswer::Deny).unwrap();
     assert_eq!(sent.await.unwrap().0.status(), StatusCode::FORBIDDEN);
 
-    core.policy.set_environment("kind-a", None).unwrap();
+    core.policy().set_environment("kind-a", None).unwrap();
     let refusing = tokio::spawn(refused(process.at(), create(&process, "d")));
     let ask = asked(&mut events).await;
     assert!(ask.unmarked);
@@ -3381,7 +3366,7 @@ async fn each_answer_to_an_unmarked_ask_leaves_its_request_line_and_a_type_no_ap
         ("e", marked(Environment::Development), StatusCode::CREATED),
     ];
     for (name, answer, status) in answers {
-        core.policy.set_environment("kind-a", None).unwrap();
+        core.policy().set_environment("kind-a", None).unwrap();
         let sent = tokio::spawn(send(process.at(), create(&process, name)));
         let ask = asked(&mut events).await;
         assert!(ask.unmarked, "{name}");
@@ -3442,7 +3427,7 @@ async fn a_mark_given_one_ask_or_a_plan_withdraws_the_other_unmarked_asks_and_de
     }
     assert_eq!(fake.writes(Method::POST), 2);
 
-    core.policy.set_environment("kind-a", None).unwrap();
+    core.policy().set_environment("kind-a", None).unwrap();
     let third = tokio::spawn(send(one.at(), create(&one, "e")));
     let third_ask = asked(&mut events).await;
     assert!(third_ask.unmarked);

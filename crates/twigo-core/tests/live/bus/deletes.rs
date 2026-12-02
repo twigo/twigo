@@ -349,7 +349,7 @@ async fn a_reveal_asks_in_guarded_and_kubectl_reads_the_same_value() {
     let sent = serde_json::to_string(&shown).unwrap();
     assert!(!sent.contains("hunter2"), "{sent}");
 
-    core.policy
+    core.policy()
         .set_mode(&cluster.context, Some(Mode::Guarded))
         .unwrap();
     for (key, expected, binary) in [

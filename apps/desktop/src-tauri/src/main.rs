@@ -224,7 +224,7 @@ async fn contexts_watch(
 ) -> Result<Catalog, IpcError> {
     contained(async {
         let mut contexts = app.core.catalog.subscribe();
-        let mut access = app.core.policy.changes();
+        let mut access = app.core.access_changes();
         // Marks what it answers with as seen, so the follower sends only what
         // comes after.
         contexts
@@ -240,6 +240,9 @@ async fn contexts_watch(
                     changed = contexts.changed() => if changed.is_err() { return },
                     changed = access.changed() => if changed.is_err() { return },
                 }
+                // A change of the catalog can tick both.
+                contexts.borrow_and_update();
+                access.borrow_and_update();
                 if let Some(next) = core.contexts()
                     && !sent("the contexts", channel.send(next))
                 {
@@ -255,7 +258,7 @@ async fn contexts_watch(
 
 #[tauri::command]
 fn context_relock(app: State<'_, App>, request: String) {
-    app.core.policy.relock(&request);
+    app.core.relock(&request);
 }
 
 #[tauri::command]

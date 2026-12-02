@@ -274,7 +274,9 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
     let same = plan(&core, scale(0)).await.unwrap_err();
     assert_eq!(same.kind, ErrorKind::InvalidInput);
 
-    core.policy.set_mode(context, Some(Mode::Guarded)).unwrap();
+    core.policy()
+        .set_mode(context, Some(Mode::Guarded))
+        .unwrap();
     let guarded = plan(&core, scale(1)).await.unwrap();
     assert_eq!(
         guarded.friction,
@@ -293,7 +295,7 @@ async fn scale_runs_at_once_and_its_undo_puts_it_back_unless_someone_else_change
     run(&core, &back, Some(context)).await.unwrap();
     assert_eq!(replicas().await, Some(0));
 
-    core.policy.set_mode(context, None).unwrap();
+    core.policy().set_mode(context, None).unwrap();
     create(&deployments, deployment("again", 1, "kwok-node-0")).await;
     pods_of(&pods, "again", 1).await;
     let sets = Api::<ReplicaSet>::namespaced(cluster.admin.clone(), &namespace);
@@ -1524,14 +1526,16 @@ async fn neither_a_read_only_context_nor_one_nobody_marked_sends_any_of_the_acti
         },
         kind,
     });
-    core.policy.set_environment(context, None).unwrap();
+    core.policy().set_environment(context, None).unwrap();
     for request in requests.iter().chain(&shells) {
         let blocked = plan(&core, request.clone()).await.unwrap_err();
         assert_eq!(blocked.kind, ErrorKind::Permissions, "{request:?}");
         let blocked = blocked.blocked.unwrap();
         assert_eq!(blocked.reason, BlockReason::Unmarked, "{request:?}");
     }
-    core.policy.set_mode(context, Some(Mode::ReadOnly)).unwrap();
+    core.policy()
+        .set_mode(context, Some(Mode::ReadOnly))
+        .unwrap();
     for request in requests.iter().chain(&shells) {
         let blocked = plan(&core, request.clone()).await.unwrap_err();
         assert_eq!(blocked.kind, ErrorKind::Permissions, "{request:?}");

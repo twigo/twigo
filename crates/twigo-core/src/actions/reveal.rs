@@ -9,9 +9,9 @@ use twigo_policy::friction::Risk;
 use twigo_redact::{secret_value, values};
 
 use super::shell_line;
-use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, Planned};
 use crate::helm::ShownPage;
+use crate::{Core, errors};
 
 pub(crate) fn reveal(
     core: &Core,
@@ -22,7 +22,6 @@ pub(crate) fn reveal(
     let (context, reading) = core.objects.with(window, object, |opened| {
         (opened.context().to_owned(), opened.reading())
     })?;
-    let connection = core.policy.connection(&context);
     let secret = reading.json()?;
     let (this, window) = (core.this.clone(), window.to_owned());
     let (_, binary) = secret_value(&secret, &key)?;
@@ -63,16 +62,13 @@ pub(crate) fn reveal(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: Vec::new(),
             context,
-            connection,
             space: None,
             risk: Risk::Reveal,
             previewed: None,
             run: bus::Run::Sends(Box::new(move |_| {
                 Box::pin(async move {
                     // Read as it runs, and only while the view it is for is open.
-                    let core = this.upgrade().ok_or_else(|| {
-                        IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting")
-                    })?;
+                    let core = this.upgrade().ok_or_else(errors::quitting)?;
                     let reading = core
                         .objects
                         .with(&window, object, |opened| opened.reading())?;
@@ -101,7 +97,6 @@ pub(crate) fn reveal_helm(
             opened.shown(),
         )
     })?;
-    let connection = core.policy.connection(&context);
     let ShownPage { page, secret, .. } = shown(shown_page, revision)?;
     let (value, binary) = page.revealed(&part)?;
     let words = Words::of(&part, &page);
@@ -158,16 +153,13 @@ pub(crate) fn reveal_helm(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: Vec::new(),
             context,
-            connection,
             space: None,
             risk: Risk::Reveal,
             previewed: None,
             run: bus::Run::Sends(Box::new(move |_| {
                 Box::pin(async move {
                     // Read as it runs, from the revision the editor shows then.
-                    let core = this.upgrade().ok_or_else(|| {
-                        IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting")
-                    })?;
+                    let core = this.upgrade().ok_or_else(errors::quitting)?;
                     let now = shown(
                         core.releases
                             .with(&window, release, |opened| opened.shown())?,

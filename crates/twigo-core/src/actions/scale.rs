@@ -10,25 +10,24 @@
 //! own write changed, and it scales nothing once the replicas moved from
 //! those its plan was made from.
 
-use std::sync::Weak;
-
 use http::Method;
 use serde_json::json;
-use twigo_ipc::{Affected, ErrorCode, ErrorKind, IpcError, ObjectRef, ResourceRef};
+use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::PERSISTENT_VOLUME_CLAIMS;
 use twigo_policy::friction::Risk;
 
 use super::dependents::{Deleted, dependents};
 use super::undo::{Asks, Revert, Unchanged};
 use super::{
-    ATTEMPTS, MERGE_PATCH, Target, clients_for, get, kind_words, lost, patch_as_of, same, sentence,
+    AsOf, Check, Found, MERGE_PATCH, Target, find, get, kind_words, same, sentence, write_as_of,
 };
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 use twigo_kube::client::Clients;
 
 pub(crate) async fn scale(
     core: &Core,
+    cx: &mut PlanCx<'_>,
     space: &str,
     target: ResourceRef,
     replicas: u32,
@@ -36,16 +35,13 @@ pub(crate) async fn scale(
     let target = Target::of(core, space, target)?;
     let attributes = target.attributes(Method::PATCH, Some("scale"));
     let named = attributes.target();
-    core.authorize(
+    cx.authorize(
         &target.context,
         "scale",
         &named,
         std::slice::from_ref(&attributes),
     )?;
-    let clients = core
-        .clients(&target.context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
+    let clients = cx.clients(&target.context).await?;
     let object = get(&clients, &target.path).await?;
     let current = get(&clients, &target.subpath(Some("scale"))).await?;
     let kind = kind_words(object["kind"].as_str().unwrap_or(&target.resource.resource));
@@ -83,10 +79,7 @@ pub(crate) async fn scale(
     ])?;
     let place = target.place();
     let context = target.context.clone();
-    let connection = clients.connection();
     let run = Run {
-        core: core.this.clone(),
-        connection,
         uid: object["metadata"]["uid"]
             .as_str()
             .unwrap_or_default()
@@ -110,11 +103,10 @@ pub(crate) async fn scale(
         acts: Acts::OnContext(Box::new(OnContext {
             writes: vec![attributes],
             context,
-            connection,
             space: Some(space.to_owned()),
             risk,
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| Box::pin(run.run()))),
+            run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
         })),
     })
 }
@@ -221,18 +213,18 @@ async fn claims(
         for template in &templates {
             let name = format!("{template}-{}-{ordinal}", target.name);
             let read = match resource.object_path(Some(&namespace), &name) {
-                Ok(path) => get(clients, &path).await,
+                Ok(path) => find(clients, &path).await,
                 Err(error) => Err(error),
             };
             match read {
-                Ok(_) => claims.push(ObjectRef {
+                Ok(Found::Object(_)) => claims.push(ObjectRef {
                     group: String::new(),
                     version: "v1".to_owned(),
                     kind: "PersistentVolumeClaim".to_owned(),
                     namespace: Some(namespace.clone()),
                     name,
                 }),
-                Err(error) if error.kind == ErrorKind::NotFound => {}
+                Ok(Found::Missing(_)) => {}
                 Err(_) => unread.push(format!("claim {name}")),
             }
         }
@@ -296,8 +288,6 @@ async fn emptied(
 }
 
 struct Run {
-    core: Weak<Core>,
-    connection: Option<u64>,
     target: Target,
     /// The object its plan read.
     uid: String,
@@ -311,57 +301,52 @@ struct Run {
 }
 
 impl Run {
-    async fn run(self) -> Result<Finished, IpcError> {
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
         let target = &self.target;
-        let (_, clients) = clients_for(
-            &self.core,
-            &target.context,
-            self.connection,
-            "scaled nothing",
-        )
-        .await?;
+        let clients = cx.clients("scaled nothing").await?;
         let scale = target.subpath(Some("scale"));
         let what = &self.what;
         let (from, to) = (self.from, u64::from(self.replicas));
         let patch = json!({ "spec": { "replicas": to } });
-        let mut written = None;
-        for attempt in 0..ATTEMPTS {
-            // The scale carries the object's resourceVersion but not its
-            // generation, so the write goes as of the object's read.
-            let object = get(&clients, &target.path).await?;
-            same(&object, &self.uid, what, "scaled nothing")?;
-            let current = get(&clients, &scale).await?;
-            let known = count(target, &current);
-            let now = known.unwrap_or(0);
-            if known == Some(to) {
-                return Ok(Finished::Done(format!(
-                    "{} has {to} replicas already",
-                    sentence(what)
-                )));
-            }
-            if now != from {
-                return Err(IpcError::new(
-                    ErrorCode::ActionObjectChanged,
-                    format!(
-                        "{} has {now} replicas now, not the {from} Twigo asked about, so it scaled nothing",
+        // The scale carries the object's resourceVersion but not its
+        // generation, so the write goes as of the object's read.
+        let written = write_as_of(
+            &clients,
+            &target.path,
+            &scale,
+            MERGE_PATCH,
+            &patch,
+            async |object: serde_json::Value| {
+                same(&object, &self.uid, what, "scaled nothing")?;
+                let current = get(&clients, &scale).await?;
+                let known = count(target, &current);
+                let now = known.unwrap_or(0);
+                if known == Some(to) {
+                    return Ok(Check::End(Finished::Done(format!(
+                        "{} has {to} replicas already",
                         sentence(what)
-                    ),
-                ));
-            }
-            if patch_as_of(&clients, &scale, MERGE_PATCH, &patch, &object)
-                .await?
-                .is_some()
-            {
-                written = Some((object, current));
-                break;
-            }
-            lost(attempt).await;
-        }
-        let Some((object, current)) = written else {
-            return Err(IpcError::new(
+                    ))));
+                }
+                if now != from {
+                    return Err(IpcError::new(
+                        ErrorCode::ActionObjectChanged,
+                        format!(
+                            "{} has {now} replicas now, not the {from} Twigo asked about, so it scaled nothing",
+                            sentence(what)
+                        ),
+                    ));
+                }
+                Ok(Check::Write((object, current)))
+            },
+            IpcError::new(
                 ErrorCode::ActionKeptChanging,
                 format!("{} kept changing, so Twigo scaled nothing", sentence(what)),
-            ));
+            ),
+        )
+        .await?;
+        let (object, current) = match written {
+            AsOf::Written { kept, .. } => kept,
+            AsOf::Ended(finished) => return Ok(finished),
         };
         let done = format!("Scaled {what} to {}", self.replicas);
         // Replicas that may have been unset no undo puts back as they were.

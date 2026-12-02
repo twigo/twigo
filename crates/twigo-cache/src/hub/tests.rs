@@ -878,14 +878,15 @@ async fn stamped_as_it_arrives(streaming: bool) {
     ])));
     let (hub, _clients) = fake.hub(Budgets::default());
     sleep(Duration::from_secs(5)).await;
+    let context = ContextName::new("kind-test");
     let env = Env {
         connect: Arc::clone(&hub.inner.connect),
         clock: Arc::clone(&hub.inner.clock),
-        cluster: hub.inner.cluster("kind-test"),
+        cluster: hub.inner.cluster(&context),
         waiting: Arc::new(|_| {}),
     };
     let key = Key {
-        context: "kind-test".to_owned(),
+        context,
         resource: pods(),
         format: Format::Metadata,
         scope: namespace("a"),
@@ -1869,9 +1870,12 @@ async fn an_all_namespaces_list_whose_context_has_no_clients_leaves_one_event_wi
     let events = twigo_log::capture();
     let connect: Connect = Arc::new(|_context| {
         Box::pin(async {
-            Err(IpcError::new(
-                ErrorCode::ContextInvalid,
-                "the certificate-authority file is gone",
+            Err(ConnectError::new(
+                IpcError::new(
+                    ErrorCode::ContextInvalid,
+                    "the certificate-authority file is gone",
+                ),
+                twigo_kube::errors::Class::Refused,
             ))
         })
     });

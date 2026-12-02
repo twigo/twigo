@@ -17,8 +17,6 @@ mod suspend;
 mod trigger;
 pub(crate) mod undo;
 
-use std::sync::{Arc, Weak};
-
 pub(crate) use apply::{Prepared, apply, preview, send, sides};
 pub(crate) use cordon::cordon;
 pub(crate) use delete::delete;
@@ -37,10 +35,12 @@ pub(crate) use trigger::trigger;
 use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
+use twigo_kube::errors::Class;
 use twigo_policy::Attributes;
 pub(crate) use undo::undo;
 
 use crate::Core;
+use crate::bus::Finished;
 
 pub(crate) const MERGE_PATCH: &str = "application/merge-patch+json";
 pub(crate) const STRATEGIC_MERGE_PATCH: &str = "application/strategic-merge-patch+json";
@@ -142,16 +142,37 @@ pub(crate) fn attributes(method: Method, path: &str) -> Attributes {
     )
 }
 
-/// The object at `path`, as JSON.
-pub(crate) async fn get(clients: &Clients, path: &str) -> Result<Value, IpcError> {
+/// What a read of an object found.
+pub(crate) enum Found {
+    Object(Value),
+    /// The server's `404`, as the error it answers with.
+    Missing(IpcError),
+}
+
+/// The object at `path`, as JSON, or the server's `404`, which a read of an
+/// object that may be gone tells from a failure.
+pub(crate) async fn find(clients: &Clients, path: &str) -> Result<Found, IpcError> {
     let request = http::Request::get(path)
         .body(Vec::new())
         .expect("an object's path makes a request");
-    clients
-        .api
-        .request(request)
-        .await
-        .map_err(|error| twigo_kube::errors::request(&error))
+    match clients.api.request(request).await {
+        Ok(object) => Ok(Found::Object(object)),
+        Err(error) => {
+            let refused = twigo_kube::errors::request(&error);
+            match twigo_kube::errors::classify(&error) {
+                Class::NotFound => Ok(Found::Missing(refused)),
+                _ => Err(refused),
+            }
+        }
+    }
+}
+
+/// The object at `path`, as JSON, which must be there.
+pub(crate) async fn get(clients: &Clients, path: &str) -> Result<Value, IpcError> {
+    match find(clients, path).await? {
+        Found::Object(object) => Ok(object),
+        Found::Missing(error) => Err(error),
+    }
 }
 
 /// Waits after the try `attempt` of a write that lost to another, longer
@@ -163,27 +184,60 @@ pub(crate) async fn lost(attempt: usize) {
     }
 }
 
-/// Sends `patch` to `path` as of `read`, the object just read: with its
+/// What a run's check of the object it just read decides.
+pub(crate) enum Check<T> {
+    /// Write as of that read, keeping what the check read beside it.
+    Write(T),
+    /// End the run without writing, as it says.
+    End(Finished),
+}
+
+/// How a write as of a read went.
+pub(crate) enum AsOf<T> {
+    /// The server's answer to the write, and what the check kept.
+    Written {
+        answer: Value,
+        kept: T,
+    },
+    Ended(Finished),
+}
+
+/// Reads the object at `read`, which `check` refuses, ends the run on or
+/// lets through, and sends `patch` to `patched` as of that read: with its
 /// resourceVersion, so a write in between makes it fail with a `409`
-/// instead of being lost to it. `None` on that `409`.
-pub(crate) async fn patch_as_of(
+/// instead of being lost to it. A write that lost reads again, up to
+/// [`ATTEMPTS`] times, before the run gives up with `changing`.
+pub(crate) async fn write_as_of<T, Checked>(
     clients: &Clients,
-    path: &str,
+    read: &str,
+    patched: &str,
     content_type: &str,
     patch: &Value,
-    read: &Value,
-) -> Result<Option<Value>, IpcError> {
+    mut check: impl FnMut(Value) -> Checked,
+    changing: IpcError,
+) -> Result<AsOf<T>, IpcError>
+where
+    Checked: Future<Output = Result<Check<T>, IpcError>>,
+{
     let mut patch = patch.clone();
-    patch["metadata"]["resourceVersion"] = read["metadata"]["resourceVersion"].clone();
-    match clients
-        .api
-        .request::<Value>(write(Method::PATCH, path, content_type, &patch))
-        .await
-    {
-        Ok(answer) => Ok(Some(answer)),
-        Err(kube::Error::Api(status)) if status.code == 409 => Ok(None),
-        Err(error) => Err(twigo_kube::errors::request(&error)),
+    for attempt in 0..ATTEMPTS {
+        let object = get(clients, read).await?;
+        patch["metadata"]["resourceVersion"] = object["metadata"]["resourceVersion"].clone();
+        let kept = match check(object).await? {
+            Check::Write(kept) => kept,
+            Check::End(finished) => return Ok(AsOf::Ended(finished)),
+        };
+        match clients
+            .api
+            .request::<Value>(write(Method::PATCH, patched, content_type, &patch))
+            .await
+        {
+            Ok(answer) => return Ok(AsOf::Written { answer, kept }),
+            Err(kube::Error::Api(status)) if status.code == 409 => lost(attempt).await,
+            Err(error) => return Err(twigo_kube::errors::request(&error)),
+        }
     }
+    Err(changing)
 }
 
 /// Refuses a run whose read found another object than its plan's: one of
@@ -214,30 +268,6 @@ pub(crate) fn write(
         .header(CONTENT_TYPE, content_type)
         .body(serde_json::to_vec(body).expect("JSON serializes"))
         .expect("an object's path makes a request")
-}
-
-/// The clients a run sends with, refused once its context names another
-/// cluster than when it was planned.
-pub(crate) async fn clients_for(
-    core: &Weak<Core>,
-    context: &str,
-    connection: Option<u64>,
-    sent: &str,
-) -> Result<(Arc<Core>, Arc<Clients>), IpcError> {
-    let core = core
-        .upgrade()
-        .ok_or_else(|| IpcError::new(ErrorCode::AppQuitting, "Twigo is quitting"))?;
-    let clients = core
-        .clients(context)
-        .await
-        .map_err(|error| IpcError::from(&error))?;
-    if clients.connection() != connection {
-        return Err(IpcError::new(
-            ErrorCode::ActionClusterChanged,
-            format!("{context} names another cluster now than when Twigo asked, so it {sent}"),
-        ));
-    }
-    Ok((core, clients))
 }
 
 /// An object as a plan lists it.
@@ -325,7 +355,55 @@ pub(crate) fn shell_line(words: &[&str]) -> Result<String, IpcError> {
 
 #[cfg(test)]
 mod tests {
+    use twigo_kube::client::Budgets;
+
     use super::*;
+    use crate::testing::Script;
+
+    fn status(code: u16, reason: &str, message: &str) -> (u16, String) {
+        let status = serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "reason": reason,
+            "code": code,
+            "message": message,
+        });
+        (code, status.to_string())
+    }
+
+    #[tokio::test]
+    async fn a_404_is_a_missing_object_with_the_servers_words_and_any_other_refusal_fails() {
+        let script = Script::new(|line, _| match line {
+            "GET /api/v1/namespaces/a/pods/here" => (200, r#"{"kind":"Pod"}"#.to_owned()),
+            "GET /api/v1/namespaces/a/pods/gone" => {
+                status(404, "NotFound", "pods \"gone\" not found")
+            }
+            _ => status(403, "Forbidden", "pods \"hidden\" is forbidden"),
+        });
+        let clients = Clients::over(script.pipe(), Budgets::default());
+        let path = |name: &str| format!("/api/v1/namespaces/a/pods/{name}");
+
+        assert!(matches!(
+            find(&clients, &path("here")).await,
+            Ok(Found::Object(object)) if object["kind"] == "Pod"
+        ));
+        let Ok(Found::Missing(gone)) = find(&clients, &path("gone")).await else {
+            panic!("a 404 is a missing object");
+        };
+        assert_eq!(gone.code, ErrorCode::ServerNotFound);
+        assert_eq!(gone.message, "pods \"gone\" not found");
+        let refused = find(&clients, &path("hidden")).await.err();
+        assert_eq!(
+            refused.map(|error| error.code),
+            Some(ErrorCode::ServerForbidden)
+        );
+
+        let required = get(&clients, &path("gone")).await.unwrap_err();
+        assert_eq!(required.code, gone.code);
+        assert_eq!(required.message, gone.message);
+        assert_eq!(required.server, gone.server);
+    }
 
     #[test]
     fn a_kind_reads_as_words_and_keeps_its_acronyms() {

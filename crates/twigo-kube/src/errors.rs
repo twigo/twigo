@@ -6,7 +6,7 @@ use http::StatusCode;
 use kube::core::Status;
 use rustls::CertificateError;
 use tower::timeout::error::Elapsed;
-use twigo_ipc::{Blocked, ErrorCode, IpcError, ServerCause, ServerStatus};
+use twigo_ipc::{Blocked, ErrorCode, ErrorKind, IpcError, ServerCause, ServerStatus};
 
 use crate::client::dial::{ProxyRefused, ProxyUnreachable, Unresolved};
 use crate::credentials::{CredentialError, OidcError, RunError};
@@ -44,6 +44,55 @@ pub fn request(error: &kube::Error) -> IpcError {
         _ => (ErrorCode::InternalRequest, error.to_string()),
     };
     IpcError::new(code, message)
+}
+
+/// What a failed request means for whoever retries it, which every reader
+/// of such a failure branches on instead of `IpcError::kind`: that stays on
+/// the wire for the webview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// `410`: the version a list or a watch resumes from is too old.
+    Gone,
+    NotFound,
+    /// `403`, which an API server also answers for a while after it
+    /// restarts.
+    Forbidden,
+    /// The request got no credential, or the server rejected it with `401`:
+    /// a retry would run the context's plugin again by itself.
+    /// `unanswered` when the plugin's run ended with no answer, because it
+    /// timed out or panicked, which a connection a client makes may run
+    /// again.
+    Credential {
+        unanswered: bool,
+    },
+    Blocked,
+    /// The cluster did not answer or answered for now: a connection that
+    /// failed or ran out of time, `408`, `429` and the `5xx`.
+    Transient,
+    Refused,
+}
+
+/// The class of a failure, from the code [`request`] gives it, so the two
+/// cannot disagree.
+pub fn classify(error: &kube::Error) -> Class {
+    if matches!(error, kube::Error::Api(status) if status.code == 410) {
+        return Class::Gone;
+    }
+    let code = request(error).code;
+    match code {
+        ErrorCode::PolicyBlocked => Class::Blocked,
+        // A plugin whose run panicked is `internal.panic` (`plugin_code`).
+        ErrorCode::CredentialsPluginTimeout | ErrorCode::InternalPanic => {
+            Class::Credential { unanswered: true }
+        }
+        _ => match code.kind() {
+            ErrorKind::Unauthorized => Class::Credential { unanswered: false },
+            ErrorKind::Forbidden => Class::Forbidden,
+            ErrorKind::NotFound => Class::NotFound,
+            ErrorKind::Unavailable | ErrorKind::Timeout => Class::Transient,
+            _ => Class::Refused,
+        },
+    }
 }
 
 /// What a `Status` says, as either of its two types carries it: kube's, which
@@ -285,18 +334,6 @@ pub fn over_budget(error: &kube::Error) -> bool {
     find::<crate::client::OverBudget>(&**service).is_some()
 }
 
-/// Whether the context's plugin or oidc provider gave the request no
-/// credential.
-pub fn no_credential(error: &kube::Error) -> bool {
-    match error {
-        kube::Error::Auth(_) => true,
-        kube::Error::Service(error) => {
-            find::<CredentialError>(&**error).is_some() || find::<OidcError>(&**error).is_some()
-        }
-        _ => false,
-    }
-}
-
 /// The first `T` in the chain of `error` and its causes.
 pub(crate) fn find<'a, T: std::error::Error + 'static>(
     error: &'a (dyn std::error::Error + 'static),
@@ -344,7 +381,6 @@ mod tests {
         assert_eq!(status(418), ErrorCode::ServerOther);
         let timed_out = kube::Error::Service(tower::timeout::error::Elapsed::new().into());
         assert_eq!(request(&timed_out).code, ErrorCode::ConnectTimeout);
-        assert!(!no_credential(&timed_out));
         let other = request(&kube::Error::Service(
             std::io::Error::other("a reset").into(),
         ));
@@ -357,13 +393,11 @@ mod tests {
         let plugin = |error: CredentialError| kube::Error::Service(error.into());
         let missing = plugin(CredentialError::Run(RunError::NotFound("aws".to_owned())));
         assert_eq!(request(&missing).code, ErrorCode::CredentialsPluginMissing);
-        assert!(no_credential(&missing));
         let slow = plugin(CredentialError::Run(RunError::Timeout {
             command: "aws".to_owned(),
             after: std::time::Duration::from_secs(120),
         }));
         assert_eq!(request(&slow).code, ErrorCode::CredentialsPluginTimeout);
-        assert!(no_credential(&slow));
     }
 
     #[test]
@@ -434,7 +468,99 @@ mod tests {
         );
         let missing = held(RunError::NotFound("kubelogin".to_owned()));
         assert_eq!(request(&missing).code, ErrorCode::CredentialsPluginMissing);
-        assert!(no_credential(&cancelled));
+    }
+
+    #[test]
+    fn a_failure_has_the_class_its_readers_branch_on() {
+        use std::time::Duration;
+
+        use twigo_ipc::{BlockReason, Mode, ModeSource, RequestClass};
+
+        let api =
+            |code| kube::Error::Api(Box::new(Status::failure("no", "Reason").with_code(code)));
+        let service = |error: Box<dyn std::error::Error + Send + Sync>| kube::Error::Service(error);
+        let run = |run| service(CredentialError::Run(run).into());
+        let io = |kind| service(std::io::Error::from(kind).into());
+        let credential = |unanswered| Class::Credential { unanswered };
+        let blocked = Blocked {
+            context: "kind-test".to_owned(),
+            mode: Mode::ReadOnly,
+            source: ModeSource::Kubeconfig,
+            class: RequestClass::Write,
+            reason: BlockReason::Mode,
+            verb: "create".to_owned(),
+            target: "pods in default".to_owned(),
+        };
+        let table = [
+            ("a 410", api(410), Class::Gone),
+            ("a 404", api(404), Class::NotFound),
+            ("a 403", api(403), Class::Forbidden),
+            ("a 401", api(401), credential(false)),
+            ("a 408", api(408), Class::Transient),
+            ("a 429", api(429), Class::Transient),
+            ("a 500", api(500), Class::Transient),
+            ("a 503", api(503), Class::Transient),
+            ("a 504", api(504), Class::Transient),
+            ("a 400", api(400), Class::Refused),
+            ("a 409", api(409), Class::Refused),
+            ("a 418", api(418), Class::Refused),
+            (
+                "a connection refused",
+                io(std::io::ErrorKind::ConnectionRefused),
+                Class::Transient,
+            ),
+            (
+                "a connection that ran out of time",
+                service(tower::timeout::error::Elapsed::new().into()),
+                Class::Transient,
+            ),
+            (
+                "a plugin that timed out",
+                run(RunError::Timeout {
+                    command: "aws".to_owned(),
+                    after: Duration::from_secs(120),
+                }),
+                credential(true),
+            ),
+            (
+                "a plugin that panicked",
+                run(RunError::Panicked("aws".to_owned())),
+                credential(true),
+            ),
+            (
+                "a plugin that failed",
+                run(RunError::Exit {
+                    command: "aws".to_owned(),
+                    status: "exit status: 1".to_owned(),
+                }),
+                credential(false),
+            ),
+            (
+                "a plugin that is missing",
+                run(RunError::NotFound("aws".to_owned())),
+                credential(false),
+            ),
+            (
+                "a sign-in that was cancelled",
+                service(
+                    CredentialError::SignInFailed(RunError::Cancelled("aws".to_owned())).into(),
+                ),
+                credential(false),
+            ),
+            (
+                "an oidc refresh that failed",
+                service(OidcError::NoRefreshToken.into()),
+                credential(false),
+            ),
+            (
+                "a request the gate stopped",
+                service(blocked.into()),
+                Class::Blocked,
+            ),
+        ];
+        for (what, error, class) in table {
+            assert_eq!(classify(&error), class, "{what}");
+        }
     }
 
     #[test]

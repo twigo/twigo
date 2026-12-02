@@ -11,6 +11,8 @@ mod kubeconfig;
 mod refusal;
 mod server;
 mod splice;
+#[cfg(test)]
+mod tests;
 mod tls;
 mod tokens;
 
@@ -21,9 +23,9 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::{OnceCell, watch};
 use tokio_util::sync::CancellationToken;
-use twigo_ipc::{BlockReason, Blocked, ErrorCode, IpcError, RequestClass};
-use twigo_kube::client::{Actor, ActorClients, Clients};
-use twigo_policy::{Attributes, Policy};
+use twigo_ipc::{ErrorCode, IpcError, RequestClass};
+use twigo_kube::client::{Actor, ActorClients, Build, Clients};
+use twigo_policy::{Attributes, Connection, Policy};
 
 use crate::Core;
 use crate::approvals::Approvals;
@@ -46,9 +48,10 @@ pub(crate) struct Proxy {
     actors: Mutex<HashMap<(String, Actor), Built>>,
 }
 
-/// An actor's clients, with the context's clients they were built over.
+/// An actor's clients, with the build of the context's clients they were
+/// built over.
 struct Built {
-    over: Arc<Clients>,
+    over: Build,
     actor: Arc<ActorClients>,
 }
 
@@ -99,7 +102,7 @@ impl Proxy {
         let key = (holder.context.clone(), holder.actor);
         let mut actors = self.actors.lock().expect("actors lock");
         if let Some(built) = actors.get(&key)
-            && Arc::ptr_eq(&built.over, &clients)
+            && built.over == clients.build()
         {
             return Ok((clients, Arc::clone(&built.actor)));
         }
@@ -109,7 +112,7 @@ impl Proxy {
                 .map_err(|error| refusal::Refusal::unreachable(&error))?,
         );
         let built = Built {
-            over: Arc::clone(&clients),
+            over: clients.build(),
             actor: Arc::clone(&actor),
         };
         actors.insert(key, built);
@@ -149,10 +152,8 @@ impl Core {
     /// each with a token that maps to `actor`, the process's `label`, and the
     /// `window` its asks go to; with none, every ask is denied. Async, as the
     /// endpoint it binds the first time serves on the runtime. Only a
-    /// terminal, `helm` or an agent gets one: the gate lets the UI's writes
-    /// through `guarded` unasked, Twigo's MCP tools read Secrets on the
-    /// premise that they return only keys and sizes, and an extension
-    /// reaches clusters through `host-kube`.
+    /// terminal gets one: the gate lets the UI's writes through `guarded`
+    /// unasked.
     pub async fn proxy_process(
         &self,
         actor: Actor,
@@ -160,11 +161,11 @@ impl Core {
         window: Option<&str>,
         context: &str,
     ) -> Result<ProxyProcess, IpcError> {
-        if !matches!(actor, Actor::Terminal | Actor::Helm | Actor::Agent) {
+        if actor != Actor::Terminal {
             return Err(IpcError::new(
                 ErrorCode::ProxyActorRefused,
                 format!(
-                    "only a terminal, helm or an agent reaches a cluster through the policy proxy, never the actor {}",
+                    "only a terminal reaches a cluster through the policy proxy, never the actor {}",
                     actor.name()
                 ),
             ));
@@ -197,7 +198,7 @@ impl Core {
             {
                 continue;
             }
-            let connection = listed.fingerprint.value();
+            let connection = listed.fingerprint.into();
             let token = tokens::Token::new();
             let holder = Holder {
                 process: id,
@@ -236,9 +237,9 @@ impl Core {
     }
 }
 
-/// Ticks when what decides a proxied request may have changed: a context's
-/// mode or where it comes from, or what the catalog says of a context, its
-/// connection included, which no tick of the policy follows.
+/// Ticks when what decides a proxied request may have changed: whatever the
+/// policy ticks for, and any change of what the catalog says, its first read
+/// and what leaves a context's access and connection as they were included.
 pub(crate) struct Changes {
     policy: watch::Receiver<u64>,
     catalog: watch::Receiver<Option<Arc<Contexts>>>,
@@ -265,39 +266,22 @@ impl Changes {
     }
 }
 
-/// What stops `actor` from sending `attributes` on `context` whatever any
-/// approval says: a mode that refuses its class. A request that only waits
-/// for an approval is not stopped.
-pub(crate) fn blocked(
-    policy: &Policy,
-    context: &str,
-    attributes: &Attributes,
-    actor: Actor,
-) -> Option<Box<Blocked>> {
-    policy
-        .authorize(context, attributes, actor)
-        .err()
-        .filter(|blocked| blocked.reason != BlockReason::NoApproval)
-}
-
-/// What ends an open answer or splice from outside: its context naming
-/// another cluster, or a mode that now refuses its class whatever any
-/// approval says, so a relock to `read-only` ends a terminal's exec, while
-/// `guarded` ends none.
+/// What ends an open answer or splice from outside ([`Policy::ends`]): its
+/// context naming another cluster, or a mode that now refuses its class
+/// whatever any approval says, so a relock to `read-only` ends a terminal's
+/// exec, while `guarded` ends none.
 struct Ends {
     policy: Arc<Policy>,
-    changes: Changes,
     context: String,
-    connection: u64,
+    connection: Connection,
     actor: Actor,
     attributes: Attributes,
 }
 
 impl Ends {
-    fn new(policy: Arc<Policy>, changes: Changes, holder: &Holder, attributes: Attributes) -> Self {
+    fn new(policy: Arc<Policy>, holder: &Holder, attributes: Attributes) -> Self {
         Self {
             policy,
-            changes,
             context: holder.context.clone(),
             connection: holder.connection,
             actor: holder.actor,
@@ -317,15 +301,10 @@ impl Ends {
 
     /// Returns once the context names another cluster, or its mode refuses
     /// the class whatever any approval says.
-    async fn refused(mut self) {
-        loop {
-            self.changes.next().await;
-            if self.policy.connection(&self.context) != Some(self.connection) {
-                return;
-            }
-            if blocked(&self.policy, &self.context, &self.attributes, self.actor).is_some() {
-                return;
-            }
-        }
+    async fn refused(self) {
+        let connection = Some(self.connection);
+        self.policy
+            .ends(&self.context, connection, &self.attributes, self.actor)
+            .await;
     }
 }

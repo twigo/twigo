@@ -37,7 +37,6 @@
 //! Deployment controller's revision annotation, and it rebuilds from what
 //! the server holds now.
 
-use std::sync::Weak;
 use std::time::Duration;
 
 use http::Method;
@@ -54,7 +53,7 @@ use twigo_apply::apply::{
 };
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
-    ErrorCode, ErrorKind, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
+    ErrorCode, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
 };
 use twigo_kinds::{Resource, is_segment};
 use twigo_kube::client::{Clients, Server};
@@ -62,24 +61,25 @@ use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;
 use twigo_kube::openapi;
 use twigo_policy::friction::Risk;
-use twigo_policy::{Actor, Attributes};
+use twigo_policy::{Actor, Attributes, Connection};
 use twigo_redact::{
     Field, entries, for_view_as, holds_helm_release, is_mask, scrub, scrubbed, secret_values,
 };
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    ATTEMPTS, Target, attributes, clients_for, get, kind_words, lost, sentence, shell_line, write,
+    ATTEMPTS, Found, Target, attributes, find, get, kind_words, lost, sentence, shell_line, write,
 };
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned, Previewed, Progress};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Previewed, RunCx};
 
 /// What a preview prepared, sent by the plan of its id.
 pub(crate) struct Prepared {
     pub context: String,
     pub object: Previewed,
     pub writes: Vec<Attributes>,
-    connection: Option<u64>,
+    /// That of the clients the preview read with, which its plan runs on.
+    pub connection: Option<Connection>,
     target: Target,
     /// `deployment web`.
     what: String,
@@ -89,7 +89,7 @@ pub(crate) struct Prepared {
 
 impl Prepared {
     /// As the audit log names the command that sends it, and its object.
-    fn audited(&self) -> (&'static str, String) {
+    pub(crate) fn audited(&self) -> (&'static str, String) {
         let command = match self.step {
             Step::Recreate(_) => "recreate",
             Step::Apply(_) | Step::Patch(_) => "apply",
@@ -554,12 +554,9 @@ async fn send_held(
                 let Some(expected) = comparable_to else {
                     return Ok(Err(kube::Error::Api(status)));
                 };
-                let now = match get(clients, &target.path).await {
-                    Ok(now) => now,
-                    Err(gone) if gone.kind == ErrorKind::NotFound => {
-                        return Ok(Err(kube::Error::Api(status)));
-                    }
-                    Err(failed) => return Err(failed),
+                let now = match find(clients, &target.path).await? {
+                    Found::Object(now) => now,
+                    Found::Missing(_) => return Ok(Err(kube::Error::Api(status))),
                 };
                 if comparable_with_owners(&now) != *expected {
                     return Ok(Err(kube::Error::Api(status)));
@@ -742,10 +739,10 @@ pub(crate) async fn preview(
         None => None,
     };
 
-    let mut live = match get(&clients, &target.path).await {
-        Ok(live) => Some(live),
-        Err(error) if error.kind == ErrorKind::NotFound && opened.is_none() => None,
-        Err(error) => return Err(error),
+    let mut live = match find(&clients, &target.path).await? {
+        Found::Object(live) => Some(live),
+        Found::Missing(_) if opened.is_none() => None,
+        Found::Missing(gone) => return Err(gone),
     };
     let mut attempt = 0;
     loop {
@@ -900,10 +897,9 @@ async fn read_again(
     target: &Target,
     read: &Value,
 ) -> Result<Option<Value>, IpcError> {
-    match get(clients, &target.path).await {
-        Ok(now) => Ok((comparable(&now) == comparable(read)).then_some(now)),
-        Err(gone) if gone.kind == ErrorKind::NotFound => Ok(None),
-        Err(failed) => Err(failed),
+    match find(clients, &target.path).await? {
+        Found::Object(now) => Ok((comparable(&now) == comparable(read)).then_some(now)),
+        Found::Missing(_) => Ok(None),
     }
 }
 
@@ -1202,7 +1198,7 @@ fn recreation(
     object: &Previewed,
     edited: &Value,
     live: &Value,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     job: bool,
 ) -> Result<Prepared, IpcError> {
     let uid = live["metadata"]["uid"]
@@ -1375,28 +1371,23 @@ fn answer_patch(
 
 /// The plan of a preview, by its id, which takes it.
 pub(crate) async fn apply(
-    core: &Core,
-    window: &str,
+    cx: &mut PlanCx<'_>,
     space: String,
     preview: PreviewId,
 ) -> Result<Planned, IpcError> {
-    let (prepared, started) = core.bus.take_preview(window, preview, |prepared| {
-        let (command, target) = prepared.audited();
-        core.authorize(&prepared.context, command, &target, &prepared.writes)
-    })?;
+    let (prepared, started) = cx.take_preview(preview)?;
     let (command, audit_target) = prepared.audited();
     let Prepared {
         context,
-        connection,
         target,
         what,
         kubectl,
         writes,
         step,
         object,
+        ..
     } = prepared;
     let preview_of = (object, started);
-    let this = core.this.clone();
     let place = target.place();
     Ok(match step {
         Step::Apply(step) => {
@@ -1413,9 +1404,6 @@ pub(crate) async fn apply(
                 )]
             };
             let run = Run {
-                core: this,
-                context: context.clone(),
-                connection,
                 target,
                 what: what.clone(),
                 step,
@@ -1433,19 +1421,15 @@ pub(crate) async fn apply(
                 acts: Acts::OnContext(Box::new(OnContext {
                     writes,
                     context,
-                    connection,
                     space: Some(space),
                     risk: Risk::Reviewed,
                     previewed: Some(preview_of.clone()),
-                    run: bus::Run::Sends(Box::new(move |_| Box::pin(run.run()))),
+                    run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
                 })),
             }
         }
         Step::Patch(step) => {
             let run = PatchRun {
-                core: this,
-                context: context.clone(),
-                connection,
                 target,
                 what: what.clone(),
                 step,
@@ -1465,19 +1449,15 @@ pub(crate) async fn apply(
                 acts: Acts::OnContext(Box::new(OnContext {
                     writes,
                     context,
-                    connection,
                     space: Some(space),
                     risk: Risk::Reviewed,
                     previewed: Some(preview_of.clone()),
-                    run: bus::Run::Sends(Box::new(move |_| Box::pin(run.run()))),
+                    run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
                 })),
             }
         }
         Step::Recreate(step) => {
-            let clients = core
-                .clients(&context)
-                .await
-                .map_err(|error| IpcError::from(&error))?;
+            let clients = cx.clients(&context).await?;
             let following = dependents(
                 &clients,
                 &[Deleted {
@@ -1503,9 +1483,6 @@ pub(crate) async fn apply(
                 }]
             };
             let run = Recreate {
-                core: this,
-                context: context.clone(),
-                connection,
                 target,
                 what: what.clone(),
                 step,
@@ -1525,11 +1502,10 @@ pub(crate) async fn apply(
                 acts: Acts::OnContext(Box::new(OnContext {
                     writes,
                     context,
-                    connection,
                     space: Some(space),
                     risk: Risk::Lasting,
                     previewed: Some(preview_of),
-                    run: bus::Run::Sends(Box::new(move |progress| Box::pin(run.run(progress)))),
+                    run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
                 })),
             }
         }
@@ -1537,23 +1513,14 @@ pub(crate) async fn apply(
 }
 
 struct Run {
-    core: Weak<Core>,
-    context: String,
-    connection: Option<u64>,
     target: Target,
     what: String,
     step: Box<ApplyStep>,
 }
 
 impl Run {
-    async fn run(self) -> Result<Finished, IpcError> {
-        let (_, clients) = clients_for(
-            &self.core,
-            &self.context,
-            self.connection,
-            "applied nothing",
-        )
-        .await?;
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
+        let clients = cx.clients("applied nothing").await?;
         let step = &self.step;
         let what = &self.what;
         let target = &self.target;
@@ -1680,23 +1647,14 @@ async fn remove_after_apply(
 }
 
 struct PatchRun {
-    core: Weak<Core>,
-    context: String,
-    connection: Option<u64>,
     target: Target,
     what: String,
     step: Box<PatchStep>,
 }
 
 impl PatchRun {
-    async fn run(self) -> Result<Finished, IpcError> {
-        let (_, clients) = clients_for(
-            &self.core,
-            &self.context,
-            self.connection,
-            "applied nothing",
-        )
-        .await?;
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
+        let clients = cx.clients("applied nothing").await?;
         let step = &self.step;
         let what = &self.what;
         let target = &self.target;
@@ -1745,23 +1703,15 @@ fn removals_text(removals: &[Path]) -> String {
 }
 
 struct Recreate {
-    core: Weak<Core>,
-    context: String,
-    connection: Option<u64>,
     target: Target,
     what: String,
     step: Box<RecreateStep>,
 }
 
 impl Recreate {
-    async fn run(self, progress: Progress) -> Result<Finished, IpcError> {
-        let (_, clients) = clients_for(
-            &self.core,
-            &self.context,
-            self.connection,
-            "deleted nothing",
-        )
-        .await?;
+    async fn run(self, cx: RunCx) -> Result<Finished, IpcError> {
+        let clients = cx.clients("deleted nothing").await?;
+        let progress = &cx.progress;
         let (target, what, step) = (&self.target, &self.what, &self.step);
         if let Err(refused) = can_create(&clients, target, &step.body).await {
             return Err(IpcError::new(
@@ -1803,8 +1753,8 @@ impl Recreate {
         }
         progress.running(format!("Waiting for {what} to go"));
         loop {
-            match get(&clients, &target.path).await {
-                Err(error) if error.kind == ErrorKind::NotFound => break,
+            match find(&clients, &target.path).await {
+                Ok(Found::Missing(_)) => break,
                 Err(error) => {
                     return Err(IpcError::new(
                         error.code,
@@ -1814,10 +1764,12 @@ impl Recreate {
                         ),
                     ));
                 }
-                Ok(object) if object["metadata"]["uid"].as_str() != Some(step.uid.as_str()) => {
+                Ok(Found::Object(object))
+                    if object["metadata"]["uid"].as_str() != Some(step.uid.as_str()) =>
+                {
                     break;
                 }
-                Ok(_) => {}
+                Ok(Found::Object(_)) => {}
             }
             tokio::select! {
                 () = progress.stopped() => {
@@ -1890,7 +1842,7 @@ mod tests {
     use bytes::Bytes;
     use http_body_util::Full;
     use serde_json::json;
-    use twigo_ipc::ResourceRef;
+    use twigo_ipc::{ErrorKind, ResourceRef};
     use twigo_kube::client::{Budgets, Pipe};
     use twigo_redact::HIDDEN;
 

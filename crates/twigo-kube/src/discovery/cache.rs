@@ -5,6 +5,7 @@ use std::io;
 use std::path::PathBuf;
 
 use super::Discovery;
+use crate::client::Cluster;
 use crate::disk;
 
 pub struct Cache {
@@ -17,9 +18,8 @@ impl Cache {
     }
 
     /// The cluster's discovery as last stored, if any; a file that cannot
-    /// be read is an error, though the next store replaces it. `cluster`
-    /// names it as `Clients::cluster` does.
-    pub fn load(&self, cluster: &str) -> io::Result<Option<Discovery>> {
+    /// be read is an error, though the next store replaces it.
+    pub fn load(&self, cluster: &Cluster) -> io::Result<Option<Discovery>> {
         let json = match std::fs::read(self.path(cluster)) {
             Ok(json) => json,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -30,12 +30,12 @@ impl Cache {
             .map_err(io::Error::other)
     }
 
-    pub fn store(&self, cluster: &str, discovery: &Discovery) -> io::Result<()> {
+    pub fn store(&self, cluster: &Cluster, discovery: &Discovery) -> io::Result<()> {
         let json = serde_json::to_vec(discovery).expect("discovery serializes");
         twigo_policy::write_private(&self.path(cluster), &json)
     }
 
-    fn path(&self, cluster: &str) -> PathBuf {
-        disk::path(&self.dir, cluster)
+    fn path(&self, cluster: &Cluster) -> PathBuf {
+        disk::path(&self.dir, cluster.as_str())
     }
 }

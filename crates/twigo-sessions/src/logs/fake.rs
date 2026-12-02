@@ -19,8 +19,7 @@ use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full, StreamBody};
 use serde_json::{Value, json};
 use tower::BoxError;
-use twigo_cache::hub::{Connect, Hub};
-use twigo_ipc::IpcError;
+use twigo_cache::hub::{Connect, ConnectError, Hub};
 use twigo_kube::client::{Budgets, Clients, Pipe};
 
 use crate::logs::view::rfc3339;
@@ -88,7 +87,7 @@ impl Fake {
             let clients = Arc::clone(&clients);
             Arc::new(move |_context| {
                 let clients = Arc::clone(&clients);
-                Box::pin(async move { Ok::<_, IpcError>(clients) })
+                Box::pin(async move { Ok::<_, ConnectError>(clients) })
             })
         };
         (Hub::new(connect), clients)

@@ -129,8 +129,6 @@ export function setBy(source: ModeSource): string {
       return " by your choice";
     case "kubeconfig":
       return " by its kubeconfig";
-    case "provider":
-      return " by its provider";
     case "environment":
       return ` as ${source.environment.charAt(0).toUpperCase()}${source.environment.slice(1)} by default`;
     case "unmarked":
@@ -1955,7 +1953,7 @@ export class MockBus {
           aside === null
             ? `${file}, which could not be read (${reason}), is gone, so nothing moves.`
             : `It moves ${file}, which cannot be read (${reason}), to ${aside}, in place of any file there.`,
-          "Every context you marked before asks again: one that an admin's policy file, its kubeconfig or its provider locks keeps that lock, and any other asks what it is before its first write or exec.",
+          "Every context you marked before asks again: one that an admin's policy file or its kubeconfig locks keeps that lock, and any other asks what it is before its first write or exec.",
         ],
         affected: [],
         commandLine: null,

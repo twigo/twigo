@@ -14,11 +14,12 @@ use http::Method;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 use twigo_ipc::{ErrorCode, IpcError};
+use twigo_policy::Connection;
 use twigo_policy::friction::Risk;
 
-use super::{ATTEMPTS, Target, clients_for, get, lost, patch_as_of, sentence};
+use super::{AsOf, Check, Target, get, sentence, write_as_of};
 use crate::Core;
-use crate::bus::{self, Acts, Finished, OnContext, Planned};
+use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
 /// How long an action's undo lasts after it ends, by the wall clock, which
 /// runs on while the machine sleeps, as the approvals' does.
@@ -110,7 +111,7 @@ struct Inner {
 
 struct Slot {
     id: u64,
-    connection: Option<u64>,
+    connection: Option<Connection>,
     until: Timestamp,
     revert: Revert,
 }
@@ -140,7 +141,7 @@ impl Undos {
         &self,
         space: &str,
         ticket: u64,
-        undo: Option<(Revert, Option<u64>)>,
+        undo: Option<(Revert, Option<Connection>)>,
     ) -> Option<i64> {
         let mut inner = self.inner();
         if inner.latest.get(space) != Some(&ticket) {
@@ -164,7 +165,13 @@ impl Undos {
         Some(until.as_millisecond())
     }
 
-    fn get(&self, space: &str, now: Timestamp) -> Option<(u64, Option<u64>, Revert)> {
+    /// The space's undo at `now`, with the connection of the clients the
+    /// action it puts back was made on.
+    pub(crate) fn get(
+        &self,
+        space: &str,
+        now: Timestamp,
+    ) -> Option<(u64, Option<Connection>, Revert)> {
         let inner = self.inner();
         let slot = inner.slots.get(space).filter(|slot| now < slot.until)?;
         Some((slot.id, slot.connection, slot.revert.clone()))
@@ -185,8 +192,12 @@ impl Undos {
     }
 }
 
-pub(crate) async fn undo(core: &Core, space: &str) -> Result<Planned, IpcError> {
-    let (id, connection, revert) = core.undos.get(space, Timestamp::now()).ok_or_else(|| {
+pub(crate) async fn undo(
+    core: &Core,
+    cx: &mut PlanCx<'_>,
+    space: &str,
+) -> Result<Planned, IpcError> {
+    let (id, connection, revert) = cx.undo(space).ok_or_else(|| {
         IpcError::new(
             ErrorCode::UndoNothing,
             "nothing in this space can be undone now",
@@ -198,16 +209,13 @@ pub(crate) async fn undo(core: &Core, space: &str) -> Result<Planned, IpcError> 
         Asks::Resume => (Risk::Lasting, revert.said.clone(), Vec::new()),
         asks => {
             let target = &revert.target;
-            core.authorize(
+            cx.authorize(
                 &target.context,
                 "undo",
                 &attributes.target(),
                 std::slice::from_ref(&attributes),
             )?;
-            let clients = core
-                .clients(&target.context)
-                .await
-                .map_err(|error| IpcError::from(&error))?;
+            let clients = cx.clients(&target.context).await?;
             if clients.connection() != connection {
                 return Err(IpcError::new(
                     ErrorCode::ActionClusterChanged,
@@ -245,14 +253,13 @@ pub(crate) async fn undo(core: &Core, space: &str) -> Result<Planned, IpcError> 
         doing: revert.doing.clone(),
         acts: Acts::OnContext(Box::new(OnContext {
             context: revert.target.context.clone(),
-            connection,
             // It takes its own undo as it runs, and leaves a later one standing.
             space: None,
             risk,
             writes: vec![attributes],
             previewed: None,
-            run: bus::Run::Sends(Box::new(move |_| {
-                Box::pin(run(this, space, id, connection, revert))
+            run: bus::Run::Sends(Box::new(move |cx| {
+                Box::pin(run(cx, this, space, id, revert))
             })),
         })),
     })
@@ -277,13 +284,12 @@ fn ended_since(revert: &Revert, object: &Value) -> Option<IpcError> {
 }
 
 async fn run(
+    cx: RunCx,
     core: Weak<Core>,
     space: String,
     id: u64,
-    connection: Option<u64>,
     revert: Revert,
 ) -> Result<Finished, IpcError> {
-    let context = &revert.target.context;
     // Taken as its run starts, as the webview takes it once the run was
     // accepted, so a run that cannot reach the cluster leaves none behind.
     let taken = core
@@ -295,7 +301,7 @@ async fn run(
             "the undo ended before it ran, so Twigo put nothing back",
         ));
     }
-    let (_, clients) = clients_for(&core, context, connection, "put nothing back").await?;
+    let clients = cx.clients("put nothing back").await?;
     let (what, past) = (sentence(&revert.what), revert.past);
     let left = |why: String| {
         IpcError::new(
@@ -303,27 +309,31 @@ async fn run(
             format!("{why}, so Twigo left it"),
         )
     };
-    for attempt in 0..ATTEMPTS {
-        let object = get(&clients, &revert.target.path).await?;
-        if object["metadata"]["uid"].as_str() != Some(revert.uid.as_str()) {
-            return Err(left(format!("{what} was replaced since you {past} it")));
-        }
-        if !revert.unchanged.holds(&object) {
-            return Err(left(format!("{what} changed since you {past} it")));
-        }
-        if let Some(how) = ended_since(&revert, &object) {
-            return Err(how);
-        }
-        let path = revert.target.subpath(revert.subresource);
-        if patch_as_of(&clients, &path, revert.content_type, &revert.patch, &object)
-            .await?
-            .is_some()
-        {
-            return Ok(Finished::Done(revert.done.clone()));
-        }
-        lost(attempt).await;
-    }
-    Err(left(format!("{what} kept changing")))
+    let written = write_as_of(
+        &clients,
+        &revert.target.path,
+        &revert.target.subpath(revert.subresource),
+        revert.content_type,
+        &revert.patch,
+        async |object: Value| {
+            if object["metadata"]["uid"].as_str() != Some(revert.uid.as_str()) {
+                return Err(left(format!("{what} was replaced since you {past} it")));
+            }
+            if !revert.unchanged.holds(&object) {
+                return Err(left(format!("{what} changed since you {past} it")));
+            }
+            if let Some(how) = ended_since(&revert, &object) {
+                return Err(how);
+            }
+            Ok(Check::Write(()))
+        },
+        left(format!("{what} kept changing")),
+    )
+    .await?;
+    Ok(match written {
+        AsOf::Written { .. } => Finished::Done(revert.done.clone()),
+        AsOf::Ended(finished) => finished,
+    })
 }
 
 #[cfg(test)]
@@ -331,6 +341,7 @@ mod tests {
     use jiff::Timestamp;
     use serde_json::json;
     use twigo_kinds::NODES;
+    use twigo_policy::Connection;
 
     use super::{Revert, UNDO_FOR, Unchanged, Undos};
     use crate::actions::Target;
@@ -366,7 +377,11 @@ mod tests {
     /// Runs an action of `space` from start to end.
     fn action(undos: &Undos, space: &str, undo: Option<&str>) -> Option<i64> {
         let ticket = undos.started(space);
-        undos.ended(space, ticket, undo.map(|name| (revert(name), Some(1))))
+        undos.ended(
+            space,
+            ticket,
+            undo.map(|name| (revert(name), Some(Connection::new(1)))),
+        )
     }
 
     fn at(millisecond: i64) -> Timestamp {
@@ -381,7 +396,10 @@ mod tests {
         let ends = action(&undos, "s", Some("a")).unwrap();
         assert!((lasts(before)..=lasts(Timestamp::now())).contains(&ends));
         let (first, connection, kept) = undos.get("s", at(ends - 1)).unwrap();
-        assert_eq!((connection, kept.target.name.as_str()), (Some(1), "a"));
+        assert_eq!(
+            (connection, kept.target.name.as_str()),
+            (Some(Connection::new(1)), "a")
+        );
         assert!(undos.get("other", at(ends - 1)).is_none());
 
         let ends = action(&undos, "s", Some("b")).unwrap();
@@ -427,11 +445,14 @@ mod tests {
         let (_, _, kept) = undos.get("s", now).unwrap();
         assert_eq!(kept.target.name, "b", "an earlier action ends after it");
         let started = undos.started("s");
-        assert_eq!(undos.ended("s", long, Some((revert("c"), Some(1)))), None);
+        assert_eq!(
+            undos.ended("s", long, Some((revert("c"), Some(Connection::new(1))))),
+            None
+        );
         assert!(undos.get("s", now).is_none());
         assert!(
             undos
-                .ended("s", started, Some((revert("e"), Some(1))))
+                .ended("s", started, Some((revert("e"), Some(Connection::new(1)))))
                 .is_some()
         );
     }
@@ -453,7 +474,8 @@ mod tests {
         action(&core.undos, "s", Some("kwok-node-5"));
         let (id, connection, revert) = core.undos.get("s", Timestamp::now()).unwrap();
         let weak = std::sync::Arc::downgrade(&core);
-        let Err(error) = super::run(weak, "s".to_owned(), id, connection, revert).await else {
+        let cx = core.bus.run_cx(&revert.target.context, connection);
+        let Err(error) = super::run(cx, weak, "s".to_owned(), id, revert).await else {
             panic!("an undo without its cluster ran");
         };
         assert_eq!(

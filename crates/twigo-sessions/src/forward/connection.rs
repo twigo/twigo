@@ -12,8 +12,9 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kube::client::{Actor, Clients, Permit, Waiting};
+use twigo_kube::errors::{Class, classify};
 
-use super::cause::{Cause, lasts};
+use super::cause::Cause;
 use super::connect::Connected;
 use super::listen::Socket;
 use super::pick::Chosen;
@@ -33,7 +34,7 @@ const EARLY: usize = 4 * CHUNK;
 pub(super) enum Fault {
     /// What fails the forward whoever asked: the gate's refusal, a context
     /// that no source lists, a credential failure.
-    Fatal(IpcError),
+    Fatal(Cause),
     /// The pod or the cluster did not answer, or refused for now.
     Transient(Cause),
     /// The pod's side refused the port, in its own words.
@@ -81,11 +82,16 @@ fn busy() -> Over {
     )))
 }
 
-fn fault(error: IpcError) -> Fault {
-    if lasts(&error) {
-        Fault::Fatal(error)
-    } else {
-        Fault::Transient(error.into())
+/// What an error of the clients or of the upgrade does to a forward: the
+/// gate's refusal, a context that no source lists, or a credential failure
+/// (a 401, a credential plugin that failed, a plugin not trusted yet) fails it
+/// whoever asked for the proof, and any other may pass, a 403 too, which an
+/// API server answers for a while after it restarts (ARCHITECTURE 3.2).
+fn fault(error: IpcError, class: Class) -> Fault {
+    match class {
+        Class::Credential { unanswered: false } => Fault::Fatal(Cause::credential(error)),
+        Class::Blocked | Class::NotFound => Fault::Fatal(error.into()),
+        _ => Fault::Transient(error.into()),
     }
 }
 
@@ -105,7 +111,10 @@ impl Link {
             biased;
             _ = end.changed() => return Err(Over::Ended),
             clients = shared.hub.clients(&shared.config.context) => {
-                clients.map_err(|error| Over::Fault(fault(error)))?
+                clients.map_err(|cause| {
+                    let class = cause.class();
+                    Over::Fault(fault(cause.into_error(), class))
+                })?
             }
         };
         let mut network = clients.connections().network();
@@ -300,7 +309,7 @@ async fn connect(
                 let alone = !shared.left(&candidate.key, error.clone());
                 return Err(Over::Fault(Fault::Left { error, alone }));
             }
-            None => fault(twigo_kube::errors::request(&error)),
+            None => fault(twigo_kube::errors::request(&error), classify(&error)),
         },
         Err(_) => Fault::Transient(
             IpcError::new(

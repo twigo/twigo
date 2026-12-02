@@ -1,10 +1,10 @@
 //! The approval broker (ARCHITECTURE 6.4): a process's write or exec through
 //! the policy proxy in a `guarded` context waits while the window its token
 //! names asks the person, and goes on with the approval they gave, which the
-//! gate in the actor's clients reads. Terminals get "once" and "for 15
-//! minutes", `helm` and agents "once"; every delete asks, with the context's
-//! name typed. A window that follows no asks, or a process with none, is
-//! denied at once.
+//! gate in the actor's clients reads. A terminal gets "once" and "for 15
+//! minutes", which the policy offers and mints; every delete asks, with the
+//! context's name typed. A window that follows no asks, or a process with
+//! none, is denied at once.
 //!
 //! On a context nobody marked the ask is what the context is: the type the
 //! person answers marks it, and the request meets the gate anew.
@@ -22,14 +22,12 @@ use twigo_ipc::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, ApprovalId,
     BlockReason, Blocked, Environment, ErrorCode, IpcError, Mode, ModeSource,
 };
-use twigo_policy::{Actor, Approval, Attributes, Entry, Policy};
+use twigo_policy::{Actor, Approval, Asked, Attributes, Connection, LASTING, Policy, Steward};
 
 use crate::catalog::Contexts;
 use crate::errors;
 use crate::proxy::{Changes, Digest, Holder};
 
-/// How long an answer of "lasting" holds.
-const LASTING: SignedDuration = SignedDuration::from_mins(15);
 /// How long one answer covers a request's repeats: kubectl repeats a refused
 /// upgrade over SPDY after WebSocket, and a write after each `429`, for up
 /// to about 10 s ([`checkWait`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/client-go/rest/with_retry.go#L309-L318)).
@@ -39,6 +37,8 @@ const GENERATED_BASE: usize = 58;
 
 pub(crate) struct Approvals {
     policy: Arc<Policy>,
+    /// What marks a context and mints an approval.
+    steward: Arc<Steward>,
     catalog: watch::Receiver<Option<Arc<Contexts>>>,
     state: Mutex<State>,
 }
@@ -79,7 +79,7 @@ struct Pending {
     window: Arc<str>,
     process: u64,
     /// Its token's connection.
-    connection: u64,
+    connection: Connection,
     /// Its process's end, which refuses an answer that comes after it.
     ended: CancellationToken,
     delete: bool,
@@ -100,9 +100,9 @@ struct Audited {
 enum Resolution {
     Denied,
     Once,
-    /// A grant "for 15 minutes" until then covers it: the person's answer to
-    /// it, or to another ask of its process on its context.
-    Granted(Timestamp),
+    /// A grant "for 15 minutes" covers it with this approval: the person's
+    /// answer to it, or to another ask of its process on its context.
+    Granted(Approval),
     /// The window that would answer went.
     Nobody,
     /// The person said what the context is: its request meets the gate
@@ -114,10 +114,10 @@ enum Resolution {
 /// comes from and its connection stay what they were: a change that went
 /// back again ends it too.
 struct Grant {
-    until: Timestamp,
+    approval: Approval,
     mode: Mode,
     source: ModeSource,
-    connection: u64,
+    connection: Connection,
     /// [`Policy::changes_of`] the context when it was given.
     changes: u64,
     /// [`Policy::revision`] of the context when it was given.
@@ -176,11 +176,12 @@ pub(crate) enum Outcome<'a> {
 
 impl Approvals {
     pub(crate) fn new(
-        policy: Arc<Policy>,
+        steward: Arc<Steward>,
         catalog: watch::Receiver<Option<Arc<Contexts>>>,
     ) -> Self {
         Self {
-            policy,
+            policy: Arc::clone(steward.policy()),
+            steward,
             catalog,
             state: Mutex::default(),
         }
@@ -219,7 +220,7 @@ impl Approvals {
                 }
                 Some(Cover::Once { .. }) | None => {}
             }
-            if let Some(approval) = self.lasting(&state, holder, delete) {
+            if let Some(approval) = self.lasting(&state, holder, attributes) {
                 return Outcome::Approved {
                     approval,
                     once: None,
@@ -247,7 +248,7 @@ impl Approvals {
             }
             // A grant given while the detail was read found no ask of this
             // request to spare.
-            if let Some(approval) = self.lasting(&state, holder, delete) {
+            if let Some(approval) = self.lasting(&state, holder, attributes) {
                 return Outcome::Approved {
                     approval,
                     once: None,
@@ -266,8 +267,10 @@ impl Approvals {
                 impersonate: asking.impersonate.clone(),
                 detail,
                 typed: delete && !unmarked,
-                lasting_minutes: (!delete && !unmarked && holder.actor == Actor::Terminal)
-                    .then_some(LASTING.as_mins() as u32),
+                lasting_minutes: self
+                    .steward
+                    .lasting(context, holder.actor, delete, unmarked, Timestamp::now())
+                    .map(|_| LASTING.as_mins() as u32),
                 unmarked,
             };
             let told = state.followers.get_mut(&window).is_some_and(|follower| {
@@ -351,7 +354,7 @@ impl Approvals {
                 Outcome::Denied(message)
             }
             Resolution::Once => {
-                let approval = Approval::once(context, holder.actor, attributes);
+                let approval = self.steward.once(context, holder.actor, attributes);
                 let id = state.onces;
                 state.onces += 1;
                 let cover = Cover::Once {
@@ -365,8 +368,8 @@ impl Approvals {
                     once: Some(Once::taken(self, asking.repeat, id)),
                 }
             }
-            Resolution::Granted(until) => Outcome::Approved {
-                approval: Approval::until(context, holder.actor, until),
+            Resolution::Granted(approval) => Outcome::Approved {
+                approval,
                 once: None,
             },
             Resolution::Nobody => {
@@ -393,18 +396,19 @@ impl Approvals {
     }
 
     /// What a grant "for 15 minutes" of the request's process on its context
-    /// lets through now, but a delete.
-    fn lasting(&self, state: &State, holder: &Holder, delete: bool) -> Option<Approval> {
+    /// lets through now: what its approval covers.
+    fn lasting(&self, state: &State, holder: &Holder, attributes: &Attributes) -> Option<Approval> {
         let context = holder.context.as_str();
         let grant = state.grants.get(&(holder.process, context.to_owned()))?;
-        (!delete && self.holds(context, grant))
-            .then(|| Approval::until(context, holder.actor, grant.until))
+        let covers = grant
+            .approval
+            .covers(context, holder.actor, attributes, Timestamp::now());
+        (covers && self.holds(context, grant)).then(|| grant.approval.clone())
     }
 
     fn holds(&self, context: &str, grant: &Grant) -> bool {
         let access = self.policy.access(context);
-        Timestamp::now() < grant.until
-            && self.policy.changes_of(context) == grant.changes
+        self.policy.changes_of(context) == grant.changes
             && self.policy.revision(context) == grant.revision
             && access.mode == grant.mode
             && access.source == grant.source
@@ -453,6 +457,15 @@ impl Approvals {
             return Err(self.gone(state, answer.id, &pending.window, &pending.audited));
         }
         let ask = &pending.ask;
+        let lasting = match answer.answer {
+            ApprovalAnswer::Lasting => {
+                let (actor, now) = (pending.audited.actor, Timestamp::now());
+                let (deletes, unmarked) = (pending.delete, ask.unmarked);
+                self.steward
+                    .lasting(&ask.context, actor, deletes, unmarked, now)
+            }
+            _ => None,
+        };
         if answer.answer != ApprovalAnswer::Deny
             && ask.typed
             && answer.typed.as_deref() != Some(ask.context.as_str())
@@ -478,7 +491,7 @@ impl Approvals {
                     format!("{} is marked already: allow or deny", ask.context),
                 ));
             }
-            ApprovalAnswer::Lasting if ask.lasting_minutes.is_none() => {
+            ApprovalAnswer::Lasting if lasting.is_none() => {
                 return Err(IpcError::new(
                     ErrorCode::ApprovalOnceOnly,
                     "this can be allowed only once: only a terminal's writes and exec can be allowed for a while, and never a delete",
@@ -490,19 +503,16 @@ impl Approvals {
             ApprovalAnswer::Deny | ApprovalAnswer::Once | ApprovalAnswer::Lasting => {}
         }
         let pending = state.asks.remove(&answer.id.0).expect("found above");
-        let (resolution, audited) = match answer.answer {
-            ApprovalAnswer::Deny => (Resolution::Denied, "denied"),
-            ApprovalAnswer::Once => (Resolution::Once, "once"),
-            ApprovalAnswer::Lasting => {
-                let until = Timestamp::now()
-                    .saturating_add(LASTING)
-                    .unwrap_or(Timestamp::MAX);
-                (Resolution::Granted(until), "lasting")
+        let (resolution, audited) = match (answer.answer, lasting) {
+            (ApprovalAnswer::Deny, _) => (Resolution::Denied, "denied"),
+            (ApprovalAnswer::Once, _) => (Resolution::Once, "once"),
+            (ApprovalAnswer::Lasting, Some(approval)) => (Resolution::Granted(approval), "lasting"),
+            (ApprovalAnswer::Lasting, None) | (ApprovalAnswer::Mark { .. }, _) => {
+                unreachable!("answered above")
             }
-            ApprovalAnswer::Mark { .. } => unreachable!("answered above"),
         };
-        let granted = match resolution {
-            Resolution::Granted(until) => Some(until),
+        let granted = match &resolution {
+            Resolution::Granted(approval) => Some(approval.clone()),
             _ => None,
         };
         if pending.resolve.send(resolution).is_err() {
@@ -510,13 +520,13 @@ impl Approvals {
             return Err(self.gone(state, answer.id, &pending.window, &pending.audited));
         }
         let mut ended = Vec::new();
-        if let Some(until) = granted {
+        if let Some(approval) = granted {
             let context = pending.ask.context.as_str();
-            let grant = self.grant(context, pending.connection, until);
+            let grant = self.grant(context, pending.connection, approval.clone());
             state
                 .grants
                 .insert((pending.process, context.to_owned()), grant);
-            ended = Self::granted(&mut state, pending.process, context, until);
+            ended = Self::granted(&mut state, pending.process, context, &approval);
         }
         drop(state);
         self.audit(&pending.audited, audited);
@@ -541,7 +551,7 @@ impl Approvals {
             let pending = state.asks.remove(&id.0).expect("found above");
             return Err(self.gone(state, id, &pending.window, &pending.audited));
         }
-        self.policy
+        self.steward
             .mark(
                 &pending.ask.context,
                 pending.connection,
@@ -579,12 +589,12 @@ impl Approvals {
         )
     }
 
-    /// "For 15 minutes" until `until` on `context`, held to what decides it
-    /// now.
-    fn grant(&self, context: &str, connection: u64, until: Timestamp) -> Grant {
+    /// "For 15 minutes" on `context` as `approval` says, held to what decides
+    /// it now.
+    fn grant(&self, context: &str, connection: Connection, approval: Approval) -> Grant {
         let access = self.policy.access(context);
         Grant {
-            until,
+            approval,
             mode: access.mode,
             source: access.source,
             connection,
@@ -600,7 +610,7 @@ impl Approvals {
         state: &mut State,
         process: u64,
         context: &str,
-        until: Timestamp,
+        approval: &Approval,
     ) -> Vec<(Audited, &'static str)> {
         let covered: Vec<u32> = state
             .asks
@@ -621,7 +631,8 @@ impl Approvals {
             {
                 state.followers.remove(&other.window);
             }
-            let taken = other.resolve.send(Resolution::Granted(until)).is_ok();
+            let granted = Resolution::Granted(approval.clone());
+            let taken = other.resolve.send(granted).is_ok();
             ended.push((other.audited, if taken { "lasting" } else { "withdrawn" }));
         }
         ended
@@ -664,15 +675,15 @@ impl Approvals {
     }
 
     fn audit(&self, audited: &Audited, answer: &str) {
-        self.policy.audit().record(&Entry::Approval {
+        let asked = Asked {
             context: &audited.context,
-            actor: audited.actor.name(),
+            actor: audited.actor,
             process: &audited.process,
             verb: &audited.verb,
             target: &audited.target,
-            mode: self.policy.access(&audited.context).mode,
-            answer,
-        });
+        };
+        let mode = self.policy.access(&audited.context).mode;
+        self.policy.audit().approval(&asked, mode, answer);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -871,14 +882,14 @@ mod tests {
     fn an_answer_is_taken_only_by_its_waiting_request_and_audited_either_way() {
         let dir = tempfile::tempdir().unwrap();
         let audit = dir.path().join("audit.jsonl");
-        let policy = Policy::new(
+        let (_, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(policy, catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let answer = |id| AnswerApproval {
@@ -892,7 +903,7 @@ mod tests {
         let pending = Pending {
             window: "main".into(),
             process: 0,
-            connection: 0,
+            connection: Connection::new(0),
             ended: CancellationToken::new(),
             delete: false,
             ask: ask(7),
@@ -912,7 +923,7 @@ mod tests {
         let pending = Pending {
             window: "main".into(),
             process: 0,
-            connection: 0,
+            connection: Connection::new(0),
             ended: CancellationToken::new(),
             delete: false,
             ask: ask(8),
@@ -928,14 +939,14 @@ mod tests {
     fn a_mark_that_comes_after_its_request_went_marks_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let audit = dir.path().join("audit.jsonl");
-        let policy = Policy::new(
+        let (policy, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(Arc::clone(&policy), catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let (resolve, resolved) = oneshot::channel();
@@ -943,7 +954,7 @@ mod tests {
         let pending = Pending {
             window: "main".into(),
             process: 0,
-            connection: 0,
+            connection: Connection::new(0),
             ended: CancellationToken::new(),
             delete: false,
             ask: ApprovalAsk {
@@ -973,14 +984,14 @@ mod tests {
 
     #[test]
     fn a_lasting_answer_covers_the_process_s_other_asks_on_the_context_but_an_unmarked_one() {
-        let policy = Policy::new(
+        let (_, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::off(),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(policy, catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let waiting = |id, unmarked| {
@@ -988,7 +999,7 @@ mod tests {
             let pending = Pending {
                 window: "main".into(),
                 process: 0,
-                connection: 0,
+                connection: Connection::new(0),
                 ended: CancellationToken::new(),
                 delete: false,
                 ask: ApprovalAsk {
@@ -1064,7 +1075,7 @@ mod tests {
             window: window.map(Into::into),
             actor: Actor::Terminal,
             context: "kind-a".to_owned(),
-            connection: 0,
+            connection: Connection::new(0),
             prefix: String::new(),
             digest: [0; 32],
             ended: ended.clone(),
@@ -1101,7 +1112,7 @@ mod tests {
     async fn an_answer_that_comes_as_the_process_ends_lets_nothing_go() {
         let policy = Policy::open();
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(Arc::clone(&policy), catalog.clone());
+        let approvals = Approvals::new(Arc::new(Steward::of(&policy)), catalog.clone());
         let ended = CancellationToken::new();
         let holder = holder(None, &ended);
         let attributes = create();
@@ -1120,14 +1131,14 @@ mod tests {
     async fn an_answer_after_the_process_ended_is_refused_as_gone_and_grants_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let audit = dir.path().join("audit.jsonl");
-        let policy = Policy::new(
+        let (_, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(policy, catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let ended = CancellationToken::new();
@@ -1168,14 +1179,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_grant_given_while_an_ask_s_detail_is_read_spares_that_ask() {
-        let policy = Policy::new(
+        let (_, steward) = Policy::new(
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
             twigo_policy::Audit::off(),
         );
         let (_catalog, catalog) = watch::channel(None);
-        let approvals = Approvals::new(policy, catalog);
+        let approvals = Approvals::new(Arc::new(steward), catalog);
         let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
         approvals.follow_window("main", move |event| events.send(event).is_ok());
         let ended = CancellationToken::new();

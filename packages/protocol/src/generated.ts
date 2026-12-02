@@ -202,7 +202,7 @@ readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "
 /**
  * Why the gate stopped it.
  */
-export type BlockReason = "mode" | "noGrant" | "noApproval" | "unmarked";
+export type BlockReason = "mode" | "noApproval" | "unmarked";
 
 /**
  * A request the gate stopped before it left the process.
@@ -1071,15 +1071,15 @@ groupBy: Grouping | null,
 values: ColumnValues | null, };
 
 /**
- * A mode that a kubeconfig, a provider or a type gives, which can only
- * tighten a context.
+ * A mode that a kubeconfig or a type gives, which can only tighten a
+ * context.
  */
 export type Lock = { mode: Mode, source: LockSource, };
 
 /**
  * Where a lock comes from.
  */
-export type LockSource = { "kind": "kubeconfig" } | { "kind": "provider" } | { "kind": "environment", environment: Environment, };
+export type LockSource = { "kind": "kubeconfig" } | { "kind": "environment", environment: Environment, };
 
 /**
  * The entry a [`LogWindow::Around`] was asked around, and where it
@@ -1343,7 +1343,7 @@ export type Mode = "read-write" | "guarded" | "read-only";
 /**
  * Where a context's mode comes from, highest first (ARCHITECTURE 6.4).
  */
-export type ModeSource = { "kind": "unlisted" } | { "kind": "moved" } | { "kind": "policyFile", file: string, pattern: string | null, reason?: string, } | { "kind": "protectionUnreadable", file: string, reason: string, } | { "kind": "user", overrides: Lock | null, } | { "kind": "kubeconfig" } | { "kind": "provider" } | { "kind": "environment", environment: Environment, } | { "kind": "unmarked" };
+export type ModeSource = { "kind": "unlisted" } | { "kind": "moved" } | { "kind": "policyFile", file: string, pattern: string | null, reason?: string, } | { "kind": "protectionUnreadable", file: string, reason: string, } | { "kind": "user", overrides: Lock | null, } | { "kind": "kubeconfig" } | { "kind": "environment", environment: Environment, } | { "kind": "unmarked" };
 
 /**
  * A terminal to start for `context`.
@@ -1676,7 +1676,7 @@ export type Printed = { column: string, value: string, };
 /**
  * Why a terminal goes through the policy proxy.
  */
-export type ProxyWhy = "mode" | "provider" | "policyFile";
+export type ProxyWhy = "mode" | "policyFile";
 
 export type Related = { owners: Array<RelatedObject>, owned: Array<RelatedObject>, 
 /**

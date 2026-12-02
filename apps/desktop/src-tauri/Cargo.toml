@@ -41,6 +41,7 @@ twigo-panic.workspace = true
 serde_json.workspace = true
 tauri = { workspace = true, features = ["test"] }
 tempfile.workspace = true
+twigo-core = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-policy = { workspace = true, features = ["test-util"] }
 
