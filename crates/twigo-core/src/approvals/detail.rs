@@ -15,7 +15,7 @@ use http::{Method, Request};
 use kube::Client;
 use serde_json::Value;
 use twigo_ipc::{ApprovalDetail, IpcError, NoDiff, RequestClass};
-use twigo_kube::client::{ActorClients, Server};
+use twigo_kube::client::{Clients, Server};
 use twigo_policy::Attributes;
 use twigo_redact::holds_helm_release;
 
@@ -36,7 +36,7 @@ const RELEASE_UNSAID: &str =
     "Twigo does not show its words, which may quote the Helm release the ConfigMap holds";
 
 pub(crate) async fn of(
-    actor: &ActorClients,
+    actor: &Clients,
     attributes: &Attributes,
     parts: &Parts,
     body: &Bytes,
@@ -120,7 +120,7 @@ fn session(attributes: &Attributes, parts: &Parts) -> Option<ApprovalDetail> {
 /// The dry run's diff, or why there is none; `release` says that the body
 /// holds a Helm release, which the live object or the answer may say too.
 async fn diff(
-    actor: &ActorClients,
+    actor: &Clients,
     parts: &Parts,
     body: &Bytes,
     secret: bool,

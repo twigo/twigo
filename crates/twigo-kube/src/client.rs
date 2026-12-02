@@ -75,22 +75,26 @@ fn connection_window(budgets: &Budgets) -> u32 {
     window.min(MAX_WINDOW as usize) as u32
 }
 
+/// An actor's clients of a context (ARCHITECTURE 6.4): its gate, its
+/// User-Agent and its share of the budget over the context's shared
+/// connections and stream counter.
 pub struct Clients {
-    /// The UI's requests, watches and followed logs, on one HTTP/2 connection
-    /// when the server negotiates it.
+    /// The actor's requests, watches and followed logs, on one HTTP/2
+    /// connection when the server negotiates it.
     pub api: Client,
-    /// The UI's exec, attach and port-forward: their WebSocket upgrade needs
-    /// HTTP/1.1.
+    /// The actor's exec, attach and port-forward: their WebSocket upgrade
+    /// needs HTTP/1.1.
     pub sessions: Client,
     build: Build,
     cluster: Cluster,
     counter: Counter,
     connections: Connections,
     gate: Gate,
-    actors: BuildActor,
+    stack: Stack,
 }
 
-type BuildActor = Arc<dyn Fn(&Gate) -> Result<ActorClients, Error> + Send + Sync>;
+/// Builds the two kube clients of a gate over the context's shared ones.
+type Stack = Arc<dyn Fn(&Gate) -> Result<(Client, Client), Error> + Send + Sync>;
 
 /// Which clients these are: every [`Clients`] built takes one of its own, so
 /// what was learnt over clients a rebuild replaced, which may reach another
@@ -153,28 +157,6 @@ impl Cluster {
     }
 }
 
-/// An actor's two clients (ARCHITECTURE 6.4), which carry its gate over the
-/// context's shared connections and stream counter.
-pub struct ActorClients {
-    pub api: Client,
-    pub sessions: Client,
-    gate: Gate,
-}
-
-impl ActorClients {
-    /// What the gate reads of `request`, once who serves the group-version
-    /// it dry-runs is read as this actor where nothing kept knows it.
-    pub async fn attributes<B>(&self, request: &http::Request<B>) -> twigo_policy::Attributes {
-        served::attributes(&self.api, &self.gate, request).await
-    }
-
-    /// Who serves `group/version`, read as this actor where nothing kept
-    /// knows it; none when it cannot be read.
-    pub async fn server(&self, group: &str, version: &str) -> Option<Server> {
-        served::server(&self.api, &self.gate, group, version).await
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -221,7 +203,7 @@ where
     A: Connect + Clone + Send + Sync + 'static,
     S: Connect + Clone + Send + Sync + 'static,
 {
-    fn actor(&self, gate: &Gate) -> Result<ActorClients, Error> {
+    fn clients(&self, gate: &Gate) -> Result<(Client, Client), Error> {
         let config = &self.config;
         let auth = config.auth_layer()?;
         let outer = ServiceBuilder::new()
@@ -244,11 +226,10 @@ where
             .layer(gate.recheck())
             .service(self.api.clone());
         let sessions = outer.layer(gate.recheck()).service(self.sessions.clone());
-        Ok(ActorClients {
-            api: Client::new(api, config.default_namespace.clone()),
-            sessions: Client::new(sessions, config.default_namespace.clone()),
-            gate: gate.clone(),
-        })
+        Ok((
+            Client::new(api, config.default_namespace.clone()),
+            Client::new(sessions, config.default_namespace.clone()),
+        ))
     }
 }
 
@@ -378,50 +359,60 @@ impl Clients {
             counter: counter.clone(),
             connections: connections.clone(),
         };
-        let ui = shared.actor(&gate)?;
+        let (api, sessions) = shared.clients(&gate)?;
         Ok(Clients {
-            api: ui.api,
-            sessions: ui.sessions,
+            api,
+            sessions,
             build: Build::next(),
             cluster: Cluster::of(&config),
             counter,
             connections,
             gate,
-            actors: Arc::new(move |gate| shared.actor(gate)),
+            stack: Arc::new(move |gate| shared.clients(gate)),
         })
     }
 
-    /// What the UI's gate reads of `request`, once who serves the
-    /// group-version it dry-runs is read where nothing kept knows it.
+    /// What the gate reads of `request`, once who serves the group-version
+    /// it dry-runs is read as this actor where nothing kept knows it.
     pub async fn attributes<B>(&self, request: &http::Request<B>) -> twigo_policy::Attributes {
         served::attributes(&self.api, &self.gate, request).await
     }
 
-    /// Who serves `group/version`, read as the UI where nothing kept knows
-    /// it; none when it cannot be read.
+    /// Who serves `group/version`, read as this actor where nothing kept
+    /// knows it; none when it cannot be read.
     pub async fn server(&self, group: &str, version: &str) -> Option<Server> {
         served::server(&self.api, &self.gate, group, version).await
     }
 
     /// Another actor's clients of this context, over its shared connections
-    /// and stream counter.
-    pub fn actor(&self, actor: Actor) -> Result<ActorClients, Error> {
-        (self.actors)(&self.gate.of(actor))
+    /// and stream counter, of the build and cluster of these.
+    pub fn actor(&self, actor: Actor) -> Result<Self, Error> {
+        let gate = self.gate.of(actor);
+        let (api, sessions) = (self.stack)(&gate)?;
+        Ok(Self {
+            api,
+            sessions,
+            build: self.build,
+            cluster: self.cluster.clone(),
+            counter: self.counter.clone(),
+            connections: self.connections.clone(),
+            gate,
+            stack: Arc::clone(&self.stack),
+        })
     }
 
     /// A session's permit, which it holds for its life, since the upgraded
     /// stream outlives the response that would hold it: waits as queued over
     /// the budget, and tells `waiting`.
-    pub async fn admit_session(&self, actor: Actor, waiting: Option<&Waiting>) -> Permit {
-        self.counter
-            .admit(Class::Session, party(actor), waiting)
-            .await
+    pub async fn admit_session(&self, waiting: Option<&Waiting>) -> Permit {
+        let party = party(self.gate.actor());
+        self.counter.admit(Class::Session, party, waiting).await
     }
 
     /// A permit of the class for what refuses over its budget: the proxy's
     /// streams and its upgrades.
-    pub fn try_admit(&self, class: Class, actor: Actor) -> Option<Permit> {
-        self.counter.try_admit(class, party(actor))
+    pub fn try_admit(&self, class: Class) -> Option<Permit> {
+        self.counter.try_admit(class, party(self.gate.actor()))
     }
 
     pub fn build(&self) -> Build {

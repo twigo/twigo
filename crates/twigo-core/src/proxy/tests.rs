@@ -12,7 +12,7 @@ contexts:
   context: { cluster: a }
 ";
 
-async fn built(core: &Core, holder: &Holder) -> (Arc<Clients>, Arc<ActorClients>) {
+async fn built(core: &Core, holder: &Holder) -> Arc<Clients> {
     let Ok(built) = core.proxy.clients(core, holder).await else {
         panic!("refused");
     };
@@ -34,8 +34,8 @@ async fn an_actor_s_clients_are_built_again_over_rebuilt_clients_of_the_context(
         digest: [0; 32],
         ended: CancellationToken::new(),
     };
-    let (clients, actor) = built(&core, &holder).await;
-    let (_, kept) = built(&core, &holder).await;
+    let actor = built(&core, &holder).await;
+    let kept = built(&core, &holder).await;
     assert!(Arc::ptr_eq(&actor, &kept));
 
     let proxied = ProxyEnv::from_vars(|name| {
@@ -43,7 +43,7 @@ async fn an_actor_s_clients_are_built_again_over_rebuilt_clients_of_the_context(
     });
     core.proxy_env.send_replace(Some(proxied.clone()));
     core.connections.follow_env(&proxied);
-    let (rebuilt, again) = built(&core, &holder).await;
-    assert_ne!(rebuilt.build(), clients.build());
+    let again = built(&core, &holder).await;
+    assert_ne!(again.build(), actor.build());
     assert!(!Arc::ptr_eq(&actor, &again));
 }

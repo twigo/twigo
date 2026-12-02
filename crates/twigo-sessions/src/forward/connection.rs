@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use twigo_ipc::{ErrorCode, IpcError};
-use twigo_kube::client::{Actor, Clients, Permit, Waiting};
+use twigo_kube::client::{Clients, Permit, Waiting};
 use twigo_kube::errors::{Class, classify};
 
 use super::cause::Cause;
@@ -211,7 +211,7 @@ async fn prepare(
     let permit = tokio::select! {
         biased;
         over = link.interrupted() => return Err(over),
-        permit = timeout(PLACE_WAIT, clients.admit_session(Actor::Ui, Some(&waiting))) => {
+        permit = timeout(PLACE_WAIT, clients.admit_session(Some(&waiting))) => {
             permit.map_err(|_| busy())?
         }
     };
@@ -466,7 +466,7 @@ pub(super) async fn probe(
     let _permit = tokio::select! {
         biased;
         over = link.interrupted() => return Err(over),
-        permit = timeout(PLACE_WAIT, clients.admit_session(Actor::Ui, None)) => {
+        permit = timeout(PLACE_WAIT, clients.admit_session(None)) => {
             permit.map_err(|_| busy())?
         }
     };

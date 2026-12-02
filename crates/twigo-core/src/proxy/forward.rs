@@ -15,7 +15,7 @@ use http_body::{Body, Frame, SizeHint};
 use http_body_util::BodyExt;
 use http_body_util::combinators::UnsyncBoxBody;
 use tokio_util::sync::{CancellationToken, DropGuard};
-use twigo_kube::client::{ActorClients, Permit, Proxied};
+use twigo_kube::client::{Clients, Permit, Proxied};
 use twigo_policy::Approval;
 
 use super::refusal::Refusal;
@@ -43,7 +43,7 @@ pub(super) struct Sent {
 pub(super) async fn send(
     holder: &Holder,
     writing: &Writing,
-    actor: &ActorClients,
+    actor: &Clients,
     parts: Parts,
     body: Bytes,
     approval: Option<Approval>,

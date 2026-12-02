@@ -16,7 +16,7 @@ use hyper::body::Incoming;
 use percent_encoding::percent_decode_str;
 use ring::digest::SHA256;
 use twigo_ipc::{BlockReason, Mode};
-use twigo_kube::client::ActorClients;
+use twigo_kube::client::Clients;
 use twigo_policy::{Actor, Approval, Attributes};
 
 use super::forward::{BODY_LIMIT, ProxyBody};
@@ -76,7 +76,7 @@ async fn serve(
         read(body).await?
     };
 
-    let (clients, actor) = core.proxy.clients(core, &holder).await?;
+    let actor = core.proxy.clients(core, &holder).await?;
     let attributes = tokio::select! {
         biased;
         () = holder.ended.cancelled() => return Err(Refusal::revoked()),
@@ -90,7 +90,6 @@ async fn serve(
             let upgrade = Upgrade {
                 holder: &holder,
                 writing,
-                clients: &clients,
                 actor: &actor,
                 ends,
                 reach,
@@ -247,7 +246,7 @@ struct Decided<'a> {
 async fn decide<'a>(
     core: &'a Core,
     holder: &Holder,
-    actor: &ActorClients,
+    actor: &Clients,
     attributes: &Attributes,
     parts: &Parts,
     body: &Bytes,

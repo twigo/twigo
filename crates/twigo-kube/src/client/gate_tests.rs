@@ -290,11 +290,12 @@ async fn the_sessions_budget_is_shared_by_every_actor() {
         ..Budgets::default()
     };
     let clients = server.clients(budgets, Policy::open().gate("c", Actor::Ui));
-    let held = clients.admit_session(Actor::Ui, None).await;
-    assert!(clients.try_admit(Class::Session, Actor::Terminal).is_none());
+    let terminal = clients.actor(Actor::Terminal).unwrap();
+    let held = clients.admit_session(None).await;
+    assert!(terminal.try_admit(Class::Session).is_none());
     assert_eq!(clients.usage().borrow().sessions.held, 1);
     drop(held);
-    assert!(clients.try_admit(Class::Session, Actor::Terminal).is_some());
+    assert!(terminal.try_admit(Class::Session).is_some());
 }
 
 #[tokio::test]

@@ -14,7 +14,7 @@ use kube::api::TerminalSize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, SimplexStream, WriteHalf, simplex};
 use tokio::time::advance;
 use twigo_ipc::{ErrorCode, ErrorKind, ShellEnd, ShellEvent};
-use twigo_kube::client::{Actor, Budgets, Clients, Pipe};
+use twigo_kube::client::{Budgets, Clients, Pipe};
 
 use super::connect::{Connect, Connected};
 use super::{Frame, Join, Session, Spec};
@@ -816,7 +816,7 @@ async fn a_wake_while_queued_leaves_the_session_to_connect_when_a_place_frees() 
     };
     let (to, _process) = connected(true);
     let harness = parked(true, budgets, Ok(to));
-    let place = harness.clients.admit_session(Actor::Ui, None).await;
+    let place = harness.clients.admit_session(None).await;
     harness.open(80, 24);
     settle().await;
     assert_eq!(harness.events(), vec![ShellEvent::Queued]);

@@ -18,7 +18,7 @@ use tokio::sync::watch;
 use tokio_util::io::ReaderStream;
 use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent};
-use twigo_kube::client::{Actor, Clients, Waiting};
+use twigo_kube::client::{Clients, Waiting};
 use twigo_panic::contain;
 
 use crate::console::{Ask, Commands, Handle, Heard, Out, Source, pump};
@@ -197,7 +197,7 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
         queued.send_replace(is);
     }));
     let _permit = {
-        let admit = clients.admit_session(Actor::Ui, Some(&told));
+        let admit = clients.admit_session(Some(&told));
         let mut admit = std::pin::pin!(admit);
         loop {
             tokio::select! {
