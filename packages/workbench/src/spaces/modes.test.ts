@@ -224,6 +224,24 @@ test("context keys follow the mode and an unlock", async () => {
   expect(key("context.readOnly")).toBe(false);
 });
 
+test("the relock the core sends by itself reaches the context keys", async () => {
+  const fake = protecting();
+  const workbench = await testWorkbench(fake);
+  const { keys, commands } = workbench;
+  const key = (name: string) => keys.lookup(null)(name);
+  await act(() => Promise.resolve());
+  const asked = commands.execute(UNLOCK_CONTEXT, keys.lookup(null));
+  await confirmAsking(workbench);
+  await act(() => asked);
+  unlock(fake);
+  expect(key("context.unlocked")).toBe(true);
+  act(() => {
+    fake.contexts(PRODUCTION);
+  });
+  expect(key("context.unlocked")).toBe(false);
+  expect(key("context.readOnly")).toBe(true);
+});
+
 test("unlocking and relocking follow enablement, whatever the mode", async () => {
   const fake = protecting();
   const workbench = await testWorkbench(fake);
