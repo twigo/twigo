@@ -1,5 +1,12 @@
 import { afterAll, beforeAll } from "vitest";
-import type { Backend, OpenShell, ShellMessage } from "@twigo/protocol";
+import type {
+  Backend,
+  OpenShell,
+  ShellEnd,
+  ShellMessage,
+  TerminalKind,
+} from "@twigo/protocol";
+import type { FakeBackend, Opened } from "@twigo/protocol/testing";
 import type { ShellTerminal } from "../src/xterm/terminal";
 
 /** jsdom lays nothing out, so xterm measures a cell as 0 by 0 and never fits: every element is 256 by 16, which makes a cell 8 by 16. */
@@ -84,4 +91,46 @@ export function ctrlC(target: Element): void {
   });
   Object.defineProperty(event, "keyCode", { value: 67 });
   target.dispatchEvent(event);
+}
+
+export const KUBECONFIG: TerminalKind = { kind: "kubeconfig" };
+export const PROXY: TerminalKind = { kind: "proxy", why: "mode" };
+
+/**
+ * The terminals the core makes on `fake`: each `terminal_create` answers a
+ * session of the next number, of the kind `kind` says now, running `shell`,
+ * and each `shell_open` runs and prints its prompt. `shell(n)` is the stream
+ * of the n-th session, which the test says the shell's output down.
+ */
+export function terminals(
+  fake: FakeBackend,
+  shell = "zsh",
+  prompt = "you@mac ~ % ",
+) {
+  let ids = 0;
+  const own = {
+    kind: (_context: string): TerminalKind => KUBECONFIG,
+    shell: (n: number): Opened<"shell_open"> => {
+      const found = fake.streams("shell_open")[n - 1];
+      if (!found) throw new Error(`no shell ${String(n)} was opened`);
+      return found;
+    },
+    end: (n: number, end: ShellEnd) => {
+      own.shell(n).push({ state: "ended", end });
+    },
+  };
+  fake.reply("terminal_create", ({ context }) => ({
+    id: ++ids,
+    kind: own.kind(context),
+    shell,
+    kubeconfigKept: shell !== "sh",
+  }));
+  fake.reply("shell_open", (_open, stream) => {
+    queueMicrotask(() => {
+      stream.push({ state: "running" });
+      stream.push(prompt);
+    });
+    return null;
+  });
+  return own;
 }

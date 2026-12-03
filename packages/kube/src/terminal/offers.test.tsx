@@ -13,13 +13,13 @@ import {
   type KubeconfigOffer,
   type KubeconfigOfferEvent,
 } from "@twigo/protocol";
-import { createMockBackend, OFFER_AFTER_MS } from "@twigo/protocol/testing";
+import { context, createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { Toaster } from "@twigo/ui";
 import { WorkbenchView, type Workbench } from "@twigo/workbench";
-import { testWorkbench } from "@twigo/workbench/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { withTerminalLayout } from "../../test/terminal";
+import { terminals, withTerminalLayout } from "../../test/terminal";
 import { terminalUri } from "../uri";
 import { KubeconfigOffers } from "./offers";
 import { presentOffers } from "./presentOffers";
@@ -295,15 +295,15 @@ test("a move the core refuses as a conflict is reported though the core withdrew
 interface Mounted {
   readonly workbench: Workbench;
   readonly tabs: TerminalTabs;
-  readonly backend: Backend;
+  readonly fake: FakeBackend;
+  readonly create: () => Promise<void>;
 }
 
-async function mounted(
-  space = "dev",
-  backend: Backend = createMockBackend("terminalOffer"),
-): Promise<Mounted & { create: () => Promise<void> }> {
-  const scenario = "terminalOffer";
-  const workbench = await testWorkbench(scenario, backend, "mac");
+async function mounted(space = "dev"): Promise<Mounted> {
+  const fake = createFake();
+  fake.contexts(context("dev"));
+  terminals(fake);
+  const workbench = await testWorkbench(fake);
   const tabs = createTerminalTabs(workbench);
   registerTerminals(
     workbench,
@@ -319,7 +319,7 @@ async function mounted(
   return {
     workbench,
     tabs,
-    backend,
+    fake,
     create: async () => {
       const run = workbench.commands.execute(
         "k8s.terminal.new",
@@ -331,18 +331,17 @@ async function mounted(
   };
 }
 
-function leave(backend: Backend) {
+async function told(fake: FakeBackend, event: KubeconfigOfferEvent) {
+  act(() => {
+    fake.stream("kubeconfig_offers_watch").push(event);
+  });
+  await settle(4);
+}
+
+async function offered(fake: FakeBackend, made: KubeconfigOffer) {
+  await told(fake, { event: "offered", offer: made });
   withdrawals.push(async () => {
-    for (const id of [1, 2]) {
-      await backend
-        .invoke("kubeconfig_offer_answer", {
-          id,
-          revision: 0,
-          answer: "dismiss",
-        })
-        .catch(() => undefined);
-    }
-    await settle(4);
+    await told(fake, { event: "withdrawn", id: made.id });
   });
 }
 
@@ -374,12 +373,29 @@ async function later(ms: number) {
   await settle(2);
 }
 
+const TWO = [`${ARN}/prod-eu-2`, `${ARN}/prod-eu-3`];
+const WITH_LEFT_OUT = offer(1, {
+  contexts: TWO,
+  clusters: TWO,
+  users: TWO,
+  leftOut: {
+    contexts: [`${ARN}/prod-eu-3`],
+    clusters: [`${ARN}/prod-eu-3`],
+    users: [`${ARN}/prod-eu-3`],
+  },
+});
+const ONE = offer(2, {
+  contexts: [`${ARN}/prod-eu-4`],
+  clusters: [`${ARN}/prod-eu-4`],
+  users: [`${ARN}/prod-eu-4`],
+});
+
 test("an offer comes as a toast that says what came, one line per name with the kinds it names, and the reason a move leaves one out once, and stays until it is answered", async () => {
-  const { backend, create } = await mounted();
-  const invoke = vi.spyOn(backend, "invoke");
+  const { fake, create } = await mounted();
+  fake.reply("kubeconfig_offer_answer", null);
   await create();
   expect(live()).toEqual([]);
-  await later(OFFER_AFTER_MS);
+  await offered(fake, WITH_LEFT_OUT);
   const [toast, ...more] = live();
   expect(more).toEqual([]);
   expect(toast).toContain(FIRST);
@@ -399,46 +415,24 @@ test("an offer comes as a toast that says what came, one line per name with the 
 
   fireEvent.click(toastButton("Move to ~/.kube/config"));
   await settle(4);
-  expect(
-    invoke.mock.calls.find(
-      ([command]) => command === "kubeconfig_offer_answer",
-    )?.[1],
-  ).toEqual({ id: 1, revision: 0, answer: "move" });
+  expect(fake.requests("kubeconfig_offer_answer")).toEqual([
+    { id: 1, revision: 0, answer: "move" },
+  ]);
   expect(live()).toEqual([]);
 });
 
 test("an offer of more than four names shows four and a button that says how many more, whose tooltip holds every name", async () => {
-  const core = fakeCore();
-  const mock = createMockBackend("terminalOffer");
-  await mounted("dev", {
-    invoke: (command, request) =>
-      command === "kubeconfig_offer_answer"
-        ? core.backend.invoke(command, request)
-        : mock.invoke(command, request),
-    subscribe: (command, request, onMessage) =>
-      command === "kubeconfig_offers_watch"
-        ? core.backend.subscribe(command, request, onMessage)
-        : mock.subscribe(command, request, onMessage),
-  });
-  core.answerWatch([]);
-  await settle(4);
+  const { fake } = await mounted();
   const names = ["a", "b", "c", "d", "e", "f"].map((n) => `${ARN}/${n}`);
-  act(() => {
-    core.send({
-      event: "offered",
-      offer: offer(7, {
-        contexts: names,
-        clusters: names,
-        users: names,
-        leftOut: { contexts: [], clusters: [], users: [`${ARN}/f`] },
-      }),
-    });
-  });
-  await settle(4);
-  withdrawals.push(async () => {
-    core.send({ event: "withdrawn", id: 7 });
-    await settle(4);
-  });
+  await offered(
+    fake,
+    offer(7, {
+      contexts: names,
+      clusters: names,
+      users: names,
+      leftOut: { contexts: [], clusters: [], users: [`${ARN}/f`] },
+    }),
+  );
   const [toast] = live();
   for (const shown of names.slice(0, 4)) expect(toast).toContain(shown);
   for (const hidden of names.slice(4)) expect(toast).not.toContain(hidden);
@@ -453,9 +447,9 @@ test("an offer of more than four names shows four and a button that says how man
 });
 
 test("a name is written whole, with a break point after each of its colons and slashes", async () => {
-  const { backend, create } = await mounted();
+  const { fake, create } = await mounted();
   await create();
-  await later(OFFER_AFTER_MS);
+  await offered(fake, WITH_LEFT_OUT);
   const name = document.querySelector<HTMLElement>("[data-sonner-toast] code");
   expect(name?.textContent).toBe(`${ARN}/prod-eu-2`);
   expect(name?.querySelectorAll("wbr")).toHaveLength(6);
@@ -472,27 +466,25 @@ test("a name is written whole, with a break point after each of its colons and s
     "cluster/",
     "prod-eu-2",
   ]);
-  leave(backend);
 });
 
 test("the second offer comes once the first is answered, and Dismiss answers it so", async () => {
-  const { backend, create } = await mounted();
-  const invoke = vi.spyOn(backend, "invoke");
+  const { fake, create } = await mounted();
+  fake.reply("kubeconfig_offer_answer", null);
   await create();
-  await later(OFFER_AFTER_MS);
+  await offered(fake, WITH_LEFT_OUT);
   fireEvent.click(toastButton("Dismiss"));
-  await later(OFFER_AFTER_MS);
+  await settle(4);
+  await told(fake, { event: "withdrawn", id: 1 });
+  await offered(fake, ONE);
+  await later(50);
   const [toast, ...more] = live();
   expect(more).toEqual([]);
   expect(toast).toContain(SECOND);
   expect(toast).not.toContain("Left out");
   fireEvent.click(toastButton("Dismiss"));
   await settle(4);
-  expect(
-    invoke.mock.calls
-      .filter(([command]) => command === "kubeconfig_offer_answer")
-      .map(([, request]) => request),
-  ).toEqual([
+  expect(fake.requests("kubeconfig_offer_answer")).toEqual([
     { id: 1, revision: 0, answer: "dismiss" },
     { id: 2, revision: 0, answer: "dismiss" },
   ]);
@@ -500,65 +492,34 @@ test("the second offer comes once the first is answered, and Dismiss answers it 
 });
 
 test("an offer withdrawn by the core takes its toast down", async () => {
-  const { backend, create } = await mounted();
+  const { fake, create } = await mounted();
   await create();
-  await later(OFFER_AFTER_MS);
+  await offered(fake, WITH_LEFT_OUT);
   expect(live()).toHaveLength(1);
-  await act(() =>
-    backend.invoke("kubeconfig_offer_answer", {
-      id: 1,
-      revision: 0,
-      answer: "dismiss",
-    }),
-  );
-  await settle(4);
+  await told(fake, { event: "withdrawn", id: 1 });
   expect(live()).toEqual([]);
-  leave(backend);
 });
 
 test("an offer replaced by the core shows its new words in the same toast", async () => {
-  const core = fakeCore();
-  const mock = createMockBackend("terminalOffer");
-  await mounted("dev", {
-    invoke: (command, request) =>
-      command === "kubeconfig_offer_answer"
-        ? core.backend.invoke(command, request)
-        : mock.invoke(command, request),
-    subscribe: (command, request, onMessage) =>
-      command === "kubeconfig_offers_watch"
-        ? core.backend.subscribe(command, request, onMessage)
-        : mock.subscribe(command, request, onMessage),
-  });
-  core.answerWatch([]);
-  await settle(4);
-  act(() => {
-    core.send({ event: "offered", offer: offer(7) });
-  });
-  await settle(4);
+  const { fake } = await mounted();
+  await offered(fake, offer(7));
   expect(live()).toHaveLength(1);
   expect(live()[0]).toContain(
     "Terminal 1 in dev added a context, a cluster and a user",
   );
-  act(() => {
-    core.send({
-      event: "offered",
-      offer: offer(7, { users: [`${ARN}/a`, `${ARN}/b`] }),
-    });
+  await told(fake, {
+    event: "offered",
+    offer: offer(7, { users: [`${ARN}/a`, `${ARN}/b`] }),
   });
-  await settle(4);
   expect(live()).toHaveLength(1);
   expect(live()[0]).toContain("a context, a cluster and 2 users");
-  withdrawals.push(async () => {
-    core.send({ event: "withdrawn", id: 7 });
-    await settle(4);
-  });
 });
 
 test("an offer outlives the tab it came from, and still moves", async () => {
-  const { workbench, backend, create } = await mounted();
-  const invoke = vi.spyOn(backend, "invoke");
+  const { workbench, fake, create } = await mounted();
+  fake.reply("kubeconfig_offer_answer", null);
   await create();
-  await later(OFFER_AFTER_MS);
+  await offered(fake, WITH_LEFT_OUT);
   act(() => {
     workbench.editors.close(terminalUri({ space: "dev", n: 1 }));
   });
@@ -566,9 +527,7 @@ test("an offer outlives the tab it came from, and still moves", async () => {
   expect(live()).toHaveLength(1);
   fireEvent.click(toastButton("Move to ~/.kube/config"));
   await settle(4);
-  expect(
-    invoke.mock.calls.find(
-      ([command]) => command === "kubeconfig_offer_answer",
-    )?.[1],
-  ).toEqual({ id: 1, revision: 0, answer: "move" });
+  expect(fake.requests("kubeconfig_offer_answer")).toEqual([
+    { id: 1, revision: 0, answer: "move" },
+  ]);
 });
