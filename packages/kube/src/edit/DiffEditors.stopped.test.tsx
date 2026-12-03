@@ -11,6 +11,7 @@ import { createFake, objectBatch, OBJECTS } from "@twigo/protocol/testing";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { carriesCode, inWorkbench } from "@twigo/workbench/testing";
 import { Discovery } from "../discovery";
+import { settle } from "../../test/workbench";
 import { diffUri } from "../uri";
 import { DiffEditor } from "./DiffEditors";
 import { createEdits } from "./services";
@@ -69,7 +70,10 @@ async function stopped(uri: string, before = false) {
     <DiffEditor uri={uri} edits={edits} discovery={new Discovery(workbench)} />,
     { wrapper: inWorkbench(workbench) },
   );
-  if (!before) await screen.findByTestId("diff");
+  if (!before) {
+    await screen.findByTestId("diff");
+    await settle(1);
+  }
   return {
     opened: () => fake.streams("object_open").length,
     end: () => {
@@ -137,7 +141,9 @@ test("a comparison of objects stopped before their manifests came offers one Reo
     true,
   );
   expect(await screen.findByText("Nothing to compare")).toBeTruthy();
-  expect(screen.getAllByText(/Twigo hit an internal error/)).toHaveLength(2);
+  await vi.waitFor(() => {
+    expect(screen.getAllByText(/Twigo hit an internal error/)).toHaveLength(2);
+  });
   expect(screen.getAllByRole("button", { name: "Reopen" })).toHaveLength(1);
   expect(screen.getAllByRole("button", { name: "Report…" })).toHaveLength(1);
 });
