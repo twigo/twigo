@@ -15,7 +15,7 @@ pub type Outbox = Box<dyn FnMut(Frame) -> bool + Send>;
 /// the page still takes messages; once it does not, the core sends no more.
 pub struct Sink<M> {
     command: &'static str,
-    outbox: Option<Outbox>,
+    outbox: Outbox,
     message: PhantomData<fn(M)>,
 }
 
@@ -23,26 +23,20 @@ impl<M: Message> Sink<M> {
     pub(crate) fn new(command: &'static str, outbox: Outbox) -> Self {
         Self {
             command,
-            outbox: Some(outbox),
+            outbox,
             message: PhantomData,
         }
     }
 
-    /// The sink of a command with no channel.
+    /// The sink of a command with no channel, whose message has no value to
+    /// send.
     pub(crate) fn none(command: &'static str) -> Self {
-        Self {
-            command,
-            outbox: None,
-            message: PhantomData,
-        }
+        Self::new(command, Box::new(|_| false))
     }
 
     pub fn send(&mut self, message: M) -> bool {
-        let Some(outbox) = &mut self.outbox else {
-            return false;
-        };
         match message.frame() {
-            Ok(frame) => outbox(frame),
+            Ok(frame) => (self.outbox)(frame),
             Err(error) => {
                 tracing::debug!(command = self.command, %error, "could not frame a message");
                 false
