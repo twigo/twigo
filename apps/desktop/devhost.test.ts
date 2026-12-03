@@ -81,7 +81,7 @@ beforeEach(() => {
   vi.stubEnv("TWIGO_KUBECONFIG", "/kind.yaml");
   vi.stubEnv("TWIGO_LAYOUT", "");
   vi.stubEnv("TWIGO_DEVHOST_TOKEN", undefined);
-  vi.stubEnv("TWIGO_HOST_FEATURES", "");
+  vi.stubEnv("TWIGO_DEVHOST_FEATURES", "");
   processListeners = [];
   const once = process.once.bind(process);
   const off = process.off.bind(process);
@@ -164,8 +164,8 @@ test("TWIGO_LAYOUT is passed on as --layout, and each start has a token of its o
   );
 });
 
-test("TWIGO_HOST_FEATURES is passed on as cargo's --features, ahead of the host's own arguments", async () => {
-  vi.stubEnv("TWIGO_HOST_FEATURES", "inject");
+test("TWIGO_DEVHOST_FEATURES is passed on as cargo's --features, ahead of the host's own arguments", async () => {
+  vi.stubEnv("TWIGO_DEVHOST_FEATURES", "inject");
   vi.stubEnv("TWIGO_LAYOUT", "dvorak");
   await started();
   expect(spawned().args).toEqual([

@@ -428,10 +428,10 @@ Undo: `k apply -f $TWIGO_BENCH_DIR/$name/metrics-server.yaml` and `k wait --for=
 
 ## A panic
 
-The host builds with the `inject` feature when `TWIGO_HOST_FEATURES` names it, and `TWIGO_PANIC` names the duty or item that panics each time it runs ([panics](decisions/panics.md)):
+The host builds with the `inject` feature when `TWIGO_DEVHOST_FEATURES` names it, and `TWIGO_PANIC` names the duty or item that panics each time it runs ([panics](decisions/panics.md)):
 
 ```sh
-TWIGO_HOST_FEATURES=inject TWIGO_PANIC="list settle" pnpm --filter @twigo/desktop browser
+TWIGO_DEVHOST_FEATURES=inject TWIGO_PANIC="list settle" pnpm --filter @twigo/desktop browser
 ```
 
 Cargo builds the host with the feature before it starts.
