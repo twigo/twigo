@@ -53,8 +53,11 @@ function listening(child: Child, logger: Reporter): Promise<string> {
 /**
  * Starts the development host for `vite --mode browser`, so that the page
  * runs on the real core: a child that holds the core behind a WebSocket on
- * loopback, of which `virtual:twigo-host` carries the address and the token
- * the page connects with. The child lives as long as the server does.
+ * loopback, of which `virtual:twigo-host` carries the address. The token the
+ * page connects with is in the fragment of the URL the server prints, which
+ * a browser never sends, so nothing Vite serves holds it: it is the run's
+ * `TWIGO_DEVHOST_TOKEN` when that is set, else one made here. The child
+ * lives as long as the server does.
  */
 export function twigoHost({
   repository,
@@ -65,26 +68,29 @@ export function twigoHost({
   /** The port the page is served on, the only origin the host accepts. */
   port: number;
 }) {
-  let host: { url: string; token: string } | undefined;
+  let host: { url: string } | undefined;
   return {
     name: "twigo-host",
     apply: (_config, { command, mode }) =>
       command === "serve" && mode === "browser",
-    async configureServer({
-      config: { logger },
-      httpServer,
-    }: {
+    async configureServer(server: {
       config: { logger: Reporter };
       httpServer: {
         once(event: "close", listener: () => void): unknown;
       } | null;
+      printUrls: () => void;
     }) {
+      const {
+        config: { logger },
+        httpServer,
+      } = server;
       if (!process.env.TWIGO_KUBECONFIG)
         throw new Error(
           "TWIGO_KUBECONFIG is not set: point it at the kubeconfig of a kind or kwok cluster, " +
             "as in TWIGO_KUBECONFIG=<kubeconfig> pnpm --filter @twigo/desktop browser.",
         );
-      const token = randomBytes(32).toString("hex");
+      const token =
+        process.env.TWIGO_DEVHOST_TOKEN ?? randomBytes(32).toString("hex");
       const layout = process.env.TWIGO_LAYOUT;
       const child = spawn(
         "cargo",
@@ -111,7 +117,14 @@ export function twigoHost({
         process.off("exit", stop);
         stop();
       });
-      host = { url: await listening(child, logger), token };
+      host = { url: await listening(child, logger) };
+      const printed = server.printUrls;
+      server.printUrls = () => {
+        printed();
+        logger.info(
+          `  ➜  Twigo:   http://localhost:${String(port)}/#token=${token}`,
+        );
+      };
     },
     resolveId(id: string) {
       return id === VIRTUAL ? RESOLVED : undefined;

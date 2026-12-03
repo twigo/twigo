@@ -34,7 +34,9 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   - What the host writes waits in a queue of 64 MiB at most, and an overflow closes the connection rather than drop a frame.
   - A frame the host cannot read closes the connection with 1008.
 - `pnpm --filter @twigo/desktop browser` runs Vite in its `browser` mode.
-  Its plugin starts the host and hands the page the host's address and token through `virtual:twigo-host`, and the host stops with Vite.
+  Its plugin starts the host and hands the page the host's address through `virtual:twigo-host`, and the host stops with Vite.
+  The token goes in the fragment of the page's URL, which the plugin prints and a browser never sends to a server, so nothing Vite serves holds it.
+  A page opened without it says so and how to get the URL.
   A page in a browser outside that mode, or a production build, refuses to start.
 - Component tests script `createFake` of `@twigo/protocol/testing`.
   - A reply is a value the test gives, or a function of the request that the test writes.
@@ -63,7 +65,8 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
 - What it gives up: the OS's keyboard layout, which needs the main thread and a display, and native dialogs.
 - Browsers send `Origin` on a WebSocket handshake and apply no CORS to it.
   Without the origin check, any site the person visited could open a page with the UI's authority, a local shell among it.
-  The token keeps out other users of the machine and other pages of the same origin.
+  The token keeps out other users of the machine and other pages of the same origin, since only the URL that the plugin prints carries it, in a fragment that no server sees.
+  Were it in a module Vite serves, any process on loopback could read it and forge an origin.
   A rebinding page's origin is the attacker's, so the origin check stops DNS rebinding too, and the `Host` check is a second guard against it.
 - A socket keeps its order and never resends, so Tauri's guard against a command sent twice after a reload is the shell's alone.
   A connection's life is the page's, so the host needs no page ids.

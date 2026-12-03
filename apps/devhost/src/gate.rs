@@ -3,7 +3,9 @@
 //! WebSocket handshake and apply no CORS to it, so without the check any site
 //! the person visits could open a page with the UI's authority, a local shell
 //! among it; the token keeps out other users of this machine and other pages
-//! of the same origin.
+//! of the same origin, since only the URL the person's terminal shows
+//! carries it, in a fragment that a browser sends to no server, and nothing
+//! the page's server serves holds it.
 
 use subtle::{Choice, ConstantTimeEq};
 use tokio_tungstenite::tungstenite::handshake::server::{

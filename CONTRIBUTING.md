@@ -23,7 +23,7 @@ Only that kubeconfig's `kind-*` and `kwok-*` contexts are served.
 TWIGO_KUBECONFIG=<kind kubeconfig> pnpm --filter @twigo/desktop browser
 ```
 
-The command starts the development host, `twigo-devhost`, and serves the page at http://localhost:1431/ ([decision](docs/decisions/dev-host.md)).
+The command starts the development host, `twigo-devhost`, serves the page at http://localhost:1431/ and prints the URL to open it with, which carries the run's token after its `#` ([decision](docs/decisions/dev-host.md)).
 
 ## Before opening a PR
 

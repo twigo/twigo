@@ -288,7 +288,7 @@ It keeps its state, log, cache and policy file in a directory of its own, which 
 The core starts with the network watch, as in the app, which needs no display: on Linux, in a container with no system bus, it warns that logind's sleep signal is out of reach and still sees the network change (Ubuntu 26.04 in Docker, 2026-12-03).
 SIGINT and SIGTERM end the sessions and write the state, and the fatal path logs why, fails closed, says it on stderr and exits with 1, as there is no window to ask in.
 The handshake answers 403, before the upgrade, to a Host other than `127.0.0.1:<port>` or `localhost:<port>`, to an Origin that is not one of the page's, or none, and to a `Sec-WebSocket-Protocol` that does not offer both `twigo` and `token.<the token>`, which it compares in constant time and never logs.
-Browsers send `Origin` on every WebSocket handshake and apply no CORS to it, so without the check any site the person visits could open a page with the UI's authority, a local shell among it; the token keeps out the other users of the machine.
+Browsers send `Origin` on every WebSocket handshake and apply no CORS to it, so without the check any site the person visits could open a page with the UI's authority, a local shell among it; the token keeps out the other users of the machine, since only the URL that the browser mode prints for the page carries it, in a fragment that a browser never sends to a server, and nothing Vite serves holds it.
 A connection is a page, `browser-<n>`, which has the focus while the connection lasts and ends as it closes.
 A WebSocket delivers in order and never sends a message twice, so no `page_id`, page header or send number crosses it.
 The wire is text frames of JSON, but for a terminal's output:
@@ -3125,7 +3125,7 @@ Their plans read the objects and what the garbage collector takes with them (eve
   Tier-2 frames' `twigo-ext:` joins the handler when it joins the CSP's `frame-src`, since the handler sees every frame's navigation.
 - **The development transport.**
   `apps/desktop/src/main.tsx` imports the socket backend only under `import.meta.env.DEV` and `import.meta.env.MODE === "browser"`, which Vite replaces with constants, so a release bundle holds no socket backend, no `token.` protocol and no `virtual:twigo-host`, as `release.test.ts` holds.
-  A release page that is not inside Tauri shows the start-up failure and no workbench.
+  A release page that is not inside Tauri shows the start-up failure and no workbench, and a page in the browser mode whose URL has no token says so and how to get the URL.
 - **Monaco's sanitizer.**
   monaco-editor 0.58.0 carries its own DOMPurify, which `apps/desktop/vite.config.ts` replaces with the npm package in the build and in the dev server's pre-bundle, so the package's updates and advisories reach it.
 - **Secrets in the webview.**

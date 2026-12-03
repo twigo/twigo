@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
-import { HOME, makeHome, TMP } from "./smoke/host.ts";
+import { HOME, makeHome, TMP, TOKEN } from "./smoke/host.ts";
 
 const kubeconfig = process.env.TWIGO_KUBECONFIG;
 if (!kubeconfig)
@@ -44,6 +44,7 @@ export default defineConfig({
     gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
     env: {
       TWIGO_KUBECONFIG: kubeconfig,
+      TWIGO_DEVHOST_TOKEN: TOKEN,
       HOME,
       TMPDIR: TMP,
       CARGO_HOME: process.env.CARGO_HOME ?? join(homedir(), ".cargo"),

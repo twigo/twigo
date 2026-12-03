@@ -32,7 +32,9 @@ const HOW_TO_START =
 const hosted =
   import.meta.env.DEV && import.meta.env.MODE === "browser" && !isTauri();
 
-async function hostedBackend(onClose: () => void): Promise<Backend> {
+async function hostedBackend(
+  onClose: () => void,
+): Promise<Backend | undefined> {
   const { developmentBackend } = await import("./developmentHost");
   return developmentBackend(onClose);
 }
@@ -54,8 +56,11 @@ async function start(backend: Backend) {
 }
 
 let app: Root | undefined;
+let diagnostics: ReturnType<typeof logWebviewErrors> | undefined;
 const show = (view: ReactNode) => {
-  (app ??= createRoot(root, log.root)).render(<StrictMode>{view}</StrictMode>);
+  (app ??= createRoot(root, diagnostics?.root)).render(
+    <StrictMode>{view}</StrictMode>,
+  );
 };
 
 const backend = hosted
@@ -72,11 +77,24 @@ const backend = hosted
       );
     })
   : createTauriBackend();
-const log = logWebviewErrors(backend);
-
-show(
-  await start(backend).catch((error: unknown) => {
-    log.caught("start", error);
-    return <StartupFailure error={toIpcError(error)} />;
-  }),
-);
+if (backend) {
+  diagnostics = logWebviewErrors(backend);
+  const { caught } = diagnostics;
+  show(
+    await start(backend).catch((error: unknown) => {
+      caught("start", error);
+      return <StartupFailure error={toIpcError(error)} />;
+    }),
+  );
+} else {
+  show(
+    <StartupFailure
+      error={
+        new IpcError(
+          "internal.ipc",
+          `This page was opened without the development host's token, which the URL carries after its #. Run ${HOW_TO_START} and open the URL it prints.`,
+        )
+      }
+    />,
+  );
+}

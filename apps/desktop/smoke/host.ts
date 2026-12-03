@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { cpSync, globSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -8,6 +9,15 @@ import { basename, dirname, join } from "node:path";
  */
 export const HOME = join(tmpdir(), "twigo-smoke");
 export const TMP = join(HOME, "tmp");
+
+/**
+ * The run's token, which the page opens with in its URL's fragment and the
+ * browser mode takes from its environment. The config makes it, and the
+ * workers, which load the config again, find it in their environment.
+ */
+export const TOKEN =
+  process.env.TWIGO_DEVHOST_TOKEN ?? randomBytes(32).toString("hex");
+process.env.TWIGO_DEVHOST_TOKEN = TOKEN;
 
 const KEPT = join(import.meta.dirname, "..", "test-results", "host");
 

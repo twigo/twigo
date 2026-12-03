@@ -39,7 +39,7 @@ function plugin() {
 
 function serve() {
   const httpServer = new EventEmitter();
-  return { httpServer, config: { logger } };
+  return { httpServer, config: { logger }, printUrls: vi.fn() };
 }
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
@@ -70,6 +70,7 @@ beforeEach(() => {
   logger.error.mockReset();
   vi.stubEnv("TWIGO_KUBECONFIG", "/kind.yaml");
   vi.stubEnv("TWIGO_LAYOUT", "");
+  vi.stubEnv("TWIGO_DEVHOST_TOKEN", undefined);
   processListeners = [];
   const once = process.once.bind(process);
   const off = process.off.bind(process);
@@ -148,7 +149,7 @@ test("TWIGO_LAYOUT is passed on as --layout, and each start has a token of its o
   );
 });
 
-test("the server waits for the host's line, and the page gets its address and the token from virtual:twigo-host", async () => {
+test("the server waits for the host's line, and the page gets only its address from virtual:twigo-host", async () => {
   const host = plugin();
   expect(host.resolveId("virtual:twigo-host")).toBe("\0virtual:twigo-host");
   expect(host.resolveId("react")).toBeUndefined();
@@ -163,10 +164,45 @@ test("the server waits for the host's line, and the page gets its address and th
   child.say(LISTENING);
   await starting;
   const { env } = spawned();
-  expect(host.load("\0virtual:twigo-host")).toBe(
-    `export default {"url":"ws://127.0.0.1:43210","token":"${env.TWIGO_DEVHOST_TOKEN ?? ""}"};`,
-  );
+  const served = host.load("\0virtual:twigo-host");
+  expect(served).toBe('export default {"url":"ws://127.0.0.1:43210"};');
+  expect(served).not.toContain(env.TWIGO_DEVHOST_TOKEN ?? "");
   expect(host.load("react")).toBeUndefined();
+});
+
+test("the URL it prints for the page carries the host's token in its fragment, after Vite's own", async () => {
+  const server = serve();
+  const printed = server.printUrls;
+  await started(server);
+  logger.info.mockClear();
+
+  server.printUrls();
+
+  const { env } = spawned();
+  expect(printed).toHaveBeenCalledTimes(1);
+  expect(logger.info).toHaveBeenCalledTimes(1);
+  expect(printed.mock.invocationCallOrder[0]).toBeLessThan(
+    logger.info.mock.invocationCallOrder[0] ?? 0,
+  );
+  expect(logger.info).toHaveBeenCalledWith(
+    expect.stringContaining(
+      `http://localhost:1431/#token=${env.TWIGO_DEVHOST_TOKEN ?? ""}`,
+    ),
+  );
+});
+
+test("a token it is given is the one the host gets and the page's URL carries", async () => {
+  const given = "ab".repeat(32);
+  vi.stubEnv("TWIGO_DEVHOST_TOKEN", given);
+  const server = serve();
+  await started(server);
+  logger.info.mockClear();
+  server.printUrls();
+
+  expect(spawned().env.TWIGO_DEVHOST_TOKEN).toBe(given);
+  expect(logger.info).toHaveBeenCalledWith(
+    expect.stringContaining(`#token=${given}`),
+  );
 });
 
 test("the host's other output goes to Vite's logger, held lines first", async () => {

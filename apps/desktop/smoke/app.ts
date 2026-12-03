@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base, type Page } from "@playwright/test";
+import { TOKEN } from "./host.ts";
 
 export const NAMESPACE = "twigo-smoke";
 
@@ -76,7 +77,7 @@ export const test = base.extend({
     page.on("console", (message) => {
       if (message.type() === "error") errors.push(`console: ${message.text()}`);
     });
-    await page.goto("/");
+    await page.goto(`/#token=${TOKEN}`);
     const started = page
       .getByRole("contentinfo")
       .getByRole("status", { name: /Kubernetes v/ });
