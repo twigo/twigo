@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { IpcError } from "./error";
 import type { Frames } from "./frames";
 import type { SubscriptionId, ViewState } from "./generated";
-import { drivenFrames } from "./mock/testing";
+import { drivenFrames } from "./testing/frames";
 import { Stream, type Ask, type StreamCalls } from "./stream";
 
 interface Batch {

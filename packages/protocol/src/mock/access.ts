@@ -16,7 +16,7 @@ import {
   KUBECONFIG_TYPES,
   MARKED,
 } from "./fixtures";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 
 const UNLOCK_MS = 15 * 60 * 1000;
 const POLICY_FILE = "/Library/Application Support/Twigo/policy.json";

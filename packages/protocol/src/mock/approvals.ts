@@ -9,7 +9,7 @@ import type {
 import type { MockAccess } from "./access";
 import { side } from "./edits";
 import { recordedManifest } from "./objects";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 
 /**
  * Pins the asks a process makes of the window (ARCHITECTURE 6.4), which

@@ -9,7 +9,7 @@ import type {
 } from "../generated";
 import { containerNames, hash, type Node, type Pod } from "./cluster";
 import type { MockRow } from "./kinds";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 
 /**
  * What the context says of the Metrics API: `metricsNone` serves none, so

@@ -7,7 +7,7 @@
     ".": "./src/index.ts",
     "./socket": "./src/socket.ts",
     "./mock": "./src/mock/index.ts",
-    "./testing": "./src/mock/testing.ts"
+    "./testing": "./src/testing/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -112,7 +112,7 @@ import {
   type TerminalScenario,
 } from "./terminal";
 import { recordedSchema } from "./schemas";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 import {
   FORBIDDEN,
   NAMESPACES,

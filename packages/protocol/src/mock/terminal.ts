@@ -12,7 +12,7 @@ import type {
 } from "../generated";
 import { SHELL_HIGH_WATER, SHELL_LOW_WATER } from "../shell";
 import { complete } from "./shell";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 
 /**
  * Pins what the terminals' offers do (ARCHITECTURE 4.6): `terminalOffer`

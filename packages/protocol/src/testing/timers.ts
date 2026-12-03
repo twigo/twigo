@@ -1,4 +1,4 @@
-/** The timers one part of the mock backend holds, which it clears as it closes, so that none fires after its test. */
+/** The timers one part of a test's backend holds, which it clears as it closes, so that none fires after its test. */
 export class Timers {
   readonly #later = new Set<ReturnType<typeof setTimeout>>();
   readonly #every = new Set<ReturnType<typeof setInterval>>();

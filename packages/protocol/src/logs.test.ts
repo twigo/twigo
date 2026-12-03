@@ -9,7 +9,7 @@ import type {
 } from "./generated";
 import { IpcError } from "./error";
 import { LogsSession } from "./logs";
-import { drivenFrames } from "./mock/testing";
+import { drivenFrames } from "./testing/frames";
 
 const SOURCE: LogSource = {
   containers: { type: "default" },

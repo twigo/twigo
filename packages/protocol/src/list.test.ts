@@ -3,7 +3,7 @@ import type { Backend } from "./backend";
 import { IpcError } from "./error";
 import type { ListBatch, ListQuery, Row } from "./generated";
 import { ListView, listQuery } from "./list";
-import { drivenFrames } from "./mock/testing";
+import { drivenFrames } from "./testing/frames";
 
 const QUERY = listQuery({
   space: "s",

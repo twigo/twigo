@@ -18,7 +18,7 @@ import { lowerAscii } from "../textFilter";
 import { setBy } from "./bus";
 import type { Cluster } from "./cluster";
 import { recordedManifest } from "./objects";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 
 /**
  * Pins what the forwards do: `forwardBusy` holds the local port 8080 for

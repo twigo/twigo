@@ -7,7 +7,8 @@ import { ReleaseView } from "../release";
 import { Cluster, deploymentOf } from "./cluster";
 import { POD_COUNT } from "./fixtures";
 import { type MockScenario } from "./index";
-import { createFrames, createMockBackend } from "./testing";
+import { createFrames } from "../testing/frames";
+import { createMockBackend } from "./testing";
 
 beforeEach(() => {
   vi.useFakeTimers();

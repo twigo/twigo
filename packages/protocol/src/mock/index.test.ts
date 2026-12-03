@@ -26,12 +26,8 @@ import {
 } from "./cluster";
 import { POD_COUNT } from "./fixtures";
 import { ListView, listQuery } from "../list";
-import {
-  createFrames,
-  createMockBackend,
-  protect,
-  type MockScenario,
-} from "./testing";
+import { createFrames } from "../testing/frames";
+import { createMockBackend, protect, type MockScenario } from "./testing";
 import { deployments, KINDS, uid } from "./kinds";
 import { finishedInit, MockObject } from "./objects";
 import { natural } from "./query";

@@ -28,7 +28,7 @@ import { ENDS_MS } from "./edits";
 import HELM from "./helm.json";
 import REVEALED from "./helm-revealed.json";
 import type { MockKind, MockRow } from "./kinds";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 
 /** A revision as `twigo-helm`'s mock test wrote it from the recorded Secrets: every part null for one that cannot be read. */
 interface Revision {

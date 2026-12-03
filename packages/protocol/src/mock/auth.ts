@@ -5,7 +5,7 @@ import type {
   ExecReview,
   PluginStatus,
 } from "../generated";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 
 /** Pins the credentials of `prod-eu`, the space that opens first. */
 export type AuthScenario =

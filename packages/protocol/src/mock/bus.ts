@@ -27,7 +27,7 @@ import { isMask, side } from "./edits";
 import { lowering, weigh, words, type Step } from "./protectionPlan";
 import { revealWords, type MockRelease } from "./helm";
 import { counted } from "./sections";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 import {
   cordoned,
   deploymentOf,

@@ -44,7 +44,7 @@ import {
 import OBJECTS from "./objects.json";
 import REVEALED from "./revealed.json";
 import { containersSummary } from "./sections";
-import { Timers } from "./timers";
+import { Timers } from "../testing/timers";
 
 /**
  * Objects described in Rust from kind by `twigo-describe`'s tests, keyed by
