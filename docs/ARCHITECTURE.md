@@ -343,6 +343,7 @@ Why these crates:
   A command `twigo_ipc::commands!` lists with no handler does not compile.
 - `twigo-keyboard` keeps the OS's keyboard APIs out of `apps/desktop`.
   It needs no Tauri, and its tests read named layouts without a window.
+  `LayoutWatch::fixed` stays at one layout, with no OS and no main thread, for a host that has no keyboard of its own; the layouts recorded from macOS's installed ones live in the crate.
   The APIs are its `os` feature, on by default for the crate's own tests, which the workspace dependency's `default-features = false` keeps off for `twigo-core` and the app's own dependency line turns on, so `twigo-core` holds the watch the app started and builds with no OS library, as the cluster tests' jobs build it.
 - `twigo-netmon` keeps the OS's power and network notifications out of the transport, which only learns that the machine woke or the network changed.
 - Three parts that 2.1 draws as planned have no crate yet:

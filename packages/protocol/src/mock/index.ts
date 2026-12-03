@@ -121,11 +121,11 @@ import {
   SPACES,
   VERSIONS,
 } from "./fixtures";
-import dvorak from "./layouts/dvorak.json";
-import french from "./layouts/french.json";
-import german from "./layouts/german.json";
-import ukrainian from "./layouts/ukrainian.json";
-import us from "./layouts/us.json";
+import dvorak from "../../../../crates/twigo-keyboard/layouts/dvorak.json";
+import french from "../../../../crates/twigo-keyboard/layouts/french.json";
+import german from "../../../../crates/twigo-keyboard/layouts/german.json";
+import ukrainian from "../../../../crates/twigo-keyboard/layouts/ukrainian.json";
+import us from "../../../../crates/twigo-keyboard/layouts/us.json";
 import REPORT from "./report.json";
 import RESOURCES from "./resources.json";
 import {

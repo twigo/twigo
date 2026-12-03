@@ -1,4 +1,3 @@
-#[cfg(any(feature = "os", feature = "test-util", test))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -26,7 +25,6 @@ struct State {
 }
 
 impl Shared {
-    #[cfg(any(feature = "os", feature = "test-util", test))]
     pub(crate) const fn new() -> Self {
         Self {
             state: Mutex::new(State {
@@ -40,7 +38,6 @@ impl Shared {
     /// Records the active layout and, if it changed, hands it to every
     /// subscriber. A subscriber that panics is dropped and the others go on,
     /// since the OS's callback this runs in cannot unwind.
-    #[cfg(any(feature = "os", feature = "test-util", test))]
     pub(crate) fn publish(&self, layout: KeyboardLayout) {
         let subscribers: Vec<(u64, Slot)> = {
             let mut state = self.state.lock().expect("layout lock");
@@ -115,14 +112,22 @@ impl LayoutWatch {
         Ok(Self(&ACTIVE))
     }
 
+    /// A watch of its own that stays at `layout`, with no OS and no main
+    /// thread: for a host that has no keyboard of its own to follow. Each
+    /// call leaks the watch's state, which lives as long as the process.
+    pub fn fixed(layout: KeyboardLayout) -> Self {
+        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
+        shared.publish(layout);
+        Self(shared)
+    }
+
     /// A watch of its own that starts at `layout` and follows what the
     /// returned function publishes, off the OS and the main thread: for the
     /// tests of what follows a watch.
     #[cfg(feature = "test-util")]
     pub fn publishing(layout: KeyboardLayout) -> (Self, impl Fn(KeyboardLayout) + Send + Sync) {
-        let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
-        shared.publish(layout);
-        (Self(shared), move |layout| shared.publish(layout))
+        let watch = Self::fixed(layout);
+        (watch, move |layout| watch.0.publish(layout))
     }
 
     /// The active layout, and a subscription that hands every later one to
@@ -224,6 +229,21 @@ mod tests {
         SHARED.publish(layout("de"));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(*seen.lock().unwrap(), ["ua", "de"]);
+    }
+
+    #[test]
+    fn a_fixed_watch_gives_its_layout_to_each_subscriber_and_no_change() {
+        let watch = LayoutWatch::fixed(layout("dvorak"));
+        let (seen, on_change) = recorder();
+        let (first, _first) = watch.subscribe(on_change);
+        let (second, _second) = watch.subscribe(|_: &KeyboardLayout| {});
+        assert_eq!(first.id, "dvorak");
+        assert_eq!(second.id, "dvorak");
+        assert!(seen.lock().unwrap().is_empty());
+        assert_eq!(
+            LayoutWatch::fixed(layout("us")).subscribe(|_| {}).0.id,
+            "us"
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ packages/protocol/src/mock/helm.json
 packages/protocol/src/mock/helm-revealed.json
 packages/protocol/src/mock/resources.json
 packages/protocol/src/mock/schemas.json
-packages/protocol/src/mock/layouts
+crates/twigo-keyboard/layouts
 packages/kube/test/k8s-yaml/cases.json
 packages/kube/test/k8s-yaml/read.json
 packages/kube/test/k8s-yaml/refused.json

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import german from "../../../protocol/src/mock/layouts/german.json";
+import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import type { ContextValue } from "../contextkey/when";
 import { KeySyntaxError } from "./chord";
 import { KeyboardMapper, type Press } from "./mapper";

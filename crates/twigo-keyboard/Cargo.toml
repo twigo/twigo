@@ -11,7 +11,7 @@ publish.workspace = true
 [features]
 default = ["os"]
 # `MainThread`, `LayoutWatch::start` and the layouts each OS reports; without it, what follows a watch
-# that the app started builds with no OS library, as twigo-core does.
+# that the app started, or a fixed one, builds with no OS library, as twigo-core does.
 os = [
     "dep:gdkwayland-sys",
     "dep:gdkx11-sys",
