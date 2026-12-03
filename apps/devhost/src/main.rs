@@ -83,9 +83,9 @@ fn main() -> ExitCode {
     code
 }
 
-/// Serves until SIGINT or SIGTERM, or until something takes the fatal path,
-/// which logs why, says it on stderr as the log goes with the directory, and
-/// fails.
+/// Serves until SIGINT, SIGTERM or SIGHUP, or until the standard input
+/// closes, or until something takes the fatal path, which logs why, says it on
+/// stderr as the log goes with the directory, and fails.
 async fn run(config: Config, data: &Path) -> ExitCode {
     let facts = Facts::detect(env!("CARGO_PKG_VERSION"), option_env!("TWIGO_COMMIT"), None);
     let log = Arc::new(Log::start(&data.join("logs"), &facts));
@@ -140,6 +140,10 @@ async fn run(config: Config, data: &Path) -> ExitCode {
             tracing::info!("the development host ends, as asked");
             ExitCode::SUCCESS
         }
+        () = orphaned() => {
+            tracing::info!("the development host ends, as its standard input closed");
+            ExitCode::SUCCESS
+        }
         Some(why) = fatally.recv() => {
             fail(&core, &why);
             ExitCode::FAILURE
@@ -169,7 +173,8 @@ fn fail(core: &Core, why: &str) {
     say(&format!("twigo-devhost cannot go on: {why}"));
 }
 
-/// SIGINT, or SIGTERM where there is one.
+/// SIGINT, and where there are more SIGTERM and SIGHUP, which closing the
+/// terminal that runs the host sends.
 async fn interrupted() {
     let interrupt = async {
         if let Err(error) = tokio::signal::ctrl_c().await {
@@ -178,24 +183,48 @@ async fn interrupted() {
         }
     };
     #[cfg(unix)]
-    let terminate = async {
-        use tokio::signal::unix::{SignalKind, signal};
-        match signal(SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                terminate.recv().await;
-            }
-            Err(error) => {
-                tracing::warn!(%error, "SIGTERM cannot end the development host");
-                std::future::pending::<()>().await;
-            }
+    let others = async {
+        use tokio::signal::unix::SignalKind;
+        tokio::select! {
+            () = arrives(SignalKind::terminate(), "SIGTERM") => {}
+            () = arrives(SignalKind::hangup(), "SIGHUP") => {}
         }
     };
     #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
+    let others = std::future::pending::<()>();
     tokio::select! {
         () = interrupt => {}
-        () = terminate => {}
+        () = others => {}
     }
+}
+
+#[cfg(unix)]
+async fn arrives(kind: tokio::signal::unix::SignalKind, name: &str) {
+    match tokio::signal::unix::signal(kind) {
+        Ok(mut signal) => {
+            signal.recv().await;
+        }
+        Err(error) => {
+            tracing::warn!(%error, "{name} cannot end the development host");
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// Resolves once the standard input closes. Whoever starts the host holds
+/// the write end of a pipe there, so a parent that dies without cleaning up,
+/// as one killed with SIGKILL does, still ends the host.
+async fn orphaned() {
+    let (closed, wait) = tokio::sync::oneshot::channel();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "left to tokio (ARCHITECTURE 2.1): the process owns the thread, which only reads the input to its end; a panic drops its sender, which ends the host as if the input had closed, and the log shows it"
+    )]
+    std::thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+        let _ = closed.send(());
+    });
+    let _ = wait.await;
 }
 
 /// A line on stderr, which whoever started the host shows.

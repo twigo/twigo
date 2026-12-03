@@ -39,8 +39,9 @@ export default defineConfig({
     // builds the host.
     timeout: 300_000,
     stdout: "pipe",
-    // Vite stops the host on SIGTERM, which removes the host's directory;
-    // the default SIGKILL would leave it.
+    // Vite stops the host on SIGTERM, which removes the host's directory at
+    // once; after the default SIGKILL the host would end only as its stdin
+    // closed.
     gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
     env: {
       TWIGO_KUBECONFIG: kubeconfig,

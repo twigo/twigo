@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader, Read};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::Instant;
 
 use super::*;
@@ -48,13 +48,31 @@ impl Running {
             .env("TWIGO_KUBECONFIG", dir.join("kubeconfig"))
             .env("TWIGO_DEVHOST_TOKEN", TOKEN)
             .env("TWIGO_DEVHOST_ORIGINS", ORIGIN)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
         if let Some(name) = armed {
             command.env("TWIGO_PANIC", name).stderr(Stdio::piped());
         }
         Self(command.spawn().unwrap())
+    }
+
+    /// Waits for the ready line, and gives the port in it and the rest of stdout.
+    async fn listening(&mut self) -> (u16, BufReader<ChildStdout>) {
+        let mut stdout = BufReader::new(self.0.stdout.take().unwrap());
+        let (line, stdout) = tokio::task::spawn_blocking(move || {
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            (line, stdout)
+        })
+        .await
+        .unwrap();
+        let port = line
+            .strip_prefix("twigo-devhost listening on ws://127.0.0.1:")
+            .and_then(|rest| rest.strip_suffix('\n'))
+            .and_then(|port| port.parse().ok())
+            .unwrap_or_else(|| panic!("{line:?}"));
+        (port, stdout)
     }
 
     fn signal(&self, signal: &str) {
@@ -83,25 +101,12 @@ fn directories(dir: &Path) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn it_prints_where_it_listens_serves_there_and_ends_on_sigint_or_sigterm_removing_its_directory()
+async fn it_prints_where_it_listens_serves_there_and_ends_on_a_signal_or_a_closed_stdin_removing_its_directory()
  {
-    for signal in ["-INT", "-TERM"] {
+    for end in ["-INT", "-TERM", "-HUP", "stdin"] {
         let dir = tempfile::tempdir().unwrap();
         let mut host = Running::start(dir.path(), None);
-        let mut stdout = BufReader::new(host.0.stdout.take().unwrap());
-        let (line, mut stdout) = tokio::task::spawn_blocking(move || {
-            let mut line = String::new();
-            stdout.read_line(&mut line).unwrap();
-            (line, stdout)
-        })
-        .await
-        .unwrap();
-
-        let port = line
-            .strip_prefix("twigo-devhost listening on ws://127.0.0.1:")
-            .and_then(|rest| rest.strip_suffix('\n'))
-            .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("{line:?}"));
+        let (port, mut stdout) = host.listening().await;
         let [made] = &directories(dir.path())[..] else {
             panic!("one directory");
         };
@@ -112,12 +117,15 @@ async fn it_prints_where_it_listens_serves_there_and_ends_on_sigint_or_sigterm_r
             json!({"id": 1, "ok": {"app": {}, "spaces": {}}})
         );
 
-        host.signal(signal);
-        assert!(host.ended().success(), "{signal}");
+        match end {
+            "stdin" => drop(host.0.stdin.take()),
+            signal => host.signal(signal),
+        }
+        assert!(host.ended().success(), "{end}");
         let mut rest = String::new();
         stdout.read_to_string(&mut rest).unwrap();
-        assert_eq!(rest, "", "{signal}");
-        assert!(directories(dir.path()).is_empty(), "{signal}");
+        assert_eq!(rest, "", "{end}");
+        assert!(directories(dir.path()).is_empty(), "{end}");
     }
 }
 

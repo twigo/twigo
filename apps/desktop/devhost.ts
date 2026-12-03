@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import type { Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { createInterface } from "node:readline";
 import type { Logger, Plugin } from "vite";
 
@@ -11,7 +11,7 @@ const LISTENING = /^twigo-devhost listening on (ws:\/\/127\.0\.0\.1:\d+)$/;
 /** As the app's CSP (`tauri.conf.json`): no site frames the page, whose origin the host accepts. */
 const FRAME_ANCESTORS = "frame-ancestors 'none'";
 
-type Child = ChildProcessByStdio<null, Readable, Readable>;
+type Child = ChildProcessByStdio<Writable, Readable, Readable>;
 type Reporter = Pick<Logger, "info" | "error">;
 
 /**
@@ -60,7 +60,9 @@ function listening(child: Child, logger: Reporter): Promise<string> {
  * page connects with is in the fragment of the URL the server prints, which
  * a browser never sends, so nothing Vite serves holds it: it is the run's
  * `TWIGO_DEVHOST_TOKEN` when that is set, else one made here. The child
- * lives as long as the server does.
+ * lives as long as the server does: Vite stops it, and it ends by itself when
+ * its stdin, a pipe this process holds, closes, as it does when Vite is
+ * killed.
  */
 export function twigoHost({
   repository,
@@ -124,7 +126,7 @@ export function twigoHost({
               `http://127.0.0.1:${String(port)}`,
             ].join(","),
           },
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: ["pipe", "pipe", "pipe"],
         },
       );
       const stop = () => child.kill();

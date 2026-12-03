@@ -19,4 +19,5 @@ paths:
   It serves only `kind-*` and `kwok-*` contexts and keeps a data directory of the run's own.
 - A connection is one page.
   The socket carries no page ids or send numbers, which are the guard of Tauri's IPC.
+- The host ends with its parent: on SIGINT, SIGTERM or SIGHUP, or when its stdin closes, and it always removes its directory.
 - The host never drops a frame: a page that reads nothing fills the queue, and the host closes its connection.

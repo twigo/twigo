@@ -67,7 +67,7 @@ function spawned() {
     .calls[0] as unknown as [
     string,
     string[],
-    { cwd: string; env: Record<string, string> },
+    { cwd: string; env: Record<string, string>; stdio: string[] },
   ];
   return { command, args, ...options };
 }
@@ -134,6 +134,12 @@ test("it runs the host from the repository's root with the token, the page's ori
     "http://localhost:1431,http://127.0.0.1:1431",
   );
   expect(env.TWIGO_KUBECONFIG).toBe("/kind.yaml");
+});
+
+test("the host's stdin is a pipe that stays open for as long as the server lives", async () => {
+  await started();
+
+  expect(spawned().stdio).toEqual(["pipe", "pipe", "pipe"]);
 });
 
 test("TWIGO_LAYOUT is passed on as --layout, and each start has a token of its own", async () => {

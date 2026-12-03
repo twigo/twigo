@@ -34,7 +34,7 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   - What the host writes waits in a queue of 64 MiB at most, and an overflow closes the connection rather than drop a frame.
   - A frame the host cannot read closes the connection with 1008.
 - `pnpm --filter @twigo/desktop browser` runs Vite in its `browser` mode.
-  Its plugin starts the host and hands the page the host's address through `virtual:twigo-host`, and the host stops with Vite.
+  Its plugin starts the host and hands the page the host's address through `virtual:twigo-host`, and the host stops with Vite, or by itself when its stdin, a pipe the plugin holds, closes, as it does when Vite is killed.
   The token goes in the fragment of the page's URL, which the plugin prints and a browser never sends to a server, so nothing Vite serves holds it.
   A page opened without it says so and how to get the URL.
   Vite's server sends `Content-Security-Policy: frame-ancestors 'none'` on every response it serves, as the app's CSP does, so no site frames the page.
