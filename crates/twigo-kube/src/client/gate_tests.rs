@@ -112,48 +112,6 @@ async fn a_write_in_a_read_only_context_never_reaches_the_server() {
 }
 
 #[tokio::test]
-async fn the_ui_s_own_clients_send_no_write_or_exec_and_the_log_notes_the_write() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("audit.jsonl");
-    let policy = audited(Mode::ReadWrite, Audit::open(&path));
-    let server = Server::default();
-    let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
-    let usage = clients.usage();
-
-    for (client, uri) in [(&clients.api, CONFIGMAPS), (&clients.sessions, EXEC)] {
-        let refused = send(client, "POST", uri).await.unwrap_err();
-        let error = errors::request(&refused);
-        assert_eq!(error.code, ErrorCode::PolicyBlocked, "{uri}");
-        assert_eq!(
-            error.blocked.unwrap().reason,
-            BlockReason::Unplanned,
-            "{uri}"
-        );
-    }
-    assert_eq!(server.seen(), Vec::<String>::new());
-    assert_eq!(*usage.borrow(), Usage::default(), "they took no stream");
-
-    let logged = std::fs::read_to_string(&path).unwrap();
-    let lines: Vec<serde_json::Value> = logged
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let [line] = lines.as_slice() else {
-        panic!("{logged}");
-    };
-    let mut line = line.clone();
-    line.as_object_mut().unwrap().remove("at");
-    assert_eq!(
-        line,
-        serde_json::json!({
-            "event": "request", "context": "c", "actor": "ui", "verb": "create",
-            "target": "configmaps in a", "class": "write", "mode": "read-write",
-            "blocked": "unplanned",
-        })
-    );
-}
-
-#[tokio::test]
 async fn reads_and_dry_runs_pass_in_every_mode() {
     for mode in [Mode::ReadWrite, Mode::Guarded, Mode::ReadOnly] {
         let server = Server::default();
@@ -366,10 +324,10 @@ async fn the_audit_log_has_what_the_gate_sent_or_stopped_but_reads_and_the_ui_s_
     let path = dir.path().join("audit.jsonl");
     let policy = audited(Mode::ReadWrite, Audit::open(&path));
     let server = Server::default();
-    let ui = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
-    let terminal = ui.actor(Actor::Terminal);
+    let unplanned = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
+    let terminal = unplanned.actor(Actor::Terminal);
     let ui = planned(
-        &ui,
+        &unplanned,
         &policy,
         &[
             ("POST", CONFIGMAPS),
@@ -398,6 +356,14 @@ async fn the_audit_log_has_what_the_gate_sent_or_stopped_but_reads_and_the_ui_s_
             .unwrap();
         api.request_text(body).await.unwrap();
     }
+    let seen = server.seen();
+    for (client, uri) in [(&unplanned.api, CONFIGMAPS), (&unplanned.sessions, EXEC)] {
+        let refused = errors::request(&send(client, "POST", uri).await.unwrap_err());
+        assert_eq!(refused.code, ErrorCode::PolicyBlocked, "{uri}");
+        let reason = refused.blocked.unwrap().reason;
+        assert_eq!(reason, BlockReason::Unplanned, "{uri}");
+    }
+    assert_eq!(server.seen(), seen);
     policy.set_mode("c", Some(Mode::ReadOnly)).unwrap();
     for (api, sessions) in [(&ui.api, &ui.sessions), (&terminal.api, &terminal.sessions)] {
         send(api, "DELETE", "/api/v1/namespaces/a/configmaps/m")
@@ -477,6 +443,14 @@ async fn the_audit_log_has_what_the_gate_sent_or_stopped_but_reads_and_the_ui_s_
                 "write",
                 "read-write",
                 null
+            ),
+            line(
+                "ui",
+                "create",
+                "configmaps in a",
+                "write",
+                "read-write",
+                "unplanned".into()
             ),
             line(
                 "ui",

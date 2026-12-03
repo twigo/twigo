@@ -1497,19 +1497,6 @@ async fn a_terminal_s_write_and_exec_pass_guarded_only_with_an_approval_that_cov
             assert_eq!(attributes.class, row.class, "{} in {column:?}", row.what);
             let approvals = approvals_for(&Steward::of(&policy), &attributes);
             for ((approval, answer), named) in approvals.into_iter().zip(answers).zip(APPROVALS) {
-                let reached = Arc::new(Mutex::new(0));
-                let server = {
-                    let reached = Arc::clone(&reached);
-                    tower::service_fn(move |_: Request<()>| {
-                        *reached.lock().unwrap() += 1;
-                        async { Ok::<_, Infallible>(()) }
-                    })
-                };
-                let gate = policy.gate("c", Actor::Terminal);
-                let service = ServiceBuilder::new()
-                    .layer(gate.layer())
-                    .layer(gate.recheck())
-                    .service(server);
                 let mut request = Request::builder()
                     .method(row.method.clone())
                     .uri(row.uri)
@@ -1519,20 +1506,16 @@ async fn a_terminal_s_write_and_exec_pass_guarded_only_with_an_approval_that_cov
                 if let Some(approval) = approval {
                     request.extensions_mut().insert(approval);
                 }
-                let answered = service.oneshot(request).await;
-                let got = if answered.is_ok() { Pass } else { Block };
+                let gate = policy.gate("c", Actor::Terminal);
+                let (got, reached, reason) = through(&gate, request).await;
                 assert_eq!(got, answer, "{} with {named} in {column:?}", row.what);
-                let expected = usize::from(answer == Pass);
                 assert_eq!(
-                    *reached.lock().unwrap(),
-                    expected,
+                    reached,
+                    usize::from(answer == Pass),
                     "{} with {named}",
                     row.what
                 );
-                if let Err(blocked) = answered {
-                    let reason = blocked
-                        .downcast_ref::<twigo_ipc::Blocked>()
-                        .map(|blocked| blocked.reason);
+                if got == Block {
                     let wanted = match column {
                         Column::In(Mode::ReadOnly) => BlockReason::Mode,
                         Column::Unmarked => BlockReason::Unmarked,

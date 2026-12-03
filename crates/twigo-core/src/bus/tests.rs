@@ -444,50 +444,37 @@ async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing(
     assert_eq!(server.lines(), Vec::<String>::new());
 }
 
-const LISTED: &str = "/api/v1/namespaces/a/configmaps/m";
-const UNLISTED: &str = "/api/v1/namespaces/a/configmaps/other";
-
-async fn deleted(clients: &Clients, path: &str) -> Option<BlockReason> {
-    let request = http::Request::delete(path).body(Vec::new()).unwrap();
-    let sent = clients.api.request_text(request).await;
-    sent.err()
-        .map(|error| twigo_kube::errors::request(&error).blocked.unwrap().reason)
-}
-
-fn deleting(
-    policy: &Arc<Policy>,
-    paths: &'static [&'static str],
-    read_only_from: usize,
-) -> (Planned, Arc<Mutex<Vec<Option<BlockReason>>>>) {
+#[tokio::test]
+async fn a_run_s_clients_send_what_its_plan_listed_as_the_mode_lets_them_and_nothing_else() {
+    const LISTED: &str = "/api/v1/namespaces/a/configmaps/m";
+    const UNLISTED: &str = "/api/v1/namespaces/a/configmaps/other";
+    let server = Script::new(|_, _| (200, CONFIG_MAP.to_owned()));
+    let kit = Kit::serving(server.clone());
+    let window = kit.page();
     let answers = Arc::new(Mutex::new(Vec::new()));
     let mut planned = planned(Risk::Lasting, &Runs::default());
     let on = on_context(&mut planned);
     on.writes = vec![Attributes::request(http::Method::DELETE, LISTED)];
     on.run = Run::Sends(Box::new({
-        let (policy, answers) = (Arc::clone(policy), Arc::clone(&answers));
+        let (policy, answers) = (Arc::clone(&kit.policy), Arc::clone(&answers));
         move |cx: RunCx| {
             Box::pin(async move {
                 let clients = cx.clients("deleted nothing").await?;
-                for (sent, path) in paths.iter().enumerate() {
-                    if sent == read_only_from {
+                for (sent, path) in [LISTED, UNLISTED, LISTED].into_iter().enumerate() {
+                    if sent == 2 {
                         policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
                     }
-                    let answer = deleted(&clients, path).await;
+                    let request = http::Request::delete(path).body(Vec::new()).unwrap();
+                    let answer =
+                        clients.api.request_text(request).await.err().map(|error| {
+                            twigo_kube::errors::request(&error).blocked.unwrap().reason
+                        });
                     answers.lock().unwrap().push(answer);
                 }
                 Ok(Finished::Done("Deleted".to_owned()))
             })
         }
     }));
-    (planned, answers)
-}
-
-#[tokio::test]
-async fn a_run_s_clients_send_what_its_plan_listed_as_the_mode_lets_them_and_nothing_else() {
-    let server = Script::new(|_, _| (200, CONFIG_MAP.to_owned()));
-    let kit = Kit::serving(server.clone());
-    let window = kit.page();
-    let (planned, answers) = deleting(&kit.policy, &[LISTED, UNLISTED, LISTED], 2);
     let plan = kit.bus.keep(kit.bus.plan(&window), planned).unwrap();
     kit.execute(&window, plan.id, None).unwrap();
 
@@ -1690,9 +1677,7 @@ async fn a_preview_s_clients_send_the_dry_run_they_were_made_for_and_not_the_sam
     const GADGET: &str = "/apis/example.com/v1/namespaces/a/gadgets/m";
     let server = Script::new(|_, _| (200, "{}".to_owned()));
     let kit = Kit::serving(server.clone());
-    let config = kube::Config::new(http::Uri::from_static("https://fake.invalid"));
-    let gate = kit.policy.gate("kind-a", Actor::Ui);
-    let ui = Clients::piped(&config, gate, Options::default(), server.pipe()).unwrap();
+    let ui = (kit.bus.clients)("kind-a").await.unwrap();
     let patch = |uri: &str| http::Request::patch(uri).body(b"{}".to_vec()).unwrap();
     let dry = format!("{GADGET}?dryRun=All");
     let write = Attributes::of(&patch(&dry));

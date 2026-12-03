@@ -1990,13 +1990,6 @@ fn first_rows(served: &Over, namespaces: &[&str], rows: u32) -> FirstRows {
     FirstRows { query, rows }
 }
 
-fn hub_query(served: &Over, namespaces: &[&str]) -> Query {
-    rows_of(
-        "kind-test".to_owned(),
-        first_rows(served, namespaces, 0).query,
-    )
-}
-
 fn pod_names(answer: &ListedRows) -> Vec<String> {
     let at = answer
         .columns
@@ -2024,7 +2017,10 @@ async fn a_one_shot_read_of_a_warm_upstream_answers_at_once_with_the_first_rows_
     let mut warm = served
         .core
         .hub
-        .rows(hub_query(&served, &["a"]))
+        .rows(rows_of(
+            "kind-test".to_owned(),
+            first_rows(&served, &["a"], 0).query,
+        ))
         .await
         .unwrap();
     warm.whole().await.unwrap();
