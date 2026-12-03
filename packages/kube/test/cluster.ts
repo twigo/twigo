@@ -350,6 +350,14 @@ const RECORDED: Readonly<Record<string, keyof typeof OBJECTS>> = {
   nodes: "node",
   configmaps: "configmap",
   cronjobs: "cronjob",
+  secrets: "secret",
+  services: "service",
+  daemonsets: "daemonset",
+  statefulsets: "statefulset",
+  replicasets: "replicaset",
+  jobs: "job",
+  ingresses: "ingress",
+  persistentvolumeclaims: "pvc",
 };
 
 /** The object a kind has recorded, under the name and namespace asked for. */
@@ -361,10 +369,15 @@ export function opened({
   const manifest = JSON.parse(recorded.manifest) as {
     metadata: { name: string; namespace?: string };
   };
+  const recordedNamespace = manifest.metadata.namespace;
   const overview = JSON.parse(
     JSON.stringify(recorded.overview)
       .split(manifest.metadata.name)
       .join(object.name),
+    (key, value: unknown) =>
+      key === "namespace" && value === recordedNamespace && object.namespace
+        ? object.namespace
+        : value,
   ) as typeof recorded.overview;
   manifest.metadata.name = object.name;
   if (object.namespace !== null) manifest.metadata.namespace = object.namespace;

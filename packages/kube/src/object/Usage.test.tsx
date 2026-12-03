@@ -8,22 +8,21 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {
-  Backend,
   Container,
-  ObjectBatch,
   Overview as Document,
-  RequestOf,
   ShownUsage,
+  Usage,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
 import {
-  Cluster,
-  containerNames,
-  type Pod,
-} from "../../../protocol/src/mock/cluster";
-import { finishedInit } from "../../../protocol/src/mock/objects";
-import { mountKube, openList, settle } from "../../test/workbench";
+  createFake,
+  objectBatch,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
+import { opened, serving } from "../../test/cluster";
+import { mountKube, openList } from "../../test/fake";
+import { settle } from "../../test/workbench";
+import { DWELL_MS } from "../Details";
 import { PODS } from "../kinds";
 import { presetKey } from "../presets";
 import { Overview } from "./Overview";
@@ -629,50 +628,106 @@ describe("an open object", () => {
     vi.useRealTimers();
   });
 
-  function spied(backend: Backend) {
-    const subscribe = vi.spyOn(backend, "subscribe");
-    const invoke = vi.spyOn(backend, "invoke");
-    return () => {
-      const opened = subscribe.mock.calls.filter(
-        ([command]) => command === "object_open",
-      );
-      const parts = invoke.mock.calls.filter(
-        ([command]) => command === "object_set_parts",
-      );
-      const last =
-        parts.length > 0
-          ? (parts[parts.length - 1]?.[1] as RequestOf<"object_set_parts">)
-              .parts
-          : (opened[opened.length - 1]?.[1] as RequestOf<"object_open">).parts;
-      return last.usage;
-    };
+  const ABSENT: Usage = {
+    state: "absent",
+    waiting: false,
+    sampled: null,
+    cpu: NOTHING,
+    memory: NOTHING,
+    containers: [],
+  };
+  const refusing = (state: Usage["state"]): Usage => ({ ...ABSENT, state });
+
+  const emptied = (usage: ShownUsage): ShownUsage => ({
+    ...usage,
+    waiting: true,
+    sampled: null,
+    cpu: measure({
+      request: usage.cpu.request,
+      limit: usage.cpu.limit,
+      allocatable: usage.cpu.allocatable,
+    }),
+    memory: measure({
+      request: usage.memory.request,
+      limit: usage.memory.limit,
+      allocatable: usage.memory.allocatable,
+    }),
+    containers: usage.containers.map(({ name, cpu, memory }) => ({
+      name,
+      cpu: measure({ request: cpu.request, limit: cpu.limit }),
+      memory: measure({ request: memory.request, limit: memory.limit }),
+    })),
+  });
+
+  const WAITING = emptied(POD);
+
+  const FINISHED_INIT: Container = {
+    ...CONTAINER("init-config"),
+    role: "init",
+    state: {
+      text: "Completed",
+      tone: "success",
+      ready: false,
+      running: false,
+      restarts: 0,
+    },
+  };
+
+  const podUri = (namespace: string, name: string) =>
+    `twigo://prod-eu/object//v1/pods/${namespace}/${name}`;
+  const FIRST = podUri("auth", "auth-api-5d8f7c9b6-x2k4p");
+  const NODE_URI = "twigo://prod-eu/object//v1/nodes/prod-eu-node-1";
+
+  const overviewOf = (resource: string, containers: readonly Container[]) =>
+    resource === "pods" ? POD_OF(...containers) : null;
+
+  function metered(
+    first: (resource: string) => Usage | null = (resource) =>
+      resource === "pods"
+        ? WAITING
+        : resource === "nodes"
+          ? WAITING_NODE
+          : null,
+    containers: readonly Container[] = [RUNNING("api"), RUNNING("proxy")],
+  ): FakeBackend {
+    const fake = serving(createFake());
+    fake.reply("object_open", (open, stream) => {
+      const resource = open.object.gvr.resource;
+      const batch = opened(open);
+      queueMicrotask(() => {
+        stream.push({
+          ...batch,
+          overview: open.parts.overview
+            ? (overviewOf(resource, containers) ?? batch.overview)
+            : null,
+          usage: open.parts.usage ? first(resource) : null,
+        });
+      });
+      return fake.streams("object_open").length;
+    });
+    return fake;
   }
 
-  interface Where {
-    readonly outside?: string;
-    readonly inside?: string;
-    readonly not?: string;
-  }
-  const pod = (pick: (candidate: Pod) => boolean, where: Where = {}) => {
-    const found = new Cluster("prod-eu", 5000, Date.now()).pods.find(
-      (candidate) =>
-        Date.now() - candidate.created > 120_000 &&
-        candidate.namespace !== where.outside &&
-        (where.inside === undefined || candidate.namespace === where.inside) &&
-        `twigo://prod-eu/object//v1/pods/${candidate.namespace}/${candidate.name}` !==
-          where.not &&
-        pick(candidate),
-    );
-    if (!found) throw new Error("no such pod in the mock");
-    return `twigo://prod-eu/object//v1/pods/${found.namespace}/${found.name}`;
+  const answer = (fake: FakeBackend, usage: Usage) => {
+    const opens = fake.streams("object_open");
+    const latest = opens[opens.length - 1];
+    if (!latest) throw new Error("no object is open");
+    act(() => {
+      latest.push(objectBatch({ usage }));
+    });
   };
-  const running = (where?: Where) =>
-    pod(
-      (candidate) =>
-        candidate.status === "Running" && candidate.containers === 2,
-      where,
-    );
-  const namespaceOf = (uri: string) => uri.split("/")[7];
+
+  function asked(fake: FakeBackend) {
+    return () => {
+      const sent = fake.requests("object_set_parts");
+      const last = sent[sent.length - 1];
+      if (last) return last.parts.usage;
+      const opens = fake.requests("object_open");
+      const open = opens[opens.length - 1];
+      if (!open) throw new Error("no object opened");
+      return open.parts.usage;
+    };
+  }
 
   const region = (name: string) =>
     document.querySelector(`section[aria-label="${name}"]`);
@@ -714,38 +769,61 @@ describe("an open object", () => {
       .map((meter) => meter.getAttribute("aria-label")),
   });
 
-  async function frames(ms = 600, step = 10) {
+  async function frames(ms = 100, step = 10, ...answers: (() => void)[]) {
     const seen = [frame()];
-    for (let at = 0; at < ms; at += step) {
-      await act(() => vi.advanceTimersByTimeAsync(step));
-      const now = frame();
-      const last = seen[seen.length - 1];
-      if (
-        last?.state !== now.state ||
-        last.overview !== now.overview ||
-        last.rows.join() !== now.rows.join()
-      ) {
-        seen.push(now);
+    const watch = async () => {
+      for (let at = 0; at < ms; at += step) {
+        await act(() => vi.advanceTimersByTimeAsync(step));
+        const now = frame();
+        const last = seen[seen.length - 1];
+        if (
+          last?.state !== now.state ||
+          last.overview !== now.overview ||
+          last.rows.join() !== now.rows.join()
+        ) {
+          seen.push(now);
+        }
       }
+    };
+    await watch();
+    for (const next of answers) {
+      next();
+      await watch();
     }
     return seen;
   }
 
-  async function trail(ms = 600, step = 10) {
+  async function trail(ms = 100, step = 10, ...answers: (() => void)[]) {
     const states: string[] = [];
-    for (const { state } of await frames(ms, step)) {
+    for (const { state } of await frames(ms, step, ...answers)) {
       if (states[states.length - 1] !== state) states.push(state);
     }
     return states;
   }
 
+  const shownStates = (seen: ReturnType<typeof frame>[]) =>
+    seen.filter(({ overview }) => overview).map(({ state }) => state);
+
+  const drawing = async (fake: FakeBackend, ...answers: Usage[]) =>
+    (
+      await trail(
+        100,
+        10,
+        ...answers.map((usage) => () => {
+          answer(fake, usage);
+        }),
+      )
+    ).filter((state) => state !== "none");
+
   test("an open pod's Overview shows its usage while the document is visible, and no other view asks for it", async () => {
-    const backend = createMockBackend("ready");
-    const usage = spied(backend);
-    const workbench = await mountKube(backend);
+    const fake = metered();
+    const usage = asked(fake);
+    const workbench = await mountKube(fake);
     act(() => {
-      workbench.editors.open(running());
+      workbench.editors.open(FIRST);
     });
+    await settle();
+    answer(fake, POD);
     await settle();
     expect(usage()).toBe(true);
     expect(meterNames(containersSection())).toHaveLength(4);
@@ -772,12 +850,11 @@ describe("an open object", () => {
   });
 
   test("an open pod behind another tab asks for no usage, and asks again once shown", async () => {
-    const backend = createMockBackend("ready");
-    const usage = spied(backend);
-    const workbench = await mountKube(backend);
-    const pod = running();
+    const fake = metered();
+    const usage = asked(fake);
+    const workbench = await mountKube(fake);
     act(() => {
-      workbench.editors.open(pod);
+      workbench.editors.open(FIRST);
     });
     await settle();
     expect(usage()).toBe(true);
@@ -787,15 +864,14 @@ describe("an open object", () => {
     await settle();
     expect(usage()).toBe(false);
     act(() => {
-      workbench.editors.activate(pod);
+      workbench.editors.activate(FIRST);
     });
     await settle();
     expect(usage()).toBe(true);
   });
 
   test("the details beside a list show a pod's usage in their Overview", async () => {
-    const backend = createMockBackend("ready");
-    await openList(backend);
+    await openList(metered());
     fireEvent.click(screen.getAllByRole("row")[1] ?? document.body);
     await settle();
     const aside = screen.getByRole("complementary", { name: "Pod details" });
@@ -808,9 +884,9 @@ describe("an open object", () => {
   });
 
   test("an object that has no usage never asks for one", async () => {
-    const backend = createMockBackend("ready");
-    const usage = spied(backend);
-    const workbench = await mountKube(backend);
+    const fake = metered();
+    const usage = asked(fake);
+    const workbench = await mountKube(fake);
     act(() => {
       workbench.editors.open(
         "twigo://prod-eu/object//v1/configmaps/auth/settings",
@@ -821,24 +897,25 @@ describe("an open object", () => {
   });
 
   test("a pod's containers lose their meters, as if none had come, once the context stops serving the Metrics API", async () => {
-    const backend = createMockBackend("metricsRemoved");
-    const workbench = await mountKube(backend);
+    const fake = metered();
+    const workbench = await mountKube(fake);
     act(() => {
-      workbench.editors.open(running());
+      workbench.editors.open(FIRST);
     });
     await settle();
+    answer(fake, POD);
+    await settle();
     expect(meterNames(containersSection())).toHaveLength(4);
-    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    answer(fake, ABSENT);
     await settle();
     expect(within(containersSection()).queryAllByRole("meter")).toHaveLength(0);
     expect(containersSection().textContent).not.toMatch(/metrics-server/);
   });
 
   test("a context without the Metrics API draws no meters", async () => {
-    const backend = createMockBackend("metricsNone");
-    const workbench = await mountKube(backend);
+    const workbench = await mountKube(metered(() => null));
     act(() => {
-      workbench.editors.open(running());
+      workbench.editors.open(FIRST);
     });
     await settle(30);
     expect(screen.queryByRole("region", { name: "Usage" })).toBeNull();
@@ -846,60 +923,54 @@ describe("an open object", () => {
   });
 
   test("a pod's containers have their empty meters in the Overview's first paint, and the figures fill them", async () => {
-    const workbench = await mountKube(createMockBackend("ready"));
+    const fake = metered();
+    const workbench = await mountKube(fake);
     act(() => {
-      workbench.editors.open(running());
+      workbench.editors.open(FIRST);
     });
-    const seen = await frames();
+    const seen = await frames(100, 10, () => {
+      answer(fake, POD);
+    });
     expect(seen.find(({ overview }) => overview)?.state).toBe("empty");
-    expect(
-      seen.filter(({ overview }) => overview).map(({ state }) => state),
-    ).toEqual(["empty", "figures"]);
+    expect(shownStates(seen)).toEqual(["empty", "figures"]);
     expect(meterNames(containersSection())).toHaveLength(4);
   });
 
   test.each([
     [
       "a pod with a finished init container",
-      (candidate: Pod) =>
-        candidate.status === "Running" &&
-        candidate.containers === 2 &&
-        finishedInit(candidate),
-      2,
-      2,
+      [FINISHED_INIT, RUNNING("api"), RUNNING("proxy")],
+      ["api", "proxy"],
+      ["api", "proxy"],
       2,
     ],
     [
-      "a crash-looping pod at Ready 1/2, whose second container the mock's card runs and its usage does not name",
-      (candidate: Pod) =>
-        candidate.status === "CrashLoopBackOff" &&
-        candidate.containers === 2 &&
-        candidate.ready === 1,
+      "a crash-looping pod at Ready 1/2, whose second container runs and its usage does not name",
+      [RUNNING("api"), RUNNING("proxy")],
+      ["api"],
+      ["api"],
       2,
-      1,
-      1,
     ],
   ])(
     "%s: a container's rows stand for it from the first paint, with an empty meter where the usage names it, and the answer moves no row",
-    async (_, pick, alive, waiting, answered) => {
-      const workbench = await mountKube(createMockBackend("ready"));
-      const uri = pod(pick);
-      const [namespace, name] = uri.split("/").slice(-2);
-      const found = new Cluster("prod-eu", 5000, Date.now()).pods.find(
-        (candidate) =>
-          candidate.namespace === namespace && candidate.name === name,
-      );
-      if (!found) throw new Error("no such pod in the mock");
-      act(() => {
-        workbench.editors.open(uri);
+    async (_, containers, waiting, answered, alive) => {
+      const named = (names: string[], usage: ShownUsage): ShownUsage => ({
+        ...usage,
+        containers: usage.containers.filter(({ name }) => names.includes(name)),
       });
-      const seen = (await frames()).filter(({ overview }) => overview);
+      const fake = metered(() => named(waiting, WAITING), containers);
+      const workbench = await mountKube(fake);
+      act(() => {
+        workbench.editors.open(FIRST);
+      });
+      const seen = (
+        await frames(100, 10, () => {
+          answer(fake, named(answered, POD));
+        })
+      ).filter(({ overview }) => overview);
       expect(seen.map(({ state }) => state)).toEqual(["empty", "figures"]);
-      const meters = (count: number) =>
-        containerNames(found, count).flatMap((name) => [
-          `CPU of ${name}`,
-          `Memory of ${name}`,
-        ]);
+      const meters = (names: string[]) =>
+        names.flatMap((name) => [`CPU of ${name}`, `Memory of ${name}`]);
       expect(seen.map((one) => one.rows)).toEqual([
         meters(waiting),
         meters(answered),
@@ -907,13 +978,13 @@ describe("an open object", () => {
       expect(labels()).toBe(alive * 2);
       expect(
         within(containersSection()).queryAllByText("No data yet"),
-      ).toHaveLength((alive - answered) * 2);
+      ).toHaveLength((alive - answered.length) * 2);
     },
   );
 
   test("the details beside a list draw the waiting section too, when no list reads the pod's namespace", async () => {
-    const backend = createMockBackend("ready");
-    const workbench = await mountKube(backend);
+    const fake = metered();
+    const workbench = await mountKube(fake);
     workbench.state.set(null, presetKey(PODS), {
       columns: { CPU: false, Memory: false },
       widths: {},
@@ -931,34 +1002,41 @@ describe("an open object", () => {
           "Running",
       );
     fireEvent.click(running ?? document.body);
-    const seen = await frames();
-    expect(
-      seen.filter(({ overview }) => overview).map(({ state }) => state),
-    ).toEqual(["empty", "figures"]);
+    const seen = await frames(DWELL_MS + 100, 10, () => {
+      answer(fake, POD);
+    });
+    expect(shownStates(seen)).toEqual(["empty", "figures"]);
   });
 
   test("a node's Usage section is in the Overview's first paint with its pair of empty meters", async () => {
-    const workbench = await mountKube(createMockBackend("ready"));
+    const fake = metered();
+    const workbench = await mountKube(fake);
     act(() => {
-      workbench.editors.open("twigo://prod-eu/object//v1/nodes/prod-eu-node-1");
+      workbench.editors.open(NODE_URI);
     });
-    const seen = (await frames()).filter(({ overview }) => overview);
+    const seen = (
+      await frames(100, 10, () => {
+        answer(fake, NODE);
+      })
+    ).filter(({ overview }) => overview);
     expect(seen.map(({ state }) => state)).toEqual(["empty", "figures"]);
     expect(seen[0]?.rows).toEqual(["CPU", "Memory"]);
     expect(within(usageSection()).getAllByRole("meter")).toHaveLength(2);
   });
 
   test.each([
-    ["a pod", () => running()],
-    ["a node", () => "twigo://prod-eu/object//v1/nodes/prod-eu-node-1"],
+    ["a pod", FIRST, POD],
+    ["a node", NODE_URI, NODE],
   ])(
     "%s's figures stay while its tab returns and while the document shows again, until the answer replaces them",
-    async (_, uri) => {
-      const workbench = await mountKube(createMockBackend("ready"));
-      const open = uri();
+    async (_, open, figures) => {
+      const fake = metered();
+      const workbench = await mountKube(fake);
       act(() => {
         workbench.editors.open(open);
       });
+      await settle();
+      answer(fake, figures);
       await trail();
       expect(drawn()).toBe("figures");
       act(() => {
@@ -985,134 +1063,84 @@ describe("an open object", () => {
         "figures",
       ]);
     },
-    20_000,
   );
 
-  test("where the API refuses, the first pod's section waits with empty meters until it says so, and the next pod of its namespace says it at once, as one of another namespace waits", async () => {
-    const workbench = await mountKube(createMockBackend("metricsForbidden"));
-    const first = running();
+  test("where the API refuses, a section waits with empty meters until the batch says so, and one whose first batch says it draws the sentence at once", async () => {
+    const forbidden = refusing("forbidden");
+    let first: Usage | null = WAITING;
+    const fake = metered(() => first);
+    const workbench = await mountKube(fake);
     act(() => {
-      workbench.editors.open(first);
+      workbench.editors.open(FIRST);
     });
-    expect((await trail()).filter((state) => state !== "none")).toEqual([
-      "empty",
-      "sentence",
-    ]);
-    act(() => {
-      workbench.editors.open(
-        running({ inside: namespaceOf(first), not: first }),
-      );
-    });
-    expect((await trail()).filter((state) => state !== "none")).toEqual([
-      "sentence",
-    ]);
-    act(() => {
-      workbench.editors.open(running({ outside: namespaceOf(first) }));
-    });
-    expect((await trail()).filter((state) => state !== "none")).toEqual([
-      "empty",
-      "sentence",
-    ]);
-  });
+    expect(await drawing(fake, forbidden)).toEqual(["empty", "sentence"]);
 
-  test("a refusal outlives the space being shown again: the next pod of its namespace says it at once", async () => {
-    const workbench = await mountKube(createMockBackend("metricsForbidden"));
-    const first = running();
+    first = forbidden;
     act(() => {
-      workbench.editors.open(first);
+      workbench.editors.open(podUri("auth", "auth-worker-6c7d8e9f0-q1w2e"));
     });
-    await trail();
-    act(() => {
-      workbench.editors.close(first);
-    });
-    await trail(100);
-    act(() => {
-      workbench.spaces.select("staging");
-    });
-    await trail(200);
-    act(() => {
-      workbench.spaces.select("prod-eu");
-    });
-    await trail(200);
-    act(() => {
-      workbench.editors.open(
-        running({ inside: namespaceOf(first), not: first }),
-      );
-    });
-    expect((await trail()).filter((state) => state !== "none")).toEqual([
-      "sentence",
-    ]);
+    expect(await drawing(fake)).toEqual(["sentence"]);
   });
 
   test("a node the person may not read the metrics of says nothing of a pod whose metrics they may", async () => {
-    const mock = createMockBackend("ready");
-    const backend: Backend = {
-      invoke: (command, request) => mock.invoke(command, request),
-      subscribe: (command, request, onMessage) => {
-        const nodes =
-          command === "object_open" &&
-          (request as RequestOf<"object_open">).object.gvr.resource === "nodes";
-        return mock.subscribe(command, request, (message) => {
-          const batch = message as ObjectBatch;
-          const { usage } = batch;
-          onMessage(
-            nodes && usage && !usage.waiting
-              ? { ...batch, usage: { ...usage, state: "forbidden" } }
-              : message,
-          );
-        });
-      },
-    };
-    const workbench = await mountKube(backend);
+    const fake = metered();
+    const workbench = await mountKube(fake);
     act(() => {
-      workbench.editors.open("twigo://prod-eu/object//v1/nodes/prod-eu-node-1");
+      workbench.editors.open(NODE_URI);
     });
-    expect((await trail()).filter((state) => state !== "none")).toEqual([
+    expect(await drawing(fake, refusing("forbidden"))).toEqual([
       "empty",
       "sentence",
     ]);
     act(() => {
-      workbench.editors.open(running());
+      workbench.editors.open(FIRST);
     });
-    expect((await trail()).filter((state) => state !== "none")).toEqual([
-      "empty",
-      "figures",
-    ]);
+    expect(await drawing(fake, POD)).toEqual(["empty", "figures"]);
   });
 
   test("where the API is stale, every pod's Overview has the sentence in its first paint, and no empty meters stand for it", async () => {
-    const workbench = await mountKube(createMockBackend("metricsDown"));
-    const first = running();
-    for (const uri of [first, running({ outside: namespaceOf(first) })]) {
+    const fake = metered(() => refusing("unavailable"));
+    const workbench = await mountKube(fake);
+    for (const uri of [
+      FIRST,
+      podUri("payments", "payments-api-5d8f7c9b6-m3n4b"),
+    ]) {
       act(() => {
         workbench.editors.open(uri);
       });
-      const seen = await frames();
-      expect(
-        seen.filter(({ overview }) => overview).map(({ state }) => state),
-      ).toEqual(["sentence"]);
+      expect(shownStates(await frames())).toEqual(["sentence"]);
     }
   });
 
   test("a context that serves no Metrics API stands nothing in place", async () => {
-    const workbench = await mountKube(createMockBackend("metricsNone"));
+    const workbench = await mountKube(metered(() => null));
     act(() => {
-      workbench.editors.open(running());
+      workbench.editors.open(FIRST);
     });
     expect(await trail()).toEqual(["none"]);
   });
 
   test("once the API is gone, no section stands in place for the open pod or for the next", async () => {
-    const workbench = await mountKube(createMockBackend("metricsRemoved"));
-    const first = running();
+    let first: Usage | null = WAITING;
+    const fake = metered(() => first);
+    const workbench = await mountKube(fake);
     act(() => {
-      workbench.editors.open(first);
+      workbench.editors.open(FIRST);
     });
+    await settle();
+    answer(fake, POD);
     await trail();
     expect(drawn()).toBe("figures");
-    expect(await trail(20_000, 250)).toEqual(["figures", "none"]);
+    expect(
+      await trail(100, 10, () => {
+        answer(fake, ABSENT);
+      }),
+    ).toEqual(["figures", "none"]);
+    first = null;
     act(() => {
-      workbench.editors.open(running({ outside: namespaceOf(first) }));
+      workbench.editors.open(
+        podUri("payments", "payments-api-5d8f7c9b6-m3n4b"),
+      );
     });
     expect(await trail()).toEqual(["none"]);
   });

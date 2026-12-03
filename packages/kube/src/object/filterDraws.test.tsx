@@ -7,8 +7,11 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { mountKube, openList, settle } from "../../test/workbench";
+import { createFake } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
+import { serving } from "../../test/cluster";
+import { mountKube, openList } from "../../test/fake";
+import { settle } from "../../test/workbench";
 
 const content = vi.hoisted(() => ({ drawn: 0 }));
 
@@ -54,7 +57,7 @@ async function typeInto(field: HTMLElement) {
 }
 
 test("typing in the filter of the details draws the details again only when the text comes or goes", async () => {
-  await openList();
+  await openList(serving(createFake()));
   const [first] = screen.getAllByRole("row").slice(1);
   if (!first) throw new Error("no rows");
   fireEvent.click(first);
@@ -72,7 +75,7 @@ test("typing in the filter of the details draws the details again only when the 
 });
 
 test("typing in the filter of an object's editor draws the editor again only when the text comes or goes", async () => {
-  const workbench = await mountKube();
+  const workbench = await mountKube(serving(createFake()));
   act(() => {
     workbench.editors.open(
       "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk",

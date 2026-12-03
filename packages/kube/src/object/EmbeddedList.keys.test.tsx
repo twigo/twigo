@@ -6,9 +6,11 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/testing";
-import { openList, settle } from "../../test/workbench";
+import { createFake } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
+import { viewing } from "../../test/cluster";
+import { openList } from "../../test/fake";
+import { settle } from "../../test/workbench";
 import { DWELL_MS } from "../Details";
 
 withScreenSize(1400);
@@ -25,7 +27,7 @@ afterEach(() => {
 
 test("keys in a Deployment's pods list inside its details act on that list alone", async () => {
   const workbench = await openList(
-    createMockBackend("ready"),
+    viewing(createFake()),
     "twigo://prod-eu/list/apps/v1/deployments",
   );
   const main = screen.getAllByRole("grid")[0];

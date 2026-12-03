@@ -6,24 +6,19 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type {
-  Backend,
-  ObjectParts,
-  Overview,
-  RequestOf,
-  Span,
-} from "@twigo/protocol";
+import type { ObjectParts, Overview, Span } from "@twigo/protocol";
 import {
   createFake,
-  createMockBackend,
   objectBatch,
   OBJECTS,
+  RESOURCES,
+  type FakeBackend,
 } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
-import { Cluster } from "../../../protocol/src/mock/cluster";
-import { podGenerated } from "../../../protocol/src/mock/kinds";
+import { opened, serving } from "../../test/cluster";
+import { mountKube } from "../../test/fake";
 import { ROLLOUT_STUCK } from "../../test/object";
-import { mountKube, narrowHeaderCopies, settle } from "../../test/workbench";
+import { narrowHeaderCopies, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 
 vi.mock("../edit/YamlEditor", () => ({ default: () => <div /> }));
@@ -45,9 +40,9 @@ const POD =
 
 async function openEditor(
   uri: string,
-  backend: Backend = createMockBackend("ready"),
+  fake: FakeBackend = serving(createFake()),
 ): Promise<Workbench> {
-  const workbench = await mountKube(backend);
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(uri);
   });
@@ -110,19 +105,30 @@ describe("from 900 px of the editor's own width", () => {
   });
 
   test("the editor cuts a pod's name as the list does, its generated part from the object's header", async () => {
-    const generated = new Cluster("prod-eu", 5000, Date.now()).pods
-      .map((pod) => ({ pod, at: podGenerated(pod) }))
-      .find(({ pod, at }) => at !== null && pod.name.length > at);
-    if (!generated) throw new Error("prod-eu has a pod with a generated name");
-    const { pod, at } = generated;
-    await openEditor(
-      `twigo://prod-eu/object//v1/pods/${pod.namespace}/${pod.name}`,
-    );
+    const name = POD.split("/").pop() ?? "";
+    const fake = serving(createFake());
+    fake.reply("object_open", (open, stream) => {
+      const batch = opened(open);
+      queueMicrotask(() => {
+        stream.push({
+          ...batch,
+          overview: batch.overview && {
+            ...batch.overview,
+            header: {
+              ...batch.overview.header,
+              generated: name.indexOf("7f9c8d6b5"),
+            },
+          },
+        });
+      });
+      return fake.streams("object_open").length;
+    });
+    await openEditor(POD, fake);
     narrowHeaderCopies(layout, page("Pod"));
-    const name = within(page("Pod")).getByRole("heading");
-    expect(name.textContent).toContain(pod.name);
-    expect(name.querySelector(".text-quiet")?.textContent).toBe(
-      pod.name.slice(at ?? 0, pod.name.lastIndexOf("-") + 1),
+    const heading = within(page("Pod")).getByRole("heading");
+    expect(heading.textContent).toContain(name);
+    expect(heading.querySelector(".text-quiet")?.textContent).toBe(
+      "7f9c8d6b5-",
     );
   });
 
@@ -251,7 +257,7 @@ describe("in the full page", () => {
   });
 
   test("a link followed from a preview tab pins it and opens the object in a tab of its own", async () => {
-    const workbench = await mountKube();
+    const workbench = await mountKube(serving(createFake()));
     act(() => {
       workbench.editors.open(POD, { preview: true });
     });
@@ -376,19 +382,15 @@ const view = (name: string) =>
     screen.getByRole("tablist", { name: "Views of the object" }),
   ).getByRole("tab", { name: new RegExp(`^${name}`) });
 
-function followed(backend: Backend): () => ObjectParts {
-  const subscribe = vi.spyOn(backend, "subscribe");
-  const invoke = vi.spyOn(backend, "invoke");
+function followed(fake: FakeBackend): () => ObjectParts {
   return () => {
-    const sent = invoke.mock.calls.filter(
-      ([command]) => command === "object_set_parts",
-    );
+    const sent = fake.requests("object_set_parts");
     const last = sent[sent.length - 1];
-    if (last) return (last[1] as RequestOf<"object_set_parts">).parts;
-    const opened = subscribe.mock.calls.filter(
-      ([command]) => command === "object_open",
-    );
-    return (opened[opened.length - 1]?.[1] as RequestOf<"object_open">).parts;
+    if (last) return last.parts;
+    const opens = fake.requests("object_open");
+    const open = opens[opens.length - 1];
+    if (!open) throw new Error("no object opened");
+    return open.parts;
   };
 }
 
@@ -396,9 +398,9 @@ describe("one header on every view", () => {
   withScreenSize(1130);
 
   test("the editor follows the Overview on every view, and the usage on the Overview alone", async () => {
-    const backend = createMockBackend("ready");
-    const parts = followed(backend);
-    await openEditor(POD, backend);
+    const fake = serving(createFake());
+    const parts = followed(fake);
+    await openEditor(POD, fake);
     expect(parts()).toMatchObject({ overview: true, usage: true });
     for (const [name, own] of [
       ["YAML", { manifest: true }],
@@ -621,24 +623,19 @@ describe("the keys and the palette of an object editor", () => {
   });
 
   test("an object that discovery has not yet named is no selected resource, and its commands are off, until it has", async () => {
-    const mock = createMockBackend("ready");
+    const fake = serving(createFake());
     const held: (() => void)[] = [];
-    const backend: Backend = {
-      invoke: mock.invoke.bind(mock),
-      subscribe: (command, request, onMessage) =>
-        mock.subscribe(
-          command,
-          request,
-          command === "resources_watch"
-            ? (message) => {
-                held.push(() => {
-                  onMessage(message);
-                });
-              }
-            : onMessage,
-        ),
-    };
-    const workbench = await openEditor(POD, backend);
+    fake.reply("resources_watch", (id, stream) => {
+      held.push(() => {
+        stream.push({
+          state: "ready",
+          cluster: `https://${id}.example:6443`,
+          resources: [...RESOURCES],
+        });
+      });
+      return null;
+    });
+    const workbench = await openEditor(POD, fake);
     const region = () =>
       screen.getByRole("region", {
         name: /^(pods|Pod) payments-api-7f9c8d6b5-h8lbx$/,
