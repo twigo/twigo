@@ -55,6 +55,14 @@ const KNOWN_ERRORS = [
 
 const failed = (page: Page) => page.getByText("Twigo could not start");
 
+const reloads = new WeakMap<Page, number>();
+
+/** Reloads the page, which is the one new document a flow may ask for. */
+export async function reload(page: Page) {
+  reloads.set(page, (reloads.get(page) ?? 0) + 1);
+  await page.reload();
+}
+
 /** The page that says it could not start, or that the host closed, ends the test with what it says. */
 async function stopsIfFailed(page: Page) {
   if (await failed(page).isVisible())
@@ -66,7 +74,9 @@ async function stopsIfFailed(page: Page) {
 /**
  * A page of the app on the host. The host keeps the workbench's state for the
  * whole run, so a page starts with what the one before left open: it is
- * closed here, and a page that logs an error fails its test.
+ * closed here. A page that logs an error, or loads a new document that the
+ * flow did not ask for, as Vite does to reload what it optimized late, fails
+ * its test at once.
  */
 export const test = base.extend({
   page: async ({ page }, provide) => {
@@ -78,6 +88,14 @@ export const test = base.extend({
       if (message.type() === "error") errors.push(`console: ${message.text()}`);
     });
     await page.goto(`/#token=${TOKEN}`);
+    let loaded = 0;
+    page.on("load", () => {
+      loaded += 1;
+      if (loaded <= (reloads.get(page) ?? 0)) return;
+      const message = "the page reloaded, which the flow did not ask for";
+      errors.push(message);
+      void page.close({ reason: message });
+    });
     const started = page
       .getByRole("contentinfo")
       .getByRole("status", { name: /Kubernetes v/ });
@@ -86,7 +104,7 @@ export const test = base.extend({
     const close = page.getByRole("button", { name: /^Close / });
     while ((await close.count()) > 0) await close.first().click();
     await provide(page);
-    await stopsIfFailed(page);
+    if (!page.isClosed()) await stopsIfFailed(page);
     expect(errors).toEqual([]);
   },
 });

@@ -13,7 +13,7 @@ paths:
 - The smoke, the page in Chromium on the real core, with axe in both themes: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up smoke 1.37 | tail -1)`, `kubectl --kubeconfig $kubeconfig apply -f apps/desktop/smoke/fixtures.yaml`, `pnpm --filter @twigo/desktop exec playwright install chromium` once, then `TWIGO_KUBECONFIG=$kubeconfig pnpm --filter @twigo/desktop smoke`.
   The command starts the host itself, on port 1431, with a token its config makes and a `HOME` of its own, and keeps the trace of a failed flow and the host's log in `apps/desktop/test-results`.
   The flows run in order against one host and change the fixtures (a scale, a key in a ConfigMap): apply them again after a failed run.
-  A page that logs an error fails its flow; what the app breaks and the flows pass over is listed in `smoke/app.ts`, each entry with its reason.
+  A page that logs an error, or reloads without the flow's `reload` asking for it, fails its flow; what the app breaks and the flows pass over is listed in `smoke/app.ts`, each entry with its reason.
 - How kubectl reads YAML, which the manifest editor's parser is held to: `node record.mjs` in `packages/kube/test/k8s-yaml` has Go read each text of its `cases.json` and each value of `values.ts` as our writer writes it, with the sigs.k8s.io/yaml and go.yaml.in/yaml/v2 versions Kubernetes pins, rewrites `read.json` and `written.json` beside it and prints what changed; add a case to `cases.json`, run it again, and refresh what the parser refuses with `pnpm --filter @twigo/kube exec vitest run src/edit/object.test.ts --update`.
 
 ## Gotchas

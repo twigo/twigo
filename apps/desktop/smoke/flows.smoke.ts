@@ -1,5 +1,5 @@
 import { expect, type Locator } from "@playwright/test";
-import { accessible, openList, test } from "./app.ts";
+import { accessible, openList, reload, test } from "./app.ts";
 
 // The host keeps the workbench's state for the whole run, and the flows run in
 // this order: the apply is the first write and answers what the context is,
@@ -256,7 +256,7 @@ test("a reload lists again", async ({ page }) => {
     .getByRole("grid", { name: "Pods" })
     .getByRole("row", { name: /^Mark row / });
   await expect(rows).toHaveCount(2);
-  await page.reload();
+  await reload(page);
   await expect(rows).toHaveCount(2);
   await accessible(page);
 });

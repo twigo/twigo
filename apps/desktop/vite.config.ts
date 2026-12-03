@@ -40,9 +40,13 @@ export default defineConfig(({ mode }) => ({
     // imports this module in every mode, though only `--mode browser` serves it.
     exclude: ["virtual:twigo-host"],
     rolldownOptions: { resolve: { alias: purify } },
-    // monaco-yaml's worker imports it, and the dev server serves a worker's
-    // imports as they are, so its CommonJS would not run there.
-    include: ["@twigo/kube > monaco-yaml > path-browserify"],
+    include: [
+      // monaco-yaml's worker imports it, and the dev server serves a worker's
+      // imports as they are, so its CommonJS would not run there.
+      "@twigo/kube > monaco-yaml > path-browserify",
+      // The scan stops at a `?worker` import, so without this Vite finds what the worker imports as the editor opens, and reloads the page.
+      "@twigo/kube > monaco-editor/esm/vs/editor/editor.worker.js",
+    ],
   },
   clearScreen: false,
   // `vite build --mode bench` builds bench/index.html, the app with the
