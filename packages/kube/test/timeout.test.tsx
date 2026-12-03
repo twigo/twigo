@@ -1,6 +1,13 @@
 import { act, cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { openList, settle } from "./workbench";
+import {
+  createFake,
+  firstBatch,
+  podRow,
+  POD_COLUMNS,
+} from "@twigo/protocol/testing";
+import { openList } from "./fake";
+import { settle } from "./workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 
 withScreenSize();
@@ -16,7 +23,14 @@ afterEach(() => {
 });
 
 const pods = async () => {
-  await openList();
+  const fake = createFake();
+  await openList(fake);
+  act(() => {
+    fake
+      .stream("list_subscribe")
+      .push(firstBatch(POD_COLUMNS, [podRow("web-1")]));
+  });
+  await settle(2);
   expect(screen.getAllByRole("row").length).toBeGreaterThan(1);
 };
 

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/testing";
-import { mountKube, settle } from "../test/workbench";
+import { createFake } from "@twigo/protocol/testing";
+import { mountKube } from "../test/fake";
+import { settle } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 
 withScreenSize();
@@ -24,7 +25,9 @@ const key = (code: string, init: KeyboardEventInit = {}) => {
 };
 
 test("a person who may not list namespaces types names and adds each with Space, the typed one under the cursor though All namespaces matches the text too, and Enter applies them with the current ones", async () => {
-  const workbench = await mountKube(createMockBackend("rbacTypedNamespaces"));
+  const fake = createFake();
+  fake.refuse("namespaces_list", "server.forbidden");
+  const workbench = await mountKube(fake);
   workbench.spaces.update("prod-eu", (state) => ({
     ...state,
     namespaces: ["default"],
@@ -52,7 +55,9 @@ test("a person who may not list namespaces types names and adds each with Space,
 });
 
 test("Enter on the typed name alone takes it as the only namespace", async () => {
-  const workbench = await mountKube(createMockBackend("rbacTypedNamespaces"));
+  const fake = createFake();
+  fake.refuse("namespaces_list", "server.forbidden");
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.quickAccess.show("ns ");
   });
@@ -75,7 +80,16 @@ test.each([
 ])(
   "with %j current, ns %s then Enter takes %s, a better match than the current namespaces",
   async (current, typed, name) => {
-    const workbench = await mountKube();
+    const fake = createFake();
+    fake.reply("namespaces_list", [
+      "payments",
+      "checkout",
+      "search",
+      "ledger",
+      "notify",
+      "auth",
+    ]);
+    const workbench = await mountKube(fake);
     workbench.spaces.update("prod-eu", (state) => ({
       ...state,
       namespaces: current,

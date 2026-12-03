@@ -1,40 +1,35 @@
 import { act } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import type { Backend, Discovered, Resource } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import type { Discovered, Resource } from "@twigo/protocol";
+import { context, createFake, RESOURCES } from "@twigo/protocol/testing";
 import { Changes } from "@twigo/workbench";
-import { testWorkbench } from "@twigo/workbench/testing";
-import RESOURCES from "../../protocol/src/testing/fixtures/resources.json";
+import { testWorkbench } from "@twigo/workbench/fake";
 import { Discovery } from "./discovery";
 
 const PODS: readonly Resource[] = RESOURCES.filter(
   (resource) => resource.gvr.resource === "pods",
 );
 
+const ready = (space: string): Discovered => ({
+  state: "ready",
+  cluster: `https://${space}.example:6443`,
+  resources: [...RESOURCES],
+});
+
 async function following() {
-  const mock = createMockBackend("ready");
-  const watched: string[] = [];
-  const pushes = new Map<string, (next: Discovered) => void>();
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe: (command, request, onMessage) => {
-      if (command === "resources_watch" && typeof request === "string") {
-        watched.push(request);
-        pushes.set(request, onMessage);
-      }
-      return mock.subscribe(command, request, onMessage);
-    },
-  };
-  const workbench = await testWorkbench("ready", backend);
+  const fake = createFake();
+  fake.contexts(context("staging"), context("dev"));
+  const workbench = await testWorkbench(fake);
   const credentials = { changes: new Changes(), ready: 0 };
   const discovery = new Discovery({
-    backend,
+    backend: fake,
     spaces: workbench.spaces,
     credentials,
   });
+  const watched = () => fake.requests("resources_watch");
   const push = (space: string, next: Discovered) => {
     act(() => {
-      pushes.get(space)?.(next);
+      fake.stream("resources_watch", (id) => id === space).push(next);
     });
   };
   return { workbench, credentials, discovery, watched, push };
@@ -42,12 +37,12 @@ async function following() {
 
 test("the active space's resources come, then each change of them", async () => {
   const { discovery, watched, push } = await following();
-  expect(watched).toEqual(["prod-eu"]);
+  expect(watched()).toEqual(["prod-eu"]);
   await expect(discovery.resources("prod-eu")).resolves.toEqual(RESOURCES);
 
   push("prod-eu", {
     state: "ready",
-    cluster: "mock://prod-eu",
+    cluster: "https://prod-eu.example:6443",
     resources: [...PODS],
   });
   expect(discovery.get("prod-eu")).toEqual({ state: "ready", value: PODS });
@@ -62,7 +57,7 @@ test("another space is followed once active, and the one before keeps its answer
     workbench.spaces.select("staging");
   });
   await expect(discovery.resources("staging")).resolves.toEqual(RESOURCES);
-  expect(watched).toEqual(["prod-eu", "staging"]);
+  expect(watched()).toEqual(["prod-eu", "staging"]);
   expect(discovery.get("prod-eu").state).toBe("ready");
 });
 
@@ -78,7 +73,7 @@ test("the active space is followed again once a credential comes, whatever it an
 
   signedIn();
   await vi.waitFor(() => {
-    expect(watched).toEqual(["prod-eu", "prod-eu"]);
+    expect(watched()).toEqual(["prod-eu", "prod-eu"]);
   });
   push("prod-eu", {
     state: "failed",
@@ -95,35 +90,29 @@ test("the active space is followed again once a credential comes, whatever it an
   await vi.waitFor(() => {
     expect(discovery.get("prod-eu").state).toBe("ready");
   });
-  expect(watched).toEqual(["prod-eu", "prod-eu", "prod-eu"]);
+  expect(watched()).toEqual(["prod-eu", "prod-eu", "prod-eu"]);
 });
 
 test("a space chosen while a watch is asked is followed after it, and one passed over meanwhile never", async () => {
-  const mock = createMockBackend("ready");
-  const watched: string[] = [];
+  const fake = createFake();
+  fake.contexts(context("staging"), context("dev"));
   const gate: { open?: () => void } = {};
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe: (command, request, onMessage) => {
-      const answer = mock.subscribe(command, request, onMessage);
-      if (command !== "resources_watch" || typeof request !== "string") {
-        return answer;
-      }
-      watched.push(request);
-      if (request !== "prod-eu") return answer;
-      return answer.then(
-        (value) =>
-          new Promise<typeof value>((resolve) => {
-            gate.open = () => {
-              resolve(value);
-            };
-          }),
-      );
-    },
-  };
-  const workbench = await testWorkbench("ready", backend);
+  fake.reply("resources_watch", (space, stream) => {
+    if (space !== "prod-eu") {
+      stream.push(ready(space));
+      return null;
+    }
+    return new Promise<null>((resolve) => {
+      gate.open = () => {
+        stream.push(ready(space));
+        resolve(null);
+      };
+    });
+  });
+  const watched = () => fake.requests("resources_watch");
+  const workbench = await testWorkbench(fake);
   const discovery = new Discovery({
-    backend,
+    backend: fake,
     spaces: workbench.spaces,
     credentials: { changes: new Changes(), ready: 0 },
   });
@@ -136,10 +125,10 @@ test("a space chosen while a watch is asked is followed after it, and one passed
     workbench.spaces.select("dev");
   });
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(watched).toEqual(["prod-eu"]);
+  expect(watched()).toEqual(["prod-eu"]);
   gate.open?.();
   await expect(discovery.resources("dev")).resolves.toEqual(RESOURCES);
-  expect(watched).toEqual(["prod-eu", "dev"]);
+  expect(watched()).toEqual(["prod-eu", "dev"]);
   expect(discovery.get("staging").state).toBe("loading");
 });
 
@@ -155,7 +144,10 @@ test("a space shown again keeps its resources while its cluster is the same, and
   select("staging");
   await discovery.resources("staging");
   select("prod-eu");
-  push("prod-eu", { state: "pending", cluster: "mock://prod-eu" });
+  push("prod-eu", {
+    state: "pending",
+    cluster: "https://prod-eu.example:6443",
+  });
   expect(discovery.get("prod-eu")).toEqual({
     state: "ready",
     value: RESOURCES,

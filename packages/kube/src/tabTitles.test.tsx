@@ -1,6 +1,6 @@
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { mountKube } from "../test/workbench";
+import { mountKube } from "../test/fake";
 import { PODS } from "./kinds";
 import {
   diffUri,

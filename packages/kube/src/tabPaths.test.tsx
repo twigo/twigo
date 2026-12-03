@@ -1,9 +1,9 @@
 import { act, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { context, createFake } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
-import { mountKube, settle } from "../test/workbench";
+import { mountKube } from "../test/fake";
+import { settle } from "../test/workbench";
 import { PODS } from "./kinds";
 import {
   diffUri,
@@ -99,19 +99,13 @@ test("each kind of tab says where it is in one order: context, namespace, kind, 
 });
 
 test("a tooltip names its own space's context and scope, never the active space's", async () => {
-  const mock = createMockBackend("ready");
-  const spaces = [
+  const fake = createFake();
+  fake.contexts(context("staging"));
+  fake.reply("spaces_list", [
     { id: "s1", name: "payments", contexts: ["prod-eu"] },
     { id: "s2", name: "checkout", contexts: ["staging"] },
-  ];
-  const backend = {
-    invoke: (command: string, request: unknown) =>
-      command === "spaces_list"
-        ? Promise.resolve(spaces)
-        : (mock.invoke as (...args: unknown[]) => unknown)(command, request),
-    subscribe: mock.subscribe.bind(mock),
-  } as Backend;
-  const workbench = await mountKube(backend);
+  ]);
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.spaces.update("s1", (state) => ({
       ...state,

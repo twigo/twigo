@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { testWorkbench } from "@twigo/workbench/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
 import { EDIT_KEYS } from "./edit/services";
 import { registerKube } from "./register";
 
