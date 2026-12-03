@@ -30,19 +30,23 @@ pub async fn read(hub: &Hub, query: Query, spec: Spec, rows: u32) -> Result<List
         return Ok(view.listed(rows, status, parts));
     };
     let mut subscription = opened?;
-    let mut late = false;
+    let (mut late, mut passed) = (false, false);
     loop {
         let shown = subscription.drain_shown(false);
-        let settled = shown.settled();
-        let Shown {
-            delta,
-            status,
-            parts,
-        } = shown;
-        view.apply(delta);
-        if late || settled {
+        if late || shown.settled() {
+            let Shown {
+                delta,
+                status,
+                parts,
+            } = if passed {
+                subscription.drain_shown(true)
+            } else {
+                shown
+            };
+            view.apply(delta);
             return Ok(view.listed(rows, status, parts));
         }
+        passed = true;
         late = timeout_at(until, subscription.changed()).await.is_err();
     }
 }

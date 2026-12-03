@@ -2188,6 +2188,31 @@ async fn a_one_shot_read_waits_three_seconds_for_a_part_and_answers_with_what_it
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_one_shot_read_whose_parts_list_one_after_another_answers_with_every_part_s_rows() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.add("pods", Some("b"), "p2");
+    fake.state()
+        .hold_paths
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+
+    let started = tokio::time::Instant::now();
+    let read = served.core.list_query(first_rows(&served, &["a", "b"], 10));
+    let release = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        fake.release_initial();
+    };
+    let (answer, ()) = tokio::join!(read, release);
+    let answer = answer.unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(1));
+    assert_eq!(pod_names(&answer), ["p1", "p2"]);
+    assert_eq!(answer.status, ViewState::Ready);
+    assert!(answer.parts.unready.is_empty(), "{:?}", answer.parts);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_one_shot_read_whose_clients_are_slow_to_come_answers_connecting_at_the_bound() {
     let five = ["a", "b", "c", "d", "e"];
     for named in [&five[..], &[]] {
