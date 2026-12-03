@@ -6,6 +6,8 @@
     "bench",
     "devhost.ts",
     "devhost.test.ts",
+    "playwright.config.ts",
+    "smoke",
     "vite.config.ts",
     "vitest.config.ts"
   ]

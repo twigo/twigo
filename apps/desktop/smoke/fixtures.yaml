@@ -1,0 +1,115 @@
+# What the smoke runs against: kind 1.37 as `bench/cluster.sh` makes it, whose
+# node image holds both images below, so `imagePullPolicy: Never` pulls nothing.
+# The pods run on the control plane, because kwok's nodes run no containers.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: twigo-smoke
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+  namespace: twigo-smoke
+data:
+  greeting: hello
+  retries: "3"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: corefile
+  namespace: twigo-smoke
+data:
+  Corefile: |
+    .:5353 {
+        health :8080
+        whoami
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ticker
+  namespace: twigo-smoke
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ticker
+  template:
+    metadata:
+      labels:
+        app: ticker
+    spec:
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: ticker
+          image: docker.io/kindest/local-path-helper:v20260131-7181c60a
+          imagePullPolicy: Never
+          command:
+            - sh
+            - -c
+            # The image has bash and no sleep: a read that times out waits.
+            - |
+              coproc S { read; }
+              i=0
+              while true; do
+                i=$((i+1))
+                echo "tick $i"
+                read -t 1 -u "${S[0]}"
+              done
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+  namespace: twigo-smoke
+  labels:
+    app: web
+spec:
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: dns
+      image: registry.k8s.io/coredns/coredns:v1.14.6
+      imagePullPolicy: Never
+      args: ["-conf", "/etc/coredns/Corefile"]
+      ports:
+        - name: web
+          containerPort: 8080
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: 8080
+      volumeMounts:
+        - name: corefile
+          mountPath: /etc/coredns
+  volumes:
+    - name: corefile
+      configMap:
+        name: corefile
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: twigo-smoke
+spec:
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: web
