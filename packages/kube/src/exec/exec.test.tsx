@@ -250,10 +250,12 @@ test("a pod with one container opens at once, and an attach is its own tab", asy
 });
 
 test("a pod that runs nothing is reported in words and opens no tab", async () => {
-  const { workbench, open } = await mounted({
-    ...ONE_CONTAINER,
-    stopped: ["batch-indexer-p30d69-rylld"],
-  });
+  const { workbench, fake, open } = await mounted(ONE_CONTAINER);
+  fake.refuse(
+    "shell_containers",
+    "shell.pod-not-running",
+    "Pod batch-indexer-p30d69-rylld has finished",
+  );
   const report = vi.spyOn(workbench, "report");
   await open("qa", {
     name: "batch-indexer-p30d69-rylld",

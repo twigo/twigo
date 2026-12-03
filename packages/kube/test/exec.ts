@@ -30,36 +30,28 @@ export const CONFIRM: Friction = { kind: "confirm" };
 
 /**
  * The shells the core opens on `fake`: `shell_containers` answers the
- * `containers` of a pod, the first the default unless `preferred` names one,
- * and refuses the pods `stopped`; a shell plan carries `friction`, runs at
- * once unless the test says another, and its run answers a session of the
- * next number, which says `session` once opened. A test that means a refusal
- * scripts it with `fake.refuse("command_plan", …)`.
+ * `containers` of a pod, the first the default unless `preferred` names one;
+ * a shell plan carries `friction`, runs at once unless the test says another,
+ * and its run answers a session of the next number, which says `session` once
+ * opened. A test that means a refusal scripts it with `fake.refuse`.
  */
 export function shelling(
   fake: FakeBackend,
   {
     containers = ["api", "istio-proxy"],
     preferred = containers[0] ?? "",
-    stopped = [],
     session = "running",
     friction = { kind: "atOnce" },
   }: {
     containers?: readonly string[];
     preferred?: string;
-    stopped?: readonly string[];
     session?: Session;
     friction?: Friction;
   } = {},
 ) {
-  fake.reply("shell_containers", ({ pod }) => {
-    if (stopped.includes(pod)) {
-      throw new IpcError(
-        "shell.pod-not-running",
-        `pod ${pod} is Succeeded, so it runs no container to open a shell in`,
-      );
-    }
-    return { containers: [...containers], default: preferred };
+  fake.reply("shell_containers", {
+    containers: [...containers],
+    default: preferred,
   });
   let plans = 0;
   let sessions = 0;
