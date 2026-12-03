@@ -2,47 +2,27 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   within,
 } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { ValueCount } from "@twigo/protocol";
 import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  expect,
-  test,
-  vi,
-} from "vitest";
-import type { Backend, ListBatch, ListQuery } from "@twigo/protocol";
-import {
-  createFrames,
-  createMockBackend,
-  type MockScenario,
+  createFake,
+  listBatch,
+  REPORT,
+  wire,
+  type FakeBackend,
+  type Pushed,
 } from "@twigo/protocol/testing";
-import { StateStore, Workbench, WorkbenchView } from "@twigo/workbench";
+import { withScreenSize } from "@twigo/ui/testing";
 import { carriesCode } from "@twigo/workbench/testing";
-import { byHealth } from "../columns";
-import { PODS } from "../kinds";
-import { registerKube } from "../register";
+import { POD_COUNTS, POD_TOTAL } from "../../test/cluster";
+import { mountKube } from "../../test/fake";
+import { settle } from "../../test/workbench";
 import { parseListUri } from "../uri";
 
-beforeAll(() => {
-  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
-    configurable: true,
-    get: () => 600,
-  });
-  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-    configurable: true,
-    get: () => 1000,
-  });
-});
-
-afterAll(() => {
-  Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
-  Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
-});
+withScreenSize();
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -54,75 +34,47 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function settle(steps = 6) {
-  for (let i = 0; i < steps; i++) {
-    await act(() => vi.advanceTimersByTimeAsync(50));
-    act(() => {
-      vi.advanceTimersToNextFrame();
+const counted = (total: number, counts: readonly ValueCount[]) =>
+  listBatch({ total, counts: [...counts] });
+
+const TALLIES: Readonly<Record<string, Pushed<"list_subscribe">>> = {
+  nodes: counted(6, [
+    { value: "Ready", count: 5 },
+    { value: "NotReady", count: 1 },
+  ]),
+  pods: counted(POD_TOTAL, POD_COUNTS),
+  deployments: counted(12, [
+    { value: "3/3", count: 9 },
+    { value: "1/3", count: 3 },
+  ]),
+  events: counted(400, [
+    { value: "Normal", count: 370 },
+    { value: "Warning", count: 30 },
+  ]),
+};
+
+function counting(
+  stopped: Readonly<Record<string, Pushed<"list_subscribe">>> = {},
+): FakeBackend {
+  const fake = createFake();
+  fake.reply("list_subscribe", (query, stream) => {
+    queueMicrotask(() => {
+      stream.push(
+        stopped[query.gvr.resource] ??
+          TALLIES[query.gvr.resource] ??
+          counted(0, []),
+      );
     });
-  }
+    return fake.streams("list_subscribe").length;
+  });
+  return fake;
 }
 
-interface Subscribed {
-  readonly query: ListQuery;
-  readonly batches: ListBatch[];
-}
-
-function recording(scenario: MockScenario) {
-  const backend = createMockBackend(scenario);
-  const lists: Subscribed[] = [];
-  const recorded: Backend = {
-    invoke: (command, request) => backend.invoke(command, request),
-    subscribe: (command, request, onMessage) => {
-      if (command !== "list_subscribe")
-        return backend.subscribe(command, request, onMessage);
-      const list: Subscribed = { query: request as ListQuery, batches: [] };
-      lists.push(list);
-      return backend.subscribe(command, request, (message) => {
-        list.batches.push(message as ListBatch);
-        onMessage(message);
-      });
-    },
-  };
-  return { backend: recorded, lists };
-}
-
-async function home(scenario: MockScenario = "ready") {
-  const { backend, lists } = recording(scenario);
-  const state = StateStore.load(backend, () => undefined);
-  await act(() => vi.advanceTimersByTimeAsync(10));
-  const workbench = new Workbench(
-    backend,
-    "mac",
-    { id: "us", keys: {} },
-    await state,
-    createFrames(),
-  );
-  registerKube(workbench);
-  const loaded = Promise.all([
-    workbench.catalog.watch(),
-    workbench.spaces.load(),
-  ]);
-  await act(() => vi.advanceTimersByTimeAsync(10));
-  await loaded;
-  render(<WorkbenchView workbench={workbench} />);
-  await settle();
-  return { workbench, lists };
-}
-
-function latest(lists: readonly Subscribed[], resource: string) {
-  const list = lists.filter((l) => l.query.gvr.resource === resource).pop();
-  let total = -1;
-  let counts: NonNullable<ListBatch["counts"]> = [];
-  for (const batch of list?.batches ?? []) {
-    total = batch.total;
-    counts = batch.counts ?? counts;
-  }
-  return { query: list?.query, total, counts };
-}
-
-const NODES = { group: "", version: "v1", resource: "nodes" };
-const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
+const queried = (fake: FakeBackend, resource: string) =>
+  fake
+    .streams("list_subscribe")
+    .filter(({ request }) => request.gvr.resource === resource)
+    .map(({ request }) => request);
 
 const tile = (label: string) =>
   within(screen.getByRole("region", { name: "Counts" })).getByText(label, {
@@ -131,73 +83,46 @@ const tile = (label: string) =>
 const attention = () =>
   screen.queryByRole("region", { name: "Needs attention" });
 
-test("the home shows the space's counts, which Rust takes without sending a row", async () => {
-  const { lists } = await home();
-  const nodes = latest(lists, "nodes");
-  const pods = latest(lists, "pods");
-  const deployments = latest(lists, "deployments");
-  const events = latest(lists, "events");
-  expect(nodes.query?.countBy).toBe("Status");
-  expect(pods.query?.countBy).toBe("Status");
-  expect(deployments.query?.countBy).toBe("Ready");
-  expect(events.query?.countBy).toBe("Type");
-  for (const list of lists) {
-    for (const batch of list.batches) {
-      expect(batch.upserts, list.query.gvr.resource).toEqual([]);
-      expect(batch.window?.ids ?? [], list.query.gvr.resource).toEqual([]);
-    }
-  }
-
-  const podHealth = byHealth(PODS, "Status", pods.counts);
-  const notReady = byHealth(NODES, "Status", nodes.counts).error.count;
-  const short = byHealth(DEPLOYMENTS, "Ready", deployments.counts).warn.count;
-  const warnings =
-    events.counts.find((value) => value.value === "Warning")?.count ?? 0;
-  expect(
-    [
-      notReady,
-      podHealth.error.count,
-      podHealth.warn.count,
-      short,
-      warnings,
-    ].every((n) => n > 0),
-  ).toBe(true);
+test("the home shows the space's counts, asking for them without a row", async () => {
+  const fake = counting();
+  await mountKube(fake);
+  expect(queried(fake, "nodes").pop()?.countBy).toBe("Status");
+  expect(queried(fake, "pods").pop()?.countBy).toBe("Status");
+  expect(queried(fake, "deployments").pop()?.countBy).toBe("Ready");
+  expect(queried(fake, "events").pop()?.countBy).toBe("Type");
+  const windows = fake.requests("list_set_window");
+  expect(windows).toHaveLength(4);
+  for (const { start, end } of windows) expect([start, end]).toEqual([0, 0]);
 
   expect(screen.getByRole("heading", { name: "prod-eu" })).toBeTruthy();
-  expect(
-    screen.getByText(`Kubernetes v1.33.4 · ${String(nodes.total)} nodes`),
-  ).toBeTruthy();
-  const shown = (n: number) => n.toLocaleString("en");
-  expect(tile("Nodes")?.textContent).toBe(
-    `Nodes${shown(nodes.total)}${shown(notReady)} not ready`,
-  );
-  expect(tile("Pods")?.textContent).toBe(
-    `Pods${shown(pods.total)}${shown(podHealth.error.count)} failing · ${shown(podHealth.warn.count)} pending`,
-  );
+  expect(screen.getByText("Kubernetes v1.37.0 · 6 nodes")).toBeTruthy();
+  expect(tile("Nodes")?.textContent).toBe("Nodes61 not ready");
+  expect(tile("Pods")?.textContent).toBe("Pods5,000240 failing · 60 pending");
   expect(tile("Deployments")?.textContent).toBe(
-    `Deployments${shown(deployments.total)}${shown(short)} short of ready`,
+    "Deployments123 short of ready",
   );
   expect(tile("Warning events")?.textContent).toBe(
-    `Warning events${shown(warnings)}of ${shown(events.total)} events`,
+    "Warning events30of 400 events",
   );
 
   const rows = [...(attention()?.querySelectorAll("li") ?? [])].map(
     (row) => row.textContent,
   );
-  const statuses = [...podHealth.error.values, ...podHealth.warn.values].sort(
-    (a, b) => b.count - a.count || a.value.localeCompare(b.value),
-  );
-  expect(
-    rows.slice(0, statuses.length).map((row) => row.split(" · ")[0]),
-  ).toEqual(statuses.map((value) => value.value));
-  expect(rows[0]).toContain(`· ${shown(statuses[0]?.count ?? 0)} pods`);
-  expect(rows.slice(statuses.length).map((row) => row.split(" · ")[0])).toEqual(
-    ["Not ready", "Short of ready"],
-  );
+  expect(rows.map((row) => row.split(" · ")[0])).toEqual([
+    "CrashLoopBackOff",
+    "ImagePullBackOff",
+    "Error",
+    "Pending",
+    "ContainerCreating",
+    "Not ready",
+    "Short of ready",
+  ]);
+  expect(rows[0]).toContain("· 120 pods");
 });
 
 test("a tile opens its list with its filter, and a Show the pods of one status", async () => {
-  const { workbench } = await home();
+  const fake = counting();
+  const workbench = await mountKube(fake);
   act(() => {
     fireEvent.click(
       within(screen.getByRole("region", { name: "Counts" })).getByRole(
@@ -238,19 +163,36 @@ test("a tile opens its list with its filter, and a Show the pods of one status",
 });
 
 test("a list the credentials may not read shows – and why, never 0", async () => {
-  await home("live");
-  await settle(30);
+  await mountKube(
+    counting({
+      nodes: listBatch({
+        status: { state: "forbidden", verb: "list", resource: "nodes" },
+      }),
+    }),
+  );
   const nodes = tile("Nodes");
   if (!nodes) throw new Error("no Nodes tile");
   expect(nodes.textContent).toContain("Nodes–You may not list nodes.");
   expect(carriesCode(nodes, "server.forbidden")).toBe(true);
   expect(nodes.closest("button")).toBeNull();
   expect(tile("Pods")?.textContent).toMatch(/^Pods5,000/);
-  expect(screen.getByText("Kubernetes v1.33.4")).toBeTruthy();
+  expect(screen.getByText("Kubernetes v1.37.0")).toBeTruthy();
 });
 
 test("a list that Twigo's own code stopped says so in its tile, with its code, Report… and Reopen, which counts again", async () => {
-  const { workbench, lists } = await home("listPanicked");
+  const fake = counting({
+    nodes: listBatch({
+      status: {
+        state: "error",
+        error: wire(
+          "internal.panic",
+          "Twigo stopped this list on an internal error",
+        ),
+      },
+    }),
+  });
+  fake.reply("report_problem", REPORT);
+  const workbench = await mountKube(fake);
   const nodes = tile("Nodes");
   if (!nodes) throw new Error("no Nodes tile");
   expect(nodes.textContent).toContain(
@@ -262,14 +204,14 @@ test("a list that Twigo's own code stopped says so in its tile, with its code, R
   expect(execute.mock.calls.map(([command]) => command)).toEqual([
     "workbench.action.reportProblem",
   ]);
-  const before = lists.length;
+  const before = queried(fake, "nodes").length;
   fireEvent.click(within(nodes).getByRole("button", { name: "Reopen" }));
   await settle();
-  expect(lists.length).toBeGreaterThan(before);
+  expect(queried(fake, "nodes").length).toBeGreaterThan(before);
 });
 
 test("the home leaves when an editor opens and comes back when the last closes", async () => {
-  const { workbench } = await home();
+  const workbench = await mountKube(counting());
   expect(attention()).not.toBeNull();
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods");
@@ -292,7 +234,7 @@ test("the home leaves when an editor opens and comes back when the last closes",
 });
 
 test("the home lists the space's recent editors, each opening again", async () => {
-  const { workbench } = await home();
+  const workbench = await mountKube(counting());
   expect(screen.queryByRole("region", { name: "Recent" })).toBeNull();
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods");
