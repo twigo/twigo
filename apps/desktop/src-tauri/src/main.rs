@@ -1118,38 +1118,6 @@ mod tests {
 
     use super::*;
 
-    #[tokio::test]
-    async fn an_async_command_that_panics_answers_internal_panic() {
-        let answered: Result<u8, IpcError> = contained(async { panic!("a command's bug") }).await;
-        assert_eq!(answered.unwrap_err().code, ErrorCode::InternalPanic);
-        assert_eq!(contained(async { Ok(3) }).await.unwrap(), 3);
-        let refused: Result<u8, IpcError> =
-            contained(async { Err(IpcError::new(ErrorCode::SpaceNotFound, "no")) }).await;
-        assert_eq!(refused.unwrap_err().code, ErrorCode::SpaceNotFound);
-    }
-
-    #[tokio::test]
-    async fn a_command_that_answers_an_error_leaves_one_line_of_the_commands_with_its_code_and_none_of_its_words()
-     {
-        let events = twigo_log::capture();
-        let refused: Result<u8, IpcError> = contained(async {
-            Err(IpcError::new(
-                ErrorCode::ServerInvalid,
-                r#"Invalid value: "hunter2""#,
-            ))
-        })
-        .await;
-        assert!(refused.is_err());
-        assert_eq!(contained(async { Ok(3) }).await.unwrap(), 3);
-        let lines = events.lines();
-        let [event] = &lines[..] else {
-            panic!("one event for one error: {lines:?}");
-        };
-        assert_eq!(event["target"], "twigo");
-        assert_eq!(event["fields"]["code"], "server.invalid");
-        assert!(!event.to_string().contains("hunter2"), "{event}");
-    }
-
     #[tauri::command]
     fn landed(_window: Page) {}
 

@@ -6037,6 +6037,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "twigo-commands"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "twigo-core",
+ "twigo-ipc",
+ "twigo-keyboard",
+ "twigo-log",
+ "twigo-panic",
+]
+
+[[package]]
 name = "twigo-core"
 version = "0.1.0"
 dependencies = [

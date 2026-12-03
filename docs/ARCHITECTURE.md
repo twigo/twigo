@@ -296,7 +296,8 @@ twigo/
 │  ├─ twigo-env/              login-shell environment resolution, which twigo-core runs and words for the windows; no IPC types
 │  ├─ twigo-log/              the diagnostics log's subscriber, the rotating file the audit log shares, the panic hook, the facts of a run, the problems of Twigo's own files
 │  ├─ twigo-panic/            the supervisor of the app-wide duties, the helper that ends an item, the join that raises a panic again, the seam that arms a panic by name
-│  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); channel framing
+│  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); the command list; channel framing
+│  ├─ twigo-commands/         the command table: a handler per command over twigo-core, which every transport serves
 │  ├─ twigo-keyboard/         active keyboard layout and its changes, from TIS, xkbcommon and ToUnicodeEx
 │  ├─ twigo-netmon/           wake from sleep and network changes, from IOKit, SystemConfiguration, logind and rtnetlink
 │  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described with `twigo-describe`'s section builders, their secret-grade parts masked; CLI bridge later
