@@ -1,0 +1,22 @@
+---
+paths:
+  - "apps/devhost/**"
+  - "apps/desktop/devhost.ts"
+  - "apps/desktop/src-tauri/src/ipc.rs"
+  - "crates/twigo-commands/**"
+  - "packages/protocol/src/socket.ts"
+---
+
+# The development host
+
+- The webview runs outside the app only in the browser mode, on the real core through `twigo-devhost` ([decision](../../docs/decisions/dev-host.md)).
+- The host never ships.
+  It is not bundled and is no feature of the app, and nothing in the app depends on it.
+- A command is a handler of the table in `crates/twigo-commands`, which both transports serve.
+  A transport adds no command of its own; only `page_id` is the shell's.
+- What a handler needs from the OS goes through `Host`, which each transport implements; a handler never names Tauri or the socket.
+- Every way into the host passes the handshake's gate: 127.0.0.1 only, the `Host` and `Origin` checks, and the run's token.
+  It serves only `kind-*` and `kwok-*` contexts and keeps a data directory of the run's own.
+- A connection is one page.
+  The socket carries no page ids or send numbers, which are the guard of Tauri's IPC.
+- The host never drops a frame: a page that reads nothing fills the queue, and the host closes its connection.
