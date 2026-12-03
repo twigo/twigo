@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { IpcError } from "./error";
-import { createSocketBackend } from "./socket";
+import { createSocketBackend, type SocketClose } from "./socket";
 
 const OPEN = { id: 7, cols: 80, rows: 24 };
 
@@ -10,7 +10,7 @@ class FakeSocket {
   sent: { id: number; command: string; request: unknown }[] = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: unknown }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: { code: number; reason: string }) => void) | null = null;
   onsend: ((frame: { id: number }) => void) | undefined;
 
   constructor(
@@ -42,12 +42,12 @@ class FakeSocket {
     });
   }
 
-  close() {
-    this.onclose?.();
+  close(code = 1006, reason = "") {
+    this.onclose?.({ code, reason });
   }
 }
 
-function connect(onClose: () => void = () => undefined) {
+function connect(onClose: (closed: SocketClose) => void = () => undefined) {
   const backend = createSocketBackend({
     url: "ws://127.0.0.1:4000",
     token: "secret",
@@ -255,6 +255,19 @@ test("a socket that closes rejects every pending call with window.gone, calls on
   socket.say({ channel: 2, message: "after" });
   socket.say({ id: 1, ok: [] });
   expect(received).toEqual(["before"]);
+});
+
+test("onClose gets the code and the reason the host closed with", () => {
+  const onClose = vi.fn();
+  const { socket } = connect(onClose);
+  socket.open();
+
+  socket.close(1008, "the page fell behind");
+
+  expect(onClose).toHaveBeenCalledExactlyOnceWith({
+    code: 1008,
+    reason: "the page fell behind",
+  });
 });
 
 test("after a close a new call is rejected at once, nothing is sent, and no socket is made again", async () => {

@@ -8,11 +8,17 @@ import type {
 } from "./backend";
 import { IpcError, toIpcError } from "./error";
 
+/** How a connection closed: the code and the reason the host gave. */
+export interface SocketClose {
+  code: number;
+  reason: string;
+}
+
 export interface SocketOptions {
   url: string;
   token: string;
   /** Called once when a connection that had opened closes. */
-  onClose: () => void;
+  onClose: (closed: SocketClose) => void;
 }
 
 type Frame =
@@ -44,7 +50,7 @@ const CHANNEL_BYTES = 4;
  * A socket that closes without having opened rejects what waits for it with
  * `internal.ipc`: the host is not running, or it refused this page. One that
  * closes after it opened rejects what is pending with `window.gone` and calls
- * `onClose`.
+ * `onClose` with the code and the reason the host closed it with.
  */
 export function createSocketBackend({
   url,
@@ -110,7 +116,7 @@ export function createSocketBackend({
       deliver(new DataView(data).getUint32(0), data.slice(CHANNEL_BYTES));
     }
   };
-  socket.onclose = () => {
+  socket.onclose = ({ code, reason }) => {
     gone = opened
       ? new IpcError("window.gone", "The development host closed.")
       : new IpcError(
@@ -121,7 +127,7 @@ export function createSocketBackend({
     replies.clear();
     channels.clear();
     held.length = 0;
-    if (opened) onClose();
+    if (opened) onClose({ code, reason });
   };
 
   return {

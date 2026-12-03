@@ -9,6 +9,7 @@ import {
   toIpcError,
   type Backend,
 } from "@twigo/protocol";
+import type { SocketClose } from "@twigo/protocol/socket";
 import { createWorkbench, platformOf, WorkbenchView } from "@twigo/workbench";
 import { StartupFailure } from "./App";
 import { logWebviewErrors } from "./diagnostics";
@@ -29,11 +30,21 @@ document.documentElement.dataset.platform = platformOf(navigator.userAgent);
 const HOW_TO_START =
   "TWIGO_KUBECONFIG=<a kind kubeconfig> pnpm --filter @twigo/desktop browser";
 
+/** The code the host closes a page with on purpose (WebSocket "policy violation"): a page that fell behind, a message it refuses. */
+const HOST_REFUSED = 1008;
+
 const hosted =
   import.meta.env.DEV && import.meta.env.MODE === "browser" && !isTauri();
 
+function hostClosed({ code, reason }: SocketClose) {
+  const why = reason === "" ? "" : `: ${reason}`;
+  return code === HOST_REFUSED
+    ? `The development host closed this page${why}. Reload the page.`
+    : `The development host closed${why}. Start it again with ${HOW_TO_START} and open the URL it prints.`;
+}
+
 async function hostedBackend(
-  onClose: () => void,
+  onClose: (closed: SocketClose) => void,
 ): Promise<Backend | undefined> {
   const { developmentBackend } = await import("./developmentHost");
   return developmentBackend(onClose);
@@ -57,24 +68,22 @@ async function start(backend: Backend) {
 
 let app: Root | undefined;
 let diagnostics: ReturnType<typeof logWebviewErrors> | undefined;
+let hostGone = false;
 const show = (view: ReactNode) => {
+  if (hostGone) return;
   (app ??= createRoot(root, diagnostics?.root)).render(
     <StrictMode>{view}</StrictMode>,
   );
 };
 
 const backend = hosted
-  ? await hostedBackend(() => {
+  ? await hostedBackend((closed) => {
       show(
         <StartupFailure
-          error={
-            new IpcError(
-              "window.gone",
-              `The development host closed. Start the page again with ${HOW_TO_START}, then reload it.`,
-            )
-          }
+          error={new IpcError("window.gone", hostClosed(closed))}
         />,
       );
+      hostGone = true;
     })
   : createTauriBackend();
 if (backend) {
