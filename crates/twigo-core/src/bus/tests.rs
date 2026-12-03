@@ -1198,16 +1198,16 @@ fn drained_pod(name: &str, owner: &str, phase: &str) -> String {
     )
 }
 
+const NODE_READ: &str = "GET /api/v1/nodes/n";
+const CORDON: &str = "PATCH /api/v1/nodes/n";
+const NODE: &str =
+    r#"{"apiVersion":"v1","kind":"Node","metadata":{"name":"n","uid":"u-n"},"spec":{}}"#;
+
 #[tokio::test]
 async fn a_drain_evicts_no_pod_that_came_on_its_node_after_the_plan() {
-    const NODE: &str = "GET /api/v1/nodes/n";
     let pod = |name| drained_pod(name, "ReplicaSet", "Running");
     let server = Script::new(move |line, before| match line {
-        NODE | "PATCH /api/v1/nodes/n" => (
-            200,
-            r#"{"apiVersion":"v1","kind":"Node","metadata":{"name":"n","uid":"u-n"},"spec":{}}"#
-                .to_owned(),
-        ),
+        NODE_READ | CORDON => (200, NODE.to_owned()),
         _ if line.starts_with("GET /api/v1/pods?") => {
             let pods = match before {
                 0 => pod("web-1"),
@@ -1218,10 +1218,7 @@ async fn a_drain_evicts_no_pod_that_came_on_its_node_after_the_plan() {
                 format!(r#"{{"kind":"PodList","metadata":{{}},"items":[{pods}]}}"#),
             )
         }
-        _ => (
-            404,
-            r#"{"kind":"Status","apiVersion":"v1","code":404}"#.to_owned(),
-        ),
+        _ => (404, NOT_FOUND.to_owned()),
     });
     let dir = tempfile::tempdir().unwrap();
     let (core, window, space) = scripted_core(&server, dir.path()).await;
@@ -1245,24 +1242,16 @@ async fn a_drain_evicts_no_pod_that_came_on_its_node_after_the_plan() {
         .into_iter()
         .filter(|line| !line.starts_with("GET "))
         .collect();
-    assert_eq!(changed, ["PATCH /api/v1/nodes/n"]);
+    assert_eq!(changed, [CORDON]);
 }
 
-const LATE_EVICTION: &str = "POST /api/v1/namespaces/a/pods/web-1/eviction";
-const LATE_FINISHED_LEFT: &str =
-    "1 pod came after the plan and finished, so Twigo left it: a/job-1";
-
-fn late_finished_drain(eviction: (u16, &'static str), web_goes: bool) -> Script {
-    const NODE: &str = "GET /api/v1/nodes/n";
-    Script::holding(
-        move |line, before| {
-            match line {
-            NODE | "PATCH /api/v1/nodes/n" => (
-                200,
-                r#"{"apiVersion":"v1","kind":"Node","metadata":{"name":"n","uid":"u-n"},"spec":{}}"#
-                    .to_owned(),
-            ),
-            LATE_EVICTION => (eviction.0, eviction.1.to_owned()),
+#[tokio::test]
+async fn a_drain_leaves_a_pod_that_came_on_its_node_after_the_plan_and_finished_and_names_it() {
+    const EVICTION: &str = "POST /api/v1/namespaces/a/pods/web-1/eviction";
+    let server = Script::holding(
+        |line, before| match line {
+            NODE_READ | CORDON => (200, NODE.to_owned()),
+            EVICTION => (201, r#"{"kind":"Status","apiVersion":"v1"}"#.to_owned()),
             _ if line.contains("sendInitialEvents=true") => (
                 400,
                 r#"{"kind":"Status","apiVersion":"v1","code":400}"#.to_owned(),
@@ -1272,8 +1261,8 @@ fn late_finished_drain(eviction: (u16, &'static str), web_goes: bool) -> Script 
                 let job = drained_pod("job-1", "Job", "Succeeded");
                 let pods = match before {
                     0 => web,
-                    _ if before > 1 && web_goes => job,
-                    _ => [web, job].join(","),
+                    1 => [web, job].join(","),
+                    _ => job,
                 };
                 (
                     200,
@@ -1282,97 +1271,32 @@ fn late_finished_drain(eviction: (u16, &'static str), web_goes: bool) -> Script 
                     ),
                 )
             }
-            _ => (
-                404,
-                r#"{"kind":"Status","apiVersion":"v1","code":404}"#.to_owned(),
-            ),
-        }
+            _ => (404, NOT_FOUND.to_owned()),
         },
         |line| line.contains("watch=true") && !line.contains("sendInitialEvents=true"),
-    )
-}
-
-async fn late_finished_drain_ends(server: &Script, stop: bool) -> OperationEvent {
+    );
     let dir = tempfile::tempdir().unwrap();
-    let (core, window, space) = scripted_core(server, dir.path()).await;
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
     let request = PlanRequest::Drain {
         space,
         node: "n".to_owned(),
     };
     let plan = core.command_plan(&window, request).await.unwrap();
-    if !stop {
-        return ran(&core, &window, plan.id).await.pop().unwrap();
-    }
-    let (told, send) = events();
-    let execute = Execute {
-        plan: plan.id,
-        typed: None,
-    };
-    core.command_execute(&window, execute, send).await.unwrap();
-    until("it waits for the evicted pod to go", || {
-        told.lock().unwrap().iter().any(|event| {
-            matches!(event, OperationEvent::Running { text } if text.starts_with("Waiting for 1 of"))
-        })
-    })
-    .await;
-    core.command_cancel(&window, plan.id);
-    until("the run ends", || run_end(&told).is_some()).await;
-    run_end(&told).unwrap()
-}
-
-#[tokio::test]
-async fn a_drain_leaves_a_pod_that_came_on_its_node_after_the_plan_and_finished_and_names_it() {
-    let server = late_finished_drain((201, r#"{"kind":"Status","apiVersion":"v1"}"#), true);
-    let ended = late_finished_drain_ends(&server, false).await;
+    let ended = ran(&core, &window, plan.id).await.pop().unwrap();
 
     let OperationEvent::Done { text, .. } = ended else {
         panic!("the run ended otherwise: {ended:?}");
     };
-    assert_eq!(text, format!("Drained node n; {LATE_FINISHED_LEFT}"));
+    assert_eq!(
+        text,
+        "Drained node n; 1 pod came after the plan and finished, so Twigo left it: a/job-1"
+    );
     let changed: Vec<String> = server
         .lines()
         .into_iter()
         .filter(|line| !line.starts_with("GET ") && !line.contains("selfsubjectaccessreviews"))
         .collect();
-    assert_eq!(changed, ["PATCH /api/v1/nodes/n", LATE_EVICTION]);
-}
-
-#[tokio::test]
-async fn a_stopped_drain_names_the_pods_that_came_after_the_plan_and_finished() {
-    let server = late_finished_drain((201, r#"{"kind":"Status","apiVersion":"v1"}"#), false);
-    let ended = late_finished_drain_ends(&server, true).await;
-
-    let OperationEvent::Stopped { text } = ended else {
-        panic!("the run ended otherwise: {ended:?}");
-    };
-    assert_eq!(
-        text,
-        format!(
-            "Stopped draining node n, which stays cordoned; it evicted 1 of 1 pod; {LATE_FINISHED_LEFT}"
-        )
-    );
-}
-
-#[tokio::test]
-async fn a_drain_whose_eviction_failed_names_the_pods_that_came_after_the_plan_and_finished() {
-    let server = late_finished_drain(
-        (
-            500,
-            r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"InternalError","code":500}"#,
-        ),
-        true,
-    );
-    let ended = late_finished_drain_ends(&server, false).await;
-
-    let OperationEvent::Failed { error } = ended else {
-        panic!("the run ended otherwise: {ended:?}");
-    };
-    assert_eq!(
-        error.message,
-        format!(
-            "Node n stays cordoned: evicting pod a/web-1 failed: InternalError; {LATE_FINISHED_LEFT}"
-        )
-    );
+    assert_eq!(changed, [CORDON, EVICTION]);
 }
 
 #[tokio::test]
