@@ -1,5 +1,5 @@
 import { act } from "@testing-library/react";
-import type { CatalogFailure } from "@twigo/protocol";
+import type { CatalogFailure, StateSnapshot } from "@twigo/protocol";
 import {
   ACCESS,
   context,
@@ -46,6 +46,18 @@ export function threeSpaces(fake: FakeBackend = createFake()): FakeBackend {
   fake.reply("spaces_list", [space("prod-eu"), space("staging"), space("dev")]);
   fake.reply("space_open", (name) => space(name));
   return fake;
+}
+
+/** What the webview stored through `state_set`, as the next window's `state_load` reads it. */
+export function stored(fake: FakeBackend): StateSnapshot {
+  const snapshot: StateSnapshot = { app: {}, spaces: {} };
+  for (const { space, key, value } of fake.requests("state_set").flat()) {
+    const kept =
+      space === null ? snapshot.app : (snapshot.spaces[space] ??= {});
+    if (value === null) Reflect.deleteProperty(kept, key);
+    else kept[key] = value;
+  }
+  return snapshot;
 }
 
 /**
