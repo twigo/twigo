@@ -20,6 +20,7 @@ paths:
 
 - A test scripts the backend it needs with `createFake` of `@twigo/protocol/testing`, which disposes it when the test ends.
   A reply is a value, a function of the request, a promise the test holds (`hold`) or an `IpcError` by code (`refuse`); a command nobody scripted fails the test, naming it, unless it is one the fake answers at startup.
+  A reply that throws anything but an `IpcError` fails it too: a test that means such a rejection scripts it with `reject`.
   A stream or a watch the webview opens is `fake.stream(command)`: the test pushes its messages, which the fake numbers, and reads its acks.
   A plan and its run are `fake.action`.
   The helpers over it are `testWorkbench` of `@twigo/workbench/fake`, `openReport` of `packages/workbench/src/report/fake.tsx`, and `mountKube`, `openList`, `setupEdit`, `setupManifest` and `fakeShells` of `packages/kube/test/fake.tsx`.
