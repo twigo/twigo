@@ -6,9 +6,19 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { INITIAL_LOGS, type LogEntry, type LogsSession } from "@twigo/protocol";
+import { INITIAL_LOGS, type LogEntry } from "@twigo/protocol";
+import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { WorkbenchView } from "@twigo/workbench";
-import { inWorkbench, tabsIn, testWorkbench } from "@twigo/workbench/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { inWorkbench, tabsIn } from "@twigo/workbench/testing";
+import {
+  lines,
+  listing,
+  matches,
+  refusingFilters,
+  told,
+  viewsSent,
+} from "../../test/logs";
 import { registerKube } from "../register";
 import { registerLogs } from "./register";
 import { LogsToolbar } from "./LogsToolbar";
@@ -41,10 +51,15 @@ const POD = {
 };
 
 async function mounted() {
-  const workbench = await testWorkbench();
+  const fake = createFake();
+  const workbench = await testWorkbench(fake);
   registerKube(workbench);
+  await act(() => workbench.spaces.open("prod-eu"));
+  act(() => {
+    workbench.spaces.select("prod-eu");
+  });
   render(<WorkbenchView workbench={workbench} />);
-  return workbench;
+  return { workbench, fake };
 }
 
 test("pods and workloads have logs, other resources none", () => {
@@ -175,24 +190,14 @@ test("entries become lines and markers: a level's tone, the current mark, a cras
   });
 });
 
-function spied(workbench: Awaited<ReturnType<typeof testWorkbench>>) {
-  const opened = vi.spyOn(workbench.backend, "subscribe");
-  const invoked = vi.spyOn(workbench.backend, "invoke");
-  return {
-    sources: () =>
-      opened.mock.calls
-        .filter(([command]) => command === "logs_open")
-        .map(([, request]) => (request as { source: unknown }).source),
-    sets: () =>
-      invoked.mock.calls
-        .filter(([command]) => command === "logs_set_source")
-        .map(([, request]) => (request as { source: unknown }).source),
-  };
-}
+const sourcesOf = (fake: FakeBackend) => ({
+  opened: () => fake.requests("logs_open").map(({ source }) => source),
+  sets: () => fake.requests("logs_set_source").map(({ source }) => source),
+});
 
 test("a finding's Previous logs opens its pod's tab on that container's previous instance from its start, and Logs switches it back", async () => {
-  const workbench = await mounted();
-  const backend = spied(workbench);
+  const { workbench, fake } = await mounted();
+  const backend = sourcesOf(fake);
   const open = (previous: boolean) =>
     act(() =>
       workbench.commands.execute("k8s.logs.open", workbench.keys.lookup(null), {
@@ -207,7 +212,7 @@ test("a finding's Previous logs opens its pod's tab on that container's previous
   expect(workbench.editors.title(uri)).toBe(
     "Logs · pod auth-api-7f9c8d6b5-h8lbx",
   );
-  expect(backend.sources()).toEqual([
+  expect(backend.opened()).toEqual([
     {
       containers: { type: "named", name: "api" },
       pods: null,
@@ -227,12 +232,12 @@ test("a finding's Previous logs opens its pod's tab on that container's previous
       });
     }),
   );
-  expect(backend.sources()).toHaveLength(1);
+  expect(backend.opened()).toHaveLength(1);
 });
 
 test("an object editor's Logs opens its workload's tab once and focuses it after", async () => {
-  const workbench = await mounted();
-  const backend = spied(workbench);
+  const { workbench, fake } = await mounted();
+  const backend = sourcesOf(fake);
   const run = () =>
     workbench.commands.execute(
       "k8s.logs.open",
@@ -248,16 +253,25 @@ test("an object editor's Logs opens its workload's tab once and focuses it after
     [logsUri(DEPLOYMENT), logsUri(POD)].sort(),
   );
   expect(workbench.editors.activeIn("panel")).toBe(logsUri(DEPLOYMENT));
-  expect(backend.sources()).toHaveLength(2);
+  expect(backend.opened()).toHaveLength(2);
 });
 
-async function logsSession() {
-  const workbench = await testWorkbench();
+async function logsSession(script?: (fake: FakeBackend) => void) {
+  const fake = createFake();
+  script?.(fake);
+  const workbench = await testWorkbench(fake);
   const tabs = new LogsTabs(workbench.backend, workbench.frames);
   const uri = logsUri(DEPLOYMENT);
   const input = parseLogsUri(uri);
   if (!input) throw new Error("no logs URI");
-  return { workbench, tabs, uri, input, session: tabs.session(uri, input) };
+  return {
+    fake,
+    workbench,
+    tabs,
+    uri,
+    input,
+    session: tabs.session(uri, input),
+  };
 }
 
 test("a tab reopened has a new session and keeps what it reads and how it shows it", async () => {
@@ -346,12 +360,9 @@ test("the pod picker sets each pod's generated part apart, its hash and suffix",
 });
 
 test("a pause counts from what has arrived; a source that changes nothing resets nothing, and a new one follows", async () => {
-  const { tabs, uri, session } = await logsSession();
-  session.setWindow({ type: "tail", count: 50 });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().arrived).toBeGreaterThan(0);
-  });
-  const pausedAt = { changes: 0, arrived: session.getSnapshot().arrived };
+  const { fake, tabs, uri, session } = await logsSession();
+  await told(fake, session, { total: 12, arrived: 12 });
+  const pausedAt = { changes: 0, arrived: 12 };
   tabs.follow(uri, false);
   expect(tabs.get(uri)).toMatchObject({ follow: false, pausedAt });
   tabs.keepPlace(uri, { key: "7", offset: 0 });
@@ -365,11 +376,8 @@ test("a pause counts from what has arrived; a source that changes nothing resets
 });
 
 test("paused, a refused filter counts on from the pause, and a taken one counts every line its view kept", async () => {
-  const { tabs, uri, session } = await logsSession();
-  session.setWindow({ type: "tail", count: 50 });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().arrived).toBeGreaterThan(0);
-  });
+  const { fake, tabs, uri, session } = await logsSession(refusingFilters);
+  await told(fake, session, { total: 20, arrived: 20 });
   tabs.follow(uri, false);
   const { pausedAt } = tabs.get(uri);
   tabs.setView(uri, { filter: "/(/" });
@@ -377,38 +385,28 @@ test("paused, a refused filter counts on from the pause, and a taken one counts 
     expect(session.getSnapshot().refused).toBeDefined();
   });
   expect(tabs.get(uri).pausedAt).toEqual(pausedAt);
-  expect(tabs.fresh(uri)).toBe(
-    session.getSnapshot().arrived - pausedAt.arrived,
-  );
+  await told(fake, session, { total: 25, arrived: 25 });
+  expect(tabs.fresh(uri)).toBe(5);
   tabs.setView(uri, { filter: "request" });
-  await vi.waitFor(
-    () => {
-      expect(session.getSnapshot()).toMatchObject({
-        changes: 1,
-        settled: true,
-      });
-      expect(session.getSnapshot().arrived).toBeGreaterThan(0);
-    },
-    { timeout: 10_000 },
-  );
-  expect(tabs.fresh(uri)).toBe(session.getSnapshot().arrived);
+  await viewsSent(fake, 2);
+  await told(fake, session, { total: 7, arrived: 7, changes: 1 });
+  expect(session.getSnapshot()).toMatchObject({ changes: 1, settled: true });
+  expect(tabs.fresh(uri)).toBe(7);
   session.close();
-}, 15_000);
+});
 
 test("a step right after the search changes waits for that search's matches", async () => {
-  const { tabs, uri, session } = await logsSession();
-  session.setWindow({ type: "tail", count: 50 });
+  const { fake, tabs, uri, session } = await logsSession();
   tabs.setView(uri, { search: "request" });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot()).toMatchObject({ settled: true });
-    expect(session.getSnapshot().matches?.count).toBeGreaterThan(0);
-  });
+  await viewsSent(fake, 1);
+  await told(fake, session, { changes: 1, matches: matches([30, 70, 90]) });
+  expect(session.getSnapshot()).toMatchObject({ settled: true });
   tabs.setView(uri, { search: "token" });
   tabs.step(uri, true);
   expect(tabs.get(uri)).toMatchObject({ waiting: "older", reveal: undefined });
-  await vi.waitFor(() => {
-    expect(tabs.get(uri).reveal?.token).toBe(1);
-  });
+  await viewsSent(fake, 2);
+  await told(fake, session, { changes: 2, matches: matches([40, 80]) });
+  expect(tabs.get(uri).reveal?.token).toBe(1);
   expect(tabs.get(uri).waiting).toBeUndefined();
   expect(session.getSnapshot().matches?.entries).toContain(
     tabs.get(uri).anchor?.id,
@@ -416,22 +414,16 @@ test("a step right after the search changes waits for that search's matches", as
   session.close();
 });
 
-function published(session: LogsSession) {
-  return act(
-    () =>
-      new Promise<void>((done) => {
-        const off = session.subscribe(() => {
-          off();
-          done();
-        });
-      }),
-  );
-}
-
-async function logsTab() {
-  const workbench = await testWorkbench();
+async function logsTab(script?: (fake: FakeBackend) => void) {
+  const fake = createFake();
+  script?.(fake);
+  const workbench = await testWorkbench(fake);
   const tabs = new LogsTabs(workbench.backend, workbench.frames);
   registerLogs(workbench, tabs, tabPaths(workbench, { last: () => undefined }));
+  await act(() => workbench.spaces.open("prod-eu"));
+  act(() => {
+    workbench.spaces.select("prod-eu");
+  });
   render(<WorkbenchView workbench={workbench} />);
   await act(() =>
     workbench.commands.execute(
@@ -443,7 +435,7 @@ async function logsTab() {
   const uri = logsUri(DEPLOYMENT);
   const input = parseLogsUri(uri);
   if (!input) throw new Error("no logs URI");
-  return { workbench, tabs, uri, session: tabs.session(uri, input) };
+  return { fake, workbench, tabs, uri, session: tabs.session(uri, input) };
 }
 
 test("F and the Follow button pause and follow through the tab", async () => {
@@ -487,31 +479,40 @@ test("a paused list keeps its place across a new filter, level and search", asyn
   session.close();
 });
 
+const CLIENT_HEIGHT = 600;
+const LISTED = lines(8, [3]);
+const MATCHING = [2, 4, 6, 8, 10, 12, 14, 16];
+const LONG = lines(16, MATCHING);
+
+function third(): LogEntry {
+  const found = LISTED.find(({ id }) => id === 3);
+  if (!found) throw new Error("no third line");
+  return found;
+}
+
+const clientHeight = () =>
+  vi
+    .spyOn(Element.prototype, "clientHeight", "get")
+    .mockReturnValue(CLIENT_HEIGHT);
+
 test("a step's match the last 10,000 no longer list stays current, the line the list shows, and the steps from it go on from the oldest listed", async () => {
-  const { tabs, uri, session } = await logsTab();
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().window?.entries.length).toBeGreaterThan(3);
+  const { fake, tabs, uri, session } = await logsTab();
+  await told(fake, session, {
+    total: LISTED.length,
+    window: listing(LISTED),
   });
   act(() => {
     tabs.setView(uri, { search: "request" });
   });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().settled).toBe(true);
-    expect(session.getSnapshot().matches?.count).toBeGreaterThan(0);
-  });
-  const now = session.getSnapshot();
-  const line = now.window?.entries.find(
-    (entry) => entry.type === "line" && entry.marks.length > 0,
-  );
-  if (line?.type !== "line") throw new Error("no matching line in the window");
-  vi.spyOn(session, "getSnapshot").mockReturnValue({
-    ...now,
-    settled: true,
-    matches: { count: 12, entries: [line.id + 1, line.id + 2, line.id + 3] },
-  });
-  const height = vi
-    .spyOn(Element.prototype, "clientHeight", "get")
-    .mockReturnValue(600);
+  await viewsSent(fake, 1);
+  const line = third();
+  const beyond = {
+    changes: 1,
+    total: LISTED.length,
+    matches: matches([line.id + 1, line.id + 2, line.id + 3], 12),
+  };
+  await told(fake, session, beyond);
+  const height = clientHeight();
   act(() => {
     tabs.update(uri, {
       anchor: { id: line.id, fromEnd: 0 },
@@ -519,7 +520,7 @@ test("a step's match the last 10,000 no longer list stays current, the line the 
       follow: false,
     });
   });
-  await published(session);
+  await told(fake, session, beyond);
   expect(tabs.get(uri).anchor).toEqual({ id: line.id, fromEnd: 0 });
   expect(screen.getByText("≤ 9 of 12")).toBeTruthy();
   expect(tabs.place(uri)?.key).toBe(String(line.id));
@@ -544,37 +545,28 @@ test("a step's match the last 10,000 no longer list stays current, the line the 
 });
 
 test("a step's match beyond the last 10,000 gives way to the newest once the window asked around it lacks its line, and only then", async () => {
-  const { tabs, uri, session } = await logsTab();
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().window?.entries.length).toBeGreaterThan(3);
+  const { fake, tabs, uri, session } = await logsTab();
+  await told(fake, session, {
+    total: LISTED.length,
+    window: listing(LISTED),
   });
   act(() => {
     tabs.setView(uri, { search: "request" });
   });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().settled).toBe(true);
-    expect(session.getSnapshot().matches?.count).toBeGreaterThan(0);
-  });
-  const now = session.getSnapshot();
-  const entries = now.window?.entries ?? [];
-  const line = entries.find(
-    (entry) => entry.type === "line" && entry.marks.length > 0,
-  );
-  if (line?.type !== "line") throw new Error("no matching line in the window");
-  const around = (kept: typeof entries, id: number | null = line.id) => ({
-    ...now,
-    settled: true,
-    matches: { count: 12, entries: [line.id + 1, line.id + 2, line.id + 3] },
+  await viewsSent(fake, 1);
+  const line = third();
+  const around = (kept: readonly LogEntry[], id: number | null = line.id) => ({
+    changes: 1,
+    total: LISTED.length,
+    matches: matches([line.id + 1, line.id + 2, line.id + 3], 12),
     window: {
       start: 0,
-      entries: kept,
+      entries: [...kept],
       around: id === null ? null : { id, index: 0 },
     },
   });
-  const lacking = entries.filter((entry) => entry.id !== line.id);
-  const snapshot = vi
-    .spyOn(session, "getSnapshot")
-    .mockReturnValue(around(entries));
+  const lacking = LISTED.filter((entry) => entry.id !== line.id);
+  await told(fake, session, around(LISTED));
   act(() => {
     tabs.update(uri, {
       anchor: { id: line.id, fromEnd: 0 },
@@ -585,58 +577,45 @@ test("a step's match beyond the last 10,000 gives way to the newest once the win
   expect(tabs.get(uri).anchor).toEqual({ id: line.id, fromEnd: 0 });
   const kept = [];
   for (const id of [line.id + 1, null]) {
-    snapshot.mockReturnValue(around(lacking, id));
-    await published(session);
+    await told(fake, session, around(lacking, id));
     kept.push(tabs.get(uri).anchor);
   }
   expect(kept).toEqual([
     { id: line.id, fromEnd: 0 },
     { id: line.id, fromEnd: 0 },
   ]);
-  snapshot.mockReturnValue(around(lacking));
-  await published(session);
+  await told(fake, session, around(lacking));
   expect(tabs.get(uri)).toMatchObject({ anchor: undefined });
   session.close();
 });
 
 test("a pod's lines stand out once the window shows it joined, from the render that draws them", async () => {
-  const height = vi
-    .spyOn(Element.prototype, "clientHeight", "get")
-    .mockReturnValue(600);
-  const { session } = await logsTab();
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().window).toBeDefined();
-  });
+  const height = clientHeight();
+  const { fake, session } = await logsTab();
   const pod = "auth-api-63n3i1-fgcpn";
-  vi.spyOn(session, "getSnapshot").mockReturnValue({
-    ...session.getSnapshot(),
+  await told(fake, session, {
     total: 2,
-    window: {
-      start: 0,
-      around: null,
-      entries: [
-        {
-          type: "joined",
-          id: 1,
-          pod,
-          time: "2026-11-03T10:41:00Z",
-          owner: null,
-        },
-        {
-          type: "line",
-          id: 2,
-          pod,
-          container: "api",
-          time: "2026-11-03T10:41:01Z",
-          level: null,
-          text: "ready to serve",
-          styles: [],
-          marks: [],
-        },
-      ],
-    },
+    window: listing([
+      {
+        type: "joined",
+        id: 1,
+        pod,
+        time: "2026-11-03T10:41:00Z",
+        owner: null,
+      },
+      {
+        type: "line",
+        id: 2,
+        pod,
+        container: "api",
+        time: "2026-11-03T10:41:01Z",
+        level: null,
+        text: "ready to serve",
+        styles: [],
+        marks: [],
+      },
+    ]),
   });
-  await published(session);
   const row = screen.getByText("ready to serve").closest("[data-index]");
   expect(row?.querySelector(".text-brand")?.textContent).toMatch(/^fgcpn/);
   height.mockRestore();
@@ -644,14 +623,13 @@ test("a pod's lines stand out once the window shows it joined, from the render t
 });
 
 async function remountAfterSteps(follow: boolean) {
-  const { workbench, tabs, uri, session } = await logsTab();
+  const { fake, workbench, tabs, uri, session } = await logsTab();
+  await told(fake, session, { total: LONG.length, window: listing(LONG) });
   act(() => {
     tabs.setView(uri, { search: "request" });
   });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().settled).toBe(true);
-    expect(session.getSnapshot().matches?.count).toBeGreaterThan(5);
-  });
+  await viewsSent(fake, 1);
+  await told(fake, session, { changes: 1, matches: matches(MATCHING) });
   act(() => {
     tabs.step(uri, true);
   });
@@ -661,10 +639,8 @@ async function remountAfterSteps(follow: boolean) {
   act(() => {
     tabs.setView(uri, { search: "no line says this" });
   });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().settled).toBe(true);
-    expect(session.getSnapshot().matches?.count).toBe(0);
-  });
+  await viewsSent(fake, 2);
+  await told(fake, session, { changes: 2, matches: matches([]) });
   if (follow)
     act(() => {
       tabs.follow(uri, true);
@@ -675,38 +651,32 @@ async function remountAfterSteps(follow: boolean) {
   act(() => {
     tabs.setView(uri, { search: "request" });
   });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().settled).toBe(true);
-    expect(session.getSnapshot().matches?.count).toBeGreaterThan(5);
-  });
+  await viewsSent(fake, 3);
+  await told(fake, session, { changes: 3, matches: matches(MATCHING) });
   await screen.findByText(/^\d[\d,]* of [\d,]+$/);
   return { tabs, uri, session, place };
 }
 
 test("following, a step's reveal does not come back after a remount when a search finds matches again", async () => {
-  const height = vi
-    .spyOn(Element.prototype, "clientHeight", "get")
-    .mockReturnValue(600);
+  const height = clientHeight();
   const { tabs, uri, session } = await remountAfterSteps(true);
   expect(tabs.get(uri).follow).toBe(true);
   expect(tabs.place(uri)).toBeUndefined();
   height.mockRestore();
   session.close();
-}, 20_000);
+});
 
 test("paused, a step's reveal does not pull the list off its place after a remount when a search finds matches again", async () => {
-  const height = vi
-    .spyOn(Element.prototype, "clientHeight", "get")
-    .mockReturnValue(600);
+  const height = clientHeight();
   const { tabs, uri, session, place } = await remountAfterSteps(false);
   expect(place).toBeDefined();
   expect(tabs.place(uri)).toEqual(place);
   height.mockRestore();
   session.close();
-}, 20_000);
+});
 
 test("a filter Rust refuses shows as not applied until one is taken", async () => {
-  await logsTab();
+  await logsTab(refusingFilters);
   const filter = screen.getByRole("textbox", { name: "Only lines with" });
   fireEvent.change(filter, { target: { value: "/(/" } });
   expect(
@@ -752,11 +722,13 @@ test("the level counts hide while a range is set, which they do not count", asyn
 });
 
 test("a step binds the current match to its entry, so matches that come after it move its number, not the match", async () => {
-  const { tabs, uri, session } = await logsTab();
+  const { fake, tabs, uri, session } = await logsTab();
   tabs.setView(uri, { search: "request" });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().settled).toBe(true);
-    expect(session.getSnapshot().matches?.entries.length).toBeGreaterThan(1);
+  await viewsSent(fake, 1);
+  await told(fake, session, {
+    changes: 1,
+    window: listing(LONG),
+    matches: matches(MATCHING.slice(0, 5)),
   });
   act(() => {
     tabs.step(uri, true);
@@ -765,21 +737,19 @@ test("a step binds the current match to its entry, so matches that come after it
   const standing = () =>
     standingMatch(session.getSnapshot().matches, tabs.get(uri).anchor);
   const back = standing()?.back ?? 0;
-  await vi.waitFor(
-    () => {
-      expect(standing()?.back).toBeGreaterThan(back);
-    },
-    { timeout: 10_000 },
-  );
+  await told(fake, session, { changes: 1, matches: matches(MATCHING) });
+  expect(standing()?.back).toBeGreaterThan(back);
   expect(standing()?.id).toBe(anchor?.id);
-}, 15_000);
+});
 
 test("a filter keeps the match stepped to while the view keeps it, a refused one too, and one that hides it goes back to the newest", async () => {
-  const { tabs, uri, session } = await logsTab();
+  const { fake, tabs, uri, session } = await logsTab(refusingFilters);
   tabs.setView(uri, { search: "request" });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().settled).toBe(true);
-    expect(session.getSnapshot().matches?.entries.length).toBeGreaterThan(1);
+  await viewsSent(fake, 1);
+  await told(fake, session, {
+    changes: 1,
+    window: listing(LONG),
+    matches: matches(MATCHING),
   });
   act(() => {
     tabs.step(uri, true);
@@ -799,27 +769,25 @@ test("a filter keeps the match stepped to while the view keeps it, a refused one
   act(() => {
     tabs.setView(uri, { filter: "request" });
   });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot()).toMatchObject({
-      settled: true,
-      refused: undefined,
-    });
+  await viewsSent(fake, 3);
+  await told(fake, session, { changes: 2, matches: matches(MATCHING) });
+  expect(session.getSnapshot()).toMatchObject({
+    settled: true,
+    refused: undefined,
   });
   expect(tabs.get(uri).anchor).toEqual(anchor);
   expect(stepped()).toBe(anchor?.id);
   act(() => {
     tabs.setView(uri, { filter: "no line says this" });
   });
-  await vi.waitFor(() => {
-    expect(tabs.get(uri)).toMatchObject({ anchor: undefined });
-  });
+  await viewsSent(fake, 4);
+  await told(fake, session, { changes: 3, matches: matches([]) });
+  expect(tabs.get(uri)).toMatchObject({ anchor: undefined });
   act(() => {
     tabs.setView(uri, { filter: null });
   });
-  await vi.waitFor(() => {
-    expect(session.getSnapshot().settled).toBe(true);
-    expect(session.getSnapshot().matches?.entries.length).toBeGreaterThan(1);
-  });
+  await viewsSent(fake, 5);
+  await told(fake, session, { changes: 4, matches: matches(MATCHING) });
   act(() => {
     tabs.step(uri, true);
   });
@@ -829,4 +797,4 @@ test("a filter keeps the match stepped to while the view keeps it, a refused one
   });
   expect(tabs.get(uri)).toMatchObject({ anchor: undefined });
   session.close();
-}, 20_000);
+});
