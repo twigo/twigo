@@ -33,7 +33,7 @@ export type Answer<C extends CommandName> =
 /**
  * How the fake answers a command: with a value, with a promise the test
  * holds, or with a function of the request, which is given the stream it
- * opens when the command opens one and may throw to refuse.
+ * opens when the command opens one and may throw an `IpcError` to refuse.
  */
 export type Reply<C extends CommandName> =
   | Answer<C>
@@ -97,6 +97,8 @@ export class FakeBackend implements Backend {
   readonly #contexts: Context[] = [DEFAULT_CONTEXT];
   readonly #streams: Kept[] = [];
   readonly #unscripted = new Set<CommandName>();
+  readonly #mistakes = new Set<string>();
+  readonly #meant = new Set<Error>();
   readonly #actions: Action[] = [];
   readonly #planned = new Map<number, Action>();
   #ids = 0;
@@ -146,6 +148,18 @@ export class FakeBackend implements Backend {
   ): void {
     this.#replies.set(command, () => {
       throw new IpcError(code, message, rest.blocked, rest.server);
+    });
+  }
+
+  /**
+   * Scripts a command to fail with `reason`, which is not an `IpcError`, as
+   * a call does that never reaches the core. A reply that throws anything
+   * but an `IpcError` without this is a mistake of the test.
+   */
+  reject(command: CommandName, reason: Error): void {
+    this.#meant.add(reason);
+    this.#replies.set(command, () => {
+      throw reason;
     });
   }
 
@@ -239,15 +253,23 @@ export class FakeBackend implements Backend {
     });
   }
 
-  /** Stops answering, and fails the test that left a command unscripted. It runs when the test ends. */
+  /** Stops answering, and fails the test that left a command unscripted or whose reply threw what is not an `IpcError`. It runs when the test ends. */
   dispose(): void {
     this.#disposed = true;
+    const problems: string[] = [];
     if (this.#unscripted.size > 0) {
       const names = [...this.#unscripted].join(", ");
-      throw new Error(
+      problems.push(
         `the webview sent commands the test did not script: ${names}`,
       );
     }
+    if (this.#mistakes.size > 0) {
+      const found = [...this.#mistakes].join("; ");
+      problems.push(
+        `a reply of the test threw what is not an IpcError: ${found}`,
+      );
+    }
+    if (problems.length > 0) throw new Error(problems.join("\n"));
   }
 
   #answer(
@@ -272,12 +294,20 @@ export class FakeBackend implements Backend {
               stream,
             )
           : script,
-      );
+      ).catch((error: unknown) => {
+        throw this.#judged(command, error);
+      });
     } catch (error) {
-      return Promise.reject(
-        error instanceof Error ? error : new Error(String(error)),
-      );
+      return Promise.reject(this.#judged(command, error));
     }
+  }
+
+  #judged(command: CommandName, error: unknown): Error {
+    const thrown = error instanceof Error ? error : new Error(String(error));
+    if (!(thrown instanceof IpcError) && !this.#meant.has(thrown)) {
+      this.#mistakes.add(`${command}: ${String(thrown)}`);
+    }
+    return thrown;
   }
 
   #script(command: CommandName): unknown {

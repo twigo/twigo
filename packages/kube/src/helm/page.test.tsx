@@ -606,7 +606,9 @@ test("the header's Compare with Previous compares with the revision before that 
   });
   await settle(3);
   expect(workbench.commands.enabled(command, lookup())).toBe(true);
-  const opened = vi.spyOn(workbench.editors, "open");
+  const opened = vi
+    .spyOn(workbench.editors, "open")
+    .mockImplementation(() => undefined);
   await act(() => workbench.commands.execute(command, lookup()));
   expect(opened).toHaveBeenLastCalledWith(
     diffUri({
@@ -903,7 +905,9 @@ test("History's Compare with Previous compares with the revision before that Hel
   expect(await menuOf(1)).toContain("Compare with Current");
   expect(await menuOf(1)).not.toContain("Compare with Previous");
 
-  const opened = vi.spyOn(workbench.editors, "open");
+  const opened = vi
+    .spyOn(workbench.editors, "open")
+    .mockImplementation(() => undefined);
   fireEvent.contextMenu(revisionRow(3));
   await settle(2);
   fireEvent.click(

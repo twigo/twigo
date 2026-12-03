@@ -741,19 +741,14 @@ test("a hovered row asks RBAC for itself: its refused verb draws enabled until t
 test("a hovered row's refused verb is enabled again once the review asked again fails, as the details' is", async () => {
   const fake = cluster();
   await openInStaging(fake, "twigo://staging/list/apps/v1/deployments");
-  let answers = true;
-  reviews(fake, (query) =>
-    answers
-      ? query.checks.map((check) => check.verb !== "patch")
-      : Promise.reject(new Error("no answer")),
-  );
+  reviews(fake, (query) => query.checks.map((check) => check.verb !== "patch"));
   const row = screen.getAllByRole("row")[3];
   if (!row) throw new Error("a list of deployments");
   const restart = () => within(row).getByRole("button", { name: "Restart" });
   fireEvent.pointerEnter(row);
   await settle(2);
   expect(restart().getAttribute("aria-disabled")).toBe("true");
-  answers = false;
+  fake.reject("access_review", new Error("no answer"));
   await act(() => vi.advanceTimersByTimeAsync(REFUSED_MS));
   await settle(1);
   expect(restart().getAttribute("aria-disabled")).toBeNull();
@@ -762,18 +757,15 @@ test("a hovered row's refused verb is enabled again once the review asked again 
 test("a hovered row's verb that another resource as a whole refuses is enabled again once the review asked again fails, as the details' is", async () => {
   const fake = cluster();
   await openInStaging(fake, "twigo://staging/list/batch/v1/cronjobs");
-  let answers = true;
   reviews(fake, (query) =>
-    answers
-      ? query.checks.map((check) => check.resource !== "jobs")
-      : Promise.reject(new Error("no answer")),
+    query.checks.map((check) => check.resource !== "jobs"),
   );
   const [first] = twoOfANamespace();
   const trigger = () => within(first).getByRole("button", { name: "Trigger" });
   fireEvent.pointerEnter(first);
   await settle(2);
   expect(trigger().getAttribute("aria-disabled")).toBe("true");
-  answers = false;
+  fake.reject("access_review", new Error("no answer"));
   await act(() => vi.advanceTimersByTimeAsync(REFUSED_MS));
   await settle(1);
   expect(trigger().getAttribute("aria-disabled")).toBeNull();

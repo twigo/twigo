@@ -191,9 +191,7 @@ test("opening the same context twice at once adds its space once", async () => {
 
 test("a failed save reaches onError", async () => {
   const { spaces, fake, onError } = await window();
-  fake.reply("state_set", () => {
-    throw new Error("disk full");
-  });
+  fake.reject("state_set", new Error("disk full"));
   spaces.setPart("prod-eu", "panel", { visible: true });
   await vi.runAllTimersAsync();
   expect(onError).toHaveBeenCalledWith(new Error("disk full"));

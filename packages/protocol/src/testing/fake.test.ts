@@ -122,6 +122,33 @@ test("a refusal is an IpcError of its code, with the kind the table gives it, an
   });
 });
 
+test("a reply that throws what is not an IpcError fails the test that scripted it, naming the command, whether it throws or rejects", async () => {
+  const fake = new FakeBackend();
+  fake.reply("namespaces_list", () => {
+    throw new Error("a slip");
+  });
+  fake.reply("cluster_version", () => Promise.reject(new Error("a late slip")));
+  await expect(fake.invoke("namespaces_list", "dev")).rejects.toThrow("a slip");
+  await expect(fake.invoke("cluster_version", "dev")).rejects.toThrow(
+    "a late slip",
+  );
+  expect(() => {
+    fake.dispose();
+  }).toThrow(
+    /namespaces_list: Error: a slip.*cluster_version: Error: a late slip/,
+  );
+});
+
+test("a rejection the test means is scripted with reject, and fails nothing", async () => {
+  const fake = new FakeBackend();
+  const denied = new Error("Command namespaces_list not allowed by ACL");
+  fake.reject("namespaces_list", denied);
+  await expect(fake.invoke("namespaces_list", "dev")).rejects.toBe(denied);
+  expect(() => {
+    fake.dispose();
+  }).not.toThrow();
+});
+
 test("the calls are logged in order, subscriptions with them, and a command's requests are listed apart", async () => {
   const fake = createFake();
   await fake.invoke("state_set", []);
@@ -416,6 +443,11 @@ test("an action answers its plan under a new id each time, and running an id it 
       () => undefined,
     ),
   ).rejects.toMatchObject({ code: "policy.blocked", message: "no" });
+});
+
+test("a plan nobody asked for, and a request no action accepts, fail the test that scripted the action", async () => {
+  const fake = new FakeBackend();
+  fake.action(plan({ id: 3 }), [], (request) => request.action === "delete");
   await expect(
     fake.subscribe(
       "command_execute",
@@ -423,6 +455,15 @@ test("an action answers its plan under a new id each time, and running an id it 
       () => undefined,
     ),
   ).rejects.toThrow("no plan 9 was made");
+  await expect(
+    fake.invoke("command_plan", { action: "startOver" }),
+  ).rejects.toThrow("no action is scripted for a startOver plan");
+  expect(() => {
+    fake.dispose();
+  }).toThrow(/command_execute: Error: no plan 9 was made/);
+  expect(() => {
+    fake.dispose();
+  }).toThrow(/command_plan: Error: no action is scripted/);
 });
 
 test("a pods list's first batch holds every row of it in its window", () => {

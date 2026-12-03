@@ -417,9 +417,7 @@ test("a prompt whose plugin the kubeconfig changes closes", async () => {
 
 test("a failed trust is reported", async () => {
   const { fake } = scripted({ "prod-eu": untrusted(AZURE) });
-  fake.reply("exec_trust", () => {
-    throw new Error("disk full");
-  });
+  fake.reject("exec_trust", new Error("disk full"));
   const workbench = await started(fake);
   const report = vi.spyOn(workbench, "report");
   await workbench.credentials.trust(digestOf(workbench.credentials.auth));
@@ -443,9 +441,7 @@ test("trusting signs in for the space the prompt was shown in", async () => {
 
 test("a sign-in that cannot start closes its panel and is reported", async () => {
   const { fake } = scripted({ "prod-eu": using(AWS, exited) });
-  fake.reply("context_sign_in", () => {
-    throw new Error("no plugin");
-  });
+  fake.reject("context_sign_in", new Error("no plugin"));
   const workbench = await started(fake);
   const report = vi.spyOn(workbench, "report");
   await workbench.credentials.signIn();
@@ -544,9 +540,7 @@ test("a failed review or cancel is reported", async () => {
   credentialed(fake, auths);
   review(fake, [{ plugin: AZURE, contexts: ["prod-eu"] }]);
   for (const command of ["exec_trust", "context_sign_in_cancel"] as const) {
-    fake.reply(command, () => {
-      throw new Error(`${command} failed`);
-    });
+    fake.reject(command, new Error(`${command} failed`));
   }
   const workbench = await started(fake);
   const report = vi.spyOn(workbench, "report");

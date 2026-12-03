@@ -758,9 +758,10 @@ test("a double click on a row opens its object in a tab of its own, keeps the li
 
 test("the details say why the object cannot open, over the row's cells", async () => {
   const fake = viewing(createFake());
-  fake.reply("object_open", () => {
-    throw new Error("Command object_open not allowed by ACL");
-  });
+  fake.reject(
+    "object_open",
+    new Error("Command object_open not allowed by ACL"),
+  );
   await openList(fake);
   const [first] = rows();
   if (!first) throw new Error("no rows");
