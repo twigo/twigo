@@ -97,7 +97,11 @@ test("the first start's review asks instead of the prompt", async () => {
   };
   const fake = threeSpaces();
   credentialed(fake, auths);
-  review(fake, auths);
+  review(fake, [
+    { plugin: AZURE, contexts: ["prod-eu"] },
+    { plugin: OIDC, contexts: ["staging"] },
+    { plugin: AWS, contexts: ["dev"] },
+  ]);
   fake.reply("exec_trust", null);
   const { credentials } = await started(fake);
   expect(credentials.review.map((p) => p.contexts)).toEqual([
@@ -280,7 +284,7 @@ test("trusting the active space's plugin in the review signs in with it", async 
   const auths = { ...trusted(), "prod-eu": untrusted(AZURE) };
   const fake = threeSpaces();
   const push = credentialed(fake, auths);
-  review(fake, auths);
+  review(fake, [{ plugin: AZURE, contexts: ["prod-eu"] }]);
   fake.reply("exec_trust", null);
   fake.reply("context_sign_in", null);
   const { credentials } = await started(fake);
@@ -538,7 +542,7 @@ test("a failed review or cancel is reported", async () => {
   const auths = { ...trusted(), "prod-eu": untrusted(AZURE) };
   const fake = threeSpaces();
   credentialed(fake, auths);
-  review(fake, auths);
+  review(fake, [{ plugin: AZURE, contexts: ["prod-eu"] }]);
   for (const command of ["exec_trust", "context_sign_in_cancel"] as const) {
     fake.reply(command, () => {
       throw new Error(`${command} failed`);

@@ -153,24 +153,10 @@ export function credentialed(
   };
 }
 
-/** The first start's review, listing the plugins of `auths` that nobody trusted. */
+/** The first start's review, listing the plugins the test gives with the contexts that run each. */
 export function review(
   fake: FakeBackend,
-  auths: Record<string, ContextAuth>,
+  plugins: ExecReview["plugins"],
 ): void {
-  const plugins = new Map<string, ExecReview["plugins"][number]>();
-  for (const [context, auth] of Object.entries(auths)) {
-    if (auth.state !== "untrusted") continue;
-    const listed = plugins.get(auth.plugin.digest);
-    if (listed) listed.contexts.push(context);
-    else
-      plugins.set(auth.plugin.digest, {
-        plugin: auth.plugin,
-        contexts: [context],
-      });
-  }
-  fake.reply("exec_review", {
-    reviewed: false,
-    plugins: [...plugins.values()],
-  });
+  fake.reply("exec_review", { reviewed: false, plugins: [...plugins] });
 }

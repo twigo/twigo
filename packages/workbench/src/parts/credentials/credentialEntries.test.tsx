@@ -185,7 +185,12 @@ test("the status bar names a plugin by its command's name, not its path", async 
   };
   const fake = threeSpaces();
   credentialed(fake, auths);
-  review(fake, auths);
+  review(fake, [
+    { plugin: AZURE, contexts: ["prod-eu"] },
+    { plugin: OIDC, contexts: ["staging"] },
+    { plugin: AWS, contexts: ["dev"] },
+    { plugin: TSH, contexts: ["qa"] },
+  ]);
   fake.reply("exec_trust", null);
   const workbench = await show(fake);
   await act(() => workbench.credentials.answerReview([]));
