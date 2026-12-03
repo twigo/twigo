@@ -7,10 +7,12 @@ import {
 } from "@testing-library/react";
 import { GitCompare, History } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { IpcError } from "@twigo/protocol";
 import {
   createFake,
   firstBatch,
   listBatch,
+  releaseBatch,
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { mountKube, openList } from "../../test/fake";
@@ -20,6 +22,7 @@ import {
   releaseList,
   releaseRow,
   releasing,
+  REVEAL_QUESTION,
 } from "../../test/helm";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -203,9 +206,7 @@ test("a release's page says what Helm wrote of a failed revision, whole only aft
   );
   await settle(3);
   const dialog = screen.getByRole("dialog");
-  expect(dialog.textContent).toContain(
-    "Reveal the description of release epsilon (revision 2) in payments from prod-eu?",
-  );
+  expect(dialog.textContent).toContain(REVEAL_QUESTION);
   fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
   await settle(4);
   expect(document.body.textContent).toContain("ZXBzaWxvbi1w");
@@ -219,7 +220,21 @@ test("a release's page says what Helm wrote of a failed revision, whole only aft
 
 test("a revision Helm no longer keeps says so, and offers the latest", async () => {
   const fake = createFake();
-  releasing(fake);
+  fake.reply("helm_release_open", (_open, stream) => {
+    queueMicrotask(() => {
+      stream.push(
+        releaseBatch({
+          revision: 9,
+          latest: 2,
+          problem: new IpcError(
+            "helm.revision-gone",
+            "revision 9 is no longer kept",
+          ),
+        }),
+      );
+    });
+    return 1;
+  });
   const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(

@@ -1,5 +1,4 @@
 import {
-  IpcError,
   type Cell,
   type Column,
   type ComparedPart,
@@ -8,7 +7,7 @@ import {
   type RequestOf,
   type ReleaseRef,
   type Row,
-  type ViewState,
+  type ValueCount,
 } from "@twigo/protocol";
 import {
   HELM,
@@ -73,18 +72,19 @@ export function releaseRow(
   });
 }
 
+export const RELEASE_COUNTS: readonly ValueCount[] = [
+  { value: "deployed", count: 2 },
+  { value: "failed", count: 1 },
+  { value: "uninstalled", count: 1 },
+  { value: "pending-upgrade", count: 1 },
+  { value: "unreadable", count: 1 },
+];
+
 export function releaseList(
   rows: readonly Row[] = RELEASES.map((release) => releaseRow(release)),
+  counts: readonly ValueCount[] = RELEASE_COUNTS,
 ): Pushed<"helm_list_subscribe"> {
-  const status = HELM_COLUMNS.findIndex(({ name }) => name === "Status");
-  const counts = new Map<string, number>();
-  for (const { cells } of rows) {
-    const value = String(cells[status]);
-    counts.set(value, (counts.get(value) ?? 0) + 1);
-  }
-  return firstBatch(HELM_COLUMNS, rows, {
-    counts: [...counts].map(([value, count]) => ({ value, count })),
-  });
+  return firstBatch(HELM_COLUMNS, rows, { counts: [...counts] });
 }
 
 type ReleaseParts = RequestOf<"helm_release_open">["parts"];
@@ -94,40 +94,67 @@ const recorded = ({ namespace, name }: ReleaseRef) =>
     (release) => release.namespace === namespace && release.name === name,
   );
 
-const gone = (revision: number) =>
-  `revision ${String(revision)} is no longer kept`;
+const KEPT: Readonly<
+  Record<
+    string,
+    readonly (readonly [revision: number, previous: number | null])[]
+  >
+> = {
+  "payments/alpha": [
+    [2, 1],
+    [1, null],
+  ],
+  "payments/epsilon": [
+    [2, 1],
+    [1, null],
+  ],
+  "default/alpha": [[1, null]],
+  "default/beta": [
+    [2, 1],
+    [1, null],
+  ],
+  "auth/stuck": [
+    [2, 1],
+    [1, null],
+  ],
+  "auth/trunc": [[1, null]],
+};
 
 export function releaseOf(
   ref: ReleaseRef,
   asked: number | null,
   parts: Partial<ReleaseParts>,
 ): Pushed<"helm_release_open"> {
+  const key = `${ref.namespace}/${ref.name}`;
   const release = recorded(ref);
-  const shown = asked ?? release?.latest.revision ?? null;
-  const revision = release?.revisions.find((each) => each.revision === shown);
-  const below = (release?.revisions ?? [])
-    .map((each) => each.revision)
-    .filter((each) => revision && shown !== null && each < shown);
+  const kept = KEPT[key];
+  if (!release || !kept) throw new Error(`no release ${key} is recorded`);
+  const shown = asked ?? release.latest.revision;
+  const revision = release.revisions.find((each) => each.revision === shown);
+  const entry = kept.find(([each]) => each === shown);
+  if (!revision || !entry) {
+    throw new Error(`no revision ${String(shown)} of ${key} is recorded`);
+  }
   return releaseBatch({
-    exists: release !== undefined,
-    revision: release === undefined ? null : shown,
-    latest: release?.latest.revision ?? null,
-    previous: below.length === 0 ? null : Math.max(...below),
-    problem:
-      release && shown !== null && !revision
-        ? new IpcError("helm.revision-gone", gone(shown))
-        : (revision?.problem ?? null),
-    overview: parts.overview ? (revision?.overview ?? null) : null,
-    notes: parts.overview ? (revision?.notes ?? null) : null,
-    description: parts.overview ? (revision?.description ?? null) : null,
-    values: parts.values ? (revision?.values ?? null) : null,
-    manifest: parts.manifest ? (revision?.manifest ?? null) : null,
-    history:
-      release && parts.history
-        ? [...release.revisions]
-            .sort((a, b) => b.revision - a.revision)
-            .map((each) => each.line)
-        : null,
+    revision: shown,
+    latest: release.latest.revision,
+    previous: entry[1],
+    problem: revision.problem,
+    overview: parts.overview ? revision.overview : null,
+    notes: parts.overview ? revision.notes : null,
+    description: parts.overview ? revision.description : null,
+    values: parts.values ? revision.values : null,
+    manifest: parts.manifest ? revision.manifest : null,
+    history: parts.history
+      ? kept.map(([number]) => {
+          const found = release.revisions.find(
+            (each) => each.revision === number,
+          );
+          if (!found)
+            throw new Error(`no revision ${String(number)} of ${key}`);
+          return found.line;
+        })
+      : null,
   });
 }
 
@@ -142,14 +169,7 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
-const WORDS: Readonly<Record<HelmPart["kind"], string>> = {
-  notes: "the notes",
-  description: "the description",
-  manifest: "all of the manifest's Secrets",
-  values: "the values",
-  secret: "a key of a Secret in the manifest",
-  document: "a document in the manifest",
-};
+export const REVEAL_QUESTION = "Reveal this part of the release from prod-eu?";
 
 interface Open {
   readonly ref: ReleaseRef;
@@ -159,33 +179,28 @@ interface Open {
 }
 
 /**
- * What the core does for the releases of `RELEASES`: it opens one at the
+ * What the core answers for the releases of `RELEASES`: it opens one at the
  * revision asked for, sends the parts of the views a person turns to, answers
  * a comparison and a Reveal from the recorded releases, and holds one batch
- * unacknowledged as Rust does. `status` says the state of the Secrets of a
- * release's namespace, which sends no part where it shows no rows, and
- * `shape` changes each batch that does. The batches it sent are returned, in
- * order.
+ * unacknowledged as Rust does. `shape` changes each batch, given the release
+ * it is of. The batches it sent are returned, in order.
  */
 export function releasing(
   fake: FakeBackend,
   {
-    status = () => ({ state: "ready" }),
     shape = (batch) => batch,
   }: {
-    status?: (ref: ReleaseRef) => ViewState;
-    shape?: (batch: Pushed<"helm_release_open">) => Pushed<"helm_release_open">;
+    shape?: (
+      batch: Pushed<"helm_release_open">,
+      ref: ReleaseRef,
+    ) => Pushed<"helm_release_open">;
   } = {},
 ) {
   const sent: Pushed<"helm_release_open">[] = [];
   const opened = new Map<number, Open>();
   let ids = 0;
   const push = (own: Open, batch: Pushed<"helm_release_open">) => {
-    const shown = status(own.ref);
-    const whole =
-      shown.state === "ready"
-        ? shape(batch)
-        : releaseBatch({ status: shown, exists: false });
+    const whole = shape(batch, own.ref);
     sent.push(whole);
     own.stream.push(whole);
   };
@@ -207,44 +222,23 @@ export function releasing(
   fake.reply("helm_release_set_view", ({ id, revision, parts }) => {
     const own = opened.get(id);
     if (!own) return null;
-    const moved = revision !== own.revision;
-    const before = own.parts;
     own.revision = revision;
     own.parts = parts;
-    const changed: ReleaseParts = moved
-      ? parts
-      : {
-          overview: parts.overview && !before.overview,
-          values: parts.values && !before.values,
-          manifest: parts.manifest && !before.manifest,
-          history: parts.history && !before.history,
-        };
-    if (Object.values(changed).some(Boolean)) {
-      push(own, releaseOf(own.ref, revision, changed));
-    }
+    push(own, releaseOf(own.ref, revision, parts));
     return null;
   });
   fake.reply(
     "helm_compare",
     ({ release, from, to, part }): ComparedRevisions => {
-      const found = recorded(release);
-      for (const number of [from, to]) {
-        const revision = found?.revisions.find(
-          (each) => each.revision === number,
-        );
-        if (!revision) throw new IpcError("helm.revision-gone", gone(number));
-        if (revision.problem) {
-          throw new IpcError(revision.problem.code, revision.problem.message);
-        }
-      }
-      const pair = found?.compared.find(
-        (each) =>
-          (each.from === from && each.to === to) ||
-          (each.from === to && each.to === from),
+      const pair = recorded(release)?.compared.find(
+        (each) => each.from === from && each.to === to,
       );
-      if (!pair) throw new IpcError("helm.revision-gone", gone(to));
-      const sides = pair[part satisfies ComparedPart];
-      return pair.from === from ? sides : { from: sides.to, to: sides.from };
+      if (!pair) {
+        throw new Error(
+          `no comparison of ${release.name} from ${String(from)} to ${String(to)} is recorded`,
+        );
+      }
+      return pair[part satisfies ComparedPart];
     },
   );
   let plans = 0;
@@ -256,7 +250,6 @@ export function releasing(
     if (request.action !== "revealHelm") {
       throw new Error(`no action is scripted for a ${request.action} plan`);
     }
-    const own = opened.get(request.release);
     const id = ++plans;
     asked.set(id, request);
     return plan({
@@ -267,10 +260,10 @@ export function releasing(
         mode: "read-write",
       },
       friction: { kind: "confirm" },
-      question: `Reveal ${WORDS[request.part.kind]} of release ${own?.ref.name ?? ""} (revision ${String(request.revision)}) in ${own?.ref.namespace ?? ""} from prod-eu?`,
+      question: REVEAL_QUESTION,
       confirm: "Reveal",
       destructive: false,
-      doing: `Revealing ${WORDS[request.part.kind]}`,
+      doing: "Revealing",
     });
   });
   fake.reply("command_execute", ({ plan: id }, stream) => {
@@ -281,14 +274,9 @@ export function releasing(
       String(request.revision)
     ]?.find((each) => canonical(each.part) === canonical(request.part));
     if (!found) {
-      stream.push({
-        state: "failed",
-        error: new IpcError(
-          "helm.no-value",
-          `revision ${String(request.revision)} of ${own.ref.name} holds nothing there`,
-        ),
-      });
-      return null;
+      throw new Error(
+        `no reveal of ${canonical(request.part)} of revision ${String(request.revision)} of ${own.ref.name} is recorded`,
+      );
     }
     stream.push({
       state: "revealed",

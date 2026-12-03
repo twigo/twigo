@@ -9,11 +9,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { IpcError, type ViewState } from "@twigo/protocol";
 import {
   createFake,
+  releaseBatch,
   type FakeBackend,
   type Pushed,
 } from "@twigo/protocol/testing";
 import { mountKube, openList } from "../../test/fake";
-import { releaseList, releasing } from "../../test/helm";
+import { releaseList, releasing, REVEAL_QUESTION } from "../../test/helm";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { DWELL_MS } from "../Details";
@@ -275,9 +276,7 @@ test("the Manifest's bar counts every hidden place, an unread document too, and 
   expect(page("alpha").textContent).toContain("4 values hidden");
   fireEvent.click(screen.getByRole("button", { name: "Reveal All" }));
   await settle(3);
-  expect(screen.getByRole("dialog").textContent).toContain(
-    "Reveal all of the manifest's Secrets of release alpha (revision 2) in payments from prod-eu?",
-  );
+  expect(screen.getByRole("dialog").textContent).toContain(REVEAL_QUESTION);
   fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
   await settle(6);
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -437,8 +436,10 @@ const FORBIDDEN: ViewState = {
 
 test("a release in a namespace whose Secrets the person may not list says so, naming them, where one they may list shows whole", async () => {
   const workbench = await open(release("alpha"), {
-    status: ({ namespace }) =>
-      namespace === "payments" ? FORBIDDEN : { state: "ready" },
+    shape: (batch, { namespace }) =>
+      namespace === "payments"
+        ? releaseBatch({ status: FORBIDDEN, exists: false })
+        : batch,
   });
   expect(page("alpha").textContent).toContain(
     "These credentials may not list Secrets in payments, which Helm keeps its releases in.",
@@ -458,7 +459,10 @@ test("a release in a namespace whose Secrets the person may not list says so, na
 });
 
 test("a release that is still connecting shows a placeholder, neither gone nor refused", async () => {
-  await open(release("alpha"), { status: () => ({ state: "connecting" }) });
+  await open(release("alpha"), {
+    shape: () =>
+      releaseBatch({ status: { state: "connecting" }, exists: false }),
+  });
   expect(page("alpha").textContent).not.toContain("This release is gone");
   expect(page("alpha").textContent).not.toContain("Access denied");
   expect(page("alpha").textContent).not.toContain("Chart version");
