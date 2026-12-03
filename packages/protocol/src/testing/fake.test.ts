@@ -469,6 +469,30 @@ test("an action answers its plan under a new id each time, and running an id it 
   ).rejects.toMatchObject({ code: "policy.blocked", message: "no" });
 });
 
+test("a plan id given twice, by actions whose ids meet, fails the test as the core never reuses one", async () => {
+  const fake = new FakeBackend();
+  fake.action(plan({ id: 1 }), [], (request) => request.action === "delete");
+  fake.action(plan({ id: 2 }), [], (request) => request.action === "scale");
+  const deleting: PlanRequest = {
+    action: "delete",
+    space: "prod-eu",
+    targets: [],
+  };
+  expect((await fake.invoke("command_plan", deleting)).id).toBe(1);
+  expect((await fake.invoke("command_plan", deleting)).id).toBe(2);
+  await expect(
+    fake.invoke("command_plan", {
+      action: "scale",
+      space: "prod-eu",
+      target: { gvr: QUERY.gvr, namespaced: true, namespace: "a", name: "web" },
+      replicas: 2,
+    }),
+  ).rejects.toThrow("plan 2 was made twice");
+  expect(() => {
+    fake.dispose();
+  }).toThrow(/command_plan: Error: plan 2 was made twice/);
+});
+
 test("a plan nobody asked for, and a request no action accepts, fail the test that scripted the action", async () => {
   const fake = new FakeBackend();
   fake.action(plan({ id: 3 }), [], (request) => request.action === "delete");

@@ -186,7 +186,8 @@ export class FakeBackend implements Backend {
    * Scripts a plan and what running it ends in, for the request `when`
    * accepts, any by default. `command_plan` answers the plan under a new id
    * each time, from its own, and `command_execute` of an id it gave sends the
-   * events, or refuses.
+   * events, or refuses. The core never gives an id twice: ids of two actions
+   * that meet fail the test.
    */
   action(
     plan: Plan,
@@ -376,6 +377,11 @@ export class FakeBackend implements Backend {
       throw new Error(`no action is scripted for a ${request.action} plan`);
     }
     const id = action.next++;
+    if (this.#planned.has(id)) {
+      throw new Error(
+        `plan ${String(id)} was made twice, by actions whose ids meet`,
+      );
+    }
     this.#planned.set(id, action);
     return { ...action.plan, id };
   }
