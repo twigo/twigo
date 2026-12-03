@@ -8,8 +8,7 @@ export const RESOURCES = resources as unknown as readonly Resource[];
 
 /** The object of each kind the core described, by `pod`, `pod-crashing`, `deployment`…: its Overview, and its manifest as the JSON a view shows. */
 export const OBJECTS = objects as unknown as Readonly<
-  Record<string, { overview: Overview; manifest: string }>
+  Record<keyof typeof objects, { overview: Overview; manifest: string }>
 >;
 
-/** The report the core renders from a recorded log. */
 export const REPORT = report as unknown as Report;

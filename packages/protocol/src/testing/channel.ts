@@ -6,7 +6,6 @@ import type {
 } from "../backend";
 import type { ShellMessage } from "../generated";
 
-/** The commands whose messages are numbered batches, each sent once the last is acknowledged. */
 export const BATCH_COMMANDS = [
   "list_subscribe",
   "helm_list_subscribe",
@@ -52,6 +51,8 @@ export interface Opened<C extends SubscriptionCommand> {
   readonly id: number | undefined;
   /** What the webview acknowledged, in order: the `seq` of a batch, the bytes of a terminal's output. */
   readonly acks: readonly number[];
+  /** The `seq` of each batch the webview was given, in order: a held batch is not among them until it goes. */
+  readonly sent: readonly number[];
   /**
    * Sends one message down the channel as Rust does: a batch is numbered from
    * 1 and a list's carries the number of the last view it was asked for,
@@ -69,23 +70,19 @@ export interface Opened<C extends SubscriptionCommand> {
   end(): void;
 }
 
-/** What the fake keeps of a stream, whatever opened it. */
 export interface Kept {
   readonly command: SubscriptionCommand;
   readonly id: number | undefined;
-  /** The open answered `reply`. */
   answered(reply: unknown): void;
-  /** The webview asked for a view of its list. */
   viewed(view: number): void;
-  /** The webview acknowledged a batch, or a terminal's bytes. */
   acked(value: number): void;
 }
 
-/** An `Opened` with what only the fake calls. */
 export class Channel<C extends SubscriptionCommand> implements Opened<C>, Kept {
   readonly command: C;
   readonly request: RequestOf<C>;
   readonly acks: number[] = [];
+  readonly sent: number[] = [];
   readonly #deliver: (message: MessageOf<C>) => void;
   #id: number | undefined;
   #seq = 0;
@@ -162,6 +159,7 @@ export class Channel<C extends SubscriptionCommand> implements Opened<C>, Kept {
     const batch = message as { seq?: number; view?: number };
     const seq = batch.seq ?? this.#seq + 1;
     this.#seq = seq;
+    this.sent.push(seq);
     if (this.#holding) this.#unacked = seq;
     this.#deliver({
       ...batch,

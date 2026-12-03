@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css",
+    "./fake": "./src/fake.tsx",
     "./testing": "./src/testing.tsx"
   },
   "scripts": {

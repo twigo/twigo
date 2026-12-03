@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend } from "./backend";
 import { IpcError } from "./error";
-import type { ListBatch, ListQuery, Row } from "./generated";
+import type { ListQuery } from "./generated";
 import { ListView, listQuery } from "./list";
-import { drivenFrames } from "./testing/frames";
+import {
+  createFake,
+  drivenFrames,
+  listBatch,
+  row,
+  type FakeBackend,
+  type Pushed,
+} from "./testing";
 
 const QUERY = listQuery({
   space: "s",
@@ -11,60 +17,19 @@ const QUERY = listQuery({
   namespaced: true,
 });
 
-function row(id: string, ...cells: Row["cells"]): Row {
-  return {
-    id,
-    created: null,
-    received: "2026-11-16T12:00:00.000Z",
-    generated: null,
-    cells,
-  };
-}
+const batch = (rest: Partial<Pushed<"list_subscribe">> = {}) =>
+  listBatch({ total: 2, ...rest });
 
-function batch(seq: number, rest: Partial<ListBatch> = {}): ListBatch {
-  return {
-    seq,
-    view: 0,
-    total: 2,
-    columns: null,
-    window: null,
-    upserts: [],
-    status: { state: "ready" },
-    counts: null,
-    groups: null,
-    metrics: null,
-    ...rest,
-  };
-}
+const sent = (fake: FakeBackend) =>
+  fake.calls
+    .filter(({ command }) => command !== "list_subscribe")
+    .map(({ command, request }) => [command, request]);
 
-function fakeBackend() {
-  let send: ((batch: ListBatch) => void) | undefined;
-  let resolve: ((id: number) => void) | undefined;
-  const calls: [string, unknown][] = [];
-  const opened = { count: 0 };
-  const backend: Backend = {
-    invoke(command, request) {
-      calls.push([command, request]);
-      return Promise.resolve(null);
-    },
-    subscribe(_command, _request, onMessage) {
-      opened.count++;
-      send = onMessage;
-      return new Promise((res) => {
-        resolve = res;
-      });
-    },
-  };
-  return {
-    backend,
-    calls,
-    frames: drivenFrames().frames,
-    get subscribes() {
-      return opened.count;
-    },
-    send: (b: ListBatch) => send?.(b),
-    resolve: (id: number) => resolve?.(id),
-  };
+async function listing() {
+  const fake = createFake();
+  const list = new ListView(fake, drivenFrames().frames, QUERY);
+  await vi.runAllTimersAsync();
+  return { fake, list, stream: fake.stream("list_subscribe") };
 }
 
 test("a query names what it sets, and the rest is none", () => {
@@ -114,91 +79,76 @@ afterEach(() => {
 });
 
 test("a batch replaces the window and reports the cells it changed", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
+  const { list, stream } = await listing();
 
-  fake.send(
-    batch(1, {
+  stream.push(
+    batch({
       columns: [{ name: "Name", kind: "string", priority: 0 }],
       window: { start: 4, ids: ["a", "b"] },
-      upserts: [row("a", "a", 1), row("b", "b", 1)],
+      upserts: [row("a", ["a", 1]), row("b", ["b", 1])],
     }),
   );
-  fake.send(batch(2, { upserts: [row("b", "b", 2)] }));
+  stream.push(batch({ upserts: [row("b", ["b", 2])] }));
 
-  const snapshot = view.getSnapshot();
+  const snapshot = list.getSnapshot();
   expect(snapshot.start).toBe(4);
   expect(snapshot.ids).toEqual(["a", "b"]);
   expect(snapshot.columns.map((c) => c.name)).toEqual(["Name"]);
   expect(snapshot.rows.get("b")?.cells).toEqual(["b", 2]);
   expect([...snapshot.changed]).toEqual([["b", [1]]]);
 
-  fake.send(batch(3, { window: { start: 5, ids: ["b"] } }));
-  expect([...view.getSnapshot().rows.keys()]).toEqual(["b"]);
-  expect(view.getSnapshot().changed.size).toBe(0);
+  stream.push(batch({ window: { start: 5, ids: ["b"] } }));
+  expect([...list.getSnapshot().rows.keys()]).toEqual(["b"]);
+  expect(list.getSnapshot().changed.size).toBe(0);
 });
 
 test("the rows a batch does not upsert are the objects they were, so a grid draws only the ones that changed", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
+  const { list, stream } = await listing();
 
-  fake.send(
-    batch(1, {
+  stream.push(
+    batch({
       columns: [{ name: "Name", kind: "string", priority: 0 }],
       window: { start: 0, ids: ["a", "b"] },
-      upserts: [row("a", "a", 1), row("b", "b", 1)],
+      upserts: [row("a", ["a", 1]), row("b", ["b", 1])],
     }),
   );
-  const before = view.getSnapshot().rows;
+  const before = list.getSnapshot().rows;
 
-  fake.send(batch(2, { upserts: [row("b", "b", 2)] }));
-  const after = view.getSnapshot().rows;
+  stream.push(batch({ upserts: [row("b", ["b", 2])] }));
+  const after = list.getSnapshot().rows;
   expect(after.get("a")).toBe(before.get("a"));
   expect(after.get("b")).not.toBe(before.get("b"));
 
-  fake.send(
-    batch(3, {
+  stream.push(
+    batch({
       window: { start: 1, ids: ["b", "c"] },
-      upserts: [row("c", "c", 1)],
+      upserts: [row("c", ["c", 1])],
     }),
   );
-  expect(view.getSnapshot().rows.get("b")).toBe(after.get("b"));
+  expect(list.getSnapshot().rows.get("b")).toBe(after.get("b"));
 });
 
 test("a batch without counts keeps the previous ones", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
+  const { list, stream } = await listing();
   const counts = [{ value: "Running", count: 2 }];
-  fake.send(batch(1, { window: { start: 0, ids: [] }, counts }));
-  fake.send(batch(2, { total: 3 }));
-  expect(view.getSnapshot().total).toBe(3);
-  expect(view.getSnapshot().counts).toEqual(counts);
+  stream.push(batch({ window: { start: 0, ids: [] }, counts }));
+  stream.push(batch({ total: 3 }));
+  expect(list.getSnapshot().total).toBe(3);
+  expect(list.getSnapshot().counts).toEqual(counts);
 });
 
 test("a batch without groups keeps the previous ones", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
+  const { list, stream } = await listing();
   const groups = [{ value: "alpha", rows: 2, counts: [] }];
-  fake.send(batch(1, { window: { start: 0, ids: [] }, groups }));
-  fake.send(batch(2, { total: 3 }));
-  expect(view.getSnapshot().groups).toEqual(groups);
-  fake.send(batch(3, { groups: [] }));
-  expect(view.getSnapshot().groups).toEqual([]);
+  stream.push(batch({ window: { start: 0, ids: [] }, groups }));
+  stream.push(batch({ total: 3 }));
+  expect(list.getSnapshot().groups).toEqual(groups);
+  stream.push(batch({ groups: [] }));
+  expect(list.getSnapshot().groups).toEqual([]);
 });
 
 test("a batch without parts keeps the previous ones, and a failed list has none", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
+  const { list, stream } = await listing();
   const parts = {
     count: 3,
     omitted: 0,
@@ -210,16 +160,16 @@ test("a batch without parts keeps the previous ones, and a failed list has none"
       },
     ],
   };
-  fake.send(batch(1, { window: { start: 0, ids: [] }, parts }));
-  fake.send(batch(2, { total: 3 }));
-  expect(view.getSnapshot().parts).toEqual(parts);
-  fake.send(batch(3, { parts: { count: 3, unready: [], omitted: 0 } }));
-  expect(view.getSnapshot().parts.unready).toEqual([]);
+  stream.push(batch({ window: { start: 0, ids: [] }, parts }));
+  stream.push(batch({ total: 3 }));
+  expect(list.getSnapshot().parts).toEqual(parts);
+  stream.push(batch({ parts: { count: 3, unready: [], omitted: 0 } }));
+  expect(list.getSnapshot().parts.unready).toEqual([]);
 
-  fake.send(batch(4, { parts }));
-  fake.send(batch(5, { metrics: "absent" }));
-  expect(view.getSnapshot().status.state).toBe("error");
-  expect(view.getSnapshot().parts).toEqual({
+  stream.push(batch({ parts }));
+  stream.push(batch({ metrics: "absent" }));
+  expect(list.getSnapshot().status.state).toBe("error");
+  expect(list.getSnapshot().parts).toEqual({
     count: 1,
     unready: [],
     omitted: 0,
@@ -227,58 +177,48 @@ test("a batch without parts keeps the previous ones, and a failed list has none"
 });
 
 test("a window says whether the list reads its metrics, and a change of that alone sends the window again", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  view.setMetrics(true);
-  view.setWindow(0, 40);
-  fake.resolve(7);
+  const fake = createFake();
+  const list = new ListView(fake, drivenFrames().frames, QUERY);
+  list.setMetrics(true);
+  list.setWindow(0, 40);
   await vi.runAllTimersAsync();
-  view.setMetrics(true);
-  view.setMetrics(false);
-  view.setWindow(0, 40);
-  view.setWindow(10, 50);
-  expect(fake.calls).toEqual([
-    ["list_set_window", { id: 7, start: 0, end: 40, metrics: true }],
-    ["list_set_window", { id: 7, start: 0, end: 40, metrics: false }],
-    ["list_set_window", { id: 7, start: 10, end: 50, metrics: false }],
+  list.setMetrics(true);
+  list.setMetrics(false);
+  list.setWindow(0, 40);
+  list.setWindow(10, 50);
+  expect(sent(fake)).toEqual([
+    ["list_set_window", { id: 1, start: 0, end: 40, metrics: true }],
+    ["list_set_window", { id: 1, start: 0, end: 40, metrics: false }],
+    ["list_set_window", { id: 1, start: 10, end: 50, metrics: false }],
   ]);
-  expect(fake.subscribes).toBe(1);
+  expect(fake.streams("list_subscribe")).toHaveLength(1);
 });
 
 test("metrics asked for before any window wait for it", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
-  view.setMetrics(true);
-  expect(fake.calls).toEqual([]);
-  view.setWindow(0, 40);
-  expect(fake.calls).toEqual([
-    ["list_set_window", { id: 7, start: 0, end: 40, metrics: true }],
+  const { fake, list } = await listing();
+  list.setMetrics(true);
+  expect(sent(fake)).toEqual([]);
+  list.setWindow(0, 40);
+  expect(sent(fake)).toEqual([
+    ["list_set_window", { id: 1, start: 0, end: 40, metrics: true }],
   ]);
 });
 
 test("a batch's metrics state stays until another comes", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
-  expect(view.getSnapshot().metrics).toBeNull();
-  fake.send(batch(1, { metrics: "ready" }));
-  fake.send(batch(2, { total: 3 }));
-  expect(view.getSnapshot().metrics).toBe("ready");
-  fake.send(batch(3, { metrics: "unavailable" }));
-  expect(view.getSnapshot().metrics).toBe("unavailable");
+  const { list, stream } = await listing();
+  expect(list.getSnapshot().metrics).toBeNull();
+  stream.push(batch({ metrics: "ready" }));
+  stream.push(batch({ total: 3 }));
+  expect(list.getSnapshot().metrics).toBe("ready");
+  stream.push(batch({ metrics: "unavailable" }));
+  expect(list.getSnapshot().metrics).toBe("unavailable");
 });
 
 test("a batch that tells a list that metrics are absent fails the view, since Rust never does", async () => {
-  const fake = fakeBackend();
-  const view = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
-  fake.send(batch(1, { metrics: "ready" }));
-  fake.send(batch(2, { metrics: "absent" }));
-  const { status, metrics } = view.getSnapshot();
+  const { list, stream } = await listing();
+  stream.push(batch({ metrics: "ready" }));
+  stream.push(batch({ metrics: "absent" }));
+  const { status, metrics } = list.getSnapshot();
   expect(status.state === "error" && status.error.kind).toBe("internal");
   expect(metrics).toBe("ready");
 });
@@ -293,22 +233,23 @@ const view = (text: string | null, sort: ListQuery["sort"] = null) => ({
 });
 
 test("a view change is numbered and sent once the id is known, before the window, and the same view again sends nothing", async () => {
-  const fake = fakeBackend();
-  const list = new ListView(fake.backend, fake.frames, QUERY);
+  const fake = createFake();
+  const open = fake.hold("list_subscribe");
+  const list = new ListView(fake, drivenFrames().frames, QUERY);
   list.setWindow(0, 40);
   list.setView(view("a"));
   list.setView(view("ab"));
   list.setView(view("ab"));
-  expect(fake.calls).toEqual([]);
-  fake.resolve(7);
+  expect(sent(fake)).toEqual([]);
+  open.release(7);
   await vi.runAllTimersAsync();
-  expect(fake.calls).toEqual([
+  expect(sent(fake)).toEqual([
     ["list_set_view", { id: 7, view: 2, ...view("ab") }],
     ["list_set_window", { id: 7, start: 0, end: 40, metrics: false }],
   ]);
   list.setView(view("ab", { column: "Name", descending: true }));
   list.setView(view("ab", { column: "Name", descending: true }));
-  expect(fake.calls.slice(2)).toEqual([
+  expect(sent(fake).slice(2)).toEqual([
     [
       "list_set_view",
       { id: 7, view: 3, ...view("ab", { column: "Name", descending: true }) },
@@ -317,21 +258,18 @@ test("a view change is numbered and sent once the id is known, before the window
 });
 
 test("the query the rows answer is the one of the view the latest batch names, and older ones are forgotten", async () => {
-  const fake = fakeBackend();
-  const list = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
-  await vi.runAllTimersAsync();
+  const { list, stream } = await listing();
   list.setView(view("a"));
   list.setView(view("ab"));
   list.setView(view("abc"));
-  fake.send(batch(1));
+  stream.push(batch({ view: 0 }));
   expect(list.queryOf(list.getSnapshot().view)).toEqual(QUERY);
-  fake.send(batch(2, { view: 1 }));
+  stream.push(batch({ view: 1 }));
   expect(list.queryOf(list.getSnapshot().view)).toEqual({
     ...QUERY,
     ...view("a"),
   });
-  fake.send(batch(3, { view: 3 }));
+  stream.push(batch());
   expect(list.queryOf(list.getSnapshot().view)).toEqual({
     ...QUERY,
     ...view("abc"),
@@ -341,31 +279,30 @@ test("the query the rows answer is the one of the view the latest batch names, a
 });
 
 test("a view Rust refuses keeps the list in error until another is asked, and a refusal of an older view is ignored", async () => {
-  const fake = fakeBackend();
+  const fake = createFake();
   const refusing = new Set(["/(/"]);
-  const invoke = fake.backend.invoke.bind(fake.backend);
-  fake.backend.invoke = (command: string, request: unknown) => {
-    const text = (request as { text?: string | null }).text;
-    return command === "list_set_view" && text && refusing.has(text)
-      ? Promise.reject(new IpcError("filter.invalid-regex", "no regex"))
-      : invoke(command as never, request as never);
-  };
-  const list = new ListView(fake.backend, fake.frames, QUERY);
-  fake.resolve(7);
+  fake.reply("list_set_view", ({ text }) => {
+    if (text && refusing.has(text)) {
+      throw new IpcError("filter.invalid-regex", "no regex");
+    }
+    return null;
+  });
+  const list = new ListView(fake, drivenFrames().frames, QUERY);
   await vi.runAllTimersAsync();
+  const stream = fake.stream("list_subscribe");
   list.setView(view("/(/"));
   await vi.runAllTimersAsync();
   expect(list.getSnapshot().status).toMatchObject({ state: "error" });
-  fake.send(batch(1));
+  stream.push(batch({ view: 0 }));
   expect(list.getSnapshot().status).toMatchObject({ state: "error" });
   list.setView(view("a"));
-  fake.send(batch(2, { view: 2 }));
+  stream.push(batch());
   expect(list.getSnapshot().status).toEqual({ state: "ready" });
 
   refusing.add("b");
   list.setView(view("b"));
   list.setView(view("c"));
   await vi.runAllTimersAsync();
-  fake.send(batch(3, { view: 4 }));
+  stream.push(batch({ view: 4 }));
   expect(list.getSnapshot().status).toEqual({ state: "ready" });
 });

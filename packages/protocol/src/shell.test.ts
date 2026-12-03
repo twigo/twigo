@@ -1,130 +1,109 @@
 import { expect, test, vi } from "vitest";
-import type { Backend } from "./backend";
-import { IpcError } from "./error";
-import type { ShellEvent, ShellMessage } from "./generated";
+import type { ShellEvent } from "./generated";
 import { ShellSession, type ShellOutput } from "./shell";
+import { createFake } from "./testing";
 
 const OPEN = { id: 7, cols: 80, rows: 24 };
 
-type Call = [string, unknown, () => void, (error: unknown) => void];
-
-/** A backend whose plain calls wait until the test answers them. */
-function fakeBackend() {
-  let send: ((message: ShellMessage) => void) | undefined;
-  let refuse: ((error: unknown) => void) | undefined;
-  const calls: Call[] = [];
-  const backend: Backend = {
-    invoke(command, request) {
-      return new Promise((resolve, reject) => {
-        calls.push([command, request, () => resolve(null), reject]);
-      });
-    },
-    subscribe(_command, _request, onMessage) {
-      send = onMessage;
-      return new Promise((_resolve, reject) => {
-        refuse = reject;
-      });
-    },
-  };
-  const sent = (command: string) =>
-    calls.filter(([name]) => name === command).map(([, request]) => request);
-  return {
-    backend,
-    calls,
-    sent,
-    send: (message: ShellMessage) => {
-      send?.(message);
-    },
-    refuse: (error: unknown) => {
-      refuse?.(error);
-    },
-    answer: async (index: number) => {
-      calls[index]?.[2]();
-      await Promise.resolve();
-      await Promise.resolve();
-    },
-  };
-}
-
 function opened(output = vi.fn<ShellOutput>()) {
-  const fake = fakeBackend();
+  const fake = createFake();
+  const inputs = fake.hold("shell_input");
+  const acks = fake.hold("shell_ack");
+  const resizes = fake.hold("shell_resize");
   const report = vi.fn();
-  const session = new ShellSession(fake.backend, OPEN, output, report);
-  return { fake, session, output, report };
+  const session = new ShellSession(fake, OPEN, output, report);
+  return {
+    fake,
+    inputs,
+    acks,
+    resizes,
+    session,
+    output,
+    report,
+    shell: fake.stream("shell_open"),
+  };
 }
+
+const answered = async (held: { release(answer: null): void }) => {
+  held.release(null);
+  await Promise.resolve();
+  await Promise.resolve();
+};
 
 const running: ShellEvent = { state: "running" };
 
-const frame = (text: string) => new TextEncoder().encode(text).buffer;
-
 test("what is typed while a call is in flight goes in the next one, in order", async () => {
-  const { fake, session } = opened();
-  fake.send(running);
+  const { fake, inputs, session, shell } = opened();
+  shell.push(running);
   session.input(new Uint8Array([97]));
   session.input(new Uint8Array([98]));
   session.input(new Uint8Array([99, 100]));
-  expect(fake.sent("shell_input")).toEqual([{ id: 7, data: [97] }]);
-  await fake.answer(0);
-  expect(fake.sent("shell_input")).toEqual([
+  expect(fake.requests("shell_input")).toEqual([{ id: 7, data: [97] }]);
+  await answered(inputs);
+  expect(fake.requests("shell_input")).toEqual([
     { id: 7, data: [97] },
     { id: 7, data: [98, 99, 100] },
   ]);
   session.input(new Uint8Array([101]));
-  expect(fake.sent("shell_input")).toHaveLength(2);
-  await fake.answer(1);
-  expect(fake.sent("shell_input")[2]).toEqual({ id: 7, data: [101] });
+  expect(fake.requests("shell_input")).toHaveLength(2);
+  await answered(inputs);
+  expect(fake.requests("shell_input")[2]).toEqual({ id: 7, data: [101] });
 });
 
 test("the next input goes after a call failed too, and the failure is reported", async () => {
-  const { fake, session, report } = opened();
-  fake.send(running);
+  const { fake, inputs, session, report, shell } = opened();
+  shell.push(running);
   session.input(new Uint8Array([97]));
   session.input(new Uint8Array([98]));
-  const failure = new IpcError("shell.no-container", "no shell");
-  fake.calls[0]?.[3](failure);
+  inputs.refuse("shell.no-container", "no shell");
   await Promise.resolve();
   await Promise.resolve();
   await Promise.resolve();
-  expect(report).toHaveBeenCalledWith(failure);
-  expect(fake.sent("shell_input")).toEqual([
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({
+      code: "shell.no-container",
+      message: "no shell",
+    }),
+  );
+  expect(fake.requests("shell_input")).toEqual([
     { id: 7, data: [97] },
     { id: 7, data: [98] },
   ]);
 });
 
 test("what is typed while the shell connects goes, while it waits for a place it is dropped, and after it ended nothing goes", async () => {
-  const { fake, session } = opened();
+  const { fake, inputs, session, shell } = opened();
   session.input(new Uint8Array([97]));
-  expect(fake.sent("shell_input")).toEqual([{ id: 7, data: [97] }]);
-  await fake.answer(0);
-  fake.send({ state: "queued" });
+  expect(fake.requests("shell_input")).toEqual([{ id: 7, data: [97] }]);
+  await answered(inputs);
+  shell.push({ state: "queued" });
   session.input(new Uint8Array([98]));
-  expect(fake.sent("shell_input")).toHaveLength(1);
-  fake.send({ state: "connecting" });
+  expect(fake.requests("shell_input")).toHaveLength(1);
+  shell.push({ state: "connecting" });
   session.input(new Uint8Array([99]));
-  expect(fake.sent("shell_input")[1]).toEqual({ id: 7, data: [99] });
-  await fake.answer(1);
-  fake.send(running);
-  fake.send({ state: "ended", end: { reason: "exited", code: 0 } });
+  expect(fake.requests("shell_input")[1]).toEqual({ id: 7, data: [99] });
+  await answered(inputs);
+  shell.push(running);
+  shell.push({ state: "ended", end: { reason: "exited", code: 0 } });
   session.input(new Uint8Array([100]));
-  expect(fake.sent("shell_input")).toHaveLength(2);
+  expect(fake.requests("shell_input")).toHaveLength(2);
 });
 
 test("acks count the bytes the terminal parsed, and wait for its callback", async () => {
-  const { fake, session, output } = opened();
-  fake.send(frame("hello"));
-  fake.send(frame("world!!"));
+  const { fake, acks, session, output, shell } = opened();
+  shell.push("hello");
+  shell.push("world!!");
   expect(output).toHaveBeenCalledTimes(2);
   expect(Array.from(output.mock.calls[0]?.[0] ?? [])).toEqual([
     104, 101, 108, 108, 111,
   ]);
-  expect(fake.sent("shell_ack")).toEqual([]);
+  expect(fake.requests("shell_ack")).toEqual([]);
   output.mock.calls[0]?.[1]();
-  expect(fake.sent("shell_ack")).toEqual([{ id: 7, bytes: 5 }]);
+  expect(fake.requests("shell_ack")).toEqual([{ id: 7, bytes: 5 }]);
   output.mock.calls[1]?.[1]();
-  expect(fake.sent("shell_ack")).toHaveLength(1);
-  await fake.answer(0);
-  expect(fake.sent("shell_ack")).toEqual([
+  expect(fake.requests("shell_ack")).toHaveLength(1);
+  await answered(acks);
+  expect(fake.requests("shell_ack")).toEqual([
     { id: 7, bytes: 5 },
     { id: 7, bytes: 7 },
   ]);
@@ -132,34 +111,34 @@ test("acks count the bytes the terminal parsed, and wait for its callback", asyn
 });
 
 test("acks gathered while one is in flight are summed", async () => {
-  const { fake, output } = opened();
-  for (const text of ["a", "bb", "ccc", "dddd"]) fake.send(frame(text));
+  const { fake, acks, output, shell } = opened();
+  for (const text of ["a", "bb", "ccc", "dddd"]) shell.push(text);
   output.mock.calls[0]?.[1]();
   output.mock.calls[1]?.[1]();
   output.mock.calls[2]?.[1]();
   output.mock.calls[3]?.[1]();
-  await fake.answer(0);
-  expect(fake.sent("shell_ack")).toEqual([
+  await answered(acks);
+  expect(fake.requests("shell_ack")).toEqual([
     { id: 7, bytes: 1 },
     { id: 7, bytes: 9 },
   ]);
 });
 
 test("each event is the state, and ended comes last", () => {
-  const { fake, session, output } = opened();
+  const { session, output, shell } = opened();
   const seen: ShellEvent[] = [];
   session.subscribe(() => {
     seen.push(session.getSnapshot());
   });
   expect(session.getSnapshot()).toEqual({ state: "connecting" });
-  fake.send({ state: "queued" });
-  fake.send({ state: "connecting" });
-  fake.send(running);
-  fake.send(frame("bye"));
+  shell.push({ state: "queued" });
+  shell.push({ state: "connecting" });
+  shell.push(running);
+  shell.push("bye");
   const end = { reason: "exited", code: 3 } as const;
-  fake.send({ state: "ended", end });
-  fake.send(frame("late"));
-  fake.send(running);
+  shell.push({ state: "ended", end });
+  shell.push("late");
+  shell.push(running);
   expect(seen.map(({ state }) => state)).toEqual([
     "queued",
     "connecting",
@@ -171,10 +150,13 @@ test("each event is the state, and ended comes last", () => {
 });
 
 test("a shell that could not be opened ends as failed, in the error's words", async () => {
-  const { fake, session } = opened();
+  const fake = createFake();
   fake.refuse(
-    new IpcError("bus.not-waiting", "no plan 4 waits to open a shell"),
+    "shell_open",
+    "bus.not-waiting",
+    "no plan 4 waits to open a shell",
   );
+  const session = new ShellSession(fake, OPEN, vi.fn(), vi.fn());
   await Promise.resolve();
   await Promise.resolve();
   expect(session.getSnapshot()).toMatchObject({
@@ -187,37 +169,43 @@ test("a shell that could not be opened ends as failed, in the error's words", as
 });
 
 test("a resize that changes nothing sends nothing, and one that does goes once the shell runs", async () => {
-  const { fake, session } = opened();
+  const { fake, resizes, session, shell } = opened();
   session.resize(80, 24);
-  fake.send(running);
+  shell.push(running);
   session.resize(80, 24);
-  expect(fake.sent("shell_resize")).toEqual([]);
+  expect(fake.requests("shell_resize")).toEqual([]);
   session.resize(100, 30);
-  expect(fake.sent("shell_resize")).toEqual([{ id: 7, cols: 100, rows: 30 }]);
+  expect(fake.requests("shell_resize")).toEqual([
+    { id: 7, cols: 100, rows: 30 },
+  ]);
   session.resize(120, 40);
   session.resize(100, 30);
-  expect(fake.sent("shell_resize")).toHaveLength(1);
-  await fake.answer(0);
-  expect(fake.sent("shell_resize")).toEqual([{ id: 7, cols: 100, rows: 30 }]);
+  expect(fake.requests("shell_resize")).toHaveLength(1);
+  await answered(resizes);
+  expect(fake.requests("shell_resize")).toEqual([
+    { id: 7, cols: 100, rows: 30 },
+  ]);
 });
 
 test("a size changed while the shell connects goes when it runs", () => {
-  const { fake, session } = opened();
+  const { fake, session, shell } = opened();
   session.resize(90, 20);
-  expect(fake.sent("shell_resize")).toEqual([]);
-  fake.send({ state: "queued" });
-  fake.send(running);
-  expect(fake.sent("shell_resize")).toEqual([{ id: 7, cols: 90, rows: 20 }]);
+  expect(fake.requests("shell_resize")).toEqual([]);
+  shell.push({ state: "queued" });
+  shell.push(running);
+  expect(fake.requests("shell_resize")).toEqual([
+    { id: 7, cols: 90, rows: 20 },
+  ]);
 });
 
 test("closing tells Rust once, and stops what came after", () => {
-  const { fake, session, output } = opened();
-  fake.send(running);
+  const { fake, session, output, shell } = opened();
+  shell.push(running);
   session.close();
   session.close();
-  fake.send(frame("late"));
+  shell.push("late");
   session.input(new Uint8Array([97]));
-  expect(fake.sent("shell_close")).toEqual([7]);
+  expect(fake.requests("shell_close")).toEqual([7]);
   expect(output).not.toHaveBeenCalled();
-  expect(fake.sent("shell_input")).toEqual([]);
+  expect(fake.requests("shell_input")).toEqual([]);
 });

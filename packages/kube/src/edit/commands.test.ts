@@ -1,11 +1,15 @@
 import { expect, test, vi } from "vitest";
+import { context, createFake, plan } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { diffUri } from "../uri";
 import { editLookup } from "./services";
 import { BARE, base, EDITED, setupEdit, setupManifest } from "../../test/edits";
+import { setupEdit as setupEditOnFake } from "../../test/fake";
 
 test("Apply… dry-runs the edit and opens its diff, and Apply applies it and ends the edit", async () => {
-  const { edits, open, close, uri, run } = await setupEdit("live");
+  const fake = createFake();
+  fake.action(plan({ friction: { kind: "atOnce" } }));
+  const { edits, open, close, uri, run } = await setupEditOnFake(fake);
   await run("k8s.edit.apply");
   expect(edits.previews.get(uri)).toMatchObject({
     state: "answered",
@@ -20,6 +24,10 @@ test("Apply… dry-runs the edit and opens its diff, and Apply applies it and en
   await vi.waitFor(() => {
     expect(edits.copies.get(uri)).toBeUndefined();
   });
+  expect(fake.requests("command_plan")).toMatchObject([
+    { action: "apply", space: "dev" },
+  ]);
+  expect(fake.requests("command_execute")).toEqual([{ plan: 1, typed: null }]);
   expect(edits.copies.held(uri)).toBe(EDITED);
   expect(edits.previews.get(uri)).toBeUndefined();
   expect(close).toHaveBeenCalledWith(diffUri({ kind: "apply", editor: uri }));
@@ -454,11 +462,8 @@ test("a new manifest has no object on the server to compare with, reload or keep
 });
 
 test("a preview that a newer one or a clear replaced while it was asked opens nothing", async () => {
-  let release: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const { edits, open, uri, run } = await setupEdit("live", "dev", gate);
+  const { fake, edits, open, uri, run, ready } = await setupEditOnFake();
+  const asking = fake.hold("apply_preview");
   const diff = diffUri({ kind: "apply", editor: uri });
   const abandoned = run("k8s.edit.apply");
   await vi.waitFor(() => {
@@ -466,25 +471,22 @@ test("a preview that a newer one or a clear replaced while it was asked opens no
   });
   open.mockClear();
   edits.previews.clear(uri);
-  release();
+  asking.release(ready);
   await abandoned;
   expect(open).not.toHaveBeenCalled();
   expect(edits.previews.get(uri)).toBeUndefined();
 
+  fake.reply("apply_preview", ready);
   await run("k8s.edit.apply");
   expect(open).toHaveBeenCalledWith(diff, { preserveFocus: true });
 });
 
 test("an answer that comes after the person left the space stays with its editor, which offers to show it", async () => {
-  let release: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const { workbench, edits, open, uri, run } = await setupEdit(
-    "live",
-    "dev",
-    gate,
-  );
+  const fake = createFake();
+  fake.contexts(context("staging"));
+  const { workbench, edits, open, uri, run, ready } =
+    await setupEditOnFake(fake);
+  const asking = fake.hold("apply_preview");
   const diff = diffUri({ kind: "apply", editor: uri });
   const asked = run("k8s.edit.apply");
   await vi.waitFor(() => {
@@ -492,7 +494,7 @@ test("an answer that comes after the person left the space stays with its editor
   });
   workbench.spaces.select("staging");
   open.mockClear();
-  release();
+  asking.release(ready);
   await asked;
   expect(open).not.toHaveBeenCalled();
   expect(edits.previews.get(uri)).toMatchObject({

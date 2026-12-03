@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { IpcError } from "../error";
-import type { ListBatch, ShellMessage } from "../generated";
+import type { ListBatch, PlanRequest, ShellMessage } from "../generated";
 import { listQuery } from "../list";
 import {
   catalog,
@@ -62,27 +62,42 @@ test("a command that was scripted fails nothing, and the startup set is answered
   }).not.toThrow();
 });
 
-test("a reply is a value, a function of the request, or a promise the test holds", async () => {
+test("a reply is a value or a function of the request", async () => {
   const fake = createFake();
   fake.reply("cluster_version", (name) => ({ gitVersion: `v1.37.0-${name}` }));
   await expect(fake.invoke("cluster_version", "dev")).resolves.toEqual({
     gitVersion: "v1.37.0-dev",
   });
+});
 
-  let release: (names: string[]) => void = () => undefined;
-  fake.reply(
-    "namespaces_list",
-    new Promise<string[]>((resolve) => {
-      release = resolve;
-    }),
-  );
-  const held = vi.fn();
-  void fake.invoke("namespaces_list", "dev").then(held);
+test("a held command waits for the test, which answers or refuses its calls, the oldest first", async () => {
+  const fake = createFake();
+  const names = fake.hold("namespaces_list");
+  const answered = vi.fn();
+  void fake.invoke("namespaces_list", "dev").then(answered);
+  const second = fake.invoke("namespaces_list", "qa");
   await Promise.resolve();
-  expect(held).not.toHaveBeenCalled();
-  release(["held"]);
+  expect(answered).not.toHaveBeenCalled();
+  names.release(["first"]);
   await vi.waitFor(() => {
-    expect(held).toHaveBeenCalledWith(["held"]);
+    expect(answered).toHaveBeenCalledWith(["first"]);
+  });
+
+  names.refuse("space.not-found", "gone");
+  await expect(second).rejects.toMatchObject({ code: "space.not-found" });
+  expect(() => {
+    names.release([]);
+  }).toThrow("no namespaces_list waits");
+});
+
+test("a refused call of a held command fails with the code", async () => {
+  const fake = createFake();
+  const version = fake.hold("cluster_version");
+  const refused = fake.invoke("cluster_version", "dev");
+  version.refuse("space.not-found", "gone");
+  await expect(refused).rejects.toMatchObject({
+    code: "space.not-found",
+    message: "gone",
   });
 });
 
@@ -282,9 +297,12 @@ test("a batch pushed while one waits for its ack is held, the latest held wins, 
   list.push(listBatch({ total: 2 }));
   list.push(listBatch({ total: 3 }));
   expect(texts()).toEqual(["1:1"]);
+  expect(list.sent).toEqual([1]);
 
   await fake.invoke("list_ack", { id, seq: 1 });
   expect(texts()).toEqual(["1:1", "2:3"]);
+  expect(list.sent).toEqual([1, 2]);
+  expect(list.acks).toEqual([1]);
   await fake.invoke("list_ack", { id, seq: 2 });
   expect(texts()).toEqual(["1:1", "2:3"]);
 
@@ -332,53 +350,72 @@ test("a context added to the catalog is a space of its own, and one of a known n
   expect(spaces.map(({ id }) => id)).toEqual(["prod-eu", "dev"]);
 });
 
+test("a context added while the catalog is watched is told to the watch, and reading the catalog tells nothing", async () => {
+  const fake = createFake();
+  const told: string[][] = [];
+  await fake.subscribe("contexts_watch", null, ({ contexts }) => {
+    told.push(contexts.map(({ name }) => name));
+  });
+  fake.contexts(context("dev"));
+  fake.contexts();
+  expect(told).toEqual([["prod-eu", "dev"]]);
+});
+
 async function catalogOf(fake: FakeBackend) {
   return (await fake.subscribe("contexts_watch", null, () => undefined))
     .contexts;
 }
 
-test("an action answers its plan, and running it sends its events, or refuses", async () => {
+test("an action answers its plan under a new id each time, and running an id it gave sends its events, or refuses", async () => {
   const fake = createFake();
-  const deleting = plan({ id: 3 });
-  const scaling = plan({ id: 4, question: "Scale web?" });
+  const scaling = plan({ id: 40, question: "Scale web?" });
   fake.action(
     scaling,
     { refuse: "policy.blocked", message: "no" },
     (request) => request.action === "scale",
   );
-  fake.action(deleting, [
+  fake.action(plan({ id: 3 }), [
     { state: "running", text: "Deleting" },
     { state: "done", text: "Deleted", undoUntil: null },
   ]);
+  const deleting: PlanRequest = {
+    action: "delete",
+    space: "prod-eu",
+    targets: [],
+  };
 
-  await expect(
-    fake.invoke("command_plan", {
-      action: "delete",
-      space: "prod-eu",
-      targets: [],
-    }),
-  ).resolves.toBe(deleting);
-  await expect(
-    fake.invoke("command_plan", {
-      action: "scale",
-      space: "prod-eu",
-      target: { gvr: QUERY.gvr, namespaced: true, namespace: "a", name: "web" },
-      replicas: 2,
-    }),
-  ).resolves.toBe(scaling);
+  const first = await fake.invoke("command_plan", deleting);
+  const second = await fake.invoke("command_plan", deleting);
+  expect([first.id, second.id]).toEqual([3, 4]);
+  expect(first).toEqual(plan({ id: 3 }));
+  const scale = await fake.invoke("command_plan", {
+    action: "scale",
+    space: "prod-eu",
+    target: { gvr: QUERY.gvr, namespaced: true, namespace: "a", name: "web" },
+    replicas: 2,
+  });
+  expect(scale).toEqual(scaling);
+  expect(scale.id).toBe(40);
 
   const events: string[] = [];
-  await fake.subscribe("command_execute", { plan: 3, typed: null }, (event) => {
+  await fake.subscribe("command_execute", { plan: 4, typed: null }, (event) => {
     events.push(event.state);
   });
   expect(events).toEqual(["running", "done"]);
   await expect(
     fake.subscribe(
       "command_execute",
-      { plan: 4, typed: null },
+      { plan: 40, typed: null },
       () => undefined,
     ),
   ).rejects.toMatchObject({ code: "policy.blocked", message: "no" });
+  await expect(
+    fake.subscribe(
+      "command_execute",
+      { plan: 9, typed: null },
+      () => undefined,
+    ),
+  ).rejects.toThrow("no plan 9 was made");
 });
 
 test("a pods list's first batch holds every row of it in its window", () => {
@@ -389,5 +426,5 @@ test("a pods list's first batch holds every row of it in its window", () => {
     ids: ["prod-eu/payments/api-0", "prod-eu/payments/api-1"],
   });
   expect(batch.total).toBe(2);
-  expect(batch.upserts[1]?.cells[2]).toBe("Pending");
+  expect(batch.upserts[1]?.cells[3]).toBe("Pending");
 });

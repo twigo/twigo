@@ -43,7 +43,6 @@ type IdOpen = {
   [C in SubscriptionCommand]: ResponseOf<C> extends number ? C : never;
 }[SubscriptionCommand];
 
-/** The opens whose reply is the id of the stream they open. */
 export const ID_OPENS = [
   "list_subscribe",
   "helm_list_subscribe",

@@ -6,8 +6,16 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { protect } from "@twigo/protocol/mock";
-import { confirmAsking, inWorkbench, testWorkbench } from "../testing";
+import {
+  ACCESS,
+  context,
+  createFake,
+  plan,
+  unlocked,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
+import { testWorkbench } from "../fake";
+import { confirmAsking, inWorkbench } from "../testing";
 import { UNLOCK_CONTEXT } from "../spaces/modeCommands";
 import { UnlockBanner } from "./UnlockBanner";
 
@@ -20,37 +28,55 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function mounted() {
-  const workbench = await testWorkbench();
+const QUARTER_HOUR = 15 * 60_000;
+
+async function mounted(fake: FakeBackend) {
+  fake.contexts(context("dev"));
+  const workbench = await testWorkbench(fake);
   render(<UnlockBanner />, { wrapper: inWorkbench(workbench) });
   await act(() => Promise.resolve());
   return workbench;
 }
 
-test("it shows only while the context is unlocked, counts down and relocks by itself", async () => {
-  const workbench = await mounted();
-  const { commands, keys, catalog } = workbench;
+const unlock = (fake: FakeBackend) => {
+  act(() => {
+    fake.contexts(
+      context("prod-eu", { access: unlocked(Date.now() + QUARTER_HOUR) }),
+    );
+  });
+};
+
+test("it shows only while the context is unlocked, counts down and goes when the catalog says it is locked again", async () => {
+  const fake = createFake();
+  fake.action(plan({ question: "Unlock prod-eu?", confirm: "Unlock" }));
+  const workbench = await mounted(fake);
+  const { commands, keys } = workbench;
   expect(screen.queryByText(/is unlocked/)).toBeNull();
 
-  const unlock = commands.execute(UNLOCK_CONTEXT, keys.lookup(null));
+  const asked = commands.execute(UNLOCK_CONTEXT, keys.lookup(null));
   await confirmAsking(workbench);
-  await act(() => unlock);
+  await act(() => asked);
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "unlock", context: "prod-eu" },
+  ]);
+  expect(fake.requests("command_execute")).toEqual([{ plan: 1, typed: null }]);
+  unlock(fake);
   expect(screen.getByText("prod-eu is unlocked.")).toBeTruthy();
   expect(screen.getByText("15:00")).toBeTruthy();
 
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByText("14:00")).toBeTruthy();
 
-  await act(() => vi.advanceTimersByTimeAsync(14 * 60_000 + 10));
+  act(() => {
+    fake.contexts(context("prod-eu", { access: ACCESS.production }));
+  });
   expect(screen.queryByText(/is unlocked/)).toBeNull();
-  expect(catalog.find("prod-eu")?.access.mode).toBe("read-only");
 });
 
 test("it belongs to the active space, and a new unlock starts its count again", async () => {
-  const { backend, spaces } = await mounted();
-  const unlock = () =>
-    protect(backend, { action: "unlock", context: "prod-eu" });
-  await act(unlock);
+  const fake = createFake();
+  const { spaces } = await mounted(fake);
+  unlock(fake);
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByText("14:00")).toBeTruthy();
 
@@ -63,22 +89,28 @@ test("it belongs to the active space, and a new unlock starts its count again", 
   });
   expect(screen.getByText("14:00")).toBeTruthy();
 
-  await act(unlock);
+  unlock(fake);
   expect(screen.getByText("15:00")).toBeTruthy();
 });
 
-test("Lock now ends it", async () => {
-  const { backend, catalog } = await mounted();
-  await act(() => protect(backend, { action: "unlock", context: "prod-eu" }));
+test("Lock now asks Rust to relock the context, and the banner goes when the catalog says it is", async () => {
+  const fake = createFake();
+  fake.reply("context_relock", () => {
+    fake.contexts(context("prod-eu", { access: ACCESS.production }));
+    return null;
+  });
+  await mounted(fake);
+  unlock(fake);
   fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
   await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(fake.requests("context_relock")).toEqual(["prod-eu"]);
   expect(screen.queryByText(/is unlocked/)).toBeNull();
-  expect(catalog.find("prod-eu")?.access.mode).toBe("read-only");
 });
 
 test("it leads with the tile of the space it speaks about", async () => {
-  const { backend } = await mounted();
-  await act(() => protect(backend, { action: "unlock", context: "prod-eu" }));
+  const fake = createFake();
+  await mounted(fake);
+  unlock(fake);
   expect(
     screen.getByText("prod-eu is unlocked.").closest("[data-tone]")
       ?.textContent,

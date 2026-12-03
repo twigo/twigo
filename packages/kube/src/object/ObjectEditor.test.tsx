@@ -8,17 +8,20 @@ import {
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {
   Backend,
-  ObjectBatch,
   ObjectParts,
   Overview,
   RequestOf,
   Span,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import {
+  createFake,
+  createMockBackend,
+  objectBatch,
+  OBJECTS,
+} from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
 import { Cluster } from "../../../protocol/src/mock/cluster";
 import { podGenerated } from "../../../protocol/src/mock/kinds";
-import { injecting } from "../../test/inject";
 import { ROLLOUT_STUCK } from "../../test/object";
 import { mountKube, narrowHeaderCopies, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -330,34 +333,23 @@ describe("in the full page", () => {
   });
 });
 
-function changing() {
-  const stream = injecting<ObjectBatch>(
-    createMockBackend("ready"),
-    "object_open",
-    "object_ack",
-  );
-  let last: Overview | undefined;
-  let read = 0;
+async function changing(uri: string, recorded: keyof typeof OBJECTS) {
+  const fake = createFake();
+  const workbench = await openEditor(uri, fake);
+  const object = fake.stream("object_open");
+  let last = OBJECTS[recorded].overview;
+  const show = () => {
+    act(() => {
+      object.push(objectBatch({ overview: last }));
+    });
+  };
+  show();
+  await settle(2);
   return {
-    backend: stream.backend,
-    sent: stream.sent,
+    workbench,
     change: (edit: (overview: Overview) => Overview) => {
-      for (const batch of stream.seen.slice(read))
-        last = batch.overview ?? last;
-      read = stream.seen.length;
-      if (!last) throw new Error("no object batches");
       last = edit(last);
-      act(() => {
-        stream.inject({
-          status: { state: "ready" },
-          exists: true,
-          overview: last ?? null,
-          manifest: null,
-          events: null,
-          related: null,
-          usage: null,
-        });
-      });
+      show();
     },
   };
 }
@@ -427,8 +419,7 @@ describe("one header on every view", () => {
   });
 
   test("the header says what the object says now, whichever view shows, and the verdict is its printed cell's", async () => {
-    const { backend, change } = changing();
-    await openEditor(POD, backend);
+    const { change } = await changing(POD, "pod");
     const verdict = () =>
       within(page("Pod")).getByRole("group", { name: "Verdict" }).textContent;
     expect(verdict()).toMatch(/^Running/);
@@ -451,8 +442,7 @@ describe("one header on every view", () => {
   });
 
   test("the pill of a Deployment that is 4/4 and past its progress deadline takes the tone of the core's finding", async () => {
-    const { backend, change } = changing();
-    await openEditor(DEPLOYMENT, backend);
+    const { change } = await changing(DEPLOYMENT, "deployment");
     const pill = () =>
       within(
         within(page("Deployment")).getByRole("group", { name: "Verdict" }),
@@ -468,8 +458,7 @@ describe("one header on every view", () => {
   });
 
   test("the sentence keeps its whole text in a tooltip, its times as they read now", async () => {
-    const { backend, change } = changing();
-    await openEditor(POD, backend);
+    const { change } = await changing(POD, "pod");
     change((overview) =>
       printing(overview, {}, [
         { type: "text", text: "Back-off, last " },
@@ -487,12 +476,10 @@ describe("one header on every view", () => {
   });
 
   test("the verbs follow the live object on every view: a node that is cordoned offers Uncordon, a CronJob that is suspended Resume", async () => {
-    const cluster = new Cluster("prod-eu", 5000, Date.now());
-    const node = cluster.nodes[0]?.name;
-    const job = cluster.cronJobs[0];
-    if (!node || !job) throw new Error("prod-eu has a node and a cron job");
-    const nodes = changing();
-    await openEditor(`twigo://prod-eu/object//v1/nodes/${node}`, nodes.backend);
+    const nodes = await changing(
+      "twigo://prod-eu/object//v1/nodes/node-1",
+      "node",
+    );
     expect(verbs("Node")).toContain("Cordon");
     nodes.change((overview) =>
       printing(overview, { Status: "Ready,SchedulingDisabled" }),
@@ -504,10 +491,9 @@ describe("one header on every view", () => {
       expect(verbs("Node"), name).not.toContain("Cordon");
     }
     cleanup();
-    const jobs = changing();
-    await openEditor(
-      `twigo://prod-eu/object/batch/v1/cronjobs/${job.namespace}/${job.name}`,
-      jobs.backend,
+    const jobs = await changing(
+      "twigo://prod-eu/object/batch/v1/cronjobs/payments/nightly",
+      "cronjob",
     );
     expect(verbs("CronJob")).toContain("Suspend");
     jobs.change((overview) => printing(overview, { Suspend: "True" }));
@@ -520,28 +506,40 @@ describe("one header on every view", () => {
   });
 
   test("an object behind another tab gets no batch after the one it holds, and the coalesced one once it shows", async () => {
-    const { backend, change, sent } = changing();
-    const workbench = await openEditor(DEPLOYMENT, backend);
+    const fake = createFake();
+    const workbench = await openEditor(DEPLOYMENT, fake);
+    const object = fake.stream("object_open");
+    object.holdUnacked();
+    const ready = (value: string) => {
+      act(() => {
+        object.push(
+          objectBatch({
+            overview: printing(OBJECTS.deployment.overview, {
+              Ready: value,
+            }),
+          }),
+        );
+      });
+    };
+    ready("0/4");
+    await settle();
     act(() => {
       workbench.editors.open("twigo://prod-eu/list/v1/pods");
     });
     await settle();
-    const ready = (value: string) => {
-      change((overview) => printing(overview, { Ready: value }));
-    };
     ready("1/4");
     await settle();
-    const held = sent.length;
+    const held = object.sent.length;
     ready("2/4");
     ready("3/4");
     await settle();
-    expect(sent).toHaveLength(held);
+    expect(object.sent).toHaveLength(held);
 
     act(() => {
       workbench.editors.activate(DEPLOYMENT);
     });
     await settle();
-    expect(sent).toHaveLength(held + 1);
+    expect(object.sent).toHaveLength(held + 1);
     const pill = within(
       within(page("Deployment")).getByRole("group", { name: "Verdict" }),
     ).getByText(/^\d+\/\d+$/);

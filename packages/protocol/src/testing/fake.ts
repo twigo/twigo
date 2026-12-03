@@ -27,7 +27,6 @@ import {
   type Replies,
 } from "./defaults";
 
-/** What a command answers: a value, or a promise of it. */
 export type Answer<C extends CommandName> =
   ResponseOf<C> | Promise<ResponseOf<C>>;
 
@@ -42,7 +41,6 @@ export type Reply<C extends CommandName> =
       ? (request: RequestOf<C>, stream: Opened<C>) => Answer<C>
       : (request: RequestOf<C>) => Answer<C>);
 
-/** What an action the test scripted ends in: the events its channel sends, or a refusal of the run. */
 export type Outcome =
   | readonly OperationEvent[]
   | { readonly refuse: ErrorCode; readonly message?: string };
@@ -51,6 +49,13 @@ interface Action {
   readonly plan: Plan;
   readonly outcome: Outcome;
   readonly when: (request: PlanRequest) => boolean;
+  next: number;
+}
+
+/** The calls of a command that wait for the test, which answers or fails them in the order they came. */
+export interface Held<C extends CommandName> {
+  release(answer: ResponseOf<C>): void;
+  refuse(code: ErrorCode, message?: string): void;
 }
 
 export interface Call {
@@ -86,7 +91,6 @@ function last<T>(items: readonly T[]): T | undefined {
  * drive everything, and what a stream says is what the test pushes.
  */
 export class FakeBackend implements Backend {
-  /** Every command the webview sent, in order, subscriptions included. */
   readonly calls: Call[] = [];
   readonly #replies = new Map<CommandName, unknown>();
   readonly #defaults: Replies;
@@ -94,6 +98,7 @@ export class FakeBackend implements Backend {
   readonly #streams: Kept[] = [];
   readonly #unscripted = new Set<CommandName>();
   readonly #actions: Action[] = [];
+  readonly #planned = new Map<number, Action>();
   #ids = 0;
   #disposed = false;
 
@@ -101,12 +106,38 @@ export class FakeBackend implements Backend {
     this.#defaults = startup(() => this.#contexts);
   }
 
-  /** Scripts a command's answer, in place of any it had. */
   reply<C extends CommandName>(command: C, reply: Reply<C>): void {
     this.#replies.set(command, reply);
   }
 
-  /** Scripts a command to refuse with `code`, as Rust does. */
+  /** Scripts a command to wait: each call is answered by a `release` and failed by a `refuse`, the oldest first, and none is a failure of the test. */
+  hold<C extends CommandName>(command: C): Held<C> {
+    const waiting: {
+      release: (answer: ResponseOf<C>) => void;
+      fail: (error: IpcError) => void;
+    }[] = [];
+    this.#replies.set(
+      command,
+      () =>
+        new Promise<ResponseOf<C>>((release, fail) => {
+          waiting.push({ release, fail });
+        }),
+    );
+    const oldest = () => {
+      const next = waiting.shift();
+      if (next === undefined) throw new Error(`no ${command} waits`);
+      return next;
+    };
+    return {
+      release: (answer) => {
+        oldest().release(answer);
+      },
+      refuse: (code, message = code) => {
+        oldest().fail(new IpcError(code, message));
+      },
+    };
+  }
+
   refuse(
     command: CommandName,
     code: ErrorCode,
@@ -120,20 +151,28 @@ export class FakeBackend implements Backend {
 
   /**
    * Adds contexts to the catalog the workbench starts with, each in a space
-   * of its own name: a context of a name the catalog has replaces it.
+   * of its own name: a context of a name the catalog has replaces it. Every
+   * watch of the catalog that is open is told, and it answers the catalog.
    */
-  contexts(...added: readonly Context[]): void {
+  contexts(...added: readonly Context[]): readonly Context[] {
     for (const next of added) {
       const at = this.#contexts.findIndex(({ name }) => name === next.name);
       if (at < 0) this.#contexts.push(next);
       else this.#contexts[at] = next;
     }
+    if (added.length > 0) {
+      for (const watch of this.streams("contexts_watch")) {
+        watch.push({ contexts: [...this.#contexts], failures: [] });
+      }
+    }
+    return this.#contexts;
   }
 
   /**
    * Scripts a plan and what running it ends in, for the request `when`
-   * accepts, any by default. The plan is what `command_plan` answers, and
-   * `command_execute` of its id sends the events, or refuses.
+   * accepts, any by default. `command_plan` answers the plan under a new id
+   * each time, from its own, and `command_execute` of an id it gave sends the
+   * events, or refuses.
    */
   action(
     plan: Plan,
@@ -141,22 +180,20 @@ export class FakeBackend implements Backend {
     when: (request: PlanRequest) => boolean = () => true,
   ): void {
     if (this.#actions.length === 0) {
-      this.reply("command_plan", (request) => this.#planned(request));
+      this.reply("command_plan", (request) => this.#plan(request));
       this.reply("command_execute", (request, stream) =>
-        this.#executed(request.plan, stream),
+        this.#execute(request.plan, stream),
       );
     }
-    this.#actions.push({ plan, outcome, when });
+    this.#actions.push({ plan, outcome, when, next: plan.id });
   }
 
-  /** What the webview sent of a command, in order. */
   requests<C extends CommandName>(command: C): readonly RequestOf<C>[] {
     return this.calls
       .filter((call) => call.command === command)
       .map((call) => call.request as RequestOf<C>);
   }
 
-  /** Every stream the webview opened with a command, in order. */
   streams<C extends SubscriptionCommand>(command: C): readonly Opened<C>[] {
     return this.#streams.filter(
       (stream) => stream.command === command,
@@ -282,18 +319,20 @@ export class FakeBackend implements Backend {
     );
   }
 
-  #planned(request: PlanRequest): Plan {
+  #plan(request: PlanRequest): Plan {
     const action = this.#actions.find(({ when }) => when(request));
     if (action === undefined) {
       throw new Error(`no action is scripted for a ${request.action} plan`);
     }
-    return action.plan;
+    const id = action.next++;
+    this.#planned.set(id, action);
+    return { ...action.plan, id };
   }
 
-  #executed(id: number, stream: Opened<"command_execute">): null {
-    const action = this.#actions.find(({ plan }) => plan.id === id);
+  #execute(id: number, stream: Opened<"command_execute">): null {
+    const action = this.#planned.get(id);
     if (action === undefined) {
-      throw new Error(`no action is scripted for plan ${String(id)}`);
+      throw new Error(`no plan ${String(id)} was made`);
     }
     const { outcome } = action;
     if ("refuse" in outcome) {

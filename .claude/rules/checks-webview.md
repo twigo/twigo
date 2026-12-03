@@ -13,7 +13,12 @@ paths:
 
 ## Gotchas
 
-- A test makes its mock backend with `createMockBackend` of `@twigo/protocol/testing`, which disposes it when the test ends, timers included; the one of `@twigo/protocol/mock` leaves them running past the test and its jsdom.
+- A test scripts the backend it needs with `createFake` of `@twigo/protocol/testing`, which disposes it when the test ends.
+  A reply is a value, a function of the request, a promise the test holds (`hold`) or an `IpcError` by code (`refuse`); a command nobody scripted fails the test, naming it, unless it is one the fake answers at startup.
+  A stream or a watch the webview opens is `fake.stream(command)`: the test pushes its messages, which the fake numbers, and reads its acks.
+  A plan and its run are `fake.action`.
+  The helpers over it are `testWorkbench` of `@twigo/workbench/fake`, `openReport` of `packages/workbench/src/report/fake.tsx`, and `mountKube`, `openList`, `setupEdit`, `setupManifest` and `fakeShells` of `packages/kube/test/fake.tsx`.
+  `createMockBackend` of `@twigo/protocol/testing` stays for the tests not yet moved, and the one of `@twigo/protocol/mock` leaves its timers running past the test and its jsdom.
 - `packages/kube/test/k8s-yaml/read.json` and `written.json` are recorded by `node record.mjs` beside them, and `refused.json` by the test that reads them: never edit them by hand.
 - Tailwind scans `packages/` through `@source "../../../packages"` in `apps/desktop/src/index.css`.
   A glob such as `packages/*/src` there generated no utilities from the packages (Tailwind 4.3.3, 2026-10-31).

@@ -8,13 +8,22 @@ import {
 } from "@testing-library/react";
 import { useCallback } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ListBatch, RequestOf, Row } from "@twigo/protocol";
-import { createMockBackend, SCRAPE_MS } from "@twigo/protocol/testing";
+import type { RequestOf, Row } from "@twigo/protocol";
+import {
+  context,
+  createFake,
+  createMockBackend,
+  firstBatch,
+  listBatch,
+  row,
+  SCRAPE_MS,
+  type Pushed,
+} from "@twigo/protocol/testing";
+import { mountKube, openList as openOnFake } from "../../test/fake";
 import {
   hoverIcons,
-  mountKube,
+  mountKube as mountMocked,
   openList,
-  scriptedBackend,
   settle,
 } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -110,7 +119,7 @@ test("clicking a header sorts by that column, then reverses, keeping rows on scr
 });
 
 test("a space without pods shows the empty state, not an error", async () => {
-  const workbench = await mountKube(createMockBackend("live"));
+  const workbench = await mountMocked(createMockBackend("live"));
   act(() => {
     workbench.spaces.select("dev");
   });
@@ -123,7 +132,7 @@ test("a space without pods shows the empty state, not an error", async () => {
 });
 
 test("an empty list names its space, then the namespaces it is narrowed to", async () => {
-  const workbench = await mountKube(createMockBackend("live"));
+  const workbench = await mountMocked(createMockBackend("live"));
   act(() => {
     workbench.spaces.select("dev");
     workbench.spaces.update("dev", (state) => ({
@@ -160,7 +169,7 @@ test("an empty list names its space, then the namespaces it is narrowed to", asy
 });
 
 test("an empty list that leaves namespaces out speaks of the ones shown, not of where it looks", async () => {
-  const workbench = await mountKube(createMockBackend("partsQueued"));
+  const workbench = await mountMocked(createMockBackend("partsQueued"));
   act(() => {
     workbench.spaces.select("dev");
     workbench.spaces.update("dev", (state) => ({
@@ -187,7 +196,7 @@ test("an empty list that leaves namespaces out speaks of the ones shown, not of 
 });
 
 test("an empty list of all namespaces that leaves some out speaks of the ones the person may list", async () => {
-  const workbench = await mountKube(createMockBackend("rbacNamespaces"));
+  const workbench = await mountMocked(createMockBackend("rbacNamespaces"));
   act(() => {
     workbench.spaces.select("dev");
     workbench.editors.open("twigo://dev/list/v1/pods");
@@ -212,7 +221,7 @@ test("an empty list of all namespaces that leaves some out speaks of the ones th
 });
 
 test("a list of all namespaces that is refused says so and offers to choose namespaces, and a selection that is refused keeps its words", async () => {
-  const workbench = await mountKube(createMockBackend("rbacTypedNamespaces"));
+  const workbench = await mountMocked(createMockBackend("rbacTypedNamespaces"));
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
@@ -329,14 +338,8 @@ test("a sort changes the view on the subscription the list has and closes nothin
 
 const IDS = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
 
-function batch(
-  seq: number,
-  restarts: Record<string, string>,
-  first = false,
-): ListBatch {
-  return {
-    seq,
-    view: 0,
+function batch(restarts: Record<string, string>, first = false) {
+  return listBatch({
     total: IDS.length,
     columns: first
       ? [
@@ -350,47 +353,44 @@ function batch(
         ]
       : null,
     window: first ? { start: 0, ids: IDS } : null,
-    upserts: Object.entries(restarts).map(([id, value]) => ({
-      id,
-      created: null,
-      received: "2026-11-16T12:00:00.000Z",
-      generated: null,
-      cells: [id, value],
-    })),
-    status: { state: "ready" },
-    counts: null,
-    groups: null,
-    metrics: null,
+    upserts: Object.entries(restarts).map(([id, value]) =>
+      row(id, [id, value]),
+    ),
+  });
+}
+
+async function listening() {
+  const fake = createFake();
+  await openOnFake(fake);
+  const list = fake.stream("list_subscribe");
+  return async (pushed: Pushed<"list_subscribe">) => {
+    act(() => {
+      list.push(pushed);
+    });
+    await settle(1);
   };
 }
 
 test("a changed cell flashes through the next batch, and a storm flashes nothing", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
+  const send = await listening();
   const restarts = (id: string) =>
     cellOf(
       screen.getByText(id).closest<HTMLElement>("[role=row]") ?? undefined,
       "Restarts",
     )?.firstElementChild;
-  const send = async (b: ListBatch) => {
-    act(() => {
-      script.send(b);
-    });
-    await settle(1);
-  };
 
-  await send(batch(1, Object.fromEntries(IDS.map((id) => [id, "0"])), true));
+  await send(batch(Object.fromEntries(IDS.map((id) => [id, "0"])), true));
   expect(restarts("a")?.className).not.toContain("animate-flash");
 
-  await send(batch(2, { a: "1" }));
+  await send(batch({ a: "1" }));
   const flashing = restarts("a");
   expect(flashing?.className).toContain("animate-flash");
 
-  await send(batch(3, {}));
+  await send(batch({}));
   expect(restarts("a")).toBe(flashing);
   expect(restarts("a")?.className).toContain("animate-flash");
 
-  await send(batch(4, Object.fromEntries(IDS.slice(1).map((id) => [id, "2"]))));
+  await send(batch(Object.fromEntries(IDS.slice(1).map((id) => [id, "2"]))));
   expect(
     IDS.slice(1).filter((id) =>
       restarts(id)?.className.includes("animate-flash"),
@@ -399,25 +399,21 @@ test("a changed cell flashes through the next batch, and a storm flashes nothing
 });
 
 test("a batch draws the rows whose cells it changed, and the one whose flash ended, and no other", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
-  const send = async (b: ListBatch) => {
+  const push = await listening();
+  const send = async (pushed: Pushed<"list_subscribe">) => {
     gridRenders.rows = [];
-    act(() => {
-      script.send(b);
-    });
-    await settle(1);
+    await push(pushed);
     return [...new Set(gridRenders.rows)];
   };
 
   expect(
-    await send(batch(1, Object.fromEntries(IDS.map((id) => [id, "0"])), true)),
+    await send(batch(Object.fromEntries(IDS.map((id) => [id, "0"])), true)),
   ).toEqual(IDS);
-  expect(await send(batch(2, { a: "1", c: "1" }))).toEqual(["a", "c"]);
-  expect(await send(batch(3, {}))).toEqual([]);
+  expect(await send(batch({ a: "1", c: "1" }))).toEqual(["a", "c"]);
+  expect(await send(batch({}))).toEqual([]);
   await act(() => vi.advanceTimersByTimeAsync(1100));
-  expect(await send(batch(4, {}))).toEqual(["a", "c"]);
-  expect(await send(batch(5, {}))).toEqual([]);
+  expect(await send(batch({}))).toEqual(["a", "c"]);
+  expect(await send(batch({}))).toEqual([]);
 });
 
 test("a scroll that keeps rows in the window draws none of them again", async () => {
@@ -434,29 +430,20 @@ test("a scroll that keeps rows in the window draws none of them again", async ()
 });
 
 test("seconds passing render the ages and not the grid", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
-  act(() => {
-    script.send({
-      ...batch(1, {}, true),
-      total: 1,
-      columns: [
+  const send = await listening();
+  await send(
+    firstBatch(
+      [
         { name: "Name", kind: "string", priority: 0 },
         { name: "Age", kind: "age", priority: 0 },
       ],
-      window: { start: 0, ids: ["a"] },
-      upserts: [
-        {
-          id: "a",
+      [
+        row("a", ["a", null], {
           created: new Date(Date.now() - 5000).toISOString(),
-          received: "2026-11-16T12:00:00.000Z",
-          generated: null,
-          cells: ["a", null],
-        },
+        }),
       ],
-    });
-  });
-  await settle(1);
+    ),
+  );
   const age = () =>
     textOf(
       screen.getByText("a").closest<HTMLElement>("[role=row]") ?? undefined,
@@ -472,13 +459,10 @@ test("seconds passing render the ages and not the grid", async () => {
 });
 
 test("a restart's age and the end of its warning come in its cell, not in the grid", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
-  act(() => {
-    script.send({
-      ...batch(1, {}, true),
-      total: 1,
-      columns: [
+  const send = await listening();
+  await send(
+    firstBatch(
+      [
         { name: "Name", kind: "string", priority: 0 },
         { name: "Status", kind: "string", priority: 0 },
         {
@@ -488,19 +472,13 @@ test("a restart's age and the end of its warning come in its cell, not in the gr
           printsDuration: true,
         },
       ],
-      window: { start: 0, ids: ["a"] },
-      upserts: [
-        {
-          id: "a",
-          created: null,
+      [
+        row("a", ["a", "Running", "3 (59m ago)"], {
           received: new Date().toISOString(),
-          generated: null,
-          cells: ["a", "Running", "3 (59m ago)"],
-        },
+        }),
       ],
-    });
-  });
-  await settle(1);
+    ),
+  );
   const cell = () =>
     screen
       .getByText("a")
@@ -556,7 +534,7 @@ test.each([
 ])(
   "%s need no horizontal scroll at 1280 px with the explorer open, Age whole",
   async (_, space, uri) => {
-    const workbench = await mountKube(createMockBackend("ready"));
+    const workbench = await mountMocked(createMockBackend("ready"));
     act(() => {
       workbench.spaces.select(space);
     });
@@ -886,31 +864,23 @@ test("a health picked while j waits for its row drops the move", async () => {
   expect(selected.filter((name) => name !== first)).toEqual([]);
 });
 
-function warnBatch(seq: number, ids: readonly string[], creating: number) {
-  return {
-    seq,
-    total: IDS.length,
-    columns: [
+function warnBatch(ids: readonly string[], creating: number) {
+  return firstBatch(
+    [
       { name: "Name", kind: "string", priority: 0 },
       { name: "Status", kind: "string", priority: 0 },
     ],
-    window: { start: 0, ids: [...ids] },
-    upserts: ids.map((id) => ({
-      id,
-      created: null,
-      received: "2026-11-16T12:00:00.000Z",
-      generated: null,
-      cells: [id, "Pending"],
-    })),
-    status: { state: "ready" },
-    counts: [
-      { value: "Pending", count: IDS.length },
-      ...(creating > 0
-        ? [{ value: "ContainerCreating", count: creating }]
-        : []),
-    ],
-    groups: null,
-  } as ListBatch;
+    ids.map((id) => row(id, [id, "Pending"])),
+    {
+      total: IDS.length,
+      counts: [
+        { value: "Pending", count: IDS.length },
+        ...(creating > 0
+          ? [{ value: "ContainerCreating", count: creating }]
+          : []),
+      ],
+    },
+  );
 }
 
 const selectedNames = () =>
@@ -928,38 +898,40 @@ async function waitOnE() {
 }
 
 test("j waiting for its row lands though the picked health's values refresh meanwhile", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend, "twigo://prod-eu/list/v1/pods?h=warn");
+  const fake = createFake();
+  await openOnFake(fake, "twigo://prod-eu/list/v1/pods?h=warn");
+  const list = fake.stream("list_subscribe");
   act(() => {
-    script.send(warnBatch(1, IDS.slice(0, 5), 1));
+    list.push(warnBatch(IDS.slice(0, 5), 1));
   });
   await settle(2);
   act(() => {
-    script.send(warnBatch(1, IDS.slice(0, 5), 1));
+    list.push(warnBatch(IDS.slice(0, 5), 1));
   });
   await settle(2);
   await waitOnE();
   act(() => {
-    script.send({ ...warnBatch(2, [], 0), columns: null, window: null });
+    list.push({ ...warnBatch([], 0), columns: null, window: null });
   });
   await settle(2);
   act(() => {
-    script.send(warnBatch(1, IDS, 0));
+    list.push(warnBatch(IDS, 0));
   });
   await settle(2);
   expect(selectedNames()).toEqual(["f"]);
 });
 
 test("j pressed while a URI's health still shows every row is dropped once its rows arrive", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend, "twigo://prod-eu/list/v1/pods?h=warn");
+  const fake = createFake();
+  await openOnFake(fake, "twigo://prod-eu/list/v1/pods?h=warn");
+  const list = fake.stream("list_subscribe");
   act(() => {
-    script.send(warnBatch(1, IDS.slice(0, 5), 1));
+    list.push(warnBatch(IDS.slice(0, 5), 1));
   });
   await settle(2);
   await waitOnE();
   act(() => {
-    script.send(warnBatch(1, IDS, 1));
+    list.push(warnBatch(IDS, 1));
   });
   await settle(2);
   expect(selectedNames().filter((name) => name !== "e")).toEqual([]);
@@ -1077,20 +1049,14 @@ test("a failing row carries its tone, a name reads in its parts, and restarts re
 });
 
 test("a pod that is not ready and restarted within the hour warns in Ready alone, and a ready one in Restarts", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
-  const pod = (id: string, ready: string) => ({
-    id,
-    created: null,
-    received: new Date().toISOString(),
-    generated: null,
-    cells: [id, ready, "Running", "1 (46m ago)"],
-  });
-  act(() => {
-    script.send({
-      ...batch(1, {}, true),
-      total: 2,
-      columns: [
+  const send = await listening();
+  const pod = (id: string, ready: string) =>
+    row(id, [id, ready, "Running", "1 (46m ago)"], {
+      received: new Date().toISOString(),
+    });
+  await send(
+    firstBatch(
+      [
         { name: "Name", kind: "string", priority: 0 },
         { name: "Ready", kind: "string", priority: 0 },
         { name: "Status", kind: "string", priority: 0 },
@@ -1101,11 +1067,9 @@ test("a pod that is not ready and restarted within the hour warns in Ready alone
           printsDuration: true,
         },
       ],
-      window: { start: 0, ids: ["a", "b"] },
-      upserts: [pod("a", "0/1"), pod("b", "1/1")],
-    });
-  });
-  await settle(1);
+      [pod("a", "0/1"), pod("b", "1/1")],
+    ),
+  );
   const warns = (id: string, column: string) =>
     cellOf(
       screen.getByText(id).closest<HTMLElement>("[role=row]") ?? undefined,
@@ -1230,8 +1194,9 @@ test("a header's click folds its group, Left goes from a row to its header, and 
 });
 
 test("a hovered row's verbs read that row's own state, not the selected row's", async () => {
-  const script = scriptedBackend();
-  const workbench = await mountKube(script.backend);
+  const fake = createFake();
+  fake.contexts(context("dev"));
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.spaces.select("dev");
   });
@@ -1240,33 +1205,23 @@ test("a hovered row's verbs read that row's own state, not the selected row's", 
     workbench.editors.open("twigo://dev/list/v1/nodes");
   });
   await settle();
+  const node = (name: string, status: string) =>
+    row(`dev/${name}`, [name, status, "v1.37.1"]);
   act(() => {
-    script.send({
-      seq: 1,
-      view: 0,
-      total: 3,
-      columns: [
-        { name: "Name", kind: "string", priority: 0 },
-        { name: "Status", kind: "string", priority: 0 },
-        { name: "Version", kind: "string", priority: 0 },
-      ],
-      window: { start: 0, ids: ["dev/a", "dev/b", "dev/c"] },
-      upserts: [
-        ["dev/a", "Ready,SchedulingDisabled"],
-        ["dev/b", "Ready"],
-        ["dev/c", "Ready,SchedulingDisabled"],
-      ].map(([id = "", status]) => ({
-        id,
-        created: null,
-        received: "2026-11-16T12:00:00.000Z",
-        generated: null,
-        cells: [id.slice(4), status ?? "", "v1.37.1"],
-      })),
-      status: { state: "ready" },
-      counts: null,
-      groups: null,
-      metrics: null,
-    });
+    fake.stream("list_subscribe").push(
+      firstBatch(
+        [
+          { name: "Name", kind: "string", priority: 0 },
+          { name: "Status", kind: "string", priority: 0 },
+          { name: "Version", kind: "string", priority: 0 },
+        ],
+        [
+          node("a", "Ready,SchedulingDisabled"),
+          node("b", "Ready"),
+          node("c", "Ready,SchedulingDisabled"),
+        ],
+      ),
+    );
   });
   await settle(1);
   focusGrid();

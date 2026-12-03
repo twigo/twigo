@@ -10,7 +10,6 @@ import type {
 } from "../generated";
 import type { Pushed } from "./channel";
 
-/** How a context is marked, as the catalog says it. */
 export const ACCESS = {
   production: {
     mode: "read-only",
@@ -38,7 +37,10 @@ export const ACCESS = {
   },
 } as const satisfies Record<string, ContextAccess>;
 
-/** A space of one context, named as it. */
+export function unlocked(until: number): ContextAccess {
+  return { ...ACCESS.production, mode: "guarded", unlockedUntil: until };
+}
+
 export function space(
   name: string,
   contexts: readonly string[] = [name],
@@ -46,7 +48,6 @@ export function space(
   return { id: name, name, contexts: [...contexts] };
 }
 
-/** A context of the kubeconfig, a development one unless `rest` says otherwise. */
 export function context(
   name: string,
   rest: Partial<Omit<Context, "name">> = {},
@@ -67,9 +68,10 @@ export function catalog(...contexts: readonly Context[]): Catalog {
   return { contexts: [...contexts], failures: [] };
 }
 
-/** The columns kube-apiserver sends for pods, as recorded in `crates/twigo-cache/tests/fixtures/pods-list.json`. */
+/** The columns of a list of pods in several namespaces: kube-apiserver's (`crates/twigo-cache/tests/fixtures/pods-list.json`), with the Namespace the core puts after the name. */
 export const POD_COLUMNS: readonly Column[] = [
   { name: "Name", kind: "string", priority: 0 },
+  { name: "Namespace", kind: "string", priority: 0 },
   { name: "Ready", kind: "string", priority: 0 },
   { name: "Status", kind: "string", priority: 0 },
   { name: "Restarts", kind: "string", priority: 0 },
@@ -80,7 +82,6 @@ export const POD_COLUMNS: readonly Column[] = [
   { name: "Readiness Gates", kind: "string", priority: 1 },
 ];
 
-/** A row with the cells a list's columns give it, from a fixed time. */
 export function row(
   id: string,
   cells: readonly Cell[],
@@ -118,6 +119,7 @@ export function podRow(
   } = rest;
   return row(`${context}/${namespace}/${name}`, [
     name,
+    namespace,
     ready,
     status,
     restarts,
@@ -129,7 +131,6 @@ export function podRow(
   ]);
 }
 
-/** A list's batch that says nothing but what `rest` names, as the fake takes it. */
 export function listBatch(
   rest: Partial<Pushed<"list_subscribe">> = {},
 ): Pushed<"list_subscribe"> {
@@ -146,7 +147,6 @@ export function listBatch(
   };
 }
 
-/** A list's first batch: its columns and every one of `rows`, from the first. */
 export function firstBatch(
   columns: readonly Column[],
   rows: readonly Row[],
@@ -161,7 +161,6 @@ export function firstBatch(
   });
 }
 
-/** An object's batch that says nothing but what `rest` names. */
 export function objectBatch(
   rest: Partial<Pushed<"object_open">> = {},
 ): Pushed<"object_open"> {
@@ -177,7 +176,6 @@ export function objectBatch(
   };
 }
 
-/** A logs session's batch that says nothing but what `rest` names. */
 export function logBatch(
   rest: Partial<Pushed<"logs_open">> = {},
 ): Pushed<"logs_open"> {
@@ -195,7 +193,6 @@ export function logBatch(
   };
 }
 
-/** An open release's batch of a release that exists and has no part but what `rest` names. */
 export function releaseBatch(
   rest: Partial<Pushed<"helm_release_open">> = {},
 ): Pushed<"helm_release_open"> {
@@ -216,7 +213,6 @@ export function releaseBatch(
   };
 }
 
-/** A plan that asks to be confirmed, of `prod-eu`, whose words a test names. */
 export function plan(rest: Partial<Plan> = {}): Plan {
   return {
     id: 1,

@@ -4,6 +4,7 @@ export {
   createFake,
   type Answer,
   type Call,
+  type Held,
   type Outcome,
   type Reply,
 } from "./fake";
