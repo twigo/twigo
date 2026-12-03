@@ -49,8 +49,6 @@ jobs:
     name: Smoke on Kubernetes 1.37
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      TWIGO_BENCH_DIR: ${{ runner.temp }}/bench
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install kind
@@ -60,6 +58,8 @@ jobs:
           sudo install kind /usr/local/bin/kind
       # The cluster comes up while the host builds and the browser installs.
       - name: Start a kind cluster with kwok
+        env:
+          TWIGO_BENCH_DIR: ${{ runner.temp }}/bench
         run: |
           nohup bash -c 'bench/cluster.sh up smoke 1.37 > "$1/cluster.log" 2>&1; echo $? > "$1/cluster.status"' _ "$RUNNER_TEMP" > /dev/null 2>&1 &
       - run: rustup toolchain install
