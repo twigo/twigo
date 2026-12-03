@@ -2082,8 +2082,8 @@ It lives in `packages/ui`: the tokens, and primitives that draw every recurring 
 - **How quality is kept.**
   - Tokens only: a lint rule rejects raw colour literals outside `packages/ui`.
   - `packages/ui/src/styles/roles.test.ts` resolves `theme.css` and holds every text role at 4.5:1 on each surface, and the figures the comment over the roles states.
-  - The `packages/protocol` mock backend runs the whole workbench in a browser on fixtures: 5k-pod lists, every state.
-    Every visual change is reviewed there with before and after screenshots.
+  - Every visual change is reviewed in a browser on the real core, the development host against kind with kwok for 5k-pod lists, in both themes, with before and after screenshots ([decision](decisions/dev-host.md)).
+    A state a plain cluster does not show is reached by its recipe in [review states](review-states.md), never by a recorded or scripted page, which would be a mock again.
 - **Settled with the owner** on 2026-10-31, from variants on live tokens:
   - the flash on changed cells is the cell's background tint (4.4);
   - the context dot is a filled dot before the name (4.2), dropped on 2026-11-01: the colour now tints the rail tile and the title bar;

@@ -44,6 +44,8 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
 - No copy of the core's behaviour is kept in TypeScript.
   A rule the webview applies itself is held to Rust's by a case file that both run, as the text dialect's `text-cases.json` is.
 - A Playwright smoke with axe drives the browser mode on kind in CI, in Chromium.
+- Design reviews and UI checkpoints run in the browser mode against kind, with kwok for 5,000 pods (the owner's choice, 2026-12-03).
+  A state a plain cluster does not show has a recipe in [review states](../review-states.md): a restricted token, a policy file, a stopped control plane, a terminal's `kubectl`, an injected panic.
 
 ## Why
 
@@ -68,6 +70,8 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
 - Back-pressure is the application's: the flush kernel holds one unacknowledged batch per item, a terminal at most 256 KiB.
   The queue's bound only stops a page that reads nothing.
   Dropping a frame would leave a list or a terminal wrong without a sign, so the host closes instead.
+- The mock reached any of its 75 states with a click, the 15 kept for reviews among them, but showed what the copy did, not the core.
+  On the real core a review shows what the app will show; a rare state takes a recipe, and a recorded or scripted page for it would be a mock again.
 - Chromium only: Playwright's WebKit is neither WKWebView nor WebKitGTK.
   The bench and check builds keep the real WebKit.
 
