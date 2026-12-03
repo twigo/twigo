@@ -83,16 +83,10 @@ const refusing = (status: ViewState) =>
   answering(createFake(), listBatch({ status }));
 
 const only = (status: string) =>
-  answering(createFake(), (query) => {
-    const first = listed(query);
-    const kept = first.upserts.filter(({ cells }) => cells[3] === status);
-    return {
-      ...first,
-      total: kept.length,
-      window: { start: 0, ids: kept.map(({ id }) => id) },
-      upserts: kept,
-    };
-  });
+  answering(
+    createFake(),
+    firstBatch(METERED_POD_COLUMNS, pods(6, { statuses: [status] })),
+  );
 
 const header = (name: string) => screen.getByRole("columnheader", { name });
 const template = () =>
@@ -708,10 +702,7 @@ test("a list gives up columns as it narrows and takes back the same ones in the 
 });
 
 test("the last column to give way is Status, and Ready joins it first", async () => {
-  await openList(
-    only("CrashLoopBackOff"),
-    "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
-  );
+  await openList(only("CrashLoopBackOff"));
   expect(textOf(rows()[0], "Status")).toBe("CrashLoopBackOff");
   expect(shownAt(420)).toEqual(["", "Name", "Status", ""]);
   const merged = textOf(rows()[0], "Status");
@@ -729,10 +720,7 @@ const trackOf = (name: string) => {
 };
 
 test("Status keeps the room that Ready's value takes when the person sized it, and what the person's drag keeps is the width without that room, never below a column's minimum", async () => {
-  await openList(
-    only("CrashLoopBackOff"),
-    "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
-  );
+  await openList(only("CrashLoopBackOff"));
   const drag = async (by: number) => {
     const edge = screen.getByRole("separator", { name: "Resize Status" });
     fireEvent.pointerDown(edge, { clientX: 300, pointerId: 1 });
@@ -791,21 +779,6 @@ test("a width change renders the grid once, for every row at once, and the same 
   expect(gridRenders.count).toBe(renders + 1);
 });
 
-test.each([
-  ["every namespace", "twigo://prod-eu/list/v1/pods", true],
-  ["one namespace", "twigo://prod-eu/list/v1/pods?ns=auth", false],
-])(
-  "Namespace is a column of a list of %s only when it says more",
-  async (_, uri, has) => {
-    await openList(viewing(createFake()), uri);
-    expect(
-      screen
-        .getAllByRole("columnheader")
-        .some((h) => h.textContent === "Namespace"),
-    ).toBe(has);
-  },
-);
-
 test("a double click on a header's edge fits the column to its widest text or its title, narrowing it too", async () => {
   const measured = (element: Element) => element.textContent.length * 10;
   Object.defineProperty(HTMLElement.prototype, "getBoundingClientRect", {
@@ -860,9 +833,8 @@ test("filters that match nothing say so and offer to clear them", async () => {
   expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
     text: null,
   });
-  fake
-    .stream("list_subscribe")
-    .push(listed({ ...fake.stream("list_subscribe").request, text: null }));
+  const list = fake.stream("list_subscribe");
+  list.push(listed(list.request));
   await settle();
   expect(screen.queryByText("No matching pods in prod-eu")).toBeNull();
   expect(rows().length).toBeGreaterThan(10);

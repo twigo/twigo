@@ -237,110 +237,39 @@ function allPods(context: string): Row[] {
 interface Kind {
   readonly columns: readonly Column[];
   readonly rows: (context: string) => Row[];
-  readonly namespaced: boolean;
+  readonly counts: readonly ValueCount[] | null;
 }
 
 const KINDS: Readonly<Record<string, Kind>> = {
-  pods: {
-    columns: METERED_POD_COLUMNS,
-    rows: allPods,
-    namespaced: true,
-  },
+  pods: { columns: METERED_POD_COLUMNS, rows: allPods, counts: POD_COUNTS },
   deployments: {
     columns: DEPLOYMENT_COLUMNS,
     rows: deployments,
-    namespaced: true,
+    counts: null,
   },
-  nodes: { columns: NODE_COLUMNS, rows: nodes, namespaced: false },
-  cronjobs: { columns: CRONJOB_COLUMNS, rows: cronJobs, namespaced: true },
-  configmaps: {
-    columns: CONFIGMAP_COLUMNS,
-    rows: configMaps,
-    namespaced: true,
-  },
+  nodes: { columns: NODE_COLUMNS, rows: nodes, counts: null },
+  cronjobs: { columns: CRONJOB_COLUMNS, rows: cronJobs, counts: null },
+  configmaps: { columns: CONFIGMAP_COLUMNS, rows: configMaps, counts: null },
 };
-
-const namespaceOf = (rowId: string) => rowId.split("/")[1] ?? "";
-
-const tallied = (rows: readonly Row[], at: number): ValueCount[] => {
-  const tally = new Map<string, number>();
-  for (const { cells } of rows) {
-    const value = String(cells[at]);
-    tally.set(value, (tally.get(value) ?? 0) + 1);
-  }
-  return [...tally]
-    .map(([value, count]) => ({ value, count }))
-    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
-};
-
-/**
- * The rows a list of a kind holds and the columns it shows, narrowed to the
- * namespaces the query names, to the rows whose cells hold its plain text
- * and, once the counts are taken, to the values its health picks; one
- * namespace drops the Namespace column. The text dialect, sort, groups and
- * columns are the core's: a test that depends on them pushes the batch it
- * means.
- */
-function heldBy(query: ListQuery) {
-  const kind = KINDS[query.gvr.resource];
-  if (!kind) return undefined;
-  const all = kind.rows(query.space);
-  const inNamespaces =
-    kind.namespaced && query.namespaces.length > 0
-      ? all.filter(({ id }) => query.namespaces.includes(namespaceOf(id)))
-      : all;
-  const text = (query.text ?? "").toLowerCase();
-  const matching =
-    text === ""
-      ? inNamespaces
-      : inNamespaces.filter(({ cells }) =>
-          cells.some((cell) => String(cell).toLowerCase().includes(text)),
-        );
-  const status = kind.columns.findIndex(({ name }) => name === "Status");
-  const picked = query.values?.values;
-  const rows =
-    picked && status >= 0
-      ? matching.filter(({ cells }) => picked.includes(String(cells[status])))
-      : matching;
-  const column = kind.columns.findIndex(({ name }) => name === "Namespace");
-  const dropped =
-    kind.namespaced && query.namespaces.length === 1 && column >= 0;
-  const everything =
-    query.gvr.resource === "pods" &&
-    query.namespaces.length === 0 &&
-    text === "";
-  return {
-    columns: dropped
-      ? kind.columns.filter(({ name }) => name !== "Namespace")
-      : kind.columns,
-    total: rows.length,
-    counts:
-      status < 0
-        ? null
-        : everything
-          ? [...POD_COUNTS]
-          : tallied(matching, status),
-    rows: (start: number, end: number) =>
-      rows
-        .slice(start, end)
-        .map((each) =>
-          dropped
-            ? { ...each, cells: each.cells.filter((_, at) => at !== column) }
-            : each,
-        ),
-  };
-}
 
 /** How many rows a list's first batch holds: the 40 its first window asks for. */
 const FIRST = 40;
 
-/** The first batch a list of the kinds above opens with: the first rows `heldBy` leaves it, and the counts by Status of a kind that has the column. */
+/** The rows of a kind's list, cut as the window `[start, end)` of every row the cluster holds. */
+function windowOf(query: ListQuery, start: number, end: number) {
+  const kind = KINDS[query.gvr.resource];
+  if (!kind) return undefined;
+  const all = kind.rows(query.space);
+  return { kind, total: all.length, rows: all.slice(start, end) };
+}
+
+/** The first batch a list of the kinds above opens with: the cluster's first rows of its kind, whatever the query narrows, with the counts the kind records. */
 export function listed(query: ListQuery): Pushed<"list_subscribe"> {
-  const list = heldBy(query);
-  if (!list) return firstBatch(NAME_COLUMNS, []);
-  return firstBatch(list.columns, list.rows(0, FIRST), {
-    total: list.total,
-    counts: list.counts,
+  const first = windowOf(query, 0, FIRST);
+  if (!first) return firstBatch(NAME_COLUMNS, []);
+  return firstBatch(first.kind.columns, first.rows, {
+    total: first.total,
+    counts: first.kind.counts ? [...first.kind.counts] : null,
   });
 }
 
@@ -360,36 +289,12 @@ const RECORDED: Readonly<Record<string, keyof typeof OBJECTS>> = {
   persistentvolumeclaims: "pvc",
 };
 
-const POD_STATUS = POD_COLUMNS.findIndex(({ name }) => name === "Status");
-
-const RECORDED_STATUS: Readonly<Record<string, keyof typeof OBJECTS>> = {
-  CrashLoopBackOff: "pod-crashing",
-  Error: "pod-crashing",
-  ImagePullBackOff: "pod-pulling",
-  Pending: "pod-pending",
-  ContainerCreating: "pod-pending",
-};
-
-/** The recorded pod in the state the cluster's pod of that name is in, the healthy one for any other. */
-function recordedPod(space: string, namespace: string | null, name: string) {
-  const id = `${space}/${namespace ?? ""}/${name}`;
-  const cells = allPods(space).find((each) => each.id === id)?.cells;
-  const status = cells?.[POD_STATUS];
-  if (typeof status !== "string") return "pod";
-  return RECORDED_STATUS[status] ?? "pod";
-}
-
-/** The object a kind has recorded, under the name and namespace asked for; a pod of the cluster's pods is the one that matches its status. */
-export function opened({
-  object,
-  parts,
-}: RequestOf<"object_open">): Pushed<"object_open"> {
-  const recorded =
-    OBJECTS[
-      object.gvr.resource === "pods"
-        ? recordedPod(object.space, object.namespace, object.name)
-        : (RECORDED[object.gvr.resource] ?? "pod")
-    ];
+/** The object a kind has recorded, or `of` when the test names the recorded object it means, under the name and namespace asked for. */
+export function opened(
+  { object, parts }: RequestOf<"object_open">,
+  of: keyof typeof OBJECTS = RECORDED[object.gvr.resource] ?? "pod",
+): Pushed<"object_open"> {
+  const recorded = OBJECTS[of];
   const manifest = JSON.parse(recorded.manifest) as {
     metadata: { name: string; namespace?: string };
   };
@@ -435,10 +340,10 @@ function queried({
   query: ListQuery;
   rows: number;
 }): ListedRows {
-  const list = heldBy(query);
-  return listedRows(list?.rows(0, rows) ?? [], {
-    total: list?.total ?? 0,
-    columns: [...(list?.columns ?? NAME_COLUMNS)],
+  const first = windowOf(query, 0, rows);
+  return listedRows(first?.rows ?? [], {
+    total: first?.total ?? 0,
+    columns: [...(first?.kind.columns ?? NAME_COLUMNS)],
   });
 }
 
@@ -467,47 +372,39 @@ export function serving(fake: FakeBackend): FakeBackend {
 }
 
 /**
- * `serving`, and the views the webview asks for, as the core answers them: the
- * rows of the window it scrolls to, those that entered it or all of them for
- * a new view, narrowed by the view's text and health as `heldBy` does, and in
- * the order the cluster holds them, whatever the sort.
+ * `serving`, and the windows the webview asks for: the cluster's rows of the
+ * window it scrolls to, which a new view gets again. What a text, a health or
+ * a sort leaves in the list is the core's: a view is answered with the same
+ * rows in the same order, and a test that depends on the change pushes the
+ * batch it means.
  */
 export function viewing(fake: FakeBackend): FakeBackend {
   serving(fake);
   const windows = new Map<number, { start: number; end: number }>();
-  const views = new Map<
-    number,
-    Pick<RequestOf<"list_set_view">, "text" | "values">
-  >();
-  const shown = new Map<number, ReadonlySet<string>>();
-  const serve = (id: number, whole: boolean) => {
+  const serve = (id: number) => {
     const list = fake.streams("list_subscribe").find((each) => each.id === id);
     if (!list) return;
-    const held = heldBy({ ...list.request, ...views.get(id) });
-    if (!held) return;
     const { start, end } = windows.get(id) ?? { start: 0, end: FIRST };
-    const rows = held.rows(start, end);
-    const before = whole ? new Set<string>() : (shown.get(id) ?? new Set());
-    shown.set(id, new Set(rows.map((each) => each.id)));
+    const held = windowOf(list.request, start, end);
+    if (!held) return;
     queueMicrotask(() => {
       list.push(
         listBatch({
           total: held.total,
-          counts: held.counts,
-          window: { start, ids: rows.map((each) => each.id) },
-          upserts: rows.filter((each) => !before.has(each.id)),
+          counts: held.kind.counts ? [...held.kind.counts] : null,
+          window: { start, ids: held.rows.map((each) => each.id) },
+          upserts: held.rows,
         }),
       );
     });
   };
   fake.reply("list_set_window", ({ id, start, end }) => {
     windows.set(id, { start, end });
-    serve(id, false);
+    serve(id);
     return null;
   });
-  fake.reply("list_set_view", ({ id, text, values }) => {
-    views.set(id, { text, values });
-    serve(id, true);
+  fake.reply("list_set_view", ({ id }) => {
+    serve(id);
     return null;
   });
   return fake;

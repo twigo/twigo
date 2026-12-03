@@ -179,7 +179,7 @@ test("the status bar counts the active list's rows", async () => {
 
 const aloneIn = (fake: FakeBackend) =>
   answering(fake, (query) => {
-    const all = listed({ ...query, text: null, namespaces: [] });
+    const all = listed(query);
     const [first] = all.upserts;
     const kept = first ? [first] : [];
     return {
@@ -193,7 +193,7 @@ const aloneIn = (fake: FakeBackend) =>
 test("a list of one row counts it by the resource's singular", async () => {
   await openList(
     aloneIn(listing()),
-    "twigo://prod-eu/list/apps/v1/deployments?ns=payments&q=gateway",
+    "twigo://prod-eu/list/apps/v1/deployments",
   );
   expect(screen.getByText("1 deployment")).toBeTruthy();
   expect(screen.queryByText("1 deployments")).toBeNull();
@@ -217,10 +217,7 @@ test("a list of one row counts it by the words of the title of the kind discover
     });
     return null;
   });
-  await openList(
-    fake,
-    "twigo://prod-eu/list/apps/v1/deployments?ns=payments&q=gateway",
-  );
+  await openList(fake, "twigo://prod-eu/list/apps/v1/deployments");
   expect(screen.getByText("1 stateful set")).toBeTruthy();
 });
 

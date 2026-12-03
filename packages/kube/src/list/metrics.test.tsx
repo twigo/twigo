@@ -10,6 +10,7 @@ import type { ListQuery, MetricsState, RequestOf, Row } from "@twigo/protocol";
 import {
   context,
   createFake,
+  firstBatch,
   listBatch,
   row,
   type FakeBackend,
@@ -17,7 +18,13 @@ import {
 } from "@twigo/protocol/testing";
 import { Changes } from "@twigo/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { answering, listed, viewing } from "../../test/cluster";
+import {
+  answering,
+  listed,
+  METERED_POD_COLUMNS,
+  pods,
+  viewing,
+} from "../../test/cluster";
 import { mountKube, openList as openOn } from "../../test/fake";
 import { settle } from "../../test/workbench";
 import { PODS } from "../kinds";
@@ -152,6 +159,9 @@ function unsampled(batch: Pushed<"list_subscribe">, metrics: MetricsState) {
   };
 }
 
+const inNamespaces = (namespaces: readonly string[]) =>
+  firstBatch(METERED_POD_COLUMNS, pods(40, { namespaces }));
+
 const refusing = (metrics: MetricsState) =>
   answering(createFake(), (query) => unsampled(listed(query), metrics));
 
@@ -187,13 +197,9 @@ describe("the main list", () => {
       expect(textOf(row, "CPU")).toMatch(/^\d+m$/);
       expect(textOf(row, "Memory")).toMatch(/^\d+Mi$/);
     }
-    fireEvent.change(screen.getByRole("textbox", { name: "Filter rows" }), {
-      target: { value: "Pending" },
-    });
-    await settle();
-    expect(rows().length).toBeGreaterThan(0);
-    for (const row of rows()) {
-      expect(textOf(row, "Status")).toBe("Pending");
+    const idle = rows().filter((row) => textOf(row, "Status") !== "Running");
+    expect(idle.length).toBeGreaterThan(0);
+    for (const row of idle) {
       expect(textOf(row, "CPU")).toBe("–");
       expect(textOf(row, "Memory")).toBe("–");
     }
@@ -215,9 +221,6 @@ describe("the main list", () => {
     each: (cpu: Map<string, string>) => void,
   ) {
     await openList(fake);
-    fireEvent.change(screen.getByRole("textbox", { name: "Filter rows" }), {
-      target: { value: "auth-api" },
-    });
     await settle(30);
     const before = new Map(
       rows().map((row) => [textOf(row, "Name"), textOf(row, "CPU")]),
@@ -250,7 +253,8 @@ describe("the main list", () => {
   });
 
   test("a new query over namespaces no list reads keeps the header's mark while their scopes answer, when the context refuses metrics", async () => {
-    await openList(refused());
+    const fake = refused();
+    await openList(fake);
     const filter = screen.getByRole("textbox", { name: "Filter rows" });
     fireEvent.change(filter, { target: { value: "auth-api" } });
     await settle(30);
@@ -261,13 +265,24 @@ describe("the main list", () => {
       target: { value: "payments" },
     });
     const marks: boolean[] = [];
+    let answered = false;
     for (let step = 0; step < 40; step++) {
       await act(() => vi.advanceTimersByTimeAsync(5));
       act(() => {
         vi.advanceTimersToNextFrame();
       });
+      if (
+        !answered &&
+        last(fake.requests("list_set_view"))?.text === "payments"
+      ) {
+        answered = true;
+        act(() => {
+          fake.stream("list_subscribe").push(inNamespaces(["payments"]));
+        });
+      }
       marks.push(header("CPU").getAttribute("aria-describedby") !== null);
     }
+    expect(answered).toBe(true);
     expect(names()).not.toEqual(before);
     expect(marks).not.toContain(false);
   });
@@ -851,7 +866,9 @@ describe("a list whose columns are not known yet", () => {
   });
 
   test("a pod list sorted by CPU that moves to namespaces no list reads keeps saying it reads, and shows its first rows with their values", async () => {
-    const fake = viewing(createFake());
+    const fake = answering(createFake(), ({ namespaces }) =>
+      inNamespaces(namespaces),
+    );
     const sent = spied(fake);
     const workbench = await mountKube(fake);
     const namespaces = (names: string[]) => {

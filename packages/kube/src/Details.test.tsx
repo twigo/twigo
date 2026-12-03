@@ -23,7 +23,15 @@ import { inWorkbench } from "@twigo/workbench/testing";
 import { Details } from "./Details";
 import type { Selected } from "./selection";
 import { createServices } from "./services";
-import { opened, restarted, serving, viewing } from "../test/cluster";
+import {
+  answering,
+  METERED_POD_COLUMNS,
+  opened,
+  pods,
+  restarted,
+  serving,
+  viewing,
+} from "../test/cluster";
 import { openList } from "../test/fake";
 import { hoverIcons, narrowHeaderCopies, settle } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -109,6 +117,20 @@ function arrives(fake: FakeBackend, edit: Edit = unchanged) {
 }
 
 const cluster = () => viewing(createFake());
+
+const crashing: Edit = (_, open) => opened(open, "pod-crashing");
+
+const crashLooping = () =>
+  objects(
+    answering(
+      serving(createFake()),
+      firstBatch(
+        METERED_POD_COLUMNS,
+        pods(3, { statuses: ["CrashLoopBackOff"] }),
+      ),
+    ),
+    crashing,
+  );
 
 describe("in a wide editor", () => {
   const layout = withScreenSize(1000);
@@ -205,10 +227,7 @@ describe("in a wide editor", () => {
   });
 
   test("the header shows the row's status as a pill, and its top owner and its node open", async () => {
-    const workbench = await openList(
-      cluster(),
-      "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
-    );
+    const workbench = await openList(crashLooping());
     fireEvent.click(rows()[0] ?? document.body);
     await settle();
     narrowHeaderCopies(layout, shown());
@@ -370,12 +389,12 @@ describe("in a wide editor", () => {
     expect(shell().getAttribute("aria-disabled")).toBeNull();
     cleanup();
 
-    const crashing = unanswered(cluster());
-    await openList(crashing, "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff");
+    const looping = unanswered(crashLooping());
+    await openList(looping);
     fireEvent.click(pod("CrashLoopBackOff", "0/1"));
     await settle(6);
     expect(shell().getAttribute("aria-disabled")).toBeNull();
-    arrives(crashing);
+    arrives(looping, crashing);
     await settle(2);
     expect(shell().getAttribute("aria-disabled")).toBe("true");
     act(() => {
@@ -396,15 +415,15 @@ describe("in a wide editor", () => {
   });
 
   test("a crash-looping pod's Shell is as disabled on the YAML view as on the Overview, and runs on both once a batch lists a running container", async () => {
-    const fake = cluster();
-    await openList(fake, "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff");
-    const crashing = rows().find(
+    const fake = crashLooping();
+    await openList(fake);
+    const row = rows().find(
       (row) =>
         row.querySelector('[data-column="Status"]')?.textContent ===
           "CrashLoopBackOff" &&
         row.querySelector('[data-column="Ready"]')?.textContent === "0/1",
     );
-    fireEvent.click(crashing ?? document.body);
+    fireEvent.click(row ?? document.body);
     await settle(8);
     const shell = () =>
       within(
@@ -416,7 +435,10 @@ describe("in a wide editor", () => {
     await settle(8);
     expect(shell().getAttribute("aria-disabled")).toBe("true");
 
-    const described = opened(fake.stream("object_open").request).overview;
+    const described = opened(
+      fake.stream("object_open").request,
+      "pod-crashing",
+    ).overview;
     if (!described) throw new Error("no overview");
     const running: Overview = {
       ...described,

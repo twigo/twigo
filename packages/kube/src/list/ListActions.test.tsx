@@ -362,7 +362,7 @@ test("a list opened with a text in its URI, whose counts were never seen without
   });
   fireEvent.change(field, { target: { value: "" } });
   act(() => {
-    pods.push(listed({ ...pods.request, text: null }));
+    pods.push(listed(pods.request));
   });
   await settle();
   expect(

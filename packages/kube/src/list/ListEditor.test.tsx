@@ -17,11 +17,17 @@ import {
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
-import { restarted, viewing } from "../../test/cluster";
+import {
+  listed,
+  pods,
+  POD_COUNTS,
+  restarted,
+  serving,
+  viewing,
+} from "../../test/cluster";
 import { mountKube, openList as openOn } from "../../test/fake";
 import { hoverIcons, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { cellTone } from "../columns";
 import { DWELL_MS } from "../Details";
 import { PODS } from "../kinds";
 import { parseListUri } from "../uri";
@@ -177,8 +183,25 @@ test("Enter on the selected row opens its details", async () => {
   expect(details()).not.toBeNull();
 });
 
-test("a health shows only its rows while every count stays, All counting every row", async () => {
-  await openList();
+const FAILING = ["CrashLoopBackOff", "Error", "ImagePullBackOff"];
+
+const viewed = (fake: FakeBackend) =>
+  fake.requests("list_set_view").slice(-1)[0];
+
+function narrowedTo(statuses: readonly string[]) {
+  const found = pods(12, { statuses });
+  return listBatch({
+    total: found.length,
+    window: { start: 0, ids: found.map(({ id }) => id) },
+    upserts: found,
+    counts: [...POD_COUNTS],
+  });
+}
+
+test("a health asks for its values and shows the rows the core answers with, every count staying, All counting every row", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
+  const list = fake.stream("list_subscribe");
   const counts = () =>
     ["All", "Failing", "Pending", "Healthy"].map(
       (name) => health(name).textContent,
@@ -188,43 +211,62 @@ test("a health shows only its rows while every count stays, All counting every r
   fireEvent.click(health("Failing"));
   await settle();
   expect(health("Failing").getAttribute("aria-pressed")).toBe("true");
-  expect(rows().length).toBeGreaterThan(0);
-  expect(
-    rows().filter((row) => cellTone(PODS, "Status", statusOf(row)) !== "error"),
-  ).toEqual([]);
+  expect(viewed(fake)?.values).toEqual({
+    column: "Status",
+    values: FAILING,
+  });
+  act(() => {
+    list.push(narrowedTo(FAILING));
+  });
+  await settle();
+  expect(rows().map(nameOf)).toEqual(
+    pods(12, { statuses: FAILING }).map(({ cells }) => String(cells[0])),
+  );
   expect(counts()).toEqual(before);
   fireEvent.click(health("All"));
   await settle();
+  expect(viewed(fake)?.values).toBeNull();
+  act(() => {
+    list.push(listed(list.request));
+  });
+  await settle();
   expect(screen.getByText("5,000 pods")).toBeTruthy();
 });
 
-test("All on a list whose URI picks a health shows every row", async () => {
-  await openList(undefined, "twigo://prod-eu/list/v1/pods?h=warn");
+test("All on a list whose URI picks a health asks for every row", async () => {
+  const fake = serving(createFake());
+  await openList(fake, "twigo://prod-eu/list/v1/pods?h=warn");
+  const list = fake.stream("list_subscribe");
   expect(health("Pending").getAttribute("aria-pressed")).toBe("true");
-  expect(rows().length).toBeGreaterThan(0);
-  expect(
-    rows().filter((row) => cellTone(PODS, "Status", statusOf(row)) !== "warn"),
-  ).toEqual([]);
+  expect(viewed(fake)?.values).toEqual({
+    column: "Status",
+    values: ["ContainerCreating", "Pending"],
+  });
   fireEvent.click(health("All"));
   await settle();
   expect(health("All").getAttribute("aria-pressed")).toBe("true");
+  expect(viewed(fake)?.values).toBeNull();
+  act(() => {
+    list.push(listed(list.request));
+  });
+  await settle();
   expect(screen.getByText("5,000 pods")).toBeTruthy();
-  expect(
-    rows().some((row) => cellTone(PODS, "Status", statusOf(row)) !== "warn"),
-  ).toBe(true);
 });
 
-test("/ in the list focuses the filter field, and its text filters the rows", async () => {
-  await openList();
+test("/ in the list focuses the filter field, whose text the list asks the core for and shows the rows it answers with", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
   focusGrid();
   key("Slash");
   expect(document.activeElement).toBe(filterField());
   fireEvent.change(filterField(), { target: { value: "ImagePullBackOff" } });
   await settle();
-  expect(rows().length).toBeGreaterThan(0);
-  expect(rows().filter((row) => statusOf(row) !== "ImagePullBackOff")).toEqual(
-    [],
-  );
+  expect(viewed(fake)?.text).toBe("ImagePullBackOff");
+  act(() => {
+    fake.stream("list_subscribe").push(narrowedTo(["ImagePullBackOff"]));
+  });
+  await settle();
+  expect(rows().map(statusOf)).toEqual(Array(12).fill("ImagePullBackOff"));
 });
 
 test("the filter field takes the focus when / asks for it, not each time the list shows again", async () => {
@@ -885,7 +927,8 @@ test("a cluster-scoped list keeps its marks as the namespace scope changes", asy
 });
 
 test("the pin keeps the list with its namespaces, text and health, opens it so, and unpins on a second press", async () => {
-  const workbench = await openList();
+  const fake = serving(createFake());
+  const workbench = await openList(fake);
   act(() => {
     workbench.spaces.update("prod-eu", (state) => ({
       ...state,
@@ -916,10 +959,14 @@ test("the pin keeps the list with its namespaces, text and health, opens it so, 
   });
   expect(health("Failing").getAttribute("aria-pressed")).toBe("true");
   expect(filterField()).toHaveProperty("value", "api");
-  expect(rows().length).toBeGreaterThan(0);
-  expect(
-    rows().filter((row) => cellTone(PODS, "Status", statusOf(row)) !== "error"),
-  ).toEqual([]);
+  expect(fake.stream("list_subscribe").request).toMatchObject({
+    namespaces: ["auth", "payments"],
+    text: "api",
+  });
+  expect(viewed(fake)?.values).toEqual({
+    column: "Status",
+    values: FAILING,
+  });
 
   fireEvent.click(pinButton("Unpin from the explorer"));
   await settle(1);
