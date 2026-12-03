@@ -205,6 +205,30 @@ test("a stream's batches are numbered from 1, and a list's carry the last view i
   ]);
 });
 
+test("a list's batches carry the view the core took: not one it refused, not one it has yet to answer", async () => {
+  const fake = createFake();
+  const { received, opened } = listening(fake);
+  const id = await opened;
+  const list = fake.stream("list_subscribe");
+  const views = () => received.map(({ view }) => view);
+
+  fake.reply("list_set_view", () => {
+    throw new IpcError("filter.invalid-regex", "no regex");
+  });
+  await expect(
+    fake.invoke("list_set_view", { id, view: 1, ...QUERY }),
+  ).rejects.toMatchObject({ code: "filter.invalid-regex" });
+  list.push(listBatch());
+
+  const waiting = fake.hold("list_set_view");
+  const asked = fake.invoke("list_set_view", { id, view: 2, ...QUERY });
+  list.push(listBatch());
+  waiting.release(null);
+  await asked;
+  list.push(listBatch());
+  expect(views()).toEqual([0, 0, 2]);
+});
+
 test("each open of a command gets an id of its own, and the acks of a stream are its own", async () => {
   const fake = createFake();
   const first = listening(fake);

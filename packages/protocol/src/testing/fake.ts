@@ -235,7 +235,12 @@ export class FakeBackend implements Backend {
     this.calls.push({ command, request });
     if (this.#disposed) return NEVER;
     this.#heard(command, request);
-    return this.#answer(command, request, undefined) as Promise<ResponseOf<C>>;
+    return this.#answer(
+      command,
+      request,
+      undefined,
+      this.#taking(command, request),
+    ) as Promise<ResponseOf<C>>;
   }
 
   subscribe<C extends SubscriptionCommand>(
@@ -276,6 +281,7 @@ export class FakeBackend implements Backend {
     command: CommandName,
     request: unknown,
     stream: Opened<SubscriptionCommand> | undefined,
+    taken?: () => void,
   ): Promise<unknown> {
     const script = this.#script(command);
     if (script === NONE) {
@@ -287,19 +293,39 @@ export class FakeBackend implements Backend {
       );
     }
     try {
-      return Promise.resolve(
+      const answer =
         typeof script === "function"
           ? (script as (request: unknown, stream?: unknown) => unknown)(
               request,
               stream,
             )
-          : script,
-      ).catch((error: unknown) => {
-        throw this.#judged(command, error);
-      });
+          : script;
+      if (!(answer instanceof Promise)) {
+        taken?.();
+        return Promise.resolve(answer);
+      }
+      return answer.then(
+        (reply: unknown) => {
+          taken?.();
+          return reply;
+        },
+        (error: unknown) => {
+          throw this.#judged(command, error);
+        },
+      );
     } catch (error) {
       return Promise.reject(this.#judged(command, error));
     }
+  }
+
+  /** What a command's request does once its reply has succeeded: a list takes the view it was asked for. */
+  #taking(command: CommandName, request: unknown): (() => void) | undefined {
+    if (command !== "list_set_view") return undefined;
+    const { id, view } = request as RequestOf<"list_set_view">;
+    const list = this.#open(LISTS, id);
+    return () => {
+      list?.viewed(view);
+    };
   }
 
   #judged(command: CommandName, error: unknown): Error {
@@ -322,11 +348,6 @@ export class FakeBackend implements Backend {
   }
 
   #heard(command: CommandName, request: unknown): void {
-    if (command === "list_set_view") {
-      const { id, view } = request as RequestOf<"list_set_view">;
-      this.#open(LISTS, id)?.viewed(view);
-      return;
-    }
     if (!(command in ACKED)) return;
     const { id, seq, bytes } = request as {
       id: number;

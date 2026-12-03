@@ -262,6 +262,7 @@ test("the query the rows answer is the one of the view the latest batch names, a
   list.setView(view("a"));
   list.setView(view("ab"));
   list.setView(view("abc"));
+  await vi.runAllTimersAsync();
   stream.push(batch({ view: 0 }));
   expect(list.queryOf(list.getSnapshot().view)).toEqual(QUERY);
   stream.push(batch({ view: 1 }));
@@ -293,7 +294,7 @@ test("a view Rust refuses keeps the list in error until another is asked, and a 
   list.setView(view("/(/"));
   await vi.runAllTimersAsync();
   expect(list.getSnapshot().status).toMatchObject({ state: "error" });
-  stream.push(batch({ view: 0 }));
+  stream.push(batch());
   expect(list.getSnapshot().status).toMatchObject({ state: "error" });
   list.setView(view("a"));
   stream.push(batch());
