@@ -7,7 +7,8 @@ import {
 } from "@testing-library/react";
 import { FolderTree, Waypoints } from "lucide-react";
 import { afterEach, expect, test } from "vitest";
-import { inWorkbench, testWorkbench } from "../testing";
+import { testWorkbench } from "../fake";
+import { inWorkbench } from "../testing";
 import { PartView } from "./PartView";
 
 afterEach(cleanup);

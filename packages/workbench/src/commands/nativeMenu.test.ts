@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { parseKeys, type Platform } from "../keybindings/chord";
-import { testWorkbench } from "../testing";
+import { testWorkbench } from "../fake";
 import { accelerator, nativeMenus } from "./nativeMenu";
 
 const of = (keys: string, platform: Platform = "mac") => {

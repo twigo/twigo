@@ -1,18 +1,48 @@
 import { createElement } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { expect, test } from "vitest";
+import {
+  ACCESS,
+  context,
+  createFake,
+  space,
+  wire,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { Changes } from "../changes";
-import { testWorkbench } from "../testing";
+import { BROKEN_FILE, LOCKED_FILE, testWorkbench } from "../fake";
 import { WorkbenchView } from "../WorkbenchView";
 import type { QuickAccessContext, QuickPickItem } from "./registry";
 
 const NOWHERE: QuickAccessContext = { lookup: () => undefined };
 
-async function items(prefix: string, filter = "", context = NOWHERE) {
-  const workbench = await testWorkbench();
+function catalog(): FakeBackend {
+  const fake = createFake();
+  fake.contexts(
+    context("prod-eu", {
+      color: "red",
+      access: ACCESS.production,
+      server: "https://4f2a9c1e7b.gr7.eu-west-1.eks.amazonaws.com",
+    }),
+    context("staging", { color: "orange", access: ACCESS.staging }),
+    context("dev", { color: "green" }),
+    context("qa", {
+      server: "https://qa.internal:6443",
+      access: ACCESS.unmarked,
+    }),
+    context("analytics", { namespace: "batch" }),
+    context("kind-local", { source: "~/.kube/kind.yaml" }),
+  );
+  fake.reply("spaces_list", [space("prod-eu"), space("staging"), space("dev")]);
+  fake.reply("space_open", (name) => space(name));
+  return fake;
+}
+
+async function items(prefix: string, filter = "", at = NOWHERE) {
+  const workbench = await testWorkbench(catalog());
   const resolved = workbench.quickAccess.resolve(prefix + filter);
   if (!resolved) throw new Error(`no provider for ${prefix}`);
-  const found = await resolved.provider.items(resolved.filter, context);
+  const found = await resolved.provider.items(resolved.filter, at);
   return { workbench, found, provider: resolved.provider };
 }
 
@@ -37,7 +67,7 @@ test("> lists enabled commands with their keys and filters them", async () => {
 });
 
 test("> hides what a commandPalette item hides", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(createFake());
   workbench.menus.append("commandPalette", {
     command: "workbench.action.togglePanel",
     when: "false",
@@ -50,7 +80,11 @@ test("> hides what a commandPalette item hides", async () => {
 });
 
 test("> puts what ran last first and remembers it in the backend", async () => {
-  const { workbench, provider } = await items(">");
+  const fake = createFake();
+  const workbench = await testWorkbench(fake);
+  const resolved = workbench.quickAccess.resolve(">");
+  if (!resolved) throw new Error("no provider for >");
+  const { provider } = resolved;
   const panel = {
     id: "workbench.action.togglePanel",
     label: "View: Toggle Panel",
@@ -60,13 +94,18 @@ test("> puts what ran last first and remembers it in the backend", async () => {
   expect(found[0]?.id).toBe("workbench.action.togglePanel");
   expect(workbench.spaces.state("prod-eu").parts.panel.visible).toBe(true);
   await workbench.state.settled();
-  const stored = await workbench.backend.invoke("state_load", null);
-  expect(stored.app["quickaccess/history"]).toBe(
-    JSON.stringify({
+  const stored = fake
+    .requests("state_set")
+    .flat()
+    .filter(({ key }) => key === "quickaccess/history");
+  expect(stored[stored.length - 1]).toEqual({
+    space: null,
+    key: "quickaccess/history",
+    value: JSON.stringify({
       version: 1,
       value: ["workbench.action.togglePanel"],
     }),
-  );
+  });
 });
 
 test("ctx lists the open spaces, then the other contexts by the file that defines them, in their colours", async () => {
@@ -122,15 +161,33 @@ test("ctx says each open space's connection, the version alone while connected",
   ]);
 });
 
-async function contexts(scenario: Parameters<typeof testWorkbench>[0]) {
-  const workbench = await testWorkbench(scenario);
+async function contexts(fake: FakeBackend) {
+  const workbench = await testWorkbench(fake);
   const resolved = workbench.quickAccess.resolve("ctx ");
   if (!resolved) throw new Error("no ctx provider");
   return resolved.provider.items(resolved.filter, NOWHERE);
 }
 
+function failing(): FakeBackend {
+  const fake = catalog();
+  const contexts = fake.contexts(
+    context("orphan", {
+      access: ACCESS.unmarked,
+      problem: wire(
+        "context.missing-user",
+        'no kubeconfig defines the user "orphan-admin"',
+      ),
+    }),
+  );
+  fake.reply("contexts_watch", {
+    contexts: [...contexts],
+    failures: [BROKEN_FILE, LOCKED_FILE],
+  });
+  return fake;
+}
+
 test("ctx says a context's problem in its words on its row, and the context may still be chosen", async () => {
-  const found = await contexts("kubeconfigFailures");
+  const found = await contexts(failing());
   const orphan = found.find(({ id }) => id === "context:orphan");
   expect(orphan?.state).toMatchObject({ tone: "warn" });
   expect(orphan?.code).toBe("context.missing-user");
@@ -141,7 +198,7 @@ test("ctx says a context's problem in its words on its row, and the context may 
 });
 
 test("ctx lists a file that failed as a group of its own with one row that cannot be chosen, under its name from ~", async () => {
-  const found = await contexts("kubeconfigFailures");
+  const found = await contexts(failing());
   const broken = found.filter(({ group }) => group === "~/.kube/broken.yaml");
   expect(broken).toEqual([
     expect.objectContaining({
@@ -158,7 +215,7 @@ test("ctx lists a file that failed as a group of its own with one row that canno
 });
 
 test("ctx of a catalog that lost no file has no row that cannot be chosen, and a good file's rows say no problem", async () => {
-  const found = await contexts("live");
+  const found = await contexts(catalog());
   expect(found.some(({ disabled }) => disabled)).toBe(false);
   expect(
     found.find(({ id }) => id === "context:kind-local"),

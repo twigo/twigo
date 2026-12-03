@@ -1,4 +1,4 @@
-import { UNMARKED } from "@twigo/protocol/mock";
+import { ACCESS, context } from "@twigo/protocol/testing";
 import { expect, test, vi } from "vitest";
 import type {
   Backend,
@@ -9,26 +9,14 @@ import type {
 import { Catalog } from "./catalog";
 
 const ONE: Context[] = [
-  {
-    name: "kind-one",
-    color: null,
-    source: "~/.kube/config",
-    server: null,
-    namespace: null,
-    access: UNMARKED,
-    problem: null,
-  },
+  context("kind-one", { server: null, access: ACCESS.unmarked }),
 ];
 const TWO: Context[] = [
-  {
-    name: "kind-two",
+  context("kind-two", {
     color: "green",
-    source: "~/.kube/config",
     server: null,
-    namespace: null,
-    access: UNMARKED,
-    problem: null,
-  },
+    access: ACCESS.unmarked,
+  }),
 ];
 
 function backend(early?: Context[]) {

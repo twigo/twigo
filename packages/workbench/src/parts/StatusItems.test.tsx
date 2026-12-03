@@ -6,15 +6,16 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { protect } from "@twigo/protocol/mock";
-import { inWorkbench, testWorkbench } from "../testing";
+import { context, unlocked } from "@twigo/protocol/testing";
+import { testWorkbench, threeSpaces } from "../fake";
+import { inWorkbench } from "../testing";
 import { StatusBar, StatusEntries } from "./StatusBar";
 import { useSpaceEntries } from "./StatusItems";
 
 afterEach(cleanup);
 
 test("the space entry names the active space's context, is filled with its colour, and opens the space picker", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });
@@ -56,7 +57,8 @@ const settled = () =>
   );
 
 test("the space entry has a lock while its mode holds writes back, open during an unlock", async () => {
-  const workbench = await testWorkbench();
+  const fake = threeSpaces();
+  const workbench = await testWorkbench(fake);
   render(<StatusEntries useEntries={useSpaceEntries} />, {
     wrapper: inWorkbench(workbench),
   });
@@ -64,9 +66,14 @@ test("the space entry has a lock while its mode holds writes back, open during a
   const icon = () => screen.getByTitle("Switch space").querySelector("svg");
   expect(icon()?.classList.contains("lucide-lock")).toBe(true);
 
-  await act(() =>
-    protect(workbench.backend, { action: "unlock", context: "prod-eu" }),
-  );
+  act(() => {
+    fake.contexts(
+      context("prod-eu", {
+        color: "red",
+        access: unlocked(Date.now() + 15 * 60_000),
+      }),
+    );
+  });
   expect(icon()?.classList.contains("lucide-lock-open")).toBe(true);
 
   act(() => {
@@ -76,7 +83,7 @@ test("the space entry has a lock while its mode holds writes back, open during a
 });
 
 test("the bar is tinted for Production, and for no other context", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { container } = render(<StatusBar />, {
     wrapper: inWorkbench(workbench),
   });

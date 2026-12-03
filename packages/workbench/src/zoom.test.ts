@@ -1,8 +1,15 @@
 import { expect, test, vi } from "vitest";
-import { testWorkbench } from "./testing";
+import { createFake } from "@twigo/protocol/testing";
+import { testWorkbench } from "./fake";
 import type { Workbench } from "./services";
 
 const TENTHS = [1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2];
+
+function startingWith(value: string) {
+  const fake = createFake();
+  fake.reply("state_load", { app: { "window/zoom": value }, spaces: {} });
+  return fake;
+}
 
 const press = (
   workbench: Workbench,
@@ -55,16 +62,24 @@ test("a step that changes nothing announces nothing, and a reset from anywhere g
 });
 
 test("the factor is the app's, kept in its state, and the next window starts on it", async () => {
-  const workbench = await testWorkbench();
+  const fake = createFake();
+  const workbench = await testWorkbench(fake);
   workbench.zoom.zoomIn();
   workbench.zoom.zoomIn();
   workbench.zoom.zoomIn();
   await workbench.state.settled();
-  const stored = await workbench.backend.invoke("state_load", null);
-  expect(stored.app["window/zoom"]).toBe('{"version":1,"value":1.3}');
-  expect(JSON.stringify(stored.spaces)).not.toContain("window/zoom");
+  const stored = fake
+    .requests("state_set")
+    .flat()
+    .filter(({ key }) => key === "window/zoom");
+  const last = stored[stored.length - 1];
+  expect(last).toEqual({
+    space: null,
+    key: "window/zoom",
+    value: '{"version":1,"value":1.3}',
+  });
 
-  const next = await testWorkbench("ready", workbench.backend);
+  const next = await testWorkbench(startingWith(last?.value ?? ""));
   expect(next.zoom.factor).toBe(1.3);
 });
 
@@ -75,12 +90,8 @@ test.each([
   '{"version":2,"value":1.3}',
   "1.3",
 ])("a stored %s is not a zoom, and the window starts at 1", async (value) => {
-  const workbench = await testWorkbench();
-  await workbench.backend.invoke("state_set", [
-    { space: null, key: "window/zoom", value },
-  ]);
-  const next = await testWorkbench("ready", workbench.backend);
-  expect(next.zoom.factor).toBe(1);
+  const workbench = await testWorkbench(startingWith(value));
+  expect(workbench.zoom.factor).toBe(1);
 });
 
 test("⌘= and ⇧⌘= zoom in, ⌘- zooms out, ⌘0 resets, and the numpad's keys do the same", async () => {
@@ -103,7 +114,7 @@ test("⌘= and ⇧⌘= zoom in, ⌘- zooms out, ⌘0 resets, and the numpad's ke
 });
 
 test("Ctrl does it on Windows and Linux, and Cmd does not", async () => {
-  const workbench = await testWorkbench("ready", undefined, "linux");
+  const workbench = await testWorkbench(createFake(), "linux");
   expect(press(workbench, "Equal", { metaKey: false, ctrlKey: true })).toBe(
     true,
   );

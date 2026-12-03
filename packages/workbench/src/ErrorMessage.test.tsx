@@ -9,9 +9,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { ErrorMessage } from "./ErrorMessage";
+import { createFake, REPORT } from "@twigo/protocol/testing";
 import { Toaster } from "@twigo/ui";
 import { notifyError } from "./notifyError";
-import { inWorkbench, testWorkbench } from "./testing";
+import { testWorkbench } from "./fake";
+import { inWorkbench } from "./testing";
 
 afterEach(cleanup);
 
@@ -78,7 +80,9 @@ test("in a toast Copy details has the look of the toast's own buttons", async ()
 });
 
 test("a toast of Twigo's own error says it in Twigo's words, led by what it belongs to, and offers Report…", async () => {
-  const workbench = await testWorkbench();
+  const fake = createFake();
+  fake.reply("report_problem", REPORT);
+  const workbench = await testWorkbench(fake);
   render(<Toaster />, { wrapper: inWorkbench(workbench) });
   act(() => {
     notifyError(
