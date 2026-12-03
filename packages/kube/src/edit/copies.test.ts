@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { StateEntry } from "@twigo/protocol";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { Changes, StateStore } from "@twigo/workbench";
+import { stored } from "@twigo/workbench/fake";
 import { mayHoldSecret, WorkingCopies, type EditorBuffer } from "./copies";
 import { yamlOfJson } from "./object";
 
@@ -27,19 +28,7 @@ afterEach(() => {
 
 function storing(): FakeBackend {
   const fake = createFake();
-  const spaces: Record<string, Record<string, string>> = {};
-  fake.reply("state_set", (entries) => {
-    for (const { space, key, value } of entries) {
-      const kept = (spaces[space ?? ""] ??= {});
-      if (value === null) Reflect.deleteProperty(kept, key);
-      else kept[key] = value;
-    }
-    return null;
-  });
-  fake.reply("state_load", () => ({
-    app: {},
-    spaces: structuredClone(spaces),
-  }));
+  fake.reply("state_load", () => stored(fake));
   return fake;
 }
 

@@ -19,6 +19,7 @@ import {
   type FakeBackend,
   type Pushed,
 } from "@twigo/protocol/testing";
+import { stored } from "@twigo/workbench/fake";
 
 /** Every pod the cluster holds: a list shows the first 40 of them, whose counts by Status are `POD_COUNTS`. */
 export const POD_TOTAL = 5000;
@@ -433,22 +434,6 @@ export function restarted(
   fake: FakeBackend,
   next: FakeBackend = serving(createFake()),
 ): FakeBackend {
-  const app = new Map<string, string>();
-  const spaces = new Map<string, Map<string, string>>();
-  for (const entries of fake.requests("state_set")) {
-    for (const { space, key, value } of entries) {
-      const kept =
-        space === null ? app : (spaces.get(space) ?? new Map<string, string>());
-      if (space !== null) spaces.set(space, kept);
-      if (value === null) kept.delete(key);
-      else kept.set(key, value);
-    }
-  }
-  next.reply("state_load", {
-    app: Object.fromEntries(app),
-    spaces: Object.fromEntries(
-      [...spaces].map(([id, kept]) => [id, Object.fromEntries(kept)]),
-    ),
-  });
+  next.reply("state_load", stored(fake));
   return next;
 }
