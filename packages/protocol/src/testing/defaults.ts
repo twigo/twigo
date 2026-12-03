@@ -62,6 +62,7 @@ export function startup(contexts: () => readonly Context[]): Replies {
     state_load: { app: {}, spaces: {} },
     state_set: null,
     spaces_list: () => contexts().map(({ name }) => space(name)),
+    space_open: (id) => space(id),
     contexts_watch: () => ({ contexts: [...contexts()], failures: [] }),
     resources_watch: (id, stream) => {
       stream.push({

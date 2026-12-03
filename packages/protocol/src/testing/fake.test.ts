@@ -348,6 +348,7 @@ test("a context added to the catalog is a space of its own, and one of a known n
   expect((await catalogOf(fake))[0]?.color).toBe("blue");
   const spaces = await fake.invoke("spaces_list", null);
   expect(spaces.map(({ id }) => id)).toEqual(["prod-eu", "dev"]);
+  await expect(fake.invoke("space_open", "dev")).resolves.toEqual(spaces[1]);
 });
 
 test("a context added while the catalog is watched is told to the watch, and reading the catalog tells nothing", async () => {
