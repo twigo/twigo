@@ -202,10 +202,8 @@ impl Command for ListSubscribe {
     type Message = ListBatch;
 }
 
-/// Reads a list once, with no subscription, channel or window: waits until every part of the
-/// list has listed or been refused, for 3 s at most from the call, and answers with what it
-/// holds then. A list whose clients or access review outlast that answers `connecting`. The
-/// upstreams linger afterwards, as a closed list's do.
+/// Reads the first rows of a list once, with no subscription, channel or window (ARCHITECTURE
+/// 3.4).
 pub struct ListQueryOnce;
 
 impl Command for ListQueryOnce {

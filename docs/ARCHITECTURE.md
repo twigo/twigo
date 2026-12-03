@@ -626,6 +626,7 @@ The webview keeps the rows on screen until the first batch that names its change
 Anything else in the query, the space, the resource, the namespaces, the selectors, the owners and `nameOnly`, is a new subscription.
 
 A caller that needs the first rows of a query once, with no list to keep, sends `list_query { query, rows }` and gets one answer: the total, the columns, the first `rows` rows in the query's order, the counts, the status and the parts, as a batch holds them, with no channel, acknowledgement or window.
+A `groupBy` orders the rows by group, as a list does, and leaves out those of its collapsed groups.
 The core subscribes through the hub, so a warm upstream answers at once and a cold one lingers for the list the person opens next, and puts the rows through the query view a list's batcher uses, which reads them in order for a range (`QueryView::ordered`), so the rules of filtering and sorting stay in one place.
 It waits until every part has listed or been refused, 3 s at most from the call, its clients and the review of the person's access included, answers with what it holds then, and ends its subscription with the answer.
 A list that has not connected when the 3 s run out, as when the review of more than four namespaces is still under way, answers `connecting` with no rows and one part with nothing unready, as a list waiting for its clients shows.

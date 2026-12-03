@@ -669,11 +669,7 @@ impl Core {
         window.keep(Batcher::spawn("list", rows, spec, metrics, send))
     }
 
-    /// The first rows of a list, read once through the hub and the query view a list uses
-    /// (ARCHITECTURE 3.4): it waits until every part has listed or been refused, for 3 s at
-    /// most from the call, the clients and the access review included, and answers with what it
-    /// holds then. Its subscription ends with the answer, and the upstreams linger as a closed
-    /// list's do. It joins no metrics: the answer has no CPU and Memory columns.
+    /// The first rows of a list, read once ([`once::read`], ARCHITECTURE 3.4).
     pub async fn list_query(&self, request: FirstRows) -> Result<ListedRows, IpcError> {
         let FirstRows { query, rows } = request;
         let context = self.context(&query.space)?;

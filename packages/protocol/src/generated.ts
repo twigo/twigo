@@ -604,10 +604,8 @@ previous: boolean,
 lastLine: string | null, };
 
 /**
- * A list read once, with no subscription: the first `rows` of the rows `query` keeps, in its
- * order. A `group_by` orders them by group as a list does and leaves out the rows of its
- * collapsed groups. The answer has no CPU and Memory columns, so a sort by either is by Name,
- * as for any column the list lacks.
+ * What `list_query` reads: the first `rows` of the rows `query` keeps, in its order
+ * (ARCHITECTURE 3.4).
  */
 export type FirstRows = { query: ListQuery, rows: number, };
 
