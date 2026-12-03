@@ -68,9 +68,7 @@ use twigo_redact::{
 };
 
 use super::dependents::{Deleted, dependents};
-use super::{
-    ATTEMPTS, Found, Target, attributes, find, get, kind_words, lost, sentence, shell_line, write,
-};
+use super::{ATTEMPTS, Found, Target, find, get, kind_words, lost, sentence, shell_line, write};
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Previewed, RunCx};
 use crate::{Core, Window};
 
@@ -1222,7 +1220,7 @@ fn recreation(
     let body = apply::for_create(edited, job);
     let writes = vec![
         target.attributes(Method::DELETE, None),
-        attributes(Method::POST, collection(target)),
+        Attributes::request(Method::POST, collection(target)),
     ];
     let kind_name = target.resource.name();
     let delete = target.kubectl(&["delete", &kind_name, &target.name])?;

@@ -82,10 +82,7 @@ pub fn planned(
 ) -> Clients {
     let writes: Vec<Attributes> = writes
         .iter()
-        .map(|(method, uri)| {
-            let request = http::Request::builder().method(*method).uri(uri.as_ref());
-            Attributes::of(&request.body(()).unwrap())
-        })
+        .map(|(method, uri)| Attributes::request(*method, uri.as_ref()))
         .collect();
     clients.planned(&Steward::of(policy), &writes)
 }

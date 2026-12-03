@@ -53,6 +53,25 @@ impl Attributes {
         Self::served(request, |_, _| None)
     }
 
+    /// [`Attributes::of`] a request of `method` to `uri` with no header.
+    ///
+    /// # Panics
+    ///
+    /// If `method` or `uri` does not parse.
+    pub fn request<M>(method: M, uri: &str) -> Self
+    where
+        M: TryInto<Method>,
+        M::Error: Into<http::Error>,
+    {
+        Self::of(
+            &Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(())
+                .expect("a method and a URI make a request"),
+        )
+    }
+
     /// [`Attributes::of`], where `served` says who serves a group-version,
     /// asked only of a dry run outside kube-apiserver's own groups: it is one
     /// only where kube-apiserver serves it itself, as an aggregated server

@@ -462,7 +462,7 @@ fn deleting(
     let answers = Arc::new(Mutex::new(Vec::new()));
     let mut planned = planned(Risk::Lasting, &Runs::default());
     let on = on_context(&mut planned);
-    on.writes = vec![crate::actions::attributes(http::Method::DELETE, LISTED)];
+    on.writes = vec![Attributes::request(http::Method::DELETE, LISTED)];
     on.run = Run::Sends(Box::new({
         let (policy, answers) = (Arc::clone(policy), Arc::clone(&answers));
         move |cx: RunCx| {

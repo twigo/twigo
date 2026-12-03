@@ -1132,8 +1132,7 @@ fn what_a_command_says_it_does_has_the_class_of_the_request_it_sends() {
             "patch" => Method::PATCH,
             _ => Method::POST,
         };
-        let request = Request::builder().method(method).uri(uri).body(()).unwrap();
-        let sent = Attributes::of(&request);
+        let sent = Attributes::request(method, uri);
         let said = Attributes::action(verb, resource, subresource, None, None);
         assert_eq!(said.class, sent.class, "{verb} {uri}");
         assert_eq!(said.verb, sent.verb, "{verb} {uri}");
@@ -1144,8 +1143,7 @@ fn what_a_command_says_it_does_has_the_class_of_the_request_it_sends() {
 #[test]
 fn a_request_is_read_as_the_api_server_reads_it() {
     let read = |method: Method, uri: &str| {
-        let request = Request::builder().method(method).uri(uri).body(()).unwrap();
-        let a = Attributes::of(&request);
+        let a = Attributes::request(method, uri);
         (a.verb, a.namespace, a.resource, a.name, a.subresource)
     };
     let some = |value: &str| Some(value.to_owned());

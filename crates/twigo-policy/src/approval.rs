@@ -112,19 +112,16 @@ mod tests {
 
     use super::*;
 
-    fn read(method: &str, uri: &str) -> Attributes {
-        Attributes::of(&Request::builder().method(method).uri(uri).body(()).unwrap())
-    }
-
     const CONFIGMAP: &str = "/api/v1/namespaces/a/configmaps/c";
 
     #[test]
     fn once_covers_exactly_the_request_it_was_given_for() {
         let now = Timestamp::now();
-        let patch = read("PATCH", CONFIGMAP);
+        let patch = Attributes::request("PATCH", CONFIGMAP);
         let once = Approval::once("c", &patch);
         assert!(once.covers("c", &patch, now));
-        let with_a_query = read("PATCH", &format!("{CONFIGMAP}?fieldManager=kubectl"));
+        let with_a_query =
+            Attributes::request("PATCH", &format!("{CONFIGMAP}?fieldManager=kubectl"));
         assert!(
             once.covers("c", &with_a_query, now),
             "the query is no part of what it covers but whether it asks for a dry run"
@@ -133,10 +130,10 @@ mod tests {
         assert!(once.covers("c", &patch, later));
 
         for other in [
-            read("PUT", CONFIGMAP),
-            read("DELETE", CONFIGMAP),
-            read("PATCH", "/api/v1/namespaces/a/configmaps/d"),
-            read("PATCH", "/api/v1/namespaces/a/configmaps/c%2Fd"),
+            Attributes::request("PUT", CONFIGMAP),
+            Attributes::request("DELETE", CONFIGMAP),
+            Attributes::request("PATCH", "/api/v1/namespaces/a/configmaps/d"),
+            Attributes::request("PATCH", "/api/v1/namespaces/a/configmaps/c%2Fd"),
         ] {
             assert!(
                 !once.covers("c", &other, now),
@@ -221,10 +218,10 @@ mod tests {
         let lasting = Approval::until("c", until);
         let exec = Attributes::action("create", "pods", Some("exec"), Some("a"), Some("p"));
         for covered in [
-            read("POST", "/api/v1/namespaces/a/configmaps"),
-            read("PATCH", CONFIGMAP),
-            read("PUT", CONFIGMAP),
-            read("PATCH", "/apis/apps/v1/namespaces/a/deployments/d/scale"),
+            Attributes::request("POST", "/api/v1/namespaces/a/configmaps"),
+            Attributes::request("PATCH", CONFIGMAP),
+            Attributes::request("PUT", CONFIGMAP),
+            Attributes::request("PATCH", "/apis/apps/v1/namespaces/a/deployments/d/scale"),
             exec,
         ] {
             assert!(lasting.covers("c", &covered, now), "{}", covered.verb);
@@ -235,21 +232,21 @@ mod tests {
             );
         }
         for delete in [
-            read("DELETE", CONFIGMAP),
-            read("DELETE", "/api/v1/namespaces/a/configmaps"),
-            read("POST", "/api/v1/namespaces/a/pods/p/eviction"),
-            read("DELETE", "/api/v1/proxy/namespaces/a/pods/p/x"),
+            Attributes::request("DELETE", CONFIGMAP),
+            Attributes::request("DELETE", "/api/v1/namespaces/a/configmaps"),
+            Attributes::request("POST", "/api/v1/namespaces/a/pods/p/eviction"),
+            Attributes::request("DELETE", "/api/v1/proxy/namespaces/a/pods/p/x"),
         ] {
             assert!(!lasting.covers("c", &delete, now), "{}", delete.verb);
         }
-        let write = read("PATCH", CONFIGMAP);
+        let write = Attributes::request("PATCH", CONFIGMAP);
         assert!(!lasting.covers("d", &write, now));
     }
 
     #[test]
     fn no_approval_covers_what_needs_none() {
         let now = Timestamp::now();
-        let get = read("GET", CONFIGMAP);
+        let get = Attributes::request("GET", CONFIGMAP);
         let until = now.checked_add(SignedDuration::from_mins(15)).unwrap();
         assert!(!Approval::once("c", &get).covers("c", &get, now));
         assert!(!Approval::until("c", until).covers("c", &get, now));

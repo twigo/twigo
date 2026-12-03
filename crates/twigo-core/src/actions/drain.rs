@@ -22,10 +22,11 @@ use twigo_cache::request::{Selectors, field_value};
 use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef};
 use twigo_kinds::{DAEMON_SETS, PODS};
 use twigo_kube::client::Clients;
+use twigo_policy::Attributes;
 use twigo_policy::friction::Risk;
 
 use super::cordon::{node, patch};
-use super::{Found, STRATEGIC_MERGE_PATCH, Target, attributes, counted, find, get, same, write};
+use super::{Found, STRATEGIC_MERGE_PATCH, Target, counted, find, get, same, write};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Progress, RunCx};
 
@@ -148,7 +149,11 @@ pub(crate) async fn drain(
         .map(|pod| eviction(pod.namespace.as_deref(), &pod.name).map(|(path, _)| path))
         .collect::<Result<Vec<_>, _>>()?;
     let mut writes = vec![cordon];
-    writes.extend(evictions.iter().map(|path| attributes(Method::POST, path)));
+    writes.extend(
+        evictions
+            .iter()
+            .map(|path| Attributes::request(Method::POST, path)),
+    );
     let mut words = vec!["drain", target.name.as_str(), "--ignore-daemonsets"];
     if flags.empty_dir {
         words.push("--delete-emptydir-data");
