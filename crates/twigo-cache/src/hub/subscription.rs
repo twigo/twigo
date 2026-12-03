@@ -87,7 +87,7 @@ impl<T> Shown<T> {
     /// Every part has listed or been refused, so nothing more is on its way: the rows show and
     /// no part that is yet to list is left, or the whole list is refused.
     pub(crate) fn settled(&self) -> bool {
-        self.status.refusal().is_some()
+        failed(&self.status)
             || (matches!(
                 self.status,
                 ViewState::Ready | ViewState::Relisting | ViewState::Stale { .. }
@@ -95,7 +95,7 @@ impl<T> Shown<T> {
                 .parts
                 .unready
                 .iter()
-                .all(|part| part.shown || part.state.refusal().is_some()))
+                .all(|part| part.shown || failed(&part.state)))
     }
 }
 
