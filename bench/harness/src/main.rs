@@ -9,8 +9,7 @@
 //! - `twigo-bench sample <pid>` prints the memory and CPU time of the app and of the WebKit
 //!   processes it is responsible for (macOS).
 //! - `twigo-bench report <dir>` prints the table of the six metrics and the rows of M2's
-//!   sessions, writes `report.json`, and fails when a judged metric misses its target; none
-//!   measured on the mock is judged.
+//!   sessions, writes `report.json`, and fails when a judged metric misses its target.
 #![expect(
     clippy::print_stderr,
     clippy::print_stdout,

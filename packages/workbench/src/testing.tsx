@@ -1,44 +1,11 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { act, fireEvent } from "@testing-library/react";
-import type { Backend } from "@twigo/protocol";
-import {
-  createFrames,
-  createMockBackend,
-  type MockScenario,
-} from "@twigo/protocol/testing";
 import type { Area } from "./editors/registry";
-import type { Platform } from "./keybindings/chord";
 import type { ErrorMessage } from "./ErrorMessage";
 import { WorkbenchContext } from "./react";
-import { registerCore } from "./core";
-import { Workbench } from "./services";
-import { StateStore } from "./state/store";
+import type { Workbench } from "./services";
 
 export { checkKeptState, checkKeptValues } from "./state/kept";
-
-/**
- * A workbench on the mock backend and the US layout, with the core
- * registered, and its state, catalog and spaces loaded.
- */
-export async function testWorkbench(
-  scenario: MockScenario = "ready",
-  backend: Backend = createMockBackend(scenario),
-  platform: Platform = "mac",
-): Promise<Workbench> {
-  const state = await StateStore.load(backend, () => undefined);
-  const workbench = new Workbench(
-    backend,
-    platform,
-    { id: "us", keys: {} },
-    state,
-    createFrames(),
-  );
-  registerCore(workbench);
-  await act(() =>
-    Promise.all([workbench.catalog.watch(), workbench.spaces.load()]),
-  );
-  return workbench;
-}
 
 export function inWorkbench(workbench: Workbench) {
   return ({ children }: { children: ReactNode }) => (

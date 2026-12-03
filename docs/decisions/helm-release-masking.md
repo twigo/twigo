@@ -46,7 +46,7 @@ Helm, k9s, Freelens, Headlamp and Rancher show values and manifests in clear; Ar
 - A value of a Secret shorter than four characters, such as `0`, `1`, `on` or the text `1.0`, and any spelling of a number that short, such as the `1` Go prints for `1.0`, is never taken out of a text, as it cannot be told from the numbers and the words around it and hides no secret worth the garbling: taken out, a Secret's `0` would turn the default notes of `helm create`'s chart, rendered by helm v4.3.2 for a ClusterIP Service, into `{.items[<hidden>].metadata.name}` and `http://127.<hidden>.<hidden>.1:8080`, which give the value back and no longer run.
   It stays in the notes, the descriptions, an edit's refusal and its preview's warnings, a password or a PIN of three characters among them; its base64, as `MQ==` for `1`, is long enough and still goes.
 - A value of a Secret with no letter or digit, such as `----` or spaces, is never taken out of a text either, as it cannot be told from the punctuation and the spaces around it.
-- The mock's releases are written from the decoder's own output by `twigo-helm`'s `mock` test, which checks that they hold no value of a Secret, in clear or as base64.
+- The releases the webview's tests read are written from the decoder's own output by `twigo-helm`'s `fixtures` test, which checks that they hold no value of a Secret, in clear or as base64.
 
 ## Where it is implemented
 

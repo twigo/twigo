@@ -211,12 +211,5 @@ export {
 } from "./logs";
 export { INITIAL_OBJECT, ObjectView, type ObjectSnapshot } from "./object";
 export type { Stream } from "./stream";
-export {
-  CLUSTER_SESSIONS,
-  SHELL_FRAME_BYTES,
-  SHELL_HIGH_WATER,
-  SHELL_LOW_WATER,
-  ShellSession,
-  type ShellOutput,
-} from "./shell";
+export { CLUSTER_SESSIONS, ShellSession, type ShellOutput } from "./shell";
 export { createTauriBackend } from "./tauri";

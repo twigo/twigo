@@ -706,7 +706,7 @@ test("the panel's tabs come back after a switch to another space and back", asyn
     editors.open("twigo://prod-eu/session/x");
   });
   const other = workbench.spaces.list.find((each) => each.id !== first);
-  if (!other) throw new Error("the mock lists one space");
+  if (!other) throw new Error("the fake lists one space");
   act(() => {
     workbench.spaces.select(other.id);
   });
@@ -762,7 +762,7 @@ test("a space that comes back with a maximized panel gives the focus to the pane
   });
   await act(() => maximize(workbench));
   const other = workbench.spaces.list.find((each) => each.id !== first);
-  if (!other) throw new Error("the mock lists one space");
+  if (!other) throw new Error("the fake lists one space");
   act(() => {
     workbench.spaces.select(other.id);
   });
@@ -1167,7 +1167,7 @@ test("a space that gives way, and an editor moved to another group, hide nothing
   expect(panel().visible).toBe(true);
   expect(panelElement()?.contains(document.activeElement)).toBe(true);
   const other = workbench.spaces.list.find((each) => each.id !== first);
-  if (!other) throw new Error("the mock lists one space");
+  if (!other) throw new Error("the fake lists one space");
   act(() => {
     workbench.spaces.select(other.id);
   });

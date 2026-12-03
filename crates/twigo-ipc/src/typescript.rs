@@ -54,7 +54,7 @@ pub fn typescript() -> String {
     out
 }
 
-/// The kind of every error code, as the table the mock reads beside the
+/// The kind of every error code, as the table the webview reads beside the
 /// generated module, so that it cannot disagree with `ErrorCode::kind`.
 pub fn error_kinds() -> String {
     let mut out = String::from(

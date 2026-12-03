@@ -5,11 +5,6 @@ paths:
   - "crates/twigo-ipc/src/object.rs"
   - "packages/kube/src/object/**"
   - "packages/kube/src/Details.tsx"
-  - "packages/protocol/src/mock/header.ts"
-  - "packages/protocol/src/mock/sections.ts"
-  - "packages/protocol/src/mock/pods.ts"
-  - "packages/protocol/src/mock/jobs.ts"
-  - "packages/protocol/src/mock/objects.ts"
   - "packages/protocol/src/testing/fixtures/objects.json"
 ---
 
@@ -27,4 +22,4 @@ paths:
 - A filter shows what a fold hides: it opens the sections with a match, matches the defaults the page hides, draws every event it keeps, and is the list's matcher (`parseText`), not another.
 - Disclosure is a section and, inside it, groups that open in place: a container's, and a tree's, which nest as the object does; defaults hide behind a link of their own at the end of a section or an open group.
 - A time that ticks is an age or a span, drawn on the page's timer and again only when its text or role changes ([decision](../../docs/decisions/printed-durations.md)).
-- The mock stands in for the core: its header, sentence, vitals and summaries are built from the same cells as its list row, so the two never disagree, and `objects.json` is the core's output, never written by hand.
+- `objects.json` is the core's output, never written by hand.

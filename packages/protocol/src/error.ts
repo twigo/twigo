@@ -70,14 +70,3 @@ export function wire(
 ): Wire {
   return { code, kind: ERROR_KINDS[code], message, ...(server && { server }) };
 }
-
-/** The error as Rust sends it inside a state or an event. */
-export function wireError(error: IpcError): Wire {
-  return {
-    code: error.code,
-    kind: error.kind,
-    message: error.message,
-    ...(error.blocked && { blocked: error.blocked }),
-    ...(error.server && { server: error.server }),
-  };
-}

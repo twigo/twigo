@@ -18,7 +18,7 @@ Decided 2026-11-21.
 - The API server's `reason` and `causes` travel as data in `server`, never as a Twigo code: an aggregated API or a webhook can answer any reason.
 - A test holds a code, never a message's text.
 - `crates/twigo-ipc/tests/ipc/error_codes.rs` pins every wire name and kind in a literal table.
-  `TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript` writes `ErrorCode` into `generated.ts` and the table of kinds into `errorKinds.ts`, from which the mock takes `kind`, so it cannot disagree with Rust.
+  `TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript` writes `ErrorCode` into `generated.ts` and the table of kinds into `errorKinds.ts`, from which the webview takes `kind`, so it cannot disagree with Rust.
 
 ## Why
 
