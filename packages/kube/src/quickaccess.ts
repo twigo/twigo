@@ -7,6 +7,7 @@ import {
   type Backend,
   type Column,
   type ListedRows,
+  type ListQuery,
   type Resource,
   type Row,
 } from "@twigo/protocol";
@@ -326,7 +327,27 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
   };
 }
 
-export const MATCHES = 30;
+const MATCHES = 30;
+
+/**
+ * The first rows of what `where` reads whose names hold `filter`, which Rust
+ * filters as the live upstream serves them.
+ */
+export function firstByName(
+  backend: Backend,
+  where: Pick<ListQuery, "space" | "gvr" | "namespaced" | "namespaces">,
+  filter: string,
+): Promise<ListedRows> {
+  const text = filter.trim();
+  return backend.invoke("list_query", {
+    query: listQuery({
+      ...where,
+      text: text === "" ? null : text,
+      nameOnly: true,
+    }),
+    rows: MATCHES,
+  });
+}
 
 const RECENT = "recent:";
 
@@ -361,17 +382,16 @@ export function resourceProvider(
       );
       let snapshot: ListedRows;
       try {
-        snapshot = await backend.invoke("list_query", {
-          query: listQuery({
+        snapshot = await firstByName(
+          backend,
+          {
             space: space.id,
             gvr: PODS,
             namespaced: true,
             namespaces: [...spaces.state(space.id).namespaces],
-            text: filter.trim() === "" ? null : filter.trim(),
-            nameOnly: true,
-          }),
-          rows: MATCHES,
-        });
+          },
+          filter,
+        );
       } catch (error) {
         return [
           ...recents,
@@ -384,7 +404,7 @@ export function resourceProvider(
       const namespace = at("Namespace");
       const status = statusColumn(PODS);
       const statusAt = at(status);
-      const pods = snapshot.rows.flatMap((row) => {
+      const pods = snapshot.rows.map((row) => {
         const { id } = row;
         const label = String(row.cells[name] ?? id);
         const text = statusAt < 0 ? "" : String(row.cells[statusAt] ?? "");
@@ -404,7 +424,7 @@ export function resourceProvider(
           group: "Pods",
         };
         picks.set(item, { space: space.id, columns: snapshot.columns, row });
-        return [item];
+        return item;
       });
       return [...recents, ...pods];
     },

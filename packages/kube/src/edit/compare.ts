@@ -1,4 +1,4 @@
-import { IpcError, listQuery, type ListedRows } from "@twigo/protocol";
+import { IpcError, type ListedRows } from "@twigo/protocol";
 import {
   filtered,
   type PickSource,
@@ -6,7 +6,7 @@ import {
   type Workbench,
 } from "@twigo/workbench";
 import { kindIcon } from "../kinds";
-import { MATCHES, substring } from "../quickaccess";
+import { firstByName, substring } from "../quickaccess";
 import { objectOfRow } from "../selection";
 import { objectUri, parseObjectUri } from "../uri";
 
@@ -30,19 +30,17 @@ export function comparisons(
     const object = parseObjectUri(uri);
     if (!object) return [];
     const { backend, recent, spaces } = workbench;
-    const text = filter.trim();
     const rows = (namespaces: readonly string[]): Promise<ListedRows> =>
-      backend.invoke("list_query", {
-        query: listQuery({
+      firstByName(
+        backend,
+        {
           space: object.space,
           gvr: object.gvr,
           namespaced,
           namespaces: [...namespaces],
-          text: text === "" ? null : text,
-          nameOnly: true,
-        }),
-        rows: MATCHES,
-      });
+        },
+        filter,
+      );
     let snapshot = await rows([]);
     let notice: string | undefined;
     if (snapshot.status.state === "forbidden") {
