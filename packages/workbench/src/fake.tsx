@@ -44,7 +44,6 @@ export function threeSpaces(fake: FakeBackend = createFake()): FakeBackend {
     context("qa", { access: ACCESS.unmarked }),
   );
   fake.reply("spaces_list", [space("prod-eu"), space("staging"), space("dev")]);
-  fake.reply("space_open", (name) => space(name));
   return fake;
 }
 

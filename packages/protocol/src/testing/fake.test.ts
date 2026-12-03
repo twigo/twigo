@@ -402,6 +402,14 @@ test("a context added to the catalog is a space of its own, and one of a known n
   await expect(fake.invoke("space_open", "dev")).resolves.toEqual(spaces[1]);
 });
 
+test("a space of a context the catalog the test gave does not list fails the test", async () => {
+  const fake = new FakeBackend();
+  await expect(fake.invoke("space_open", "gone")).rejects.toThrow("gone");
+  expect(() => {
+    fake.dispose();
+  }).toThrow(/space_open: Error: no context gone is in the catalog/);
+});
+
 test("giving up a plan answers null without a script, and the call is logged", async () => {
   const fake = createFake();
   await expect(fake.invoke("command_cancel", 4)).resolves.toBeNull();
