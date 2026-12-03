@@ -6,7 +6,7 @@ import type {
 } from "../backend";
 import type { ShellMessage } from "../generated";
 
-export const BATCH_COMMANDS = [
+const BATCH_COMMANDS = [
   "list_subscribe",
   "helm_list_subscribe",
   "object_open",
@@ -14,7 +14,7 @@ export const BATCH_COMMANDS = [
   "logs_open",
 ] as const satisfies readonly SubscriptionCommand[];
 
-export type BatchCommand = (typeof BATCH_COMMANDS)[number];
+type BatchCommand = (typeof BATCH_COMMANDS)[number];
 
 const LIST_COMMANDS: readonly CommandName[] = [
   "list_subscribe",
