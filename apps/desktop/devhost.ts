@@ -8,6 +8,9 @@ const VIRTUAL = "virtual:twigo-host";
 const RESOLVED = `\0${VIRTUAL}`;
 const LISTENING = /^twigo-devhost listening on (ws:\/\/127\.0\.0\.1:\d+)$/;
 
+/** The page's one address, an IP literal: `localhost` reaches `::1` or `127.0.0.1`, and another account may hold the other. */
+const HOST = "127.0.0.1";
+
 /** As the app's CSP (`tauri.conf.json`): no site frames the page, whose origin the host accepts. */
 const FRAME_ANCESTORS = "frame-ancestors 'none'";
 
@@ -56,12 +59,13 @@ function listening(child: Child, logger: Reporter): Promise<string> {
 /**
  * Starts the development host for `vite --mode browser`, so that the page
  * runs on the real core: a child that holds the core behind a WebSocket on
- * loopback, of which `virtual:twigo-host` carries the address. The token the
- * page connects with is in the fragment of the URL the server prints, which
- * a browser never sends, so nothing Vite serves holds it: it is the run's
- * `TWIGO_DEVHOST_TOKEN` when that is set, else one made here. The child
- * lives as long as the server does: Vite stops it, and it ends by itself when
- * its stdin, a pipe this process holds, closes, as it does when Vite is
+ * loopback, of which `virtual:twigo-host` carries the address. The page is
+ * served on `http://127.0.0.1:<port>` alone, the one origin the host accepts.
+ * The token the page connects with is in the fragment of the URL the server
+ * prints, which a browser never sends, so nothing Vite serves holds it: it is
+ * the run's `TWIGO_DEVHOST_TOKEN` when that is set, else one made here. The
+ * child lives as long as the server does: Vite stops it, and it ends by itself
+ * when its stdin, a pipe this process holds, closes, as it does when Vite is
  * killed.
  */
 export function twigoHost({
@@ -70,7 +74,7 @@ export function twigoHost({
 }: {
   /** The repository's root, where `cargo` runs. */
   repository: string;
-  /** The port the page is served on, the only origin the host accepts. */
+  /** The port the page is served on, on 127.0.0.1. */
   port: number;
 }) {
   let host: { url: string } | undefined;
@@ -78,6 +82,7 @@ export function twigoHost({
     name: "twigo-host",
     apply: (_config, { command, mode }) =>
       command === "serve" && mode === "browser",
+    config: () => ({ server: { host: HOST } }),
     async configureServer(server: {
       config: { logger: Reporter };
       httpServer: {
@@ -121,10 +126,7 @@ export function twigoHost({
           env: {
             ...process.env,
             TWIGO_DEVHOST_TOKEN: token,
-            TWIGO_DEVHOST_ORIGINS: [
-              `http://localhost:${String(port)}`,
-              `http://127.0.0.1:${String(port)}`,
-            ].join(","),
+            TWIGO_DEVHOST_ORIGINS: `http://${HOST}:${String(port)}`,
           },
           stdio: ["pipe", "pipe", "pipe"],
         },
@@ -140,7 +142,7 @@ export function twigoHost({
       server.printUrls = () => {
         printed();
         logger.info(
-          `  ➜  Twigo:   http://localhost:${String(port)}/#token=${token}`,
+          `  ➜  Twigo:   http://${HOST}:${String(port)}/#token=${token}`,
         );
       };
     },

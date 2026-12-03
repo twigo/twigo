@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { twigoHost } from "./devhost.ts";
 
 // `vite --mode browser` serves the page for a browser on the development
-// host (devhost.ts), whose origin allowlist names this port.
+// host (devhost.ts), whose origin allowlist names 127.0.0.1 at this port.
 const BROWSER_PORT = 1431;
 
 // monaco-editor ships its own DOMPurify, which no update of the npm package

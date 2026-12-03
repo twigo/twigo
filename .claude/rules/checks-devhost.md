@@ -9,7 +9,7 @@ paths:
 
 - Its tests: `cargo test -p twigo-devhost --tests`; the fatal path's test runs a duty that keeps panicking, so it needs the feature: `cargo test -p twigo-devhost --features inject --test devhost binary::`.
 - The host as it ships, without the dev-dependencies' `test-util`: `cargo check -p twigo-devhost --bin twigo-devhost`.
-- Running it: `TWIGO_KUBECONFIG=<kind kubeconfig> TWIGO_DEVHOST_TOKEN=$(openssl rand -hex 32) TWIGO_DEVHOST_ORIGINS=http://localhost:1431,http://127.0.0.1:1431 cargo run -p twigo-devhost -- --layout us`.
+- Running it: `TWIGO_KUBECONFIG=<kind kubeconfig> TWIGO_DEVHOST_TOKEN=$(openssl rand -hex 32) TWIGO_DEVHOST_ORIGINS=http://127.0.0.1:1431 cargo run -p twigo-devhost -- --layout us`.
   It prints `twigo-devhost listening on ws://127.0.0.1:<port>` and nothing else on stdout; stop it by its pid with SIGINT, SIGTERM or SIGHUP, which writes the state and removes its directory.
   It ends the same way when its stdin closes, Ctrl-D in a terminal included, so run it in the foreground or give it a pipe.
 

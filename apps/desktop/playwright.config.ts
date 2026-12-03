@@ -20,7 +20,7 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   reporter: process.env.CI ? [["github"], ["list"]] : "list",
   use: {
-    baseURL: "http://localhost:1431",
+    baseURL: "http://127.0.0.1:1431",
     // The full Chromium in headless mode, which asks for /favicon.ico as Chrome
     // does and the headless shell does not.
     channel: "chromium",
@@ -34,7 +34,7 @@ export default defineConfig({
   },
   webServer: {
     command: "pnpm browser",
-    url: "http://localhost:1431/",
+    url: "http://127.0.0.1:1431/",
     // Vite waits for the host to listen before it serves, and the first run
     // builds the host.
     timeout: 300_000,

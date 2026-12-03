@@ -16,6 +16,7 @@ paths:
   A transport adds no command of its own; only `page_id` is the shell's.
 - What a handler needs from the OS goes through `Host`, which each transport implements; a handler never names Tauri or the socket.
 - Every way into the host passes the handshake's gate: 127.0.0.1 only, the `Host` and `Origin` checks, and the run's token.
+- The browser mode serves the page on `http://127.0.0.1:1431` alone, which is the one origin the host accepts: `localhost` may reach `::1` or `127.0.0.1`, and another account can hold the one Vite does not.
   It serves only `kind-*` and `kwok-*` contexts and keeps a data directory of the run's own.
 - A connection is one page.
   Its commands run on a thread of its own, outside tokio's runtime, as the app's run on the main thread.

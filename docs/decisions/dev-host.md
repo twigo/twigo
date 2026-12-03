@@ -37,6 +37,7 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
     The page shows the host's reason and says to reload the page; after any other close it says to start the command again.
 - `pnpm --filter @twigo/desktop browser` runs Vite in its `browser` mode.
   Its plugin starts the host and hands the page the host's address through `virtual:twigo-host`, and the host stops with Vite, or by itself when its stdin, a pipe the plugin holds, closes, as it does when Vite is killed.
+  The page is served on `http://127.0.0.1:1431` alone, and that is the one origin the host accepts.
   The token goes in the fragment of the page's URL, which the plugin prints and a browser never sends to a server, so nothing Vite serves holds it.
   A page opened without it says so and how to get the URL.
   Vite's server sends `Content-Security-Policy: frame-ancestors 'none'` on every response it serves, as the app's CSP does, so no site frames the page.
@@ -71,6 +72,9 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   The token keeps out other users of the machine and other pages of the same origin, since only the URL that the plugin prints carries it, in a fragment that no server sees.
   Were it in a module Vite serves, any process on loopback could read it and forge an origin.
   A rebinding page's origin is the attacker's, so the origin check stops DNS rebinding too, and the `Host` check is a second guard against it.
+- The page has one address, an IP literal.
+  `localhost` may reach `::1` or `127.0.0.1`: Vite listened on `[::1]` alone on macOS 27.2 (`lsof`, Vite 8.3.8, 2026-12-03), and Node binds `127.0.0.1:<port>` while `[::1]:<port>` is held (2026-12-04), so another account could hold `127.0.0.1:1431`, the origin the host accepted.
+  With the page on `127.0.0.1` and `strictPort`, a held port stops Vite from starting.
 - A socket keeps its order and never resends, so Tauri's guard against a command sent twice after a reload is the shell's alone.
   A connection's life is the page's, so the host needs no page ids.
 - Back-pressure is the application's: the flush kernel holds one unacknowledged batch per item, a terminal at most 256 KiB.

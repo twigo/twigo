@@ -9,9 +9,9 @@ paths:
 
 ## Commands
 
-- The UI in a browser, on the real core: `TWIGO_KUBECONFIG=<kind kubeconfig> pnpm --filter @twigo/desktop browser`, then the URL it prints, http://localhost:1431/#token=<the run's token>; the command starts the development host, `twigo-devhost`, and serves the page for it, `TWIGO_LAYOUT` picks the keyboard layout the host reports, and `TWIGO_DEVHOST_TOKEN` gives the token instead of a new one.
+- The UI in a browser, on the real core: `TWIGO_KUBECONFIG=<kind kubeconfig> pnpm --filter @twigo/desktop browser`, then the URL it prints, http://127.0.0.1:1431/#token=<the run's token>, which is the one address it serves the page on and the host accepts, and a held port stops it from starting; the command starts the development host, `twigo-devhost`, and serves the page for it, `TWIGO_LAYOUT` picks the keyboard layout the host reports, and `TWIGO_DEVHOST_TOKEN` gives the token instead of a new one.
 - The smoke, the page in Chromium on the real core, with axe in both themes: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up smoke 1.37 | tail -1)`, `kubectl --kubeconfig $kubeconfig apply -f apps/desktop/smoke/fixtures.yaml`, `pnpm --filter @twigo/desktop exec playwright install chromium` once, then `TWIGO_KUBECONFIG=$kubeconfig pnpm --filter @twigo/desktop smoke`.
-  The command starts the host itself, on port 1431, with a token its config makes and a `HOME` of its own, and keeps the trace of a failed flow and the host's log in `apps/desktop/test-results`.
+  The command starts the host itself, on 127.0.0.1:1431, with a token its config makes and a `HOME` of its own, and keeps the trace of a failed flow and the host's log in `apps/desktop/test-results`.
   The flows share one host and change the fixtures (a scale, a key in a ConfigMap): apply them again after a failed run.
   A flow that writes or opens a shell sets the context's type itself (`setType` in `smoke/app.ts`), since the host keeps it for the run and an unmarked context asks what it is first, so each flow passes alone: add `--grep "<its name>"`.
   A page that logs an error, or reloads without the flow's `reload` asking for it, fails its flow; what the app breaks and the flows pass over is listed in `smoke/app.ts`, each entry with its reason.

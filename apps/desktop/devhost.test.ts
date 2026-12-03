@@ -122,7 +122,7 @@ test("it refuses to start the server without TWIGO_KUBECONFIG, and says what to 
   expect(spawn).not.toHaveBeenCalled();
 });
 
-test("it runs the host from the repository's root with the token, the page's origins and the kubeconfig", async () => {
+test("it runs the host from the repository's root with the token, the page's one origin and the kubeconfig", async () => {
   await started();
 
   const { command, args, cwd, env } = spawned();
@@ -130,9 +130,7 @@ test("it runs the host from the repository's root with the token, the page's ori
   expect(args).toEqual(["run", "-q", "-p", "twigo-devhost", "--"]);
   expect(cwd).toBe("/repo");
   expect(env.TWIGO_DEVHOST_TOKEN).toMatch(/^[0-9a-f]{64}$/);
-  expect(env.TWIGO_DEVHOST_ORIGINS).toBe(
-    "http://localhost:1431,http://127.0.0.1:1431",
-  );
+  expect(env.TWIGO_DEVHOST_ORIGINS).toBe("http://127.0.0.1:1431");
   expect(env.TWIGO_KUBECONFIG).toBe("/kind.yaml");
 });
 
@@ -186,7 +184,7 @@ test("the server waits for the host's line, and the page gets only its address f
   expect(host.load("react")).toBeUndefined();
 });
 
-test("the URL it prints for the page carries the host's token in its fragment, after Vite's own", async () => {
+test("the URL it prints for the page is on 127.0.0.1 and carries the host's token in its fragment, after Vite's own", async () => {
   const server = serve();
   const printed = server.printUrls;
   await started(server);
@@ -202,7 +200,7 @@ test("the URL it prints for the page carries the host's token in its fragment, a
   );
   expect(logger.info).toHaveBeenCalledWith(
     expect.stringContaining(
-      `http://localhost:1431/#token=${env.TWIGO_DEVHOST_TOKEN ?? ""}`,
+      `http://127.0.0.1:1431/#token=${env.TWIGO_DEVHOST_TOKEN ?? ""}`,
     ),
   );
 });
@@ -293,7 +291,7 @@ test("a host that ends after its line is an error in the log, unless it was stop
   expect(logger.error).not.toHaveBeenCalled();
 });
 
-test("the server sends frame-ancestors 'none' on every response and serves the token in none", async () => {
+async function serving(host?: string) {
   const root = mkdtempSync(join(tmpdir(), "twigo-devhost-test-"));
   writeFileSync(
     join(root, "index.html"),
@@ -307,14 +305,35 @@ test("the server sends frame-ancestors 'none' on every response and serves the t
     mode: "browser",
     logLevel: "silent",
     plugins: [plugin()],
-    server: { port: 0, ws: false },
+    server: { port: 0, ws: false, ...(host !== undefined && { host }) },
   });
   await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
   child.say(LISTENING);
   const server = await starting;
+  await server.listen();
+  const { address, port } = server.httpServer?.address() as AddressInfo;
+  return {
+    address,
+    port,
+    close: async () => {
+      await server.close();
+      rmSync(root, { recursive: true });
+    },
+  };
+}
+
+test("the server listens on 127.0.0.1 only, whatever host it is asked for", async () => {
+  const { address, close } = await serving("::1");
   try {
-    await server.listen();
-    const { port } = server.httpServer?.address() as AddressInfo;
+    expect(address).toBe("127.0.0.1");
+  } finally {
+    await close();
+  }
+});
+
+test("the server sends frame-ancestors 'none' on every response and serves the token in none", async () => {
+  const { port, close } = await serving();
+  try {
     const token = spawned().env.TWIGO_DEVHOST_TOKEN ?? "";
     const urls = [
       "/",
@@ -327,7 +346,7 @@ test("the server sends frame-ancestors 'none' on every response and serves the t
     ];
     for (const accept of ["text/html", "image/png"]) {
       for (const url of urls) {
-        const response = await fetch(`http://localhost:${String(port)}${url}`, {
+        const response = await fetch(`http://127.0.0.1:${String(port)}${url}`, {
           headers: { accept },
         });
         const how = `${url} for ${accept}`;
@@ -338,11 +357,10 @@ test("the server sends frame-ancestors 'none' on every response and serves the t
       }
     }
     const host = await fetch(
-      `http://localhost:${String(port)}/@id/__x00__virtual:twigo-host`,
+      `http://127.0.0.1:${String(port)}/@id/__x00__virtual:twigo-host`,
     );
     expect(await host.text()).toContain("ws://127.0.0.1:43210");
   } finally {
-    await server.close();
-    rmSync(root, { recursive: true });
+    await close();
   }
 });
