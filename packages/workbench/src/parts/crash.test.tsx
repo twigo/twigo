@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { EditorProvider } from "../editors/registry";
-import { nameOf, testWorkbench } from "../testing";
+import { testWorkbench } from "../fake";
+import { nameOf } from "../testing";
 import type { Workbench } from "../services";
 import { WorkbenchView } from "../WorkbenchView";
 

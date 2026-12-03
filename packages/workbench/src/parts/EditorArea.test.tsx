@@ -8,11 +8,12 @@ import {
 } from "@testing-library/react";
 import type { SerializedDockview } from "dockview-react";
 import { afterEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { createFake } from "@twigo/protocol/testing";
 import { Changes } from "../changes";
 import type { SessionState } from "../editors/registry";
 import { useActionRoom } from "../react";
-import { nameOf, testWorkbench } from "../testing";
+import { testWorkbench, threeSpaces } from "../fake";
+import { nameOf } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 import { STRIP_KEPT, TAB_MAX, TITLE_FLOOR } from "./strip";
 
@@ -50,7 +51,7 @@ const BROKEN = {
 
 test("a saved layout that does not load is reported and leaves an empty area that works", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(createFake());
   const report = vi.spyOn(workbench, "report");
   workbench.editors.register({
     id: "test.note",
@@ -127,15 +128,15 @@ test.each([
 ])(
   "a stored layout with %s is left out, and the space opens on the default area",
   async (_, layout) => {
-    const backend = createMockBackend("ready");
-    await backend.invoke("state_set", [
-      {
-        space: "prod-eu",
-        key: "editors",
-        value: JSON.stringify({ version: 1, value: layout }),
+    const fake = createFake();
+    fake.reply("diagnostics_log", null);
+    fake.reply("state_load", {
+      app: {},
+      spaces: {
+        "prod-eu": { editors: JSON.stringify({ version: 1, value: layout }) },
       },
-    ]);
-    const workbench = await testWorkbench("ready", backend);
+    });
+    const workbench = await testWorkbench(fake);
     const report = vi.spyOn(workbench, "report");
     workbench.editors.register({
       id: "test.note",
@@ -157,33 +158,24 @@ test.each([
 );
 
 test("a stored layout of either area that does not read is logged once each, however often the space's state is read, and a space with none stored logs nothing", async () => {
-  const backend = createMockBackend("ready");
+  const fake = threeSpaces();
+  fake.reply("diagnostics_log", null);
   const unreadable = JSON.stringify({ version: 1, value: { grid: 3 } });
-  await backend.invoke(
-    "state_set",
-    ["editors", "panelEditors"].map((key) => ({
-      space: "prod-eu",
-      key,
-      value: unreadable,
-    })),
-  );
-  const invoke = vi.spyOn(backend, "invoke");
-  const workbench = await testWorkbench("ready", backend);
+  fake.reply("state_load", {
+    app: {},
+    spaces: { "prod-eu": { editors: unreadable, panelEditors: unreadable } },
+  });
+  const workbench = await testWorkbench(fake);
   for (const space of ["prod-eu", "prod-eu", "staging"]) {
     workbench.spaces.state(space);
   }
-  expect(
-    invoke.mock.calls.filter(([command]) => command === "diagnostics_log"),
-  ).toEqual(
-    ["editors", "panelEditors"].map((key) => [
-      "diagnostics_log",
-      {
-        level: "warn",
-        message: `left out a saved layout that does not read (${key})`,
-        stack: null,
-        source: "layout",
-      },
-    ]),
+  expect(fake.requests("diagnostics_log")).toEqual(
+    ["editors", "panelEditors"].map((key) => ({
+      level: "warn",
+      message: `left out a saved layout that does not read (${key})`,
+      stack: null,
+      source: "layout",
+    })),
   );
 });
 
@@ -192,8 +184,9 @@ test.each(["stale", "note://b"])(
   async (stale) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const workbench = await testWorkbench();
-    const invoke = vi.spyOn(workbench.backend, "invoke");
+    const fake = createFake();
+    fake.reply("diagnostics_log", null);
+    const workbench = await testWorkbench(fake);
     workbench.editors.register({
       id: "test.note",
       kind: "note",
@@ -226,24 +219,19 @@ test.each(["stale", "note://b"])(
     expect(
       JSON.stringify(workbench.spaces.state("prod-eu").editors),
     ).not.toContain(stale);
-    expect(
-      invoke.mock.calls.filter(([command]) => command === "diagnostics_log"),
-    ).toEqual([
-      [
-        "diagnostics_log",
-        {
-          level: "warn",
-          message: "left out a saved editor whose URI does not parse",
-          stack: null,
-          source: "layout",
-        },
-      ],
+    expect(fake.requests("diagnostics_log")).toEqual([
+      {
+        level: "warn",
+        message: "left out a saved editor whose URI does not parse",
+        stack: null,
+        source: "layout",
+      },
     ]);
   },
 );
 
 test("a tab whose title ends in what tells tabs apart cuts it in the middle past the floor, unless the middle measures 2em or less, and keeps the last part of its name, any other title is left whole for the end to cut", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(createFake());
   workbench.editors.register({
     id: "test.note",
     kind: "note",
@@ -294,7 +282,7 @@ test("a tab whose title ends in what tells tabs apart cuts it in the middle past
 });
 
 test("a session's tab says how the session stands: nothing while it runs, a pulse while it connects, ended after its title, an error dot once it failed, and it follows the session", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(createFake());
   const states = new Map<string, SessionState>([
     ["run", "running"],
     ["connect", "connecting"],
@@ -359,7 +347,7 @@ test("a session's tab says how the session stands: nothing while it runs, a puls
 });
 
 test("an empty editor area shows the first watermark whose when holds, else its key hints", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(createFake());
   workbench.editors.register({
     id: "test.note",
     kind: "note",
@@ -463,7 +451,7 @@ test("a group's actions get the strip's width less its tabs, the space before an
     },
   });
   try {
-    const workbench = await testWorkbench();
+    const workbench = await testWorkbench(createFake());
     workbench.editors.register({
       id: "test.note",
       kind: "note",
@@ -516,7 +504,7 @@ test("a strip as wide as what it keeps besides its actions, and a stage of their
     },
   });
   try {
-    const workbench = await testWorkbench();
+    const workbench = await testWorkbench(createFake());
     workbench.editors.register({
       id: "test.note",
       kind: "note",
@@ -542,7 +530,7 @@ function OwnState({ uri }: { uri: string }) {
 }
 
 test("a group's actions belong to the editor they are for: another editor of the group gets them anew", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(createFake());
   workbench.editors.register({
     id: "test.note",
     kind: "note",
@@ -590,7 +578,7 @@ test("each measure brings the active tab back into view by the tab list's own sc
     },
   });
   try {
-    const workbench = await testWorkbench();
+    const workbench = await testWorkbench(createFake());
     workbench.editors.register({
       id: "test.note",
       kind: "note",
@@ -626,7 +614,7 @@ test("each measure brings the active tab back into view by the tab list's own sc
 });
 
 test("a tab's tooltip is what its editor says now, asked each time it opens, and none where the editor says none", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(createFake());
   vi.useFakeTimers();
   try {
     let scope = "payments";
@@ -688,7 +676,7 @@ test("a tab's tooltip is what its editor says now, asked each time it opens, and
 const MOUSE = { pointerType: "mouse" };
 
 async function tabWithTooltip() {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(createFake());
   vi.useFakeTimers();
   workbench.editors.register({
     id: "test.note",

@@ -6,8 +6,25 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { MockScenario } from "@twigo/protocol/mock";
-import { inWorkbench, testWorkbench } from "../../testing";
+import type { ContextAuth } from "@twigo/protocol";
+import type { FakeBackend } from "@twigo/protocol/testing";
+import {
+  AWS,
+  AZURE,
+  cancelled,
+  credentialed,
+  DEVICE_CODE,
+  exited,
+  OIDC,
+  review,
+  running,
+  trusted,
+  TSH,
+  untrusted,
+  using,
+} from "../../credentials.fake";
+import { testWorkbench, threeSpaces } from "../../fake";
+import { inWorkbench } from "../../testing";
 import { StatusEntries } from "../StatusBar";
 import { useCredentialEntries } from "./credentialEntries";
 import { SignInBody } from "./SignIn";
@@ -15,8 +32,17 @@ import { TrustDialog } from "./TrustDialog";
 
 afterEach(cleanup);
 
-async function show(scenario: MockScenario) {
-  const workbench = await testWorkbench(scenario);
+function scripted(overrides: Record<string, ContextAuth> = {}) {
+  const fake = threeSpaces();
+  const auths = { ...trusted(), ...overrides };
+  const push = credentialed(fake, auths);
+  return { fake, auths, push };
+}
+
+const DEVICE = { "prod-eu": using(AZURE, running(DEVICE_CODE)) };
+
+async function show(fake: FakeBackend) {
+  const workbench = await testWorkbench(fake);
   await act(() => workbench.credentials.start());
   render(
     <>
@@ -29,13 +55,13 @@ async function show(scenario: MockScenario) {
 }
 
 test("ready credentials show nothing", async () => {
-  await show("ready");
+  await show(scripted().fake);
   await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
   expect(document.body.textContent).toBe("");
 });
 
 test("the panel shows the device code and the link to enter it at", async () => {
-  await show("deviceCode");
+  await show(scripted(DEVICE).fake);
   expect(await screen.findByText("F3JQ7K9PL")).toBeTruthy();
   expect(screen.getByText("https://microsoft.com/devicelogin")).toBeTruthy();
   expect(screen.getByText("Sign in to prod-eu")).toBeTruthy();
@@ -43,7 +69,12 @@ test("the panel shows the device code and the link to enter it at", async () => 
 });
 
 test("a failed plugin names its fix and tries again", async () => {
-  await show("pluginFailed");
+  const { fake, push } = scripted({ "prod-eu": using(AWS, exited) });
+  fake.reply("context_sign_in", (context) => {
+    push(context, using(AWS, running()));
+    return null;
+  });
+  await show(fake);
   fireEvent.click(
     await screen.findByRole("button", { name: "No credentials" }),
   );
@@ -58,7 +89,7 @@ test("a failed plugin names its fix and tries again", async () => {
 });
 
 test("the trust prompt shows the whole command before anything runs", async () => {
-  await show("untrusted");
+  await show(scripted({ "prod-eu": untrusted(AZURE) }).fake);
   expect(await screen.findByText("Run this command for prod-eu?")).toBeTruthy();
   expect(document.body.textContent).toContain(
     "--server-id 6dae42f8-4368-4678-94ff-3960e28e3630",
@@ -69,21 +100,21 @@ test("the trust prompt shows the whole command before anything runs", async () =
 });
 
 test("the link opens through Rust and is no anchor the webview could follow", async () => {
-  const workbench = await show("deviceCode");
-  const invoke = vi.spyOn(workbench.backend, "invoke");
+  const { fake } = scripted(DEVICE);
+  fake.reply("url_open", null);
+  await show(fake);
   const link = await screen.findByRole("button", {
     name: "https://microsoft.com/devicelogin",
   });
   expect(document.querySelector("a[href]")).toBeNull();
   fireEvent.click(link);
-  expect(invoke).toHaveBeenCalledWith(
-    "url_open",
+  expect(fake.requests("url_open")).toEqual([
     "https://microsoft.com/devicelogin",
-  );
+  ]);
 });
 
 test("Escape and clicks go to the app and leave the panel, and the focus, where they were", async () => {
-  await show("deviceCode");
+  await show(scripted(DEVICE).fake);
   expect(await screen.findByText("F3JQ7K9PL")).toBeTruthy();
   const field = document.createElement("input");
   document.body.append(field);
@@ -108,7 +139,7 @@ test("Escape and clicks go to the app and leave the panel, and the focus, where 
 });
 
 test("the elapsed time counts from the run's start", async () => {
-  const workbench = await show("deviceCode");
+  const workbench = await show(scripted(DEVICE).fake);
   await screen.findByText("F3JQ7K9PL");
   const { auth } = workbench.credentials;
   if (auth.state !== "plugin" || auth.status.state !== "running") {
@@ -130,7 +161,12 @@ test("the elapsed time counts from the run's start", async () => {
 });
 
 test("the output opens when the run fails after it printed", async () => {
-  const workbench = await show("deviceCode");
+  const { fake, push } = scripted(DEVICE);
+  fake.reply("context_sign_in_cancel", (context) => {
+    push(context, using(AZURE, cancelled(AZURE, DEVICE_CODE)));
+    return null;
+  });
+  const workbench = await show(fake);
   expect(
     await screen.findByRole("button", { name: "Show output" }),
   ).toBeTruthy();
@@ -141,7 +177,17 @@ test("the output opens when the run fails after it printed", async () => {
 });
 
 test("the status bar names a plugin by its command's name, not its path", async () => {
-  const workbench = await show("review");
+  const auths = {
+    "prod-eu": untrusted(AZURE),
+    staging: untrusted(OIDC),
+    dev: untrusted(AWS),
+    qa: untrusted(TSH),
+  };
+  const fake = threeSpaces();
+  credentialed(fake, auths);
+  review(fake, auths);
+  fake.reply("exec_trust", null);
+  const workbench = await show(fake);
   await act(() => workbench.credentials.answerReview([]));
   await act(() => workbench.spaces.open("qa"));
   fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
@@ -156,7 +202,7 @@ test("a copy the clipboard refuses is reported", async () => {
     configurable: true,
     value: { writeText },
   });
-  const workbench = await show("deviceCode");
+  const workbench = await show(scripted(DEVICE).fake);
   const report = vi.spyOn(workbench, "report");
   fireEvent.click(await screen.findByRole("button", { name: "Copy code" }));
   await vi.waitFor(() => {
@@ -166,7 +212,7 @@ test("a copy the clipboard refuses is reported", async () => {
 });
 
 test("the panel sits with its item, which closes and opens it", async () => {
-  await show("deviceCode");
+  await show(scripted(DEVICE).fake);
   const panel = await screen.findByRole("region", { name: "Sign in" });
   const item = screen.getByRole("button", { name: "Signing in…" });
   expect(panel.parentElement).toBe(item.parentElement);
