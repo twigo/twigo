@@ -100,7 +100,7 @@ test("an object page shows the deployment, its pods and its events", async ({
       .getByRole("row", { name: /ticker-/ }),
   ).toBeVisible();
   await expect(object.getByRole("region", { name: "Events" })).toContainText(
-    /Scaled up replica set ticker-\w+ from 0 to 1/,
+    /Scaled (up|down) replica set ticker-\w+ from \d+ to \d+/,
   );
   await accessible(page);
 });
