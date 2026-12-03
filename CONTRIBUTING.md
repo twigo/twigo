@@ -16,6 +16,15 @@ pnpm install
 pnpm tauri dev
 ```
 
+To work on the webview in a browser, run it on the real core against a [kind](https://kind.sigs.k8s.io/) cluster.
+Only that kubeconfig's `kind-*` and `kwok-*` contexts are served.
+
+```bash
+TWIGO_KUBECONFIG=<kind kubeconfig> pnpm --filter @twigo/desktop browser
+```
+
+The command starts the development host, `twigo-devhost`, and serves the page at http://localhost:1431/ ([decision](docs/decisions/dev-host.md)).
+
 ## Before opening a PR
 
 ```bash
