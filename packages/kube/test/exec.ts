@@ -24,7 +24,6 @@ export const FORBIDDEN: ShellEnd = {
   ),
 };
 
-/** What a shell's stream says once the webview opens it: that it runs, that it waits for a place, or how it ended. */
 export type Session = "running" | "queued" | ShellEnd;
 
 /**

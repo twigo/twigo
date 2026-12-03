@@ -52,7 +52,6 @@ export function matches(
   return { count, entries: [...entries] };
 }
 
-/** Refuses a view whose filter is `/(/`, as the core does a regex that is none. */
 export function refusingFilters(fake: FakeBackend): void {
   fake.reply("logs_set_view", ({ view }) => {
     if (view.filter === "/(/") {
@@ -65,7 +64,6 @@ export function refusingFilters(fake: FakeBackend): void {
   });
 }
 
-/** Resolves at the session's next publish. */
 export function published(session: LogsSession): Promise<void> {
   return new Promise<void>((done) => {
     const off = session.subscribe(() => {
@@ -75,7 +73,6 @@ export function published(session: LogsSession): Promise<void> {
   });
 }
 
-/** Waits until the webview has sent `count` changes of the view, the core taking them in order. */
 export function viewsSent(fake: FakeBackend, count: number) {
   return vi.waitFor(() => {
     if (fake.requests("logs_set_view").length < count) {
