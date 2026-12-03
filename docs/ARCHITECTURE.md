@@ -2643,7 +2643,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     A request whose provider has no other credential goes unretried.
   - A token or basic auth in the entry wins over the provider, as in client-go.
   - The oidc tokens do not count in the fingerprint (6.3), so a refresh rebuilds no client.
-- **Client certificates and token files** work through kube, whose auth layer a context's clients build once for every actor's, so they share one cache of a token file, which kube reads again at most once a minute and keeps when the file is gone ([`TokenFile`](https://github.com/kube-rs/kube/blob/5.2.0/kube-client/src/client/auth/mod.rs#L118-L160)).
+- **Client certificates and token files** work through kube, whose auth layer a context's clients build once for every actor's, so they share one cache of a token file, which kube reads again at the first request 50 s or more after its last read and keeps when the file is gone ([`TokenFile`](https://github.com/kube-rs/kube/blob/5.2.0/kube-client/src/client/auth/mod.rs#L118-L160)).
 
 ### 6.3 Transport
 
