@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./socket": "./src/socket.ts",
     "./mock": "./src/mock/index.ts",
     "./testing": "./src/mock/testing.ts"
   },
