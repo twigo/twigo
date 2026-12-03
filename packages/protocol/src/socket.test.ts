@@ -217,7 +217,7 @@ test("a handler that throws is rethrown in a microtask, and the channel's next m
   expect(() => microtasks[0]?.()).toThrow(boom);
 });
 
-test("a socket that never opens rejects what waits for it, and what is called later, with the host not reachable", async () => {
+test("a socket that never opens rejects what waits for it, and what is called later, with the host not reachable, and calls onClose as not opened", async () => {
   const onClose = vi.fn();
   const { backend, socket } = connect(onClose);
   const waiting = backend.invoke("spaces_list", null);
@@ -230,7 +230,11 @@ test("a socket that never opens rejects what waits for it, and what is called la
     expect((error as IpcError).message).toContain("not reachable");
   }
   expect(socket.sent).toEqual([]);
-  expect(onClose).not.toHaveBeenCalled();
+  expect(onClose).toHaveBeenCalledExactlyOnceWith({
+    code: 1006,
+    reason: "",
+    opened: false,
+  });
 });
 
 test("a socket that closes rejects every pending call with window.gone, calls onClose once and delivers nothing more", async () => {
@@ -257,7 +261,7 @@ test("a socket that closes rejects every pending call with window.gone, calls on
   expect(received).toEqual(["before"]);
 });
 
-test("onClose gets the code and the reason the host closed with", () => {
+test("onClose gets the code and the reason the host closed with, and that the socket had opened", () => {
   const onClose = vi.fn();
   const { socket } = connect(onClose);
   socket.open();
@@ -267,6 +271,7 @@ test("onClose gets the code and the reason the host closed with", () => {
   expect(onClose).toHaveBeenCalledExactlyOnceWith({
     code: 1008,
     reason: "the page fell behind",
+    opened: true,
   });
 });
 

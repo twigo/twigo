@@ -301,7 +301,8 @@ The wire is text frames of JSON, but for a terminal's output:
 - host to page, binary: a terminal's output after its channel's id in 4 bytes, big-endian;
 - a frame the host cannot read, a binary one, one over 4 MiB, one that is not UTF-8 or not a command, or one whose id is not above the last, closes the connection with 1008 and why.
 
-The socket backend passes a close's code and reason to the page.
+The socket backend passes a close's code and reason to the page, and whether the socket had opened.
+A socket that never opened is a host that refused the page's token, as one does for a link copied before the command restarted, or one that is not running, and the page says so and to open the URL the command prints.
 After a 1008 the page shows the host's reason and says to reload it, since the host still runs; after any other close it says to start the command again and open the URL it prints, and a close while the page starts keeps that screen.
 
 Commands run in the order they came on a thread of the connection's own, outside tokio's runtime as the app's run on the main thread, so a handler that answers now and calls `tokio::spawn` panics in the browser mode as it does in the app; the answers of those that answer later are awaited on tasks of their own, and a command that panics as it answers now takes the fatal path, as in the app.

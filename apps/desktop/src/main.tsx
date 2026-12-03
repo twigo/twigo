@@ -36,7 +36,9 @@ const HOST_REFUSED = 1008;
 const hosted =
   import.meta.env.DEV && import.meta.env.MODE === "browser" && !isTauri();
 
-function hostClosed({ code, reason }: SocketClose) {
+function hostClosed({ code, reason, opened }: SocketClose) {
+  if (!opened)
+    return `The development host refused this page, or is not running: a link copied before the command restarted carries a token that the new run does not accept. Open the URL the command prints, or start it with ${HOW_TO_START}.`;
   const why = reason === "" ? "" : `: ${reason}`;
   return code === HOST_REFUSED
     ? `The development host closed this page${why}. Reload the page.`

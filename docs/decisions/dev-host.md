@@ -40,6 +40,7 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   The page is served on `http://127.0.0.1:1431` alone, and that is the one origin the host accepts.
   The token goes in the fragment of the page's URL, which the plugin prints and a browser never sends to a server, so nothing Vite serves holds it.
   A page opened without it says so and how to get the URL.
+  A page whose token the host refuses, a link copied before the command restarted, says that the host refused it and to open the URL the command prints.
   Vite's server sends `Content-Security-Policy: frame-ancestors 'none'` on every response it serves, as the app's CSP does, so no site frames the page.
   A page in a browser outside that mode, or a production build, refuses to start.
 - Component tests script `createFake` of `@twigo/protocol/testing`.
