@@ -4,6 +4,7 @@ paths:
   - "packages/protocol/**"
   - "crates/twigo-commands/**"
   - "apps/desktop/src-tauri/**"
+  - "apps/devhost/**"
 ---
 
 # IPC types

@@ -221,8 +221,8 @@ The hook of `twigo-log` records every panic first (4.10).
   `twigo-keyboard` calls each subscriber under `catch_unwind`, so no OS callback unwinds: the subscriber that panicked is dropped and logged, its page hears no more layouts until it asks again, and the others go on.
   A panic of the X11 thread itself ends it, so the layout is read no more; only the log shows it.
 - **A task or thread that spawns bare** says its panic story where it spawns, in an `#[expect]` on the call, since clippy refuses `tokio::spawn`, `std::thread::spawn` and the other spawns otherwise ([decision](decisions/panics.md)).
-- **The rest** is left to tokio, and the hook's record is all its panic leaves: among it the forward's pump, whose row then stops changing, the metrics poll, the sign-in and fingerprint followers, the terminals' kubeconfig watcher threads, a page's other followers, whose page then hears no more of their value until it asks again, and the proxy's connections.
-- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and the kubeconfig watch at each change of its files, in a build with the app's `inject` feature, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `forward modes` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, and the threads `state writer` and `kubeconfig watch`.
+- **The rest** is left to tokio, and the hook's record is all its panic leaves: among it the forward's pump, whose row then stops changing, the metrics poll, the sign-in and fingerprint followers, the terminals' kubeconfig watcher threads, a page's other followers, whose page then hears no more of their value until it asks again, the proxy's connections and the development host's.
+- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and the kubeconfig watch at each change of its files, in a build with the `inject` feature of the app or of the development host, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `forward modes` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, and the threads `state writer` and `kubeconfig watch`.
 
 A wasmtime trap ends the extension call, not the app.
 Each webview is already a separate OS process managed by the system.
@@ -241,7 +241,7 @@ The network's watch the core starts itself: `setup` hands `Core::start` the func
 So a page reaches only its own, and a plan runs only from the page that made it (5.1).
 Its end is one function: its items end, its runs stop and its followers go, then its asks are denied and its offers withdrawn, with nothing sent to the page that went.
 What outlives a call, the broker's asks, the offers and the proxy's tokens, names its page by a `WindowId` that no other page has, so an ask or an offer that comes after its page ended is denied or not made, never shown in the window's next page.
-Only the shell makes pages, through the `Windows` that `Core::new` returns beside the core: it opens a page as one starts to load (`PageLoadEvent::Started`), ends it at the window's `Destroyed`, and tells it which windows have the focus, which a reload keeps and `Destroyed` ends, so the core knows whether any has it.
+Only a transport makes pages, through the `Windows` that `Core::new` returns beside the core: the development host one per connection (below), and the shell, which opens a page as one starts to load (`PageLoadEvent::Started`), ends it at the window's `Destroyed`, and tells it which windows have the focus, which a reload keeps and `Destroyed` ends, so the core knows whether any has it.
 A command lands only in the page that sent it.
 A page asks for its id first, with `page_id`, and names it in the `twigo-page` header of every command after, which the shell resolves, for a command the table binds to a page, to the window's current page only while the ids match, else the command answers `window.gone`: a label outlives its page, so a command sent before a reload that reaches the shell once the next page has started would otherwise land in the next page and keep what it opened there.
 The header's name, `PageId::HEADER`, is rendered into `generated.ts` as `PAGE_HEADER`, which the protocol client imports.
@@ -280,11 +280,37 @@ Port-forwards outlive windows: a window that goes stops following them, and they
 A send ends a follower only when it fails, which Tauri 2.12.7 does only once the event loop is gone: a reloaded page and a closed window both take it ([`Channel`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/channel.rs#L428-L438), [`send_user_message`](https://github.com/tauri-apps/tauri/blob/tauri-runtime-wry-v2.12.5/crates/tauri-runtime-wry/src/lib.rs#L259-L276)).
 Detached editor windows (VS Code's auxiliary windows) come after the MVP.
 
+**The development host.**
+`twigo-devhost` (`apps/devhost`) serves the command table over a WebSocket on 127.0.0.1, so that the webview runs in a browser against the real core, for development only.
+It needs `TWIGO_KUBECONFIG`, so that only that file's `kind-*` and `kwok-*` contexts count, `TWIGO_DEVHOST_TOKEN`, 64 hex characters its parent makes, and `TWIGO_DEVHOST_ORIGINS`, the page's exact origins, and refuses to start, naming each one that is missing.
+It keeps its state, log, cache and policy file in a directory of its own, which it removes as it exits, so it never touches the app's, and once it listens it prints one line on stdout, `twigo-devhost listening on ws://127.0.0.1:<port>`, with the port the OS gave.
+`--layout <us|ukrainian|german|french|dvorak>` gives the core one of the layouts recorded from macOS (`LayoutWatch::fixed`), `us` unless told, since the host reads no keyboard of its own.
+The core starts with the network watch, as in the app, which needs no display: on Linux, in a container with no system bus, it warns that logind's sleep signal is out of reach and still sees the network change (Ubuntu 26.04 in Docker, 2026-12-03).
+SIGINT and SIGTERM end the sessions and write the state, and the fatal path logs why, fails closed, says it on stderr and exits with 1, as there is no window to ask in.
+The handshake answers 403, before the upgrade, to a Host other than `127.0.0.1:<port>` or `localhost:<port>`, to an Origin that is not one of the page's, or none, and to a `Sec-WebSocket-Protocol` that does not offer both `twigo` and `token.<the token>`, which it compares in constant time and never logs.
+Browsers send `Origin` on every WebSocket handshake and apply no CORS to it, so without the check any site the person visits could open a page with the UI's authority, a local shell among it; the token keeps out the other users of the machine.
+A connection is a page, `browser-<n>`, which has the focus while the connection lasts and ends as it closes.
+A WebSocket delivers in order and never sends a message twice, so no `page_id`, page header or send number crosses it.
+The wire is text frames of JSON, but for a terminal's output:
+
+- page to host, `{"id": <n>, "command": "<name>", "request": <json>}`, the ids rising from 1;
+- host to page, `{"id": <n>, "ok": <response>}` or `{"id": <n>, "error": <IpcError>}`, a channel's `{"channel": <n>, "message": <json>}` and, once the core drops the command's sink, `{"channel": <n>, "end": true}`; a channel's id is its command's, and its messages may come before the answer;
+- host to page, binary: a terminal's output after its channel's id in 4 bytes, big-endian;
+- a frame the host cannot read, a binary one, one over 4 MiB, one that is not UTF-8 or not a command, or one whose id is not above the last, closes the connection with 1008 and why.
+
+Commands that answer now run on the connection's task in the order they came, and the rest on tasks of their own; one that panics as it answers now takes the fatal path, as in the app.
+One writer per connection drains a queue of 64 MiB, which every sink pushes to without waiting.
+That holds what can wait for a page today: the flush kernel sends an item's next batch only once the page has acknowledged the last, the largest today about 1 MB, a Helm release such as the Helm live test's of 13 dashboards, and a terminal stops reading at 256 KiB unacknowledged, so 64 MiB holds 48 such batches and 64 terminals at once.
+A page that falls behind past it loses its connection, which the queue tells the connection's task, never a frame, since the page fails a view on a gap in its batches.
+A page may send a message of 4 MiB at most, since the API server takes a write's body up to 3 MiB and the page sends an edit's text inside a JSON string.
+Its host saves a file to `downloads` in its directory and answers the path, and opens a link or a file's folder through the `open` crate.
+
 ### 2.2 Repository layout
 
 ```
 twigo/
 ├─ apps/desktop/              Tauri app: thin glue; src-tauri serves the command table over Tauri's IPC
+├─ apps/devhost/              twigo-devhost: the command table over a WebSocket on 127.0.0.1, for the webview in a browser (2.1)
 ├─ crates/
 │  ├─ twigo-core/             app services: spaces, catalog, state store, command bus and its actions, policy proxy and approval broker, open objects and Helm releases, the port-forward manager, the terminals' kubeconfigs and their offers, the problem report; settings layers later (4.8)
 │  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache
@@ -298,7 +324,7 @@ twigo/
 │  ├─ twigo-env/              login-shell environment resolution, which twigo-core runs and words for the windows; no IPC types
 │  ├─ twigo-log/              the diagnostics log's subscriber, the rotating file the audit log shares, the panic hook, the facts of a run, the problems of Twigo's own files
 │  ├─ twigo-panic/            the supervisor of the app-wide duties, the helper that ends an item, the join that raises a panic again, the seam that arms a panic by name
-│  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); the command list; channel framing
+│  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); the command list; a channel's frame, JSON or a terminal's bytes
 │  ├─ twigo-commands/         the command table: a handler per command over twigo-core, which every transport serves
 │  ├─ twigo-keyboard/         active keyboard layout and its changes, from TIS, xkbcommon and ToUnicodeEx
 │  ├─ twigo-netmon/           wake from sleep and network changes, from IOKit, SystemConfiguration, logind and rtnetlink
@@ -341,6 +367,8 @@ Why these crates:
 - `twigo-panic` holds what containing a panic needs once, so the crates that spawn an item or join a task do not each write it: it depends on no other crate of Twigo, and `twigo-kube`, `twigo-cache`, `twigo-sessions`, `twigo-core` and the app use it, and `twigo-netmon` only for its seam.
 - `twigo-commands` holds the command table once, so every transport serves the same handlers: it needs no Tauri, asks its transport for a command's page, request and channel, and its host for a save path, a link and a reveal.
   A command `twigo_ipc::commands!` lists with no handler does not compile.
+- `apps/devhost` is a binary of its own, which the app never depends on, with no Tauri in its tree: it serves the table `twigo-commands` holds over its own wire, with a host that saves to its directory and opens through the `open` crate, so the webview in a browser runs against the core the app runs.
+- `twigo-ipc` frames a channel's message once for every transport: JSON, or a terminal's bytes, which Tauri sends as an `ArrayBuffer` and the development host as a binary frame.
 - `twigo-keyboard` keeps the OS's keyboard APIs out of `apps/desktop`.
   It needs no Tauri, and its tests read named layouts without a window.
   `LayoutWatch::fixed` stays at one layout, with no OS and no main thread, for a host that has no keyboard of its own; the layouts recorded from macOS's installed ones live in the crate.

@@ -265,6 +265,12 @@ impl Core {
         self.focused.send_replace(focused);
     }
 
+    /// Whether a page has the focus, for the tests of a transport's pages.
+    #[cfg(feature = "test-util")]
+    pub fn focused(&self) -> bool {
+        *self.focused.borrow()
+    }
+
     /// Kills the plugins under way, hangs up every terminal and closes every
     /// forward's port and connections at once, as the app quits: nothing
     /// drops them then. What the state says ran stays.

@@ -8,7 +8,7 @@ paths:
 
 ## Commands
 
-- The recorded keyboard layouts, which the mock and the keybinding tests read: `cargo run -p twigo-keyboard --example record` on a Mac reads installed layouts without selecting them and rewrites `crates/twigo-keyboard/layouts`.
+- The recorded keyboard layouts, which the mock, the keybinding tests and the development host's `--layout` read: `cargo run -p twigo-keyboard --example record` on a Mac reads installed layouts without selecting them and rewrites `crates/twigo-keyboard/layouts`.
 - twigo-keyboard on Windows: after `rustup target add x86_64-pc-windows-msvc`, `cargo clippy -p twigo-keyboard --target x86_64-pc-windows-msvc --all-targets -- -D warnings` checks the code; CI's `windows` job runs `cargo check` for every default member and may fail (D2), and `.github/windows-check.sh x86_64-pc-windows-msvc` prints its table.
 
 ## Gotchas
