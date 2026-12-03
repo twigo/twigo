@@ -914,32 +914,38 @@ function typed(text: string, over: Partial<Plan> = {}): Plan {
   return { ...plan({ kind: "typed", text }), ...over };
 }
 
+const MARKED: Partial<
+  Record<Environment, { access: ContextAccess; answer: Plan | IpcError }>
+> = {
+  production: {
+    access: ACCESS.production,
+    answer: refusal("qa", {
+      mode: "read-only",
+      source: ACCESS.production.source,
+      reason: "mode",
+    }),
+  },
+  staging: { access: ACCESS.staging, answer: typed("qa", { id: 3 }) },
+};
+
 function markable(): FakeBackend {
   const fake = threeSpaces();
-  let qa: ContextAccess = ACCESS.unmarked;
-  let marked: ContextAccess = ACCESS.unmarked;
+  let marked: (typeof MARKED)[Environment];
   fake.reply("command_plan", (request) => {
     if (request.action === "setEnvironment") {
-      marked =
-        request.environment === "production"
-          ? ACCESS.production
-          : ACCESS.staging;
+      marked = request.environment ? MARKED[request.environment] : undefined;
+      if (!marked) {
+        throw new Error(`no marking as ${String(request.environment)}`);
+      }
       return { ...plan({ kind: "atOnce" }), id: 2, context: null };
     }
-    if (qa.source.kind === "unmarked") throw refusal("qa");
-    if (qa.mode === "read-only") {
-      throw refusal("qa", {
-        mode: "read-only",
-        source: qa.source,
-        reason: "mode",
-      });
-    }
-    return typed("qa", { id: 3 });
+    if (!marked) throw refusal("qa");
+    if (marked.answer instanceof IpcError) throw marked.answer;
+    return marked.answer;
   });
   fake.reply("command_execute", (request, stream) => {
-    if (request.plan === 2) {
-      qa = marked;
-      fake.contexts(context("qa", { access: qa }));
+    if (request.plan === 2 && marked) {
+      fake.contexts(context("qa", { access: marked.access }));
     }
     stream.push({ state: "done", text: "Done", undoUntil: null });
     return null;
