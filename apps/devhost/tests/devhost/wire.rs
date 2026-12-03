@@ -342,6 +342,43 @@ async fn a_command_that_panics_as_it_answers_now_takes_the_fatal_path() {
     assert_eq!(*served.fatal.lock().unwrap(), ["a command panicked"]);
 }
 
+struct Observing(Arc<Mutex<Vec<bool>>>);
+
+impl Host for Observing {
+    fn save_path(&self, _: &str, _: String, _: Filter) -> Later<Option<PathBuf>> {
+        unreachable!()
+    }
+
+    fn open_url(&self, _: &str) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(tokio::runtime::Handle::try_current().is_ok());
+        Ok(())
+    }
+
+    fn reveal(&self, _: &Path) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        unreachable!()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_answers_now_runs_where_no_runtime_is_entered_as_in_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).core();
+    let entered = Arc::new(Mutex::new(Vec::new()));
+    let host = Arc::new(Observing(Arc::clone(&entered)));
+    let served = served_by(dir.path(), core, windows, host).await;
+    let mut page = Page::open(served.port).await;
+
+    let answered = page
+        .answer(1, "url_open", json!("https://example.com"))
+        .await;
+
+    assert_eq!(answered, json!({"id": 1, "ok": null}));
+    assert_eq!(*entered.lock().unwrap(), [false]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_save_goes_to_the_downloads_folder_and_answers_its_path() {
     let dir = tempfile::tempdir().unwrap();

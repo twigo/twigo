@@ -1,6 +1,10 @@
 //! A connection, which is a page from its handshake to its close: it reads
-//! the page's commands in order and writes their answers and their channels'
-//! messages.
+//! the page's commands and writes their answers and their channels'
+//! messages. The table runs the commands in the order they come, on a thread
+//! of the connection's own where no runtime is entered, as the app runs them
+//! on its main thread, so that a handler which answers now and calls
+//! `tokio::spawn` panics here as it does there; only an answer that comes
+//! later is awaited on the runtime.
 //!
 //! The wire, which the webview's socket backend speaks:
 //! - page to host, text: `{"id": <n>, "command": "<name>", "request": <json>}`,
@@ -25,6 +29,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 use tokio::net::TcpStream;
+use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
@@ -44,6 +50,9 @@ const MESSAGE_LIMIT: usize = 4 << 20;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a closing connection waits to say why.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How many commands wait for the thread that runs them, so that a page that
+/// sends faster than they run is held back by its socket, not by memory.
+const WAITING_COMMANDS: usize = 1;
 
 type Socket = WebSocketStream<TcpStream>;
 
@@ -77,11 +86,17 @@ pub(crate) async fn serve(stream: TcpStream, served: Arc<Served>) {
     let Ok(Ok(socket)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await else {
         return;
     };
-    let page = Page::open(&served);
     let queue = Arc::new(Queue::new());
+    let (calls, waiting) = mpsc::channel(WAITING_COMMANDS);
+    run_commands(
+        Page::open(&served),
+        waiting,
+        Arc::clone(&queue),
+        Handle::current(),
+    );
     let (mut sink, mut stream) = socket.split();
     let ended = {
-        let reading = read(&mut stream, &served, &page, &queue);
+        let reading = read(&mut stream, calls);
         let writing = write(&mut sink, &queue);
         tokio::select! {
             ended = reading => ended,
@@ -104,50 +119,55 @@ pub(crate) async fn serve(stream: TcpStream, served: Arc<Served>) {
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, closing).await;
 }
 
-/// The connection's page, which ends with it, as it unwinds too.
-struct Page<'a> {
-    served: &'a Served,
+/// The connection's page, which ends with the thread that runs its commands,
+/// as it unwinds too.
+struct Page {
+    served: Arc<Served>,
     label: String,
     window: Arc<Window>,
 }
 
-impl<'a> Page<'a> {
-    fn open(served: &'a Served) -> Self {
+impl Page {
+    fn open(served: &Arc<Served>) -> Self {
         let label = served.label();
         let window = served.windows.open(&label);
         served.windows.focus(&label, true);
         Self {
-            served,
+            served: Arc::clone(served),
             label,
             window,
         }
     }
 }
 
-impl Drop for Page<'_> {
+impl Drop for Page {
     fn drop(&mut self) {
         self.served.windows.end(&self.label);
     }
 }
 
-/// Answers the page's commands in the order they come: one that answers now
-/// on this task, one that answers later on a task of its own.
-async fn read(
-    stream: &mut SplitStream<Socket>,
-    served: &Served,
-    page: &Page<'_>,
-    queue: &Arc<Queue>,
-) -> Ended {
+/// Reads the page's frames and passes its commands on, in the order they
+/// come, to the thread that runs them, which ends the connection if it ends.
+async fn read(stream: &mut SplitStream<Socket>, calls: mpsc::Sender<Call>) -> Ended {
     let mut last = 0;
-    while let Some(message) = stream.next().await {
+    loop {
+        let message = tokio::select! {
+            message = stream.next() => message,
+            () = calls.closed() => return Ended::Gone,
+        };
         let text = match message {
-            Ok(Message::Text(text)) => text,
-            Ok(Message::Binary(_)) => return Ended::Refused("the host reads only text frames"),
-            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => continue,
-            Ok(Message::Close(_)) => return Ended::Gone,
-            Err(Error::Capacity(_)) => return Ended::Refused("a message is larger than 4 MiB"),
-            Err(Error::Utf8(_)) => return Ended::Refused("a text frame is not UTF-8"),
-            Err(error) => {
+            None => return Ended::Gone,
+            Some(Ok(Message::Text(text))) => text,
+            Some(Ok(Message::Binary(_))) => {
+                return Ended::Refused("the host reads only text frames");
+            }
+            Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => continue,
+            Some(Ok(Message::Close(_))) => return Ended::Gone,
+            Some(Err(Error::Capacity(_))) => {
+                return Ended::Refused("a message is larger than 4 MiB");
+            }
+            Some(Err(Error::Utf8(_))) => return Ended::Refused("a text frame is not UTF-8"),
+            Some(Err(error)) => {
                 tracing::debug!(%error, "a page's connection failed");
                 return Ended::Gone;
             }
@@ -167,16 +187,32 @@ async fn read(
             return Ended::Refused("a command's id is not above the last");
         }
         last = call.id;
-        if !answer(served, page, call, queue) {
+        if calls.send(call).await.is_err() {
             return Ended::Gone;
         }
     }
-    Ended::Gone
+}
+
+/// Starts the thread that runs `page`'s commands as they come, until the
+/// connection drops the sender or a command panics as it answers now. Where
+/// the app's invoke handler takes the fatal path for one, so does this.
+fn run_commands(page: Page, mut waiting: mpsc::Receiver<Call>, queue: Arc<Queue>, runtime: Handle) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "left to tokio (ARCHITECTURE 2.1): the connection owns the thread and ends it by dropping the sender; the table's panic is caught here, and one outside it ends this connection and its page, which the browser sees as the host gone; the log shows it"
+    )]
+    std::thread::spawn(move || {
+        while let Some(call) = waiting.blocking_recv() {
+            if !answer(&page, call, &queue, &runtime) {
+                break;
+            }
+        }
+    });
 }
 
 /// Runs `call` and queues its answer, or takes the fatal path, as the app's
 /// invoke handler does, for a command that panicked as it answered now.
-fn answer(served: &Served, page: &Page<'_>, call: Call, queue: &Arc<Queue>) -> bool {
+fn answer(page: &Page, call: Call, queue: &Arc<Queue>, runtime: &Handle) -> bool {
     let id = call.id;
     let mut caller = Called {
         id,
@@ -185,11 +221,13 @@ fn answer(served: &Served, page: &Page<'_>, call: Call, queue: &Arc<Queue>) -> b
         queue,
     };
     let answered = catch_unwind(AssertUnwindSafe(|| {
-        served.table.call(&call.command, &page.label, &mut caller)
+        page.served
+            .table
+            .call(&call.command, &page.label, &mut caller)
     }));
     match answered {
         Err(_) => {
-            (served.fatal)("a command panicked");
+            (page.served.fatal)("a command panicked");
             return false;
         }
         Ok(Answer::Now(answered)) => {
@@ -201,7 +239,7 @@ fn answer(served: &Served, page: &Page<'_>, call: Call, queue: &Arc<Queue>) -> b
                 clippy::disallowed_methods,
                 reason = "left to tokio (ARCHITECTURE 2.1): the table runs the command under contain, which answers internal.panic, so only queueing the answer is left here"
             )]
-            tokio::spawn(async move { queue.push(reply(id, answer.await)) });
+            runtime.spawn(async move { queue.push(reply(id, answer.await)) });
         }
     }
     true

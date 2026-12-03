@@ -19,6 +19,7 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   - Links and files open through the OS's opener.
 - A connection is a page.
   - The host opens a `Window` at the handshake, focused while the connection lasts, and ends it at the close.
+  - Its commands run in the order they come on a thread of its own, outside tokio's runtime, as the app's run on the main thread; only an answer that comes later is awaited on the runtime.
   - The socket has no page ids, send numbers or reconnect, since it never sends a command twice.
   - A reload is a new connection and a new page.
 - The envelope:

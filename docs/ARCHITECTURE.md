@@ -299,7 +299,7 @@ The wire is text frames of JSON, but for a terminal's output:
 - host to page, binary: a terminal's output after its channel's id in 4 bytes, big-endian;
 - a frame the host cannot read, a binary one, one over 4 MiB, one that is not UTF-8 or not a command, or one whose id is not above the last, closes the connection with 1008 and why.
 
-Commands that answer now run on the connection's task in the order they came, and the rest on tasks of their own; one that panics as it answers now takes the fatal path, as in the app.
+Commands run in the order they came on a thread of the connection's own, outside tokio's runtime as the app's run on the main thread, so a handler that answers now and calls `tokio::spawn` panics in the browser mode as it does in the app; the answers of those that answer later are awaited on tasks of their own, and a command that panics as it answers now takes the fatal path, as in the app.
 One writer per connection drains a queue of 64 MiB, which every sink pushes to without waiting.
 That holds what can wait for a page today: the flush kernel sends an item's next batch only once the page has acknowledged the last, the largest today about 1 MB, a Helm release such as the Helm live test's of 13 dashboards, and a terminal stops reading at 256 KiB unacknowledged, so 64 MiB holds 48 such batches and 64 terminals at once.
 A page that falls behind past it loses its connection, which the queue tells the connection's task, never a frame, since the page fails a view on a gap in its batches.
