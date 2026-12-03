@@ -36,8 +36,6 @@ async fn a_page_at_its_origin_on_this_listener_with_the_token_is_answered_with_t
         .await
         .unwrap();
     assert_eq!(response.headers()["Sec-WebSocket-Protocol"], "twigo");
-    let localhost = with(port, "Host", Some(&format!("localhost:{port}")));
-    assert_eq!(status(localhost).await, StatusCode::SWITCHING_PROTOCOLS);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -62,10 +60,12 @@ async fn a_handshake_without_the_token_the_origin_or_this_listener_as_its_host_i
         ),
         with(port, "Sec-WebSocket-Protocol", None),
         with(port, "Origin", Some("http://evil.example")),
-        with(port, "Origin", Some("http://localhost:1431/")),
+        with(port, "Origin", Some("http://127.0.0.1:1431/")),
+        with(port, "Origin", Some("http://localhost:1431")),
         with(port, "Origin", None),
         with(port, "Host", Some(&format!("evil.example:{port}"))),
         with(port, "Host", Some(&format!("127.0.0.1:{}", port + 1))),
+        with(port, "Host", Some(&format!("localhost:{port}"))),
     ];
     for (case, request) in refused.into_iter().enumerate() {
         assert_eq!(status(request).await, StatusCode::FORBIDDEN, "case {case}");

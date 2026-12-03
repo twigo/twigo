@@ -23,7 +23,7 @@ use twigo_devhost::{Downloads, Gate, serve};
 use twigo_log::{Facts, Log};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const ORIGIN: &str = "http://localhost:1431";
+const ORIGIN: &str = "http://127.0.0.1:1431";
 
 type Fatal = Arc<Mutex<Vec<&'static str>>>;
 

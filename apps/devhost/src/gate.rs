@@ -24,7 +24,7 @@ const TOKEN: &str = "token.";
 pub struct Gate {
     token: String,
     origins: Vec<String>,
-    hosts: [String; 2],
+    host: String,
 }
 
 impl Gate {
@@ -34,18 +34,14 @@ impl Gate {
         Self {
             token,
             origins,
-            hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
+            host: format!("127.0.0.1:{port}"),
         }
     }
 
     fn check(&self, request: &Request) -> Result<(), &'static str> {
         let headers = request.headers();
         let host = headers.get(HOST).and_then(|host| host.to_str().ok());
-        if !host.is_some_and(|host| {
-            self.hosts
-                .iter()
-                .any(|ours| host.eq_ignore_ascii_case(ours))
-        }) {
+        if !host.is_some_and(|host| host == self.host) {
             return Err("its Host is not this listener");
         }
         let origin = headers.get(ORIGIN).and_then(|origin| origin.to_str().ok());
