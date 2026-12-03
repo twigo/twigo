@@ -7,7 +7,8 @@ import {
 } from "@testing-library/react";
 import { Box } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
-import { inWorkbench, testWorkbench } from "../testing";
+import { testWorkbench, threeSpaces } from "../fake";
+import { inWorkbench } from "../testing";
 import type { Workbench } from "../services";
 import { QuickAccessWidget } from "./QuickAccessWidget";
 import type { QuickAccessProvider, QuickPickItem } from "./registry";
@@ -49,7 +50,7 @@ const selected = () =>
 const footer = () => screen.getByLabelText("Keys").textContent;
 
 test("a pick with a source is asked for the rows of each value typed, and shows them as they come", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const source = vi.fn((filter: string): QuickPickItem[] =>
     filter === ""
       ? [{ id: "a", label: "alpha" }]
@@ -76,7 +77,7 @@ test("a pick with a source is asked for the rows of each value typed, and shows 
 });
 
 test("a pick that the accepted command opens holds the focus, and Escape gives it back to where it was", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered } = provider(
     "!",
     [{ id: "compare", label: "Compare with…" }],
@@ -116,7 +117,7 @@ test("a pick that the accepted command opens holds the focus, and Escape gives i
 });
 
 test("a pick's notice says what its rows are, and shows with none", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   render(<QuickAccessWidget />, { wrapper: inWorkbench(workbench) });
   await act(async () => {
     void workbench.quickAccess.pick("Compare with…", () => ({
@@ -130,7 +131,7 @@ test("a pick's notice says what its rows are, and shows with none", async () => 
 });
 
 test("items loaded for another value are neither shown nor accepted, and an Enter meanwhile takes the rows of its own value", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const pending = new Map<string, (items: QuickPickItem[]) => void>();
   const accept = vi.fn();
   workbench.quickAccess.register({
@@ -172,7 +173,7 @@ test("items loaded for another value are neither shown nor accepted, and an Ente
 });
 
 test("a row draws what its provider says: icon or tile, matches, description, state, kind and keys", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered } = provider("!", [
     {
       id: "pod",
@@ -213,7 +214,7 @@ test("a row draws what its provider says: icon or tile, matches, description, st
 });
 
 test("a state that is off draws a ring, and one that waits a filled dot", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered } = provider("!", [
     {
       id: "off",
@@ -237,7 +238,7 @@ test("a state that is off draws a ring, and one that waits a filled dot", async 
 });
 
 test("↓ and ↑ move through the rows and wrap, Enter accepts, all by their bindings", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered, accept } = provider("!", [
     { id: "a", label: "alpha", group: "One" },
     { id: "b", label: "beta", group: "Two" },
@@ -266,7 +267,7 @@ test("↓ and ↑ move through the rows and wrap, Enter accepts, all by their bi
 });
 
 test("a row that cannot be chosen is read and ignored: Enter and a click leave quick access open, and the footer does not offer to accept it", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered, accept } = provider("!", [
     { id: "no", label: "Cannot be parsed", disabled: true },
     { id: "yes", label: "kind-one" },
@@ -292,7 +293,7 @@ test("a row that cannot be chosen is read and ignored: Enter and a click leave q
 });
 
 test("among rows with a tile a row with an icon stands as tall, with its code after its words", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const tile = { name: "kind-one", color: undefined };
   const { registered } = provider("!", [
     { id: "ctx", label: "kind-one", tile },
@@ -319,7 +320,7 @@ test("among rows with a tile a row with an icon stands as tall, with its code af
 });
 
 test("the row under the cursor scrolls into view as the cursor moves", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(
     provider("!", [
       { id: "a", label: "alpha" },
@@ -341,7 +342,7 @@ test("the row under the cursor scrolls into view as the cursor moves", async () 
 });
 
 test("a value typed puts the cursor on the best match, however the cursor moved before", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const rows: readonly QuickPickItem[] = [
     { id: "alpha", label: "alpha" },
     { id: "alpine", label: "alpine" },
@@ -377,7 +378,7 @@ test("a value typed puts the cursor on the best match, however the cursor moved 
 });
 
 test("a key the user binds instead moves, and the unbound one does not", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.keybindings.register("user", [
     { command: "-quickInput.next" },
     { key: "ctrl+j", command: "quickInput.next", when: "inQuickOpen" },
@@ -400,7 +401,7 @@ test("⌃N and ⌃P move as ↓ and ↑ do on macOS, which the footer still says
     ["mac", true],
     ["linux", false],
   ] as const) {
-    const workbench = await testWorkbench("ready", undefined, platform);
+    const workbench = await testWorkbench(threeSpaces(), platform);
     workbench.quickAccess.register(
       provider("!", [
         { id: "a", label: "alpha" },
@@ -423,7 +424,7 @@ test("⌃N and ⌃P move as ↓ and ↑ do on macOS, which the footer still says
 });
 
 test("⌘↵ opens to the side only where the provider can", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const side = provider("", [{ id: "a", label: "alpha" }], { toSide: true });
   const plain = provider("!", [{ id: "b", label: "beta" }]);
   workbench.quickAccess.register(side.registered);
@@ -451,7 +452,7 @@ test("⌘↵ opens to the side only where the provider can", async () => {
 });
 
 test("the footer shows the keys from the registry and, on no prefix, the prefixes providers name", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(provider("", []).registered);
   workbench.quickAccess.register(
     provider("!", [], { hint: "Bangs", acceptLabel: "Bang" }).registered,
@@ -499,7 +500,7 @@ function ticking(
 }
 
 test("a listbox that takes several rows opens with no row under the cursor, so Enter at once changes nothing", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered, accept, acceptChecked } = ticking();
   workbench.quickAccess.register(registered);
   await opened(workbench, "!");
@@ -518,7 +519,7 @@ test("a listbox that takes several rows opens with no row under the cursor, so E
 });
 
 test("the footer says what Enter does to the row under the cursor: only this one for a row with a box before the first tick", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(ticking().registered);
   await opened(workbench, "!");
   expect(hint("Close")).toBe(true);
@@ -535,7 +536,7 @@ test("the footer says what Enter does to the row under the cursor: only this one
 });
 
 test("the footer says Close while the rows of the opening come, and Select, not Close, while those of a value typed do, whose row an Enter meanwhile takes once they come", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { items, answer } = slow();
   const { registered, accept } = ticking(undefined, { items });
   workbench.quickAccess.register(registered);
@@ -564,7 +565,7 @@ test("the footer says Close while the rows of the opening come, and Select, not 
 });
 
 test("the input is a combobox on the list and names the row under the cursor, and none where no row is", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(ticking().registered);
   await opened(workbench, "!");
   const list = screen.getByRole("listbox");
@@ -586,7 +587,7 @@ test("the input is a combobox on the list and names the row under the cursor, an
 });
 
 test("a listbox that takes several rows says which are selected and never where the cursor is, as the APG's multi-select listbox does", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(ticking().registered);
   await opened(workbench, "!");
   press("ArrowDown");
@@ -606,7 +607,7 @@ test("a listbox that takes several rows says which are selected and never where 
 });
 
 test("a listbox of one row to take says aria-selected where the cursor is, where selection follows focus", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(
     provider("!", [
       { id: "a", label: "alpha" },
@@ -628,7 +629,7 @@ test("a listbox of one row to take says aria-selected where the cursor is, where
 });
 
 test("↓ from no row goes to the first row, and ↑ to the last", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(ticking().registered);
   await opened(workbench, "!");
   press("ArrowDown");
@@ -647,7 +648,7 @@ test("↓ from no row goes to the first row, and ↑ to the last", async () => {
 });
 
 test("a pointer over a row puts the cursor on it where no row was under it", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(ticking().registered);
   await opened(workbench, "!");
   expect(selected()).toBeUndefined();
@@ -656,7 +657,7 @@ test("a pointer over a row puts the cursor on it where no row was under it", asy
 });
 
 test("Space ticks the row under the cursor and Enter applies the ticked set, which the footer and a status say", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered, accept, acceptChecked } = ticking();
   workbench.quickAccess.register(registered);
   await opened(workbench, "!");
@@ -682,7 +683,7 @@ test("Space ticks the row under the cursor and Enter applies the ticked set, whi
 });
 
 test("a value typed leaves no row under the cursor when the filter is empty again, and puts it on the first row otherwise, after a tick too", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(
     ticking(undefined, {
       items: (filter) =>
@@ -720,7 +721,7 @@ function slow() {
 }
 
 test("a value typed after an Enter that waits for rows withdraws it", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { items, answer } = slow();
   const { registered, accept } = ticking(undefined, { items });
   workbench.quickAccess.register(registered);
@@ -739,7 +740,7 @@ test("a value typed after an Enter that waits for rows withdraws it", async () =
 });
 
 test("a row the filter hides keeps its tick, and is applied", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered, acceptChecked } = ticking(undefined, {
     items: (filter) =>
       NAMESPACES.filter((item) => item.label.startsWith(filter)),
@@ -758,7 +759,7 @@ test("a row the filter hides keeps its tick, and is applied", async () => {
 });
 
 test("a load that the next value outdated still seeds the ticks of its rows", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const pending = new Map<string, (items: readonly QuickPickItem[]) => void>();
   const { registered, acceptChecked } = ticking(undefined, {
     items: (filter) =>
@@ -784,7 +785,7 @@ test("a load that the next value outdated still seeds the ticks of its rows", as
 });
 
 test("after a tick the filter's text is selected and the prefix is not", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(
     ticking(undefined, {
       items: (filter) =>
@@ -800,7 +801,7 @@ test("after a tick the filter's text is selected and the prefix is not", async (
 });
 
 test("Enter and a click take one row alone until the first tick, and a click ticks after it", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered, accept, acceptChecked } = ticking();
   workbench.quickAccess.register(registered);
   await opened(workbench, "!");
@@ -845,7 +846,7 @@ test("Enter and a click take one row alone until the first tick, and a click tic
 });
 
 test("a click on a row's box ticks it and does not accept it, and so does ⌘-click on the row", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered, accept } = ticking();
   workbench.quickAccess.register(registered);
   await opened(workbench, "!");
@@ -869,7 +870,7 @@ test("a click on a row's box ticks it and does not accept it, and so does ⌘-cl
 });
 
 test("a row with no box is taken alone whatever is ticked", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered, accept, acceptChecked } = ticking();
   workbench.quickAccess.register(registered);
   await opened(workbench, "!");
@@ -892,7 +893,7 @@ test("a row with no box is taken alone whatever is ticked", async () => {
 });
 
 test("Space types the space that ends a prefix and ticks nothing, and ticks once the provider takes ticks", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { registered } = ticking(undefined, { prefix: "ns " });
   workbench.quickAccess.register(registered);
   workbench.quickAccess.register(
