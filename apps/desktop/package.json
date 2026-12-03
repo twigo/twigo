@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "browser": "vite --mode browser",
     "build": "vite build",
     "build:bench": "vite build --mode bench",
     "tauri": "tauri",

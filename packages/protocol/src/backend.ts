@@ -13,7 +13,7 @@ export type PlainCommand = {
 /** Commands that stream messages over a channel. */
 export type SubscriptionCommand = Exclude<CommandName, PlainCommand>;
 
-/** What the webview talks to: Rust through Tauri, or the mock. Both reject with an IpcError. */
+/** What the webview talks to: Rust through Tauri, or through a socket in the development host. Both reject with an IpcError. */
 export interface Backend {
   invoke<C extends PlainCommand>(
     command: C,

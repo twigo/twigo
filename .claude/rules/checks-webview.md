@@ -8,7 +8,7 @@ paths:
 
 ## Commands
 
-- The UI on the mock backend: `pnpm --filter @twigo/desktop dev`, then http://localhost:1420/ in a browser; its `?scenario=` and `?layout=` switches are listed in [the mock's README](../../packages/protocol/src/mock/README.md).
+- The UI in a browser, on the real core: `TWIGO_KUBECONFIG=<kind kubeconfig> pnpm --filter @twigo/desktop browser`, then http://localhost:1431/; the command starts the development host, `twigo-devhost`, and serves the page for it, and `TWIGO_LAYOUT` picks the keyboard layout the host reports.
 - How kubectl reads YAML, which the manifest editor's parser is held to: `node record.mjs` in `packages/kube/test/k8s-yaml` has Go read each text of its `cases.json` and each value of `values.ts` as our writer writes it, with the sigs.k8s.io/yaml and go.yaml.in/yaml/v2 versions Kubernetes pins, rewrites `read.json` and `written.json` beside it and prints what changed; add a case to `cases.json`, run it again, and refresh what the parser refuses with `pnpm --filter @twigo/kube exec vitest run src/edit/object.test.ts --update`.
 
 ## Gotchas

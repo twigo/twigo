@@ -1,10 +1,11 @@
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
+import { StrictMode, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { isTauri } from "@tauri-apps/api/core";
 import { registerKube } from "@twigo/kube";
 import {
   animationFrames,
   createTauriBackend,
+  IpcError,
   toIpcError,
   type Backend,
 } from "@twigo/protocol";
@@ -25,22 +26,21 @@ applyTheme();
 dark.addEventListener("change", applyTheme);
 document.documentElement.dataset.platform = platformOf(navigator.userAgent);
 
-const mocked = import.meta.env.DEV && !isTauri();
+const HOW_TO_START =
+  "TWIGO_KUBECONFIG=<a kind kubeconfig> pnpm --filter @twigo/desktop browser";
 
-async function browserBackend(): Promise<Backend> {
-  const { createMockBackend, MOCK_LAYOUTS, MOCK_SCENARIOS } =
-    await import("@twigo/protocol/mock");
-  const asked = new URLSearchParams(location.search);
-  return createMockBackend(
-    MOCK_SCENARIOS.find((s) => s === asked.get("scenario")),
-    MOCK_LAYOUTS.find((l) => l === asked.get("layout")),
-  );
+const hosted =
+  import.meta.env.DEV && import.meta.env.MODE === "browser" && !isTauri();
+
+async function hostedBackend(onClose: () => void): Promise<Backend> {
+  const { developmentBackend } = await import("./developmentHost");
+  return developmentBackend(onClose);
 }
 
 async function start(backend: Backend) {
-  if (!import.meta.env.DEV && !isTauri())
+  if (!hosted && !isTauri())
     throw new Error(
-      "Twigo runs in its own window and cannot start in a browser.",
+      `Twigo runs in its own window and cannot start in a browser. To develop in one, run ${HOW_TO_START}.`,
     );
   const workbench = await createWorkbench(
     backend,
@@ -53,12 +53,30 @@ async function start(backend: Backend) {
   return <WorkbenchView workbench={workbench} />;
 }
 
-const backend = mocked ? await browserBackend() : createTauriBackend();
+let app: Root | undefined;
+const show = (view: ReactNode) => {
+  (app ??= createRoot(root, log.root)).render(<StrictMode>{view}</StrictMode>);
+};
+
+const backend = hosted
+  ? await hostedBackend(() => {
+      show(
+        <StartupFailure
+          error={
+            new IpcError(
+              "window.gone",
+              `The development host closed. Start the page again with ${HOW_TO_START}, then reload it.`,
+            )
+          }
+        />,
+      );
+    })
+  : createTauriBackend();
 const log = logWebviewErrors(backend);
 
-const view = await start(backend).catch((error: unknown) => {
-  log.caught("start", error);
-  return <StartupFailure error={toIpcError(error)} />;
-});
-
-createRoot(root, log.root).render(<StrictMode>{view}</StrictMode>);
+show(
+  await start(backend).catch((error: unknown) => {
+    log.caught("start", error);
+    return <StartupFailure error={toIpcError(error)} />;
+  }),
+);

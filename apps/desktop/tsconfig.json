@@ -1,4 +1,12 @@
 {
   "extends": "../../tsconfig.base.json",
-  "include": ["src", "bench", "vite.config.ts", "vitest.config.ts"]
+  "compilerOptions": { "allowImportingTsExtensions": true },
+  "include": [
+    "src",
+    "bench",
+    "devhost.ts",
+    "devhost.test.ts",
+    "vite.config.ts",
+    "vitest.config.ts"
+  ]
 }

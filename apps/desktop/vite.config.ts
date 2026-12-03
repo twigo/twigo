@@ -2,6 +2,11 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { twigoHost } from "./devhost.ts";
+
+// `vite --mode browser` serves the page for a browser on the development
+// host (devhost.ts), whose origin allowlist names this port.
+const BROWSER_PORT = 1431;
 
 // monaco-editor ships its own DOMPurify, which no update of the npm package
 // reaches: its `domSanitize.js` imports it by this path, in the build and in
@@ -11,7 +16,14 @@ const purify = {
 };
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    twigoHost({
+      repository: fileURLToPath(new URL("../..", import.meta.url)),
+      port: BROWSER_PORT,
+    }),
+  ],
   resolve: {
     alias: {
       // @todo: drop this alias once monaco-worker-manager imports
@@ -24,6 +36,9 @@ export default defineConfig(({ mode }) => ({
     },
   },
   optimizeDeps: {
+    // The dependency scan follows main.tsx into developmentHost.ts, which
+    // imports this module in every mode, though only `--mode browser` serves it.
+    exclude: ["virtual:twigo-host"],
     rolldownOptions: { resolve: { alias: purify } },
     // monaco-yaml's worker imports it, and the dev server serves a worker's
     // imports as they are, so its CommonJS would not run there.
@@ -36,8 +51,8 @@ export default defineConfig(({ mode }) => ({
     ? { root: "bench", build: { outDir: "../dist-bench", emptyOutDir: true } }
     : {}),
   server: {
-    // devUrl in tauri.conf.json points here.
-    port: 1420,
+    // devUrl in tauri.conf.json points at 1420.
+    port: mode === "browser" ? BROWSER_PORT : 1420,
     strictPort: true,
     watch: {
       ignored: ["**/src-tauri/**"],
