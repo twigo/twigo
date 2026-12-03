@@ -14,7 +14,7 @@ Decided 2026-12-02 (ARCHITECTURE 2.1 "Multiple windows", 5.1, 6.4).
   An ask, an offer or a `keep` that comes after the page ended is denied, not made or refused, never shown in the window's next page.
 - Only the shell makes a `Window`, through the `Windows` that `Core::new` returns beside the core: it opens a page as one starts to load, ends it when the window is destroyed, and tells it which windows have the focus.
   Tests get one from `TestCore`, the bus's tests from their `Kit`, and the crate's unit tests of a registry, which have no core, from `Pages::default().page()`.
-- A command lands only in the page that sent it: a page asks for its `PageId` before any other command and names it in the `twigo-page` header of each, and a page-bound command takes the shell's `Page` argument, the window's current page while the ids match, else `window.gone`.
+- A command lands only in the page that sent it: a page asks for its `PageId` before any other command and names it in the `twigo-page` header of each, and a page-bound command takes the page the shell resolves from it, the window's current page while the ids match, else `window.gone`.
   Only `page_id`, which tells a page its own id, resolves a page from the label alone.
 - A command runs once per send: every command but `page_id` names, beside its page, its number in the document that sent it, from 1, in the `twigo-send` header, and the shell's invoke handler receives each number of a page once before the command's handler runs, else `command.repeated`.
   The record of what a page sent outlives the page, for the last pages that ended, and holds the numbers that arrived above the lowest one missing, 1,024 at most; no timer decides.
@@ -38,4 +38,4 @@ The script cannot tell a reload from a blocked protocol ([tauri#14154](https://g
 - The bus's plans in `crates/twigo-core/src/bus.rs`, the asks in `approvals.rs`, the offers in `terminal/offers.rs`, the forwards' followers in `forward.rs`, and the proxy's tokens in `proxy/tokens.rs`.
 - The followers of watched values in `crates/twigo-core/src/follow.rs`, `auth.rs` and `shell_environment.rs`.
 - The record of what each page sent in `crates/twigo-core/src/windows/sent.rs`, behind `Windows::receive`.
-- The shell's page load and window events, its `Page` argument and its `once` around the invoke handler in `apps/desktop/src-tauri/src/main.rs`; the page's and the number's headers, whose names `twigo-ipc` renders into `generated.ts`, in `packages/protocol/src/tauri.ts`.
+- The shell's page load and window events in `apps/desktop/src-tauri/src/main.rs`, and its invoke handler, with `once` and the page a header names, in `apps/desktop/src-tauri/src/ipc.rs`; the page's and the number's headers, whose names `twigo-ipc` renders into `generated.ts`, in `packages/protocol/src/tauri.ts`.

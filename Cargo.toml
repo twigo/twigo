@@ -30,6 +30,7 @@ publish = false
 twigo-apply = { path = "crates/twigo-apply" }
 twigo-bench-ipc = { path = "bench/ipc" }
 twigo-cache = { path = "crates/twigo-cache" }
+twigo-commands = { path = "crates/twigo-commands" }
 twigo-core = { path = "crates/twigo-core" }
 twigo-describe = { path = "crates/twigo-describe" }
 twigo-env = { path = "crates/twigo-env" }

@@ -9,7 +9,7 @@ Decided 2026-10-31, in step 5 of M0 (ARCHITECTURE 7.4).
   The table comes from the `Command` trait and the `commands!` list, which every transport's table expands too, so a command's name, request, response and channel message are written once, in Rust.
 - The test `crates/twigo-ipc/tests/ipc/typescript.rs` fails when the committed module differs from a fresh render.
   `TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript` rewrites it.
-- A Tauri command takes its request as the argument `request`, a subscription also its channel as `channel`, and returns `Result<Response, IpcError>`.
+- A command's payload holds its request as `request`, a subscription's also its channel as `channel`, and it answers `Result<Response, IpcError>`; the transport reads them, and the table hands its handler a typed request and sink.
 
 ## Why
 

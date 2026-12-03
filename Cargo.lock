@@ -5934,6 +5934,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "twigo-commands",
  "twigo-core",
  "twigo-env",
  "twigo-ipc",

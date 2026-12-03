@@ -202,8 +202,8 @@ The hook of `twigo-log` records every panic first (4.10).
   An exec or a port-forward through the policy proxy ends when its context relocks, and when the wait for that relock panics.
 - **A plan** whose run panics ends `Failed` with `internal.panic`, its `ended` line in the audit log says `failed`, and its bus entry and undo go free.
   A plan is never retried, since a write must not go out twice.
-- **A command** that is async answers `internal.panic`.
-  A sync one runs inside Tauri's own handler, which on macOS is called from wry's `extern "C"` URL scheme handler, so a panic there aborted the process (`SIGABRT`, exit 134, in a probe on macOS 27.2.1 with Tauri 2.12.7, 2026-11-21); the invoke handler now runs under `catch_unwind`, and a panic takes the fatal path.
+- **A command** that answers later answers `internal.panic`: the command table runs its handler's future under `twigo_panic::contain`, and logs the code of each error such a command answers once, at `info`.
+  One that answers now runs inside Tauri's own handler, which on macOS is called from wry's `extern "C"` URL scheme handler, so a panic there aborted the process (`SIGABRT`, exit 134, in a probe on macOS 27.2.1 with Tauri 2.12.7, 2026-11-21); the invoke handler now runs under `catch_unwind`, and a panic takes the fatal path.
   So do the page-load and window callbacks, after whose panic tao would stop the app with no `RunEvent::Exit`, so with no flush of the state.
 - **The fatal path** writes the log, ends every unlock at once, so that the windows, the sessions and the audit log hear each end as at its time, and asks in a native dialog, since the webview may be what the panic broke, whether to restart or quit.
   Before it asks it rechecks every forward against its mode itself, since the forwards' modes duty that would may be the one that died: a forward the mode now refuses fails and ends its connections, and where that recheck panics every forward closes, as at a quit.
@@ -243,7 +243,7 @@ Its end is one function: its items end, its runs stop and its followers go, then
 What outlives a call, the broker's asks, the offers and the proxy's tokens, names its page by a `WindowId` that no other page has, so an ask or an offer that comes after its page ended is denied or not made, never shown in the window's next page.
 Only the shell makes pages, through the `Windows` that `Core::new` returns beside the core: it opens a page as one starts to load (`PageLoadEvent::Started`), ends it at the window's `Destroyed`, and tells it which windows have the focus, which a reload keeps and `Destroyed` ends, so the core knows whether any has it.
 A command lands only in the page that sent it.
-A page asks for its id first, with `page_id`, and names it in the `twigo-page` header of every command after, which the shell's `Page` argument resolves to the window's current page only while the ids match, else the command answers `window.gone`: a label outlives its page, so a command sent before a reload that reaches the shell once the next page has started would otherwise land in the next page and keep what it opened there.
+A page asks for its id first, with `page_id`, and names it in the `twigo-page` header of every command after, which the shell resolves, for a command the table binds to a page, to the window's current page only while the ids match, else the command answers `window.gone`: a label outlives its page, so a command sent before a reload that reaches the shell once the next page has started would otherwise land in the next page and keep what it opened there.
 The header's name, `PageId::HEADER`, is rendered into `generated.ts` as `PAGE_HEADER`, which the protocol client imports.
 A `page_id` that fails, as it does while the window shows no page, answers its command with why, and the next command asks for the id again.
 Every transport Tauri uses carries the header.
@@ -266,7 +266,9 @@ Tauri sends each command by `fetch` to its custom protocol, and when that `fetch
 A reload fails every `fetch` of the old document still in flight while its script still runs, the commands the core has already received among them, so the script sends each of them again.
 Upstream this is [tauri#14154](https://github.com/tauri-apps/tauri/issues/14154), open, which the maintainers reproduced on macOS and Windows without finding a fix in the script, since the error of an aborted `fetch` does not tell it from a blocked protocol; [tauri#15881](https://github.com/tauri-apps/tauri/pull/15881), open, would skip the fallback only once a call has succeeded, so a reload during a page's first call would still repeat it.
 So every command but `page_id` names, beside its page, its number in the document that sent it, from 1, in the `twigo-send` header, whose name is rendered into `generated.ts` as `SEND_HEADER`.
-The shell's invoke handler, which every command of the app passes inside the fatal path's guard, receives each number of a page once before the command's handler runs (`Windows::receive`): a number its page sent before answers `command.repeated` and leaves a line at `debug` with the page and the command's name, and a command that names no page or no number answers `window.gone`.
+The shell's one invoke handler, which every command of the app passes inside the fatal path's guard, receives each number of a page once before the command's handler runs (`Windows::receive`): a number its page sent before answers `command.repeated` and leaves a line at `debug` with the page and the command's name, and a command that names no page or no number answers `window.gone`.
+Then it answers `page_id` itself and hands every other command to the command table, `twigo-commands` (2.2), which takes the page where the command is bound to one, then the payload's `request` and its `channel`, and answers now, inline on the main thread in the order the commands came, or later, through Tauri's resolver on its runtime.
+The main window's permission of each command comes from the same list, `twigo_ipc::NAMES`: `build.rs` declares the app's commands from it, and `setup` adds the capability that allows them at runtime.
 The record of what a page sent outlives the page, since a repeat may arrive after the next page started, when a command bound to no page is still received and its repeat must still be refused; the core keeps the records of the pages its windows show and of the last eight that ended, and a command that names an older page answers `window.gone`.
 A record is the number up to which every number arrived and the numbers that arrived above it, 1,024 at most: past them every number below the lowest of those that has not arrived counts as arrived, and should one arrive after all it answers `command.repeated`.
 No timer decides.
@@ -282,7 +284,7 @@ Detached editor windows (VS Code's auxiliary windows) come after the MVP.
 
 ```
 twigo/
-├─ apps/desktop/              Tauri app: thin glue; src-tauri only wires crates into commands/channels
+├─ apps/desktop/              Tauri app: thin glue; src-tauri serves the command table over Tauri's IPC
 ├─ crates/
 │  ├─ twigo-core/             app services: spaces, catalog, state store, command bus and its actions, policy proxy and approval broker, open objects and Helm releases, the port-forward manager, the terminals' kubeconfigs and their offers, the problem report; settings layers later (4.8)
 │  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache
@@ -337,6 +339,8 @@ Why these crates:
 - `twigo-log` holds what logging needs once, so no crate sets up a subscriber of its own: the rotating file that both the diagnostics log and the audit log write through, the subscriber with its run-time filter, the panic hook, the facts of a run and the list of the problems of Twigo's own files (4.10), which is why it depends on `twigo-ipc` for `IpcError`.
   Every other crate logs through `tracing` and takes from `twigo-log` no more than a repeated failure's count and the problems it reports, except `twigo-policy`, whose audit log writes through the rotating file, and `twigo-core`, whose problem report reads the facts of a run and the places of panics.
 - `twigo-panic` holds what containing a panic needs once, so the crates that spawn an item or join a task do not each write it: it depends on no other crate of Twigo, and `twigo-kube`, `twigo-cache`, `twigo-sessions`, `twigo-core` and the app use it, and `twigo-netmon` only for its seam.
+- `twigo-commands` holds the command table once, so every transport serves the same handlers: it needs no Tauri, asks its transport for a command's page, request and channel, and its host for a save path, a link and a reveal.
+  A command `twigo_ipc::commands!` lists with no handler does not compile.
 - `twigo-keyboard` keeps the OS's keyboard APIs out of `apps/desktop`.
   It needs no Tauri, and its tests read named layouts without a window.
   The APIs are its `os` feature, on by default for the crate's own tests, which the workspace dependency's `default-features = false` keeps off for `twigo-core` and the app's own dependency line turns on, so `twigo-core` holds the watch the app started and builds with no OS library, as the cluster tests' jobs build it.
@@ -347,7 +351,7 @@ Why these crates:
   - the `twigo mcp` shim, which is a mode of the app's own binary and runs in `main()` before the Tauri builder, as `--dump-env` does (6.1), so not a crate of its own.
 
 `apps/desktop/src-tauri` holds no domain logic.
-It translates Tauri commands and channels into calls on `twigo-core`, and keeps nothing per window: a page-bound command takes the page its header names, and a watch binds its channel to a sink of `twigo-core`'s.
+It serves the command table over Tauri's IPC, with the dialog and the opener plugins as the table's host, and keeps nothing per window: a page-bound command takes the page its header names, and a watch binds its channel to a sink of `twigo-core`'s.
 
 ### 2.3 Frontend packages
 
@@ -649,7 +653,7 @@ Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscri
   Until that Reset comes the view holds no row and no index, only the samples its rows had, so a change of rows that comes first has nothing to join and is dropped, the Reset carrying every row.
   Changes that come while a batch waits are made together and the batch names the last.
   A batch is sent for a change that moves nothing, so the webview always hears its number.
-  Tauri runs each async command as a task of its own on a multi-thread runtime ([`respond_async_serialized_inner`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/mod.rs#L371-L375)), and a regex compiles before a change reaches its list, so two changes can arrive out of order: the list drops a change numbered no higher than the newest it holds or has taken, and its batches never name a number lower than the last.
+  Tauri runs each command that answers later as a task of its own on a multi-thread runtime ([`respond_async_serialized_inner`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/mod.rs#L371-L375)), and a regex compiles before a change reaches its list, so two changes can arrive out of order: the list drops a change numbered no higher than the newest it holds or has taken, and its batches never name a number lower than the last.
   A channel hands its messages to the webview in the order they were sent, since each carries the index it was sent with ([`Channel::send`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/channel.rs#L284), [`Channel`](https://github.com/tauri-apps/tauri/blob/%40tauri-apps/api-v2.12.5/packages/api/src/core.ts#L129-L176)), so a batch of an older view never reaches the list's snapshot after a newer one's, and the webview keeps no guard of its own.
 - Each reader of a row store has a feed of the keys changed since it last read, coalesced, and a key added since then and deleted again leaves it, so it holds no more keys than the reader held and the store holds, however long the reader waits.
   A flush drains it, updates the index row by row and computes what changed **inside the window**; a relist, new columns, new upstreams or a part that starts or stops showing send every row again.
