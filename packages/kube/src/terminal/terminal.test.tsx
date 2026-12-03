@@ -22,7 +22,7 @@ import {
   tabOf as tabElement,
   tabsIn,
 } from "@twigo/workbench/testing";
-import german from "../../../protocol/src/mock/layouts/german.json";
+import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import {
