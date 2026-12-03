@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { createServer } from "vite";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { twigoHost } from "./devhost";
 
@@ -39,7 +44,12 @@ function plugin() {
 
 function serve() {
   const httpServer = new EventEmitter();
-  return { httpServer, config: { logger }, printUrls: vi.fn() };
+  return {
+    httpServer,
+    config: { logger },
+    middlewares: { use: vi.fn() },
+    printUrls: vi.fn(),
+  };
 }
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
@@ -275,4 +285,58 @@ test("a host that ends after its line is an error in the log, unless it was stop
   server.httpServer.emit("close");
   await child.end(null, "SIGTERM");
   expect(logger.error).not.toHaveBeenCalled();
+});
+
+test("the server sends frame-ancestors 'none' on every response and serves the token in none", async () => {
+  const root = mkdtempSync(join(tmpdir(), "twigo-devhost-test-"));
+  writeFileSync(
+    join(root, "index.html"),
+    '<script type="module" src="/main.js"></script>',
+  );
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src", "main.js"), "export const page = 1;");
+  const starting = createServer({
+    root,
+    configFile: false,
+    mode: "browser",
+    logLevel: "silent",
+    plugins: [plugin()],
+    server: { port: 0, ws: false },
+  });
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
+  child.say(LISTENING);
+  const server = await starting;
+  try {
+    await server.listen();
+    const { port } = server.httpServer?.address() as AddressInfo;
+    const token = spawned().env.TWIGO_DEVHOST_TOKEN ?? "";
+    const urls = [
+      "/",
+      "/index.html",
+      "/src/main.js",
+      "/@vite/client",
+      "/@id/__x00__virtual:twigo-host",
+      "/no/such/page",
+      "/no-such-file.png",
+    ];
+    for (const accept of ["text/html", "image/png"]) {
+      for (const url of urls) {
+        const response = await fetch(`http://localhost:${String(port)}${url}`, {
+          headers: { accept },
+        });
+        const how = `${url} for ${accept}`;
+        expect(response.headers.get("content-security-policy"), how).toBe(
+          "frame-ancestors 'none'",
+        );
+        expect(await response.text(), how).not.toContain(token);
+      }
+    }
+    const host = await fetch(
+      `http://localhost:${String(port)}/@id/__x00__virtual:twigo-host`,
+    );
+    expect(await host.text()).toContain("ws://127.0.0.1:43210");
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true });
+  }
 });

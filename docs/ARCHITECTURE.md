@@ -289,6 +289,7 @@ The core starts with the network watch, as in the app, which needs no display: o
 SIGINT and SIGTERM end the sessions and write the state, and the fatal path logs why, fails closed, says it on stderr and exits with 1, as there is no window to ask in.
 The handshake answers 403, before the upgrade, to a Host other than `127.0.0.1:<port>` or `localhost:<port>`, to an Origin that is not one of the page's, or none, and to a `Sec-WebSocket-Protocol` that does not offer both `twigo` and `token.<the token>`, which it compares in constant time and never logs.
 Browsers send `Origin` on every WebSocket handshake and apply no CORS to it, so without the check any site the person visits could open a page with the UI's authority, a local shell among it; the token keeps out the other users of the machine, since only the URL that the browser mode prints for the page carries it, in a fragment that a browser never sends to a server, and nothing Vite serves holds it.
+In the browser mode Vite sends `Content-Security-Policy: frame-ancestors 'none'` on every response it serves, as the app's CSP does, so no site frames the page.
 A connection is a page, `browser-<n>`, which has the focus while the connection lasts and ends as it closes.
 A WebSocket delivers in order and never sends a message twice, so no `page_id`, page header or send number crosses it.
 The wire is text frames of JSON, but for a terminal's output:

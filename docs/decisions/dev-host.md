@@ -37,6 +37,7 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   Its plugin starts the host and hands the page the host's address through `virtual:twigo-host`, and the host stops with Vite.
   The token goes in the fragment of the page's URL, which the plugin prints and a browser never sends to a server, so nothing Vite serves holds it.
   A page opened without it says so and how to get the URL.
+  Vite's server sends `Content-Security-Policy: frame-ancestors 'none'` on every response it serves, as the app's CSP does, so no site frames the page.
   A page in a browser outside that mode, or a production build, refuses to start.
 - Component tests script `createFake` of `@twigo/protocol/testing`.
   - A reply is a value the test gives, or a function of the request that the test writes.

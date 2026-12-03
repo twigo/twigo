@@ -8,6 +8,9 @@ const VIRTUAL = "virtual:twigo-host";
 const RESOLVED = `\0${VIRTUAL}`;
 const LISTENING = /^twigo-devhost listening on (ws:\/\/127\.0\.0\.1:\d+)$/;
 
+/** As the app's CSP (`tauri.conf.json`): no site frames the page, whose origin the host accepts. */
+const FRAME_ANCESTORS = "frame-ancestors 'none'";
+
 type Child = ChildProcessByStdio<null, Readable, Readable>;
 type Reporter = Pick<Logger, "info" | "error">;
 
@@ -78,12 +81,25 @@ export function twigoHost({
       httpServer: {
         once(event: "close", listener: () => void): unknown;
       } | null;
+      middlewares: {
+        use(
+          handler: (
+            request: unknown,
+            response: { setHeader(name: string, value: string): unknown },
+            next: () => void,
+          ) => void,
+        ): unknown;
+      };
       printUrls: () => void;
     }) {
       const {
         config: { logger },
         httpServer,
       } = server;
+      server.middlewares.use((_request, response, next) => {
+        response.setHeader("Content-Security-Policy", FRAME_ANCESTORS);
+        next();
+      });
       if (!process.env.TWIGO_KUBECONFIG)
         throw new Error(
           "TWIGO_KUBECONFIG is not set: point it at the kubeconfig of a kind or kwok cluster, " +
