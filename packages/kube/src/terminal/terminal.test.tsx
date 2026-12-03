@@ -31,6 +31,7 @@ import {
   PROXY,
   terminals,
   withTerminalLayout,
+  type TerminalSession,
 } from "../../test/terminal";
 import { terminalUri } from "../uri";
 import { workbenchKey } from "../xterm/keys";
@@ -71,7 +72,7 @@ async function mounted(
   space = "qa",
   platform: Platform = "mac",
   script?: (fake: FakeBackend) => void,
-  shell?: [string, string],
+  session?: TerminalSession,
 ): Promise<Mounted> {
   const fake = createFake();
   fake.contexts(
@@ -79,7 +80,7 @@ async function mounted(
     context("dev"),
     context("staging", { access: ACCESS.staging }),
   );
-  const shells = terminals(fake, ...(shell ?? []));
+  const shells = terminals(fake, session);
   shells.kind = (name) => (name === "staging" ? PROXY : KUBECONFIG);
   script?.(fake);
   const workbench = await testWorkbench(fake, platform);
@@ -874,10 +875,11 @@ test.each([
 ])(
   "a terminal in the shell Twigo cannot keep KUBECONFIG in says so on its chip: %s",
   async (space, chip) => {
-    const { tabs, create } = await mounted(space, "mac", undefined, [
-      "sh",
-      "sh-3.2$ ",
-    ]);
+    const { tabs, create } = await mounted(space, "mac", undefined, {
+      shell: "sh",
+      prompt: "sh-3.2$ ",
+      kubeconfigKept: false,
+    });
     await create();
     screen.getByText(chip);
     expect(tabOf(tabs, 1, space).getStatus().state).toBe("running");

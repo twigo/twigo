@@ -61,7 +61,7 @@ export function releaseRow(
     name,
     namespace,
     latest.revision,
-    latest.problem === null ? latest.status : "unreadable",
+    latest.status,
     latest.chart,
     latest.appVersion,
     null,

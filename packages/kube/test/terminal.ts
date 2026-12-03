@@ -58,16 +58,26 @@ export function ctrlC(target: Element): void {
 export const KUBECONFIG: TerminalKind = { kind: "kubeconfig" };
 export const PROXY: TerminalKind = { kind: "proxy", why: "mode" };
 
+export interface TerminalSession {
+  readonly shell?: string;
+  readonly prompt?: string;
+  readonly kubeconfigKept?: boolean;
+}
+
 /**
  * The terminals the core makes on `fake`: each `terminal_create` answers a
- * session of the next number, of the kind `kind` says now, running `shell`,
- * and each `shell_open` runs and prints its prompt. `shell(n)` is the stream
- * of the n-th session, which the test says the shell's output down.
+ * session of the next number, of the kind `kind` says now, running `shell`
+ * and keeping its KUBECONFIG as `kubeconfigKept` says, and each `shell_open`
+ * runs and prints its prompt. `shell(n)` is the stream of the n-th session,
+ * which the test says the shell's output down.
  */
 export function terminals(
   fake: FakeBackend,
-  shell = "zsh",
-  prompt = "you@mac ~ % ",
+  {
+    shell = "zsh",
+    prompt = "you@mac ~ % ",
+    kubeconfigKept = true,
+  }: TerminalSession = {},
 ) {
   let ids = 0;
   const own = {
@@ -85,7 +95,7 @@ export function terminals(
     id: ++ids,
     kind: own.kind(context),
     shell,
-    kubeconfigKept: shell !== "sh",
+    kubeconfigKept,
   }));
   fake.reply("shell_open", (_open, stream) => {
     queueMicrotask(() => {
