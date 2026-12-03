@@ -1,6 +1,17 @@
-import type { Cell, Column, ListQuery, Row, ValueCount } from "@twigo/protocol";
+import type {
+  Cell,
+  Column,
+  ListedRows,
+  ListQuery,
+  RequestOf,
+  Row,
+  ValueCount,
+} from "@twigo/protocol";
 import {
+  createFake,
   firstBatch,
+  objectBatch,
+  OBJECTS,
   POD_COLUMNS,
   podRow,
   row,
@@ -247,10 +258,54 @@ export function listed(query: ListQuery): Pushed<"list_subscribe"> {
   });
 }
 
+const RECORDED: Readonly<Record<string, keyof typeof OBJECTS>> = {
+  pods: "pod",
+  deployments: "deployment",
+  nodes: "node",
+  configmaps: "configmap",
+  cronjobs: "cronjob",
+};
+
+/** The object a kind has recorded, under the name and namespace asked for. */
+export function opened({
+  object,
+  parts,
+}: RequestOf<"object_open">): Pushed<"object_open"> {
+  const recorded = OBJECTS[RECORDED[object.gvr.resource] ?? "pod"];
+  const manifest = JSON.parse(recorded.manifest) as {
+    metadata: Record<string, unknown>;
+  };
+  manifest.metadata.name = object.name;
+  if (object.namespace !== null) manifest.metadata.namespace = object.namespace;
+  return objectBatch({
+    overview: parts.overview ? recorded.overview : null,
+    manifest: parts.manifest ? JSON.stringify(manifest) : null,
+  });
+}
+
+/** The first rows of a list whose names hold the text, in any case. */
+export function queried({ query, rows }: { query: ListQuery; rows: number }) {
+  const { columns, upserts, status, parts } = listed(query);
+  const text = (query.text ?? "").toLowerCase();
+  const kept = upserts
+    .filter(({ id }) => id.toLowerCase().includes(text))
+    .slice(0, rows);
+  return {
+    total: kept.length,
+    columns: columns ?? [],
+    rows: kept,
+    counts: null,
+    status,
+    parts: parts ?? { count: 1, unready: [], omitted: 0 },
+  } satisfies ListedRows;
+}
+
 /**
  * Serves the lists of `listed` to every list the webview opens, the first
  * batch pushed after the open call returns, as a core's never comes inside
- * it. It answers each open with the number of the lists opened so far.
+ * it, and the object of `opened` to every object. It answers each open with
+ * the number of its kind opened so far, and a first-rows query with
+ * `queried`.
  */
 export function serving(fake: FakeBackend): FakeBackend {
   fake.reply("list_subscribe", (query, stream) => {
@@ -259,5 +314,40 @@ export function serving(fake: FakeBackend): FakeBackend {
     });
     return fake.streams("list_subscribe").length;
   });
+  fake.reply("object_open", (open, stream) => {
+    queueMicrotask(() => {
+      stream.push(opened(open));
+    });
+    return fake.streams("object_open").length;
+  });
+  fake.reply("list_query", queried);
   return fake;
+}
+
+/**
+ * A window opened after `fake`'s: it starts with the state `fake` was told to
+ * keep, as the app's state file holds it between two runs.
+ */
+export function restarted(
+  fake: FakeBackend,
+  next: FakeBackend = serving(createFake()),
+): FakeBackend {
+  const app = new Map<string, string>();
+  const spaces = new Map<string, Map<string, string>>();
+  for (const entries of fake.requests("state_set")) {
+    for (const { space, key, value } of entries) {
+      const kept =
+        space === null ? app : (spaces.get(space) ?? new Map<string, string>());
+      if (space !== null) spaces.set(space, kept);
+      if (value === null) kept.delete(key);
+      else kept.set(key, value);
+    }
+  }
+  next.reply("state_load", {
+    app: Object.fromEntries(app),
+    spaces: Object.fromEntries(
+      [...spaces].map(([id, kept]) => [id, Object.fromEntries(kept)]),
+    ),
+  });
+  return next;
 }
