@@ -51,7 +51,7 @@ test("with no forward running the status bar has no entry", async () => {
   expect(screen.queryByText(/\d+ forwards?$/)).toBeNull();
 });
 
-test("one entry counts the space's running core, a stopped one not, a failed one still, and names them", async () => {
+test("one entry counts the space's running forwards, a stopped one not, a failed one still, and names them", async () => {
   await mounted(restored());
   const button = entry();
   expect(button?.textContent).toBe("2 forwards");
