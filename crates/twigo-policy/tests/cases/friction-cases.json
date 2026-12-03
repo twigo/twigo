@@ -1,5 +1,5 @@
 {
-  "about": "What a command asks of a person before it runs, as Rust's friction (crates/twigo-policy/src/friction.rs) and the mock's (src/mock/bus.ts, src/mock/protectionPlan.ts) both decide it, and whether a plan's friction still covers the one the context's mode asks now. A risk is what twigo_policy::friction::Risk says, by `kind`, a `wide` one with the `name` that is typed and a `protection` one with the context's access before and after the change, as it is first and then under each set of locks that may go; an access is its `mode`, its `environment` or none, its `source` (`user` unless it says `unmarked`, `kubeconfig` or an environment's name) and whether it is `unlocked`.",
+  "about": "What a command asks of a person before it runs, as Rust's friction (crates/twigo-policy/src/friction.rs) decides it, and whether a plan's friction still covers the one the context's mode asks now. A risk is what twigo_policy::friction::Risk says, by `kind`, a `wide` one with the `name` that is typed and a `protection` one with the context's access before and after the change, as it is first and then under each set of locks that may go; an access is its `mode`, its `environment` or none, its `source` (`user` unless it says `unmarked`, `kubeconfig` or an environment's name) and whether it is `unlocked`.",
   "friction": [
     {
       "name": "replaced in read-write",

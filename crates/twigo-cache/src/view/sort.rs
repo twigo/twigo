@@ -3,8 +3,7 @@
 //! then five minutes, and `1h5m` as 3,900 seconds; other text sorts
 //! naturally. A column that prints a duration, which stops counting when
 //! the server sends the row, sorts by the moment it stands for instead.
-//! `packages/protocol/src/mock/query.ts` sorts alike, as the shared query
-//! cases check.
+//! The query cases (`tests/cases/query-cases.json`) hold them.
 
 use std::cmp::Ordering;
 

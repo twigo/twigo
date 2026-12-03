@@ -1,5 +1,5 @@
-//! The log cases the mock runs too (`packages/protocol/src/log-cases.json`),
-//! through Rust's line reader and logs view.
+//! The log cases (`tests/cases/log-cases.json`), through Rust's line reader
+//! and logs view.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use twigo_sessions::logs::buffer::{Buffer, Dropped, Kind, LIMITS, Limits, Origin
 use twigo_sessions::logs::view::{self, BUCKETS, Spec, rfc3339};
 use twigo_sessions::logs::{level, line};
 
-const CASES: &str = include_str!("../../../packages/protocol/src/log-cases.json");
+const CASES: &str = include_str!("cases/log-cases.json");
 
 #[derive(Deserialize)]
 struct Cases {
@@ -186,7 +186,7 @@ fn id(entry: &LogEntry) -> u64 {
 }
 
 #[test]
-fn lines_read_as_the_mock_reads_them() {
+fn lines_read_as_the_cases_say() {
     let cases: Cases = serde_json::from_str(CASES).unwrap();
     assert!(!cases.lines.is_empty());
     for case in cases.lines {
@@ -202,7 +202,7 @@ fn lines_read_as_the_mock_reads_them() {
 }
 
 #[test]
-fn views_show_what_the_mock_shows() {
+fn views_show_what_the_cases_say() {
     let cases: Cases = serde_json::from_str(CASES).unwrap();
     assert!(!cases.views.is_empty());
     for case in cases.views {

@@ -1,6 +1,6 @@
-//! The query cases the mock runs too (`packages/protocol/src/query-cases.json`),
-//! through Rust's query view. A list's CPU and Memory columns are the
-//! poller's samples joined to the rows, not cells of the rows' own.
+//! The query cases (`tests/cases/query-cases.json`), through Rust's query
+//! view. A list's CPU and Memory columns are the poller's samples joined to
+//! the rows, not cells of the rows' own.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use twigo_ipc::{
     ValueCount, ViewState,
 };
 
-const CASES: &str = include_str!("../../../../packages/protocol/src/query-cases.json");
+const CASES: &str = include_str!("../cases/query-cases.json");
 
 #[derive(Deserialize)]
 struct Cases {

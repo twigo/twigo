@@ -240,11 +240,9 @@ mod tests {
     }
 
     #[test]
-    fn the_default_port_is_the_one_the_shared_cases_say() {
-        let cases: Cases = serde_json::from_str(include_str!(
-            "../../../../packages/protocol/src/forward-cases.json"
-        ))
-        .unwrap();
+    fn the_default_port_is_the_one_the_cases_say() {
+        let cases: Cases =
+            serde_json::from_str(include_str!("../../tests/cases/forward-cases.json")).unwrap();
         let wrong: Vec<&str> = cases
             .default_port
             .iter()

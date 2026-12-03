@@ -436,11 +436,9 @@ mod tests {
     }
 
     #[test]
-    fn the_shared_selector_cases_pass() {
-        let cases: Cases = serde_json::from_str(include_str!(
-            "../../../../packages/protocol/src/selector-cases.json"
-        ))
-        .unwrap();
+    fn the_selector_cases_pass() {
+        let cases: Cases =
+            serde_json::from_str(include_str!("../../tests/cases/selector-cases.json")).unwrap();
         let wrongly_refused: Vec<&str> = cases
             .accepted
             .iter()

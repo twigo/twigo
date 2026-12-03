@@ -1,0 +1,174 @@
+{
+  "about": "What the text filter keeps, as Rust's TextFilter (crates/twigo-cache/src/view/filter.rs) and the webview's parseText (packages/protocol/src/textFilter.ts) both read it (ARCHITECTURE 3.4): ASCII whitespace around the text is trimmed; a substring in any case of ASCII letters; `!` before it keeps the rows without one; `/…/` is a regex in any case and `!/…/` its negation. A case's text is tried on each row, which keeps when any of its texts matches, and `keeps` names the rows that stay, in the order of `rows`; a `refused` case is a text both refuse with that error code. Look-around and back-references are refused as the regex crate has none, and a class is read as the crate reads it, which JavaScript reads otherwise.",
+  "rows": [
+    {
+      "name": "web-1",
+      "texts": ["web-1", "alpha", "1/1", "Running"]
+    },
+    {
+      "name": "web-2",
+      "texts": ["web-2", "alpha", "0/1", "CrashLoopBackOff"]
+    },
+    {
+      "name": "web-10",
+      "texts": ["web-10", "alpha", "1/2", "Running"]
+    },
+    {
+      "name": "db-1",
+      "texts": ["db-1", "alpha", "2/2", "Running"]
+    },
+    {
+      "name": "web-09",
+      "texts": ["web-09", "beta", "1/1", "Pending"]
+    },
+    {
+      "name": "Web-3",
+      "texts": ["Web-3", "beta", "1/1", "Running"]
+    },
+    {
+      "name": "api-1",
+      "texts": ["api-1", "beta", "0/0", "Error"]
+    },
+    {
+      "name": "api-2",
+      "texts": ["api-2", "beta", "0/3", "Completed"]
+    }
+  ],
+  "cases": [
+    {
+      "name": "a substring in any case",
+      "text": "WEB",
+      "keeps": ["web-1", "web-2", "web-10", "web-09", "Web-3"]
+    },
+    {
+      "name": "a bang negates",
+      "text": "!web",
+      "keeps": ["db-1", "api-1", "api-2"]
+    },
+    {
+      "name": "a regex between slashes, in any case",
+      "text": "/^web-\\d$/",
+      "keeps": ["web-1", "web-2", "Web-3"]
+    },
+    {
+      "name": "a negated regex",
+      "text": "!/-1$/",
+      "keeps": ["web-2", "web-10", "web-09", "Web-3", "api-2"]
+    },
+    {
+      "name": "a closed regex that does not parse is refused",
+      "text": "/web-(/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "a look-ahead is refused, as regex has none",
+      "text": "/(?=web)/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "a negative look-ahead is refused",
+      "text": "/web-(?!1)/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "a look-behind is refused",
+      "text": "/(?<=web-)1/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "a negative look-behind is refused",
+      "text": "/(?<!db-)1/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "a negated regex with a look-ahead is refused",
+      "text": "!/(?=web)/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "a back-reference is refused",
+      "text": "/(w)eb-\\1/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "a named back-reference is refused",
+      "text": "/(?<n>w)eb-\\k<n>/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "a back-reference inside a class is refused",
+      "text": "/web-[\\1]/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "an escaped zero is refused too, as regex reads it as a back-reference",
+      "text": "/web-\\0/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "an escaped parenthesis before a question mark is no look-around",
+      "text": "/\\(?=?web-1/",
+      "keeps": ["web-1", "web-10"]
+    },
+    {
+      "name": "a parenthesis and a question mark in a class are no look-around",
+      "text": "/web-1[(?=]?/",
+      "keeps": ["web-1", "web-10"]
+    },
+    {
+      "name": "a ] first in a class is a member of it, so a look-around sign after it is no look-around",
+      "text": "/^pending[](?=)]?$/",
+      "keeps": ["web-09"]
+    },
+    {
+      "name": "a ] first in a negated class is a member of it too",
+      "text": "/^pendin[^](?=)]$/",
+      "keeps": ["web-09"]
+    },
+    {
+      "name": "a class in a class is a part of it, and a look-around sign after it is no look-around",
+      "text": "/^pendin[a[g](?=x)]$/",
+      "keeps": ["web-09"]
+    },
+    {
+      "name": "a hyphen after a class in a class is a member of the outer one, no range",
+      "text": "/^pendin[[x]-g]$/",
+      "keeps": ["web-09"]
+    },
+    {
+      "name": "a class after the hyphen of a range is its end, so the range is out of order",
+      "text": "/[a-[b]]/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "a class that opens with two hyphens holds two hyphens, no range from one",
+      "text": "/^[--a]$/",
+      "keeps": []
+    },
+    {
+      "name": "a class that opens with two hyphens and a parenthesis is no range out of order",
+      "text": "/^web[--)]09$/",
+      "keeps": ["web-09"]
+    },
+    {
+      "name": "a class that opens with two hyphens and a bracket leaves the class after it unclosed",
+      "text": "/[--[]/",
+      "refused": "filter.invalid-regex"
+    },
+    {
+      "name": "an escaped backslash before a digit is no back-reference",
+      "text": "/web-1|web\\\\1/",
+      "keeps": ["web-1", "web-10"]
+    },
+    {
+      "name": "ASCII whitespace around the text is trimmed",
+      "text": " \t WEB-1 \n",
+      "keeps": ["web-1", "web-10"]
+    },
+    {
+      "name": "only ASCII whitespace is trimmed, not a vertical tab or a no-break space",
+      "text": "\u000b\u00a0WEB-1",
+      "keeps": []
+    }
+  ]
+}

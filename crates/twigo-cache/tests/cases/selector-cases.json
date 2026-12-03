@@ -1,5 +1,5 @@
 {
-  "about": "What the label selector says of a text it refuses, as Rust's parser (crates/twigo-cache/src/view/labels.rs) and the mock's (src/mock/selector.ts) both read it, after apimachinery's labels.Parse: every refusal is `filter.invalid-selector`, with the words below, which a person reads in the list's error. `accepted` texts parse.",
+  "about": "What the label selector says of a text it refuses, as Rust's parser (crates/twigo-cache/src/view/labels.rs) reads it, after apimachinery's labels.Parse: every refusal is `filter.invalid-selector`, with the words below, which a person reads in the list's error. `accepted` texts parse.",
   "accepted": [
     "",
     "app",

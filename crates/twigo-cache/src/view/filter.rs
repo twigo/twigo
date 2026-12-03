@@ -35,7 +35,7 @@ impl PartialEq for Matcher {
 impl TextFilter {
     /// None for text that keeps every row: empty, or a bare `!`. Only
     /// ASCII whitespace around it is trimmed, space, tab, line feed, form
-    /// feed and carriage return, as the mock trims it.
+    /// feed and carriage return, as the webview's `parseText` trims it.
     pub fn parse(text: &str) -> Result<Option<Self>, IpcError> {
         let text = text.trim_ascii();
         let (negated, rest) = match text.strip_prefix('!') {
@@ -137,6 +137,62 @@ mod tests {
     fn a_closed_regex_that_does_not_parse_is_invalid_input() {
         let error = TextFilter::parse("/web-[/").unwrap_err();
         assert_eq!(error.code, ErrorCode::FilterInvalidRegex);
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Cases {
+        rows: Vec<CaseRow>,
+        cases: Vec<Case>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct CaseRow {
+        name: String,
+        texts: Vec<String>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        text: String,
+        #[serde(default)]
+        keeps: Vec<String>,
+        refused: Option<ErrorCode>,
+    }
+
+    #[test]
+    fn the_dialect_is_the_one_the_shared_cases_say() {
+        let cases: Cases = serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/text-cases.json"
+        ))
+        .unwrap();
+        let wrong: Vec<&str> = cases
+            .cases
+            .iter()
+            .filter(|case| {
+                let kept = TextFilter::parse(&case.text)
+                    .map(|filter| {
+                        cases
+                            .rows
+                            .iter()
+                            .filter(|row| {
+                                filter
+                                    .as_ref()
+                                    .is_none_or(|filter| filter.keeps(&row.texts))
+                            })
+                            .map(|row| row.name.as_str())
+                            .collect::<Vec<_>>()
+                    })
+                    .map_err(|error| error.code);
+                let wanted = match case.refused {
+                    Some(code) => Err(code),
+                    None => Ok(case.keeps.iter().map(String::as_str).collect()),
+                };
+                kept != wanted
+            })
+            .map(|case| case.name.as_str())
+            .collect();
+        assert_eq!(wrong, Vec::<&str>::new());
     }
 
     #[test]

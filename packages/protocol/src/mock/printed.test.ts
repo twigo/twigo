@@ -1,16 +1,7 @@
 import { expect, test } from "vitest";
 import type { Column, Gvr } from "../generated";
-import CASES from "../printed-cases.json";
 import { CRONJOB_COLUMNS, EVENT_COLUMNS, POD_COLUMNS } from "./fixtures";
-import { keepsStamp, printedColumns } from "./printed";
-
-test("a stamp dates a print as the shared cases say", () => {
-  const wrong = CASES.cases.flatMap(
-    ({ name, held, heldAt, printed, at, keeps }) =>
-      keepsStamp(held, heldAt, printed, at) === keeps ? [] : [name],
-  );
-  expect(wrong).toEqual([]);
-});
+import { printedColumns } from "./printed";
 
 test("the columns that print a duration are known by their resource, or are dates", () => {
   const printing = (

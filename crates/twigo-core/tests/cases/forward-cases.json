@@ -1,5 +1,5 @@
 {
-  "about": "The port a forward starts on when none is chosen, as Rust's declared ports (crates/twigo-core/src/forward/ports.rs) and the mock's (src/mock/forward.ts) both rank them: a name that says http or web anywhere in it, in any case, comes first, one that says metric, health or debug comes last and wins over http, an unnamed port is ranked with the other names, and of equals the first in the spec's order is taken. A port is its number and its name, null for none.",
+  "about": "The port a forward starts on when none is chosen, as Rust's declared ports (crates/twigo-core/src/forward/ports.rs) rank them: a name that says http or web anywhere in it, in any case, comes first, one that says metric, health or debug comes last and wins over http, an unnamed port is ranked with the other names, and of equals the first in the spec's order is taken. A port is its number and its name, null for none.",
   "defaultPort": [
     {
       "name": "http-metrics ranks as metrics, so pg beside it is taken",

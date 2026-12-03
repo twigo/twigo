@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { parseText } from "./textFilter";
+import CASES from "./text-cases.json";
 
 function keeps(filter: string, cells: readonly string[]): boolean {
   return parseText(filter)?.keeps(cells) ?? true;
@@ -39,3 +40,17 @@ test("a closed regex that does not parse is invalid input", () => {
     expect.objectContaining({ kind: "invalidInput" }),
   );
 });
+
+for (const { name, text, ...wanted } of CASES.cases) {
+  test(`the shared cases: ${name}`, () => {
+    if ("refused" in wanted) {
+      expect(() => parseText(text)).toThrow(
+        expect.objectContaining({ code: wanted.refused }),
+      );
+      return;
+    }
+    expect(
+      CASES.rows.filter((row) => keeps(text, row.texts)).map((row) => row.name),
+    ).toEqual(wanted.keeps);
+  });
+}
