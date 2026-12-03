@@ -1,18 +1,14 @@
-import { expect, type Locator } from "@playwright/test";
-import { accessible, openList, reload, test } from "./app.ts";
+import { expect } from "@playwright/test";
+import {
+  accessible,
+  confirmByName,
+  openList,
+  reload,
+  setType,
+  test,
+} from "./app.ts";
 
-// The host keeps the workbench's state for the whole run, and the flows run in
-// this order: the apply is the first write and answers what the context is,
-// Staging, so the scale and the shell after it ask before they act.
 const MODE = /^What is kind-/;
-
-async function confirmByName(dialog: Locator, button: string) {
-  const asked = await dialog.getByText(/^Type .+ to confirm$/).innerText();
-  await dialog
-    .getByRole("textbox")
-    .fill(asked.replace(/^Type (.+) to confirm$/, "$1"));
-  await dialog.getByRole("button", { name: button }).click();
-}
 
 test("the first start opens the cluster's space on its home", async ({
   page,
@@ -129,6 +125,7 @@ test("logs stream a line a second", async ({ page }) => {
 test("an edit is previewed against the server's dry run and applied", async ({
   page,
 }) => {
+  await setType(page, "None");
   await openList(page, "cm");
   await page.getByRole("row", { name: /^Mark row settings / }).click();
   await page.getByRole("button", { name: "Open in an editor" }).click();
@@ -174,6 +171,7 @@ test("an edit is previewed against the server's dry run and applied", async ({
 });
 
 test("a scale asks, scales and is undone", async ({ page }) => {
+  await setType(page, "Staging");
   await openList(page, "deploy");
   await page.getByRole("row", { name: /^Mark row ticker / }).click();
   await page.getByRole("button", { name: "Open in an editor" }).click();
@@ -212,6 +210,7 @@ test("a scale asks, scales and is undone", async ({ page }) => {
 });
 
 test("a shell runs what is typed", async ({ page }) => {
+  await setType(page, "Staging");
   await openList(page, "pods");
   await page.getByRole("row", { name: /^Mark row ticker-/ }).click();
   await page.getByRole("button", { name: "Shell" }).click();

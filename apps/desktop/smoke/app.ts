@@ -1,5 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test as base, type Page } from "@playwright/test";
+import {
+  expect,
+  test as base,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { TOKEN } from "./host.ts";
 
 export const NAMESPACE = "twigo-smoke";
@@ -118,6 +123,38 @@ export async function openList(page: Page, kind: string) {
     page.getByRole("option", { name: new RegExp(`in ${NAMESPACE}$`) }),
   ).toBeVisible();
   await page.keyboard.press("Enter");
+}
+
+export async function confirmByName(dialog: Locator, button: string) {
+  const asked = await dialog.getByText(/^Type .+ to confirm$/).innerText();
+  await dialog
+    .getByRole("textbox")
+    .fill(asked.replace(/^Type (.+) to confirm$/, "$1"));
+  await dialog.getByRole("button", { name: button }).click();
+}
+
+const TYPES = { Staging: "Staging · guarded", None: "Not marked" };
+
+/**
+ * Sets the context's type through its command. The host keeps the type for
+ * the run, and a context nobody marked asks what it is before its first
+ * write or shell, so a flow that makes either sets the type it needs first.
+ */
+export async function setType(page: Page, type: keyof typeof TYPES) {
+  const chip = page.getByRole("button", { name: /^Mode of kind-/ });
+  if ((await chip.getAttribute("aria-label"))?.endsWith(TYPES[type])) return;
+  await page.getByRole("button", { name: /^Search / }).click();
+  await page
+    .getByRole("combobox", { name: "Quick access" })
+    .fill(">Set Environment Type");
+  await page.keyboard.press("Enter");
+  await page.getByRole("option", { name: new RegExp(`^${type}`) }).click();
+  if (type === "None")
+    await confirmByName(
+      page.getByRole("dialog", { name: /^Clear the type of / }),
+      "Clear type",
+    );
+  await expect(chip).toHaveAccessibleName(new RegExp(`${TYPES[type]}$`));
 }
 
 /** What WCAG 2.0, 2.1 and 2.2 at levels A and AA find in the page, in both themes. */
