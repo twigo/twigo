@@ -120,7 +120,7 @@ impl Target {
     /// What the gate reads of a request of `method` to its path, or to one
     /// of its subresources.
     pub(crate) fn attributes(&self, method: Method, subresource: Option<&str>) -> Attributes {
-        attributes(method, &self.subpath(subresource))
+        Attributes::request(method, &self.subpath(subresource))
     }
 
     pub(crate) fn subpath(&self, subresource: Option<&str>) -> String {
@@ -129,17 +129,6 @@ impl Target {
             None => self.path.clone(),
         }
     }
-}
-
-/// What the gate reads of a request of `method` to `path`.
-pub(crate) fn attributes(method: Method, path: &str) -> Attributes {
-    Attributes::of(
-        &http::Request::builder()
-            .method(method)
-            .uri(path)
-            .body(())
-            .expect("an object's path makes a request"),
-    )
 }
 
 /// What a read of an object found.

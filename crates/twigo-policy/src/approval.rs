@@ -1,15 +1,18 @@
-//! What a person allowed a process that reaches a cluster through the policy
-//! proxy (ARCHITECTURE 6.4): the approval a request carries as an extension,
-//! which the gate reads with its attributes. Only a terminal's process goes
-//! through the proxy, so only a terminal's request takes one, and the gate
-//! consults it only where the actor is a terminal.
+//! What a person allowed (ARCHITECTURE 6.4): a process that reaches a cluster
+//! through the policy proxy, by the approval a request carries as an
+//! extension, which the gate reads with its attributes, and the UI, by the
+//! writes of a plan they confirmed, which the gate of the plan's clients
+//! carries. Only a terminal's process goes through the proxy, so only a
+//! terminal's request takes one.
 //!
 //! Only the policy constructs one, through
-//! [`Steward::once`](crate::Steward::once) and
+//! [`Steward::once`](crate::Steward::once),
 //! [`Steward::lasting`](crate::Steward::lasting), which decides when a
-//! lasting one is offered and what it covers. The approval broker in
-//! `twigo-core` calls them for a request whose ask the person answered or
-//! that a grant they gave covers; anything else that attached one would go
+//! lasting one is offered and what it covers, and
+//! [`Steward::planned`](crate::Steward::planned). The approval broker in
+//! `twigo-core` calls the first two for a request whose ask the person
+//! answered or that a grant they gave covers, and the command bus the last
+//! for a plan the person confirmed; anything else that attached one would go
 //! around the person, and only the core holds the steward.
 
 use jiff::Timestamp;
@@ -25,17 +28,22 @@ pub struct Approval {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Scope {
-    /// "Once": the request the person saw, by its verb, decoded path and
-    /// class; a pod's stream by its `get` or `create`, which kubectl sends
-    /// one after the other.
+    /// "Once": the request the person saw, by its verb, decoded path,
+    /// class and whether it is a dry run; a pod's stream by its `get` or
+    /// `create`, which kubectl sends one after the other.
     Exact {
         verb: String,
         path: String,
         class: RequestClass,
+        dry_run: bool,
     },
     /// "For 15 minutes": every write and exec until then, but what
     /// [`Attributes::deletes`], which each ask.
     Until(Timestamp),
+    /// Every write and exec: of the tools and tests that own the clusters
+    /// they reach.
+    #[cfg(any(test, feature = "test-util"))]
+    Every,
 }
 
 impl Approval {
@@ -47,6 +55,7 @@ impl Approval {
                 verb: attributes.verb.clone(),
                 path: attributes.path.clone(),
                 class: attributes.class,
+                dry_run: attributes.dry_run,
             },
         }
     }
@@ -60,6 +69,15 @@ impl Approval {
         }
     }
 
+    /// Every write and exec on `context`.
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) fn every(context: &str) -> Self {
+        Self {
+            context: context.to_owned(),
+            scope: Scope::Every,
+        }
+    }
+
     /// Whether it lets a write or exec of `attributes` through on `context`
     /// at `now`.
     pub fn covers(&self, context: &str, attributes: &Attributes, now: Timestamp) -> bool {
@@ -67,14 +85,22 @@ impl Approval {
         approvable
             && self.context == context
             && match &self.scope {
-                Scope::Exact { verb, path, class } => {
+                Scope::Exact {
+                    verb,
+                    path,
+                    class,
+                    dry_run,
+                } => {
                     let folded = attributes.opens_a_pod_stream()
                         && matches!(verb.as_str(), "get" | "create");
                     (*verb == attributes.verb || folded)
                         && *path == attributes.path
                         && *class == attributes.class
+                        && *dry_run == attributes.dry_run
                 }
                 Scope::Until(until) => now < *until && !attributes.deletes,
+                #[cfg(any(test, feature = "test-util"))]
+                Scope::Every => true,
             }
     }
 }
@@ -86,31 +112,28 @@ mod tests {
 
     use super::*;
 
-    fn read(method: &str, uri: &str) -> Attributes {
-        Attributes::of(&Request::builder().method(method).uri(uri).body(()).unwrap())
-    }
-
     const CONFIGMAP: &str = "/api/v1/namespaces/a/configmaps/c";
 
     #[test]
     fn once_covers_exactly_the_request_it_was_given_for() {
         let now = Timestamp::now();
-        let patch = read("PATCH", CONFIGMAP);
+        let patch = Attributes::request("PATCH", CONFIGMAP);
         let once = Approval::once("c", &patch);
         assert!(once.covers("c", &patch, now));
-        let with_a_query = read("PATCH", &format!("{CONFIGMAP}?fieldManager=kubectl"));
+        let with_a_query =
+            Attributes::request("PATCH", &format!("{CONFIGMAP}?fieldManager=kubectl"));
         assert!(
             once.covers("c", &with_a_query, now),
-            "the query is no part of what the gate reads of it"
+            "the query is no part of what it covers but whether it asks for a dry run"
         );
         let later = now.checked_add(SignedDuration::from_hours(24)).unwrap();
         assert!(once.covers("c", &patch, later));
 
         for other in [
-            read("PUT", CONFIGMAP),
-            read("DELETE", CONFIGMAP),
-            read("PATCH", "/api/v1/namespaces/a/configmaps/d"),
-            read("PATCH", "/api/v1/namespaces/a/configmaps/c%2Fd"),
+            Attributes::request("PUT", CONFIGMAP),
+            Attributes::request("DELETE", CONFIGMAP),
+            Attributes::request("PATCH", "/api/v1/namespaces/a/configmaps/d"),
+            Attributes::request("PATCH", "/api/v1/namespaces/a/configmaps/c%2Fd"),
         ] {
             assert!(
                 !once.covers("c", &other, now),
@@ -195,10 +218,10 @@ mod tests {
         let lasting = Approval::until("c", until);
         let exec = Attributes::action("create", "pods", Some("exec"), Some("a"), Some("p"));
         for covered in [
-            read("POST", "/api/v1/namespaces/a/configmaps"),
-            read("PATCH", CONFIGMAP),
-            read("PUT", CONFIGMAP),
-            read("PATCH", "/apis/apps/v1/namespaces/a/deployments/d/scale"),
+            Attributes::request("POST", "/api/v1/namespaces/a/configmaps"),
+            Attributes::request("PATCH", CONFIGMAP),
+            Attributes::request("PUT", CONFIGMAP),
+            Attributes::request("PATCH", "/apis/apps/v1/namespaces/a/deployments/d/scale"),
             exec,
         ] {
             assert!(lasting.covers("c", &covered, now), "{}", covered.verb);
@@ -209,21 +232,21 @@ mod tests {
             );
         }
         for delete in [
-            read("DELETE", CONFIGMAP),
-            read("DELETE", "/api/v1/namespaces/a/configmaps"),
-            read("POST", "/api/v1/namespaces/a/pods/p/eviction"),
-            read("DELETE", "/api/v1/proxy/namespaces/a/pods/p/x"),
+            Attributes::request("DELETE", CONFIGMAP),
+            Attributes::request("DELETE", "/api/v1/namespaces/a/configmaps"),
+            Attributes::request("POST", "/api/v1/namespaces/a/pods/p/eviction"),
+            Attributes::request("DELETE", "/api/v1/proxy/namespaces/a/pods/p/x"),
         ] {
             assert!(!lasting.covers("c", &delete, now), "{}", delete.verb);
         }
-        let write = read("PATCH", CONFIGMAP);
+        let write = Attributes::request("PATCH", CONFIGMAP);
         assert!(!lasting.covers("d", &write, now));
     }
 
     #[test]
     fn no_approval_covers_what_needs_none() {
         let now = Timestamp::now();
-        let get = read("GET", CONFIGMAP);
+        let get = Attributes::request("GET", CONFIGMAP);
         let until = now.checked_add(SignedDuration::from_mins(15)).unwrap();
         assert!(!Approval::once("c", &get).covers("c", &get, now));
         assert!(!Approval::until("c", until).covers("c", &get, now));

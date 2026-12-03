@@ -12,6 +12,7 @@ use tokio::sync::Notify;
 use twigo_ipc::{ErrorKind, Mode};
 use twigo_kube::client::{Actor, Budgets, Clients, Options};
 use twigo_kube::errors;
+use twigo_kube::testing::planned;
 use twigo_policy::Policy;
 
 #[derive(Clone)]
@@ -162,7 +163,7 @@ async fn a_relock_reaches_a_request_waiting_in_the_counter_of_real_clients() {
         .await
         .unwrap();
     let write = {
-        let api = clients.api.clone();
+        let api = planned(&clients, &policy, &[("POST", CONFIGMAPS)]).api;
         tokio::spawn(async move { send(&api, "POST", CONFIGMAPS).await })
     };
     let queued = usage.wait_for(|usage| usage.requests.queued == 1);
@@ -187,13 +188,14 @@ async fn another_actor_s_clients_share_the_counter_and_keep_their_own_rules() {
     let server = Server::start().await;
     let policy = in_mode(Mode::Guarded);
     let clients = server.clients("", &policy, Budgets::default());
-    let terminal = clients.actor(Actor::Terminal).unwrap();
+    let terminal = clients.actor(Actor::Terminal);
 
     assert!(send(&terminal.api, "POST", CONFIGMAPS).await.is_err());
     assert!(send(&terminal.sessions, "POST", EXEC).await.is_err());
     assert_eq!(server.seen(), Vec::<String>::new());
     send(&terminal.api, "GET", "/api/v1/pods").await.unwrap();
-    send(&clients.api, "POST", CONFIGMAPS).await.unwrap();
+    let run = planned(&clients, &policy, &[("POST", CONFIGMAPS)]);
+    send(&run.api, "POST", CONFIGMAPS).await.unwrap();
     assert_eq!(server.seen().len(), 2);
     assert_eq!(clients.usage().borrow().requests.held, 0);
 }
@@ -203,7 +205,7 @@ async fn every_request_says_it_is_twigo_s_and_whose_after_what_it_came_with() {
     let server = Server::start().await;
     let policy = in_mode(Mode::ReadWrite);
     let clients = server.clients("", &policy, Budgets::default());
-    let terminal = clients.actor(Actor::Terminal).unwrap();
+    let terminal = clients.actor(Actor::Terminal);
     for client in [
         &clients.api,
         &clients.sessions,

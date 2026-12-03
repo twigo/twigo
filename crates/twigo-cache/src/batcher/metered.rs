@@ -77,6 +77,7 @@ fn query(sort: Option<Sort>, all: bool) -> ListQuery {
         field_selector: None,
         owners: None,
         text: None,
+        name_only: false,
         columns: None,
         sort,
         count_by: None,

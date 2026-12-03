@@ -12,6 +12,7 @@ import type {
   Row,
   Usage,
 } from "../generated";
+import { listQuery } from "../list";
 import { acknowledging } from "./acknowledging";
 import { Cluster, containerOf, type Pod } from "./cluster";
 import { createMockBackend, type MockScenario } from "./testing";
@@ -30,22 +31,12 @@ import {
 import { compileQuery, natural, runQuery, type QueryRow } from "./query";
 
 function query(rest: Partial<ListQuery> = {}): ListQuery {
-  return {
+  return listQuery({
     space: "staging",
     gvr: { group: "", version: "v1", resource: "pods" },
     namespaced: true,
-    namespaces: [],
-    labelSelector: null,
-    fieldSelector: null,
-    owners: null,
-    text: null,
-    columns: null,
-    sort: null,
-    countBy: null,
-    groupBy: null,
-    values: null,
     ...rest,
-  };
+  });
 }
 
 const NODES = query({

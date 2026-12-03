@@ -119,6 +119,7 @@ export type {
   Header,
   Label,
   ListBatch,
+  ListedRows,
   ListQuery,
   Measure,
   MetricsState,
@@ -187,6 +188,7 @@ export {
 export {
   INITIAL_SNAPSHOT,
   ListView,
+  listQuery,
   viewOf,
   type ListSnapshot,
   type ViewQuery,

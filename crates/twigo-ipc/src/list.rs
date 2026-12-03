@@ -41,6 +41,9 @@ pub struct ListQuery {
     /// it to keep the rows without one, or a regex between slashes, also in
     /// any case: `/^web-\d+/`, negated as `!/…/`.
     pub text: Option<String>,
+    /// True makes the text filter read the Name column alone, whatever
+    /// `columns` says; false reads the shown columns too.
+    pub name_only: bool,
     /// The user's column choices by name, which the text filter follows
     /// besides Name: true shows a column, false hides it, and the rest show
     /// by priority 0. The server resolves them against its own columns, so
@@ -113,8 +116,8 @@ pub struct SetWindow {
 /// Changes the view of a list in place: the fields of [`ListQuery`] that
 /// choose which of the list's rows show, in which order and how they are
 /// counted and grouped. A change of anything else in a query, the space, the
-/// resource, the namespaces, the selectors or the owners, is a new
-/// subscription.
+/// resource, the namespaces, the selectors, the owners or `name_only`, is a
+/// new subscription.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SetView {
@@ -130,6 +133,28 @@ pub struct SetView {
     pub count_by: Option<String>,
     pub group_by: Option<Grouping>,
     pub values: Option<ColumnValues>,
+}
+
+/// What `list_query` reads: the first `rows` of the rows `query` keeps, in its order
+/// (ARCHITECTURE 3.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FirstRows {
+    pub query: ListQuery,
+    pub rows: u32,
+}
+
+/// What [`FirstRows`] reads, as a list's batch holds it once its parts have settled: `rows` come
+/// in the query's order with the cells of `columns`, and the rest is as [`ListBatch`] says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ListedRows {
+    pub total: u32,
+    /// Empty until a part has listed.
+    pub columns: Vec<Column>,
+    pub rows: Vec<Row>,
+    /// With `count_by`, as [`ListBatch::counts`] says.
+    pub counts: Option<Vec<ValueCount>>,
+    pub status: ViewState,
+    pub parts: Parts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

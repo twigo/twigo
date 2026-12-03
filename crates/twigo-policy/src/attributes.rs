@@ -35,6 +35,9 @@ pub struct Attributes {
     /// The decoded path.
     pub path: String,
     pub class: RequestClass,
+    /// Whether its query asks for a dry run, whatever its class says of
+    /// whether the server will honour it.
+    pub dry_run: bool,
     /// Whether it deletes, which asks each time with the context's name
     /// typed and which no lasting approval covers (ARCHITECTURE 6.4): a
     /// `DELETE`, whatever RBAC calls it, as the old proxy path calls every
@@ -48,6 +51,25 @@ impl Attributes {
     /// kube-apiserver's own groups is a write.
     pub fn of<B>(request: &Request<B>) -> Self {
         Self::served(request, |_, _| None)
+    }
+
+    /// [`Attributes::of`] a request of `method` to `uri` with no header.
+    ///
+    /// # Panics
+    ///
+    /// If `method` or `uri` does not parse.
+    pub fn request<M>(method: M, uri: &str) -> Self
+    where
+        M: TryInto<Method>,
+        M::Error: Into<http::Error>,
+    {
+        Self::of(
+            &Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(())
+                .expect("a method and a URI make a request"),
+        )
     }
 
     /// [`Attributes::of`], where `served` says who serves a group-version,
@@ -75,6 +97,7 @@ impl Attributes {
             name: parts.name.map(str::to_owned),
             path,
             class,
+            dry_run: query.dry_run(),
             deletes,
         }
     }
@@ -119,6 +142,7 @@ impl Attributes {
             name: name.map(str::to_owned),
             path: String::new(),
             class,
+            dry_run: false,
             deletes: matches!(verb, "delete" | "deletecollection") || parts.evicts(),
         }
     }

@@ -22,10 +22,11 @@ use twigo_cache::request::{Selectors, field_value};
 use twigo_ipc::{Affected, ErrorCode, IpcError, ObjectRef};
 use twigo_kinds::{DAEMON_SETS, PODS};
 use twigo_kube::client::Clients;
+use twigo_policy::Attributes;
 use twigo_policy::friction::Risk;
 
 use super::cordon::{node, patch};
-use super::{Found, STRATEGIC_MERGE_PATCH, Target, attributes, counted, find, get, same, write};
+use super::{Found, STRATEGIC_MERGE_PATCH, Target, counted, find, get, same, write};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Progress, RunCx};
 
@@ -143,12 +144,16 @@ pub(crate) async fn drain(
         }
     }
     affected.retain(|group| !group.objects.is_empty());
-    let resource = PODS.resource();
+    let evictions = evicted
+        .iter()
+        .map(|pod| eviction(pod.namespace.as_deref(), &pod.name).map(|(path, _)| path))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut writes = vec![cordon];
-    for pod in &evicted {
-        let path = resource.object_path(pod.namespace.as_deref(), &pod.name)?;
-        writes.push(attributes(Method::POST, &format!("{path}/eviction")));
-    }
+    writes.extend(
+        evictions
+            .iter()
+            .map(|path| Attributes::request(Method::POST, path)),
+    );
     let mut words = vec!["drain", target.name.as_str(), "--ignore-daemonsets"];
     if flags.empty_dir {
         words.push("--delete-emptydir-data");
@@ -183,6 +188,7 @@ pub(crate) async fn drain(
         hub: core.hub.clone(),
         target,
         uid,
+        evictions: evictions.into_iter().collect(),
         forced: forced_uids,
     };
     Ok(Planned {
@@ -348,8 +354,10 @@ struct Run {
     target: Target,
     /// The node its plan read.
     uid: String,
-    /// The uids of the pods its plan listed as gone for good, so the run
-    /// takes no other: one that came since, the person never saw.
+    /// The paths that evict the pods its plan listed, and the uids of those
+    /// it listed as gone for good, so the run takes no other: one that came
+    /// since, the person never saw.
+    evictions: HashSet<String>,
     forced: HashSet<String>,
 }
 
@@ -358,7 +366,6 @@ impl Run {
         let target = &self.target;
         let name = &target.name;
         let clients = cx.clients("drained nothing").await?;
-        let progress = &cx.progress;
         let node = get(&clients, &target.path).await?;
         same(&node, &self.uid, &format!("node {name}"), "drained nothing")?;
         if node["spec"]["unschedulable"] != true {
@@ -373,39 +380,59 @@ impl Run {
                 .await
                 .map_err(|error| twigo_kube::errors::request(&error))?;
         }
-        let stays = |why: String| {
-            IpcError::new(
-                ErrorCode::ActionDrainRefused,
-                format!("Node {name} stays cordoned: {why}"),
-            )
-        };
         let pods = sorted(&clients, name)
             .await
-            .map_err(|error| stays(error.message))?;
-        let refused: Vec<String> = pods
-            .iter()
-            .filter(|(pod, fate)| {
-                matches!(fate, Fate::Force { .. })
-                    && !pod
-                        .metadata
-                        .uid
-                        .as_ref()
-                        .is_some_and(|uid| self.forced.contains(uid))
-            })
-            .map(|(pod, _)| pod_name(pod))
-            .collect();
-        if !refused.is_empty() {
-            return Err(stays(format!(
-                "{} came that the plan did not take: {}",
-                counted(refused.len(), "pod"),
-                refused.join(", ")
-            )));
+            .map_err(|error| stays(name, error.message))?;
+        let (mut evicted, mut finished_since, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+        for (pod, fate) in &pods {
+            let paths = eviction(
+                pod.metadata.namespace.as_deref(),
+                pod.metadata.name.as_deref().unwrap_or_default(),
+            );
+            let listed = match fate {
+                Fate::Evict => paths
+                    .as_ref()
+                    .is_ok_and(|(path, _)| self.evictions.contains(path)),
+                Fate::Force { .. } => pod
+                    .metadata
+                    .uid
+                    .as_ref()
+                    .is_some_and(|uid| self.forced.contains(uid)),
+                Fate::LeaveDaemon | Fate::LeaveStatic => continue,
+            };
+            match paths {
+                Ok(paths) if listed => evicted.push((pod, paths)),
+                // Nobody confirmed its eviction, and it holds nothing on the node.
+                _ if finished(pod) => finished_since.push(pod_name(pod)),
+                _ => refused.push(pod_name(pod)),
+            }
         }
-        let evicted: Vec<&Pod> = pods
-            .iter()
-            .filter(|(_, fate)| matches!(fate, Fate::Evict | Fate::Force { .. }))
-            .map(|(pod, _)| pod)
-            .collect();
+        if !refused.is_empty() {
+            return Err(stays(
+                name,
+                format!(
+                    "{} came that the plan did not take: {}; drain the node again to take {}",
+                    counted(refused.len(), "pod"),
+                    refused.join(", "),
+                    them(&refused)
+                ),
+            ));
+        }
+        let mut ended = self.evict_all(&clients, &cx.progress, &evicted).await;
+        tell_left(&mut ended, &finished_since);
+        ended
+    }
+
+    /// Evicts the pods the run took, each with the paths that evict it and
+    /// its own, and waits until they leave the node.
+    async fn evict_all(
+        &self,
+        clients: &Clients,
+        progress: &Progress,
+        evicted: &[(&Pod, (String, String))],
+    ) -> Result<Finished, IpcError> {
+        let target = &self.target;
+        let name = &target.name;
         let total = evicted.len();
         // Listed while the evictions go, so none that goes is missed.
         let mut followed = self
@@ -421,7 +448,7 @@ impl Run {
                 },
             })
             .await
-            .map_err(|error| stays(error.message))?;
+            .map_err(|error| stays(name, error.message))?;
         progress.running(format!(
             "Evicting {} from node {name}",
             counted(total, "pod")
@@ -429,14 +456,11 @@ impl Run {
         // As kubectl's evictPods: one pod's failure stops none of the others,
         // and the failures are told once the rest have gone. A stop sends no
         // more and lets those in flight answer, so it knows what went.
-        let results = join_all(evicted.iter().map(|pod| {
-            let clients = &clients;
-            async move {
-                (
-                    pod.metadata.uid.clone(),
-                    evict(clients, pod, progress).await,
-                )
-            }
+        let results = join_all(evicted.iter().map(|(pod, paths)| async move {
+            (
+                pod.metadata.uid.clone(),
+                evict(clients, pod, paths, progress).await,
+            )
         }))
         .await;
         let uids: HashSet<String> = results
@@ -510,6 +534,34 @@ impl Run {
     }
 }
 
+/// Names at the end of whatever the run ended with the pods that came after
+/// the plan and finished, which it left.
+fn tell_left(ended: &mut Result<Finished, IpcError>, left: &[String]) {
+    if !left.is_empty()
+        && let Ok(Finished::Done(text) | Finished::Stopped { text, .. })
+        | Err(IpcError { message: text, .. }) = ended
+    {
+        text.push_str(&format!(
+            "; {} came after the plan and finished, so Twigo left {}: {}",
+            counted(left.len(), "pod"),
+            them(left),
+            left.join(", ")
+        ));
+    }
+}
+
+fn them(pods: &[String]) -> &'static str {
+    if pods.len() == 1 { "it" } else { "them" }
+}
+
+/// The run's refusal, which leaves the node cordoned.
+fn stays(node: &str, why: String) -> IpcError {
+    IpcError::new(
+        ErrorCode::ActionDrainRefused,
+        format!("Node {node} stays cordoned: {why}"),
+    )
+}
+
 fn pod_name(pod: &Pod) -> String {
     format!(
         "{}/{}",
@@ -518,14 +570,23 @@ fn pod_name(pod: &Pod) -> String {
     )
 }
 
-/// Evicts a pod as kubectl does, asking again while a budget holds it
-/// back: whether it went, a pod gone already among them, or the drain
-/// stopped first.
-async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool, IpcError> {
+/// The path that evicts the pod `name` in `namespace`, and its own.
+fn eviction(namespace: Option<&str>, name: &str) -> Result<(String, String), IpcError> {
+    let object = PODS.resource().object_path(namespace, name)?;
+    Ok((format!("{object}/eviction"), object))
+}
+
+/// Evicts a pod as kubectl does, by the paths that evict it and its own,
+/// asking again while a budget holds it back: whether it went, a pod gone
+/// already among them, or the drain stopped first.
+async fn evict(
+    clients: &Clients,
+    pod: &Pod,
+    (path, object): &(String, String),
+    progress: &Progress,
+) -> Result<bool, IpcError> {
     let namespace = pod.metadata.namespace.as_deref().unwrap_or_default();
     let name = pod.metadata.name.as_deref().unwrap_or_default();
-    let object = PODS.resource().object_path(Some(namespace), name)?;
-    let path = format!("{object}/eviction");
     let eviction = json!({
         "apiVersion": "policy/v1",
         "kind": "Eviction",
@@ -539,7 +600,7 @@ async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool
         }
         let waiting = match clients
             .api
-            .request_text(write(Method::POST, &path, "application/json", &eviction))
+            .request_text(write(Method::POST, path, "application/json", &eviction))
             .await
         {
             Ok(_) => return Ok(true),
@@ -569,7 +630,7 @@ async fn evict(clients: &Clients, pod: &Pod, progress: &Progress) -> Result<bool
         };
         // The budget is checked before the uid, so a new pod of its name
         // holds the eviction back while the pod the drain listed is gone.
-        if went(clients, &object, pod).await {
+        if went(clients, object, pod).await {
             return Ok(true);
         }
         progress.running(format!("{waiting}; asking again in {} s", RETRY.as_secs()));
@@ -604,8 +665,10 @@ fn namespace_terminating(details: Option<&kube::core::response::StatusDetails>) 
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
+    use twigo_ipc::{ErrorCode, IpcError};
 
-    use super::{Fate, fate};
+    use super::{Fate, fate, tell_left};
+    use crate::bus::Finished;
 
     fn pod(metadata: Value, spec: Value, phase: &str) -> k8s_openapi::api::core::v1::Pod {
         serde_json::from_value(json!({
@@ -620,6 +683,38 @@ mod tests {
         json!({ "name": "p", "namespace": "a", "ownerReferences": [{
             "apiVersion": api_version, "kind": kind, "name": "o", "uid": "u", "controller": true,
         }] })
+    }
+
+    #[test]
+    fn a_drain_names_the_pods_it_left_however_it_ended() {
+        let left = ["a/job-1".to_owned(), "a/job-2".to_owned()];
+        let told =
+            "; 2 pods came after the plan and finished, so Twigo left them: a/job-1, a/job-2";
+        let mut done = Ok(Finished::Done("Drained node n".to_owned()));
+        tell_left(&mut done, &left);
+        assert!(
+            matches!(done, Ok(Finished::Done(text)) if text == format!("Drained node n{told}"))
+        );
+        let mut stopped = Ok(Finished::Stopped {
+            text: "Stopped draining node n".to_owned(),
+            failed: Vec::new(),
+        });
+        tell_left(&mut stopped, &left);
+        assert!(matches!(
+            stopped,
+            Ok(Finished::Stopped { text, .. }) if text == format!("Stopped draining node n{told}")
+        ));
+        let mut failed = Err(IpcError::new(
+            ErrorCode::ActionDrainRefused,
+            "Node n stays cordoned",
+        ));
+        tell_left(&mut failed, &left);
+        assert!(
+            matches!(failed, Err(error) if error.message == format!("Node n stays cordoned{told}"))
+        );
+        let mut alone = Ok(Finished::Done("Drained node n".to_owned()));
+        tell_left(&mut alone, &[]);
+        assert!(matches!(alone, Ok(Finished::Done(text)) if text == "Drained node n"));
     }
 
     #[test]

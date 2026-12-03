@@ -13,13 +13,14 @@ test("what is typed reaches Rust as the list's text, so an object past the first
   const real = createMockBackend("ready");
   const texts: unknown[] = [];
   const backend: Backend = {
-    invoke: (command, request) => real.invoke(command, request),
-    subscribe: (command, request, onMessage) => {
-      if (command === "list_subscribe") {
-        texts.push((request as { text: unknown }).text);
+    invoke: (command, request) => {
+      if (command === "list_query") {
+        texts.push((request as { query: { text: unknown } }).query.text);
       }
-      return real.subscribe(command, request, onMessage);
+      return real.invoke(command, request);
     },
+    subscribe: (command, request, onMessage) =>
+      real.subscribe(command, request, onMessage),
   };
   const workbench = await testWorkbench("ready", backend);
   const source = comparisons(workbench, URI, true);
@@ -36,6 +37,13 @@ test("what is typed reaches Rust as the list's text, so an object past the first
   expect(payments.length).toBeGreaterThan(0);
   expect(payments.every(({ id }) => id.includes("/payments/"))).toBe(true);
   expect(payments[0]?.matches).toEqual([{ start: 0, end: 8 }]);
+});
+
+test("what is typed matches names alone, so a 1 is not every pod that is 1/1 ready", async () => {
+  const workbench = await testWorkbench("ready");
+  const found = rows(await comparisons(workbench, URI, true)("1"));
+  expect(found.length).toBeGreaterThan(0);
+  expect(found.every(({ label }) => label.includes("1"))).toBe(true);
 });
 
 const POD = "twigo://prod-eu/object//v1/pods/default/source";
@@ -120,13 +128,16 @@ test("it searches every namespace of the kind, not the ones selected for the lis
   const real = createMockBackend("ready");
   const asked: unknown[] = [];
   const backend: Backend = {
-    invoke: (command, request) => real.invoke(command, request),
-    subscribe: (command, request, onMessage) => {
-      if (command === "list_subscribe") {
-        asked.push((request as { namespaces: unknown }).namespaces);
+    invoke: (command, request) => {
+      if (command === "list_query") {
+        asked.push(
+          (request as { query: { namespaces: unknown } }).query.namespaces,
+        );
       }
-      return real.subscribe(command, request, onMessage);
+      return real.invoke(command, request);
     },
+    subscribe: (command, request, onMessage) =>
+      real.subscribe(command, request, onMessage),
   };
   const workbench = await testWorkbench("ready", backend);
   workbench.spaces.update("prod-eu", (state) => ({

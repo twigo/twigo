@@ -617,13 +617,22 @@ A row's meta-lite (`Meta`) is 128 bytes and the row (`Row`) 144, held by const a
 ### 3.4 Query views: Rust sorts, filters and windows
 
 The frontend never holds the full list.
-A subscription carries a `ListQuery { space, gvr, namespaced, namespaces, labelSelector, fieldSelector, owners, text, columns, sort, countBy, groupBy, values }`.
+A subscription carries a `ListQuery { space, gvr, namespaced, namespaces, labelSelector, fieldSelector, owners, text, nameOnly, columns, sort, countBy, groupBy, values }`.
 The field selector goes to the server with the list's requests, as a node's pods need; `owners` keeps the rows whose controller reference names one of its uids, an empty set none, after the labels and before the text and the counts, as a workload's pods are its ReplicaSets'.
 `namespaced` comes from discovery, which the webview holds already, so a list subscribes once its space's resources are known: Rust needs the scope for the request's path and for the Namespace column, which a cluster-scoped kind never has.
 The webview then sends `setWindow(start, end)` as the user scrolls, covering the visible rows plus about two screens of overscan.
 The view part of the query, `text`, `columns`, `sort`, `countBy`, `groupBy` and `values`, changes in place: the webview sends `setView` with the new fields and a number it counts up from 1, and each batch says in `view` the number of the last change the list had taken when it built the batch, 0 before any.
 The webview keeps the rows on screen until the first batch that names its change, as the first batch of the new order.
-Anything else in the query, the space, the resource, the namespaces, the selectors and the owners, is a new subscription.
+Anything else in the query, the space, the resource, the namespaces, the selectors, the owners and `nameOnly`, is a new subscription.
+
+A caller that needs the first rows of a query once, with no list to keep, sends `list_query { query, rows }` and gets one answer: the total, the columns, the first `rows` rows in the query's order, the counts, the status and the parts, as a batch holds them, with no channel, acknowledgement or window.
+A `groupBy` orders the rows by group, as a list does, and leaves out those of its collapsed groups.
+The core subscribes through the hub, so a warm upstream answers at once and a cold one lingers for the list the person opens next, and puts the rows through the query view a list's batcher uses, which reads them in order for a range (`QueryView::ordered`), so the rules of filtering and sorting stay in one place.
+It waits until every part has listed or been refused, 3 s at most from the call, its clients and the review of the person's access included, answers with what it holds then, and ends its subscription with the answer.
+A list that has not connected when the 3 s run out, as when the review of more than four namespaces is still under way, answers `connecting` with no rows and one part with nothing unready, as a list waiting for its clients shows.
+A refused list is the answer's status, as it is a batch's; a command error, a text that is no regex or a space that is not known, is the command's.
+It joins no metrics, since a sample would take a poll and a row without one would put a sort by CPU or Memory in an order that means nothing: its answer has no CPU and Memory columns, and a sort by either is by Name.
+Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscribes.
 
 - Rust keeps an incremental ordered index per query view, indexset's two-level B-tree with a Fenwick tree over its nodes: a change finds its place in O(log n) and shifts at most a node of 1,024 entries, and one that fills or empties a node rebuilds the Fenwick tree, O(n/1,024).
   - Cells carry their column type, but many core columns are formatted strings: Pod Ready `1/2`, Restarts `3 (5m ago)`, Age.
@@ -643,7 +652,7 @@ Anything else in the query, the space, the resource, the namespaces, the selecto
   A channel hands its messages to the webview in the order they were sent, since each carries the index it was sent with ([`Channel::send`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/channel.rs#L284), [`Channel`](https://github.com/tauri-apps/tauri/blob/%40tauri-apps/api-v2.12.5/packages/api/src/core.ts#L129-L176)), so a batch of an older view never reaches the list's snapshot after a newer one's, and the webview keeps no guard of its own.
 - Each reader of a row store has a feed of the keys changed since it last read, coalesced, and a key added since then and deleted again leaves it, so it holds no more keys than the reader held and the store holds, however long the reader waits.
   A flush drains it, updates the index row by row and computes what changed **inside the window**; a relist, new columns, new upstreams or a part that starts or stops showing send every row again.
-- Text filter on the columns the table shows, Name always among them: a substring in any case of ASCII letters; `!` before it keeps the rows without one; `/…/` is a case-insensitive regex, and `!/…/` its negation.
+- Text filter on the columns the table shows, Name always among them, or on Name alone where the query says `nameOnly`, whatever its `columns` choose: a substring in any case of ASCII letters; `!` before it keeps the rows without one; `/…/` is a case-insensitive regex, and `!/…/` its negation.
   Until the closing slash the text stays a substring, so typing a regex never turns the list into an error; a closed regex that does not parse is refused.
   In a column that prints a duration the filter reads no age, since the age on screen is no longer the one printed: it reads a pod's Restarts by its count, and nothing of a cell that is only a duration; counts and groups by value read the text as printed.
   Fuzzy matching belongs to Quick Access (4.5), not to tables.
@@ -1168,7 +1177,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - A row's details in a Helm list are the same page as an inspector, opened once the selection rests on the row.
   - Commands: Show Helm Releases (the palette, the Go menu and `:helm`), Open Release, Copy Name, Copy helm Command (`helm status`, `get values`, `get manifest` or `history` for the view shown, with `--namespace` and `--kube-context`; none for the chart's defaults, which no command prints), Open Revision and the comparisons.
 - **Compare with….**
-  The picker offers the editor's own kind first, from every namespace and not the ones the lists have selected, and asks Rust for it with the text typed, as the pod search of quick access does, so an object past the first rows is found by its name; the objects the space opened lately, of any kind, follow.
+  The picker offers the editor's own kind first, from every namespace and not the ones the lists have selected, and asks Rust for its first rows with `list_query` (3.4) and the text typed, as the pod search of quick access does, so an object past the first rows is found by its name; the objects the space opened lately, of any kind, follow.
   Where the cluster refuses the list of all namespaces (a person who may not list namespaces, or may list the kind in none, 3.2), it falls back to the selected namespaces and the object's own, which give the rows of those that may be listed, and says so, naming the namespaces that may not.
   Forbidden in all of them, it says that.
 - **An address and its space.**
@@ -1456,9 +1465,10 @@ Extensions add commands, not prefixes.
   Where the person takes one row at a time `aria-selected` is on the cursor's row, selection following focus as the [APG's listbox pattern](https://www.w3.org/WAI/ARIA/apg/patterns/listbox/) describes it.
 - **Rows are data** (`QuickPickItem`) that the widget draws alike for every provider: the kind's icon or a space's tile, the label with what matched the filter bold in the brand colour, a description such as the namespace in support, a state only when it is abnormal as its dot and its words in its tone, the kind at the end in quiet, and keys.
   A row that opens something in another space leads with that space's tile, as a `:` list does whose `@` names another space's context (4.2).
-  Filters match as Sublime Text does (fuzzysort), so a row's highlight is what its score came from; the pods of the no-prefix provider are filtered in Rust by substring, and highlight that.
+  Filters match as Sublime Text does (fuzzysort), so a row's highlight is what its score came from; the pods of the no-prefix provider are the first rows of a `list_query` (3.4) of the space's namespaces by the text typed, filtered in Rust by substring of the name alone (`nameOnly`), so that a `1` is not every pod that is `1/1` ready, and highlight that.
 - **Recent first.**
   The no-prefix provider shows the space's recently opened editors that match under Recent, each with its kind and namespace, then the pods; `workbench.recent` keeps them per space (4.8).
+  Where Rust refuses the pods' query, as for a text that is no regex, the recent editors stay and a row that cannot be chosen under Pods says why, with the error's code.
 - **A footer of keys**: ↑↓ move, ↵ the provider's verb (Open, Run, Switch), and ⌘↵ open to the side where the provider can, which opens the editor in a new group to the right of the active one.
   Each is the binding of a `quickInput.*` command, so a key the user binds shows there.
   On the empty prefix the footer adds the prefixes whose providers name themselves for it (`>` Commands, `:` Lists, `?` Help), so a new provider shows up by registering.
@@ -2232,6 +2242,9 @@ interface Command extends CommandDescriptor {
   - A Reveal shows one Secret's value or one place of the revision an open Helm release shows (3.6).
   - The webview draws the friction and runs the plan by its id through `command_execute`, with what proves the friction was met: the name typed, the countdown passed.
     Rust checks the proof, the policy for a change of protection or a start over and the bus for any other command, runs a plan once, only from the page that made it and on the cluster it was planned for, refuses it when the mode now asks for more, and decides on the policy again; the run gets its clients from the bus, refused once the context reaches another cluster, and the gate checks each request as it goes out.
+    The UI writes only through a plan's run: its own clients refuse every write and exec, and a run's pass only the writes its plan listed, under the mode (6.4), so a run that sends one its plan did not show is refused and the cluster receives nothing.
+    A drain therefore evicts no pod that came on its node after its plan: one still running stops it, the node cordoned, with the pods named and the way on, a drain planned again, and one that has finished it leaves and names in its result, as it holds nothing on the node.
+    The one exception is an apply preview's dry run that the gate takes for a write (6.4).
   - `command_cancel` drops a plan, or stops a run where stopping leaves what it sent standing, as the wait for a deleted object to go.
   - Args are resource references (`ResourceRef`), never full objects.
     What a command still needs is asked in quick access, as VS Code's input box: scale's replicas, prefilled with what the row says.
@@ -2630,7 +2643,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     A request whose provider has no other credential goes unretried.
   - A token or basic auth in the entry wins over the provider, as in client-go.
   - The oidc tokens do not count in the fingerprint (6.3), so a refresh rebuilds no client.
-- **Client certificates and token files** work through kube.
+- **Client certificates and token files** work through kube, whose auth layer a context's clients build once for every actor's, so they share one cache of a token file, which kube reads again at the first request 50 s or more after its last read and keeps when the file is gone ([`TokenFile`](https://github.com/kube-rs/kube/blob/5.2.0/kube-client/src/client/auth/mod.rs#L118-L160)).
 
 ### 6.3 Transport
 
@@ -2689,8 +2702,9 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     An admin can still point the APIService of one of them at a service, as kube-apiserver registers them to sync once at its start ([`apiServicesToRegister`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/pkg/controlplane/apiserver/aggregator.go#L355-L384)) and its controller leaves one that it synced, or one without its label, as an admin left it ([`checkAPIService`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kube-aggregator/pkg/controllers/autoregister/autoregister_controller.go#L241-L264)); that is a deliberate act, and the policy, as the proxy, guards against accidents, not against deliberate acts.
     Reading them instead would cost a person whose RBAC cannot read APIServices the preview of every edit of a Deployment, a Job or an Ingress in `read-only`.
     What a read says is kept 5 minutes of the wall clock by context, the connection the reading clients were built for, and group-version, in the policy (`twigo_policy::Served`), where the gate and the approval broker find the same answer.
-    The gate decides synchronously and reads only what is kept: whatever sends a dry run outside kube-apiserver's own groups, the apply preview, the broker and the proxy, has the actor's clients read the APIService first (`ActorClients::attributes`), with a `GET`, a read that waits on nothing, so no request leaves as a dry run before the answer is known and no read goes round through itself; one whose answer lapsed meanwhile goes as a write.
-    In `read-write`, and for the UI in `guarded`, the apply preview's dry run to a group another server serves goes out all the same, as the write the mode lets through, so a server that ignored `dryRun` would apply the edit at the preview.
+    The gate decides synchronously and reads only what is kept: whatever sends a dry run outside kube-apiserver's own groups, the apply preview, the broker and the proxy, has the actor's clients read the APIService first (`Clients::attributes`), with a `GET`, a read that waits on nothing, so no request leaves as a dry run before the answer is known and no read goes round through itself; one whose answer lapsed meanwhile goes as a write.
+    In `read-write`, and for the UI in `guarded`, the apply preview's dry run to a group another server serves goes out all the same, as the write the mode lets through, so a server that ignored `dryRun` would apply the edit at the preview: the bus gives the preview clients whose gate passes that one dry run of the object's `PATCH`, and not the `PATCH` without `dryRun`, as it gives a run its plan's (`Bus::previewing`): the one write of the UI that no plan lists.
+    It gives them for every group outside kube-apiserver's own, whatever answer the preview read, so the dry run goes whether the gate takes it for a dry run or, the answer having lapsed or changed meanwhile, for a write; in `read-only` and a context nobody marked it goes only while the answer kept says kube-apiserver serves the group itself, and the gate refuses it as a write once that lapsed.
   - write: every other POST, PUT, PATCH, DELETE;
   - secret-read: GET, LIST or WATCH of `secrets`, and a dry run of a write to them, which is answered with what it would store.
     Only a Table with `includeObject=None` and no plain JSON fallback escapes it, and only every range of `Accept` read as `goautoneg` reads it.
@@ -2708,12 +2722,16 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   A write to `secrets` also needs what reading one needs, since its answer is the stored Secret and an empty patch changes nothing: the UI and terminals read Secrets, so this binds only a principal that may not, which brings the rule with it.
 
   The mode allows or blocks every other class.
-  In `guarded` the UI's writes and exec pass, since its commands confirm above the layer and the command bus checks that they did (5.1); anyone else's pass only with an approval the broker attached to the request (below).
+  The UI's writes and exec pass in no mode by themselves: the UI sends one only as a command's plan runs (5.1), with the clients the bus gives the run (`Clients::planned`), whose gate passes exactly the writes the plan listed, each by its verb, decoded path, class and whether it is a dry run as a "once" approval covers it (below), and then only as the mode lets it, rechecked above the socket.
+  The one exception is the apply preview's dry run above, which its clients pass alone in the same way.
+  Any other write or exec of the UI is refused as `unplanned`: the audit log records a refused write as any other, and a refused exec not at all, as it records no exec of the UI.
+  In `guarded` a plan's writes pass, since its command confirmed above the layer and the command bus checks that it did (5.1); anyone else's pass only with an approval the broker attached to the request (below).
   Confirmations, typed context names and diffs belong to the commands above the layer, because at the HTTP level a scale is one PATCH and a drain is many requests.
 
 - **Actors.**
   Each actor, the UI and a terminal, and later `helm`, an MCP client, an extension and an agent session, gets its own two kube clients, which carry its policy layer over the context's two shared hyper-util clients and the context's stream counter (3.2).
-  The hub, commands and discovery use the UI's.
+  Every actor's are one type, `twigo_kube::client::Clients`: `Clients::actor` makes another actor's from any of them, with the build and cluster of the clients it came from, and each takes its streams and sessions in its own actor's share of the budget.
+  The hub, commands' plans and discovery use the UI's, and a plan's run the UI's for its plan's writes (`Clients::planned`).
   A hyper-util client clone shares its pool, so every actor uses the same HTTP/2 connection, and the layer knows who is asking without per-call plumbing.
   Each request of an actor's clients carries `User-Agent: twigo/<version> (<actor>)`, the actor as the audit log names it, so the cluster's own audit log tells Twigo's requests, and whose they are, from another client's: neither kube nor hyper sets one (kube-client 5.1.0, hyper 1.12.0, hyper-util 0.1.21).
 - **Child processes go through a policy proxy.**
@@ -2726,7 +2744,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     `<id>` is `[a-z0-9]+`, from the context's name and its connection, so kubectl's discovery cache, a directory per server URL, never answers for another context or for another cluster the name moves to ([`computeDiscoverCacheDir`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/cli-runtime/pkg/genericclioptions/config_flags.go#L514-L522)).
   - A token is 32 random bytes, one per process and context, kept only by its SHA-256 digest.
     It maps to the process, its context and the context's connection when it was given, the page that may ask, and the process's label; nothing writes it to stderr or the audit log.
-    Its actor is the terminal: `Core::proxy_process`, which only a page's terminal calls and the app cannot reach, takes a terminal's label and page, and the core gives no other actor a kubeconfig, as the gate lets the UI's writes through `guarded` unasked; `helm` and agents get one when they come, Twigo's MCP tools never, as they read Secrets on the premise that they return only keys and sizes, nor an extension, which reaches clusters through `host-kube`.
+    Its actor is the terminal: `Core::proxy_process`, which only a page's terminal calls and the app cannot reach, takes a terminal's label and page, and the core gives no other actor a kubeconfig, as the UI's gate is for the core's own requests and lets a write through only for a plan a person confirmed, or the apply preview's dry run that it takes for one; `helm` and agents get one when they come, Twigo's MCP tools never, as they read Secrets on the premise that they return only keys and sizes, nor an extension, which reaches clusters through `host-kube`.
   - What a request meets, in order: a `Host` other than the endpoint's or any `Origin`, `403`, as kubectl proxy guards against DNS rebinding; no token, an unknown one or another context's path prefix, `401`; an empty, `.` or `..` segment, `400`; a context that names another cluster than when the token was given, `403`, so a token never reaches the new one; an `Upgrade` header on anything but an upgrade (below), `400`; then the gate's decision.
     Every refusal is a Kubernetes `Status` whose message starts with `Twigo: `, in the gate's words where the gate refused, which kubectl prints.
     Nothing goes out once the process's handle has dropped: every send races the process's end, the read of the APIService that says whether a dry run is one and the reads an ask makes to show what a request would do included, so a request accepted before it, its body still coming or its ask answered at that moment, gets a `403` instead of the server's answer, and no ask is shown for a process that has ended.
@@ -2747,9 +2765,9 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
   - **Other processes in `guarded` contexts** (terminals, and unconfirmed actions and agents once they come): writes and exec-class requests go to the approval broker (`crates/twigo-core/src/approvals.rs`).
     - The proxy asks the gate first with no approval, only to know whether to ask; the request then meets the gate with the approval the broker attached, a `twigo_policy::Approval` request extension, which the gate reads with the attributes at the top and keeps for the recheck above the socket, so a relock still stops an approved request that waited.
       For a terminal every request the gate refuses for want of an approval is one an approval of exactly that request lets through; a principal whose requests no approval can let through brings that refusal, a `403` at once with no ask, with it ([decision](decisions/policy-names-what-exists.md)).
-    - An approval names its context and covers either exactly the verb, decoded path and class the person saw ("once", a pod's exec, attach or port-forward by its `get` or its `create` alike), or every write and exec of that process on that context until a wall-clock time, deletes and a pod's evictions excepted ("for 15 minutes").
-      Only a terminal's process asks, so an approval names no actor: the gate consults one only in a terminal's arm of its decision, where the UI's arm passes without it.
-      `read-only` refuses whatever approval a request carries, and `read-write` needs none.
+    - An approval names its context and covers either exactly the verb, decoded path and class the person saw, and whether it was a dry run ("once", a pod's exec, attach or port-forward by its `get` or its `create` alike), or every write and exec of that process on that context until a wall-clock time, deletes and a pod's evictions excepted ("for 15 minutes").
+      Only a terminal's process asks, so an approval names no actor: in a terminal's arm of the gate's decision one lets a request through `guarded`, while in the UI's arm the approvals the policy mints for a run's clients, one "once" per write of its plan (`Steward::planned`), only say that a plan listed the request, or for an apply preview's clients that the request is its dry run, and the mode still decides.
+      `read-only` refuses whatever approval a request carries, and a terminal's request in `read-write` needs none.
     - The ask goes to the page the token names, which follows asks with `approvals_watch`; where that page follows none or has ended the answer is deny, so an ask never shows in the window's next page.
       It shows the verb, the target, the client's `Kubectl-Command`, whom `--as` acts as, and what the request would do: a dry run of the same request through the same actor's clients against the live object for a write of a resource itself, a Secret's values masked and none of the server's words about it shown, as a refusal of a patch quotes the patched Secret whole, but only where the gate takes it for a dry run, in a group-version kube-apiserver serves itself, as an aggregated server that ignored `dryRun` would perform the write before the person answers; elsewhere the ask says that another server serves the group, or that Twigo could not read whether one does.
       A ConfigMap that holds a Helm release, as the body, the live object or the dry run's answer says, is shown as a Secret is: its `release` masked on both sides, and neither the server's words nor the body sent, as a refusal of a patch quotes the patched ConfigMap whole.
@@ -2758,7 +2776,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
       Given, it also lets through the process's other asks on the context that are still waiting, each withdrawn from its page and noted `lasting`, and its requests whose ask is still reading what to show, but a delete's, which waits on.
     - One answer covers a request's repeats for 15 s of the wall clock, by token, method, path, query, body, every `Impersonate-*` header and `Content-Type`, and whether it upgrades: kubectl repeats a write after each `429`, and a refused exec, attach or port-forward of a pod, its WebSocket `GET`, over SPDY as a `POST`, so for those alone a `GET` and a `POST` are one.
       The same bytes acting as someone else, or read as another kind of patch, are another request, which asks again.
-      A denial covers every repeat; "once" covers only a repeat of the verb, decoded path and class it was answered for, the `GET` and `POST` of a pod's stream as one, and one request at a time.
+      A denial covers every repeat; "once" covers only a repeat of the verb, decoded path and class it was answered for, dry run or not as it was, the `GET` and `POST` of a pod's stream as one, and one request at a time.
       A request takes it as it is sent and gives it back only when it reached no server: after the proxy's own `429`, or a pod's stream answered other than `101`, as nothing of it runs before the kubelet's `101` ([`ServeExec`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/cri-streaming/pkg/streaming/remotecommand/exec.go#L40-L48)); a proxy's answer came from its backend, and a request whose client went may have reached the server, so neither gives it back.
     - An ask is withdrawn when its request goes, as when kubectl is killed, when the process's handle drops, and when the context's access changes so that the ask no longer fits the request, which then meets the gate anew: it goes, is refused, or asks again.
       When its page ends, by a reload or the window closing, it is denied, and nothing is sent to the page that went.
@@ -2852,7 +2870,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 - **Every blocked request** returns a typed `permissions` error with the mode and its source, and the UI shows which rule blocked it.
 - **The audit log** is `audit.jsonl` in the app-data directory, mode 0600, a JSON line per event, which its `event` names:
   - `request`: a request the gate sends, just above the socket, or stops, with the actor, the context, its mode, the request's class and why it was stopped; a retry below the gate is noted again.
-    Of an actor other than the UI it notes every class but a read: dry runs, writes, reads of a Secret, forwards and execs; of the UI, its writes, since the command bus notes what a person confirmed.
+    Of an actor other than the UI it notes every class but a read: dry runs, writes, reads of a Secret, forwards and execs; of the UI, its writes, since the command bus notes what a person confirmed, one that no plan listed stopped as `unplanned`.
     The policy proxy notes, as the gate would, a request it stops itself on the policy's word before the request meets the gate: one its mode refuses or no answer can allow, one the person denied or no page could ask about (`noApproval`, or `unmarked` where the ask was what its context is, beside the ask's `approval` line), and one whose context names another cluster now (`read-only`, `mode`).
     A request whose unmarked ask a type answered meets the gate anew: the gate notes it as it goes, the proxy as the new mode refuses it, and an ask that `guarded` raises for it ends as any other.
     A request the proxy lets on meets the gate, which notes it, and one it refuses for another reason, a token, a `Host`, a path or a body's size, is no request the policy stopped and has no line.

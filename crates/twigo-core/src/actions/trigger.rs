@@ -7,9 +7,10 @@ use http::Method;
 use serde_json::{Map, Value, json};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_kinds::{CRON_JOBS, JOBS, Scope};
+use twigo_policy::Attributes;
 use twigo_policy::friction::Risk;
 
-use super::{Target, attributes, get, write};
+use super::{Target, get, write};
 use crate::Core;
 use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 
@@ -31,7 +32,7 @@ pub(crate) async fn trigger(
     let target = Target::in_context(core.context(space)?, cronjobs, Some(namespace), name)?;
     let namespace = target.namespace.clone().expect("a CronJob is namespaced");
     let jobs = JOBS.resource().path(&Scope::Namespace(namespace.clone()));
-    let create = attributes(Method::POST, &jobs);
+    let create = Attributes::request(Method::POST, &jobs);
     let job = job_name(&target.name);
     let named = format!("cronjobs/{} in {namespace}, job {job}", target.name);
     cx.authorize(

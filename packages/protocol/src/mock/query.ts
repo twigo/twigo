@@ -79,7 +79,8 @@ export function compileQuery(
       : undefined;
   const textColumns = columns.flatMap((column, at) =>
     !isMetric(column) &&
-    (column.name === NAME || (chosen(column.name) ?? column.priority === 0))
+    (column.name === NAME ||
+      (!query.nameOnly && (chosen(column.name) ?? column.priority === 0)))
       ? [at]
       : [],
   );

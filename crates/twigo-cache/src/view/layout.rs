@@ -32,6 +32,7 @@ pub struct Spec {
     namespace_column: bool,
     pub(super) labels: Option<Selector>,
     pub(super) owners: Option<HashSet<String>>,
+    name_only: bool,
     pub(super) shape: Shape,
     pub(super) metrics: Option<Kind>,
     /// The list reads all namespaces from the cluster-wide upstream, so the
@@ -55,6 +56,7 @@ impl Spec {
                 .owners
                 .as_ref()
                 .map(|uids| uids.iter().cloned().collect()),
+            name_only: query.name_only,
             shape: Shape::parse(
                 query.text.as_deref(),
                 query.columns.as_ref(),
@@ -226,11 +228,12 @@ impl Layout {
             .filter(|(at, column)| {
                 !matches!(sources[*at], Source::Metric(_))
                     && (column.name == NAME
-                        || shape
-                            .choices
-                            .as_ref()
-                            .and_then(|choices| choices.get(&column.name).copied())
-                            .unwrap_or(column.priority == 0))
+                        || (!spec.name_only
+                            && shape
+                                .choices
+                                .as_ref()
+                                .and_then(|choices| choices.get(&column.name).copied())
+                                .unwrap_or(column.priority == 0)))
             })
             .map(|(at, _)| at)
             .collect();

@@ -10,11 +10,12 @@ use http::{Request, Response};
 use http_body_util::Full;
 use jiff::SignedDuration;
 use tokio::sync::Notify;
-use twigo_ipc::{BlockReason, ErrorKind, Mode, ModeSource, RequestClass};
+use twigo_ipc::{BlockReason, ErrorCode, ErrorKind, Mode, ModeSource, RequestClass};
 use twigo_policy::{Audit, Metadata, Policy, PolicyFile, Protection};
 
 use super::*;
 use crate::errors;
+use crate::testing::planned;
 
 #[derive(Clone, Default)]
 struct Server {
@@ -81,12 +82,14 @@ async fn send(client: &Client, method: &str, uri: &str) -> Result<String, kube::
 }
 
 const CONFIGMAPS: &str = "/api/v1/namespaces/a/configmaps";
+const EXEC: &str = "/api/v1/namespaces/a/pods/p/exec";
 
 #[tokio::test]
 async fn a_write_in_a_read_only_context_never_reaches_the_server() {
     let server = Server::default();
     let policy = in_mode(Mode::ReadOnly);
     let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
+    let clients = planned(&clients, &policy, &[("POST", CONFIGMAPS), ("POST", EXEC)]);
     let usage = clients.usage();
 
     let refused = send(&clients.api, "POST", CONFIGMAPS).await.unwrap_err();
@@ -103,8 +106,7 @@ async fn a_write_in_a_read_only_context_never_reaches_the_server() {
     assert_eq!(blocked.verb, "create");
     assert_eq!(blocked.target, "configmaps in a");
 
-    let exec = "/api/v1/namespaces/a/pods/p/exec";
-    let refused = send(&clients.sessions, "POST", exec).await.unwrap_err();
+    let refused = send(&clients.sessions, "POST", EXEC).await.unwrap_err();
     assert_eq!(errors::request(&refused).kind, ErrorKind::Permissions);
     assert_eq!(server.seen(), Vec::<String>::new());
 }
@@ -146,7 +148,7 @@ async fn wait_for_a_stream(
     };
     server.reached("GET /hold").await;
     let write = {
-        let api = clients.api.clone();
+        let api = planned(&clients, &policy, &[("POST", CONFIGMAPS)]).api;
         tokio::spawn(async move { send(&api, "POST", CONFIGMAPS).await })
     };
     let mut usage = clients.usage();
@@ -216,6 +218,7 @@ async fn a_mode_set_after_the_clients_were_built_holds_for_them() {
     let server = Server::default();
     let policy = Policy::open();
     let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
+    let clients = planned(&clients, &policy, &[("POST", CONFIGMAPS)]);
     send(&clients.api, "POST", CONFIGMAPS).await.unwrap();
     policy.set_mode("c", Some(Mode::ReadOnly)).unwrap();
     assert!(send(&clients.api, "POST", CONFIGMAPS).await.is_err());
@@ -228,6 +231,7 @@ async fn a_context_s_mode_stays_with_that_context() {
     let policy = Policy::open();
     policy.set_mode("other", Some(Mode::ReadOnly)).unwrap();
     let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
+    let clients = planned(&clients, &policy, &[("POST", CONFIGMAPS)]);
     send(&clients.api, "POST", CONFIGMAPS).await.unwrap();
 }
 
@@ -241,15 +245,15 @@ async fn each_actor_has_its_own_clients_with_its_own_answers_over_the_same_budge
         ..Budgets::default()
     };
     let clients = server.clients(budgets, policy.gate("c", Actor::Ui));
-    let terminal = clients.actor(Actor::Terminal).unwrap();
+    let terminal = clients.actor(Actor::Terminal);
 
     let refused = send(&terminal.api, "POST", CONFIGMAPS).await.unwrap_err();
     let blocked = errors::request(&refused).blocked.unwrap();
     assert_eq!(blocked.reason, BlockReason::NoApproval);
-    let exec = "/api/v1/namespaces/a/pods/p/exec";
-    assert!(send(&terminal.sessions, "POST", exec).await.is_err());
+    assert!(send(&terminal.sessions, "POST", EXEC).await.is_err());
     assert_eq!(server.seen(), Vec::<String>::new());
-    send(&clients.api, "POST", CONFIGMAPS).await.unwrap();
+    let run = planned(&clients, &policy, &[("POST", CONFIGMAPS)]);
+    send(&run.api, "POST", CONFIGMAPS).await.unwrap();
 
     let holder = {
         let api = terminal.api.clone();
@@ -283,6 +287,22 @@ async fn each_actor_has_its_own_clients_with_its_own_answers_over_the_same_budge
 }
 
 #[tokio::test]
+async fn another_actor_s_clients_made_from_a_run_s_pass_none_of_its_plan_s_writes() {
+    let server = Server::default();
+    let policy = in_mode(Mode::Guarded);
+    let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
+    let run = planned(&clients, &policy, &[("POST", CONFIGMAPS)]);
+    let terminal = run.actor(Actor::Terminal);
+
+    let refused = send(&terminal.api, "POST", CONFIGMAPS).await.unwrap_err();
+    let blocked = errors::request(&refused).blocked.unwrap();
+    assert_eq!(blocked.reason, BlockReason::NoApproval);
+    assert_eq!(server.seen(), Vec::<String>::new());
+    send(&run.api, "POST", CONFIGMAPS).await.unwrap();
+    assert_eq!(server.seen(), [format!("POST {CONFIGMAPS}")]);
+}
+
+#[tokio::test]
 async fn the_sessions_budget_is_shared_by_every_actor() {
     let server = Server::default();
     let budgets = Budgets {
@@ -290,11 +310,12 @@ async fn the_sessions_budget_is_shared_by_every_actor() {
         ..Budgets::default()
     };
     let clients = server.clients(budgets, Policy::open().gate("c", Actor::Ui));
-    let held = clients.admit_session(Actor::Ui, None).await;
-    assert!(clients.try_admit(Class::Session, Actor::Terminal).is_none());
+    let terminal = clients.actor(Actor::Terminal);
+    let held = clients.admit_session(None).await;
+    assert!(terminal.try_admit(Class::Session).is_none());
     assert_eq!(clients.usage().borrow().sessions.held, 1);
     drop(held);
-    assert!(clients.try_admit(Class::Session, Actor::Terminal).is_some());
+    assert!(terminal.try_admit(Class::Session).is_some());
 }
 
 #[tokio::test]
@@ -303,8 +324,17 @@ async fn the_audit_log_has_what_the_gate_sent_or_stopped_but_reads_and_the_ui_s_
     let path = dir.path().join("audit.jsonl");
     let policy = audited(Mode::ReadWrite, Audit::open(&path));
     let server = Server::default();
-    let ui = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
-    let terminal = ui.actor(Actor::Terminal).unwrap();
+    let unplanned = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
+    let terminal = unplanned.actor(Actor::Terminal);
+    let ui = planned(
+        &unplanned,
+        &policy,
+        &[
+            ("POST", CONFIGMAPS),
+            ("POST", EXEC),
+            ("DELETE", "/api/v1/namespaces/a/configmaps/m"),
+        ],
+    );
     let each_class = [
         ("GET", CONFIGMAPS),
         ("POST", "/api/v1/namespaces/a/configmaps?dryRun=All"),
@@ -326,6 +356,14 @@ async fn the_audit_log_has_what_the_gate_sent_or_stopped_but_reads_and_the_ui_s_
             .unwrap();
         api.request_text(body).await.unwrap();
     }
+    let seen = server.seen();
+    for (client, uri) in [(&unplanned.api, CONFIGMAPS), (&unplanned.sessions, EXEC)] {
+        let refused = errors::request(&send(client, "POST", uri).await.unwrap_err());
+        assert_eq!(refused.code, ErrorCode::PolicyBlocked, "{uri}");
+        let reason = refused.blocked.unwrap().reason;
+        assert_eq!(reason, BlockReason::Unplanned, "{uri}");
+    }
+    assert_eq!(server.seen(), seen);
     policy.set_mode("c", Some(Mode::ReadOnly)).unwrap();
     for (api, sessions) in [(&ui.api, &ui.sessions), (&terminal.api, &terminal.sessions)] {
         send(api, "DELETE", "/api/v1/namespaces/a/configmaps/m")
@@ -405,6 +443,14 @@ async fn the_audit_log_has_what_the_gate_sent_or_stopped_but_reads_and_the_ui_s_
                 "write",
                 "read-write",
                 null
+            ),
+            line(
+                "ui",
+                "create",
+                "configmaps in a",
+                "write",
+                "read-write",
+                "unplanned".into()
             ),
             line(
                 "ui",

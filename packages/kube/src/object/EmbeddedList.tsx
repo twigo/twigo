@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import {
   isRefused,
+  listQuery,
   showsRows,
   type EmbeddedList as Spec,
-  type ListQuery,
   type ObjectRef,
   type Row,
 } from "@twigo/protocol";
@@ -98,21 +98,16 @@ function Embedded({
   const sort = states.sort(kind, id);
   const widths = states.widths(kind, id);
   const [selected, setSelected] = useState<string>();
-  const query: ListQuery = {
+  const query = listQuery({
     space,
     gvr,
     namespaced: list.namespaced,
     namespaces: list.namespace === null ? [] : [list.namespace],
-    labelSelector: null,
     fieldSelector: list.fieldSelector,
     owners: list.owners,
-    text: null,
-    columns: null,
     sort,
-    countBy: countBy ?? null,
-    groupBy: null,
-    values: null,
-  };
+    countBy,
+  });
   const visible = useVisible();
   const { snapshot, flash, setWindow, setMetrics } = useListView(
     backend,

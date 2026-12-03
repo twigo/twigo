@@ -599,6 +599,38 @@
           }
         },
         {
+          "name": "name only reads Name, not Ready or Restarts, whose text holds the same digit",
+          "query": {
+            "text": "1",
+            "nameOnly": true
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "name only holds against a column the user shows",
+          "query": {
+            "text": "10.0.2",
+            "nameOnly": true,
+            "columns": {
+              "IP": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
           "name": "under one namespace there is no Namespace column to match",
           "query": {
             "namespaces": ["alpha"],

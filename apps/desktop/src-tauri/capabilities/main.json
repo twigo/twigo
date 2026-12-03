@@ -31,6 +31,7 @@
     "allow-context-auth-watch",
     "allow-resources-watch",
     "allow-list-subscribe",
+    "allow-list-query",
     "allow-list-set-window",
     "allow-list-set-view",
     "allow-list-ack",

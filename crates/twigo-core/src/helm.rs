@@ -62,6 +62,7 @@ pub(crate) async fn list(
             field_selector: None,
             owners: None,
             text: query.text,
+            name_only: false,
             columns: query.columns,
             sort: query.sort,
             count_by: query.count_by,

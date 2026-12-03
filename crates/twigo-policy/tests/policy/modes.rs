@@ -57,6 +57,11 @@ fn posted() -> http::Request<()> {
         .unwrap()
 }
 
+fn planned(policy: &Arc<Policy>, context: &str) -> Gate {
+    let gate = policy.gate(context, Actor::Ui);
+    Steward::of(policy).planned(&gate, &[Attributes::of(&posted())])
+}
+
 fn got() -> http::Request<()> {
     http::Request::get("/api/v1/pods").body(()).unwrap()
 }
@@ -261,9 +266,9 @@ fn the_catalog_is_read_anew_for_every_request() {
         .0
     };
     let gate = write();
-    policy.authorize("c", &gate, Actor::Ui).unwrap();
+    assert!(policy.blocked("c", &gate, Actor::Ui).is_none());
     metadata.lock().unwrap().read_only = true;
-    assert!(policy.authorize("c", &gate, Actor::Ui).is_err());
+    assert!(policy.blocked("c", &gate, Actor::Ui).is_some());
 }
 
 #[test]
@@ -429,7 +434,7 @@ fn a_policy_file_entry_refuses_a_mode_and_an_unlock_and_holds_its_mode_under_a_t
     assert_eq!(access.environment, Some(Environment::Local));
     assert_eq!(access.mode, Mode::ReadOnly);
     assert_eq!(access.unlocked_until, None);
-    assert!(policy.authorize("prod-eu", &write(), Actor::Ui).is_err());
+    assert!(policy.blocked("prod-eu", &write(), Actor::Ui).is_some());
 }
 
 #[test]
@@ -452,7 +457,7 @@ fn an_unlock_is_guarded_for_a_quarter_of_an_hour_and_a_relock_ends_it() {
     policy
         .set_environment("c", Some(Environment::Production))
         .unwrap();
-    assert!(policy.authorize("c", &write(), Actor::Ui).is_err());
+    assert!(policy.blocked("c", &write(), Actor::Ui).is_some());
     policy.unlock("c").unwrap();
 
     let access = policy.access("c");
@@ -466,7 +471,7 @@ fn an_unlock_is_guarded_for_a_quarter_of_an_hour_and_a_relock_ends_it() {
     );
     let left = access.unlocked_until.unwrap() - jiff::Timestamp::now().as_millisecond();
     assert!((14 * 60_000..=15 * 60_000).contains(&left), "{left} ms");
-    policy.authorize("c", &write(), Actor::Ui).unwrap();
+    assert!(policy.blocked("c", &write(), Actor::Ui).is_none());
     let terminal = policy
         .authorize("c", &write(), Actor::Terminal)
         .unwrap_err();
@@ -475,7 +480,7 @@ fn an_unlock_is_guarded_for_a_quarter_of_an_hour_and_a_relock_ends_it() {
     policy.relock("c");
     assert_eq!(policy.access("c").mode, Mode::ReadOnly);
     assert_eq!(policy.access("c").unlocked_until, None);
-    assert!(policy.authorize("c", &write(), Actor::Ui).is_err());
+    assert!(policy.blocked("c", &write(), Actor::Ui).is_some());
 }
 
 #[test]
@@ -554,7 +559,7 @@ fn a_context_no_source_lists_lets_no_write_through_whatever_was_chosen() {
             )
             .0
         };
-        let built = policy.gate("gone", Actor::Ui);
+        let built = planned(&policy, "gone");
         *listed.lock().unwrap() = None;
         let access = policy.access("gone");
         assert_eq!(access.mode, Mode::ReadOnly, "{entry}");
@@ -565,7 +570,7 @@ fn a_context_no_source_lists_lets_no_write_through_whatever_was_chosen() {
             "{entry}"
         );
         assert_eq!(through(&built, got()), Ok(()), "{entry}");
-        assert!(policy.authorize("gone", &write(), Actor::Ui).is_err());
+        assert!(policy.blocked("gone", &write(), Actor::Ui).is_some());
         assert!(
             policy
                 .authorize(
@@ -704,7 +709,7 @@ fn the_blocked_error_names_the_rule() {
     let policy = Policy::open();
     policy.set_mode("prod-eu", Some(Mode::ReadOnly)).unwrap();
     let exec = Attributes::action("create", "pods", Some("exec"), Some("a"), Some("web-1"));
-    let blocked = policy.authorize("prod-eu", &exec, Actor::Ui).unwrap_err();
+    let blocked = policy.blocked("prod-eu", &exec, Actor::Ui).unwrap();
     assert_eq!(blocked.mode, Mode::ReadOnly);
     assert_eq!(blocked.source, ModeSource::User { overrides: None });
     assert_eq!(blocked.reason, BlockReason::Mode);
@@ -721,8 +726,8 @@ fn the_blocked_error_names_the_rule() {
         Audit::off(),
     );
     let message = by_file
-        .authorize("prod-eu", &exec, Actor::Ui)
-        .unwrap_err()
+        .blocked("prod-eu", &exec, Actor::Ui)
+        .unwrap()
         .to_string();
     assert!(message.contains("by prod-* in "), "{message}");
     assert!(message.contains("policy.json"), "{message}");
@@ -761,7 +766,7 @@ fn a_gate_holds_its_clients_to_what_they_were_built_for() {
             )
             .0
         };
-        let gates = || [Actor::Ui, Actor::Terminal].map(|actor| policy.gate("c", actor));
+        let gates = || [planned(&policy, "c"), policy.gate("c", Actor::Terminal)];
         let built = gates();
         assert_eq!(
             built.each_ref().map(|gate| through(gate, posted())),

@@ -335,7 +335,11 @@ fn unasked(policy: &Policy, actor: Actor, risk: &Risk) -> bool {
         Risk::Shell => exec(),
         _ => write(),
     };
-    if policy.authorize("kind-a", &attributes, actor).is_err() {
+    let refused = match actor {
+        Actor::Ui => policy.blocked("kind-a", &attributes, actor).is_some(),
+        Actor::Terminal => policy.authorize("kind-a", &attributes, actor).is_err(),
+    };
+    if refused {
         return false;
     }
     actor != Actor::Ui
@@ -422,8 +426,7 @@ fn after_a_start_over_only_an_admin_s_entry_leaves_a_context_read_write_and_no_w
                 if access.source == ModeSource::Unmarked {
                     for actor in ACTORS {
                         for attributes in [write(), exec()] {
-                            let refused =
-                                policy.authorize("kind-a", &attributes, actor).unwrap_err();
+                            let refused = policy.blocked("kind-a", &attributes, actor).unwrap();
                             assert_eq!(refused.reason, BlockReason::Unmarked, "{case}");
                         }
                     }

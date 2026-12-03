@@ -1,14 +1,13 @@
 import type { LucideIcon } from "lucide-react";
 import {
   isHelmList,
-  ListView,
   lowerAscii,
-  isRefused,
-  showsRows,
+  listQuery,
   toIpcError,
   type Backend,
   type Column,
-  type ListSnapshot,
+  type ListedRows,
+  type ListQuery,
   type Resource,
   type Row,
 } from "@twigo/protocol";
@@ -17,6 +16,7 @@ import { HELM_RESOURCE } from "./helm/status";
 import {
   ALL_NAMESPACES,
   filtered,
+  problemRow,
   scopeNames,
   type QuickAccessContext,
   type QuickAccessProvider,
@@ -27,7 +27,6 @@ import {
 import { cellTone, IN_FLIGHT, statusColumn } from "./columns";
 import { sameGvr, type Discovery } from "./discovery";
 import { kindIcon, PODS, pluralTitle } from "./kinds";
-import { settled } from "./list/listStatus";
 import { namespaceWords } from "./list/scope";
 import type { ListServices } from "./services";
 import { listUri, parseListUri, parseObjectUri } from "./uri";
@@ -329,32 +328,24 @@ export function namespaceProvider(workbench: Workbench): QuickAccessProvider {
 }
 
 const MATCHES = 30;
-const WAIT_MS = 3000;
 
-/** The first rows a list query returns, then the subscription closes. */
-export function firstRows(view: ListView): Promise<ListSnapshot> {
-  return new Promise((resolve) => {
-    const done = (snapshot: ListSnapshot) => {
-      clearTimeout(timer);
-      stop();
-      view.close();
-      resolve(snapshot);
-    };
-    const timer = setTimeout(() => {
-      done(view.getSnapshot());
-    }, WAIT_MS);
-    const stop = view.subscribe(() => {
-      const snapshot = view.getSnapshot();
-      if (
-        (showsRows(snapshot.status) &&
-          snapshot.columns.length > 0 &&
-          settled(snapshot.parts)) ||
-        isRefused(snapshot.status)
-      ) {
-        done(snapshot);
-      }
-    });
-    view.setWindow(0, MATCHES);
+/**
+ * The first rows of what `where` reads whose names hold `filter`, which Rust
+ * filters as the live upstream serves them.
+ */
+export function firstByName(
+  backend: Backend,
+  where: Pick<ListQuery, "space" | "gvr" | "namespaced" | "namespaces">,
+  filter: string,
+): Promise<ListedRows> {
+  const text = filter.trim();
+  return backend.invoke("list_query", {
+    query: listQuery({
+      ...where,
+      text: text === "" ? null : text,
+      nameOnly: true,
+    }),
+    rows: MATCHES,
   });
 }
 
@@ -370,7 +361,7 @@ export function resourceProvider(
   workbench: Workbench,
   { selection, discovery }: Pick<ListServices, "selection" | "discovery">,
 ): QuickAccessProvider {
-  const { spaces, backend, frames, editors, recent } = workbench;
+  const { spaces, backend, editors, recent } = workbench;
   const picks = new WeakMap<
     QuickPickItem,
     { space: string; columns: readonly Column[]; row: Row }
@@ -389,32 +380,32 @@ export function resourceProvider(
         recent.list(space.id).map((entry) => recentItem(entry, resources)),
         filter,
       );
-      const snapshot = await firstRows(
-        new ListView(backend, frames, {
-          space: space.id,
-          gvr: PODS,
-          namespaced: true,
-          namespaces: [...spaces.state(space.id).namespaces],
-          labelSelector: null,
-          fieldSelector: null,
-          owners: null,
-          text: filter.trim() === "" ? null : filter.trim(),
-          columns: null,
-          sort: null,
-          countBy: null,
-          groupBy: null,
-          values: null,
-        }),
-      );
+      let snapshot: ListedRows;
+      try {
+        snapshot = await firstByName(
+          backend,
+          {
+            space: space.id,
+            gvr: PODS,
+            namespaced: true,
+            namespaces: [...spaces.state(space.id).namespaces],
+          },
+          filter,
+        );
+      } catch (error) {
+        return [
+          ...recents,
+          problemRow("pods:refused", toIpcError(error), "Pods"),
+        ];
+      }
       const at = (column: string | undefined) =>
         snapshot.columns.findIndex((candidate) => candidate.name === column);
       const name = at("Name");
       const namespace = at("Namespace");
       const status = statusColumn(PODS);
       const statusAt = at(status);
-      const pods = snapshot.ids.flatMap((id) => {
-        const row = snapshot.rows.get(id);
-        if (!row) return [];
+      const pods = snapshot.rows.map((row) => {
+        const { id } = row;
         const label = String(row.cells[name] ?? id);
         const text = statusAt < 0 ? "" : String(row.cells[statusAt] ?? "");
         const tone = status && cellTone(PODS, status, text);
@@ -433,7 +424,7 @@ export function resourceProvider(
           group: "Pods",
         };
         picks.set(item, { space: space.id, columns: snapshot.columns, row });
-        return [item];
+        return item;
       });
       return [...recents, ...pods];
     },

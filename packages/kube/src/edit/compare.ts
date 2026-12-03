@@ -1,4 +1,4 @@
-import { IpcError, ListView, type ListSnapshot } from "@twigo/protocol";
+import { IpcError, type ListedRows } from "@twigo/protocol";
 import {
   filtered,
   type PickSource,
@@ -6,7 +6,7 @@ import {
   type Workbench,
 } from "@twigo/workbench";
 import { kindIcon } from "../kinds";
-import { firstRows, substring } from "../quickaccess";
+import { firstByName, substring } from "../quickaccess";
 import { objectOfRow } from "../selection";
 import { objectUri, parseObjectUri } from "../uri";
 
@@ -29,25 +29,17 @@ export function comparisons(
   return async (filter) => {
     const object = parseObjectUri(uri);
     if (!object) return [];
-    const { backend, frames, recent, spaces } = workbench;
-    const text = filter.trim();
-    const rows = (namespaces: readonly string[]): Promise<ListSnapshot> =>
-      firstRows(
-        new ListView(backend, frames, {
+    const { backend, recent, spaces } = workbench;
+    const rows = (namespaces: readonly string[]): Promise<ListedRows> =>
+      firstByName(
+        backend,
+        {
           space: object.space,
           gvr: object.gvr,
           namespaced,
           namespaces: [...namespaces],
-          labelSelector: null,
-          fieldSelector: null,
-          owners: null,
-          text: text === "" ? null : text,
-          columns: null,
-          sort: null,
-          countBy: null,
-          groupBy: null,
-          values: null,
-        }),
+        },
+        filter,
       );
     let snapshot = await rows([]);
     let notice: string | undefined;
@@ -86,7 +78,7 @@ export function comparisons(
           : "the other namespaces selected and the object's own";
       notice = `${none}${refused.length === 0 ? "" : `, nor in ${refused.join(", ")}`}: these are from ${from}.`;
     }
-    const sameKind = snapshot.ids.flatMap((id) => {
+    const sameKind = snapshot.rows.flatMap(({ id }) => {
       const { namespace, name } = objectOfRow(id, namespaced);
       const target = objectUri({
         space: object.space,

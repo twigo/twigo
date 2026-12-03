@@ -21,6 +21,7 @@ import type {
   ViewState,
 } from "../generated";
 import { HELM_RELEASES } from "../helm";
+import { listQuery } from "../list";
 import { showsRows } from "../viewState";
 import type { Cluster } from "./cluster";
 import { ENDS_MS } from "./edits";
@@ -147,14 +148,7 @@ export const HELM_KIND: MockKind = {
 
 /** What the core makes of a release query, to run it through the list machinery. */
 export function listQueryOf(request: ReleaseListQuery): ListQuery {
-  return {
-    ...request,
-    gvr: HELM_RELEASES,
-    namespaced: true,
-    labelSelector: null,
-    fieldSelector: null,
-    owners: null,
-  };
+  return listQuery({ ...request, gvr: HELM_RELEASES, namespaced: true });
 }
 
 const recordedRelease = ({ namespace, name }: ReleaseRef) =>

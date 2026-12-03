@@ -403,7 +403,7 @@ async fn a_retry_after_a_401_goes_through_a_full_budget_of_one() {
         ..Budgets::default()
     };
     let clients = budgeted_clients(&server, plugin.exec(), Gate::unrestricted(), budgets);
-    let terminal = clients.actor(Actor::Terminal).unwrap();
+    let terminal = clients.actor(Actor::Terminal);
     let proxied = || {
         let mut request = Request::get("/version").body(Vec::new()).unwrap();
         request.extensions_mut().insert(Proxied);

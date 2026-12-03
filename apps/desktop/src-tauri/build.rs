@@ -21,6 +21,7 @@ fn main() {
         "context_auth_watch",
         "resources_watch",
         "list_subscribe",
+        "list_query",
         "list_set_window",
         "list_set_view",
         "list_ack",

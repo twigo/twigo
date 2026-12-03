@@ -202,7 +202,7 @@ readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "
 /**
  * Why the gate stopped it.
  */
-export type BlockReason = "mode" | "noApproval" | "unmarked";
+export type BlockReason = "mode" | "noApproval" | "unmarked" | "unplanned";
 
 /**
  * A request the gate stopped before it left the process.
@@ -602,6 +602,12 @@ previous: boolean,
  * wrote none.
  */
 lastLine: string | null, };
+
+/**
+ * What `list_query` reads: the first `rows` of the rows `query` keeps, in its order
+ * (ARCHITECTURE 3.4).
+ */
+export type FirstRows = { query: ListQuery, rows: number, };
 
 export type Fold = "open" | "folded" | "finding";
 
@@ -1042,6 +1048,11 @@ owners: Array<string> | null,
  */
 text: string | null, 
 /**
+ * True makes the text filter read the Name column alone, whatever
+ * `columns` says; false reads the shown columns too.
+ */
+nameOnly: boolean, 
+/**
  * The user's column choices by name, which the text filter follows
  * besides Name: true shows a column, false hides it, and the rest show
  * by priority 0. The server resolves them against its own columns, so
@@ -1069,6 +1080,20 @@ groupBy: Grouping | null,
  * theirs; a column the list lacks keeps every row.
  */
 values: ColumnValues | null, };
+
+/**
+ * What [`FirstRows`] reads, as a list's batch holds it once its parts have settled: `rows` come
+ * in the query's order with the cells of `columns`, and the rest is as [`ListBatch`] says.
+ */
+export type ListedRows = { total: number, 
+/**
+ * Empty until a part has listed.
+ */
+columns: Array<Column>, rows: Array<Row>, 
+/**
+ * With `count_by`, as [`ListBatch::counts`] says.
+ */
+counts: Array<ValueCount> | null, status: ViewState, parts: Parts, };
 
 /**
  * A mode that a kubeconfig or a type gives, which can only tighten a
@@ -2081,8 +2106,8 @@ revision: number | null, parts: ReleaseParts, };
  * Changes the view of a list in place: the fields of [`ListQuery`] that
  * choose which of the list's rows show, in which order and how they are
  * counted and grouped. A change of anything else in a query, the space, the
- * resource, the namespaces, the selectors or the owners, is a new
- * subscription.
+ * resource, the namespaces, the selectors, the owners or `name_only`, is a
+ * new subscription.
  */
 export type SetView = { id: SubscriptionId, 
 /**
@@ -2395,6 +2420,7 @@ export type Commands = {
   namespaces_list: { request: string; response: Array<string>; message: null };
   cluster_version: { request: string; response: ClusterVersion; message: null };
   list_subscribe: { request: ListQuery; response: SubscriptionId; message: ListBatch };
+  list_query: { request: FirstRows; response: ListedRows; message: null };
   list_set_window: { request: SetWindow; response: null; message: null };
   list_set_view: { request: SetView; response: null; message: null };
   list_ack: { request: Ack; response: null; message: null };

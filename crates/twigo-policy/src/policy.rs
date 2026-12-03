@@ -11,8 +11,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
-    BlockReason, Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource,
-    RequestClass,
+    Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource,
 };
 
 use crate::audit::{By, Entry};
@@ -559,22 +558,24 @@ impl Policy {
         attributes: &Attributes,
         actor: Actor,
     ) -> Result<(), Box<Blocked>> {
-        self.decide(context, self.access(context), attributes, actor, None)
+        let access = self.access(context);
+        self.decide(context, access, attributes, actor, || false)
             .map(|_| ())
     }
 
     /// What stops `actor` from sending `attributes` on `context` whatever any
-    /// approval says: a mode that refuses its class. A request that only
-    /// waits for an approval is not stopped.
+    /// approval or plan says: a mode that refuses its class, or a context
+    /// nobody marked. A request that only waits for an approval or a plan is
+    /// not stopped.
     pub fn blocked(
         &self,
         context: &str,
         attributes: &Attributes,
         actor: Actor,
     ) -> Option<Box<Blocked>> {
-        self.authorize(context, attributes, actor)
-            .err()
-            .filter(|blocked| blocked.reason != BlockReason::NoApproval)
+        let access = self.access(context);
+        let decided = self.decide(context, access, attributes, actor, || true);
+        decided.err()
     }
 
     /// Returns once `context` names a connection other than `connection`,
@@ -607,17 +608,17 @@ impl Policy {
     }
 
     /// [`Policy::authorize`], for clients built for `connection`, of a
-    /// request that carries `approval`: once the context's name means
+    /// request that `approvals` cover: once the context's name means
     /// something else, they still reach the old cluster until their owner
     /// re-opens, and neither the new one's mode nor the policy file's holds
     /// for it. Says the mode it let the request through in.
-    pub(crate) fn authorize_built(
+    pub(crate) fn authorize_built<'a>(
         &self,
         context: &str,
         connection: Option<Connection>,
         attributes: &Attributes,
         actor: Actor,
-        approval: Option<&Approval>,
+        approvals: impl Iterator<Item = &'a Approval> + Clone,
     ) -> Result<Mode, Box<Blocked>> {
         let listed = (self.metadata)(context);
         let mut access = self.access_at(context, listed, Timestamp::now());
@@ -625,7 +626,13 @@ impl Policy {
             access.mode = Mode::ReadOnly;
             access.source = ModeSource::Moved;
         }
-        self.decide(context, access, attributes, actor, approval)
+        let approved = || {
+            let now = Timestamp::now();
+            approvals
+                .clone()
+                .any(|approval| approval.covers(context, attributes, now))
+        };
+        self.decide(context, access, attributes, actor, approved)
     }
 
     /// Whether the admin's policy file has `context`'s terminals go through
@@ -652,23 +659,15 @@ impl Policy {
         access: ContextAccess,
         attributes: &Attributes,
         actor: Actor,
-        approval: Option<&Approval>,
+        approved: impl Fn() -> bool,
     ) -> Result<Mode, Box<Blocked>> {
-        let approved = || {
-            approval.is_some_and(|approval| approval.covers(context, attributes, Timestamp::now()))
-        };
-        let unmarked = access.source == ModeSource::Unmarked
-            && matches!(attributes.class, RequestClass::Write | RequestClass::Exec);
-        let decided = if unmarked {
-            Err(BlockReason::Unmarked)
-        } else {
-            actor.decide(
-                attributes.class,
-                access.mode,
-                self.file.allow_port_forward(),
-                approved,
-            )
-        };
+        let decided = actor.decide(
+            attributes.class,
+            access.mode,
+            access.source == ModeSource::Unmarked,
+            self.file.allow_port_forward(),
+            approved,
+        );
         decided.map(|()| access.mode).map_err(|reason| {
             Box::new(Blocked {
                 context: context.to_owned(),
@@ -982,6 +981,20 @@ impl Steward {
     /// on `context`: "once".
     pub fn once(&self, context: &str, attributes: &Attributes) -> Approval {
         Approval::once(context, attributes)
+    }
+
+    /// `gate` for the clients of a plan the person confirmed: what lets
+    /// through the writes the plan lists, `writes`, each as "once" covers a
+    /// request, and no other, still under the context's mode; or for the
+    /// clients of an apply preview, whose one write is the dry run that the
+    /// gate takes for one.
+    pub fn planned(&self, gate: &Gate, writes: &[Attributes]) -> Gate {
+        let context = gate.context();
+        let approvals = writes
+            .iter()
+            .map(|write| Approval::once(context, write))
+            .collect();
+        gate.approving(approvals)
     }
 
     /// The lasting approval a person may give from `from` on to a terminal's

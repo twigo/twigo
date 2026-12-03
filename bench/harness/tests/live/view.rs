@@ -50,6 +50,7 @@ fn query(context: &str) -> ListQuery {
         field_selector: None,
         owners: None,
         text: None,
+        name_only: false,
         columns: None,
         sort: Some(Sort {
             column: "Restarts".to_owned(),

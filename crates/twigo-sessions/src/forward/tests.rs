@@ -2056,10 +2056,7 @@ async fn a_forward_whose_probe_finds_every_session_taken_says_so_after_a_while()
         ..Budgets::default()
     };
     let (hub, renew) = fake.renewing(budgets);
-    let _taken = renew
-        .clients()
-        .admit_session(twigo_kube::client::Actor::Ui, None)
-        .await;
+    let _taken = renew.clients().admit_session(None).await;
     let (pods, _served) = Pods::new();
     let forward = Forward::spawn_with(
         hub,
@@ -2099,11 +2096,7 @@ async fn a_socket_that_waits_for_a_place_longer_than_the_wait_is_closed_and_says
         ..Budgets::default()
     };
     let mut forward = start(&fake, pod_target("web-1"), true, budgets);
-    let _taken = forward
-        .renew
-        .clients()
-        .admit_session(twigo_kube::client::Actor::Ui, None)
-        .await;
+    let _taken = forward.renew.clients().admit_session(None).await;
     let mut client = forward.client();
     let began = Instant::now();
     let mut left = Vec::new();
@@ -2159,11 +2152,7 @@ async fn a_forward_takes_no_more_sockets_than_its_bound_until_one_leaves() {
         ..Budgets::default()
     };
     let mut forward = start(&fake, pod_target("web-1"), true, budgets);
-    let _taken = forward
-        .renew
-        .clients()
-        .admit_session(twigo_kube::client::Actor::Ui, None)
-        .await;
+    let _taken = forward.renew.clients().admit_session(None).await;
     let room = forward.sockets.capacity();
     let mut clients: Vec<DuplexStream> = (0..OPEN + 8).map(|_| forward.client()).collect();
     forward

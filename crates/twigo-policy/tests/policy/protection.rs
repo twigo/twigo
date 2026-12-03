@@ -112,9 +112,7 @@ fn a_protection_file_that_cannot_be_read_locks_what_the_policy_file_leaves_and_t
             "{case}"
         );
         assert_eq!(policy.access("kind-gone").source, ModeSource::Unlisted);
-        let blocked = policy
-            .authorize("kind-chosen", &write(), Actor::Ui)
-            .unwrap_err();
+        let blocked = policy.blocked("kind-chosen", &write(), Actor::Ui).unwrap();
         assert!(
             matches!(blocked.source, ModeSource::ProtectionUnreadable { .. }),
             "{case}"
@@ -229,7 +227,7 @@ fn a_choice_that_cannot_be_saved_is_refused_and_not_held() {
     );
     assert!(matches!(mark, Err(Refused::Unsaved(..))), "{mark:?}");
     assert_eq!(policy.access("kind-a"), before);
-    assert!(policy.authorize("kind-a", &write(), Actor::Ui).is_err());
+    assert!(policy.blocked("kind-a", &write(), Actor::Ui).is_some());
 }
 
 #[cfg(unix)]

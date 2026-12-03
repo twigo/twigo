@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{OnceCell, watch};
 use tokio_util::sync::CancellationToken;
 use twigo_ipc::{ErrorCode, IpcError, RequestClass};
-use twigo_kube::client::{Actor, ActorClients, Build, Clients};
+use twigo_kube::client::{Actor, Clients};
 use twigo_policy::{Attributes, Connection, Policy};
 
 use crate::approvals::Approvals;
@@ -45,14 +45,7 @@ pub(crate) struct Proxy {
     tokens: Mutex<HashMap<Digest, Arc<Holder>>>,
     processes: AtomicU64,
     /// The terminal actor's clients of each context.
-    terminal: Mutex<HashMap<String, Built>>,
-}
-
-/// The terminal actor's clients, with the build of the context's clients
-/// they were built over.
-struct Built {
-    over: Build,
-    actor: Arc<ActorClients>,
+    terminal: Mutex<HashMap<String, Arc<Clients>>>,
 }
 
 impl Proxy {
@@ -84,14 +77,14 @@ impl Proxy {
             .retain(|_, holder| holder.process != process);
     }
 
-    /// The context's clients, as the core builds them now, and the terminal
-    /// actor's over them; refused once they reach another cluster than the
+    /// The terminal actor's clients over the context's clients as the core
+    /// builds them now; refused once they reach another cluster than the
     /// token was given for.
     async fn clients(
         &self,
         core: &Core,
         holder: &Holder,
-    ) -> Result<(Arc<Clients>, Arc<ActorClients>), refusal::Refusal> {
+    ) -> Result<Arc<Clients>, refusal::Refusal> {
         let clients = core
             .clients(&holder.context)
             .await
@@ -101,21 +94,13 @@ impl Proxy {
         }
         let mut terminal = self.terminal.lock().expect("terminal clients lock");
         if let Some(built) = terminal.get(&holder.context)
-            && built.over == clients.build()
+            && built.build() == clients.build()
         {
-            return Ok((clients, Arc::clone(&built.actor)));
+            return Ok(Arc::clone(built));
         }
-        let actor = Arc::new(
-            clients
-                .actor(Actor::Terminal)
-                .map_err(|error| refusal::Refusal::unreachable(&error))?,
-        );
-        let built = Built {
-            over: clients.build(),
-            actor: Arc::clone(&actor),
-        };
-        terminal.insert(holder.context.clone(), built);
-        Ok((clients, actor))
+        let actor = Arc::new(clients.actor(Actor::Terminal));
+        terminal.insert(holder.context.clone(), Arc::clone(&actor));
+        Ok(actor)
     }
 }
 

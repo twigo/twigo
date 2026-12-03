@@ -60,6 +60,32 @@ export const INITIAL_SNAPSHOT: ListSnapshot = {
   metrics: null,
 };
 
+/** Where a query reads, and any of the rest it sets. */
+type ListQueryInit = Pick<ListQuery, "space" | "gvr" | "namespaced"> & {
+  [K in Exclude<keyof ListQuery, "space" | "gvr" | "namespaced">]?:
+    ListQuery[K] | undefined;
+};
+
+/** The one place a `ListQuery` is built: what `init` leaves out is none. */
+export function listQuery(init: ListQueryInit): ListQuery {
+  return {
+    space: init.space,
+    gvr: init.gvr,
+    namespaced: init.namespaced,
+    namespaces: init.namespaces ?? [],
+    labelSelector: init.labelSelector ?? null,
+    fieldSelector: init.fieldSelector ?? null,
+    owners: init.owners ?? null,
+    text: init.text ?? null,
+    nameOnly: init.nameOnly ?? false,
+    columns: init.columns ?? null,
+    sort: init.sort ?? null,
+    countBy: init.countBy ?? null,
+    groupBy: init.groupBy ?? null,
+    values: init.values ?? null,
+  };
+}
+
 /** The part of a query that a list changes in place (ARCHITECTURE 3.4). */
 export type ViewQuery = Pick<
   ListQuery,

@@ -22,6 +22,10 @@ pub struct Gate {
     /// What the context's connection was when the gate was made: its clients
     /// reach that, whatever the name means later.
     connection: Option<Connection>,
+    /// What it lets through for every request of its clients, beside the
+    /// approval a request carries: the writes of the plan they run, which
+    /// the person confirmed ([`Steward::planned`](crate::Steward::planned)).
+    approvals: Arc<[Approval]>,
 }
 
 impl Gate {
@@ -36,19 +40,34 @@ impl Gate {
             policy,
             context: context.into(),
             actor,
+            approvals: Arc::new([]),
         }
+    }
+
+    /// The same gate, with `approvals` for every request of its clients.
+    pub(crate) fn approving(&self, approvals: Vec<Approval>) -> Self {
+        Self {
+            approvals: approvals.into(),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn context(&self) -> &str {
+        &self.context
     }
 
     /// The gate of the tools and tests that own the clusters they reach.
     #[cfg(any(test, feature = "test-util"))]
     pub fn unrestricted() -> Self {
-        Policy::open().gate("", Actor::Ui)
+        let gate = Policy::open().gate("", Actor::Ui);
+        gate.approving(vec![Approval::every("")])
     }
 
-    /// The same context's gate for another actor.
+    /// The same context's gate for another actor, with no approval.
     pub fn of(&self, actor: Actor) -> Self {
         Self {
             actor,
+            approvals: Arc::new([]),
             ..self.clone()
         }
     }
@@ -90,9 +109,9 @@ impl Gate {
         served.keep(&self.context, self.connection, group, version, server);
     }
 
-    /// Whether the request may go on with the approval it carries;
-    /// `sending` where it goes out next, where the audit log notes what it
-    /// lets through.
+    /// Whether the request may go on with the approval it carries and the
+    /// gate's; `sending` where it goes out next, where the audit log notes
+    /// what it lets through.
     fn check(&self, read: &Read, sending: bool) -> Result<(), BoxError> {
         let attributes = &read.attributes;
         let decided = self.policy.authorize_built(
@@ -100,7 +119,7 @@ impl Gate {
             self.connection,
             attributes,
             self.actor,
-            read.approval.as_ref(),
+            read.approval.iter().chain(self.approvals.iter()),
         );
         let audit = self.policy.audit();
         match decided {

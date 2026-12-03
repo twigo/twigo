@@ -8,11 +8,12 @@ use tokio::sync::watch;
 use twigo_env::{Failure, Reason, ShellEnv, Status};
 
 use super::*;
+use crate::helm::testing::Over;
 use crate::testing::TestCore;
 use crate::windows::{Unfollow, WindowId};
 use twigo_ipc::{
-    Ack, BlockReason, Environment, ErrorKind, Friction, Mode, ModeSource, SetView, SetWindow, Sort,
-    ViewState,
+    Ack, BlockReason, Environment, ErrorKind, FirstRows, Friction, ListedRows, Mode, ModeSource,
+    SetView, SetWindow, Sort, ViewState,
 };
 
 fn env(kubeconfig: &Path) -> Arc<ShellEnv> {
@@ -505,6 +506,7 @@ fn pods(space: &str) -> ListQuery {
         field_selector: None,
         owners: None,
         text: None,
+        name_only: false,
         columns: None,
         sort: None,
         count_by: None,
@@ -1410,12 +1412,20 @@ contexts:
     extensions: [{ name: twigo, extension: { environment: production } }]
 ";
 
-async fn create_a_configmap(core: &Core, context: &str) -> IpcError {
+const CONFIGMAPS: &str = "/api/v1/namespaces/a/configmaps";
+
+fn configmap() -> http::Request<Vec<u8>> {
+    http::Request::post(CONFIGMAPS).body(Vec::new()).unwrap()
+}
+
+async fn writing(core: &Core, context: &str) -> Clients {
     let clients = core.clients(context).await.unwrap();
-    let request = http::Request::post("/api/v1/namespaces/a/configmaps")
-        .body(Vec::new())
-        .unwrap();
-    let error = clients.api.request_text(request).await.unwrap_err();
+    twigo_kube::testing::planned(&clients, &core.policy, &[("POST", CONFIGMAPS)])
+}
+
+async fn create_a_configmap(core: &Core, context: &str) -> IpcError {
+    let clients = writing(core, context).await;
+    let error = clients.api.request_text(configmap()).await.unwrap_err();
     twigo_kube::errors::request(&error)
 }
 
@@ -1809,13 +1819,8 @@ async fn clients_already_built_stop_writing_once_no_source_lists_their_context()
     let (core, _) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     mark_local(&core);
-    let clients = core.clients("kind-local").await.unwrap();
-    let write = || {
-        http::Request::post("/api/v1/namespaces/a/configmaps")
-            .body(Vec::new())
-            .unwrap()
-    };
-    let open = clients.api.request_text(write()).await.unwrap_err();
+    let clients = writing(&core, "kind-local").await;
+    let open = clients.api.request_text(configmap()).await.unwrap_err();
     assert_eq!(
         twigo_kube::errors::request(&open).kind,
         ErrorKind::Unavailable
@@ -1832,7 +1837,7 @@ contexts: [{ name: kind-other, context: { cluster: c, user: u } }]
     .unwrap();
     names(&core, &["kind-other"]).await;
 
-    let error = clients.api.request_text(write()).await.unwrap_err();
+    let error = clients.api.request_text(configmap()).await.unwrap_err();
     let error = twigo_kube::errors::request(&error);
     assert_eq!(error.kind, ErrorKind::Permissions);
     assert_eq!(error.blocked.unwrap().source, ModeSource::Unlisted);
@@ -1932,13 +1937,8 @@ async fn clients_built_for_one_cluster_write_nothing_once_their_name_means_anoth
     let (core, _) = running(dir.path(), UNREACHABLE);
     core.catalog.contexts().await;
     mark_local(&core);
-    let clients = core.clients("kind-local").await.unwrap();
-    let write = || {
-        http::Request::post("/api/v1/namespaces/a/configmaps")
-            .body(Vec::new())
-            .unwrap()
-    };
-    let open = clients.api.request_text(write()).await.unwrap_err();
+    let clients = writing(&core, "kind-local").await;
+    let open = clients.api.request_text(configmap()).await.unwrap_err();
     assert_eq!(
         twigo_kube::errors::request(&open).kind,
         ErrorKind::Unavailable
@@ -1956,7 +1956,7 @@ async fn clients_built_for_one_cluster_write_nothing_once_their_name_means_anoth
         .expect("the catalog reads the new server")
         .unwrap();
 
-    let held = clients.api.request_text(write()).await.unwrap_err();
+    let held = clients.api.request_text(configmap()).await.unwrap_err();
     let held = twigo_kube::errors::request(&held);
     assert_eq!(held.kind, ErrorKind::Permissions);
     assert_eq!(held.blocked.unwrap().source, ModeSource::Moved);
@@ -1967,4 +1967,318 @@ async fn clients_built_for_one_cluster_write_nothing_once_their_name_means_anoth
         ErrorKind::Unavailable,
         "the new one's own mode"
     );
+}
+
+fn after(fake: &twigo_cache::fake::Fake, delay: Duration, dir: &std::path::Path) -> Over {
+    let clients = fake.clients(twigo_kube::client::Budgets::default());
+    let connect: Connect = {
+        let clients = Arc::clone(&clients);
+        Arc::new(move |_context| {
+            let clients = Arc::clone(&clients);
+            Box::pin(async move {
+                tokio::time::sleep(delay).await;
+                Ok(clients)
+            })
+        })
+    };
+    Over::with(Hub::new(connect), clients, dir)
+}
+
+fn first_rows(served: &Over, namespaces: &[&str], rows: u32) -> FirstRows {
+    let mut query = pods(&served.space);
+    query.namespaces = namespaces.iter().map(|name| (*name).to_owned()).collect();
+    FirstRows { query, rows }
+}
+
+fn pod_names(answer: &ListedRows) -> Vec<String> {
+    let at = answer
+        .columns
+        .iter()
+        .position(|column| column.name == "Name")
+        .expect("a Name column");
+    answer
+        .rows
+        .iter()
+        .map(|row| match &row.cells[at] {
+            twigo_ipc::Cell::Text(name) => name.clone(),
+            other => panic!("a name that is {other:?}"),
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_read_of_a_warm_upstream_answers_at_once_with_the_first_rows_in_order() {
+    let fake = twigo_cache::fake::Fake::default();
+    for name in ["p2", "p5", "p1", "p4", "p3"] {
+        fake.add("pods", Some("a"), name);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+    let mut warm = served
+        .core
+        .hub
+        .rows(rows_of(
+            "kind-test".to_owned(),
+            first_rows(&served, &["a"], 0).query,
+        ))
+        .await
+        .unwrap();
+    warm.whole().await.unwrap();
+
+    let mut read = first_rows(&served, &["a"], 3);
+    read.query.sort = Some(Sort {
+        column: "Name".to_owned(),
+        descending: true,
+    });
+    read.query.count_by = Some("Name".to_owned());
+    let started = tokio::time::Instant::now();
+    let answer = served.core.list_query(read.clone()).await.unwrap();
+    assert_eq!(started.elapsed(), Duration::ZERO, "nothing was waited for");
+    assert_eq!(pod_names(&answer), ["p5", "p4", "p3"]);
+    assert_eq!(answer.total, 5, "the rows past the first three count");
+    assert_eq!(answer.status, ViewState::Ready);
+    assert!(answer.parts.unready.is_empty());
+    assert_eq!(answer.counts.as_ref().map(Vec::len), Some(5));
+
+    read.rows = 100;
+    let all = served.core.list_query(read.clone()).await.unwrap();
+    assert_eq!(pod_names(&all), ["p5", "p4", "p3", "p2", "p1"]);
+    read.query.count_by = None;
+    read.rows = 0;
+    let none = served.core.list_query(read).await.unwrap();
+    assert_eq!((none.rows.len(), none.total, none.counts), (0, 5, None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_read_of_a_cold_upstream_lists_it_and_leaves_it_to_linger() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.add("pods", Some("b"), "p1");
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+    assert_eq!(fake.watching(), 0);
+
+    let answer = served
+        .core
+        .list_query(first_rows(&served, &["b"], 10))
+        .await
+        .unwrap();
+    assert_eq!(pod_names(&answer), ["p1"]);
+    assert_eq!(answer.status, ViewState::Ready);
+    assert_eq!(fake.watching(), 1, "the answer left its upstream open");
+
+    tokio::time::sleep(twigo_cache::hub::LINGER - Duration::from_secs(1)).await;
+    assert_eq!(fake.watching(), 1);
+    let again = served
+        .core
+        .list_query(first_rows(&served, &["b"], 10))
+        .await
+        .unwrap();
+    assert_eq!(pod_names(&again), ["p1"]);
+    assert_eq!(
+        fake.count("watch=true"),
+        1,
+        "the lingering upstream served it"
+    );
+
+    tokio::time::sleep(twigo_cache::hub::LINGER + Duration::from_secs(1)).await;
+    assert_eq!(fake.watching(), 0, "no subscription outlived the answer");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_read_answers_a_refused_part_by_its_state_and_the_others_by_their_rows() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.add("pods", Some("b"), "p2");
+    fake.state()
+        .forbidden
+        .insert("/api/v1/namespaces/b/pods".to_owned());
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+
+    let started = tokio::time::Instant::now();
+    let mixed = served
+        .core
+        .list_query(first_rows(&served, &["a", "b"], 10))
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < twigo_cache::once::SETTLE,
+        "a refusal settles it"
+    );
+    assert_eq!(pod_names(&mixed), ["p1"]);
+    assert_eq!(mixed.status, ViewState::Ready);
+    let [refused] = &mixed.parts.unready[..] else {
+        panic!("one part is not ready: {:?}", mixed.parts);
+    };
+    assert_eq!(
+        (&refused.part, refused.shown),
+        (
+            &twigo_ipc::Part::Namespace {
+                name: "b".to_owned()
+            },
+            false
+        )
+    );
+    assert!(matches!(refused.state, ViewState::Forbidden { .. }));
+
+    let started = tokio::time::Instant::now();
+    let alone = served
+        .core
+        .list_query(first_rows(&served, &["b"], 10))
+        .await
+        .unwrap();
+    assert!(started.elapsed() < twigo_cache::once::SETTLE);
+    assert!(
+        matches!(alone.status, ViewState::Forbidden { .. }),
+        "{:?}",
+        alone.status
+    );
+    assert_eq!((alone.rows.len(), alone.total), (0, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_read_waits_three_seconds_for_a_part_and_answers_with_what_it_holds() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.add("pods", Some("b"), "p2");
+    fake.state()
+        .hold_paths
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+
+    let started = tokio::time::Instant::now();
+    let answer = served
+        .core
+        .list_query(first_rows(&served, &["a", "b"], 10))
+        .await
+        .unwrap();
+    assert_eq!(started.elapsed(), twigo_cache::once::SETTLE);
+    assert_eq!(
+        pod_names(&answer),
+        ["p2"],
+        "the rows of the part that listed"
+    );
+    let [waiting] = &answer.parts.unready[..] else {
+        panic!("one part is not ready: {:?}", answer.parts);
+    };
+    assert_eq!(
+        (&waiting.part, waiting.shown),
+        (
+            &twigo_ipc::Part::Namespace {
+                name: "a".to_owned()
+            },
+            false
+        )
+    );
+
+    let started = tokio::time::Instant::now();
+    let nothing = served
+        .core
+        .list_query(first_rows(&served, &["a"], 10))
+        .await
+        .unwrap();
+    assert_eq!(started.elapsed(), twigo_cache::once::SETTLE);
+    assert_eq!((nothing.rows.len(), nothing.columns.len()), (0, 0));
+    assert_eq!(nothing.status, ViewState::Connecting { cause: None });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_read_whose_parts_list_one_after_another_answers_with_every_part_s_rows() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.add("pods", Some("b"), "p2");
+    fake.state()
+        .hold_paths
+        .insert("/api/v1/namespaces/a/pods".to_owned());
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+
+    let started = tokio::time::Instant::now();
+    let read = served.core.list_query(first_rows(&served, &["a", "b"], 10));
+    let release = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        fake.release_initial();
+    };
+    let (answer, ()) = tokio::join!(read, release);
+    let answer = answer.unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(1));
+    assert_eq!(pod_names(&answer), ["p1", "p2"]);
+    assert_eq!(answer.status, ViewState::Ready);
+    assert!(answer.parts.unready.is_empty(), "{:?}", answer.parts);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_read_whose_clients_are_slow_to_come_answers_connecting_at_the_bound() {
+    let five = ["a", "b", "c", "d", "e"];
+    for named in [&five[..], &[]] {
+        let fake = twigo_cache::fake::Fake::default();
+        fake.add("pods", Some("a"), "p1");
+        let dir = tempfile::tempdir().unwrap();
+        let served = after(&fake, Duration::from_secs(20), dir.path());
+
+        let started = tokio::time::Instant::now();
+        let answer = served
+            .core
+            .list_query(first_rows(&served, named, 10))
+            .await
+            .unwrap();
+        assert_eq!(started.elapsed(), twigo_cache::once::SETTLE, "{named:?}");
+        assert_eq!(answer.status, ViewState::Connecting { cause: None });
+        assert_eq!((answer.total, answer.rows.len()), (0, 0));
+        assert_eq!(
+            answer.parts,
+            twigo_ipc::Parts {
+                count: 1,
+                unready: Vec::new(),
+                omitted: 0
+            },
+            "{named:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_read_with_no_metric_columns_sorts_by_a_metric_by_name() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.serve_metrics("v1beta1");
+    for name in ["p2", "p3", "p1"] {
+        fake.add("pods", Some("a"), name);
+    }
+    fake.pod_usage("a", "p3", &[("main", "900m", "1Gi")]);
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+
+    let mut read = first_rows(&served, &["a"], 10);
+    read.query.sort = Some(Sort {
+        column: "CPU".to_owned(),
+        descending: true,
+    });
+    let answer = served.core.list_query(read).await.unwrap();
+    assert!(
+        answer
+            .columns
+            .iter()
+            .all(|column| column.name != "CPU" && column.name != "Memory")
+    );
+    assert_eq!(pod_names(&answer), ["p1", "p2", "p3"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_read_refuses_an_unknown_space_and_a_bad_query_before_asking_the_cluster() {
+    let fake = twigo_cache::fake::Fake::default();
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+    let unknown = FirstRows {
+        query: pods("nowhere"),
+        rows: 1,
+    };
+    let refused = served.core.list_query(unknown).await;
+    assert_eq!(refused.unwrap_err().kind, ErrorKind::NotFound);
+    let mut bad = first_rows(&served, &["a"], 1);
+    bad.query.text = Some("/(/".to_owned());
+    let refused = served.core.list_query(bad).await;
+    assert_eq!(refused.unwrap_err().kind, ErrorKind::InvalidInput);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(fake.count("pods"), 0);
 }

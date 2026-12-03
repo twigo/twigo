@@ -6,7 +6,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use twigo_ipc::{
     BlockReason, Discovered, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode,
-    ModeSource, OperationEvent, PlanId, PlanRequest, ShellEnd, ShellEvent, ShellKind, ShellTarget,
+    ModeSource, OperationEvent, PlanId, PlanRequest, RequestClass, ShellEnd, ShellEvent, ShellKind,
+    ShellTarget,
 };
 use twigo_kinds::NODES;
 use twigo_kube::client::{Clients, Options};
@@ -441,6 +442,48 @@ async fn a_run_whose_context_reaches_another_cluster_than_its_plan_asks_nothing(
     };
     assert_eq!(error.code, ErrorCode::ActionClusterChanged);
     assert_eq!(server.lines(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_run_s_clients_send_what_its_plan_listed_as_the_mode_lets_them_and_nothing_else() {
+    const LISTED: &str = "/api/v1/namespaces/a/configmaps/m";
+    const UNLISTED: &str = "/api/v1/namespaces/a/configmaps/other";
+    let server = Script::new(|_, _| (200, CONFIG_MAP.to_owned()));
+    let kit = Kit::serving(server.clone());
+    let window = kit.page();
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let mut planned = planned(Risk::Lasting, &Runs::default());
+    let on = on_context(&mut planned);
+    on.writes = vec![Attributes::request(http::Method::DELETE, LISTED)];
+    on.run = Run::Sends(Box::new({
+        let (policy, answers) = (Arc::clone(&kit.policy), Arc::clone(&answers));
+        move |cx: RunCx| {
+            Box::pin(async move {
+                let clients = cx.clients("deleted nothing").await?;
+                for (sent, path) in [LISTED, UNLISTED, LISTED].into_iter().enumerate() {
+                    if sent == 2 {
+                        policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
+                    }
+                    let request = http::Request::delete(path).body(Vec::new()).unwrap();
+                    let answer =
+                        clients.api.request_text(request).await.err().map(|error| {
+                            twigo_kube::errors::request(&error).blocked.unwrap().reason
+                        });
+                    answers.lock().unwrap().push(answer);
+                }
+                Ok(Finished::Done("Deleted".to_owned()))
+            })
+        }
+    }));
+    let plan = kit.bus.keep(kit.bus.plan(&window), planned).unwrap();
+    kit.execute(&window, plan.id, None).unwrap();
+
+    until("the run ends", || answers.lock().unwrap().len() == 3).await;
+    assert_eq!(
+        *answers.lock().unwrap(),
+        [None, Some(BlockReason::Unplanned), Some(BlockReason::Mode)]
+    );
+    assert_eq!(server.lines(), [format!("DELETE {LISTED}")]);
 }
 
 #[tokio::test]
@@ -1120,13 +1163,127 @@ fn object(group: &str, resource: &str, name: &str) -> twigo_ipc::ResourceRef {
     }
 }
 
+fn run_end(told: &Mutex<Vec<OperationEvent>>) -> Option<OperationEvent> {
+    let told = told.lock().unwrap();
+    told.iter()
+        .find(|event| !matches!(event, OperationEvent::Running { .. }))
+        .cloned()
+}
+
 async fn ran(core: &Core, window: &Window, plan: PlanId) -> Vec<OperationEvent> {
     let (told, send) = events();
     core.command_execute(window, Execute { plan, typed: None }, send)
         .await
         .unwrap();
-    until("the run ends", || !told.lock().unwrap().is_empty()).await;
+    until("the run ends", || run_end(&told).is_some()).await;
     told.lock().unwrap().clone()
+}
+
+fn drained_pod(name: &str, owner: &str, phase: &str) -> String {
+    format!(
+        r#"{{"metadata":{{"name":"{name}","namespace":"a","uid":"u-{name}","ownerReferences":[{{"apiVersion":"apps/v1","kind":"{owner}","name":"o","uid":"o","controller":true}}]}},"spec":{{"nodeName":"n","containers":[{{"name":"app","image":"x"}}]}},"status":{{"phase":"{phase}"}}}}"#
+    )
+}
+
+const NODE_READ: &str = "GET /api/v1/nodes/n";
+const CORDON: &str = "PATCH /api/v1/nodes/n";
+const NODE: &str =
+    r#"{"apiVersion":"v1","kind":"Node","metadata":{"name":"n","uid":"u-n"},"spec":{}}"#;
+
+#[tokio::test]
+async fn a_drain_evicts_no_pod_that_came_on_its_node_after_the_plan() {
+    let pod = |name| drained_pod(name, "ReplicaSet", "Running");
+    let server = Script::new(move |line, before| match line {
+        NODE_READ | CORDON => (200, NODE.to_owned()),
+        _ if line.starts_with("GET /api/v1/pods?") => {
+            let pods = match before {
+                0 => pod("web-1"),
+                _ => [pod("web-1"), pod("web-2")].join(","),
+            };
+            (
+                200,
+                format!(r#"{{"kind":"PodList","metadata":{{}},"items":[{pods}]}}"#),
+            )
+        }
+        _ => (404, NOT_FOUND.to_owned()),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    let told = ran(&core, &window, plan.id).await;
+
+    let [OperationEvent::Failed { error }] = told.as_slice() else {
+        panic!("the run failed: {told:?}");
+    };
+    assert_eq!(error.code, ErrorCode::ActionDrainRefused);
+    assert_eq!(
+        error.message,
+        "Node n stays cordoned: 1 pod came that the plan did not take: a/web-2; drain the node again to take it"
+    );
+    let changed: Vec<String> = server
+        .lines()
+        .into_iter()
+        .filter(|line| !line.starts_with("GET "))
+        .collect();
+    assert_eq!(changed, [CORDON]);
+}
+
+#[tokio::test]
+async fn a_drain_leaves_a_pod_that_came_on_its_node_after_the_plan_and_finished_and_names_it() {
+    const EVICTION: &str = "POST /api/v1/namespaces/a/pods/web-1/eviction";
+    let server = Script::holding(
+        |line, before| match line {
+            NODE_READ | CORDON => (200, NODE.to_owned()),
+            EVICTION => (201, r#"{"kind":"Status","apiVersion":"v1"}"#.to_owned()),
+            _ if line.contains("sendInitialEvents=true") => (
+                400,
+                r#"{"kind":"Status","apiVersion":"v1","code":400}"#.to_owned(),
+            ),
+            _ if line.starts_with("GET /api/v1/pods?") => {
+                let web = drained_pod("web-1", "ReplicaSet", "Running");
+                let job = drained_pod("job-1", "Job", "Succeeded");
+                let pods = match before {
+                    0 => web,
+                    1 => [web, job].join(","),
+                    _ => job,
+                };
+                (
+                    200,
+                    format!(
+                        r#"{{"kind":"PodList","metadata":{{"resourceVersion":"1"}},"items":[{pods}]}}"#
+                    ),
+                )
+            }
+            _ => (404, NOT_FOUND.to_owned()),
+        },
+        |line| line.contains("watch=true") && !line.contains("sendInitialEvents=true"),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = scripted_core(&server, dir.path()).await;
+    let request = PlanRequest::Drain {
+        space,
+        node: "n".to_owned(),
+    };
+    let plan = core.command_plan(&window, request).await.unwrap();
+    let ended = ran(&core, &window, plan.id).await.pop().unwrap();
+
+    let OperationEvent::Done { text, .. } = ended else {
+        panic!("the run ended otherwise: {ended:?}");
+    };
+    assert_eq!(
+        text,
+        "Drained node n; 1 pod came after the plan and finished, so Twigo left it: a/job-1"
+    );
+    let changed: Vec<String> = server
+        .lines()
+        .into_iter()
+        .filter(|line| !line.starts_with("GET ") && !line.contains("selfsubjectaccessreviews"))
+        .collect();
+    assert_eq!(changed, [CORDON, EVICTION]);
 }
 
 #[tokio::test]
@@ -1441,6 +1598,59 @@ async fn a_preview_of_a_kind_its_space_follows_fetches_no_discovery_of_its_own()
 }
 
 #[tokio::test]
+async fn a_preview_s_dry_run_goes_in_guarded_when_its_group_s_server_turns_aggregated_before_it_does()
+ {
+    const API_SERVICE: &str = "GET /apis/apiregistration.k8s.io/v1/apiservices/v1.example.com";
+    const LIVE: &str = "GET /apis/example.com/v1/namespaces/a/gadgets/m";
+    const ITSELF: &str = r#"{"apiVersion":"apiregistration.k8s.io/v1","kind":"APIService","metadata":{"name":"v1.example.com"},"spec":{"group":"example.com","version":"v1","groupPriorityMinimum":100,"versionPriority":100}}"#;
+    let policy = Arc::new(std::sync::OnceLock::<Arc<Policy>>::new());
+    let started = Arc::clone(&policy);
+    let server = Script::new(move |line, _| {
+        let (status, body) = match line {
+            CORE => (200, SERVES_CONFIG_MAPS),
+            GROUPS => (200, SERVES_GADGETS),
+            API_SERVICE => (200, ITSELF),
+            LIVE => {
+                let policy = started.get().expect("the core started");
+                let connection = policy.connection("kind-a");
+                let aggregated = twigo_policy::Server::Aggregated;
+                let served = policy.served();
+                served.keep("kind-a", connection, "example.com", "v1", aggregated);
+                (404, NOT_FOUND)
+            }
+            _ => (404, NOT_FOUND),
+        };
+        (status, body.to_owned())
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space, _followed, answer) = followed(&server, dir.path()).await;
+    assert!(matches!(answer, Discovered::Ready { .. }), "{answer:?}");
+    assert!(policy.set(Arc::clone(&core.policy)).is_ok());
+    core.policy.set_mode("kind-a", Some(Mode::Guarded)).unwrap();
+
+    let answer = core
+        .apply_preview(&window, manifest(&space, "example.com/v1", "Gadget"))
+        .await;
+    let lines = server.lines();
+    let at = |line: &str| lines.iter().position(|seen| seen == line);
+    assert!(
+        matches!((at(API_SERVICE), at(LIVE)), (Some(asked), Some(live)) if asked < live),
+        "{lines:?}"
+    );
+    let sent: Vec<&String> = lines
+        .iter()
+        .filter(|line| !line.starts_with("GET "))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "PATCH /apis/example.com/v1/namespaces/a/gadgets/m?&dryRun=All&fieldManager=twigo&fieldValidation=Strict"
+        ],
+        "{answer:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
     let server = scripted(|line, before| match (line, before) {
         (CORE, _) => (200, SERVES_CONFIG_MAPS),
@@ -1459,6 +1669,30 @@ async fn a_preview_of_a_kind_served_since_its_follower_fetched_finds_it() {
         read(&server, "GET /apis/example.com/v1/namespaces/a/gadgets/m"),
         "{answer:?}"
     );
+}
+
+#[tokio::test]
+async fn a_preview_s_clients_send_the_dry_run_they_were_made_for_and_not_the_same_request_without_it()
+ {
+    const GADGET: &str = "/apis/example.com/v1/namespaces/a/gadgets/m";
+    let server = Script::new(|_, _| (200, "{}".to_owned()));
+    let kit = Kit::serving(server.clone());
+    let ui = (kit.bus.clients)("kind-a").await.unwrap();
+    let patch = |uri: &str| http::Request::patch(uri).body(b"{}".to_vec()).unwrap();
+    let dry = format!("{GADGET}?dryRun=All");
+    let write = Attributes::of(&patch(&dry));
+    assert_eq!(write.class, RequestClass::Write);
+    let previewing = kit.bus.previewing(&ui, &write);
+
+    previewing.api.request_text(patch(&dry)).await.unwrap();
+    let refused = previewing
+        .api
+        .request_text(patch(GADGET))
+        .await
+        .unwrap_err();
+    let error = twigo_kube::errors::request(&refused);
+    assert_eq!(error.blocked.unwrap().reason, BlockReason::Unplanned);
+    assert_eq!(server.lines(), [format!("PATCH {dry}")]);
 }
 
 #[tokio::test]

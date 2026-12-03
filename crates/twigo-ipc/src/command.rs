@@ -12,15 +12,15 @@ use ts_rs::TS;
 use crate::{
     AccessQuery, Ack, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed, ApplyRequest,
     ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions, ContextAuth,
-    DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, Forward, ForwardEvent,
-    ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, IpcError, KeyboardLayout,
-    KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, LogBatch, NewTerminal,
-    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
-    Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport,
-    SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
-    SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage,
-    ShellPod, ShellResize, Space, StartForward, StateEntry, StateSnapshot, SubscriptionId,
-    TerminalSession,
+    DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, FirstRows, Forward,
+    ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, IpcError,
+    KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows,
+    LogBatch, NewTerminal, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell,
+    OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report,
+    ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow,
+    SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment,
+    ShellInput, ShellMessage, ShellPod, ShellResize, Space, StartForward, StateEntry,
+    StateSnapshot, SubscriptionId, TerminalSession,
 };
 
 pub trait Command {
@@ -200,6 +200,17 @@ impl Command for ListSubscribe {
     type Request = ListQuery;
     type Response = SubscriptionId;
     type Message = ListBatch;
+}
+
+/// Reads the first rows of a list once, with no subscription, channel or window (ARCHITECTURE
+/// 3.4).
+pub struct ListQueryOnce;
+
+impl Command for ListQueryOnce {
+    const NAME: &'static str = "list_query";
+    type Request = FirstRows;
+    type Response = ListedRows;
+    type Message = ();
 }
 
 pub struct ListSetWindow;

@@ -108,6 +108,7 @@ fn queries_use_camel_case_and_newtypes_are_bare() {
         field_selector: Some("spec.nodeName=node-1".into()),
         owners: Some(vec!["5c2f".into()]),
         text: None,
+        name_only: true,
         columns: Some(BTreeMap::from([
             ("IP".into(), true),
             ("Namespace".into(), false),
@@ -130,6 +131,7 @@ fn queries_use_camel_case_and_newtypes_are_bare() {
     assert_eq!(wire(&query)["labelSelector"], json!("app=api"));
     assert_eq!(wire(&query)["fieldSelector"], json!("spec.nodeName=node-1"));
     assert_eq!(wire(&query)["owners"], json!(["5c2f"]));
+    assert_eq!(wire(&query)["nameOnly"], json!(true));
     assert_eq!(wire(&query)["countBy"], json!("Status"));
     assert_eq!(
         wire(&query)["groupBy"],
@@ -268,6 +270,22 @@ fn only_a_blocked_request_s_error_carries_its_rule() {
     .unwrap();
     assert_eq!(plain.blocked, None);
     assert_eq!(plain.server, None);
+}
+
+#[test]
+fn a_write_no_plan_listed_is_blocked_as_unplanned() {
+    let blocked = Blocked {
+        context: "kind-a".to_owned(),
+        mode: Mode::ReadWrite,
+        source: ModeSource::User { overrides: None },
+        class: RequestClass::Write,
+        reason: BlockReason::Unplanned,
+        verb: "delete".to_owned(),
+        target: "configmaps/m in a".to_owned(),
+    };
+    let error = wire(&IpcError::from(blocked));
+    assert_eq!(error["code"], "policy.blocked");
+    assert_eq!(error["blocked"]["reason"], "unplanned");
 }
 
 #[test]

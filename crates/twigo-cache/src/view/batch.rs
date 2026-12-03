@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use twigo_ipc::{
-    self as ipc, ListBatch, MetricsState, Parts, RowGroup, RowId, ValueCount, ViewState,
+    self as ipc, ListBatch, ListedRows, MetricsState, Parts, RowGroup, RowId, ValueCount, ViewState,
 };
 
 #[cfg(test)]
@@ -38,6 +38,11 @@ impl QueryView {
     pub fn set_window(&mut self, start: u32, end: u32) {
         self.dirty |= self.window != (start, end);
         self.window = (start, end);
+    }
+
+    /// The rows that match, those of collapsed groups included.
+    fn total(&self) -> u32 {
+        u32::try_from(self.index.len()).unwrap_or(u32::MAX)
     }
 
     /// The matching rows per value of the count column, largest first.
@@ -86,7 +91,12 @@ impl QueryView {
 
     /// The window's entries, of the rows it reads.
     pub(super) fn shown(&self) -> Vec<&Entry> {
-        let (start, end) = (self.window.0 as usize, self.window.1 as usize);
+        self.read(self.window.0..self.window.1)
+    }
+
+    /// The entries from `wanted.start` up to `wanted.end`, of the rows a window reads.
+    fn read(&self, wanted: Range<u32>) -> Vec<&Entry> {
+        let (start, end) = (wanted.start as usize, wanted.end as usize);
         let mut shown = Vec::new();
         let mut before = 0;
         for range in self.readable() {
@@ -98,6 +108,34 @@ impl QueryView {
             before += range.len();
         }
         shown
+    }
+
+    /// The matching rows from `range.start` up to `range.end`, in the query's order, as the
+    /// webview gets them: the rows a window of that range reads, with the cells of the columns
+    /// it holds.
+    pub(super) fn ordered(&self, range: Range<u32>) -> Vec<ipc::Row> {
+        self.read(range)
+            .into_iter()
+            .map(|entry| {
+                let tracked = &self.rows[&entry.row];
+                self.layout
+                    .wire_row(&tracked.row, tracked.sample.as_deref(), &tracked.id)
+            })
+            .collect()
+    }
+
+    /// What a read of the first `rows` rows answers, with the state and the parts of the list
+    /// the rows come from: the total, the columns and the counts as a first batch has them, and
+    /// the rows in the query's order.
+    pub fn listed(&self, rows: u32, status: ViewState, parts: Parts) -> ListedRows {
+        ListedRows {
+            total: self.total(),
+            columns: self.layout.wire.clone(),
+            rows: self.ordered(0..rows),
+            counts: self.counts(),
+            status,
+            parts,
+        }
     }
 
     /// What changed for the webview since the last batch, if anything did:
@@ -126,7 +164,6 @@ impl QueryView {
         if columns_changed {
             self.sent.rows.clear();
         }
-        let total = self.index.len();
         let shown = self.shown();
         let ids: Vec<Arc<str>> = shown.iter().map(|entry| Arc::clone(&entry.id)).collect();
         let window_changed = first || self.window.0 != self.sent.start || ids != self.sent.ids;
@@ -154,7 +191,7 @@ impl QueryView {
             }
             rows.insert(Arc::clone(&entry.id), (Arc::clone(&tracked.row), usage));
         }
-        let total = u32::try_from(total).unwrap_or(u32::MAX);
+        let total = self.total();
         let counts = self.counts();
         let counts_changed = first || counts != self.sent.counts;
         let groups = self.groups();

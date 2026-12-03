@@ -3,7 +3,7 @@ use std::time::Duration;
 use http::StatusCode;
 use tokio::time::{Instant, sleep};
 use twigo_ipc::{ErrorCode, ViewState};
-use twigo_kube::client::{Actor, Budgets, Class};
+use twigo_kube::client::{Budgets, Class};
 
 use super::access::list_access;
 use super::*;
@@ -725,7 +725,7 @@ async fn a_probe_that_waits_for_a_request_slot_is_not_timed_by_its_15_s() {
     let mut pods = hub.rows(query(&["a"])).await.unwrap();
     ready(&mut pods).await;
     let slot = clients
-        .try_admit(Class::Request, Actor::Ui)
+        .try_admit(Class::Request)
         .expect("the only request slot is free");
 
     sleep(IDLE + Duration::from_secs(40)).await;

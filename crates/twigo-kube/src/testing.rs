@@ -3,11 +3,13 @@
 //! kind or kwok one, never the person's.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kube::Config;
 use kube::config::{KubeConfigOptions, Kubeconfig};
+use twigo_policy::{Attributes, Policy, Steward};
 
 use crate::client::{Clients, Gate, Options};
 use crate::kubeconfig::is_test_context;
@@ -69,6 +71,20 @@ impl Cluster {
 pub fn clients(config: &Config) -> Clients {
     Clients::new(config, Gate::unrestricted(), Options::default())
         .unwrap_or_else(|_| panic!("{} makes no clients", config.cluster_url))
+}
+
+/// `clients` for a plan of `policy` that lists `writes`, each a method and a URI, as the bus makes
+/// the clients of a run.
+pub fn planned(
+    clients: &Clients,
+    policy: &Arc<Policy>,
+    writes: &[(&str, impl AsRef<str>)],
+) -> Clients {
+    let writes: Vec<Attributes> = writes
+        .iter()
+        .map(|(method, uri)| Attributes::request(*method, uri.as_ref()))
+        .collect();
+    clients.planned(&Steward::of(policy), &writes)
 }
 
 /// The cluster `TWIGO_TEST_KUBECONFIG` names.

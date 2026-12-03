@@ -354,6 +354,7 @@ mod tests {
             field_selector: None,
             owners: None,
             text: None,
+            name_only: false,
             columns: None,
             sort: None,
             count_by: None,

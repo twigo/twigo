@@ -383,6 +383,54 @@ fn a_list_says_the_state_of_its_rows_or_else_of_the_parts_still_on_their_way() {
     );
 }
 
+#[test]
+fn a_list_is_settled_once_every_part_has_listed_or_been_refused() {
+    let waiting = || ViewState::Connecting { cause: None };
+    let stale = || ViewState::Stale { cause: None };
+    let syncing = || ViewState::Syncing { loaded: 1 };
+    let part = |state, shown| namespace_part("a", state, shown);
+    for (status, unready, settled) in [
+        (ViewState::Ready, vec![], true),
+        (
+            ViewState::Relisting,
+            vec![part(ViewState::Relisting, true)],
+            true,
+        ),
+        (stale(), vec![part(stale(), true)], true),
+        (
+            ViewState::Ready,
+            vec![part(forbidden(), false), part(stale(), true)],
+            true,
+        ),
+        (forbidden(), vec![part(waiting(), false)], true),
+        (ViewState::Ready, vec![part(syncing(), false)], false),
+        (waiting(), vec![], false),
+        (syncing(), vec![], false),
+    ] {
+        let parts = Parts {
+            count: 1,
+            unready,
+            omitted: 0,
+        };
+        let delta = Delta::Changed {
+            upserted: Vec::<Arc<Row>>::new(),
+            removed: Vec::new(),
+        };
+        let shown = Shown {
+            delta,
+            status,
+            parts,
+        };
+        assert_eq!(
+            shown.settled(),
+            settled,
+            "{:?} {:?}",
+            shown.status,
+            shown.parts
+        );
+    }
+}
+
 fn forty_namespaces(fake: &Fake) -> Vec<String> {
     let names: Vec<String> = (0..40).map(|n| format!("ns-{n:02}")).collect();
     for name in &names {

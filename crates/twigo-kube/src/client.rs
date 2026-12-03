@@ -23,7 +23,7 @@ use hyper_rustls::{FixedServerNameResolver, HttpsConnectorBuilder};
 use hyper_timeout::TimeoutConnector;
 use hyper_util::client::legacy::connect::{Connect, Connection};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
-use kube::client::{Body, ConfigExt};
+use kube::client::{Body, ConfigExt, middleware};
 use kube::{Client, Config};
 use rustls::client::Resumption;
 use rustls::pki_types::InvalidDnsNameError;
@@ -32,6 +32,7 @@ use secrecy::ExposeSecret;
 use tokio::sync::watch;
 use tower::ServiceBuilder;
 use tower::timeout::TimeoutLayer;
+use twigo_policy::{Attributes, Steward};
 
 pub use connections::Connections;
 pub use counter::{Budgets, Class, OverBudget, Party, Permit, Proxied, Slots, Usage, Waiting};
@@ -75,22 +76,26 @@ fn connection_window(budgets: &Budgets) -> u32 {
     window.min(MAX_WINDOW as usize) as u32
 }
 
+/// An actor's clients of a context (ARCHITECTURE 6.4): its gate, its
+/// User-Agent and its share of the budget over the context's shared
+/// connections and stream counter.
 pub struct Clients {
-    /// The UI's requests, watches and followed logs, on one HTTP/2 connection
-    /// when the server negotiates it.
+    /// The actor's requests, watches and followed logs, on one HTTP/2
+    /// connection when the server negotiates it.
     pub api: Client,
-    /// The UI's exec, attach and port-forward: their WebSocket upgrade needs
-    /// HTTP/1.1.
+    /// The actor's exec, attach and port-forward: their WebSocket upgrade
+    /// needs HTTP/1.1.
     pub sessions: Client,
     build: Build,
     cluster: Cluster,
     counter: Counter,
     connections: Connections,
     gate: Gate,
-    actors: BuildActor,
+    stack: Stack,
 }
 
-type BuildActor = Arc<dyn Fn(&Gate) -> Result<ActorClients, Error> + Send + Sync>;
+/// Builds the two kube clients of a gate over the context's shared ones.
+type Stack = Arc<dyn Fn(&Gate) -> (Client, Client) + Send + Sync>;
 
 /// Which clients these are: every [`Clients`] built takes one of its own, so
 /// what was learnt over clients a rebuild replaced, which may reach another
@@ -153,28 +158,6 @@ impl Cluster {
     }
 }
 
-/// An actor's two clients (ARCHITECTURE 6.4), which carry its gate over the
-/// context's shared connections and stream counter.
-pub struct ActorClients {
-    pub api: Client,
-    pub sessions: Client,
-    gate: Gate,
-}
-
-impl ActorClients {
-    /// What the gate reads of `request`, once who serves the group-version
-    /// it dry-runs is read as this actor where nothing kept knows it.
-    pub async fn attributes<B>(&self, request: &http::Request<B>) -> twigo_policy::Attributes {
-        served::attributes(&self.api, &self.gate, request).await
-    }
-
-    /// Who serves `group/version`, read as this actor where nothing kept
-    /// knows it; none when it cannot be read.
-    pub async fn server(&self, group: &str, version: &str) -> Option<Server> {
-        served::server(&self.api, &self.gate, group, version).await
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -205,9 +188,12 @@ pub struct Options {
     pub provider: Option<Provider>,
 }
 
-/// What every actor's clients of a context share.
+/// What every actor's clients of a context share, kube's token file cache
+/// among them.
 struct Shared<A, S> {
     config: Config,
+    auth: Option<middleware::AuthLayer>,
+    headers: middleware::ExtraHeadersLayer,
     provider: Option<Provider>,
     identity: Arc<Identity>,
     api: hyper_util::client::legacy::Client<A, Body>,
@@ -221,19 +207,18 @@ where
     A: Connect + Clone + Send + Sync + 'static,
     S: Connect + Clone + Send + Sync + 'static,
 {
-    fn actor(&self, gate: &Gate) -> Result<ActorClients, Error> {
+    fn clients(&self, gate: &Gate) -> (Client, Client) {
         let config = &self.config;
-        let auth = config.auth_layer()?;
         let outer = ServiceBuilder::new()
             .layer(gate.layer())
             .layer(config.base_uri_layer())
-            .option_layer(auth.as_ref())
+            .option_layer(self.auth.as_ref())
             .option_layer(
                 self.provider
                     .as_ref()
                     .map(|provider| AuthLayer::new(provider.clone(), Arc::clone(&self.identity))),
             )
-            .layer(config.extra_headers_layer()?)
+            .layer(self.headers.clone())
             .layer(UserAgentLayer::of(gate.actor()));
         let api = outer
             .clone()
@@ -244,11 +229,10 @@ where
             .layer(gate.recheck())
             .service(self.api.clone());
         let sessions = outer.layer(gate.recheck()).service(self.sessions.clone());
-        Ok(ActorClients {
-            api: Client::new(api, config.default_namespace.clone()),
-            sessions: Client::new(sessions, config.default_namespace.clone()),
-            gate: gate.clone(),
-        })
+        (
+            Client::new(api, config.default_namespace.clone()),
+            Client::new(sessions, config.default_namespace.clone()),
+        )
     }
 }
 
@@ -370,6 +354,8 @@ impl Clients {
             .build::<_, Body>(sessions);
 
         let shared = Shared {
+            auth: config.auth_layer()?,
+            headers: config.extra_headers_layer()?,
             config: config.clone(),
             provider: options.provider,
             identity,
@@ -378,50 +364,69 @@ impl Clients {
             counter: counter.clone(),
             connections: connections.clone(),
         };
-        let ui = shared.actor(&gate)?;
+        let (api, sessions) = shared.clients(&gate);
         Ok(Clients {
-            api: ui.api,
-            sessions: ui.sessions,
+            api,
+            sessions,
             build: Build::next(),
             cluster: Cluster::of(&config),
             counter,
             connections,
             gate,
-            actors: Arc::new(move |gate| shared.actor(gate)),
+            stack: Arc::new(move |gate| shared.clients(gate)),
         })
     }
 
-    /// What the UI's gate reads of `request`, once who serves the
-    /// group-version it dry-runs is read where nothing kept knows it.
-    pub async fn attributes<B>(&self, request: &http::Request<B>) -> twigo_policy::Attributes {
+    /// What the gate reads of `request`, once who serves the group-version
+    /// it dry-runs is read as this actor where nothing kept knows it.
+    pub async fn attributes<B>(&self, request: &http::Request<B>) -> Attributes {
         served::attributes(&self.api, &self.gate, request).await
     }
 
-    /// Who serves `group/version`, read as the UI where nothing kept knows
-    /// it; none when it cannot be read.
+    /// Who serves `group/version`, read as this actor where nothing kept
+    /// knows it; none when it cannot be read.
     pub async fn server(&self, group: &str, version: &str) -> Option<Server> {
         served::server(&self.api, &self.gate, group, version).await
     }
 
     /// Another actor's clients of this context, over its shared connections
-    /// and stream counter.
-    pub fn actor(&self, actor: Actor) -> Result<ActorClients, Error> {
-        (self.actors)(&self.gate.of(actor))
+    /// and stream counter, of the build and cluster of these.
+    pub fn actor(&self, actor: Actor) -> Self {
+        self.gated(self.gate.of(actor))
+    }
+
+    /// These clients for a plan the person confirmed, which let through the
+    /// writes it lists, `writes`, and no other ([`Steward::planned`]).
+    pub fn planned(&self, steward: &Steward, writes: &[Attributes]) -> Self {
+        self.gated(steward.planned(&self.gate, writes))
+    }
+
+    fn gated(&self, gate: Gate) -> Self {
+        let (api, sessions) = (self.stack)(&gate);
+        Self {
+            api,
+            sessions,
+            build: self.build,
+            cluster: self.cluster.clone(),
+            counter: self.counter.clone(),
+            connections: self.connections.clone(),
+            gate,
+            stack: Arc::clone(&self.stack),
+        }
     }
 
     /// A session's permit, which it holds for its life, since the upgraded
     /// stream outlives the response that would hold it: waits as queued over
     /// the budget, and tells `waiting`.
-    pub async fn admit_session(&self, actor: Actor, waiting: Option<&Waiting>) -> Permit {
-        self.counter
-            .admit(Class::Session, party(actor), waiting)
-            .await
+    pub async fn admit_session(&self, waiting: Option<&Waiting>) -> Permit {
+        let party = party(self.gate.actor());
+        self.counter.admit(Class::Session, party, waiting).await
     }
 
     /// A permit of the class for what refuses over its budget: the proxy's
     /// streams and its upgrades.
-    pub fn try_admit(&self, class: Class, actor: Actor) -> Option<Permit> {
-        self.counter.try_admit(class, party(actor))
+    pub fn try_admit(&self, class: Class) -> Option<Permit> {
+        self.counter.try_admit(class, party(self.gate.actor()))
     }
 
     pub fn build(&self) -> Build {
@@ -616,6 +621,44 @@ mod tests {
                 ("/hangs".to_owned(), Some(agent))
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn every_actor_s_clients_of_a_context_send_the_token_its_clients_read_from_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("token");
+        std::fs::write(&file, "first").unwrap();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let service = {
+            let sent = Arc::clone(&sent);
+            tower::service_fn(move |request: http::Request<Body>| {
+                let authorization = request.headers().get(http::header::AUTHORIZATION).cloned();
+                sent.lock().unwrap().push(authorization);
+                async {
+                    Ok::<_, Infallible>(http::Response::new(Full::new(Bytes::from_static(b"{}"))))
+                }
+            })
+        };
+        let mut config = Config::new(http::Uri::from_static("https://fake.invalid"));
+        config.auth_info.token_file = Some(file.display().to_string());
+        let ui = Clients::piped(
+            &config,
+            Gate::unrestricted(),
+            Options::default(),
+            Pipe::new(service),
+        )
+        .unwrap();
+        std::fs::write(&file, "second").unwrap();
+        let rewritten = ui.actor(Actor::Terminal);
+        std::fs::remove_file(&file).unwrap();
+        let removed = ui.actor(Actor::Terminal);
+
+        for clients in [&ui, &rewritten, &removed] {
+            let request = http::Request::get("/version").body(Vec::new()).unwrap();
+            clients.api.request_text(request).await.unwrap();
+        }
+        let first = http::HeaderValue::from_static("Bearer first");
+        assert_eq!(*sent.lock().unwrap(), vec![Some(first); 3]);
     }
 
     #[tokio::test]

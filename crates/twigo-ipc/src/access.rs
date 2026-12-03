@@ -162,6 +162,9 @@ pub enum BlockReason {
     /// A write or an exec on a context nobody marked: the person says what
     /// the context is first.
     Unmarked,
+    /// A write or an exec of the UI that no plan a person confirmed lists:
+    /// the UI sends one only as a command's plan runs.
+    Unplanned,
 }
 
 /// A request the gate stopped before it left the process.
@@ -199,6 +202,10 @@ impl fmt::Display for Blocked {
                 write!(f, "{context} asks for an approval, and nothing can ask")?;
             }
             BlockReason::Unmarked => write!(f, "nobody has said what {context} is yet")?,
+            BlockReason::Unplanned => write!(
+                f,
+                "Twigo sends a write or an exec to {context} only from a command's plan, and none listed this"
+            )?,
         }
         write!(f, ", so Twigo did not send {verb} {target}")
     }

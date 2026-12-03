@@ -43,15 +43,16 @@ use twigo_cache::batcher::Batcher;
 use twigo_cache::discovery::{Followed, Followers};
 use twigo_cache::hub::{Connect, ConnectError, Hub, Query, RowFormat};
 use twigo_cache::metrics::{Kind, Opening, Poller};
+use twigo_cache::once;
 use twigo_cache::request::Selectors;
 use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent, ClusterVersion,
-    CompareRevisions, ComparedRevisions, ErrorCode, Execute, IpcError, ListBatch, ListQuery,
-    LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease, OperationEvent, Plan, PlanId,
-    PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery, ShellContainers, ShellPod,
-    SubscriptionId, ViewState,
+    CompareRevisions, ComparedRevisions, ErrorCode, Execute, FirstRows, IpcError, ListBatch,
+    ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
+    OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery,
+    ShellContainers, ShellPod, SubscriptionId, ViewState,
 };
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
@@ -664,20 +665,16 @@ impl Core {
         let metrics = spec
             .metrics()
             .map(|kind| self.metrics_opening(&context, kind));
-        let rows = self
-            .hub
-            .rows(Query {
-                context,
-                resource: Resource::new(query.gvr, query.namespaced),
-                format: RowFormat::Table,
-                namespaces: query.namespaces,
-                selectors: Selectors {
-                    field: query.field_selector,
-                    label: None,
-                },
-            })
-            .await?;
+        let rows = self.hub.rows(rows_of(context, query)).await?;
         window.keep(Batcher::spawn("list", rows, spec, metrics, send))
+    }
+
+    /// The first rows of a list, read once ([`once::read`], ARCHITECTURE 3.4).
+    pub async fn list_query(&self, request: FirstRows) -> Result<ListedRows, IpcError> {
+        let FirstRows { query, rows } = request;
+        let context = self.context(&query.space)?;
+        let spec = Spec::new(&context, &query)?;
+        once::read(&self.hub, rows_of(context, query), spec, rows).await
     }
 
     /// The Helm releases of a space's namespaces as a list, whose batches go through `send` until
@@ -1132,6 +1129,20 @@ impl Failures {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// What the hub reads for a list's query: the server picks by field, and Rust by label.
+fn rows_of(context: String, query: ListQuery) -> Query {
+    Query {
+        context,
+        resource: Resource::new(query.gvr, query.namespaced),
+        format: RowFormat::Table,
+        namespaces: query.namespaces,
+        selectors: Selectors {
+            field: query.field_selector,
+            label: None,
+        },
     }
 }
 

@@ -83,6 +83,22 @@ pub struct Shown<T> {
     pub parts: Parts,
 }
 
+impl<T> Shown<T> {
+    /// Every part has listed or been refused, so nothing more is on its way: the rows show and
+    /// no part that is yet to list is left, or the whole list is refused.
+    pub(crate) fn settled(&self) -> bool {
+        failed(&self.status)
+            || (matches!(
+                self.status,
+                ViewState::Ready | ViewState::Relisting | ViewState::Stale { .. }
+            ) && self
+                .parts
+                .unready
+                .iter()
+                .all(|part| part.shown || failed(&part.state)))
+    }
+}
+
 /// A view's subscription: the upstreams its namespaces need, whose rows
 /// it reads as one.
 pub struct Subscription<T> {

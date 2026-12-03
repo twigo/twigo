@@ -25,29 +25,25 @@ import {
   type Pod,
 } from "./cluster";
 import { POD_COUNT } from "./fixtures";
-import { createMockBackend, protect, type MockScenario } from "./testing";
+import { ListView, listQuery } from "../list";
+import {
+  createFrames,
+  createMockBackend,
+  protect,
+  type MockScenario,
+} from "./testing";
 import { deployments, KINDS, uid } from "./kinds";
 import { finishedInit, MockObject } from "./objects";
 import { natural } from "./query";
 import { fieldText } from "./sections";
 
 function query(rest: Partial<ListQuery> = {}): ListQuery {
-  return {
+  return listQuery({
     space: "prod-eu",
     gvr: { group: "", version: "v1", resource: "pods" },
     namespaced: true,
-    namespaces: [],
-    labelSelector: null,
-    fieldSelector: null,
-    owners: null,
-    text: null,
-    columns: null,
-    sort: null,
-    countBy: null,
-    groupBy: null,
-    values: null,
     ...rest,
-  };
+  });
 }
 
 async function open(
@@ -3214,4 +3210,114 @@ test("a mock node's body says what its header does, and a NotReady or cordoned o
 
   const healthy = await described("nodes", "", "", ready.name);
   expect(healthy.overview?.sections[0]?.id).not.toBe("core.diagnostics");
+});
+
+async function read(
+  backend: ReturnType<typeof createMockBackend>,
+  q: ListQuery,
+  rows: number,
+) {
+  const answer = backend.invoke("list_query", { query: q, rows });
+  await vi.advanceTimersByTimeAsync(0);
+  return answer;
+}
+
+async function listed(scenario: MockScenario, q: ListQuery, rows: number) {
+  const view = new ListView(
+    createMockBackend(scenario, "us", 0),
+    createFrames(),
+    q,
+  );
+  const stop = view.subscribe(() => undefined);
+  view.setWindow(0, rows);
+  await vi.advanceTimersByTimeAsync(3000);
+  const snapshot = view.getSnapshot();
+  stop();
+  view.close();
+  return snapshot;
+}
+
+test.each([
+  "live",
+  "forbidden",
+  "rbacNamespaces",
+  "partsQueued",
+  "unauthorized",
+] as const)(
+  "a list read once answers what the list of its query shows once it has settled, under %s",
+  async (scenario) => {
+    const q = query({
+      sort: { column: "Name", descending: true },
+      countBy: "Status",
+    });
+    const answer = await read(createMockBackend(scenario, "us", 0), q, 4);
+    const snapshot = await listed(scenario, q, 4);
+    expect(answer.rows.map(({ id }) => id)).toEqual(snapshot.ids);
+    expect(answer.total).toBe(snapshot.total);
+    expect(answer.counts ?? []).toEqual(snapshot.counts);
+    expect(answer.status).toEqual(snapshot.status);
+    expect(answer.parts).toEqual(snapshot.parts);
+    for (const [at, { name }] of answer.columns.entries()) {
+      const held = snapshot.columns.findIndex((column) => column.name === name);
+      expect(held, name).toBeGreaterThanOrEqual(0);
+      for (const row of answer.rows) {
+        expect(row.cells[at], name).toEqual(
+          snapshot.rows.get(row.id)?.cells[held],
+        );
+      }
+    }
+  },
+);
+
+test("a list read once has the first rows of the query's order, the total and no metric columns", async () => {
+  const backend = createMockBackend();
+  const all = await read(
+    backend,
+    query({ sort: { column: "Name", descending: false } }),
+    10_000,
+  );
+  expect(all.rows.length).toBe(all.total);
+  const names = all.columns.map(({ name }) => name);
+  expect(names).not.toContain("CPU");
+  expect(names).not.toContain("Memory");
+  const first = await read(
+    backend,
+    query({ sort: { column: "Name", descending: false } }),
+    3,
+  );
+  expect(first.rows.map(({ id }) => id)).toEqual(
+    all.rows.slice(0, 3).map(({ id }) => id),
+  );
+  expect(first.total).toBe(all.total);
+  const empty = await read(backend, query(), 0);
+  expect([empty.rows.length, empty.total]).toEqual([0, all.total]);
+});
+
+test("a list read once leaves its upstream synced, so the list a person opens next is ready", async () => {
+  const cold = await open("live", query(), createMockBackend("live"));
+  await cold.window(0, 5);
+  expect(cold.batches[0]?.status.state).toBe("connecting");
+
+  const backend = createMockBackend("live");
+  await read(backend, query(), 5);
+  const warm = await open("live", query(), backend);
+  await warm.window(0, 5);
+  expect(warm.batches[0]?.status.state).toBe("ready");
+});
+
+test("a list read once is refused as a list is, for a text that does not parse and a kind the mock does not serve", async () => {
+  const backend = createMockBackend();
+  const bad = expect(
+    backend.invoke("list_query", { query: query({ text: "/(/" }), rows: 1 }),
+  ).rejects.toMatchObject({ code: "filter.invalid-regex" });
+  await vi.advanceTimersByTimeAsync(0);
+  await bad;
+  const unserved = expect(
+    backend.invoke("list_query", {
+      query: query({ gvr: { group: "", version: "v1", resource: "widgets" } }),
+      rows: 1,
+    }),
+  ).rejects.toMatchObject({ code: "apply.kind-not-served" });
+  await vi.advanceTimersByTimeAsync(0);
+  await unserved;
 });

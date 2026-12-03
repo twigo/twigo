@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import {
+  listQuery,
   showsRows,
   type Gvr,
-  type ListQuery,
   type Resource,
   type ValueCount,
 } from "@twigo/protocol";
@@ -47,21 +47,15 @@ export function useTally(
             candidate.gvr.resource === gvr.resource,
         )
       : undefined;
-  const query: ListQuery | undefined = resource && {
-    space,
-    gvr: resource.gvr,
-    namespaced: resource.namespaced,
-    namespaces: [...namespaces],
-    labelSelector: null,
-    fieldSelector: null,
-    owners: null,
-    text: null,
-    columns: null,
-    sort: null,
-    countBy: countBy ?? null,
-    groupBy: null,
-    values: null,
-  };
+  const query =
+    resource &&
+    listQuery({
+      space,
+      gvr: resource.gvr,
+      namespaced: resource.namespaced,
+      namespaces: [...namespaces],
+      countBy,
+    });
   const { snapshot, setWindow } = useListView(backend, frames, query);
   useEffect(() => {
     setWindow(0, 0);

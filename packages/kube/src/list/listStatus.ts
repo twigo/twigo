@@ -1,10 +1,4 @@
-import {
-  isRefused,
-  type Column,
-  type Parts,
-  type ValueCount,
-  type ViewState,
-} from "@twigo/protocol";
+import type { Column, Parts, ValueCount, ViewState } from "@twigo/protocol";
 import { Changes } from "@twigo/workbench";
 import { caused } from "./errorWords";
 
@@ -34,11 +28,6 @@ export class ListStatuses {
     else this.#lists.delete(uri);
     this.changes.emit();
   }
-}
-
-/** Whether every part has listed or been refused, so nothing more is on its way. */
-export function settled({ unready }: Parts): boolean {
-  return unready.every(({ shown, state }) => shown || isRefused(state));
 }
 
 export function leavesOut({ unready }: Parts): boolean {

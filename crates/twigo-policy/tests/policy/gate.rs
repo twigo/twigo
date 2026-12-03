@@ -12,7 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use tower::{ServiceBuilder, ServiceExt};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
 use twigo_policy::{
-    Actor, Approval, Attributes, Audit, Connection, Metadata, Policy, PolicyFile, Protection,
+    Actor, Approval, Attributes, Audit, Connection, Gate, Metadata, Policy, PolicyFile, Protection,
     Server, Steward,
 };
 
@@ -41,7 +41,8 @@ struct Row {
     /// own groups, as read; none where nothing could read it.
     served: Option<Server>,
     class: RequestClass,
-    /// The UI's answer in each of [`COLUMNS`].
+    /// What the UI's clients of a plan that lists it get in each of
+    /// [`COLUMNS`].
     answers: [Answer; 4],
 }
 
@@ -926,9 +927,81 @@ fn every_row_has_its_class_and_each_mode_its_answer() {
         let attributes = Attributes::served(&request(&row), |_, _| row.served);
         assert_eq!(attributes.class, row.class, "{}: {}", row.what, row.uri);
         for (column, answer) in COLUMNS.into_iter().zip(row.answers) {
-            let got = column.policy().authorize("c", &attributes, Actor::Ui);
-            let got = if got.is_ok() { Pass } else { Block };
+            let got = column.policy().blocked("c", &attributes, Actor::Ui);
+            let got = if got.is_none() { Pass } else { Block };
             assert_eq!(got, answer, "{} in {column:?}", row.what);
+        }
+    }
+}
+
+async fn through(gate: &Gate, request: Request<()>) -> (Answer, usize, Option<BlockReason>) {
+    let reached = Arc::new(Mutex::new(0));
+    let server = {
+        let reached = Arc::clone(&reached);
+        tower::service_fn(move |_: Request<()>| {
+            *reached.lock().unwrap() += 1;
+            async { Ok::<_, Infallible>(()) }
+        })
+    };
+    let service = ServiceBuilder::new()
+        .layer(gate.layer())
+        .layer(gate.recheck())
+        .service(server);
+    let answered = service.oneshot(request).await;
+    let reason = answered
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<twigo_ipc::Blocked>())
+        .map(|blocked| blocked.reason);
+    let got = if answered.is_ok() { Pass } else { Block };
+    let reached = *reached.lock().unwrap();
+    (got, reached, reason)
+}
+
+#[tokio::test]
+async fn the_ui_writes_and_execs_only_through_a_plan_that_lists_the_request_and_as_the_mode_lets_it()
+ {
+    for row in table() {
+        let changes = matches!(row.class, RequestClass::Write | RequestClass::Exec);
+        for (column, answer) in COLUMNS.into_iter().zip(row.answers) {
+            let policy = column.policy();
+            let ui = policy.gate("c", Actor::Ui);
+            if let (Some(server), Some((group, version))) =
+                (row.served, Attributes::dry_run_group(&request(&row)))
+            {
+                ui.keep(&group, &version, server);
+            }
+            let listed = ui.attributes(&request(&row));
+            assert_eq!(listed.class, row.class, "{} in {column:?}", row.what);
+            let mut other = listed.clone();
+            other.path.push_str("-other");
+            let steward = Steward::of(&policy);
+            for (gate, lists_it, named) in [
+                (ui.clone(), false, "with no plan"),
+                (
+                    steward.planned(&ui, &[other]),
+                    false,
+                    "for a plan of another",
+                ),
+                (
+                    steward.planned(&ui, &[listed]),
+                    true,
+                    "for a plan that lists it",
+                ),
+            ] {
+                let what = format!("{} {named} in {column:?}", row.what);
+                let unplanned = changes && !lists_it;
+                let wanted = if unplanned { Block } else { answer };
+                let reason = match column {
+                    _ if unplanned => BlockReason::Unplanned,
+                    Column::In(Mode::ReadOnly) => BlockReason::Mode,
+                    _ => BlockReason::Unmarked,
+                };
+                let (got, reached, why) = through(&gate, request(&row)).await;
+                assert_eq!(got, wanted, "{what}");
+                assert_eq!(reached, usize::from(wanted == Pass), "{what}");
+                assert_eq!(why, (wanted == Block).then_some(reason), "{what}");
+            }
         }
     }
 }
@@ -941,7 +1014,7 @@ fn a_context_nobody_marked_refuses_every_actor_s_write_and_exec() {
     let policy = unmarked();
     for actor in [Actor::Ui, Actor::Terminal] {
         for attributes in [&write, &exec] {
-            let blocked = policy.authorize("c", attributes, actor).unwrap_err();
+            let blocked = policy.blocked("c", attributes, actor).unwrap();
             assert_eq!(blocked.reason, BlockReason::Unmarked, "{actor:?}");
             assert_eq!(blocked.mode, Mode::Guarded, "{actor:?}");
         }
@@ -985,12 +1058,14 @@ fn both_actors_read_a_secret_in_every_mode() {
 }
 
 #[test]
-fn in_guarded_only_the_ui_writes_since_its_commands_confirm_and_others_need_an_approval() {
+fn in_guarded_the_ui_writes_through_a_plan_and_a_terminal_with_an_approval() {
     let write = Attributes::action("patch", "deployments", None, Some("a"), Some("d"));
     let exec = Attributes::action("create", "pods", Some("exec"), Some("a"), Some("p"));
     let policy = policy_in(Mode::Guarded);
     for attributes in [&write, &exec] {
-        policy.authorize("c", attributes, Actor::Ui).unwrap();
+        assert!(policy.blocked("c", attributes, Actor::Ui).is_none());
+        let unplanned = policy.authorize("c", attributes, Actor::Ui).unwrap_err();
+        assert_eq!(unplanned.reason, BlockReason::Unplanned);
         let blocked = policy
             .authorize("c", attributes, Actor::Terminal)
             .unwrap_err();
@@ -1057,8 +1132,7 @@ fn what_a_command_says_it_does_has_the_class_of_the_request_it_sends() {
             "patch" => Method::PATCH,
             _ => Method::POST,
         };
-        let request = Request::builder().method(method).uri(uri).body(()).unwrap();
-        let sent = Attributes::of(&request);
+        let sent = Attributes::request(method, uri);
         let said = Attributes::action(verb, resource, subresource, None, None);
         assert_eq!(said.class, sent.class, "{verb} {uri}");
         assert_eq!(said.verb, sent.verb, "{verb} {uri}");
@@ -1069,8 +1143,7 @@ fn what_a_command_says_it_does_has_the_class_of_the_request_it_sends() {
 #[test]
 fn a_request_is_read_as_the_api_server_reads_it() {
     let read = |method: Method, uri: &str| {
-        let request = Request::builder().method(method).uri(uri).body(()).unwrap();
-        let a = Attributes::of(&request);
+        let a = Attributes::request(method, uri);
         (a.verb, a.namespace, a.resource, a.name, a.subresource)
     };
     let some = |value: &str| Some(value.to_owned());
@@ -1424,19 +1497,6 @@ async fn a_terminal_s_write_and_exec_pass_guarded_only_with_an_approval_that_cov
             assert_eq!(attributes.class, row.class, "{} in {column:?}", row.what);
             let approvals = approvals_for(&Steward::of(&policy), &attributes);
             for ((approval, answer), named) in approvals.into_iter().zip(answers).zip(APPROVALS) {
-                let reached = Arc::new(Mutex::new(0));
-                let server = {
-                    let reached = Arc::clone(&reached);
-                    tower::service_fn(move |_: Request<()>| {
-                        *reached.lock().unwrap() += 1;
-                        async { Ok::<_, Infallible>(()) }
-                    })
-                };
-                let gate = policy.gate("c", Actor::Terminal);
-                let service = ServiceBuilder::new()
-                    .layer(gate.layer())
-                    .layer(gate.recheck())
-                    .service(server);
                 let mut request = Request::builder()
                     .method(row.method.clone())
                     .uri(row.uri)
@@ -1446,20 +1506,16 @@ async fn a_terminal_s_write_and_exec_pass_guarded_only_with_an_approval_that_cov
                 if let Some(approval) = approval {
                     request.extensions_mut().insert(approval);
                 }
-                let answered = service.oneshot(request).await;
-                let got = if answered.is_ok() { Pass } else { Block };
+                let gate = policy.gate("c", Actor::Terminal);
+                let (got, reached, reason) = through(&gate, request).await;
                 assert_eq!(got, answer, "{} with {named} in {column:?}", row.what);
-                let expected = usize::from(answer == Pass);
                 assert_eq!(
-                    *reached.lock().unwrap(),
-                    expected,
+                    reached,
+                    usize::from(answer == Pass),
                     "{} with {named}",
                     row.what
                 );
-                if let Err(blocked) = answered {
-                    let reason = blocked
-                        .downcast_ref::<twigo_ipc::Blocked>()
-                        .map(|blocked| blocked.reason);
+                if got == Block {
                     let wanted = match column {
                         Column::In(Mode::ReadOnly) => BlockReason::Mode,
                         Column::Unmarked => BlockReason::Unmarked,

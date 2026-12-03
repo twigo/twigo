@@ -1401,7 +1401,7 @@ async fn a_drain_that_meets_pods_kubectl_refuses_asks_for_the_node_s_name_and_ta
     assert_eq!(
         failed(&told).message,
         format!(
-            "Node {forced} stays cordoned: 1 pod came that the plan did not take: {namespace}/late"
+            "Node {forced} stays cordoned: 1 pod came that the plan did not take: {namespace}/late; drain the node again to take it"
         )
     );
     assert!(pods.get_opt("lonely").await.unwrap().is_some());
