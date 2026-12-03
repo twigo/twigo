@@ -15,7 +15,7 @@
 - A cluster to keep: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up <name> 1.37 | tail -1)`, then `TWIGO_TEST_KUBECONFIG=$kubeconfig bench/live-tests.sh`, and `bench/cluster.sh down <name>` with the same `TWIGO_BENCH_DIR` when done.
   `bench/live-tests.sh` is the one run of the live tests that CI and `bench/test-matrix.sh` share: it fails unless it ran as many tests as `cargo test … --features live -- --ignored --list` shows for the same crates, since an `--ignored` run without the feature builds no cluster test and still passes.
 - Before a push, run only the checks the change affects.
-  CI runs the rest, the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/live-tests.sh`, `bench/pods.sh` or the Cargo files changes, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
+  CI runs the rest: the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/live-tests.sh`, `bench/pods.sh` or the Cargo files changes, the webview's smoke on 1.37 (`pnpm --filter @twigo/desktop smoke`, [the webview checks](checks-webview.md)) when anything under `crates/`, `apps/` or `packages/`, `bench/cluster.sh` or the Cargo and pnpm files changes, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
 
 ## Gotchas
 

@@ -1,0 +1,93 @@
+name: Smoke
+
+on:
+  pull_request:
+    paths: &paths
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - crates/**
+      - apps/**
+      - packages/**
+      - bench/cluster.sh
+      - .github/workflows/smoke.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: smoke
+      - run: cargo build -p twigo-devhost
+
+  # The page in a browser on the real core, through the development host.
+  smoke:
+    if: github.event_name != 'push'
+    name: Smoke on Kubernetes 1.37
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TWIGO_BENCH_DIR: ${{ runner.temp }}/bench
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install kind
+        run: |
+          curl -fsSLo kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind" | sha256sum -c
+          sudo install kind /usr/local/bin/kind
+      # The cluster comes up while the host builds and the browser installs.
+      - name: Start a kind cluster with kwok
+        run: |
+          nohup bash -c 'bench/cluster.sh up smoke 1.37 > "$1/cluster.log" 2>&1; echo $? > "$1/cluster.status"' _ "$RUNNER_TEMP" > /dev/null 2>&1 &
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: smoke
+          save-if: false
+      - run: cargo build -p twigo-devhost
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @twigo/desktop exec playwright install --with-deps --no-shell chromium
+      - name: Apply the fixtures
+        run: |
+          until [ -f "$RUNNER_TEMP/cluster.status" ]; do sleep 2; done
+          cat "$RUNNER_TEMP/cluster.log"
+          [ "$(cat "$RUNNER_TEMP/cluster.status")" = 0 ] || exit 1
+          kubeconfig=$(tail -1 "$RUNNER_TEMP/cluster.log")
+          echo "TWIGO_KUBECONFIG=$kubeconfig" >> "$GITHUB_ENV"
+          kubectl --kubeconfig "$kubeconfig" apply -f apps/desktop/smoke/fixtures.yaml
+          kubectl --kubeconfig "$kubeconfig" -n twigo-smoke wait --for=condition=Available deployment/ticker --timeout=180s
+          kubectl --kubeconfig "$kubeconfig" -n twigo-smoke wait --for=condition=Ready pod/web --timeout=180s
+      - run: pnpm --filter @twigo/desktop smoke
+      - name: Keep the trace and the host's log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: smoke
+          path: apps/desktop/test-results
+          if-no-files-found: ignore
