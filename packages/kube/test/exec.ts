@@ -26,13 +26,15 @@ export const FORBIDDEN: ShellEnd = {
 
 export type Session = "running" | "queued" | ShellEnd;
 
+export const CONFIRM: Friction = { kind: "confirm" };
+
 /**
  * The shells the core opens on `fake`: `shell_containers` answers the
  * `containers` of a pod, the first the default unless `preferred` names one,
- * and refuses the pods `stopped`; a shell plan runs at once in a read-write
- * context, asks to be confirmed in a guarded one and is refused in a
- * read-only one, and its run answers a session of the next number, which
- * says `session` once opened.
+ * and refuses the pods `stopped`; a shell plan carries `friction`, runs at
+ * once unless the test says another, and its run answers a session of the
+ * next number, which says `session` once opened. A test that means a refusal
+ * scripts it with `fake.refuse("command_plan", …)`.
  */
 export function shelling(
   fake: FakeBackend,
@@ -41,11 +43,13 @@ export function shelling(
     preferred = containers[0] ?? "",
     stopped = [],
     session = "running",
+    friction = { kind: "atOnce" },
   }: {
     containers?: readonly string[];
     preferred?: string;
     stopped?: readonly string[];
     session?: Session;
+    friction?: Friction;
   } = {},
 ) {
   fake.reply("shell_containers", ({ pod }) => {
@@ -63,29 +67,11 @@ export function shelling(
     if (request.action !== "shell") {
       throw new Error(`no action is scripted for a ${request.action} plan`);
     }
-    const { space, namespace, pod, container } = request.target;
+    const { space, pod, container } = request.target;
     const found = fake.contexts().find(({ name }) => name === space);
     if (!found) throw new Error(`no context ${space}`);
     const { access } = found;
     const attach = request.kind === "attach";
-    if (access.mode === "read-only") {
-      const target = `pods/${pod}/${attach ? "attach" : "exec"} in ${namespace}`;
-      throw new IpcError(
-        "policy.blocked",
-        `${space} is read-only as Production by default, so Twigo did not send create ${target}`,
-        {
-          context: space,
-          mode: access.mode,
-          source: access.source,
-          class: "exec",
-          reason: "mode",
-          verb: "create",
-          target,
-        },
-      );
-    }
-    const friction: Friction =
-      access.mode === "guarded" ? { kind: "confirm" } : { kind: "atOnce" };
     return plan({
       id: ++plans,
       context: {

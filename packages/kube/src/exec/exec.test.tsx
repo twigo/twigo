@@ -26,7 +26,13 @@ import {
 } from "@twigo/workbench/testing";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { mountKube } from "../../test/fake";
-import { FORBIDDEN, NO_SHELL, PANICKED, shelling } from "../../test/exec";
+import {
+  CONFIRM,
+  FORBIDDEN,
+  NO_SHELL,
+  PANICKED,
+  shelling,
+} from "../../test/exec";
 import { bareTabPaths, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { ctrlC, withTerminalLayout } from "../../test/terminal";
@@ -84,6 +90,26 @@ function scripted(shells: Parameters<typeof shelling>[1] = {}): FakeBackend {
   fake.contexts(context("qa"), context("staging", { access: ACCESS.staging }));
   shelling(fake, shells);
   return fake;
+}
+
+function refusedInProduction(fake: FakeBackend) {
+  const target = `pods/${FIRST["prod-eu"] ?? ""}/exec in ${NAMESPACE}`;
+  fake.refuse(
+    "command_plan",
+    "policy.blocked",
+    `prod-eu is read-only as Production by default, so Twigo did not send create ${target}`,
+    {
+      blocked: {
+        context: "prod-eu",
+        mode: "read-only",
+        source: ACCESS.production.source,
+        class: "exec",
+        reason: "mode",
+        verb: "create",
+        target,
+      },
+    },
+  );
 }
 
 function typed(fake: FakeBackend) {
@@ -240,7 +266,8 @@ test("a pod that runs nothing is reported in words and opens no tab", async () =
 });
 
 test("a read-only context refuses the plan, offers the unlock and opens no tab", async () => {
-  const { workbench, open } = await mounted(ONE_CONTAINER);
+  const { workbench, fake, open } = await mounted(ONE_CONTAINER);
+  refusedInProduction(fake);
   const error = vi.spyOn(notify, "error");
   await act(() => workbench.spaces.open("prod-eu"));
   await open("prod-eu", ONE);
@@ -254,7 +281,10 @@ test("a read-only context refuses the plan, offers the unlock and opens no tab",
 });
 
 test("a guarded context asks to confirm a shell, and a cancel opens nothing", async () => {
-  const { workbench, tabs, start } = await mounted(ONE_CONTAINER);
+  const { workbench, tabs, start } = await mounted({
+    ...ONE_CONTAINER,
+    friction: CONFIRM,
+  });
   await act(() => workbench.spaces.open("staging"));
   const first = start("staging", ONE);
   await settle(4);
@@ -306,7 +336,10 @@ test("two quick presses on a container make two tabs, and neither closes the oth
 });
 
 test("a cancelled plan frees its place for the next press", async () => {
-  const { workbench, start } = await mounted(ONE_CONTAINER);
+  const { workbench, start } = await mounted({
+    ...ONE_CONTAINER,
+    friction: CONFIRM,
+  });
   await act(() => workbench.spaces.open("staging"));
   const first = start("staging", ONE);
   await settle(4);
@@ -327,7 +360,7 @@ test("a cancelled plan frees its place for the next press", async () => {
 });
 
 async function planAway() {
-  const mount = await mounted(ONE_CONTAINER);
+  const mount = await mounted({ ...ONE_CONTAINER, friction: CONFIRM });
   const { workbench, start } = mount;
   await act(() => workbench.spaces.open("staging"));
   await act(() => workbench.spaces.open("prod-eu"));
@@ -380,7 +413,10 @@ test("a shell planned while another space shows ends, with its place freed, when
 });
 
 test("a restart that answers after the person left keeps the live terminal for the layout's tab, whichever space comes next", async () => {
-  const { workbench, tabs, fake } = await mounted(ONE_CONTAINER);
+  const { workbench, tabs, fake } = await mounted({
+    ...ONE_CONTAINER,
+    friction: CONFIRM,
+  });
   await act(() => workbench.spaces.open("staging"));
   await act(() => workbench.spaces.open("prod-eu"));
   act(() => {
@@ -992,6 +1028,7 @@ test("a pod's editor offers Shell in its title, and a deployment's does not", as
 
 test("on a read-only context a pod's editor draws its Shell with the lock, saying why, and its press still reaches the gate", async () => {
   const mount = await kubeMounted("prod-eu");
+  refusedInProduction(mount.fake);
   const error = vi.spyOn(notify, "error");
   await objectOpen(
     mount,
