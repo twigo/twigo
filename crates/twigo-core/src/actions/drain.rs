@@ -407,7 +407,6 @@ impl Run {
                 _ => refused.push(pod_name(pod)),
             }
         }
-        let them = |pods: &[String]| if pods.len() == 1 { "it" } else { "them" };
         if !refused.is_empty() {
             return Err(stays(
                 name,
@@ -420,17 +419,7 @@ impl Run {
             ));
         }
         let mut ended = self.evict_all(&clients, &cx.progress, &evicted).await;
-        if !finished_since.is_empty()
-            && let Ok(Finished::Done(text) | Finished::Stopped { text, .. })
-            | Err(IpcError { message: text, .. }) = &mut ended
-        {
-            text.push_str(&format!(
-                "; {} came after the plan and finished, so Twigo left {}: {}",
-                counted(finished_since.len(), "pod"),
-                them(&finished_since),
-                finished_since.join(", ")
-            ));
-        }
+        tell_left(&mut ended, &finished_since);
         ended
     }
 
@@ -545,6 +534,26 @@ impl Run {
     }
 }
 
+/// Names at the end of whatever the run ended with the pods that came after
+/// the plan and finished, which it left.
+fn tell_left(ended: &mut Result<Finished, IpcError>, left: &[String]) {
+    if !left.is_empty()
+        && let Ok(Finished::Done(text) | Finished::Stopped { text, .. })
+        | Err(IpcError { message: text, .. }) = ended
+    {
+        text.push_str(&format!(
+            "; {} came after the plan and finished, so Twigo left {}: {}",
+            counted(left.len(), "pod"),
+            them(left),
+            left.join(", ")
+        ));
+    }
+}
+
+fn them(pods: &[String]) -> &'static str {
+    if pods.len() == 1 { "it" } else { "them" }
+}
+
 /// The run's refusal, which leaves the node cordoned.
 fn stays(node: &str, why: String) -> IpcError {
     IpcError::new(
@@ -656,8 +665,10 @@ fn namespace_terminating(details: Option<&kube::core::response::StatusDetails>) 
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
+    use twigo_ipc::{ErrorCode, IpcError};
 
-    use super::{Fate, fate};
+    use super::{Fate, fate, tell_left};
+    use crate::bus::Finished;
 
     fn pod(metadata: Value, spec: Value, phase: &str) -> k8s_openapi::api::core::v1::Pod {
         serde_json::from_value(json!({
@@ -672,6 +683,38 @@ mod tests {
         json!({ "name": "p", "namespace": "a", "ownerReferences": [{
             "apiVersion": api_version, "kind": kind, "name": "o", "uid": "u", "controller": true,
         }] })
+    }
+
+    #[test]
+    fn a_drain_names_the_pods_it_left_however_it_ended() {
+        let left = ["a/job-1".to_owned(), "a/job-2".to_owned()];
+        let told =
+            "; 2 pods came after the plan and finished, so Twigo left them: a/job-1, a/job-2";
+        let mut done = Ok(Finished::Done("Drained node n".to_owned()));
+        tell_left(&mut done, &left);
+        assert!(
+            matches!(done, Ok(Finished::Done(text)) if text == format!("Drained node n{told}"))
+        );
+        let mut stopped = Ok(Finished::Stopped {
+            text: "Stopped draining node n".to_owned(),
+            failed: Vec::new(),
+        });
+        tell_left(&mut stopped, &left);
+        assert!(matches!(
+            stopped,
+            Ok(Finished::Stopped { text, .. }) if text == format!("Stopped draining node n{told}")
+        ));
+        let mut failed = Err(IpcError::new(
+            ErrorCode::ActionDrainRefused,
+            "Node n stays cordoned",
+        ));
+        tell_left(&mut failed, &left);
+        assert!(
+            matches!(failed, Err(error) if error.message == format!("Node n stays cordoned{told}"))
+        );
+        let mut alone = Ok(Finished::Done("Drained node n".to_owned()));
+        tell_left(&mut alone, &[]);
+        assert!(matches!(alone, Ok(Finished::Done(text)) if text == "Drained node n"));
     }
 
     #[test]
