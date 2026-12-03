@@ -6142,6 +6142,7 @@ dependencies = [
  "twigo-log",
  "twigo-netmon",
  "twigo-panic",
+ "walkdir",
 ]
 
 [[package]]

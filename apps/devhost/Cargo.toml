@@ -34,6 +34,7 @@ twigo-keyboard.workspace = true
 twigo-log.workspace = true
 twigo-netmon.workspace = true
 twigo-panic.workspace = true
+walkdir.workspace = true
 
 [dev-dependencies]
 twigo-core = { workspace = true, features = ["test-util"] }

@@ -1,7 +1,8 @@
 //! `twigo-devhost`: the core and the command table over a WebSocket on
 //! 127.0.0.1, for the webview in a browser. It prints one line on stdout,
 //! `twigo-devhost listening on ws://127.0.0.1:<port>`, and keeps its state,
-//! log and cache in a directory of its own, which it removes as it exits.
+//! log and cache in a directory of its own, which it removes as it exits and
+//! which `TWIGO_DEVHOST_SEED` fills from a directory before the core reads it.
 
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
@@ -15,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use twigo_commands::Table;
 use twigo_core::Core;
-use twigo_devhost::{Config, Downloads, serve};
+use twigo_devhost::{Config, Downloads, plant, serve};
 use twigo_keyboard::LayoutWatch;
 use twigo_log::{Facts, Log};
 
@@ -66,6 +67,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(seed) = &config.seed
+        && let Err(refused) = plant(seed, data.path())
+    {
+        say(&refused);
+        return ExitCode::from(2);
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

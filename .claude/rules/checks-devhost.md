@@ -12,6 +12,9 @@ paths:
 - Running it: `TWIGO_KUBECONFIG=<kind kubeconfig> TWIGO_DEVHOST_TOKEN=$(openssl rand -hex 32) TWIGO_DEVHOST_ORIGINS=http://127.0.0.1:1431 cargo run -p twigo-devhost -- --layout us`.
   It prints `twigo-devhost listening on ws://127.0.0.1:<port>` and nothing else on stdout; stop it by its pid with SIGINT, SIGTERM or SIGHUP, which writes the state and removes its directory.
   It ends the same way when its stdin closes, Ctrl-D in a terminal included, so run it in the foreground or give it a pipe.
+- A run that starts from files: `TWIGO_DEVHOST_SEED=<absolute path>` names a directory whose tree the host copies into its own before the core reads it, `policy.json` at its top for the admin's policy file and `data/` for the core's files (`state.json`, `protection.json`, `audit.jsonl`), and `pnpm --filter @twigo/desktop browser` passes the variable on.
+  The seed is only read: the host writes to its copy and removes it as it ends.
+  A seed that is missing or holds anything but files and directories, or a file the host cannot read, ends the start with exit 2 and a line on stderr that names it.
 
 ## Gotchas
 

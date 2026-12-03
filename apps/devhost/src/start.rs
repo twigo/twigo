@@ -1,6 +1,6 @@
-//! What the host needs before it starts: the kubeconfig, the token and the
-//! page's origins from its environment, and the keyboard layout from its
-//! arguments.
+//! What the host needs before it starts: the kubeconfig, the token, the
+//! page's origins and the seed, if any, from its environment, and the
+//! keyboard layout from its arguments.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -42,11 +42,15 @@ const KUBECONFIG: &str = "TWIGO_KUBECONFIG";
 const TOKEN: &str = "TWIGO_DEVHOST_TOKEN";
 /// The exact origins of the page, comma-separated.
 const ORIGINS: &str = "TWIGO_DEVHOST_ORIGINS";
+/// A directory whose tree the host copies into its own before the core reads
+/// the files there.
+pub(crate) const SEED: &str = "TWIGO_DEVHOST_SEED";
 
 /// How the host starts. Without `Debug`, which would print the token.
 pub struct Config {
     pub kubeconfig: PathBuf,
     pub layout: KeyboardLayout,
+    pub seed: Option<PathBuf>,
     token: String,
     origins: Vec<String>,
 }
@@ -61,6 +65,7 @@ impl Config {
         let layout = layout(args)?;
         let read = |name: &str| var(name).filter(|value| !value.is_empty());
         let (kubeconfig, token, origins) = (read(KUBECONFIG), read(TOKEN), read(ORIGINS));
+        let seed = read(SEED).map(PathBuf::from);
         let missing: Vec<&str> = [
             (KUBECONFIG, kubeconfig.is_none()),
             (TOKEN, token.is_none()),
@@ -94,6 +99,7 @@ impl Config {
         Ok(Self {
             kubeconfig: kubeconfig.into(),
             layout,
+            seed,
             token,
             origins,
         })
@@ -166,6 +172,20 @@ mod tests {
         );
         let dvorak = read(&["--layout", "dvorak"], &all()).unwrap();
         assert_eq!(dvorak.layout.id, "com.apple.keylayout.Dvorak");
+    }
+
+    #[test]
+    fn it_takes_a_seed_only_when_the_variable_is_set_and_not_empty() {
+        assert_eq!(read(&[], &all()).unwrap().seed, None);
+        let mut vars = all();
+        vars.push((SEED, ""));
+        assert_eq!(read(&[], &vars).unwrap().seed, None);
+        vars.pop();
+        vars.push((SEED, "/tmp/seed"));
+        assert_eq!(
+            read(&[], &vars).unwrap().seed,
+            Some(PathBuf::from("/tmp/seed"))
+        );
     }
 
     #[test]

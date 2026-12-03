@@ -8,6 +8,7 @@ mod connection;
 mod gate;
 mod host;
 mod queue;
+mod seed;
 mod start;
 
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use twigo_log::Repeats;
 
 pub use gate::Gate;
 pub use host::Downloads;
+pub use seed::plant;
 pub use start::Config;
 
 /// How long accepting pauses after a failure, such as running out of file

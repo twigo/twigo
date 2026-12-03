@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::Instant;
 
@@ -39,6 +41,22 @@ impl Drop for Running {
 
 impl Running {
     fn start(dir: &Path, armed: Option<&str>) -> Self {
+        let mut command = Self::command(dir);
+        if let Some(name) = armed {
+            command.env("TWIGO_PANIC", name).stderr(Stdio::piped());
+        }
+        Self(command.spawn().unwrap())
+    }
+
+    fn seeded(dir: &Path, seed: &Path) -> Self {
+        let mut command = Self::command(dir);
+        command
+            .env("TWIGO_DEVHOST_SEED", seed)
+            .stderr(Stdio::piped());
+        Self(command.spawn().unwrap())
+    }
+
+    fn command(dir: &Path) -> Command {
         for made in ["home", "home/.kube", "tmp"] {
             std::fs::create_dir(dir.join(made)).unwrap();
         }
@@ -58,10 +76,7 @@ impl Running {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        if let Some(name) = armed {
-            command.env("TWIGO_PANIC", name).stderr(Stdio::piped());
-        }
-        Self(command.spawn().unwrap())
+        command
     }
 
     /// Waits for the ready line, and gives the address in it and the rest of stdout.
@@ -219,4 +234,146 @@ fn a_duty_that_keeps_panicking_ends_the_host_with_a_failure_that_says_why() {
         "{stderr}"
     );
     assert!(directories(dir.path()).is_empty());
+}
+
+fn seed(dir: &Path, files: &[(&str, &str)]) -> PathBuf {
+    let seed = dir.join("seed");
+    for (name, text) in files {
+        let path = seed.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    seed
+}
+
+fn files(dir: &Path) -> BTreeMap<PathBuf, String> {
+    walkdir::WalkDir::new(dir)
+        .into_iter()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().is_file())
+        .map(|entry| {
+            let text = std::fs::read_to_string(entry.path()).unwrap();
+            (entry.path().strip_prefix(dir).unwrap().to_owned(), text)
+        })
+        .collect()
+}
+
+const POLICY: &str = r#"{"contexts": {"kind-*": "read-only", "kwok-*": "guarded"}}"#;
+const STATE: &str = r#"{"version": 1, "app": {"seeded": "yes"}, "spaces": []}"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_starts_from_a_seed_so_that_the_core_reads_its_policy_and_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let seed = seed(
+        dir.path(),
+        &[("policy.json", POLICY), ("data/state.json", STATE)],
+    );
+    let mut host = Running::seeded(dir.path(), &seed);
+    let (address, _) = host.listening().await;
+    let mut page = Page::open(address.port()).await;
+
+    assert_eq!(
+        page.answer(1, "state_load", Value::Null).await,
+        json!({"id": 1, "ok": {"app": {"seeded": "\"yes\""}, "spaces": {}}})
+    );
+    page.send(2, "contexts_watch", Value::Null).await;
+    let answer = loop {
+        let frame = page.json().await;
+        if frame["id"] == 2 {
+            break frame;
+        }
+    };
+    let modes: Vec<(&str, &str, &str)> = answer["ok"]["contexts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|context| {
+            let access = &context["access"];
+            let source = &access["source"];
+            (
+                context["name"].as_str().unwrap(),
+                access["mode"].as_str().unwrap(),
+                source["pattern"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            ("kind-a", "read-only", "kind-*"),
+            ("kwok-b", "guarded", "kwok-*")
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_writes_to_its_own_copy_of_the_seed_and_leaves_the_seed_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let seed = seed(
+        dir.path(),
+        &[("policy.json", POLICY), ("data/state.json", STATE)],
+    );
+    let before = files(&seed);
+    let mut host = Running::seeded(dir.path(), &seed);
+    let (address, _) = host.listening().await;
+    let [made] = &directories(dir.path())[..] else {
+        panic!("one directory");
+    };
+    let copy = dir.path().join("tmp").join(made).join("data/state.json");
+    let mut page = Page::open(address.port()).await;
+
+    let entry = json!({"space": null, "key": "written", "value": "\"1\""});
+    page.answer(1, "state_set", json!([entry])).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !std::fs::read_to_string(&copy).is_ok_and(|text| text.contains("written")) {
+        assert!(Instant::now() < deadline, "the host writes its copy");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(files(&seed), before);
+    host.signal("-TERM");
+
+    assert!(host.ended().success());
+    assert_eq!(files(&seed), before);
+}
+
+#[test]
+fn it_refuses_a_seed_that_is_missing_a_file_or_holds_a_symbolic_link_and_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let linked = seed(dir.path(), &[("data/state.json", STATE)]);
+    std::os::unix::fs::symlink(
+        linked.join("data/state.json"),
+        linked.join("data/audit.jsonl"),
+    )
+    .unwrap();
+    let missing = dir.path().join("missing");
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    for (seed, named) in [
+        (&missing, missing.display().to_string()),
+        (&file, file.display().to_string()),
+        (&linked, "data/audit.jsonl".to_owned()),
+    ] {
+        let work = tempfile::tempdir().unwrap();
+        let mut host = Running::seeded(work.path(), seed);
+
+        assert_eq!(host.ended().code(), Some(2), "{named}");
+        let mut stdout = String::new();
+        host.0
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut stdout)
+            .unwrap();
+        let mut stderr = String::new();
+        host.0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut stderr)
+            .unwrap();
+        assert_eq!(stdout, "", "{named}");
+        assert!(stderr.contains("TWIGO_DEVHOST_SEED"), "{stderr}");
+        assert!(stderr.contains(&named), "{stderr}");
+        assert!(directories(work.path()).is_empty(), "{named}");
+    }
 }
