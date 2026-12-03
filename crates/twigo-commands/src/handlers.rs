@@ -24,8 +24,8 @@ use twigo_log::Level;
 
 use crate::{Answer, Cx, Filter, Handler, Sink};
 
-/// Commands of a page's own item that answer now: what a page sends as it
-/// scrolls, acknowledges and types, in the order it sent them.
+/// Commands of a page's own item that answer now: its window, its view, an
+/// acknowledgement or its close.
 macro_rules! of_the_page {
     ($($command:ty => $method:ident),* $(,)?) => {$(
         impl Handler for $command {

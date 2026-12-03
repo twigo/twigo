@@ -31,8 +31,7 @@ pub use sink::{Outbox, Sink};
 /// A future of a command that answers later.
 pub type Later<T> = Pin<Box<dyn Future<Output = Result<T, IpcError>> + Send>>;
 
-/// A command's answer: now, as the plain ones that a page sends as it
-/// scrolls and types answer in the order they came, or later.
+/// A command's answer: now, from the caller's thread, or later.
 pub enum Answer<T> {
     Now(Result<T, IpcError>),
     Later(Later<T>),
@@ -50,7 +49,8 @@ pub trait Host: Send + Sync {
     /// `label`; None when they cancelled.
     fn save_path(&self, label: &str, name: String, filter: Filter) -> Later<Option<PathBuf>>;
 
-    /// Opens `url`, which the handler has checked, in the person's browser.
+    /// Opens `url` in the person's browser: one the handler checked, or one
+    /// Twigo built.
     fn open_url(&self, url: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
     /// Shows `path` in the file manager.
