@@ -176,7 +176,7 @@ const WORKLOADS = NAMESPACES.flatMap((namespace) =>
   ["api", "worker"].map((app) => [namespace, `${namespace}-${app}`] as const),
 );
 
-export function deployments(context = "prod-eu"): Row[] {
+function deployments(context = "prod-eu"): Row[] {
   return named(context, WORKLOADS, (name) => [
     "3/3",
     "3",
@@ -188,7 +188,7 @@ export function deployments(context = "prod-eu"): Row[] {
   ]);
 }
 
-export function nodes(context = "prod-eu"): Row[] {
+function nodes(context = "prod-eu"): Row[] {
   return Array.from({ length: 6 }, (_, index) => {
     const name = `node-${String(index + 1)}`;
     return row(`${context}/${name}`, [
@@ -208,7 +208,7 @@ export function nodes(context = "prod-eu"): Row[] {
   });
 }
 
-export function cronJobs(context = "prod-eu"): Row[] {
+function cronJobs(context = "prod-eu"): Row[] {
   return named(context, WORKLOADS, () => [
     "*/5 * * * *",
     "<none>",
@@ -222,7 +222,7 @@ export function cronJobs(context = "prod-eu"): Row[] {
   ]);
 }
 
-export function configMaps(context = "prod-eu"): Row[] {
+function configMaps(context = "prod-eu"): Row[] {
   return named(context, WORKLOADS, () => ["3", null]);
 }
 
@@ -428,7 +428,7 @@ function listedRows(
 }
 
 /** The first rows of a list, as `list_query` reads them. */
-export function queried({
+function queried({
   query,
   rows,
 }: {
