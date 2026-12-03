@@ -16,26 +16,24 @@ use std::sync::Arc;
 use tauri::async_runtime::JoinHandle;
 use tauri::ipc::{
     Channel, CommandArg, CommandItem, Invoke, InvokeError, InvokeMessage, InvokeResponseBody,
-    IpcResponse,
 };
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, Runtime, State, Webview, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use twigo_core::{Core, PolicyFile, ShellFrame, Window, Windows};
-use twigo_ipc::command::{Command, PageIdGet};
+use twigo_core::{Core, PolicyFile, Window, Windows};
 use twigo_ipc::{
     AccessQuery, Ack, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed, ApplyRequest,
     ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions, ContextAuth,
     DiagnosticsEntry, DiagnosticsLevel, Discovered, DownloadLogs, ErrorCode, ExecReview, Execute,
     FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget,
-    GetValues, IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch,
-    ListQuery, ListedRows, LogBatch, LogVerbosity, NewTerminal, ObjectBatch, OpenIssue, OpenLogs,
-    OpenObject, OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest,
-    ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SEND_HEADER, SaveReport, SchemaQuery,
-    SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView,
-    SetWindow, ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellPod, ShellResize,
-    Space, StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
+    Frame, GetValues, IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch,
+    ListQuery, ListedRows, LogBatch, LogVerbosity, Message, NewTerminal, ObjectBatch, OpenIssue,
+    OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId,
+    PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SEND_HEADER, SaveReport,
+    SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
+    SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellPod,
+    ShellResize, Space, StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
 };
 use twigo_keyboard::{LayoutWatch, MainThread};
 use twigo_log::{Facts, Level, Log};
@@ -169,7 +167,7 @@ fn once<R: Runtime>(
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
         let message = &invoke.message;
-        if message.command() == PageIdGet::NAME {
+        if message.command() == PageId::COMMAND {
             return handler(invoke);
         }
         let received = named_page(message).and_then(|page| {
@@ -618,12 +616,13 @@ async fn shell_open(
 ) -> Result<(), IpcError> {
     contained(async {
         window
-            .shell_open(request, move |frame| {
-                let body = match frame {
-                    ShellFrame::Output(bytes) => Ok(InvokeResponseBody::Raw(bytes)),
-                    ShellFrame::Event(event) => event.body(),
+            .shell_open(request, move |message| {
+                let body = match message.frame() {
+                    Ok(Frame::Json(json)) => InvokeResponseBody::Json(json),
+                    Ok(Frame::Raw(bytes)) => InvokeResponseBody::Raw(bytes),
+                    Err(error) => return sent("a shell frame", Err(error.into())),
                 };
-                sent("a shell frame", body.and_then(|body| channel.send(body)))
+                sent("a shell frame", channel.send(body))
             })
             .await
     })

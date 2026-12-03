@@ -6,7 +6,7 @@ Decided 2026-10-31, in step 5 of M0 (ARCHITECTURE 7.4).
 
 - Every type that crosses the webview boundary lives in `crates/twigo-ipc` and derives `ts_rs::TS` next to its serde attributes.
 - `twigo_ipc::typescript()` renders one module, `packages/protocol/src/generated.ts`, with every type the commands reach and a `Commands` table.
-  The table comes from the `Command` trait, so a command's name, request, response and channel message are written once, in Rust.
+  The table comes from the `Command` trait and the `commands!` list, which every transport's table expands too, so a command's name, request, response and channel message are written once, in Rust.
 - The test `crates/twigo-ipc/tests/ipc/typescript.rs` fails when the committed module differs from a fresh render.
   `TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript` rewrites it.
 - A Tauri command takes its request as the argument `request`, a subscription also its channel as `channel`, and returns `Result<Response, IpcError>`.

@@ -670,7 +670,6 @@ export function createMockBackend(
   const plain: {
     [C in PlainCommand]: (request: RequestOf<C>) => ResponseOf<C>;
   } = {
-    page_id: () => 0,
     spaces_list: () => [...spaces],
     context_relock: (context) => {
       access.relock(context);

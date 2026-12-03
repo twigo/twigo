@@ -20,15 +20,15 @@ use twigo_cache::batcher::Batcher;
 use twigo_cache::view::Shape;
 use twigo_ipc::{
     Ack, DownloadLogs, ErrorCode, GetValues, IpcError, OpenShell, PageId, SetLogSource, SetLogView,
-    SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellInput, ShellResize,
-    SubscriptionId,
+    SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellInput, ShellMessage,
+    ShellResize, SubscriptionId,
 };
 use twigo_sessions::logs::Session;
 
 use crate::bus::Plans;
 use crate::objects::Opened;
 use crate::terminal::Shell;
-use crate::{Core, ShellFrame, helm, report};
+use crate::{Core, helm, report};
 use sent::Sent;
 
 /// What opens, finds and ends the pages of the core it came with, and
@@ -492,7 +492,7 @@ impl Window {
     pub async fn shell_open(
         &self,
         request: OpenShell,
-        send: impl FnMut(ShellFrame) -> bool + Send + 'static,
+        send: impl FnMut(ShellMessage) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
         self.held::<Shell>(request.id)?
             .open(request.cols, request.rows, send)

@@ -1,12 +1,10 @@
-//! The commands the webview invokes. Each Tauri command takes its request as
-//! the `request` argument, a subscription also its channel as `channel`, and
-//! returns `Result<Response, IpcError>`. Every invoke but `page_id` names the
-//! page it comes from in the [`PageId::HEADER`], which a command bound to a
-//! page answers `window.gone` for unless it names the page its window shows
-//! now, and its number in that page in the
-//! [`SEND_HEADER`](crate::SEND_HEADER), which the shell answers
-//! `command.repeated` for once the page has sent it.
+//! The commands the webview invokes, each a request answered with
+//! `Result<Response, IpcError>`, a subscription's messages over a channel
+//! beside it. [`commands!`](crate::commands) lists them for every
+//! transport's table and for the TypeScript module.
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use ts_rs::TS;
 
 use crate::{
@@ -15,31 +13,127 @@ use crate::{
     DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, FirstRows, Forward,
     ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, IpcError,
     KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows,
-    LogBatch, NewTerminal, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell,
-    OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report,
-    ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow,
-    SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment,
-    ShellInput, ShellMessage, ShellPod, ShellResize, Space, StartForward, StateEntry,
-    StateSnapshot, SubscriptionId, TerminalSession,
+    LogBatch, Message, NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject,
+    OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch,
+    ReleaseListQuery, Report, ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource,
+    SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
+    ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize, Space,
+    StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
 };
 
-pub trait Command {
+/// A command of [`commands!`](crate::commands), which alone implements
+/// [`Listed`](listed::Listed), so that a command outside the list does not
+/// compile.
+pub trait Command: listed::Listed {
     const NAME: &'static str;
-    type Request: TS + 'static;
-    type Response: TS + 'static;
-    /// What the command's channel carries; `()` when it has none.
-    type Message: TS + 'static;
+    type Request: TS + DeserializeOwned + Send + 'static;
+    type Response: TS + Serialize + Send + 'static;
+    /// What the command's channel carries; [`NoChannel`] when it has none.
+    type Message: Message;
 }
 
-/// The id of the page the webview shows now, which the page asks for once,
-/// before any other command.
-pub struct PageIdGet;
+mod listed {
+    pub trait Listed {}
+}
 
-impl Command for PageIdGet {
-    const NAME: &'static str = "page_id";
-    type Request = ();
-    type Response = PageId;
-    type Message = ();
+macro_rules! listed {
+    ($($command:ty),* $(,)?) => {
+        $(impl listed::Listed for $command {})*
+    };
+}
+
+crate::commands!(listed);
+
+macro_rules! names {
+    ($($command:ty),* $(,)?) => {
+        /// The name of every command the webview invokes, `page_id` first,
+        /// as Tauri's ACL allows them.
+        pub const NAMES: &[&str] = &[PageId::COMMAND, $(<$command as Command>::NAME),*];
+    };
+}
+
+crate::commands!(names);
+
+/// Hands every command, in the order of the generated `Commands`, to the
+/// macro it names, as a comma-separated list of their types.
+#[macro_export]
+macro_rules! commands {
+    ($($then:ident)::+) => {
+        $($then)::+! {
+            $crate::command::SpacesList,
+            $crate::command::ContextsWatch,
+            $crate::command::ContextRelock,
+            $crate::command::CommandPlan,
+            $crate::command::CommandExecute,
+            $crate::command::CommandCancel,
+            $crate::command::AccessReview,
+            $crate::command::ApplyPreview,
+            $crate::command::SpaceOpen,
+            $crate::command::ResourcesWatch,
+            $crate::command::NamespacesList,
+            $crate::command::ClusterVersionGet,
+            $crate::command::ListSubscribe,
+            $crate::command::ListQueryOnce,
+            $crate::command::ListSetWindow,
+            $crate::command::ListSetView,
+            $crate::command::ListAck,
+            $crate::command::ListUnsubscribe,
+            $crate::command::ObjectOpen,
+            $crate::command::ObjectSetParts,
+            $crate::command::ObjectAck,
+            $crate::command::ObjectValues,
+            $crate::command::ObjectClose,
+            $crate::command::HelmListSubscribe,
+            $crate::command::HelmReleaseOpen,
+            $crate::command::HelmReleaseSetView,
+            $crate::command::HelmReleaseAck,
+            $crate::command::HelmReleaseClose,
+            $crate::command::HelmCompare,
+            $crate::command::SchemaGet,
+            $crate::command::ShellContainersGet,
+            $crate::command::ShellOpen,
+            $crate::command::ShellSendInput,
+            $crate::command::ShellSetSize,
+            $crate::command::ShellAcknowledge,
+            $crate::command::ShellClose,
+            $crate::command::TerminalCreate,
+            $crate::command::KubeconfigOffersWatch,
+            $crate::command::KubeconfigOfferAnswerSend,
+            $crate::command::ForwardPortsGet,
+            $crate::command::ForwardStart,
+            $crate::command::ForwardStop,
+            $crate::command::ForwardResume,
+            $crate::command::ForwardRemove,
+            $crate::command::ForwardsWatch,
+            $crate::command::LogsOpen,
+            $crate::command::LogsSetSource,
+            $crate::command::LogsSetView,
+            $crate::command::LogsSetWindow,
+            $crate::command::LogsAck,
+            $crate::command::LogsDownload,
+            $crate::command::LogsClose,
+            $crate::command::KeyboardLayoutWatch,
+            $crate::command::StateLoad,
+            $crate::command::StateSet,
+            $crate::command::ProblemsWatch,
+            $crate::command::ShellEnvironmentWatch,
+            $crate::command::ShellEnvironmentRetry,
+            $crate::command::ContextAuthWatch,
+            $crate::command::ContextSignIn,
+            $crate::command::ContextSignInCancel,
+            $crate::command::ExecReviewGet,
+            $crate::command::ExecTrust,
+            $crate::command::ApprovalsWatch,
+            $crate::command::ApprovalAnswerSend,
+            $crate::command::UrlOpen,
+            $crate::command::DiagnosticsLog,
+            $crate::command::LogReveal,
+            $crate::command::LogLevelSet,
+            $crate::command::ReportProblem,
+            $crate::command::ReportOpenIssue,
+            $crate::command::ReportSave,
+        }
+    };
 }
 
 pub struct SpacesList;
@@ -48,7 +142,7 @@ impl Command for SpacesList {
     const NAME: &'static str = "spaces_list";
     type Request = ();
     type Response = Vec<Space>;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Answers with every context the catalog lists, with or without a space,
@@ -83,7 +177,7 @@ impl Command for ContextRelock {
     const NAME: &'static str = "context_relock";
     type Request = String;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Plans a command that changes a cluster or shows secret-grade data
@@ -95,7 +189,7 @@ impl Command for CommandPlan {
     const NAME: &'static str = "command_plan";
     type Request = PlanRequest;
     type Response = Plan;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Runs a plan once its friction is met, refused when it is not, when the
@@ -120,7 +214,7 @@ impl Command for CommandCancel {
     const NAME: &'static str = "command_cancel";
     type Request = PlanId;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Whether the person may do each check, by SelfSubjectAccessReviews kept
@@ -134,7 +228,7 @@ impl Command for AccessReview {
     const NAME: &'static str = "access_review";
     type Request = AccessQuery;
     type Response = Vec<bool>;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Builds the apply configuration of an edit and dry-runs it (ARCHITECTURE
@@ -146,7 +240,7 @@ impl Command for ApplyPreview {
     const NAME: &'static str = "apply_preview";
     type Request = ApplyRequest;
     type Response = ApplyPreviewed;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// The one-context space of a context, created if it has none (ARCHITECTURE 4.2).
@@ -157,7 +251,7 @@ impl Command for SpaceOpen {
     /// The context's name.
     type Request = String;
     type Response = Space;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Follows the resources a space's context serves, by the space's id
@@ -180,7 +274,7 @@ impl Command for ClusterVersionGet {
     const NAME: &'static str = "cluster_version";
     type Request = String;
     type Response = ClusterVersion;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// The namespaces of a space, by its id, as the cluster lists them.
@@ -190,7 +284,7 @@ impl Command for NamespacesList {
     const NAME: &'static str = "namespaces_list";
     type Request = String;
     type Response = Vec<String>;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct ListSubscribe;
@@ -210,7 +304,7 @@ impl Command for ListQueryOnce {
     const NAME: &'static str = "list_query";
     type Request = FirstRows;
     type Response = ListedRows;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct ListSetWindow;
@@ -219,7 +313,7 @@ impl Command for ListSetWindow {
     const NAME: &'static str = "list_set_window";
     type Request = SetWindow;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Changes the text, the columns' choices, the sort, the counts, the groups
@@ -231,7 +325,7 @@ impl Command for ListSetView {
     const NAME: &'static str = "list_set_view";
     type Request = SetView;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct ListAck;
@@ -240,7 +334,7 @@ impl Command for ListAck {
     const NAME: &'static str = "list_ack";
     type Request = Ack;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct ListUnsubscribe;
@@ -249,7 +343,7 @@ impl Command for ListUnsubscribe {
     const NAME: &'static str = "list_unsubscribe";
     type Request = SubscriptionId;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Opens an object for the drawer or a resource editor, whose batches come
@@ -270,7 +364,7 @@ impl Command for ObjectSetParts {
     const NAME: &'static str = "object_set_parts";
     type Request = SetParts;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct ObjectAck;
@@ -279,7 +373,7 @@ impl Command for ObjectAck {
     const NAME: &'static str = "object_ack";
     type Request = Ack;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// The values of an open ConfigMap's keys, None for a key it lacks or holds
@@ -290,7 +384,7 @@ impl Command for ObjectValues {
     const NAME: &'static str = "object_values";
     type Request = GetValues;
     type Response = Vec<Option<String>>;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct ObjectClose;
@@ -299,7 +393,7 @@ impl Command for ObjectClose {
     const NAME: &'static str = "object_close";
     type Request = SubscriptionId;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// The Helm releases of a space's namespaces, as a list whose batches come
@@ -332,7 +426,7 @@ impl Command for HelmReleaseSetView {
     const NAME: &'static str = "helm_release_set_view";
     type Request = SetReleaseView;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct HelmReleaseAck;
@@ -341,7 +435,7 @@ impl Command for HelmReleaseAck {
     const NAME: &'static str = "helm_release_ack";
     type Request = Ack;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct HelmReleaseClose;
@@ -350,7 +444,7 @@ impl Command for HelmReleaseClose {
     const NAME: &'static str = "helm_release_close";
     type Request = SubscriptionId;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Two revisions of a release, masked, for the diff editor.
@@ -360,7 +454,7 @@ impl Command for HelmCompare {
     const NAME: &'static str = "helm_compare";
     type Request = CompareRevisions;
     type Response = ComparedRevisions;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// The JSON Schema (draft-07) of a kind, as the JSON text that monaco-yaml
@@ -373,7 +467,7 @@ impl Command for SchemaGet {
     const NAME: &'static str = "schema_get";
     type Request = SchemaQuery;
     type Response = String;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Opens a logs tab's session (ARCHITECTURE 4.6), whose batches come over
@@ -393,7 +487,7 @@ impl Command for LogsSetSource {
     const NAME: &'static str = "logs_set_source";
     type Request = SetLogSource;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct LogsSetView;
@@ -402,7 +496,7 @@ impl Command for LogsSetView {
     const NAME: &'static str = "logs_set_view";
     type Request = SetLogView;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct LogsSetWindow;
@@ -411,7 +505,7 @@ impl Command for LogsSetWindow {
     const NAME: &'static str = "logs_set_window";
     type Request = SetLogWindow;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct LogsAck;
@@ -420,7 +514,7 @@ impl Command for LogsAck {
     const NAME: &'static str = "logs_ack";
     type Request = Ack;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Saves a session's lines to a file the person picks in a save dialog;
@@ -431,7 +525,7 @@ impl Command for LogsDownload {
     const NAME: &'static str = "logs_download";
     type Request = DownloadLogs;
     type Response = Option<String>;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct LogsClose;
@@ -440,7 +534,7 @@ impl Command for LogsClose {
     const NAME: &'static str = "logs_close";
     type Request = SubscriptionId;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Answers with the active keyboard layout, then sends it again on every change.
@@ -460,7 +554,7 @@ impl Command for StateLoad {
     const NAME: &'static str = "state_load";
     type Request = ();
     type Response = StateSnapshot;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Stores the entries, all or none.
@@ -470,7 +564,7 @@ impl Command for StateSet {
     const NAME: &'static str = "state_set";
     type Request = Vec<StateEntry>;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Answers with where the login shell's environment stands, then sends it
@@ -491,7 +585,7 @@ impl Command for ShellEnvironmentRetry {
     const NAME: &'static str = "shell_environment_retry";
     type Request = ();
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Answers with how a context gets its credentials, by the context's name,
@@ -513,7 +607,7 @@ impl Command for ContextSignIn {
     const NAME: &'static str = "context_sign_in";
     type Request = String;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Ends the run of a context's plugin, by the context's name.
@@ -523,7 +617,7 @@ impl Command for ContextSignInCancel {
     const NAME: &'static str = "context_sign_in_cancel";
     type Request = String;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// The plugins the person has not trusted yet.
@@ -533,7 +627,7 @@ impl Command for ExecReviewGet {
     const NAME: &'static str = "exec_review";
     type Request = ();
     type Response = ExecReview;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Trusts the plugins of these digests (`ExecPlugin::digest`) and marks the
@@ -545,7 +639,7 @@ impl Command for ExecTrust {
     const NAME: &'static str = "exec_trust";
     type Request = Vec<String>;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Follows the asks of the processes that belong to this page
@@ -569,7 +663,7 @@ impl Command for ApprovalAnswerSend {
     const NAME: &'static str = "approval_answer";
     type Request = AnswerApproval;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Opens a link in the person's browser: https, or http to localhost or
@@ -580,7 +674,7 @@ impl Command for UrlOpen {
     const NAME: &'static str = "url_open";
     type Request = String;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Writes an error the webview caught, or did not, to the diagnostics log
@@ -591,7 +685,7 @@ impl Command for DiagnosticsLog {
     const NAME: &'static str = "diagnostics_log";
     type Request = DiagnosticsEntry;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Shows the current diagnostics log file in the system's file manager.
@@ -601,7 +695,7 @@ impl Command for LogReveal {
     const NAME: &'static str = "log_reveal";
     type Request = ();
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Sets how much Twigo's own crates write to the diagnostics log until Twigo
@@ -612,7 +706,7 @@ impl Command for LogLevelSet {
     const NAME: &'static str = "log_level_set";
     type Request = SetLogLevel;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// The report of this run's problems, redacted: the facts for an issue and
@@ -624,7 +718,7 @@ impl Command for ReportProblem {
     const NAME: &'static str = "report_problem";
     type Request = ();
     type Response = Report;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Opens the repository's new-issue form in the person's browser, with the
@@ -636,7 +730,7 @@ impl Command for ReportOpenIssue {
     const NAME: &'static str = "report_open_issue";
     type Request = OpenIssue;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Asks where to save the report's text, as `logs_download` asks for a logs
@@ -648,7 +742,7 @@ impl Command for ReportSave {
     const NAME: &'static str = "report_save";
     type Request = SaveReport;
     type Response = Option<String>;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// The containers of a pod a shell can reach; refused, in words, for a pod
@@ -659,7 +753,7 @@ impl Command for ShellContainersGet {
     const NAME: &'static str = "shell_containers";
     type Request = ShellPod;
     type Response = ShellContainers;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Starts a session a plan's run answered with; its output and events come
@@ -679,7 +773,7 @@ impl Command for ShellSendInput {
     const NAME: &'static str = "shell_input";
     type Request = ShellInput;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct ShellSetSize;
@@ -688,7 +782,7 @@ impl Command for ShellSetSize {
     const NAME: &'static str = "shell_resize";
     type Request = ShellResize;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct ShellAcknowledge;
@@ -697,7 +791,7 @@ impl Command for ShellAcknowledge {
     const NAME: &'static str = "shell_ack";
     type Request = ShellAck;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Parks a terminal on this machine pinned to a context (ARCHITECTURE 4.6),
@@ -708,7 +802,7 @@ impl Command for TerminalCreate {
     const NAME: &'static str = "terminal_create";
     type Request = NewTerminal;
     type Response = TerminalSession;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Follows the offers of this page's terminals to move what a tool wrote
@@ -735,7 +829,7 @@ impl Command for KubeconfigOfferAnswerSend {
     const NAME: &'static str = "kubeconfig_offer_answer";
     type Request = AnswerKubeconfigOffer;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// The TCP ports of a pod, a Service or a workload that a forward can reach
@@ -747,7 +841,7 @@ impl Command for ForwardPortsGet {
     const NAME: &'static str = "forward_ports";
     type Request = ForwardTarget;
     type Response = ForwardPorts;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Binds a local port and forwards it to a port of the target, kept with
@@ -758,7 +852,7 @@ impl Command for ForwardStart {
     const NAME: &'static str = "forward_start";
     type Request = StartForward;
     type Response = ForwardStarted;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Closes a forward's connections and its local port, and keeps it listed.
@@ -768,7 +862,7 @@ impl Command for ForwardStop {
     const NAME: &'static str = "forward_stop";
     type Request = ForwardId;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 pub struct ForwardResume;
@@ -777,7 +871,7 @@ impl Command for ForwardResume {
     const NAME: &'static str = "forward_resume";
     type Request = ResumeForward;
     type Response = ForwardStarted;
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Stops a forward and forgets it; the local port its target's port had
@@ -788,7 +882,7 @@ impl Command for ForwardRemove {
     const NAME: &'static str = "forward_remove";
     type Request = ForwardId;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }
 
 /// Follows the forwards of every space: the response has them all, then
@@ -809,5 +903,5 @@ impl Command for ShellClose {
     const NAME: &'static str = "shell_close";
     type Request = SubscriptionId;
     type Response = ();
-    type Message = ();
+    type Message = NoChannel;
 }

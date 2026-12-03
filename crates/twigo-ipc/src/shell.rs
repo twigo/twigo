@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{IpcError, SubscriptionId};
+use crate::{Frame, IpcError, Message, SubscriptionId};
 
 /// A pod a shell may be opened in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -130,7 +130,18 @@ pub enum ShellEnd {
 }
 
 /// What a session's channel carries: its output as bytes, and its events.
-/// Only TypeScript reads this type, which Rust sends as two kinds of body.
-#[derive(TS)]
+#[derive(Debug, Clone, PartialEq, TS)]
 #[ts(type = "ArrayBuffer | ShellEvent")]
-pub struct ShellMessage;
+pub enum ShellMessage {
+    Output(Vec<u8>),
+    Event(ShellEvent),
+}
+
+impl Message for ShellMessage {
+    fn frame(self) -> serde_json::Result<Frame> {
+        match self {
+            Self::Output(bytes) => Ok(Frame::Raw(bytes)),
+            Self::Event(event) => serde_json::to_string(&event).map(Frame::Json),
+        }
+    }
+}

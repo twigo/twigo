@@ -8,7 +8,8 @@ import type {
   SubscriptionCommand,
 } from "./backend";
 import { toIpcError } from "./error";
-import { PAGE_HEADER, SEND_HEADER } from "./generated";
+import type { PageId } from "./generated";
+import { PAGE_HEADER, PAGE_ID_COMMAND, SEND_HEADER } from "./generated";
 
 function rethrow(error: unknown): never {
   throw toIpcError(error);
@@ -36,13 +37,10 @@ function headers(page: string): Record<string, string> {
 export function createTauriBackend(): Backend {
   let page: Promise<string> | undefined;
   const named = () =>
-    (page ??= invoke<ResponseOf<"page_id">>("page_id").then(
-      String,
-      (error: unknown) => {
-        page = undefined;
-        throw error;
-      },
-    ));
+    (page ??= invoke<PageId>(PAGE_ID_COMMAND).then(String, (error: unknown) => {
+      page = undefined;
+      throw error;
+    }));
   return {
     async invoke<C extends PlainCommand>(command: C, request: RequestOf<C>) {
       const id = await named().catch(rethrow);

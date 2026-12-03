@@ -8,18 +8,11 @@ use std::pin::pin;
 
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until};
-use twigo_ipc::{ShellEnd, ShellEvent};
+use twigo_ipc::{ShellEnd, ShellEvent, ShellMessage};
 
 use crate::flow::Flow;
 
 const INPUT_QUEUE: usize = 32;
-
-/// What a session sends its window.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Frame {
-    Output(Vec<u8>),
-    Event(ShellEvent),
-}
 
 /// What the webview tells a console.
 pub(crate) struct Handle {
@@ -103,7 +96,7 @@ pub(crate) trait Source: Send {
     /// After `Over`: what the process still holds goes out through `out`,
     /// gathered output flushed, and the answer is how the session ended; none
     /// once the window has gone.
-    fn finish<F: FnMut(Frame) -> bool + Send>(
+    fn finish<F: FnMut(ShellMessage) -> bool + Send>(
         self,
         over: Self::Over,
         out: &mut Out<F>,
@@ -119,7 +112,7 @@ pub(crate) struct Out<F> {
     send: F,
 }
 
-impl<F: FnMut(Frame) -> bool> Out<F> {
+impl<F: FnMut(ShellMessage) -> bool> Out<F> {
     fn new(mut acks: watch::Receiver<u64>, send: F) -> Self {
         let seen_acks = *acks.borrow_and_update();
         Self {
@@ -166,7 +159,7 @@ impl<F: FnMut(Frame) -> bool> Out<F> {
 
     fn output(&mut self, frames: impl IntoIterator<Item = Vec<u8>>) -> Option<()> {
         for frame in frames {
-            if !(self.send)(Frame::Output(frame)) {
+            if !(self.send)(ShellMessage::Output(frame)) {
                 return None;
             }
         }
@@ -174,7 +167,7 @@ impl<F: FnMut(Frame) -> bool> Out<F> {
     }
 
     fn end(&mut self, end: ShellEnd) {
-        (self.send)(Frame::Event(ShellEvent::Ended { end }));
+        (self.send)(ShellMessage::Event(ShellEvent::Ended { end }));
     }
 }
 
@@ -186,7 +179,7 @@ pub(crate) async fn pump<S: Source>(
     source: S,
     commands: Commands,
     cut: impl Future<Output = ShellEnd> + Send,
-    send: impl FnMut(Frame) -> bool + Send,
+    send: impl FnMut(ShellMessage) -> bool + Send,
 ) {
     let Commands { input, acks, size } = commands;
     let mut out = Out::new(acks, send);
@@ -195,7 +188,7 @@ pub(crate) async fn pump<S: Source>(
     }
 }
 
-async fn drive<S: Source, F: FnMut(Frame) -> bool + Send>(
+async fn drive<S: Source, F: FnMut(ShellMessage) -> bool + Send>(
     mut source: S,
     mut input: mpsc::Receiver<Vec<u8>>,
     mut size: watch::Receiver<(u16, u16)>,

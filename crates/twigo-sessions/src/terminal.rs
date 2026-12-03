@@ -23,11 +23,11 @@ use pty_process::{Pty, Size};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
-use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent};
+use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent, ShellMessage};
 use twigo_log::Repeats;
 use twigo_panic::contain;
 
-use crate::console::{Ask, Commands, Frame, Handle, Heard, Out, Source, pump};
+use crate::console::{Ask, Commands, Handle, Heard, Out, Source, pump};
 use crate::flow::FRAME_MAX;
 use hangup::{Hangup, Then};
 
@@ -79,7 +79,7 @@ impl Terminal {
         &self,
         cols: u16,
         rows: u16,
-        mut send: impl FnMut(Frame) -> bool + Send + 'static,
+        mut send: impl FnMut(ShellMessage) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
         let parked = self.parked.lock().expect("terminal lock").take();
         let Some(Parked { spec, commands }) = parked else {
@@ -96,7 +96,7 @@ impl Terminal {
                     ErrorCode::TerminalStartFailed,
                     format!("could not start {}: {error}", spec.program.display()),
                 );
-                send(Frame::Event(ShellEvent::Ended {
+                send(ShellMessage::Event(ShellEvent::Ended {
                     end: ShellEnd::Failed { error },
                 }));
                 return Ok(());
@@ -111,7 +111,7 @@ impl Terminal {
         let task = tokio::spawn({
             let hangup = Arc::clone(&hangup);
             async move {
-                if !send(Frame::Event(ShellEvent::Running)) {
+                if !send(ShellMessage::Event(ShellEvent::Running)) {
                     return;
                 }
                 let source = Local::new(pty, slave, &hangup);
@@ -123,7 +123,7 @@ impl Terminal {
                 .is_err()
                 {
                     hangup.hang_up(Then::Kill);
-                    send(Frame::Event(ShellEvent::Ended {
+                    send(ShellMessage::Event(ShellEvent::Ended {
                         end: ShellEnd::Failed {
                             error: IpcError::panicked("this terminal"),
                         },
@@ -272,7 +272,7 @@ impl Source for Local<'_> {
     /// What the pty still holds goes out, as flow allows, until a read would
     /// block or [`DRAIN`] after the exit; Twigo's side of the pty closes, so a
     /// job left writing meets a closed terminal, and the end comes last.
-    async fn finish<F: FnMut(Frame) -> bool + Send>(
+    async fn finish<F: FnMut(ShellMessage) -> bool + Send>(
         mut self,
         exited: Self::Over,
         out: &mut Out<F>,

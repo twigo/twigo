@@ -1589,9 +1589,9 @@ export type Overview = { header: Header, sections: Array<Section>, };
 
 /**
  * The page a webview window shows now, which a reload replaces with
- * another. The page asks for its id once, before any other command, and
- * names it in the `twigo-page` header of each, so that a command sent
- * before a reload never lands in the page after it.
+ * another. Over Tauri, the page asks for its id once, before any other
+ * command, and names it in the `twigo-page` header of each, so that a
+ * command sent before a reload never lands in the page after it.
  */
 export type PageId = number;
 
@@ -2193,7 +2193,6 @@ export type ShellKind = "shell" | "attach";
 
 /**
  * What a session's channel carries: its output as bytes, and its events.
- * Only TypeScript reads this type, which Rust sends as two kinds of body.
  */
 export type ShellMessage = ArrayBuffer | ShellEvent;
 
@@ -2406,7 +2405,6 @@ export type Window = {
 start: number, ids: Array<RowId>, };
 
 export type Commands = {
-  page_id: { request: null; response: PageId; message: null };
   spaces_list: { request: null; response: Array<Space>; message: null };
   contexts_watch: { request: null; response: Catalog; message: Catalog };
   context_relock: { request: string; response: null; message: null };
@@ -2480,6 +2478,8 @@ export type Commands = {
   report_open_issue: { request: OpenIssue; response: null; message: null };
   report_save: { request: SaveReport; response: string | null; message: null };
 };
+
+export const PAGE_ID_COMMAND = "page_id";
 
 export const PAGE_HEADER = "twigo-page";
 

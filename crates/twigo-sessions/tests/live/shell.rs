@@ -14,9 +14,9 @@ use k8s_openapi::api::core::v1::{Namespace, Node, Pod, ServiceAccount};
 use kube::Api;
 use kube::api::{DeleteParams, PostParams};
 use serde_json::{Value, json};
-use twigo_ipc::{ShellEnd, ShellEvent};
+use twigo_ipc::{ShellEnd, ShellEvent, ShellMessage};
 use twigo_kube::client::Clients;
-use twigo_sessions::shell::{Frame, Join, Session, Spec};
+use twigo_sessions::shell::{Join, Session, Spec};
 
 const WITHIN: Duration = Duration::from_secs(120);
 const BUSYBOX: &str = "registry.k8s.io/e2e-test-images/busybox:1.36.1-1";
@@ -195,13 +195,13 @@ fn open(clients: &Arc<Clients>, spec: Spec, cols: u16, rows: u16) -> Open {
         .open(cols, rows, move |frame| {
             let mut told = sent.lock().unwrap();
             match frame {
-                Frame::Output(bytes) => {
+                ShellMessage::Output(bytes) => {
                     told.total += bytes.len() as u64;
                     told.tail.extend_from_slice(&bytes);
                     let over = told.tail.len().saturating_sub(1024 * 1024);
                     told.tail.drain(..over);
                 }
-                Frame::Event(event) => told.events.push(event),
+                ShellMessage::Event(event) => told.events.push(event),
             }
             true
         })

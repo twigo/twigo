@@ -66,7 +66,6 @@ use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
 use twigo_policy::{Audit, Change, Policy, Protection};
 use twigo_sessions::logs::Session;
-pub use twigo_sessions::shell::Frame as ShellFrame;
 
 use actions::undo::Undos;
 use approvals::Approvals;

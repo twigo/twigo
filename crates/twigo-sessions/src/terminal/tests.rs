@@ -7,10 +7,9 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, getpgid};
 use tempfile::TempDir;
 use tokio::sync::mpsc;
-use twigo_ipc::{ErrorCode, ShellEnd, ShellEvent};
+use twigo_ipc::{ErrorCode, ShellEnd, ShellEvent, ShellMessage};
 
 use super::{Failures, Spec, Terminal};
-use crate::console::Frame;
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -41,7 +40,7 @@ fn interactive(dir: &Path) -> Spec {
 
 struct Opened {
     terminal: Terminal,
-    frames: mpsc::UnboundedReceiver<Frame>,
+    frames: mpsc::UnboundedReceiver<ShellMessage>,
     output: Vec<u8>,
 }
 
@@ -59,7 +58,7 @@ impl Opened {
         }
     }
 
-    async fn frame(&mut self) -> Frame {
+    async fn frame(&mut self) -> ShellMessage {
         tokio::time::timeout(WAIT, self.frames.recv())
             .await
             .unwrap_or_else(|_| {
@@ -74,12 +73,12 @@ impl Opened {
     async fn until(&mut self, wanted: &[u8]) {
         while !contains(&self.output, wanted) {
             match self.frame().await {
-                Frame::Output(bytes) => {
+                ShellMessage::Output(bytes) => {
                     self.terminal.ack(bytes.len() as u32);
                     self.output.extend(bytes);
                 }
-                Frame::Event(ShellEvent::Running) => {}
-                Frame::Event(event) => panic!(
+                ShellMessage::Event(ShellEvent::Running) => {}
+                ShellMessage::Event(event) => panic!(
                     "{event:?} before {:?} in {:?}",
                     String::from_utf8_lossy(wanted),
                     String::from_utf8_lossy(&self.output)
@@ -91,12 +90,12 @@ impl Opened {
     async fn end(&mut self) -> ShellEnd {
         loop {
             match self.frame().await {
-                Frame::Output(bytes) => {
+                ShellMessage::Output(bytes) => {
                     self.terminal.ack(bytes.len() as u32);
                     self.output.extend(bytes);
                 }
-                Frame::Event(ShellEvent::Ended { end }) => return end,
-                Frame::Event(_) => {}
+                ShellMessage::Event(ShellEvent::Ended { end }) => return end,
+                ShellMessage::Event(_) => {}
             }
         }
     }
@@ -163,7 +162,10 @@ fn zombie(pid: Pid) -> bool {
 async fn it_runs_then_typed_input_reaches_the_shell_and_its_output_comes_back() {
     let dir = TempDir::new().unwrap();
     let mut opened = Opened::new(interactive(dir.path()));
-    assert_eq!(opened.frame().await, Frame::Event(ShellEvent::Running));
+    assert_eq!(
+        opened.frame().await,
+        ShellMessage::Event(ShellEvent::Running)
+    );
     opened.typed("echo $((6 * 7))\n").await;
     opened.until(b"42\r\n").await;
     opened.typed("exit 3\n").await;
@@ -193,13 +195,16 @@ async fn a_terminal_that_panics_ends_failed_and_kills_a_shell_that_ignores_the_h
     let (frames, mut received) = mpsc::unbounded_channel();
     terminal
         .open(80, 24, move |frame| {
-            assert!(!matches!(frame, Frame::Output(_)), "a consumer's bug");
+            assert!(
+                !matches!(frame, ShellMessage::Output(_)),
+                "a consumer's bug"
+            );
             frames.send(frame).is_ok()
         })
         .unwrap();
     let ended = tokio::time::timeout(WAIT, async {
         while let Some(frame) = received.recv().await {
-            if let Frame::Event(ShellEvent::Ended { end }) = frame {
+            if let ShellMessage::Event(ShellEvent::Ended { end }) = frame {
                 return end;
             }
         }
@@ -221,7 +226,7 @@ async fn a_program_that_cannot_start_ends_failed_in_words() {
     let mut spec = interactive(dir.path());
     spec.program = dir.path().join("missing");
     let mut opened = Opened::new(spec);
-    let Frame::Event(ShellEvent::Ended {
+    let ShellMessage::Event(ShellEvent::Ended {
         end: ShellEnd::Failed { error },
     }) = opened.frame().await
     else {
@@ -562,9 +567,9 @@ async fn output_the_shell_left_unread_when_it_exited_arrives_once_acks_come() {
     let mut unacked = Vec::new();
     while unacked.iter().map(Vec::len).sum::<usize>() < 256 << 10 {
         match opened.frame().await {
-            Frame::Output(bytes) => unacked.push(bytes),
-            Frame::Event(ShellEvent::Running) => {}
-            Frame::Event(event) => panic!("{event:?} before 256 KiB"),
+            ShellMessage::Output(bytes) => unacked.push(bytes),
+            ShellMessage::Event(ShellEvent::Running) => {}
+            ShellMessage::Event(event) => panic!("{event:?} before 256 KiB"),
         }
     }
     while !dir.path().join("printing").exists() {

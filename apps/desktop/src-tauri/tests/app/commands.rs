@@ -22,10 +22,9 @@ fn quoted(text: &str) -> BTreeSet<String> {
 
 #[test]
 fn every_command_is_handled_listed_and_allowed() {
-    let generated = include_str!("../../../../../packages/protocol/src/generated.ts");
-    let protocol: BTreeSet<String> = between(generated, "export type Commands = {", "\n};")
-        .lines()
-        .filter_map(|line| line.trim().split_once(':').map(|(name, _)| name.to_owned()))
+    let protocol: BTreeSet<String> = twigo_ipc::NAMES
+        .iter()
+        .map(|name| (*name).to_owned())
         .collect();
     let manifest = quoted(between(
         include_str!("../../build.rs"),

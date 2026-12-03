@@ -13,13 +13,13 @@ use kube::config::Kubeconfig;
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use twigo_core::testing::TestCore;
-use twigo_core::{ShellFrame, Started, Window};
+use twigo_core::{Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     AnswerApproval, AnswerKubeconfigOffer, ApprovalAnswer, ApprovalEvent, Environment,
     KubeconfigNames, KubeconfigOffer, KubeconfigOfferAnswer, KubeconfigOfferEvent, Mode,
-    NewTerminal, OpenShell, ProxyWhy, ShellAck, ShellEnd, ShellEvent, ShellInput, TerminalKind,
-    TerminalSession,
+    NewTerminal, OpenShell, ProxyWhy, ShellAck, ShellEnd, ShellEvent, ShellInput, ShellMessage,
+    TerminalKind, TerminalSession,
 };
 
 const WAIT: Duration = Duration::from_secs(60);
@@ -250,7 +250,7 @@ echo "Added new context $name to $f"
                 })
                 .expect("frames until the end");
             match frame {
-                ShellFrame::Output(bytes) => {
+                ShellMessage::Output(bytes) => {
                     let acked = ShellAck {
                         id,
                         bytes: bytes.len() as u32,
@@ -258,8 +258,8 @@ echo "Added new context $name to $f"
                     self.window.shell_ack(acked).unwrap();
                     output.extend(bytes);
                 }
-                ShellFrame::Event(ShellEvent::Ended { end }) => break end,
-                ShellFrame::Event(_) => {}
+                ShellMessage::Event(ShellEvent::Ended { end }) => break end,
+                ShellMessage::Event(_) => {}
             }
         };
         self.window.shell_close(id).unwrap();
