@@ -351,6 +351,12 @@ test("a context added to the catalog is a space of its own, and one of a known n
   await expect(fake.invoke("space_open", "dev")).resolves.toEqual(spaces[1]);
 });
 
+test("giving up a plan answers null without a script, and the call is logged", async () => {
+  const fake = createFake();
+  await expect(fake.invoke("command_cancel", 4)).resolves.toBeNull();
+  expect(fake.requests("command_cancel")).toEqual([4]);
+});
+
 test("a context added while the catalog is watched is told to the watch, and reading the catalog tells nothing", async () => {
   const fake = createFake();
   const told: string[][] = [];

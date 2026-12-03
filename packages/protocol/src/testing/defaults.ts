@@ -15,8 +15,9 @@ type Null = {
   [C in CommandName]: ResponseOf<C> extends null ? C : never;
 }[CommandName];
 
-/** What tells an open stream something, or opens a terminal: it answers null where the test scripts nothing, and the fake keeps what the stream is told. */
+/** What tells an open stream something, opens a terminal, or gives up a plan: it answers null where the test scripts nothing, and the fake keeps what the stream is told. */
 export const PLUMBING = [
+  "command_cancel",
   "list_set_window",
   "list_set_view",
   "list_ack",
