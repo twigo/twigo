@@ -6,30 +6,47 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { IpcError, type Backend, type Blocked } from "@twigo/protocol";
 import {
-  BLOCKED_AFTER_MS,
-  createMockBackend,
-  FAILS_AFTER_MS,
-  READY_AFTER_MS,
-  type MockScenario,
+  IpcError,
+  type Forward,
+  type ForwardPorts,
+  type ForwardStarted,
+  type ForwardTarget,
+} from "@twigo/protocol";
+import {
+  context,
+  createFake,
+  firstBatch,
+  plan,
+  podRow,
+  POD_COLUMNS,
+  unlocked,
+  type FakeBackend,
 } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
 import { confirmAsking } from "@twigo/workbench/testing";
-import { openList, settle } from "../../test/workbench";
+import { openList } from "../../test/fake";
+import {
+  forward,
+  forwarding,
+  PODS,
+  portsOf,
+  refused,
+  SERVICES,
+} from "../../test/forward";
+import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { forwardUri } from "../uri";
 
 withScreenSize(1400);
 
-const SERVICES = { group: "", version: "v1", resource: "services" };
-const PODS = { group: "", version: "v1", resource: "pods" };
-const GATEWAY = {
+const GATEWAY: ForwardTarget = {
   space: "prod-eu",
   gvr: SERVICES,
   namespace: "payments",
   name: "payments-gateway",
 };
+const POLICY_FILE = "/Library/Application Support/Twigo/policy.json";
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -47,21 +64,66 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** The pods of prod-eu in a list, with every request to the backend recorded. */
-async function listed(scenario: MockScenario = "live") {
-  const backend = createMockBackend(scenario);
-  const invoke = vi.spyOn(backend, "invoke");
-  const workbench = await openList(backend);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+const gatewayPorts = (forwarded: number | null = null): ForwardPorts =>
+  portsOf(
+    "Service",
+    [
+      {
+        port: 80,
+        name: "http",
+        appProtocol: "http",
+        local: 8080,
+        forward: forwarded,
+      },
+      { port: 9090, name: "metrics", appProtocol: "http" },
+      { port: 9000, name: "grpc", appProtocol: "grpc" },
+    ],
+    80,
+  );
+
+const podPorts = (forwarded: number | null = null): ForwardPorts =>
+  portsOf(
+    "Pod",
+    [{ port: 8080, name: "http", container: "app", forward: forwarded }],
+    8080,
+  );
+
+async function listed(uri?: string) {
+  const fake = createFake();
+  const core = forwarding(fake);
+  const workbench = await openList(fake, uri);
+  act(() => {
+    fake
+      .stream("list_subscribe")
+      .push(
+        firstBatch(POD_COLUMNS, [
+          podRow("payments-api-6d8b9c7f5-4tkzn"),
+          podRow("payments-worker-5c4d9b7f6-k2m8q"),
+        ]),
+      );
+  });
   await settle(4);
-  return {
-    workbench,
-    backend,
-    calls: (command: string): unknown[] =>
-      invoke.mock.calls
-        .filter(([name]) => name === command)
-        .map(([, request]) => request),
-  };
+  return { workbench, fake, core };
+}
+
+function starting(
+  fake: FakeBackend,
+  core: ReturnType<typeof forwarding>,
+  rest: Partial<Forward> = {},
+) {
+  fake.reply("forward_start", ({ target, port, local }): ForwardStarted => ({
+    outcome: "started",
+    forward: core.told(
+      forward({
+        id: 1,
+        target,
+        kind: target.gvr === PODS ? "Pod" : "Service",
+        port,
+        local: local ?? port,
+        ...rest,
+      }),
+    ),
+  }));
 }
 
 const grid = () => screen.getByRole("grid");
@@ -133,18 +195,24 @@ const labels = (workbench: Workbench) =>
   );
 
 test("f on a pod with one port asks which, and its pick starts the forward and opens its tab", async () => {
-  const { workbench, calls } = await listed();
-  const name = await selectFirst();
+  const { workbench, fake, core } = await listed();
+  fake.reply("forward_ports", () => podPorts(core.get(1) ? 1 : null));
+  starting(fake, core);
+  await selectFirst();
   letter("f");
   await settle(10);
-  const [asked] = calls("forward_ports");
-  expect(asked).toMatchObject({ space: "prod-eu", gvr: PODS, name });
+  const [asked] = fake.requests("forward_ports");
+  expect(asked).toMatchObject({
+    space: "prod-eu",
+    gvr: PODS,
+    name: "payments-api-6d8b9c7f5-4tkzn",
+  });
   expect(labels(workbench)).toEqual([
     ["http 8080 → localhost:8080", "default · app"],
   ]);
-  expect(calls("forward_start")).toEqual([]);
+  expect(fake.requests("forward_start")).toEqual([]);
   await pick(workbench, "8080");
-  expect(calls("forward_start")).toEqual([
+  expect(fake.requests("forward_start")).toEqual([
     { target: asked, port: 8080, local: null },
   ]);
   await settle(6);
@@ -155,7 +223,9 @@ test("f on a pod with one port asks which, and its pick starts the forward and o
 });
 
 test("f on a Service with several ports asks which, the default first, each line saying its local port", async () => {
-  const { workbench, calls } = await listed();
+  const { workbench, fake, core } = await listed();
+  fake.reply("forward_ports", gatewayPorts());
+  starting(fake, core);
   const run = forwardGateway(workbench);
   await settle(6);
   expect(labels(workbench)).toEqual([
@@ -165,7 +235,7 @@ test("f on a Service with several ports asks which, the default first, each line
   ]);
   await pick(workbench, "9090");
   await run;
-  expect(calls("forward_start")).toEqual([
+  expect(fake.requests("forward_start")).toEqual([
     { target: GATEWAY, port: 9090, local: null },
   ]);
   expect(workbench.editors.active).toBe(
@@ -175,22 +245,24 @@ test("f on a Service with several ports asks which, the default first, each line
 });
 
 test("a pick that is dismissed starts nothing", async () => {
-  const { workbench, calls } = await listed();
+  const { workbench, fake } = await listed();
+  fake.reply("forward_ports", gatewayPorts());
   const run = forwardGateway(workbench);
   await settle(6);
   await pick(workbench);
   await run;
-  expect(calls("forward_start")).toEqual([]);
+  expect(fake.requests("forward_start")).toEqual([]);
   expect(workbench.editors.active).not.toMatch(/^pf:/);
 });
 
 test("a port that is forwarded already goes to its forward, never to a second", async () => {
-  const { workbench, calls } = await listed();
+  const { workbench, fake, core } = await listed();
+  fake.reply("forward_ports", () => gatewayPorts(core.get(1) ? 1 : null));
+  starting(fake, core);
   const first = forwardGateway(workbench);
   await settle(6);
   await pick(workbench, "80");
   await first;
-  await act(() => vi.advanceTimersByTimeAsync(READY_AFTER_MS + 100));
   act(() => {
     workbench.editors.close(forwardUri({ space: "prod-eu", id: 1 }));
   });
@@ -202,14 +274,16 @@ test("a port that is forwarded already goes to its forward, never to a second", 
   expect(forwarded?.state).toEqual({ label: "Ready", tone: "ok" });
   await pick(workbench, "80");
   await again;
-  expect(calls("forward_start")).toHaveLength(1);
+  expect(fake.requests("forward_start")).toHaveLength(1);
   expect(workbench.editors.active).toBe(
     forwardUri({ space: "prod-eu", id: 1 }),
   );
 });
 
 test("f on a pod whose port is forwarded asks, shows it forwarded, and its pick goes to that forward, never a second", async () => {
-  const { workbench, calls } = await listed();
+  const { workbench, fake, core } = await listed();
+  fake.reply("forward_ports", () => podPorts(core.get(1) ? 1 : null));
+  starting(fake, core);
   await selectFirst();
   letter("f");
   await settle(10);
@@ -225,19 +299,19 @@ test("f on a pod whose port is forwarded asks, shows it forwarded, and its pick 
   await settle(10);
   expect(workbench.quickAccess.session?.pick?.items[0]?.state).toBeDefined();
   await pick(workbench, "8080");
-  expect(calls("forward_start")).toHaveLength(1);
+  expect(fake.requests("forward_start")).toHaveLength(1);
   expect(workbench.editors.active).toBe(
     forwardUri({ space: "prod-eu", id: 1 }),
   );
 });
 
 test("⇧F is no key and Forward Port… no command, so a pod's key asks once and no other does", async () => {
-  const { workbench, calls } = await listed();
+  const { workbench, fake } = await listed();
   await selectFirst();
   letter("f", { shiftKey: true });
   await settle(10);
   expect(workbench.quickAccess.session).toBeUndefined();
-  expect(calls("forward_ports")).toEqual([]);
+  expect(fake.requests("forward_ports")).toEqual([]);
   expect(
     workbench.commands
       .all()
@@ -253,11 +327,8 @@ test.each([
 ])(
   "f on the %s list is offered as its kind says, in the row's menu and on the key",
   async (_kind, uri, forwardable) => {
-    const backend = createMockBackend("live");
-    const invoke = vi.spyOn(backend, "invoke");
-    await openList(backend, uri);
-    await act(() => vi.advanceTimersByTimeAsync(1500));
-    await settle(4);
+    const { fake } = await listed(uri);
+    fake.reply("forward_ports", podPorts());
     act(() => {
       grid().focus();
     });
@@ -274,9 +345,7 @@ test.each([
     await settle(6);
     expect(items.includes("Forward")).toBe(forwardable);
     expect(items.includes("Forward Port…")).toBe(false);
-    expect(invoke.mock.calls.some(([name]) => name === "forward_ports")).toBe(
-      forwardable,
-    );
+    expect(fake.requests("forward_ports").length > 0).toBe(forwardable);
   },
 );
 
@@ -315,7 +384,16 @@ test.each([
 ])(
   "f on %s asks the core for its ports, and starts one where it declares any",
   async (_name, gvr, name, kind, starts) => {
-    const { workbench, calls } = await listed();
+    const { workbench, fake, core } = await listed();
+    if (starts) fake.reply("forward_ports", gatewayPorts());
+    else {
+      fake.refuse(
+        "forward_ports",
+        "forward.no-port",
+        `${kind} ${name} declares no TCP port to forward to`,
+      );
+    }
+    starting(fake, core);
     const target = { space: "prod-eu", gvr, namespace: "payments", name };
     const run = workbench.commands.execute(
       "k8s.forward.open",
@@ -327,8 +405,8 @@ test.each([
     if (asking) await pick(workbench, asking.items[0]?.id);
     await run;
     await settle(6);
-    expect(calls("forward_ports")).toEqual([target]);
-    expect(calls("forward_start")).toHaveLength(starts ? 1 : 0);
+    expect(fake.requests("forward_ports")).toEqual([target]);
+    expect(fake.requests("forward_start")).toHaveLength(starts ? 1 : 0);
     if (starts) {
       expect(workbench.editors.active).toBe(
         forwardUri({ space: "prod-eu", id: 1 }),
@@ -351,14 +429,14 @@ test.each([
 ])(
   "f on %s asks nothing, since it has no port to forward",
   async (_name, gvr) => {
-    const { workbench, calls } = await listed();
+    const { workbench, fake } = await listed();
     await workbench.commands.execute(
       "k8s.forward.open",
       workbench.keys.lookup(null),
       { space: "prod-eu", gvr, namespace: "payments", name: "x" },
     );
     await settle(6);
-    expect(calls("forward_ports")).toEqual([]);
+    expect(fake.requests("forward_ports")).toEqual([]);
     expect(live()).toEqual([]);
   },
 );
@@ -391,7 +469,12 @@ test("the object editors of a Service and a workload offer Forward in their head
 });
 
 test("Forward in an object editor's header asks which port, and its pick starts that one", async () => {
-  const { workbench, calls } = await listed();
+  const { workbench, fake, core } = await listed();
+  fake.reply(
+    "forward_ports",
+    portsOf("Deployment", [{ port: 8080, name: "http", container: "app" }]),
+  );
+  starting(fake, core);
   act(() => {
     workbench.editors.open(
       "twigo://prod-eu/object/apps/v1/deployments/payments/payments-api",
@@ -401,7 +484,7 @@ test("Forward in an object editor's header asks which port, and its pick starts 
   fireEvent.click(screen.getByRole("button", { name: "Forward" }));
   await settle(10);
   await pick(workbench, "8080");
-  expect(calls("forward_start")).toEqual([
+  expect(fake.requests("forward_start")).toEqual([
     {
       target: {
         space: "prod-eu",
@@ -415,25 +498,37 @@ test("Forward in an object editor's header asks which port, and its pick starts 
   ]);
 });
 
+const BUSY: ForwardStarted = {
+  outcome: "busy",
+  local: 80,
+  why: "inUse",
+  free: 8081,
+};
+
 test("a local port that is in use is not replaced: the toast offers the next, and a click takes it", async () => {
-  const { workbench, calls } = await listed("forwardBusy");
+  const { workbench, fake, core } = await listed();
+  fake.reply("forward_ports", gatewayPorts());
+  const free = forward({ id: 1, target: GATEWAY, local: 8081 });
+  fake.reply("forward_start", ({ local }): ForwardStarted =>
+    local === 8081 ? { outcome: "started", forward: core.told(free) } : BUSY,
+  );
   const run = forwardGateway(workbench);
   await settle(6);
   await pick(workbench, "80");
   await run;
   await settle(6);
   expect(live()).toEqual([
-    "PE8080 is in use by another process or forward, so payments-gateway:http is not forwarded.Use 8081",
+    "PE80 is in use by another process or forward, so payments-gateway:http is not forwarded.Use 8081",
   ]);
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(calls("forward_start")).toEqual([
+  expect(fake.requests("forward_start")).toEqual([
     { target: GATEWAY, port: 80, local: null },
   ]);
   expect(workbench.editors.active).not.toMatch(/^pf:/);
 
   fireEvent.click(toastButton("Use 8081"));
   await settle(8);
-  expect(calls("forward_start")).toEqual([
+  expect(fake.requests("forward_start")).toEqual([
     { target: GATEWAY, port: 80, local: null },
     { target: GATEWAY, port: 80, local: 8081 },
   ]);
@@ -443,39 +538,60 @@ test("a local port that is in use is not replaced: the toast offers the next, an
 });
 
 test("a start that fails opens its tab and says the target's own failure", async () => {
-  const { workbench } = await listed("forwardFailed");
+  const { workbench, fake, core } = await listed();
+  fake.reply("forward_ports", gatewayPorts());
+  starting(fake, core, {
+    local: 8080,
+    state: { state: "starting" },
+    pod: null,
+    podPort: null,
+  });
   const run = forwardGateway(workbench);
   await settle(6);
   await pick(workbench, "80");
   await run;
-  await act(() => vi.advanceTimersByTimeAsync(FAILS_AFTER_MS + 100));
+  const started = core.get(1);
+  if (!started) throw new Error("no forward was started");
+  core.told({
+    ...started,
+    state: {
+      state: "failed",
+      error: new IpcError(
+        "forward.port-refused",
+        "pod payments-gateway-6d8b9c7f5-4tkzn refused the connection to port 80: nothing listens on it",
+      ),
+    },
+  });
+  await settle(6);
   expect(workbench.editors.active).toBe(
     forwardUri({ space: "prod-eu", id: 1 }),
   );
   expect(live()[0]).toMatch(
-    /^PEpayments-gateway:http → 8080 failed: pod \S+ refused the connection to port 8080: nothing listens on it/,
+    /^PEpayments-gateway:http → 8080 failed: pod \S+ refused the connection to port 80: nothing listens on it/,
   );
 });
 
 test("a start that the mode refuses starts nothing and says so as a warning in the gate's words", async () => {
-  const { workbench, backend, calls } = await listed("forwardBlocked");
-  const first = await act(() =>
-    backend.invoke("forward_start", {
-      target: GATEWAY,
-      port: 9090,
-      local: null,
-    }),
-  );
-  expect(first.outcome).toBe("started");
-  await act(() =>
-    vi.advanceTimersByTimeAsync(READY_AFTER_MS + BLOCKED_AFTER_MS + 100),
+  const { workbench, fake } = await listed();
+  fake.reply("forward_ports", gatewayPorts());
+  fake.refuse(
+    "forward_start",
+    "policy.blocked",
+    `prod-eu is read-only by prod-eu in ${POLICY_FILE}, so Twigo did not send get pods/portforward in payments`,
+    {
+      blocked: refused("prod-eu", "payments", {
+        kind: "policyFile",
+        file: POLICY_FILE,
+        pattern: "prod-*",
+      }).blocked,
+    },
   );
   const run = forwardGateway(workbench);
   await settle(6);
   await pick(workbench, "80");
   await run;
   await settle(6);
-  expect(calls("forward_start")).toHaveLength(2);
+  expect(fake.requests("forward_start")).toHaveLength(1);
   const [toast] = live();
   expect(toast).toMatch(
     /^PEpayments-gateway:http is not forwarded: prod-eu is read-only by prod-eu in \/Library\/Application Support\/Twigo\/policy\.json, so Twigo did not send get pods\/portforward in paymentspolicy\.blockedCopy details$/,
@@ -486,38 +602,26 @@ test("a start that the mode refuses starts nothing and says so as a warning in t
       ?.getAttribute("class"),
   ).toContain("text-warn");
   expect(workbench.editors.active).not.toMatch(/^pf:/);
-  const ports = await backend.invoke("forward_ports", GATEWAY);
-  expect(ports.ports.map(({ forward }) => forward)).toEqual([1, null, null]);
 });
 
 test("a start that a lock the person may lift refuses offers the unlock for 15 minutes, which a policy file's lock does not", async () => {
-  const mock = createMockBackend("live");
-  const unlock = vi.spyOn(mock, "invoke");
-  const refusal = (source: Blocked["source"]) =>
-    new IpcError(
-      "policy.blocked",
+  const { workbench, fake } = await listed();
+  fake.reply("forward_ports", gatewayPorts());
+  fake.action(plan({ question: "Unlock prod-eu?", confirm: "Unlock" }), [
+    { state: "done", text: "Unlocked prod-eu for 15 minutes", undoUntil: null },
+  ]);
+  const refusal = (source: Parameters<typeof refused>[2]) => () => {
+    throw refused(
+      "prod-eu",
+      "payments",
+      source,
       "prod-eu is read-only, so Twigo did not send it",
-      {
-        context: "prod-eu",
-        mode: "read-only",
-        source,
-        class: "forward",
-        reason: "mode",
-        verb: "get",
-        target: "pods/portforward in payments",
-      },
     );
-  let refused = refusal({ kind: "environment", environment: "production" });
-  const backend: Backend = {
-    invoke: (command, request) =>
-      command === "forward_start"
-        ? Promise.reject(refused)
-        : mock.invoke(command, request),
-    subscribe: (command, request, onMessage) =>
-      mock.subscribe(command, request, onMessage),
   };
-  const workbench = await openList(backend);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  fake.reply(
+    "forward_start",
+    refusal({ kind: "environment", environment: "production" }),
+  );
   const start = async () => {
     const run = forwardGateway(workbench);
     await settle(6);
@@ -532,19 +636,26 @@ test("a start that a lock the person may lift refuses offers the unlock for 15 m
   fireEvent.click(toastButton("Unlock for 15 minutes"));
   await confirmAsking(workbench);
   await settle(6);
-  expect(unlock).toHaveBeenCalledWith("command_plan", {
-    action: "unlock",
-    context: "prod-eu",
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "unlock", context: "prod-eu" },
+  ]);
+  act(() => {
+    fake.contexts(
+      context("prod-eu", { access: unlocked(Date.now() + 15 * 60_000) }),
+    );
   });
   expect(
     workbench.catalog.find("prod-eu")?.access.unlockedUntil,
   ).not.toBeNull();
 
-  refused = refusal({
-    kind: "policyFile",
-    file: "/etc/twigo/policy.json",
-    pattern: "prod-*",
-  });
+  fake.reply(
+    "forward_start",
+    refusal({
+      kind: "policyFile",
+      file: "/etc/twigo/policy.json",
+      pattern: "prod-*",
+    }),
+  );
   await start();
   expect(live()).toEqual([
     "PEpayments-gateway:http is not forwarded: prod-eu is read-only, so Twigo did not send itpolicy.blockedCopy details",
@@ -553,46 +664,35 @@ test("a start that a lock the person may lift refuses offers the unlock for 15 m
 });
 
 test("a busy port's toast that is dismissed starts nothing on the free port", async () => {
-  const { workbench, calls, backend } = await listed("forwardBusy");
+  const { workbench, fake } = await listed();
+  fake.reply("forward_ports", gatewayPorts());
+  fake.reply("forward_start", BUSY);
   const run = forwardGateway(workbench);
   await settle(6);
   await pick(workbench, "80");
   await run;
   await settle(6);
   expect(live()).toEqual([
-    "PE8080 is in use by another process or forward, so payments-gateway:http is not forwarded.Use 8081",
+    "PE80 is in use by another process or forward, so payments-gateway:http is not forwarded.Use 8081",
   ]);
   fireEvent.click(toastButton("Dismiss"));
   await settle(8);
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(calls("forward_start")).toEqual([
+  expect(fake.requests("forward_start")).toEqual([
     { target: GATEWAY, port: 80, local: null },
   ]);
   expect(workbench.editors.active).not.toMatch(/^pf:/);
   expect(live()).toEqual([]);
-  const ports = await backend.invoke("forward_ports", GATEWAY);
-  expect(ports.ports.map(({ forward }) => forward)).toEqual([null, null, null]);
 });
 
-function startFailing(mock: Backend, error: IpcError): Backend {
-  return {
-    invoke: (name, request) =>
-      name === "forward_start"
-        ? Promise.reject(error)
-        : mock.invoke(name, request),
-    subscribe: (name, request, onMessage) =>
-      mock.subscribe(name, request, onMessage),
-  };
-}
-
 test("a start that fails for another reason than a busy port or the mode is shown, in the core's words, and opens no tab", async () => {
-  const mock = createMockBackend("live");
-  const backend = startFailing(
-    mock,
-    new IpcError("forward.cluster-unanswered", "the cluster does not answer"),
+  const { workbench, fake } = await listed();
+  fake.reply("forward_ports", gatewayPorts());
+  fake.refuse(
+    "forward_start",
+    "forward.cluster-unanswered",
+    "the cluster does not answer",
   );
-  const workbench = await openList(backend);
-  await act(() => vi.advanceTimersByTimeAsync(1500));
   const run = forwardGateway(workbench);
   await settle(6);
   await pick(workbench, "80");
@@ -607,19 +707,15 @@ test("a start that fails for another reason than a busy port or the mode is show
 });
 
 test("two invocations at once ask once, and the pick makes one forward and one tab", async () => {
-  const { workbench, calls, backend } = await listed();
+  const { workbench, fake, core } = await listed();
+  fake.reply("forward_ports", podPorts());
+  starting(fake, core);
   await selectFirst();
   letter("f");
   letter("f");
   await settle(10);
   await pick(workbench, "8080");
-  expect(calls("forward_start")).toHaveLength(1);
-  const forwards = await backend.subscribe(
-    "forwards_watch",
-    null,
-    () => undefined,
-  );
-  expect(forwards.map(({ id }) => id)).toEqual([1]);
+  expect(fake.requests("forward_start")).toHaveLength(1);
   expect(workbench.editors.active).toBe(
     forwardUri({ space: "prod-eu", id: 1 }),
   );
@@ -630,22 +726,33 @@ test("two invocations at once ask once, and the pick makes one forward and one t
 });
 
 test("a forward the mode refuses in place just after its start is told as a warning, not as a failure", async () => {
-  const { workbench, backend } = await listed("forwardBlocked");
-  await act(() =>
-    backend.invoke("forward_start", {
-      target: GATEWAY,
-      port: 9090,
-      local: null,
-    }),
-  );
-  vi.setTimerTickMode("manual");
-  await act(() =>
-    vi.advanceTimersByTimeAsync(READY_AFTER_MS + BLOCKED_AFTER_MS - 200),
-  );
+  const { workbench, fake, core } = await listed();
+  fake.reply("forward_ports", gatewayPorts());
+  starting(fake, core, {
+    local: 8080,
+    state: { state: "starting" },
+    pod: null,
+    podPort: null,
+  });
   const run = forwardGateway(workbench);
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await settle(6);
   await pick(workbench, "80");
   await run;
+  const started = core.get(1);
+  if (!started) throw new Error("no forward was started");
+  core.told({
+    ...started,
+    state: {
+      state: "failed",
+      error: refused(
+        "prod-eu",
+        "payments",
+        { kind: "policyFile", file: POLICY_FILE, pattern: "prod-*" },
+        `prod-eu is read-only by prod-eu in ${POLICY_FILE}, so Twigo did not send get pods/portforward in payments`,
+      ),
+    },
+  });
+  await settle(6);
   const [toast] = live();
   expect(toast).toMatch(
     /^PEpayments-gateway:http → 8080 failed: prod-eu is read-only by prod-eu in /,
