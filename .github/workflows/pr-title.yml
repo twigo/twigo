@@ -4,7 +4,7 @@ name: PR title
 # so require it to be a Conventional Commit. Default types: feat, fix, docs,
 # style, refactor, perf, test, build, ci, chore, revert.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, synchronize]
 
 permissions:
