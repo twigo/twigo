@@ -126,8 +126,8 @@ import french from "../../../../crates/twigo-keyboard/layouts/french.json";
 import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import ukrainian from "../../../../crates/twigo-keyboard/layouts/ukrainian.json";
 import us from "../../../../crates/twigo-keyboard/layouts/us.json";
-import REPORT from "./report.json";
-import RESOURCES from "./resources.json";
+import REPORT from "../testing/fixtures/report.json";
+import RESOURCES from "../testing/fixtures/resources.json";
 import {
   compileQuery,
   isMetric,

@@ -41,7 +41,7 @@ import {
   type MetricsReader,
   type MockMetrics,
 } from "./metrics";
-import OBJECTS from "./objects.json";
+import OBJECTS from "../testing/fixtures/objects.json";
 import REVEALED from "./revealed.json";
 import { containersSummary } from "./sections";
 import { Timers } from "../testing/timers";

@@ -3,7 +3,7 @@ paths:
   - "crates/twigo-core/**"
   - "crates/twigo-sessions/src/forward/**"
   - "crates/twigo-sessions/tests/live/logs.rs"
-  - "packages/protocol/src/mock/report.json"
+  - "packages/protocol/src/testing/fixtures/report.json"
 ---
 
 # Checks and gotchas: twigo-core
@@ -38,4 +38,4 @@ paths:
 ## Gotchas
 
 - A test starts its core through `twigo_core::testing::TestCore`, with the kubeconfig text, the marks and the policy file it needs; `serving` builds every context's clients over twigo-kube's in-memory pipe to `twigo_cache::fake` or a `Script`, under every layer the app's clients have, so a test of an action or of the policy proxy opens no socket to a cluster.
-- `packages/protocol/src/mock/report.json` is what `twigo-core` renders from `crates/twigo-core/src/report/fixtures/twigo.jsonl`, lines shaped as the log writes them: `TWIGO_UPDATE_REPORT=1 cargo test -p twigo-core --lib report::tests::the_mock_answers` rewrites it, and nothing edits it by hand.
+- `packages/protocol/src/testing/fixtures/report.json` is what `twigo-core` renders from `crates/twigo-core/src/report/fixtures/twigo.jsonl`, lines shaped as the log writes them: `TWIGO_UPDATE_REPORT=1 cargo test -p twigo-core --lib report::tests::the_report_fixture` rewrites it, and nothing edits it by hand.

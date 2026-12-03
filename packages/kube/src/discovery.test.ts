@@ -4,7 +4,7 @@ import type { Backend, Discovered, Resource } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
 import { Changes } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
-import RESOURCES from "../../protocol/src/mock/resources.json";
+import RESOURCES from "../../protocol/src/testing/fixtures/resources.json";
 import { Discovery } from "./discovery";
 
 const PODS: readonly Resource[] = RESOURCES.filter(

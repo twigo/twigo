@@ -1,7 +1,7 @@
 //! Records objects from a kind cluster as `twigo-describe` reads them: the
 //! object, the cells the server prints for it, its events and what its
 //! describer needs. The tests of `twigo-describe` describe them, and their
-//! documents become the mock backend's.
+//! documents become the fixture the webview's tests read.
 //!
 //! TWIGO_TEST_KUBECONFIG=… cargo run -p twigo-core --example record_objects
 //!

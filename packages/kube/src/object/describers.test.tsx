@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import type { Overview as Document } from "@twigo/protocol";
 import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
-import OBJECTS from "../../../protocol/src/mock/objects.json";
+import OBJECTS from "../../../protocol/src/testing/fixtures/objects.json";
 import { Overview } from "./Overview";
 import { OverviewStates } from "./overviewStates";
 import { NO_HEADER, PAGE } from "../../test/object";

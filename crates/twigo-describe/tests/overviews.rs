@@ -1,7 +1,8 @@
 //! Describes the objects recorded from kind (`cargo run -p twigo-core
 //! --example record_objects`) and compares the documents, with the objects
-//! as views show them and what a Reveal of each Secret's keys answers, with
-//! the mock backend's, which `TWIGO_UPDATE_OBJECTS=1` rewrites.
+//! as views show them, with the fixture the webview's tests read, and what a
+//! Reveal of each Secret's keys answers with the mock backend's, which
+//! `TWIGO_UPDATE_OBJECTS=1` rewrites.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -66,9 +67,9 @@ fn ids(overview: &Overview) -> Vec<&str> {
         .collect()
 }
 
-/// What the mock backend answers for an object.
+/// What the webview's tests read of an object.
 #[derive(Serialize)]
-struct Mocked {
+struct Fixture {
     overview: Overview,
     manifest: String,
 }
@@ -119,20 +120,20 @@ fn the_mock_reveals_the_recorded_secrets_values_as_rust_does() {
 }
 
 #[test]
-fn the_mock_answers_with_the_recorded_objects() {
+fn the_objects_fixture_is_what_the_core_describes() {
     let mut described = described();
-    let mocked: BTreeMap<String, Mocked> = recorded()
+    let fixture: BTreeMap<String, Fixture> = recorded()
         .into_iter()
         .map(|(name, recorded)| {
             let overview = described.remove(&name).unwrap();
             let manifest = twigo_redact::for_view(recorded.object).to_string();
-            (name, Mocked { overview, manifest })
+            (name, Fixture { overview, manifest })
         })
         .collect();
-    let json = serde_json::to_string_pretty(&mocked).unwrap() + "\n";
-    recorded_as("packages/protocol/src/mock/objects.json", &json);
+    let json = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+    recorded_as("packages/protocol/src/testing/fixtures/objects.json", &json);
     for value in ["test-password", "dGVzdC1wYXNzd29yZA", "MIIBCgKCAQEA"] {
-        assert!(!json.contains(value), "{value} in the mock's objects");
+        assert!(!json.contains(value), "{value} in the objects fixture");
     }
 }
 

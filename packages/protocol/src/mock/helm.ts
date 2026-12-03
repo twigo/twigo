@@ -25,8 +25,8 @@ import { listQuery } from "../list";
 import { showsRows } from "../viewState";
 import type { Cluster } from "./cluster";
 import { ENDS_MS } from "./edits";
-import HELM from "./helm.json";
-import REVEALED from "./helm-revealed.json";
+import HELM from "../testing/fixtures/helm.json";
+import REVEALED from "../testing/fixtures/helm-revealed.json";
 import type { MockKind, MockRow } from "./kinds";
 import { Timers } from "../testing/timers";
 

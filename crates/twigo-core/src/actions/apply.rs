@@ -2264,7 +2264,7 @@ mod tests {
     #[tokio::test]
     async fn a_preview_refuses_what_the_shared_cases_say() {
         let resources: Vec<Served> = serde_json::from_str(include_str!(
-            "../../../../packages/protocol/src/mock/resources.json"
+            "../../../../packages/protocol/src/testing/fixtures/resources.json"
         ))
         .unwrap();
         let cases: Cases = serde_json::from_str(include_str!(

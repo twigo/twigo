@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import RESOURCES from "../../protocol/src/mock/resources.json";
+import RESOURCES from "../../protocol/src/testing/fixtures/resources.json";
 import { pluralTitle, sections, singularTitle } from "./kinds";
 
 test.each([

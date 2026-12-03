@@ -4,7 +4,7 @@ import { listQuery, type Backend, type Resource } from "@twigo/protocol";
 import { createMockBackend } from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/testing";
-import RESOURCES from "../../protocol/src/mock/resources.json";
+import RESOURCES from "../../protocol/src/testing/fixtures/resources.json";
 import { cellTone } from "./columns";
 import { PODS } from "./kinds";
 import { registerKube } from "./register";

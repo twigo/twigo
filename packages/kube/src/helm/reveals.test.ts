@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { HelmPart, ReleaseManifest } from "@twigo/protocol";
-import HELM from "../../../protocol/src/mock/helm.json";
+import HELM from "../../../protocol/src/testing/fixtures/helm.json";
 import { yamlOfJson, yamlOfObject } from "../edit/object";
 import { documentsOf, topKeysOf } from "./documents";
 import {

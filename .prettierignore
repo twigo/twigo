@@ -2,10 +2,10 @@ pnpm-lock.yaml
 crates/*/tests/fixtures
 crates/*/tests/kept
 packages/protocol/src/generated.ts
-packages/protocol/src/mock/objects.json
-packages/protocol/src/mock/helm.json
-packages/protocol/src/mock/helm-revealed.json
-packages/protocol/src/mock/resources.json
+packages/protocol/src/testing/fixtures/objects.json
+packages/protocol/src/testing/fixtures/helm.json
+packages/protocol/src/testing/fixtures/helm-revealed.json
+packages/protocol/src/testing/fixtures/resources.json
 packages/protocol/src/mock/schemas.json
 crates/twigo-keyboard/layouts
 packages/kube/test/k8s-yaml/cases.json

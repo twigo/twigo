@@ -1,7 +1,8 @@
 //! Reads the recorded releases as the core reads them, and compares what
-//! the mock backend answers with it: `packages/protocol/src/mock/helm.json`
-//! for the list and the release's editor, and `helm-revealed.json` beside it
-//! for each Reveal, which `TWIGO_UPDATE_HELM=1` rewrites.
+//! the webview's tests read with it:
+//! `packages/protocol/src/testing/fixtures/helm.json` for the list and the
+//! release's editor, and `helm-revealed.json` beside it for each Reveal,
+//! which `TWIGO_UPDATE_HELM=1` rewrites.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -18,7 +19,7 @@ use twigo_ipc::{
 };
 use twigo_redact::is_mask;
 
-/// The releases of the mock, by the namespace of their Secrets: an upgrade
+/// The releases of the fixture, by the namespace of their Secrets: an upgrade
 /// with a password in its values, a Secret in its manifest, notes and a test
 /// hook; an upgrade that failed while its first revision stays deployed; one
 /// name in two namespaces; an uninstall that kept its history; an upgrade
@@ -32,13 +33,13 @@ const RELEASES: [(&str, &str, &[u32]); 6] = [
     ("fmt-d", "trunc", &[1]),
 ];
 
-/// What the mock answers for a release.
+/// What the webview's tests read of a release.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Mocked {
+struct Fixture {
     namespace: String,
     name: String,
-    /// Its latest revision's facts, from which the mock builds its row.
+    /// Its latest revision's facts, from which a test builds its row.
     latest: Latest,
     revisions: Vec<Revision>,
     /// Every pair of its revisions that can be read, the older first.
@@ -111,14 +112,14 @@ fn read(namespace: &str, name: &str, revisions: &[u32]) -> Vec<Read> {
         .collect()
 }
 
-/// The discovery the mock's spaces answer, recorded from kind 1.37.
+/// The discovery the webview's tests read, recorded from kind 1.37.
 fn recorded_resources() -> Vec<Resource> {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/protocol/src/mock/resources.json");
+        .join("../../packages/protocol/src/testing/fixtures/resources.json");
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
-fn mocked(namespace: &str, name: &str, read: &[Read], resources: &[Resource]) -> Mocked {
+fn fixture(namespace: &str, name: &str, read: &[Read], resources: &[Resource]) -> Fixture {
     let newest = read.last().unwrap();
     let summary = newest.page.as_ref().ok().map(Page::summary);
     let latest = Latest {
@@ -209,7 +210,7 @@ fn mocked(namespace: &str, name: &str, read: &[Read], resources: &[Resource]) ->
             });
         }
     }
-    Mocked {
+    Fixture {
         namespace: namespace.to_owned(),
         name: name.to_owned(),
         latest,
@@ -286,7 +287,7 @@ fn recorded_as(path: &str, json: &str) {
     }
     assert!(
         std::fs::read_to_string(&file).is_ok_and(|current| current == json),
-        "run TWIGO_UPDATE_HELM=1 cargo test -p twigo-helm --test helm mock"
+        "run TWIGO_UPDATE_HELM=1 cargo test -p twigo-helm --test helm fixtures"
     );
 }
 
@@ -321,7 +322,7 @@ fn masked_only(value: &Value) -> bool {
 }
 
 #[test]
-fn the_mock_answers_with_the_recorded_releases_and_none_of_their_secrets() {
+fn the_releases_fixture_is_what_the_core_reads_and_holds_none_of_their_secrets() {
     let mut releases = Vec::new();
     let mut revealed: BTreeMap<String, BTreeMap<u32, Vec<Revealed>>> = BTreeMap::new();
     let mut secrets = Vec::new();
@@ -355,26 +356,29 @@ fn the_mock_answers_with_the_recorded_releases_and_none_of_their_secrets() {
                 .or_default()
                 .insert(read.revision, answers);
         }
-        releases.push(mocked(namespace, name, &read, &resources));
+        releases.push(fixture(namespace, name, &read, &resources));
     }
     let json =
         serde_json::to_string_pretty(&serde_json::json!({ "releases": releases })).unwrap() + "\n";
-    recorded_as("packages/protocol/src/mock/helm.json", &json);
+    recorded_as("packages/protocol/src/testing/fixtures/helm.json", &json);
     let answers = serde_json::to_string_pretty(&revealed).unwrap() + "\n";
-    recorded_as("packages/protocol/src/mock/helm-revealed.json", &answers);
+    recorded_as(
+        "packages/protocol/src/testing/fixtures/helm-revealed.json",
+        &answers,
+    );
 
-    assert!(!json.contains("H4sI"), "a release's payload in the mock");
+    assert!(!json.contains("H4sI"), "a release's payload in the fixture");
     assert!(secrets.len() >= 8, "{} values searched", secrets.len());
     for secret in &secrets {
         let escaped = serde_json::to_string(secret).unwrap();
         let mut forms = vec![escaped.trim_matches('"').to_owned()];
         forms.extend(base64_forms(secret.as_bytes()));
         for form in forms {
-            assert!(!json.contains(&form), "{form} in the mock's releases");
+            assert!(!json.contains(&form), "{form} in the releases fixture");
         }
     }
-    let mock: Value = serde_json::from_str(&json).unwrap();
-    for release in mock["releases"].as_array().unwrap() {
+    let fixture: Value = serde_json::from_str(&json).unwrap();
+    for release in fixture["releases"].as_array().unwrap() {
         let revisions = release["revisions"].as_array().unwrap();
         let shown = revisions
             .iter()

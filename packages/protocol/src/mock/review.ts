@@ -1,6 +1,6 @@
 import type { Access } from "../generated";
 import { BOUND } from "./parts";
-import RESOURCES from "./resources.json";
+import RESOURCES from "../testing/fixtures/resources.json";
 
 const READS = ["get", "list", "watch"];
 

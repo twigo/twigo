@@ -10,7 +10,7 @@ paths:
   - "packages/protocol/src/mock/pods.ts"
   - "packages/protocol/src/mock/jobs.ts"
   - "packages/protocol/src/mock/objects.ts"
-  - "packages/protocol/src/mock/objects.json"
+  - "packages/protocol/src/testing/fixtures/objects.json"
 ---
 
 # The object page

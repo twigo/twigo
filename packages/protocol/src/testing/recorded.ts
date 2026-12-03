@@ -1,7 +1,7 @@
 import type { Overview, Report, Resource } from "../generated";
-import objects from "../mock/objects.json";
-import report from "../mock/report.json";
-import resources from "../mock/resources.json";
+import objects from "./fixtures/objects.json";
+import report from "./fixtures/report.json";
+import resources from "./fixtures/resources.json";
 
 /** A context's resources as discovery lists them, recorded from a kind cluster. */
 export const RESOURCES = resources as unknown as readonly Resource[];

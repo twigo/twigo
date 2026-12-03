@@ -800,10 +800,10 @@ async fn only_the_facts_left_ticked_go_in_the_link() {
     assert!(!bare.contains("environment"), "{bare}");
 }
 
-/// The report the mock answers is what Rust renders from the log above, so
-/// that the dialog shows the same text in the mock as in the app.
+/// The report fixture the webview's tests read is what Rust renders from the
+/// log above, so that their dialog shows the same text as the app's.
 #[test]
-fn the_mock_answers_the_report_rust_renders() {
+fn the_report_fixture_is_what_rust_renders() {
     let directory = tempfile::tempdir().unwrap();
     let log = directory.path().join("twigo.log");
     std::fs::write(&log, LOG).unwrap();
@@ -820,14 +820,14 @@ fn the_mock_answers_the_report_rust_renders() {
     let report = assemble(&run, &[log], &versions, known());
     let rendered = serde_json::to_string_pretty(&report).unwrap() + "\n";
 
-    let mock =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/protocol/src/mock/report.json");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/protocol/src/testing/fixtures/report.json");
     if std::env::var_os("TWIGO_UPDATE_REPORT").is_some() {
-        std::fs::write(&mock, &rendered).unwrap();
+        std::fs::write(&fixture, &rendered).unwrap();
     }
     assert!(
-        std::fs::read_to_string(&mock).is_ok_and(|mock| mock == rendered),
-        "run TWIGO_UPDATE_REPORT=1 cargo test -p twigo-core --lib report::tests::the_mock_answers"
+        std::fs::read_to_string(&fixture).is_ok_and(|fixture| fixture == rendered),
+        "run TWIGO_UPDATE_REPORT=1 cargo test -p twigo-core --lib report::tests::the_report_fixture"
     );
 }
 
