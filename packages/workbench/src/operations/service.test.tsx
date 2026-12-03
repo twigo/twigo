@@ -82,7 +82,6 @@ function bus(planned: Plan | IpcError, events: OperationEvent[]): FakeBackend {
   } else {
     fake.action(planned, events);
   }
-  fake.reply("command_cancel", null);
   return fake;
 }
 
@@ -945,7 +944,6 @@ function markable(): FakeBackend {
     stream.push({ state: "done", text: "Done", undoUntil: null });
     return null;
   });
-  fake.reply("command_cancel", null);
   return fake;
 }
 
@@ -1050,7 +1048,6 @@ test("a change that lowers protection asks for the context's name, and a wrong n
     typed("prod-eu", { confirm: "Make read-write", commandLine: null }),
     { refuse: "confirm.name-mismatch", message: "type prod-eu to confirm" },
   );
-  fake.reply("command_cancel", null);
   const { workbench } = await inProtection(fake);
   const outcome = workbench.operations.run(
     { action: "setMode", context: "prod-eu", mode: "read-write" },

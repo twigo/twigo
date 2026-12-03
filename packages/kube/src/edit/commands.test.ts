@@ -289,7 +289,6 @@ test("Delete and recreate plans by the preview's id and asks first, as it destro
 
 test("Cancel, a failed run and a stopped run clear the preview, which the plan took, and close its diff", async () => {
   const fake = editing({ kind: "confirm" });
-  fake.reply("command_cancel", null);
   const { workbench, edits, close, uri, run } = await setupEdit(
     fake,
     "staging",

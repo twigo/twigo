@@ -90,7 +90,6 @@ export function shelling(
     stream.push({ state: "session", id: ++sessions, tty: true, stdin: true });
     return null;
   });
-  fake.reply("command_cancel", null);
   fake.reply("shell_open", (_request, stream) => {
     queueMicrotask(() => {
       if (session === "running") stream.push({ state: "running" });

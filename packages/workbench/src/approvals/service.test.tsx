@@ -130,7 +130,6 @@ function planning(): FakeBackend {
 }
 
 async function broker(fake: FakeBackend = planning()) {
-  fake.reply("command_cancel", null);
   const answers: unknown[] = [];
   const control: {
     refuse: IpcError | undefined;
