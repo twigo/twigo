@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, Read};
+use std::net::SocketAddr;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::Instant;
 
@@ -6,23 +7,26 @@ use super::*;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_twigo-devhost");
 
-const KUBECONFIG: &str = "apiVersion: v1
-kind: Config
-clusters:
-- name: kind-a
-  cluster:
-    server: https://127.0.0.1:6443
-users:
-- name: kind-a
-  user:
-    token: secret
-contexts:
-- name: kind-a
-  context:
-    cluster: kind-a
-    user: kind-a
-current-context: kind-a
-";
+fn kubeconfig(contexts: &[&str]) -> String {
+    let mut config = String::from("apiVersion: v1\nkind: Config\nclusters:\n");
+    for name in contexts {
+        config.push_str(&format!(
+            "- name: {name}\n  cluster:\n    server: https://127.0.0.1:6443\n"
+        ));
+    }
+    config.push_str("users:\n");
+    for name in contexts {
+        config.push_str(&format!("- name: {name}\n  user:\n    token: secret\n"));
+    }
+    config.push_str("contexts:\n");
+    for name in contexts {
+        config.push_str(&format!(
+            "- name: {name}\n  context:\n    cluster: {name}\n    user: {name}\n"
+        ));
+    }
+    config.push_str(&format!("current-context: {}\n", contexts[0]));
+    config
+}
 
 struct Running(Child);
 
@@ -35,10 +39,13 @@ impl Drop for Running {
 
 impl Running {
     fn start(dir: &Path, armed: Option<&str>) -> Self {
-        for made in ["home", "tmp"] {
+        for made in ["home", "home/.kube", "tmp"] {
             std::fs::create_dir(dir.join(made)).unwrap();
         }
-        std::fs::write(dir.join("kubeconfig"), KUBECONFIG).unwrap();
+        let given = kubeconfig(&["kind-a", "prod-eu", "kwok-b"]);
+        std::fs::write(dir.join("kubeconfig"), given).unwrap();
+        let kept = kubeconfig(&["prod-home"]);
+        std::fs::write(dir.join("home/.kube/config"), kept).unwrap();
         let mut command = Command::new(BINARY);
         command
             .env_clear()
@@ -57,8 +64,8 @@ impl Running {
         Self(command.spawn().unwrap())
     }
 
-    /// Waits for the ready line, and gives the port in it and the rest of stdout.
-    async fn listening(&mut self) -> (u16, BufReader<ChildStdout>) {
+    /// Waits for the ready line, and gives the address in it and the rest of stdout.
+    async fn listening(&mut self) -> (SocketAddr, BufReader<ChildStdout>) {
         let mut stdout = BufReader::new(self.0.stdout.take().unwrap());
         let (line, stdout) = tokio::task::spawn_blocking(move || {
             let mut line = String::new();
@@ -67,12 +74,12 @@ impl Running {
         })
         .await
         .unwrap();
-        let port = line
-            .strip_prefix("twigo-devhost listening on ws://127.0.0.1:")
+        let address = line
+            .strip_prefix("twigo-devhost listening on ws://")
             .and_then(|rest| rest.strip_suffix('\n'))
-            .and_then(|port| port.parse().ok())
+            .and_then(|address| address.parse().ok())
             .unwrap_or_else(|| panic!("{line:?}"));
-        (port, stdout)
+        (address, stdout)
     }
 
     fn signal(&self, signal: &str) {
@@ -106,12 +113,12 @@ async fn it_prints_where_it_listens_serves_there_and_ends_on_a_signal_or_a_close
     for end in ["-INT", "-TERM", "-HUP", "stdin"] {
         let dir = tempfile::tempdir().unwrap();
         let mut host = Running::start(dir.path(), None);
-        let (port, mut stdout) = host.listening().await;
+        let (address, mut stdout) = host.listening().await;
         let [made] = &directories(dir.path())[..] else {
             panic!("one directory");
         };
         assert!(made.starts_with("twigo-devhost-"), "{made}");
-        let mut page = Page::open(port).await;
+        let mut page = Page::open(address.port()).await;
         assert_eq!(
             page.answer(1, "state_load", Value::Null).await,
             json!({"id": 1, "ok": {"app": {}, "spaces": {}}})
@@ -127,6 +134,40 @@ async fn it_prints_where_it_listens_serves_there_and_ends_on_a_signal_or_a_close
         assert_eq!(rest, "", "{end}");
         assert!(directories(dir.path()).is_empty(), "{end}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_listens_on_loopback_only_and_says_where() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = Running::start(dir.path(), None);
+
+    let (address, _) = host.listening().await;
+
+    assert_eq!(address.ip(), Ipv4Addr::LOCALHOST);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_serves_only_the_kind_and_kwok_contexts_of_the_kubeconfig_it_is_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = Running::start(dir.path(), None);
+    let (address, _) = host.listening().await;
+    let mut page = Page::open(address.port()).await;
+
+    page.send(1, "contexts_watch", Value::Null).await;
+    let answer = loop {
+        let frame = page.json().await;
+        if frame["id"] == 1 {
+            break frame;
+        }
+    };
+
+    let names: Vec<&str> = answer["ok"]["contexts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|context| context["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["kind-a", "kwok-b"]);
 }
 
 #[test]

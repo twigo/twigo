@@ -98,11 +98,11 @@ async fn run(config: Config, data: &Path) -> ExitCode {
     let listening = async {
         let downloads = Downloads::new(data.join("downloads"))?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let port = listener.local_addr()?.port();
+        let address = listener.local_addr()?;
         let mut stdout = io::stdout().lock();
-        writeln!(stdout, "twigo-devhost listening on ws://127.0.0.1:{port}")?;
+        writeln!(stdout, "twigo-devhost listening on ws://{address}")?;
         stdout.flush()?;
-        Ok::<_, io::Error>((downloads, listener, port))
+        Ok::<_, io::Error>((downloads, listener, address.port()))
     };
     let (downloads, listener, port) = match listening.await {
         Ok(listening) => listening,
