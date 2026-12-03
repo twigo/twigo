@@ -7,9 +7,21 @@ import {
 } from "@testing-library/react";
 import { GitCompare, History } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend, Column, ListBatch } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
-import { mountKube, openList, settle } from "../../test/workbench";
+import {
+  createFake,
+  firstBatch,
+  listBatch,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
+import { mountKube, openList } from "../../test/fake";
+import {
+  HELM_COLUMNS,
+  RELEASES,
+  releaseList,
+  releaseRow,
+  releasing,
+} from "../../test/helm";
+import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { diffUri, helmUri } from "../uri";
 import { helmCommand } from "./commands";
@@ -46,8 +58,17 @@ const rowOf = (name: string, namespace: string) => {
   return found;
 };
 
+async function listed(batch = releaseList(), fake: FakeBackend = createFake()) {
+  await openList(fake, "twigo://prod-eu/helm-list");
+  act(() => {
+    fake.stream("helm_list_subscribe").push(batch);
+  });
+  await settle(4);
+  return fake;
+}
+
 test("the list draws each release as a row of Helm's columns, and says why one cannot be read in place of its status", async () => {
-  await openList(createMockBackend("ready"), "twigo://prod-eu/helm-list");
+  await listed();
   const headers = screen
     .getAllByRole("columnheader")
     .map((header) => header.textContent);
@@ -75,7 +96,7 @@ test("the list draws each release as a row of Helm's columns, and says why one c
 });
 
 test("a pending status is cut at its last dash where its column narrows: the tail stays whole, and the word is in its tooltip", async () => {
-  await openList(createMockBackend("ready"), "twigo://prod-eu/helm-list");
+  await listed();
   const word = within(rowOf("stuck", "auth")).getByTitle("pending-upgrade");
   const [head, tail] = [...word.children];
   expect(head?.textContent).toBe("pending-");
@@ -84,44 +105,19 @@ test("a pending status is cut at its last dash where its column narrows: the tai
   expect(tail?.className).toContain("shrink-0");
 });
 
-function failingRequests(...names: readonly string[]): Backend {
-  const mock = createMockBackend("ready");
-  let columns: readonly Column[] = [];
-  return {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe: ((
-      command: string,
-      request: never,
-      onMessage: (message: unknown) => void,
-    ) => {
-      if (command !== "helm_list_subscribe") {
-        return mock.subscribe(command as never, request, onMessage);
-      }
-      return mock.subscribe(command as never, request, (batch: ListBatch) => {
-        if (batch.columns) columns = batch.columns;
-        const at = columns.findIndex((column) => column.name === "Problem");
-        onMessage({
-          ...batch,
-          upserts: batch.upserts.map((row) =>
-            names.some((name) => row.id.endsWith(`/${name}`))
-              ? {
-                  ...row,
-                  cells: row.cells.map((cell, index) =>
-                    index === at ? "server.forbidden" : cell,
-                  ),
-                }
-              : row,
-          ),
-        });
-      });
-    }) as Backend["subscribe"],
-  };
-}
-
 test("a release whose request failed keeps the label's status and tone, with a mark that says the request failed", async () => {
-  await openList(
-    failingRequests("payments/alpha", "payments/epsilon"),
-    "twigo://prod-eu/helm-list",
+  const failing = ["payments/alpha", "payments/epsilon"];
+  await listed(
+    releaseList(
+      RELEASES.map((release) =>
+        releaseRow(
+          release,
+          failing.includes(`${release.namespace}/${release.name}`)
+            ? "server.forbidden"
+            : release.latest.problem,
+        ),
+      ),
+    ),
   );
   for (const [name, status] of [
     ["alpha", "deployed"],
@@ -142,7 +138,7 @@ test("a release whose request failed keeps the label's status and tone, with a m
 });
 
 test("a release that cannot be read counts as failing in the health filter and the status bar, and its filter shows it", async () => {
-  await openList(createMockBackend("ready"), "twigo://prod-eu/helm-list");
+  const fake = await listed();
   const health = (name: string) =>
     screen.getByRole("button", { name: new RegExp(`^${name}`) });
   expect(health("Failing").textContent).toBe("Failing2");
@@ -150,6 +146,19 @@ test("a release that cannot be read counts as failing in the health filter and t
   expect(screen.getByText("2 failing")).toBeTruthy();
   expect(screen.getByText("6 Helm releases")).toBeTruthy();
   fireEvent.click(health("Failing"));
+  await settle(4);
+  expect(fake.requests("list_set_view")).toHaveLength(1);
+  const failing = RELEASES.filter(
+    ({ name }) => name === "epsilon" || name === "trunc",
+  ).map(({ namespace, name }) => `prod-eu/${namespace}/${name}`);
+  act(() => {
+    fake.stream("helm_list_subscribe").push(
+      listBatch({
+        total: failing.length,
+        window: { start: 0, ids: failing },
+      }),
+    );
+  });
   await settle(4);
   expect(
     rows()
@@ -159,7 +168,11 @@ test("a release that cannot be read counts as failing in the health filter and t
 });
 
 test("a refused list names the Secrets Helm keeps its releases in, and offers to choose namespaces", async () => {
-  await openList(createMockBackend("forbidden"), "twigo://prod-eu/helm-list");
+  await listed(
+    firstBatch(HELM_COLUMNS, [], {
+      status: { state: "forbidden", verb: "list", resource: "secrets" },
+    }),
+  );
   expect(document.body.textContent).toContain(
     "These credentials may not list Secrets in every namespace at once, which Helm keeps its releases in.",
   );
@@ -169,7 +182,9 @@ test("a refused list names the Secrets Helm keeps its releases in, and offers to
 });
 
 test("a release's page says what Helm wrote of a failed revision, whole only after a Reveal that Hide takes back", async () => {
-  const workbench = await mountKube(createMockBackend("ready"));
+  const fake = createFake();
+  releasing(fake);
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(
       helmUri({ space: "prod-eu", namespace: "payments", name: "epsilon" }),
@@ -203,7 +218,9 @@ test("a release's page says what Helm wrote of a failed revision, whole only aft
 });
 
 test("a revision Helm no longer keeps says so, and offers the latest", async () => {
-  const workbench = await mountKube(createMockBackend("ready"));
+  const fake = createFake();
+  releasing(fake);
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(
       helmUri({
@@ -285,7 +302,9 @@ test("Copy helm Command prints what helm prints for the view shown, with the con
 });
 
 async function compared() {
-  const workbench = await mountKube(createMockBackend("ready"));
+  const fake = createFake();
+  releasing(fake);
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(
       diffUri({
@@ -318,16 +337,9 @@ test("a comparison says that a value that changed reads before in the older revi
 });
 
 test("a comparison of two revisions asks the core once, however often the editor area draws again", async () => {
-  const mock = createMockBackend("ready");
-  let compares = 0;
-  const backend: Backend = {
-    invoke: (command: string, request: never) => {
-      if (command === "helm_compare") compares++;
-      return mock.invoke(command as never, request);
-    },
-    subscribe: mock.subscribe.bind(mock),
-  };
-  const workbench = await mountKube(backend);
+  const fake = createFake();
+  releasing(fake);
+  const workbench = await mountKube(fake);
   const diff = diffUri({
     kind: "release",
     release: { space: "prod-eu", namespace: "payments", name: "alpha" },
@@ -339,7 +351,7 @@ test("a comparison of two revisions asks the core once, however often the editor
     workbench.editors.open(diff);
   });
   await settle(6);
-  expect(compares).toBe(1);
+  expect(fake.requests("helm_compare")).toHaveLength(1);
   for (const other of [
     "twigo://prod-eu/helm-list",
     "twigo://prod-eu/list/v1/pods",
@@ -353,11 +365,11 @@ test("a comparison of two revisions asks the core once, however often the editor
     });
     await settle(6);
   }
-  expect(compares).toBe(1);
+  expect(fake.requests("helm_compare")).toHaveLength(1);
 });
 
 test("the commands that compare revisions take the compare icon, and the one that opens a revision History's", async () => {
-  const { commands } = await mountKube(createMockBackend("ready"));
+  const { commands } = await mountKube();
   for (const id of [
     "helm.revision.compareWithPrevious",
     "helm.revision.compareWithCurrent",
