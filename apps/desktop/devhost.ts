@@ -115,10 +115,13 @@ export function twigoHost({
       const token =
         process.env.TWIGO_DEVHOST_TOKEN ?? randomBytes(32).toString("hex");
       const layout = process.env.TWIGO_LAYOUT;
+      const features = process.env.TWIGO_HOST_FEATURES;
       const child = spawn(
         "cargo",
         [
-          ...["run", "-q", "-p", "twigo-devhost", "--"],
+          ...["run", "-q", "-p", "twigo-devhost"],
+          ...(features ? ["--features", features] : []),
+          "--",
           ...(layout ? ["--layout", layout] : []),
         ],
         {
