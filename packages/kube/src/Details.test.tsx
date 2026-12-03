@@ -8,29 +8,26 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type {
-  Backend,
-  ListBatch,
-  ObjectBatch,
-  ObjectEvent,
-  ObjectParts,
-  Overview,
-  RequestOf,
-} from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
-import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
+import type { Column, ObjectEvent, Overview, RequestOf } from "@twigo/protocol";
+import {
+  createFake,
+  firstBatch,
+  listBatch,
+  objectBatch,
+  row,
+  type FakeBackend,
+  type Pushed,
+} from "@twigo/protocol/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { inWorkbench } from "@twigo/workbench/testing";
 import { Details } from "./Details";
 import type { Selected } from "./selection";
 import { createServices } from "./services";
-import {
-  hoverIcons,
-  narrowHeaderCopies,
-  openList,
-  settle,
-} from "../test/workbench";
+import { opened, restarted, serving, viewing } from "../test/cluster";
+import { openList } from "../test/fake";
+import { hoverIcons, narrowHeaderCopies, settle } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { injecting } from "../test/inject";
-import { NO_HEADER, ROLLOUT_STUCK } from "../test/object";
+import { ROLLOUT_STUCK } from "../test/object";
 
 vi.mock("./edit/YamlEditor", () => ({ default: () => <div /> }));
 
@@ -82,11 +79,42 @@ const EVERY_COLUMN = [
   "",
 ];
 
+type Edit = (
+  batch: Pushed<"object_open">,
+  open: RequestOf<"object_open">,
+) => Pushed<"object_open">;
+
+const unchanged: Edit = (batch) => batch;
+
+function objects(fake: FakeBackend, edit: Edit = unchanged): FakeBackend {
+  fake.reply("object_open", (open, stream) => {
+    queueMicrotask(() => {
+      stream.push(edit(opened(open), open));
+    });
+    return fake.streams("object_open").length;
+  });
+  return fake;
+}
+
+function unanswered(fake: FakeBackend): FakeBackend {
+  fake.reply("object_open", () => fake.streams("object_open").length);
+  return fake;
+}
+
+function arrives(fake: FakeBackend, edit: Edit = unchanged) {
+  const object = fake.stream("object_open");
+  act(() => {
+    object.push(edit(opened(object.request), object.request));
+  });
+}
+
+const cluster = () => viewing(createFake());
+
 describe("in a wide editor", () => {
   const layout = withScreenSize(1000);
 
   test("the details stand beside the list, whose columns leave as the details narrow it and come back as it widens", async () => {
-    await openList();
+    await openList(cluster());
     expect(headers()).toEqual(EVERY_COLUMN);
     fireEvent.click(rows()[0] ?? document.body);
     await settle(1);
@@ -119,8 +147,8 @@ describe("in a wide editor", () => {
   };
 
   test("the width the user dragged the details to is the app's: a close keeps it, and so does a restart", async () => {
-    const backend = createMockBackend("ready");
-    const workbench = await openList(backend);
+    const fake = cluster();
+    const workbench = await openList(fake);
     fireEvent.click(rows()[0] ?? document.body);
     await settle(1);
     expect(widthOf()).toBe("470px");
@@ -143,14 +171,14 @@ describe("in a wide editor", () => {
     await act(() => vi.advanceTimersByTimeAsync(100));
     await written;
     cleanup();
-    await openList(backend);
+    await openList(restarted(fake, cluster()));
     fireEvent.click(rows()[0] ?? document.body);
     await settle(1);
     expect(widthOf()).toBe("520px");
   });
 
   test("a drag starts from the width on screen and keeps the width it ended at, which the editor's room may have cut", async () => {
-    const workbench = await openList(createMockBackend("ready"));
+    const workbench = await openList(cluster());
     workbench.sizes.set("inspector", 900);
     fireEvent.click(rows()[0] ?? document.body);
     await settle(1);
@@ -166,7 +194,7 @@ describe("in a wide editor", () => {
   });
 
   test("a click on the resize strip changes no width", async () => {
-    const workbench = await openList(createMockBackend("ready"));
+    const workbench = await openList(cluster());
     workbench.sizes.set("inspector", 900);
     fireEvent.click(rows()[0] ?? document.body);
     await settle(1);
@@ -178,7 +206,7 @@ describe("in a wide editor", () => {
 
   test("the header shows the row's status as a pill, and its top owner and its node open", async () => {
     const workbench = await openList(
-      createMockBackend("ready"),
+      cluster(),
       "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
     );
     fireEvent.click(rows()[0] ?? document.body);
@@ -207,23 +235,25 @@ describe("in a wide editor", () => {
   });
 
   test("a kind whose list has no health column, and whose object says nothing, has no third line", async () => {
-    await openList(
-      createMockBackend("ready"),
-      "twigo://prod-eu/list/batch/v1/jobs",
-    );
+    await openList(cluster(), "twigo://prod-eu/list/v1/configmaps");
     fireEvent.click(rows()[0] ?? document.body);
     await settle();
-    const job = screen.getByRole("complementary", { name: "Job details" });
-    const header = within(job.querySelector("header") ?? document.body);
+    const configMap = screen.getByRole("complementary", {
+      name: "ConfigMap details",
+    });
+    const header = within(configMap.querySelector("header") ?? document.body);
     expect(header.queryByRole("group", { name: "Verdict" })).toBeNull();
   });
 
   test("arrowing along pods, the strip keeps its four cells while the next object comes", async () => {
-    await openList();
+    const fake = unanswered(cluster());
+    await openList(fake);
     focusGrid();
     key("KeyJ");
     key("Space", { key: " " });
     await settle(8);
+    arrives(fake);
+    await settle(2);
     const strip = () => within(shown()).getByLabelText("Vitals");
     const terms = () =>
       within(strip())
@@ -236,11 +266,13 @@ describe("in a wide editor", () => {
       within(strip()).getByText("CPU", { selector: "dt" }).nextElementSibling;
     expect(cpu()?.textContent).toBe("–");
     await settle(8);
+    arrives(fake);
+    await settle(8);
     expect(terms()).toEqual(["Ready", "Restarts", "CPU", "Memory"]);
   });
 
   test("e opens the details on YAML, and the view stays as the selection moves", async () => {
-    await openList();
+    await openList(cluster());
     focusGrid();
     key("KeyJ");
     await settle(2);
@@ -261,7 +293,7 @@ describe("in a wide editor", () => {
   });
 
   test("Space shows the details of the cursor's row and hides them again", async () => {
-    await openList();
+    await openList(cluster());
     focusGrid();
     key("KeyJ");
     await settle(2);
@@ -278,22 +310,22 @@ describe("in a wide editor", () => {
   });
 
   test("the details follow their row as it changes, and stay closed once closed", async () => {
-    const script = scriptedPods();
-    await openList(script.backend);
-    const send = async (batch: ListBatch) => {
+    const script = scriptedPods(true);
+    await openList(script.fake);
+    const send = async (batch: Pushed<"list_subscribe">) => {
       act(() => {
         script.send(batch);
       });
       await settle(1);
     };
-    await send(podsBatch(1, { "web-1": "Running", "web-2": "Running" }, true));
+    await send(podsBatch({ "web-1": "Running", "web-2": "Running" }, true));
     fireEvent.contextMenu(rows()[0] ?? document.body);
     fireEvent.click(screen.getByRole("menuitem", { name: "Open Details" }));
     await settle(1);
     const header = () => shown().querySelector("header") ?? document.body;
     expect(within(header()).getByText("Running")).toBeTruthy();
 
-    await send(podsBatch(2, { "web-1": "CrashLoopBackOff" }));
+    await send(podsBatch({ "web-1": "CrashLoopBackOff" }, false, 2));
     expect(within(header()).getByText("CrashLoopBackOff")).toBeTruthy();
     expect(within(shown()).getAllByText("CrashLoopBackOff")).toHaveLength(2);
     expect(within(header()).queryByText("Running")).toBeNull();
@@ -301,12 +333,12 @@ describe("in a wide editor", () => {
     fireEvent.click(
       within(shown()).getByRole("button", { name: "Close details" }),
     );
-    await send(podsBatch(3, { "web-1": "Error" }));
+    await send(podsBatch({ "web-1": "Error" }, false, 2));
     expect(details()).toBeNull();
   });
 
   test("the header's row is a pod's pinned verbs, then More", async () => {
-    await openList();
+    await openList(cluster());
     fireEvent.click(rows()[0] ?? document.body);
     await settle(1);
     const row = within(shown()).getByRole("toolbar", { name: "Pod actions" });
@@ -318,7 +350,7 @@ describe("in a wide editor", () => {
   });
 
   test("a pod whose Overview lists no running container draws Shell and Attach disabled, saying so, where a running pod's are enabled", async () => {
-    await openList();
+    await openList(cluster());
     const cell = (row: HTMLElement, column: string) =>
       row.querySelector(`[data-column="${column}"]`)?.textContent;
     const pod = (status: string, ready: string) => {
@@ -338,14 +370,13 @@ describe("in a wide editor", () => {
     expect(shell().getAttribute("aria-disabled")).toBeNull();
     cleanup();
 
-    await openList(
-      createMockBackend("ready"),
-      "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
-    );
+    const crashing = unanswered(cluster());
+    await openList(crashing, "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff");
     fireEvent.click(pod("CrashLoopBackOff", "0/1"));
-    await settle(1);
-    expect(shell().getAttribute("aria-disabled")).toBeNull();
     await settle(6);
+    expect(shell().getAttribute("aria-disabled")).toBeNull();
+    arrives(crashing);
+    await settle(2);
     expect(shell().getAttribute("aria-disabled")).toBe("true");
     act(() => {
       shell().focus();
@@ -365,26 +396,8 @@ describe("in a wide editor", () => {
   });
 
   test("a crash-looping pod's Shell is as disabled on the YAML view as on the Overview, and runs on both once a batch lists a running container", async () => {
-    const mock = createMockBackend("ready");
-    let send: ((batch: ObjectBatch) => void) | undefined;
-    let described: Overview | undefined;
-    let seq = 0;
-    const backend: Backend = {
-      invoke: (command, request) => mock.invoke(command, request),
-      subscribe(command, request, onMessage) {
-        if (command !== "object_open")
-          return mock.subscribe(command, request, onMessage);
-        const forward = onMessage as (batch: ObjectBatch) => void;
-        send = forward;
-        return mock.subscribe(command, request, (message) => {
-          const batch = message as ObjectBatch;
-          described = batch.overview ?? described;
-          seq = batch.seq;
-          forward(batch);
-        });
-      },
-    };
-    await openList(backend, "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff");
+    const fake = cluster();
+    await openList(fake, "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff");
     const crashing = rows().find(
       (row) =>
         row.querySelector('[data-column="Status"]')?.textContent ===
@@ -403,7 +416,8 @@ describe("in a wide editor", () => {
     await settle(8);
     expect(shell().getAttribute("aria-disabled")).toBe("true");
 
-    if (!send || !described) throw new Error("no object batches");
+    const described = opened(fake.stream("object_open").request).overview;
+    if (!described) throw new Error("no overview");
     const running: Overview = {
       ...described,
       sections: described.sections.map((section) => ({
@@ -425,16 +439,7 @@ describe("in a wide editor", () => {
       })),
     };
     act(() => {
-      send?.({
-        seq: seq + 1,
-        status: { state: "ready" },
-        exists: true,
-        overview: running,
-        manifest: null,
-        events: null,
-        related: null,
-        usage: null,
-      });
+      fake.stream("object_open").push(objectBatch({ overview: running }));
     });
     await settle(2);
     expect(shell().getAttribute("aria-disabled")).toBeNull();
@@ -444,65 +449,53 @@ describe("in a wide editor", () => {
   });
 
   test("a kind with neither a health column nor vitals holds its third line while the next object comes, if the last one had a sentence", async () => {
-    const mock = createMockBackend("ready");
     let said = "";
-    const backend: Backend = {
-      invoke: (command, request) => mock.invoke(command, request),
-      subscribe(command, request, onMessage) {
-        if (command !== "object_open")
-          return mock.subscribe(command, request, onMessage);
-        const send = onMessage as (batch: ObjectBatch) => void;
-        const { name } = (request as RequestOf<"object_open">).object;
-        return mock.subscribe(command, request, (message) => {
-          const batch = message as ObjectBatch;
-          send({
-            ...batch,
-            overview: batch.overview && {
-              ...batch.overview,
-              header: {
-                ...batch.overview.header,
-                vitals: [],
-                sentence:
-                  name === said ? [{ type: "text", text: "Is stale" }] : [],
-              },
-            },
-          });
-        });
+    const fake = unanswered(cluster());
+    const stale: Edit = (batch, { object }) => ({
+      ...batch,
+      overview: batch.overview && {
+        ...batch.overview,
+        header: {
+          ...batch.overview.header,
+          vitals: [],
+          sentence:
+            object.name === said ? [{ type: "text", text: "Is stale" }] : [],
+        },
       },
-    };
-    await openList(backend, "twigo://prod-eu/list/batch/v1/jobs");
+    });
+    await openList(fake, "twigo://prod-eu/list/v1/configmaps");
     const [first, second] = rows();
     said = nameOf(first);
     const line = () =>
       within(
-        screen.getByRole("complementary", { name: "Job details" }),
+        screen.getByRole("complementary", { name: "ConfigMap details" }),
       ).queryByRole("group", { name: "Verdict" });
     fireEvent.click(first ?? document.body);
+    await settle(8);
+    arrives(fake, stale);
     await settle(8);
     expect(line()?.textContent).toBe("Is stale");
     fireEvent.click(second ?? document.body);
     await settle(1);
     expect(line()).not.toBeNull();
     await settle(8);
+    arrives(fake, stale);
+    await settle(8);
     expect(line()).toBeNull();
   });
 
   test("the details follow the Overview on every view, and the related objects only on their own", async () => {
-    const backend = createMockBackend("ready");
-    const subscribe = vi.spyOn(backend, "subscribe");
-    const invoke = vi.spyOn(backend, "invoke");
-    const parts = (): ObjectParts => {
-      const sent = invoke.mock.calls.filter(
-        ([command]) => command === "object_set_parts",
-      );
+    const fake = cluster();
+    const parts = () => {
+      const sent = fake.requests("object_set_parts");
       const last = sent[sent.length - 1];
-      if (last) return (last[1] as RequestOf<"object_set_parts">).parts;
-      const opened = subscribe.mock.calls.filter(
-        ([command]) => command === "object_open",
-      );
-      return (opened[opened.length - 1]?.[1] as RequestOf<"object_open">).parts;
+      if (last) return last.parts;
+      const opens = fake.requests("object_open");
+      const open = opens[opens.length - 1];
+      if (!open) throw new Error("no object opened");
+      return open.parts;
     };
-    await openList(backend);
+    await openList(fake);
     fireEvent.click(rows()[0] ?? document.body);
     await settle(8);
     expect(parts()).toMatchObject({ overview: true, related: false });
@@ -518,33 +511,20 @@ describe("in a wide editor", () => {
   });
 
   test("the pill says the row's word until the object comes and the word the object printed once it has, which the YAML view shows alike", async () => {
-    const mock = createMockBackend("ready");
-    const backend: Backend = {
-      invoke: (command, request) => mock.invoke(command, request),
-      subscribe(command, request, onMessage) {
-        if (command !== "object_open")
-          return mock.subscribe(command, request, onMessage);
-        const send = onMessage as (batch: ObjectBatch) => void;
-        return mock.subscribe(command, request, (message) => {
-          const batch = message as ObjectBatch;
-          send({
-            ...batch,
-            overview: batch.overview && {
-              ...batch.overview,
-              header: {
-                ...batch.overview.header,
-                printed: batch.overview.header.printed.map((cell) =>
-                  cell.column === "Status"
-                    ? { ...cell, value: "Terminating" }
-                    : cell,
-                ),
-              },
-            },
-          });
-        });
+    const fake = unanswered(cluster());
+    const terminating: Edit = (batch) => ({
+      ...batch,
+      overview: batch.overview && {
+        ...batch.overview,
+        header: {
+          ...batch.overview.header,
+          printed: batch.overview.header.printed.map((cell) =>
+            cell.column === "Status" ? { ...cell, value: "Terminating" } : cell,
+          ),
+        },
       },
-    };
-    await openList(backend);
+    });
+    await openList(fake);
     const running = rows().find(
       (row) =>
         row.querySelector('[data-column="Status"]')?.textContent === "Running",
@@ -555,6 +535,9 @@ describe("in a wide editor", () => {
     await settle(1);
     expect(verdict()).toMatch(/^Running/);
     await settle(6);
+    expect(verdict()).toMatch(/^Running/);
+    arrives(fake, terminating);
+    await settle(6);
     expect(verdict()).toMatch(/^Terminating/);
     fireEvent.click(tab("YAML"));
     await settle(4);
@@ -562,32 +545,21 @@ describe("in a wide editor", () => {
   });
 
   test("the pill of a Deployment that is 4/4 and past its progress deadline takes the tone of the core's finding, and the list's row keeps the list's", async () => {
-    const mock = createMockBackend("ready");
-    const backend: Backend = {
-      invoke: (command, request) => mock.invoke(command, request),
-      subscribe(command, request, onMessage) {
-        if (command !== "object_open")
-          return mock.subscribe(command, request, onMessage);
-        const send = onMessage as (batch: ObjectBatch) => void;
-        return mock.subscribe(command, request, (message) => {
-          const batch = message as ObjectBatch;
-          send({
-            ...batch,
-            overview: batch.overview && {
-              header: {
-                ...batch.overview.header,
-                printed: batch.overview.header.printed.map((cell) =>
-                  cell.column === "Ready" ? { ...cell, value: "4/4" } : cell,
-                ),
-                sentence: [{ type: "text", text: "The rollout is stuck" }],
-              },
-              sections: [ROLLOUT_STUCK, ...batch.overview.sections],
-            },
-          });
-        });
+    const fake = unanswered(cluster());
+    const stuck: Edit = (batch) => ({
+      ...batch,
+      overview: batch.overview && {
+        header: {
+          ...batch.overview.header,
+          printed: batch.overview.header.printed.map((cell) =>
+            cell.column === "Ready" ? { ...cell, value: "4/4" } : cell,
+          ),
+          sentence: [{ type: "text", text: "The rollout is stuck" }],
+        },
+        sections: [ROLLOUT_STUCK, ...batch.overview.sections],
       },
-    };
-    await openList(backend, "twigo://prod-eu/list/apps/v1/deployments");
+    });
+    await openList(fake, "twigo://prod-eu/list/apps/v1/deployments");
     const healthy = rows().find((row) =>
       /^(\d+)\/\1$/.test(
         row.querySelector('[data-column="Ready"]')?.textContent ?? "",
@@ -605,6 +577,9 @@ describe("in a wide editor", () => {
     await settle(1);
     expect(pill().className).not.toContain("text-error");
     await settle(8);
+    expect(pill().className).not.toContain("text-error");
+    arrives(fake, stuck);
+    await settle(8);
     expect(pill().textContent).toBe("4/4");
     expect(pill().className).toContain("text-error");
   });
@@ -618,52 +593,49 @@ describe("in a wide editor", () => {
   });
 
   test("the details of a list behind another tab get no batch after the one they hold, and the coalesced one once the list shows", async () => {
-    const stream = injecting<ObjectBatch>(
-      createMockBackend("ready"),
-      "object_open",
-      "object_ack",
-    );
+    const fake = cluster();
     const uri = "twigo://prod-eu/list/apps/v1/deployments";
-    const workbench = await openList(stream.backend, uri);
+    const workbench = await openList(fake, uri);
     fireEvent.click(rows()[0] ?? document.body);
     await settle(12);
-    const base = stream.seen[stream.seen.length - 1];
-    const overview = base?.overview;
-    if (!base || !overview) throw new Error("no object batch");
-    const ready = (value: string): Omit<ObjectBatch, "seq"> => ({
-      ...base,
-      overview: {
-        ...overview,
-        header: {
-          ...overview.header,
-          printed: overview.header.printed.map((cell) =>
-            cell.column === "Ready" ? { ...cell, value } : cell,
-          ),
+    const object = fake.stream("object_open");
+    object.holdUnacked();
+    const overview = opened(object.request).overview;
+    if (!overview) throw new Error("no overview");
+    const ready = (value: string) =>
+      objectBatch({
+        overview: {
+          ...overview,
+          header: {
+            ...overview.header,
+            printed: overview.header.printed.map((cell) =>
+              cell.column === "Ready" ? { ...cell, value } : cell,
+            ),
+          },
         },
-      },
-    });
+      });
     act(() => {
       workbench.editors.open("twigo://prod-eu/list/v1/pods");
     });
     await settle();
     act(() => {
-      stream.inject(ready("10/40"));
+      object.push(ready("10/40"));
     });
     await settle();
-    const held = stream.sent.length;
+    const held = object.sent.length;
     for (const value of ["20/40", "30/40"]) {
       act(() => {
-        stream.inject(ready(value));
+        object.push(ready(value));
       });
     }
     await settle();
-    expect(stream.sent).toHaveLength(held);
+    expect(object.sent).toHaveLength(held);
 
     act(() => {
       workbench.editors.activate(uri);
     });
     await settle();
-    expect(stream.sent).toHaveLength(held + 1);
+    expect(object.sent).toHaveLength(held + 1);
     const aside = screen.getByRole("complementary", {
       name: "Deployment details",
     });
@@ -677,7 +649,7 @@ describe("in a narrow editor", () => {
   withScreenSize(800);
 
   test("the details slide over the list, which keeps the columns its own width leaves it, and keep no minimum width, so a narrow editor's 85 % bounds them", async () => {
-    await openList();
+    await openList(cluster());
     const own = [
       "",
       "Name",
@@ -697,12 +669,9 @@ describe("in a narrow editor", () => {
   });
 
   test("lying over the list, the details leave its rows no hover icons, which would mount unseen and ask the cluster for nobody", async () => {
-    const backend = createMockBackend("ready");
-    const invoke = vi.spyOn(backend, "invoke");
-    await openList(backend);
-    const reviews = () =>
-      invoke.mock.calls.filter(([command]) => command === "access_review")
-        .length;
+    const fake = cluster();
+    await openList(fake);
+    const reviews = () => fake.requests("access_review").length;
     const other = rows()[2];
     if (!other) throw new Error("no rows");
     const unasked = reviews();
@@ -728,9 +697,9 @@ describe("in a narrow editor", () => {
 
   test("before the object comes the header already says the row's word, in its tone", async () => {
     const script = scriptedPods(true);
-    await openList(script.backend);
+    await openList(script.fake);
     act(() => {
-      script.send(podsBatch(1, { "web-1": "CrashLoopBackOff" }, true));
+      script.send(podsBatch({ "web-1": "CrashLoopBackOff" }, true));
     });
     await settle(1);
     fireEvent.click(rows()[0] ?? document.body);
@@ -745,8 +714,8 @@ describe("in a narrow editor", () => {
 
   test("before the object comes a printed duration reads as the row's cell does, counted from the moment the row was received", async () => {
     const script = scriptedPods(true);
-    await openList(script.backend);
-    const batch = podsBatch(1, { "web-1": "Running" }, true);
+    await openList(script.fake);
+    const batch = podsBatch({ "web-1": "Running" }, true);
     act(() => {
       script.send({
         ...batch,
@@ -759,10 +728,10 @@ describe("in a narrow editor", () => {
             printsDuration: true,
           },
         ],
-        upserts: batch.upserts.map((row) => ({
-          ...row,
+        upserts: batch.upserts.map((each) => ({
+          ...each,
           received: new Date(Date.now() - 8000).toISOString(),
-          cells: [...row.cells, "19 (2m46s ago)"],
+          cells: [...each.cells, "19 (2m46s ago)"],
         })),
       });
     });
@@ -783,14 +752,14 @@ describe("in a narrow editor", () => {
 
   test("before the object comes the row's CPU and Memory read as the grid prints them, and follow a poll", async () => {
     const script = scriptedPods(true);
-    await openList(script.backend);
-    const send = async (batch: ListBatch) => {
+    await openList(script.fake);
+    const send = async (batch: Pushed<"list_subscribe">) => {
       act(() => {
         script.send(batch);
       });
       await settle(1);
     };
-    await send(measuredBatch(1, 206_115_138, 41_349_759, true));
+    await send(measuredBatch(206_115_138, 41_349_759, true));
     fireEvent.click(rows()[0] ?? document.body);
     await settle(1);
     const value = (label: string) =>
@@ -799,18 +768,18 @@ describe("in a narrow editor", () => {
     expect(value("CPU")).toBe("207m");
     expect(value("Memory")).toBe("39Mi");
 
-    await send(measuredBatch(2, 1_500_000_000, 2 * 1024 * 1024 * 1024));
+    await send(measuredBatch(1_500_000_000, 2 * 1024 * 1024 * 1024));
     expect(value("CPU")).toBe("1500m");
     expect(value("Memory")).toBe("2048Mi");
 
-    await send(measuredBatch(3, null, null));
+    await send(measuredBatch(null, null));
     expect(value("CPU")).toBe("–");
     expect(value("Memory")).toBe("–");
   });
 });
 
 test("once the object has come, the measures a poll brings to the selected row draw the inspector no more", async () => {
-  const pending = testWorkbench("ready");
+  const pending = testWorkbench(serving(createFake()));
   await vi.advanceTimersByTimeAsync(10);
   const workbench = await pending;
   const services = createServices(workbench);
@@ -865,15 +834,7 @@ test("once the object has come, the measures a poll brings to the selected row d
 });
 
 test("while the object has not come, the stand-in draws what a poll brings to the selected row", async () => {
-  const mock = createMockBackend("ready");
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command === "object_open") return new Promise<never>(() => undefined);
-      return mock.subscribe(command, request, onMessage);
-    },
-  };
-  const pending = testWorkbench("ready", backend);
+  const pending = testWorkbench(unanswered(serving(createFake())));
   await vi.advanceTimersByTimeAsync(10);
   const workbench = await pending;
   const services = createServices(workbench);
@@ -937,19 +898,22 @@ const STOPPED_POD: Selected = {
   },
 };
 
-async function stopped(scenario: "listPanicked" | "objectPanicked") {
-  const mock = createMockBackend(scenario);
-  const opened = { count: 0 };
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command === "object_open") opened.count++;
-      return mock.subscribe(command, request, onMessage);
-    },
-  };
-  const pending = testWorkbench("ready", backend);
-  await vi.advanceTimersByTimeAsync(10);
-  const workbench = await pending;
+const PANICKED = {
+  code: "internal.panic",
+  kind: "internal",
+  message: "Twigo stopped this view on an internal error",
+} as const;
+
+async function stopped(after: boolean) {
+  const fake = createFake();
+  fake.reply("object_open", (open, stream) => {
+    queueMicrotask(() => {
+      if (after) stream.push(opened(open));
+      stream.push(objectBatch({ status: { state: "error", error: PANICKED } }));
+    });
+    return fake.streams("object_open").length;
+  });
+  const workbench = await testWorkbench(fake);
   render(
     <Details
       uri="twigo://prod-eu/list/v1/pods"
@@ -962,110 +926,77 @@ async function stopped(scenario: "listPanicked" | "objectPanicked") {
     />,
     { wrapper: inWorkbench(workbench) },
   );
-  return opened;
+  return fake;
 }
 
 test("an object that Twigo stopped before its overview came offers Reopen beside Report…, and Reopen subscribes it anew", async () => {
-  const opened = await stopped("listPanicked");
+  const fake = await stopped(false);
   await settle(12);
   expect(within(shown()).getByText("This view stopped.")).toBeTruthy();
   expect(within(shown()).getByRole("button", { name: "Report…" })).toBeTruthy();
-  const before = opened.count;
+  const before = fake.streams("object_open").length;
   fireEvent.click(within(shown()).getByRole("button", { name: "Reopen" }));
   await settle(12);
-  expect(opened.count).toBeGreaterThan(before);
+  expect(fake.streams("object_open").length).toBeGreaterThan(before);
 });
 
 test("an object that Twigo stopped after its overview came offers Reopen too", async () => {
-  const opened = await stopped("objectPanicked");
+  const fake = await stopped(true);
   await settle(12);
-  await act(() => vi.advanceTimersByTimeAsync(7000));
   expect(within(shown()).getByText("This view stopped.")).toBeTruthy();
-  const before = opened.count;
+  const before = fake.streams("object_open").length;
   fireEvent.click(within(shown()).getByRole("button", { name: "Reopen" }));
   await settle(12);
-  expect(opened.count).toBeGreaterThan(before);
+  expect(fake.streams("object_open").length).toBeGreaterThan(before);
 });
 
 function scriptedPods(unread = false) {
-  const mock = createMockBackend("ready");
-  let send: ((batch: ListBatch) => void) | undefined;
-  const backend: Backend = {
-    invoke: (command, request) =>
-      command.startsWith("list_")
-        ? Promise.resolve(null as never)
-        : mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command === "object_open" && unread)
-        return new Promise<never>(() => undefined);
-      if (command !== "list_subscribe")
-        return mock.subscribe(command, request, onMessage);
-      send = onMessage;
-      return Promise.resolve(1 as never);
+  const fake = serving(createFake());
+  fake.reply("list_subscribe", () => fake.streams("list_subscribe").length);
+  if (unread) unanswered(fake);
+  return {
+    fake,
+    send: (batch: Pushed<"list_subscribe">) => {
+      fake.stream("list_subscribe").push(batch);
     },
   };
-  return { backend, send: (batch: ListBatch) => send?.(batch) };
 }
 
+const STATUS_COLUMNS: readonly Column[] = [
+  { name: "Name", kind: "string", priority: 0 },
+  { name: "Status", kind: "string", priority: 0 },
+];
+
 function podsBatch(
-  seq: number,
   statuses: Record<string, string>,
   first = false,
-): ListBatch {
-  const ids = Object.keys(statuses).map((name) => `prod-eu/default/${name}`);
-  return {
-    seq,
-    view: 0,
-    total: 2,
-    columns: first
-      ? [
-          { name: "Name", kind: "string", priority: 0 },
-          { name: "Status", kind: "string", priority: 0 },
-        ]
-      : null,
-    window: first ? { start: 0, ids } : null,
-    upserts: Object.entries(statuses).map(([name, status]) => ({
-      id: `prod-eu/default/${name}`,
-      created: null,
-      received: "2026-11-16T12:00:00.000Z",
-      generated: null,
-      cells: [name, status],
-    })),
-    status: { state: "ready" },
-    counts: null,
-    groups: null,
-    metrics: null,
-  };
+  total = Object.keys(statuses).length,
+): Pushed<"list_subscribe"> {
+  const pods = Object.entries(statuses).map(([name, status]) =>
+    row(`prod-eu/default/${name}`, [name, status]),
+  );
+  return first
+    ? firstBatch(STATUS_COLUMNS, pods, { total })
+    : listBatch({ total, upserts: pods });
 }
 
 function measuredBatch(
-  seq: number,
   cpu: number | null,
   memory: number | null,
   first = false,
-): ListBatch {
-  return {
-    ...podsBatch(seq, { "web-1": "Running" }, first),
-    total: 1,
-    columns: first
-      ? [
-          { name: "Name", kind: "string", priority: 0 },
-          { name: "Status", kind: "string", priority: 0 },
+): Pushed<"list_subscribe"> {
+  const pod = row("prod-eu/default/web-1", ["web-1", "Running", cpu, memory]);
+  return first
+    ? firstBatch(
+        [
+          ...STATUS_COLUMNS,
           { name: "CPU", kind: "cpu", priority: 0 },
           { name: "Memory", kind: "memory", priority: 0 },
-        ]
-      : null,
-    upserts: [
-      {
-        id: "prod-eu/default/web-1",
-        created: null,
-        received: "2026-11-16T12:00:00.000Z",
-        generated: null,
-        cells: ["web-1", "Running", cpu, memory],
-      },
-    ],
-    metrics: first ? "ready" : null,
-  };
+        ],
+        [pod],
+        { metrics: "ready" },
+      )
+    : listBatch({ total: 1, upserts: [pod] });
 }
 
 function warning(index: number): ObjectEvent {
@@ -1081,37 +1012,20 @@ function warning(index: number): ObjectEvent {
   };
 }
 
-function withWarnings(count: number): Backend {
-  const mock = createMockBackend("ready");
+function withWarnings(count: number): FakeBackend {
   const added = Array.from({ length: count }, (_, index) => warning(index));
-  const overview = (document: Overview): Overview => ({
-    header: NO_HEADER,
-    sections: document.sections.map((section) => ({
-      ...section,
-      blocks: section.blocks.map((block) =>
-        block.type === "events"
-          ? { ...block, events: [...added, ...block.events] }
-          : block,
-      ),
-    })),
-  });
-  return {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command !== "object_open")
-        return mock.subscribe(command, request, onMessage);
-      const send = onMessage as (batch: ObjectBatch) => void;
-      return mock.subscribe(command, request, (message) => {
-        const batch = message as ObjectBatch;
-        send({
-          ...batch,
-          overview: batch.overview && overview(batch.overview),
-          events: batch.events && {
-            ...batch.events,
-            events: [...added, ...batch.events.events],
-          },
-        });
-      });
+  return objects(cluster(), (batch) => ({
+    ...batch,
+    overview: batch.overview && {
+      ...batch.overview,
+      sections: batch.overview.sections.map((section) => ({
+        ...section,
+        blocks: section.blocks.map((block) =>
+          block.type === "events"
+            ? { ...block, events: [...added, ...block.events] }
+            : block,
+        ),
+      })),
     },
-  };
+  }));
 }

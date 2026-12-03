@@ -360,12 +360,36 @@ const RECORDED: Readonly<Record<string, keyof typeof OBJECTS>> = {
   persistentvolumeclaims: "pvc",
 };
 
-/** The object a kind has recorded, under the name and namespace asked for. */
+const POD_STATUS = POD_COLUMNS.findIndex(({ name }) => name === "Status");
+
+const RECORDED_STATUS: Readonly<Record<string, keyof typeof OBJECTS>> = {
+  CrashLoopBackOff: "pod-crashing",
+  Error: "pod-crashing",
+  ImagePullBackOff: "pod-pulling",
+  Pending: "pod-pending",
+  ContainerCreating: "pod-pending",
+};
+
+/** The recorded pod in the state the cluster's pod of that name is in, the healthy one for any other. */
+function recordedPod(space: string, namespace: string | null, name: string) {
+  const id = `${space}/${namespace ?? ""}/${name}`;
+  const cells = allPods(space).find((each) => each.id === id)?.cells;
+  const status = cells?.[POD_STATUS];
+  if (typeof status !== "string") return "pod";
+  return RECORDED_STATUS[status] ?? "pod";
+}
+
+/** The object a kind has recorded, under the name and namespace asked for; a pod of the cluster's pods is the one that matches its status. */
 export function opened({
   object,
   parts,
 }: RequestOf<"object_open">): Pushed<"object_open"> {
-  const recorded = OBJECTS[RECORDED[object.gvr.resource] ?? "pod"];
+  const recorded =
+    OBJECTS[
+      object.gvr.resource === "pods"
+        ? recordedPod(object.space, object.namespace, object.name)
+        : (RECORDED[object.gvr.resource] ?? "pod")
+    ];
   const manifest = JSON.parse(recorded.manifest) as {
     metadata: { name: string; namespace?: string };
   };
