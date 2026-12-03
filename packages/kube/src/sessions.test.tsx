@@ -7,24 +7,24 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type {
-  Backend,
-  LogBatch,
-  LogPod,
-  StreamState,
-  ViewState,
-} from "@twigo/protocol";
+import type { LogPod, StreamState, ViewState } from "@twigo/protocol";
 import {
-  createMockBackend,
-  protect,
-  type MockScenario,
+  ACCESS,
+  context,
+  createFake,
+  logBatch,
+  type Pushed,
 } from "@twigo/protocol/testing";
 import { WorkbenchView } from "@twigo/workbench";
-import { tabsIn, testWorkbench } from "@twigo/workbench/testing";
-import { injecting } from "../test/inject";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { tabsIn } from "@twigo/workbench/testing";
+import { NO_SHELL, shelling } from "../test/exec";
 import { bareTabPaths, settle } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { withTerminalLayout } from "../test/terminal";
+import {
+  terminals as scriptTerminals,
+  withTerminalLayout,
+} from "../test/terminal";
 import { createExecTabs, registerExec } from "./exec/register";
 import { registerLogs } from "./logs/register";
 import { LogsTabs } from "./logs/state";
@@ -55,12 +55,13 @@ const TARGET = {
   name: "auth-api-1p2si70-e9vxn",
 };
 
-async function mounted(
-  scenario: MockScenario = "shellOneContainer",
-  backend: Backend = createMockBackend(scenario),
-) {
-  const workbench = await testWorkbench(scenario, backend);
-  const logs = new LogsTabs(backend, workbench.frames);
+async function mounted(script: Parameters<typeof shelling>[1] = {}) {
+  const fake = createFake();
+  fake.contexts(context(SPACE, { access: ACCESS.development }));
+  scriptTerminals(fake);
+  shelling(fake, script);
+  const workbench = await testWorkbench(fake);
+  const logs = new LogsTabs(fake, workbench.frames);
   const shells = createExecTabs(workbench);
   const terminals = createTerminalTabs(workbench);
   const paths = bareTabPaths(workbench);
@@ -68,13 +69,6 @@ async function mounted(
   registerExec(workbench, shells, paths);
   registerTerminals(workbench, terminals, paths);
   registerSessions(workbench, { logs, shells, terminals });
-  await act(() =>
-    protect(backend, {
-      action: "setEnvironment",
-      context: SPACE,
-      environment: "development",
-    }),
-  );
   await act(() => workbench.spaces.open(SPACE));
   act(() => {
     workbench.spaces.select(SPACE);
@@ -89,15 +83,16 @@ async function mounted(
   };
   const panel = () => workbench.spaces.state(SPACE).parts.panel;
   const closed = () => {
-    const invoke = vi.spyOn(backend, "invoke");
+    const seen = fake.calls.length;
     return () =>
-      invoke.mock.calls
-        .map(([command]) => command)
+      fake.calls
+        .slice(seen)
+        .map(({ command }) => command)
         .filter(
           (command) => command === "shell_close" || command === "logs_close",
         );
   };
-  return { workbench, logs, shells, terminals, run, panel, closed, backend };
+  return { workbench, logs, shells, terminals, run, panel, closed, fake };
 }
 
 const inPanel = () => {
@@ -203,7 +198,7 @@ test.each([
 );
 
 test("a session that ends by itself keeps its tab and the panel, and is not counted once the panel hides", async () => {
-  const { run, panel, shells } = await mounted("shellNoShell");
+  const { run, panel, shells } = await mounted({ session: NO_SHELL });
   await run("k8s.shell.open", { ...TARGET, container: "api" });
   const [uri, tab] = only(shells.list());
   expect(tab.live).toBe(false);
@@ -252,29 +247,19 @@ const STREAMS: readonly [ViewState, boolean][] = [
 ];
 
 async function hiddenWithLogs() {
-  const stream = injecting<LogBatch>(
-    createMockBackend("shellOneContainer"),
-    "logs_open",
-    "logs_ack",
-  );
-  const mount = await mounted("shellOneContainer", stream.backend);
+  const mount = await mounted();
   await mount.run("k8s.logs.open", TARGET);
+  act(() => {
+    mount.fake
+      .stream("logs_open")
+      .push(logBatch({ pods: podsWith({ state: "following" }) }));
+  });
+  await settle(3);
   const emits = vi.spyOn(mount.logs.changes, "emit");
-  const batch = async (change: Partial<LogBatch>) => {
+  const batch = async (change: Partial<Pushed<"logs_open">>) => {
     emits.mockClear();
     act(() => {
-      stream.inject({
-        status: { state: "ready" },
-        pods: null,
-        total: 0,
-        window: null,
-        matches: null,
-        histogram: null,
-        dropped: 0,
-        arrived: 0,
-        changes: 0,
-        ...change,
-      });
+      mount.fake.stream("logs_open").push(logBatch(change));
     });
     await settle(3);
     return emits.mock.calls.length;
@@ -333,9 +318,9 @@ const podsWith = (...streams: StreamState[]): LogPod[] => [
 ];
 
 test("a logs session in a hidden panel acknowledges each batch, so the core keeps sending what its count and its tab's mark show", async () => {
-  const { batch, backend } = await hiddenWithLogs();
-  const invoke = vi.spyOn(backend, "invoke");
-  const acked = () => invoke.mock.calls.filter(([c]) => c === "logs_ack");
+  const { batch, fake } = await hiddenWithLogs();
+  const seen = fake.requests("logs_ack").length;
+  const acked = () => fake.requests("logs_ack").slice(seen);
   await batch({ pods: podsWith({ state: "following" }) });
   expect(acked()).toHaveLength(1);
   await batch({ pods: podsWith({ state: "ended" }) });
@@ -393,9 +378,15 @@ test("a logs session whose pods are known and none, as of a workload at zero rep
 });
 
 test("a tab of a previous instance, whose streams all ended, is not counted", async () => {
-  const { logs, run } = await mounted();
+  const { logs, run, fake } = await mounted();
   await run("k8s.logs.open", { ...TARGET, container: "api", previous: true });
   await settle(10);
+  act(() => {
+    fake
+      .stream("logs_open")
+      .push(logBatch({ pods: podsWith({ state: "ended" }), total: 4 }));
+  });
+  await settle(3);
   await run("workbench.action.closePanel");
   const [uri] = tabsIn("panel");
   if (!uri) throw new Error("no logs tab");
@@ -454,7 +445,7 @@ test("the empty panel names the space and offers a terminal, and Reopen Logs onl
 });
 
 test("Reopen Closed Editor brings logs back with their container and range, and starts a new shell and terminal in place of the ones that ended", async () => {
-  const { workbench, logs, shells, terminals, run, backend } = await mounted();
+  const { workbench, logs, shells, terminals, run, fake } = await mounted();
   const uri = logsUri(TARGET);
   await run("k8s.logs.open", TARGET);
   const range = { from: "2026-11-03T10:05:00Z", to: "2026-11-03T10:10:00Z" };
@@ -479,7 +470,7 @@ test("Reopen Closed Editor brings logs back with their container and range, and 
   const [shell] = only(shells.list());
   await run("k8s.terminal.new");
   const [terminal] = only(terminals.list());
-  const invoke = vi.spyOn(backend, "invoke");
+  const created = fake.requests("terminal_create").length;
   const planned = vi.spyOn(workbench.operations, "run");
   close(`Close ${TARGET.name} · api`);
   close("Close Terminal 1");
@@ -487,9 +478,7 @@ test("Reopen Closed Editor brings logs back with their container and range, and 
   expect(tabsIn("panel")).toEqual([uri]);
 
   await run("workbench.action.reopenClosedEditor");
-  expect(
-    invoke.mock.calls.filter(([command]) => command === "terminal_create"),
-  ).toHaveLength(1);
+  expect(fake.requests("terminal_create")).toHaveLength(created + 1);
   expect(tabsIn("panel").sort()).toEqual([terminal, uri].sort());
   expect(shells.has(shell)).toBe(false);
 
