@@ -113,10 +113,24 @@ export function portsOf(
   };
 }
 
+/** `forward` as the core tells it once it is stopped. */
+export function stopped(live: Forward): Forward {
+  return {
+    ...live,
+    state: { state: "stopped" },
+    pod: null,
+    podPort: null,
+    connections: 0,
+    queued: 0,
+  };
+}
+
 /**
- * The forwards the core keeps, as the webview hears of them: `forwards_watch`
- * answers `initial`, `told` says one as it now is, and a stop or a removal
- * the webview sends is answered as the core does, by telling the watch.
+ * The forwards the core keeps, as the webview hears of them:
+ * `forwards_watch` answers `initial`, `told` says one as it now is, `stop`
+ * says one stopped and `removed` says one gone, which the webview hears and
+ * `get` reads back. A stop or a removal the webview sends is answered with
+ * nothing: what the core does then, the test tells.
  */
 export function forwarding(
   fake: FakeBackend,
@@ -124,6 +138,8 @@ export function forwarding(
 ) {
   const known = new Map(initial.map((each) => [each.id, each]));
   fake.reply("forwards_watch", [...initial]);
+  fake.reply("forward_stop", null);
+  fake.reply("forward_remove", null);
   const watch = () => fake.stream("forwards_watch");
   const told = (next: Forward): Forward => {
     known.set(next.id, next);
@@ -138,25 +154,12 @@ export function forwarding(
       watch().push({ event: "removed", id });
     });
   };
-  fake.reply("forward_stop", (id) => {
+  const stop = (id: number): Forward => {
     const live = known.get(id);
-    if (live) {
-      told({
-        ...live,
-        state: { state: "stopped" },
-        pod: null,
-        podPort: null,
-        connections: 0,
-        queued: 0,
-      });
-    }
-    return null;
-  });
-  fake.reply("forward_remove", (id) => {
-    removed(id);
-    return null;
-  });
-  return { told, removed, get: (id: number) => known.get(id) };
+    if (!live) throw new Error(`no forward ${String(id)}`);
+    return told(stopped(live));
+  };
+  return { told, stop, removed, get: (id: number) => known.get(id) };
 }
 
 export function refused(

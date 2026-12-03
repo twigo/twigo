@@ -296,7 +296,7 @@ test("a click opens the forward's tab as a preview", async () => {
 });
 
 test("⌘C copies the selected forward's address, and ⌫ and Delete remove it", async () => {
-  const { calls } = await mounted();
+  const { calls, core } = await mounted();
   const write = vi.fn(() => Promise.resolve());
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -310,6 +310,8 @@ test("⌘C copies the selected forward's address, and ⌫ and Delete remove it",
   press("Backspace");
   await settle(6);
   expect(calls("forward_remove")).toEqual([1]);
+  core.removed(1);
+  await settle(6);
   expect(rows().map(stateWords)).toEqual(["Stopped", "Failed"]);
 
   press("Delete");
@@ -323,9 +325,11 @@ const selectedRows = () =>
   );
 
 test("a removal at the end of the list leaves the cursor on the row before it, and one in the middle on the row after", async () => {
-  const { calls } = await mounted();
+  const { calls, core } = await mounted();
   await select(2);
   press("Backspace");
+  await settle(6);
+  core.removed(3);
   await settle(6);
   expect(rows().map(stateWords)).toEqual(["Restored", "Stopped"]);
   expect(selectedRows()).toEqual([1]);
@@ -336,29 +340,35 @@ test("a removal at the end of the list leaves the cursor on the row before it, a
   press("Backspace");
   await settle(6);
   expect(middle.calls("forward_remove")).toEqual([2]);
+  middle.core.removed(2);
+  await settle(6);
   expect(rows().map(stateWords)).toEqual(["Restored", "Failed"]);
   expect(selectedRows()).toEqual([1]);
   expect(calls("forward_remove")).toEqual([3]);
 });
 
 test("a forward removed elsewhere that the list has not selected leaves the cursor on its row", async () => {
-  const { fake } = await mounted();
+  const { core } = await mounted();
   await select(2);
   expect(selectedRows()).toEqual([2]);
-  await act(() => fake.invoke("forward_remove", 1));
+  core.removed(1);
   await settle(4);
   expect(rows().map(stateWords)).toEqual(["Stopped", "Failed"]);
   expect(selectedRows()).toEqual([1]);
 });
 
 test("Stop all leaves the focus in the list, where the keys of the list go on working", async () => {
-  const { calls } = await mounted();
+  const { calls, core } = await mounted();
   await select(0);
   act(() => {
     stopAll().focus();
   });
   expect(document.activeElement).toBe(stopAll());
   fireEvent.click(stopAll());
+  await settle(6);
+  expect(calls("forward_stop")).toEqual([1, 3]);
+  core.stop(1);
+  core.stop(3);
   await settle(6);
   expect(stop()).toBeNull();
   expect(document.activeElement).toBe(grid());

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { IpcError, type Forward } from "@twigo/protocol";
 import { createFake } from "@twigo/protocol/testing";
@@ -80,8 +80,8 @@ test("a failed forward that listens nowhere is not counted, and still warns and 
 });
 
 test("with nothing else listening the entry counts none, warns, and names the forward that listens nowhere", async () => {
-  const { fake } = await mounted(holdsNothing("payments-legacy"));
-  await act(() => fake.invoke("forward_stop", 1));
+  const { core } = await mounted(holdsNothing("payments-legacy"));
+  core.stop(1);
   await settle(4);
   expect(entry()?.textContent).toBe("0 forwards");
   expect(warns(entry())).toBe(true);
@@ -91,9 +91,9 @@ test("with nothing else listening the entry counts none, warns, and names the fo
 });
 
 test("the entry warns while a forward fails, and not once nothing does", async () => {
-  const { fake } = await mounted(restored());
+  const { core } = await mounted(restored());
   expect(warns(entry())).toBe(true);
-  await act(() => fake.invoke("forward_remove", 3));
+  core.removed(3);
   await settle(4);
   expect(entry()?.textContent).toBe("1 forward");
   expect(warns(entry())).toBe(false);
@@ -153,9 +153,9 @@ test("a click on the entry shows the Port forwards in the side bar", async () =>
 });
 
 test("stopping the last running forward takes the entry away", async () => {
-  const { fake } = await mounted(restored());
-  await act(() => fake.invoke("forward_stop", 1));
-  await act(() => fake.invoke("forward_stop", 3));
+  const { core } = await mounted(restored());
+  core.stop(1);
+  core.stop(3);
   await settle(4);
   expect(entry()).toBeNull();
 });

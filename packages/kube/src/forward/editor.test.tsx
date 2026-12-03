@@ -24,6 +24,7 @@ import {
   refused,
   restored,
   SERVICES,
+  stopped,
 } from "../../test/forward";
 import { bareTabPaths, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
@@ -486,13 +487,19 @@ test("Open in Browser asks the core to open the local address, Copy Address copi
 });
 
 test("Stop stops the forward and Start brings it back, from the same tab, which says it ended while it is stopped", async () => {
-  const { workbench, open, fake } = await mounted([forward()], "qa", resuming);
+  const { workbench, open, fake, core } = await mounted(
+    [forward()],
+    "qa",
+    resuming,
+  );
   const uri = await open(forward());
   const tabSays = () => workbench.editors.resolve(uri)?.session?.state(uri);
   expect(tabSays()).toBe("running");
   fireEvent.click(button("Stop"));
   await settle(6);
   expect(fake.requests("forward_stop")).toEqual([1]);
+  core.stop(1);
+  await settle(6);
   expect(screen.getAllByText("Stopped").length).toBeGreaterThan(0);
   button("Start");
   absent("Stop");
@@ -509,11 +516,13 @@ test("Stop stops the forward and Start brings it back, from the same tab, which 
 });
 
 test("Remove removes the forward and closes its tab", async () => {
-  const { open, fake, forwards } = await mounted([forward()]);
+  const { open, fake, core, forwards } = await mounted([forward()]);
   await open(forward());
   fireEvent.click(button("Remove"));
   await settle(6);
   expect(fake.requests("forward_remove")).toEqual([1]);
+  core.removed(1);
+  await settle(6);
   expect(forwards.get(1)).toBeUndefined();
   expect(tabsIn("editor")).toEqual([]);
 });
@@ -575,10 +584,8 @@ test("a local port that is in use starts nothing on another by itself: the next 
 
 test("a stopped forward that is moved onto a busy port is not forwarded, and says so", async () => {
   const on8085 = forward({ local: 8085 });
-  const { workbench, open } = await mounted([on8085], "qa", busy);
+  const { workbench, open } = await mounted([stopped(on8085)], "qa", busy);
   await open(on8085);
-  fireEvent.click(button("Stop"));
-  await settle(6);
   fireEvent.click(button("Change Local Port…"));
   await settle(4);
   act(() => {
@@ -655,10 +662,10 @@ test("a busy port's toast that is dismissed moves nothing: the forward stays whe
 });
 
 test("a resume that fails for another reason than a busy port or the mode is shown as an error in the core's words, from Start and from Change Local Port…", async () => {
-  const { workbench, open, fake, forwards } = await mounted([forward()]);
+  const { workbench, open, fake, forwards } = await mounted([
+    stopped(forward()),
+  ]);
   await open(forward());
-  fireEvent.click(button("Stop"));
-  await settle(6);
 
   fake.refuse(
     "forward_resume",
@@ -726,10 +733,8 @@ test("a forward that waits after the mode's refusal was lifted does not say it w
 });
 
 test("a start that the mode refuses says so as a warning in the gate's words, and the forward stays as it was", async () => {
-  const { open, fake, forwards } = await mounted([forward()]);
+  const { open, fake, forwards } = await mounted([stopped(forward())]);
   await open(forward());
-  fireEvent.click(button("Stop"));
-  await settle(6);
   fake.reply("forward_resume", () => {
     throw blocked();
   });
