@@ -1,11 +1,5 @@
 import { afterAll, beforeAll } from "vitest";
-import type {
-  Backend,
-  OpenShell,
-  ShellEnd,
-  ShellMessage,
-  TerminalKind,
-} from "@twigo/protocol";
+import type { ShellEnd, TerminalKind } from "@twigo/protocol";
 import type { FakeBackend, Opened } from "@twigo/protocol/testing";
 import type { ShellTerminal } from "../src/xterm/terminal";
 
@@ -34,38 +28,6 @@ export function sized(
 ): void {
   tab.host.style.width = `${String(width)}px`;
   tab.host.style.height = `${String(height)}px`;
-}
-
-interface Open {
-  request: OpenShell;
-  send: (message: ShellMessage) => void;
-}
-
-export function fakeShells(onOpen?: (open: Open) => void) {
-  const calls: { command: string; request: unknown }[] = [];
-  const opens: Open[] = [];
-  const backend: Backend = {
-    invoke(command, request) {
-      calls.push({ command, request });
-      return Promise.resolve(null as never);
-    },
-    subscribe(command, request, onMessage) {
-      calls.push({ command, request });
-      if (command === "shell_open") {
-        const open = { request: request as OpenShell, send: onMessage };
-        opens.push(open);
-        onOpen?.(open);
-      }
-      return Promise.resolve(null as never);
-    },
-  };
-  return {
-    backend,
-    calls,
-    opens,
-    sent: (command: string) =>
-      calls.filter((call) => call.command === command).map((c) => c.request),
-  };
 }
 
 export function enter(init: KeyboardEventInit = {}): KeyboardEvent {
