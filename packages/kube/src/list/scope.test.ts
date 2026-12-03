@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { testWorkbench } from "@twigo/workbench/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
 import { parseListUri } from "../uri";
 import { namespacesOf, whereWords } from "./scope";
 

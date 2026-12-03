@@ -1,7 +1,8 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/testing";
-import { openList } from "../../test/workbench";
+import { createFake, listBatch, wire } from "@twigo/protocol/testing";
+import { openList } from "../../test/fake";
+import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { statusWord } from "./errorWords";
 
@@ -47,7 +48,24 @@ test("the status bar says an error by its code's family", () => {
 });
 
 test("an error list's cluster entry reads the server's reason, and its tooltip carries the message and the code", async () => {
-  await openList(createMockBackend("error"));
+  const fake = createFake();
+  fake.reply("cluster_version", { gitVersion: "v1.33.4" });
+  await openList(fake);
+  act(() => {
+    fake.stream("list_subscribe").push(
+      listBatch({
+        status: {
+          state: "error",
+          error: wire(
+            "server.invalid",
+            "field label not supported: spec.containers",
+            { reason: "BadRequest", causes: [] },
+          ),
+        },
+      }),
+    );
+  });
+  await settle(2);
   expect(entry("BadRequest")?.getAttribute("title")).toBe(
     [
       "BadRequest · Kubernetes v1.33.4",

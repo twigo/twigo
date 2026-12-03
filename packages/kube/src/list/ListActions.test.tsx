@@ -6,10 +6,17 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/testing";
+import {
+  createFake,
+  listBatch,
+  POD_COLUMNS,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { STRIP_KEPT } from "@twigo/workbench";
 import { tabsIn } from "@twigo/workbench/testing";
-import { openList, settle } from "../../test/workbench";
+import { listed, serving } from "../../test/cluster";
+import { openList as openOn } from "../../test/fake";
+import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 
 const layout = withScreenSize(1280);
@@ -23,6 +30,16 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   Reflect.deleteProperty(HTMLElement.prototype, "offsetWidth");
+});
+
+const openList = (fake: FakeBackend = serving(createFake()), uri?: string) =>
+  openOn(fake, uri);
+
+const NOTHING = listBatch({
+  total: 0,
+  columns: [...POD_COLUMNS],
+  window: { start: 0, ids: [] },
+  counts: [],
 });
 
 const strip = () => {
@@ -281,7 +298,9 @@ test("the filter field keeps its place and its focus while its text, and so the 
 
 test("a filter that was on while the stages were learnt does not move a stage when it clears: each count keeps the room it took with no text", async () => {
   laidOut((row) => -counted(row));
-  await openList();
+  const fake = serving(createFake());
+  await openList(fake);
+  const pods = fake.stream("list_subscribe");
   withRoom(740);
   const field = screen.getByRole<HTMLInputElement>("textbox", {
     name: "Filter rows",
@@ -291,6 +310,9 @@ test("a filter that was on while the stages were learnt does not move a stage wh
     field.focus();
   });
   fireEvent.change(field, { target: { value: "zzzz" } });
+  act(() => {
+    pods.push(NOTHING);
+  });
   await settle();
   expect(
     screen.getByRole("group", { name: "Rows by health" }).textContent,
@@ -306,6 +328,9 @@ test("a filter that was on while the stages were learnt does not move a stage wh
     field.focus();
   });
   fireEvent.change(field, { target: { value: "" } });
+  act(() => {
+    pods.push(listed(pods.request));
+  });
   await settle();
   expect(
     screen.getByRole("group", { name: "Rows by health" }).textContent,
@@ -317,7 +342,15 @@ test("a filter that was on while the stages were learnt does not move a stage wh
 
 test("a list opened with a text in its URI, whose counts were never seen without it, keeps its stage while the field has the focus, and settles when it loses it", async () => {
   laidOut((row) => -counted(row));
-  await openList(undefined, "twigo://prod-eu/list/v1/pods?q=zzzz");
+  const fake = createFake();
+  fake.reply("list_subscribe", (_query, stream) => {
+    queueMicrotask(() => {
+      stream.push(NOTHING);
+    });
+    return 1;
+  });
+  await openList(fake, "twigo://prod-eu/list/v1/pods?q=zzzz");
+  const pods = fake.stream("list_subscribe");
   withRoom(740);
   const grouped = () => actions().textContent.includes("Group");
   expect(grouped()).toBe(true);
@@ -328,6 +361,9 @@ test("a list opened with a text in its URI, whose counts were never seen without
     field.focus();
   });
   fireEvent.change(field, { target: { value: "" } });
+  act(() => {
+    pods.push(listed({ ...pods.request, text: null }));
+  });
   await settle();
   expect(
     screen.getByRole("group", { name: "Rows by health" }).textContent,
@@ -520,7 +556,9 @@ function laidOutScoped() {
 
 async function scopedList(names: readonly string[], uri?: string) {
   laidOutScoped();
-  const workbench = await openList(undefined, uri);
+  const fake = serving(createFake());
+  fake.reply("namespaces_list", ["auth", "default", "payments"]);
+  const workbench = await openList(fake, uri);
   act(() => {
     workbench.spaces.update("prod-eu", (state) => ({
       ...state,
@@ -737,7 +775,20 @@ test("the chip keeps its form and the focus on its close mark while the strip na
 
 test("the close mark of a list that follows the space leaves the focus in the list's editor when the wider list has no grid to take it", async () => {
   laidOutScoped();
-  const workbench = await openList(createMockBackend("rbacTypedNamespaces"));
+  const fake = createFake();
+  fake.reply("list_subscribe", (query, stream) => {
+    queueMicrotask(() => {
+      stream.push(
+        query.namespaces.length === 0
+          ? listBatch({
+              status: { state: "forbidden", verb: "list", resource: "pods" },
+            })
+          : listed(query),
+      );
+    });
+    return fake.streams("list_subscribe").length;
+  });
+  const workbench = await openList(fake);
   act(() => {
     workbench.spaces.update("prod-eu", (state) => ({
       ...state,
