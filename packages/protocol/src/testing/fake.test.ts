@@ -317,7 +317,7 @@ function holding() {
   return { fake, list, opened, texts };
 }
 
-test("a batch pushed while one waits for its ack is held, the latest held wins, and it goes with the ack", async () => {
+test("a batch pushed while one waits for its ack is held, a later push replaces it with the batch the core would send, and it goes with the ack", async () => {
   const { fake, list, opened, texts } = holding();
   const id = await opened;
   list.push(listBatch({ total: 1 }));

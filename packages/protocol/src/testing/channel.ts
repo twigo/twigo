@@ -62,8 +62,10 @@ export interface Opened<C extends SubscriptionCommand> {
   push(message: Pushed<C>): void;
   /**
    * From now on keeps at most one batch unacknowledged as Rust does: a batch
-   * pushed while one waits is held, the latest of those held replacing the
-   * others, and goes out with the ack.
+   * pushed while one waits is held and goes out with the ack. Rust merges the
+   * changes of that time into one batch, which the fake does not: a later
+   * push replaces the held batch, so the test pushes the batch the core would
+   * send.
    */
   holdUnacked(): void;
   /** Ends the channel as Rust does when it drops it: a push after it is an error. */
