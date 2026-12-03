@@ -1,9 +1,10 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ApplyPreviewed } from "@twigo/protocol";
-import type { MockScenario } from "@twigo/protocol/mock";
+import { context, createFake } from "@twigo/protocol/testing";
 import { inWorkbench } from "@twigo/workbench/testing";
-import { setupEdit } from "../../test/edits";
+import { ANSWERS, POLICY_LOCK } from "../../test/edits";
+import { setupEdit } from "../../test/fake";
 import { AnswerView, PreviewPage } from "./answers";
 import { placementOf } from "./placement";
 
@@ -19,8 +20,20 @@ vi.mock("./DiffView", () => ({
 
 afterEach(cleanup);
 
-async function shown(scenario: MockScenario, space = "dev") {
-  const { workbench, edits, uri, run } = await setupEdit(scenario, space);
+function editing(space = "dev", locked = false) {
+  const fake = createFake();
+  if (locked) fake.contexts(context(space, { access: POLICY_LOCK }));
+  return fake;
+}
+
+async function shown(
+  answer: ApplyPreviewed | undefined,
+  space = "dev",
+  locked = false,
+) {
+  const fake = editing(space, locked);
+  const { workbench, edits, uri, run } = await setupEdit(fake, space);
+  if (answer) fake.reply("apply_preview", answer);
   await run("k8s.edit.apply");
   render(
     <PreviewPage
@@ -38,7 +51,7 @@ const buttons = () =>
   screen.queryAllByRole("button").map((button) => button.textContent.trim());
 
 test("each answer has its own view, with its own choices", async () => {
-  await shown("applyUnchanged");
+  await shown(ANSWERS.unchanged);
   expect(screen.getByText("Nothing to apply")).toBeTruthy();
   expect(
     screen.getByText(
@@ -49,19 +62,19 @@ test("each answer has its own view, with its own choices", async () => {
   expect(buttons()).toEqual(["Dismiss"]);
   cleanup();
 
-  await shown("applyConflicts");
+  await shown(ANSWERS.conflicts);
   const fields = screen.getByRole("table", { name: "Conflicting fields" });
   expect(within(fields).getByText(".spec.replicas")).toBeTruthy();
   expect(within(fields).getByText("kube-controller-manager")).toBeTruthy();
   expect(buttons()).toEqual(["Force", "Drop my change", "Dismiss"]);
   cleanup();
 
-  await shown("applyStale");
+  await shown(ANSWERS.stale);
   expect(screen.getByText(/the object has been modified/)).toBeTruthy();
   expect(buttons()).toEqual(["Compare", "Reload", "Keep mine", "Dismiss"]);
   cleanup();
 
-  await shown("applyListsMoved");
+  await shown(ANSWERS.listsMoved);
   expect(
     screen.getByText(/so keeping yours would revert that change/),
   ).toBeTruthy();
@@ -69,18 +82,18 @@ test("each answer has its own view, with its own choices", async () => {
   expect(buttons()).toEqual(["Compare", "Reload", "Dismiss"]);
   cleanup();
 
-  await shown("applyRecreate");
+  await shown(ANSWERS.recreate);
   expect(screen.getByText(/field is immutable/)).toBeTruthy();
   expect(buttons()).toEqual(["Delete and recreate", "Dismiss"]);
   cleanup();
 
-  await shown("applyImmutable");
+  await shown(ANSWERS.immutable);
   expect(screen.getByText(/field is immutable/)).toBeTruthy();
   expect(buttons()).toEqual(["Dismiss"]);
 });
 
 test("a ready answer shows the diff, the warnings, the removals as their own step and what was left out", async () => {
-  await shown("applyRemovals");
+  await shown(ANSWERS.removals);
   expect((await screen.findByTestId("diff")).textContent).toContain("data:");
   expect(screen.getByText("The server warns")).toBeTruthy();
   expect(screen.getByText(/this annotation is deprecated/)).toBeTruthy();
@@ -92,7 +105,7 @@ test("a ready answer shows the diff, the warnings, the removals as their own ste
 });
 
 test("an edit that goes as one merge patch says so and why", async () => {
-  await shown("applyMergePatch");
+  await shown(ANSWERS.mergePatch);
   const note = screen.getByText(/One merge patch/).closest("p");
   expect(note?.textContent).toContain("cannot express this edit");
   expect(note?.textContent).toContain("twigo-edit");
@@ -101,17 +114,17 @@ test("an edit that goes as one merge patch says so and why", async () => {
 });
 
 test("a read-only context says so in the chip's words, and a writable one does not", async () => {
-  await shown("live", "prod-eu");
+  await shown(undefined, "prod-eu");
   expect(screen.getByText("Production · read-only")).toBeTruthy();
   expect(await screen.findByTestId("diff")).toBeTruthy();
   cleanup();
 
-  await shown("live", "dev");
+  await shown(undefined, "dev");
   expect(screen.queryByText(/read-only/)).toBeNull();
 });
 
 test("under a policy file's lock the diff says so in the chip's words and offers no Apply", async () => {
-  await shown("policyFile", "prod-eu");
+  await shown(undefined, "prod-eu", true);
   expect(screen.getByText("Production · read-only")).toBeTruthy();
   expect(await screen.findByTestId("diff")).toBeTruthy();
   const note = screen.getByText(/Apply is not offered/).textContent;
@@ -125,7 +138,7 @@ test("under a policy file's lock the diff says so in the chip's words and offers
   expect(buttons()).toEqual([]);
   cleanup();
 
-  await shown("live", "prod-eu");
+  await shown(undefined, "prod-eu");
   expect(
     screen.getByText(/refused until the context is unlocked/),
   ).toBeTruthy();
@@ -137,8 +150,11 @@ test("under a policy file's lock the Immutable bar says why in the chip's words,
     message: "spec.selector is immutable",
     recreate: 7,
   } as const;
-  const view = async (scenario: MockScenario) => {
-    const { workbench, edits, uri } = await setupEdit(scenario, "prod-eu");
+  const view = async (locked: boolean) => {
+    const { workbench, edits, uri } = await setupEdit(
+      editing("prod-eu", locked),
+      "prod-eu",
+    );
     render(
       <AnswerView
         edits={edits}
@@ -151,11 +167,11 @@ test("under a policy file's lock the Immutable bar says why in the chip's words,
       { wrapper: inWorkbench(workbench) },
     );
   };
-  await view("live");
+  await view(false);
   expect(screen.getByText(/deletes the object and creates it/)).toBeTruthy();
   cleanup();
 
-  await view("policyFile");
+  await view(true);
   expect(screen.queryByText(/deletes the object and creates it/)).toBeNull();
   const note = screen.getByText(/Delete and recreate is not offered/);
   expect(note.textContent).toContain("Production · read-only:");
@@ -166,7 +182,7 @@ test("under a policy file's lock the Immutable bar says why in the chip's words,
 });
 
 test("a diff of a text that changed since is outdated and cannot be applied", async () => {
-  const { workbench, edits, uri, run } = await setupEdit("live");
+  const { workbench, edits, uri, run } = await setupEdit(createFake());
   await run("k8s.edit.apply");
   edits.copies.edit(uri, `${EDITED_PLUS}\n`, {
     space: "dev",
@@ -223,7 +239,11 @@ test("a ready answer shows in a tab of its own, and the others in a bar over the
 });
 
 test("giving up every conflicting field says nothing is left to send and that the text still holds the change", async () => {
-  const { workbench, edits, uri, run } = await setupEdit("applyConflicts");
+  const fake = createFake();
+  const { workbench, edits, uri, run } = await setupEdit(fake);
+  fake.reply("apply_preview", ({ drop }) =>
+    drop.length === 0 ? ANSWERS.conflicts : { state: "unchanged", ignored: [] },
+  );
   await run("k8s.edit.apply");
   await run("k8s.edit.dropMine");
   const preview = edits.previews.get(uri);
@@ -244,7 +264,7 @@ test("giving up every conflicting field says nothing is left to send and that th
 });
 
 test("an unchanged answer that left several fields out says so, and that the text holds them", async () => {
-  const { workbench, edits, uri } = await setupEdit("live");
+  const { workbench, edits, uri } = await setupEdit(createFake());
   render(
     <AnswerView
       edits={edits}
@@ -267,7 +287,7 @@ test("an unchanged answer that left several fields out says so, and that the tex
 });
 
 test("an unchanged answer with no field given up says the YAML is the object", async () => {
-  const { workbench, edits, uri } = await setupEdit("live");
+  const { workbench, edits, uri } = await setupEdit(createFake());
   render(
     <AnswerView
       edits={edits}
@@ -285,12 +305,12 @@ test("an unchanged answer with no field given up says the YAML is the object", a
 });
 
 test("a diff names the context it applies to, and nothing previewed has an empty state", async () => {
-  await shown("live", "prod-eu");
+  await shown(undefined, "prod-eu");
   expect(screen.getByText("on")).toBeTruthy();
   expect(screen.getByText("prod-eu")).toBeTruthy();
   cleanup();
 
-  const { workbench, edits, uri } = await setupEdit("live");
+  const { workbench, edits, uri } = await setupEdit(createFake());
   render(
     <PreviewPage edits={edits} uri={uri} preview={undefined} current="" />,
     { wrapper: inWorkbench(workbench) },

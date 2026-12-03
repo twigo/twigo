@@ -1,8 +1,10 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { editor, Uri } from "monaco-editor/editor";
+import { createFake } from "@twigo/protocol/testing";
 import { inWorkbench } from "@twigo/workbench/testing";
-import { BARE, setupManifest } from "../../test/edits";
+import { BARE } from "../../test/edits";
+import { setupManifest } from "../../test/fake";
 import { ManifestEditor } from "./ManifestEditor";
 
 vi.mock("./monaco", async () => {
@@ -23,9 +25,15 @@ vi.mock("./monaco", async () => {
 
 afterEach(cleanup);
 
+function manifesting() {
+  const fake = createFake();
+  fake.reply("schema_get", "{}");
+  return setupManifest(fake, ["payments"]);
+}
+
 test("in a mounted editor the fill is one step of undo that leaves the cursor on its text, and the copy holds what the model does", async () => {
   const { workbench, edits, discovery, manifest, execute } =
-    await setupManifest(["payments"]);
+    await manifesting();
   render(
     <ManifestEditor uri={manifest} edits={edits} discovery={discovery} />,
     {
@@ -63,7 +71,7 @@ test("in a mounted editor the fill is one step of undo that leaves the cursor on
 });
 
 test("an editor that is not mounted takes the fill in its model too, so the view it gets later shows it", async () => {
-  const { edits, manifest, execute } = await setupManifest(["payments"]);
+  const { edits, manifest, execute } = await manifesting();
   const model = editor.createModel(BARE, "yaml");
   edits.copies.buffer(manifest, () => ({ model, view: null }));
 

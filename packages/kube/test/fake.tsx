@@ -1,6 +1,5 @@
 import { act, render } from "@testing-library/react";
 import { vi } from "vitest";
-import type { ApplyPreviewed } from "@twigo/protocol";
 import {
   context,
   createFake,
@@ -14,7 +13,7 @@ import { registerEdits } from "../src/edit/commands";
 import { createEdits, editLookup } from "../src/edit/services";
 import { ObjectTabs } from "../src/object/tabs";
 import { registerKube } from "../src/register";
-import { base, BARE, EDITED } from "./edits";
+import { base, BARE, EDITED, ready } from "./edits";
 import { testSignal } from "./setup";
 import { settle } from "./workbench";
 
@@ -64,16 +63,7 @@ export function fakeShells(
   return fake;
 }
 
-const READY: ApplyPreviewed = {
-  state: "ready",
-  id: 1,
-  live: base,
-  result: { ...base, data: { a: "1" } },
-  warnings: [],
-  removals: [],
-  ignored: [],
-  strategy: "serverSideApply",
-};
+const READY = ready();
 
 const knowing = (fake: FakeBackend, name: string) => {
   if (!fake.contexts().some((known) => known.name === name)) {

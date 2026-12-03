@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend, StateEntry } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import type { StateEntry } from "@twigo/protocol";
+import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { Changes, StateStore } from "@twigo/workbench";
 import { mayHoldSecret, WorkingCopies, type EditorBuffer } from "./copies";
 import { yamlOfJson } from "./object";
@@ -25,11 +25,38 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function storing(): FakeBackend {
+  const fake = createFake();
+  const spaces: Record<string, Record<string, string>> = {};
+  fake.reply("state_set", (entries) => {
+    for (const { space, key, value } of entries) {
+      const kept = (spaces[space ?? ""] ??= {});
+      if (value === null) Reflect.deleteProperty(kept, key);
+      else kept[key] = value;
+    }
+    return null;
+  });
+  fake.reply("state_load", () => ({
+    app: {},
+    spaces: structuredClone(spaces),
+  }));
+  return fake;
+}
+
+const sentText = (fake: FakeBackend) =>
+  fake
+    .requests("state_set")
+    .map((entries) => JSON.stringify(entries))
+    .join("");
+
+const written = (fake: FakeBackend): StateEntry[] =>
+  fake.requests("state_set").flatMap((entries) => entries);
+
 async function services(
-  backend: Backend = createMockBackend("ready"),
+  fake: FakeBackend = storing(),
   ids: readonly string[] = ["prod-eu"],
 ) {
-  const loading = StateStore.load(backend, () => undefined);
+  const loading = StateStore.load(fake, () => undefined);
   await vi.advanceTimersByTimeAsync(0);
   const state = await loading;
   const dirty = new Map<string, boolean>();
@@ -45,7 +72,7 @@ async function services(
     spaces,
   );
   return {
-    backend,
+    fake,
     state,
     copies,
     dirty,
@@ -62,8 +89,8 @@ async function backedUp(state: StateStore) {
   await state.settled();
 }
 
-async function stateOf(backend: Backend) {
-  const loading = backend.invoke("state_load", null);
+async function stateOf(fake: FakeBackend) {
+  const loading = fake.invoke("state_load", null);
   await vi.advanceTimersByTimeAsync(0);
   return loading;
 }
@@ -160,7 +187,7 @@ test("copies survive a restart in their space, and mark their editors again", as
   );
   await backedUp(first.state);
 
-  const next = await services(first.backend);
+  const next = await services(first.fake);
   expect(next.copies.get(DEPLOYMENT)).toEqual({
     space: "prod-eu",
     base,
@@ -175,7 +202,7 @@ test("copies survive a restart in their space, and mark their editors again", as
   });
   next.copies.drop(DEPLOYMENT);
   await backedUp(next.state);
-  const last = await services(first.backend);
+  const last = await services(first.fake);
   expect(last.copies.get(DEPLOYMENT)).toBeUndefined();
   expect(last.copies.get("twigo://prod-eu/manifest/1")).toBeDefined();
 });
@@ -185,31 +212,28 @@ test("a change writes only the copy it changed, and a copy that ends takes its k
   first.copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
   first.copies.write(MANIFEST, "prod-eu", "kind: ConfigMap\n");
   await backedUp(first.state);
-  const invoke = vi.spyOn(first.backend, "invoke");
-  const sent = () =>
-    invoke.mock.calls.flatMap(([command, request]) =>
-      command === "state_set" ? (request as StateEntry[]) : [],
-    );
+  const before = written(first.fake).length;
+  const sent = () => written(first.fake).slice(before);
 
   first.copies.edit(DEPLOYMENT, "replicas: 3\n", opened);
   await backedUp(first.state);
   expect(sent().map(({ key }) => key)).toEqual([`edits/${DEPLOYMENT}`]);
 
-  invoke.mockClear();
+  const after = written(first.fake).length;
   first.copies.drop(DEPLOYMENT);
   await backedUp(first.state);
-  expect(sent()).toEqual([
+  expect(written(first.fake).slice(after)).toEqual([
     { space: "prod-eu", key: `edits/${DEPLOYMENT}`, value: null },
   ]);
-  expect(storedEdits((await stateOf(first.backend)).spaces["prod-eu"])).toEqual(
-    [MANIFEST],
-  );
+  expect(storedEdits((await stateOf(first.fake)).spaces["prod-eu"])).toEqual([
+    MANIFEST,
+  ]);
 });
 
 test("a copy that does not read is left out, and the space's other copies are still taken up", async () => {
-  const backend = createMockBackend("ready");
+  const fake = storing();
   const at = (value: unknown) => JSON.stringify({ version: 1, value });
-  const loading = backend.invoke("state_set", [
+  const loading = fake.invoke("state_set", [
     {
       space: "prod-eu",
       key: `edits/${DEPLOYMENT}`,
@@ -219,7 +243,7 @@ test("a copy that does not read is left out, and the space's other copies are st
   ]);
   await vi.advanceTimersByTimeAsync(0);
   await loading;
-  const { copies } = await services(backend);
+  const { copies } = await services(fake);
   expect(copies.get(DEPLOYMENT)?.text).toBe("replicas: 2\n");
   expect(copies.get(MANIFEST)).toBeUndefined();
 });
@@ -236,16 +260,16 @@ test("a space missing from the list at the start has its copies taken up when it
   first.copies.edit(web, "typed in web\n", opened);
   await backedUp(first.state);
 
-  const second = await services(first.backend, ["prod-eu"]);
+  const second = await services(first.fake, ["prod-eu"]);
   expect(second.copies.get(web)).toBeUndefined();
   second.copies.edit(api, "typed in api\n", opened);
   await backedUp(second.state);
 
-  const third = await services(first.backend, ["staging"]);
+  const third = await services(first.fake, ["staging"]);
   expect(third.copies.get(web)?.text).toBe("typed in web\n");
   expect(third.copies.get(api)?.text).toBe("typed in api\n");
 
-  const late = await services(first.backend, ["prod-eu"]);
+  const late = await services(first.fake, ["prod-eu"]);
   late.appear("staging");
   expect(late.copies.get(web)?.text).toBe("typed in web\n");
   expect(late.dirty.get(web)).toBe(true);
@@ -266,7 +290,7 @@ test("a new manifest is numbered within its space, after the backups the space h
   first.copies.write("twigo://staging/manifest/1", "staging", "kind: B\n");
   await backedUp(first.state);
 
-  const next = await services(first.backend, ["prod-eu", "staging"]);
+  const next = await services(first.fake, ["prod-eu", "staging"]);
   expect(next.copies.nextManifest("prod-eu")).toBe(
     "twigo://prod-eu/manifest/3",
   );
@@ -288,17 +312,7 @@ test("what the person typed into a Secret never reaches the state", async () => 
     },
     data: { password: "<13 bytes>" },
   });
-  const sent: string[] = [];
-  const real = createMockBackend("ready");
-  const backend: Backend = {
-    invoke: (command, request) => {
-      if (command === "state_set") sent.push(JSON.stringify(request));
-      return real.invoke(command, request);
-    },
-    subscribe: (command, request, onMessage) =>
-      real.subscribe(command, request, onMessage),
-  };
-  const { copies, state } = await services(backend);
+  const { fake, copies, state } = await services();
 
   copies.edit(SECRET, typed, { space: "prod-eu", base: secret, lock: "5" });
   copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
@@ -312,8 +326,8 @@ test("what the person typed into a Secret never reaches the state", async () => 
   await backedUp(state);
 
   expect(copies.get(SECRET)?.text).toBe(typed);
-  expect(sent.join("")).not.toContain("hunter2");
-  const stored = await stateOf(backend);
+  expect(sentText(fake)).not.toContain("hunter2");
+  const stored = await stateOf(fake);
   expect(storedEdits(stored.spaces["prod-eu"]).sort()).toEqual([
     "twigo://prod-eu/manifest/3",
     DEPLOYMENT,
@@ -323,17 +337,7 @@ test("what the person typed into a Secret never reaches the state", async () => 
 test("a Secret's manifest typed into another object's editor never reaches the state, and a ConfigMap's text that does not parse still does", async () => {
   const configmap = "twigo://prod-eu/object//v1/configmaps/default/settings";
   const typed = "password: hunter2-pasted-into-a-configmap";
-  const sent: string[] = [];
-  const real = createMockBackend("ready");
-  const backend: Backend = {
-    invoke: (command, request) => {
-      if (command === "state_set") sent.push(JSON.stringify(request));
-      return real.invoke(command, request);
-    },
-    subscribe: (command, request, onMessage) =>
-      real.subscribe(command, request, onMessage),
-  };
-  const { copies, state } = await services(backend);
+  const { fake, copies, state } = await services();
   const settings = JSON.stringify({
     apiVersion: "v1",
     kind: "ConfigMap",
@@ -353,8 +357,8 @@ test("a Secret's manifest typed into another object's editor never reaches the s
   });
   await backedUp(state);
 
-  expect(sent.join("")).not.toContain("hunter2");
-  expect(sent.join("")).toContain("unfinished");
+  expect(sentText(fake)).not.toContain("hunter2");
+  expect(sentText(fake)).toContain("unfinished");
 });
 
 test.each([
@@ -373,7 +377,7 @@ test.each([
 ])(
   "the stored copy of %s goes from the state, so the text typed before it does not come back after a restart",
   async (_, uri, safe, secret) => {
-    const { backend, copies, state } = await services();
+    const { fake, copies, state } = await services();
     const settings = JSON.stringify({
       apiVersion: "v1",
       kind: "ConfigMap",
@@ -391,14 +395,12 @@ test.each([
 
     write(safe);
     await backedUp(state);
-    expect(storedEdits((await stateOf(backend)).spaces["prod-eu"])).toEqual([
-      uri,
-    ]);
+    expect(storedEdits((await stateOf(fake)).spaces["prod-eu"])).toEqual([uri]);
 
     write(secret);
     await backedUp(state);
     expect(copies.get(uri)?.text).toBe(secret);
-    expect(storedEdits((await stateOf(backend)).spaces["prod-eu"])).toEqual([]);
+    expect(storedEdits((await stateOf(fake)).spaces["prod-eu"])).toEqual([]);
   },
 );
 
@@ -421,17 +423,7 @@ test("a new manifest whose kind may still become Secret stays out of the state w
 });
 
 test("a manifest typed in the order values then kind never sends the values while the kind is a prefix of Secret", async () => {
-  const sent: string[] = [];
-  const real = createMockBackend("ready");
-  const backend: Backend = {
-    invoke: (command, request) => {
-      if (command === "state_set") sent.push(JSON.stringify(request));
-      return real.invoke(command, request);
-    },
-    subscribe: (command, request, onMessage) =>
-      real.subscribe(command, request, onMessage),
-  };
-  const { copies, state } = await services(backend);
+  const { fake, copies, state } = await services();
   const values = "apiVersion: v1\ndata:\n  password: aHVudGVyMg==\n";
   for (const kind of ["Sec", "secret"]) {
     copies.write(
@@ -441,14 +433,14 @@ test("a manifest typed in the order values then kind never sends the values whil
     );
     await backedUp(state);
   }
-  expect(sent.join("")).not.toContain("aHVudGVyMg");
+  expect(sentText(fake)).not.toContain("aHVudGVyMg");
   copies.write("twigo://prod-eu/manifest/1", "prod-eu", `${values}kind: Con\n`);
   await backedUp(state);
-  expect(sent.join("")).toContain("aHVudGVyMg");
+  expect(sentText(fake)).toContain("aHVudGVyMg");
 });
 
 test("a manifest that cannot be read is left out of the backup and does not stop the backup of the others", async () => {
-  const { backend, copies, state } = await services();
+  const { fake, copies, state } = await services();
   copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
   copies.write(
     "twigo://prod-eu/manifest/1",
@@ -456,7 +448,7 @@ test("a manifest that cannot be read is left out of the backup and does not stop
     "spec:\n  rules:\n    - host: *.example.com\n",
   );
   await backedUp(state);
-  const stored = await stateOf(backend);
+  const stored = await stateOf(fake);
   expect(storedEdits(stored.spaces["prod-eu"])).toEqual([DEPLOYMENT]);
 });
 
@@ -619,7 +611,7 @@ test("typing into the held text, or closing its editor, ends the hold", async ()
 });
 
 test("a hold is told to those who follow the copies, and is never written to the state", async () => {
-  const { backend, copies, state } = await services();
+  const { fake, copies, state } = await services();
   copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
   copies.see(DEPLOYMENT, base, true);
   const told = vi.fn();
@@ -630,6 +622,6 @@ test("a hold is told to those who follow the copies, and is never written to the
   copies.see(DEPLOYMENT, applied(2, "12"), true);
   expect(told).toHaveBeenCalledTimes(1);
   await backedUp(state);
-  const stored = await stateOf(backend);
+  const stored = await stateOf(fake);
   expect(storedEdits(stored.spaces["prod-eu"])).toEqual([]);
 });

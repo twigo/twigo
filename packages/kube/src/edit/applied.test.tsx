@@ -1,7 +1,15 @@
 import { act, cleanup, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { APPLIED_LAG_MS, createMockBackend } from "@twigo/protocol/testing";
-import { mountKube, settle } from "../../test/workbench";
+import {
+  context,
+  createFake,
+  objectBatch,
+  OBJECTS,
+  plan,
+} from "@twigo/protocol/testing";
+import { ready } from "../../test/edits";
+import { mountKube } from "../../test/fake";
+import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 
 const yaml = vi.hoisted(() => ({
@@ -41,13 +49,24 @@ afterEach(() => {
 const URI = "twigo://dev/object//v1/configmaps/default/settings";
 
 test("an applied edit never shows the object as it was, though the object comes after the plan is done", async () => {
-  const workbench = await mountKube(createMockBackend("applyLate"));
+  const fake = createFake();
+  fake.contexts(context("dev"));
+  fake.reply("apply_preview", ready());
+  fake.reply("schema_get", "{}");
+  fake.action(plan({ friction: { kind: "atOnce" } }));
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.spaces.select("dev");
   });
   await settle(2);
   act(() => {
     workbench.editors.open(URI);
+  });
+  await settle();
+  const object = fake.stream("object_open");
+  const { overview, manifest } = OBJECTS.configmap;
+  act(() => {
+    object.push(objectBatch({ overview, manifest }));
   });
   await settle();
   act(() => {
@@ -79,7 +98,15 @@ test("an applied edit never shows the object as it was, though the object comes 
   await settle();
 
   expect(screen.getByTestId("yaml").textContent).toContain("mode: slow");
-  await act(() => vi.advanceTimersByTimeAsync(APPLIED_LAG_MS));
+  act(() => {
+    object.push(
+      objectBatch({
+        manifest: manifest
+          .replace('"mode":"fast"', '"mode":"slow"')
+          .replace('"resourceVersion":"954"', '"resourceVersion":"955"'),
+      }),
+    );
+  });
   await settle();
   const now = screen.getByTestId("yaml").textContent;
   expect(now).toContain("mode: slow");

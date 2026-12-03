@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { ApplyRequest, Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { createFake, type Reply } from "@twigo/protocol/testing";
+import { ANSWERS, ready } from "../../test/edits";
 import { Previews, type Subject } from "./previews";
 
 const BASE = {
@@ -27,40 +27,32 @@ function subject(text: string): Subject {
   };
 }
 
-function recording(scenario: Parameters<typeof createMockBackend>[0]) {
-  const real = createMockBackend(scenario);
-  const sent: ApplyRequest[] = [];
-  const backend: Backend = {
-    invoke: (command, request) => {
-      if (command === "apply_preview") sent.push(request as ApplyRequest);
-      return real.invoke(command, request);
-    },
-    subscribe: (command, request, onMessage) =>
-      real.subscribe(command, request, onMessage),
-  };
-  return { backend, sent };
+function previewing(answer: Reply<"apply_preview"> = ready()) {
+  const fake = createFake();
+  fake.reply("apply_preview", answer);
+  return { fake, previews: new Previews(fake) };
 }
 
 const EDITED =
   "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: default\ndata:\n  a: '1'\n";
 
 test("a text that does not parse stays with where it goes wrong, and nothing is sent", async () => {
-  const { backend, sent } = recording("live");
-  const previews = new Previews(backend);
+  const fake = createFake();
+  const previews = new Previews(fake);
   const result = await previews.run(
     "twigo://dev/object//v1/configmaps/default/settings",
     subject("data:\n  a: [1, 2\n"),
   );
   expect(result).toMatchObject({ state: "failed", at: { line: 3 } });
-  expect(sent).toEqual([]);
+  expect(fake.requests("apply_preview")).toEqual([]);
   expect(
     previews.get("twigo://dev/object//v1/configmaps/default/settings"),
   ).toBe(result);
 });
 
 test("a manifest of two documents stays with the line of the second, and nothing is sent", async () => {
-  const { backend, sent } = recording("live");
-  const previews = new Previews(backend);
+  const fake = createFake();
+  const previews = new Previews(fake);
   const editor = "twigo://dev/object//v1/configmaps/default/settings";
   const result = await previews.run(
     editor,
@@ -71,13 +63,12 @@ test("a manifest of two documents stays with the line of the second, and nothing
     at: { line: 2, column: 1 },
     message: expect.stringContaining("2 documents") as unknown,
   });
-  expect(sent).toEqual([]);
+  expect(fake.requests("apply_preview")).toEqual([]);
   expect(previews.get(editor)).toBe(result);
 });
 
 test("the engine's answer is kept with what it was asked of, and Force and Drop ask again with their choice", async () => {
-  const { backend, sent } = recording("applyConflicts");
-  const previews = new Previews(backend);
+  const { fake, previews } = previewing(ANSWERS.conflicts);
   const editor = "twigo://dev/object//v1/configmaps/default/settings";
   const first = await previews.run(editor, subject(EDITED));
   expect(first).toMatchObject({
@@ -86,7 +77,8 @@ test("the engine's answer is kept with what it was asked of, and Force and Drop 
     forced: false,
     dropped: [],
   });
-  expect(sent[0]).toMatchObject({
+  const sent = () => fake.requests("apply_preview");
+  expect(sent()[0]).toMatchObject({
     space: "dev",
     force: false,
     drop: [],
@@ -95,28 +87,25 @@ test("the engine's answer is kept with what it was asked of, and Force and Drop 
   });
 
   await previews.again(editor, { force: true });
-  expect(sent[1]).toMatchObject({ force: true, drop: [] });
+  expect(sent()[1]).toMatchObject({ force: true, drop: [] });
   await previews.again(editor, { drop: [".spec.replicas"] });
-  expect(sent[2]).toMatchObject({ force: true, drop: [".spec.replicas"] });
+  expect(sent()[2]).toMatchObject({ force: true, drop: [".spec.replicas"] });
 });
 
 test("a changed text clears what a bar said, and keeps a ready diff to be read", async () => {
-  const bar = recording("applyStale");
-  const previews = new Previews(bar.backend);
+  const { previews } = previewing(ANSWERS.stale);
   await previews.run("a", subject(EDITED));
   previews.edited("a");
   expect(previews.get("a")).toBeUndefined();
 
-  const diff = recording("live");
-  const kept = new Previews(diff.backend);
+  const kept = previewing().previews;
   await kept.run("a", subject(EDITED));
   kept.edited("a");
   expect(kept.get("a")).toMatchObject({ answer: { state: "ready" } });
 });
 
 test("an answer that comes after the preview was cleared is dropped", async () => {
-  const { backend } = recording("live");
-  const previews = new Previews(backend);
+  const { previews } = previewing();
   const pending = previews.run("a", subject(EDITED));
   previews.clear("a");
   await expect(pending).resolves.toBeUndefined();
@@ -124,8 +113,7 @@ test("an answer that comes after the preview was cleared is dropped", async () =
 });
 
 test("an answer that a newer preview came before is nothing to show, and the newer one is kept", async () => {
-  const { backend } = recording("live");
-  const previews = new Previews(backend);
+  const { previews } = previewing();
   const older = previews.run("a", subject(EDITED));
   const newer = previews.run("a", subject(`${EDITED}# newer\n`));
   await expect(older).resolves.toBeUndefined();
