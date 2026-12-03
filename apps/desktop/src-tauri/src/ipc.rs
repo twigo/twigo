@@ -501,6 +501,11 @@ current-context: kind-a
             );
         }
         let refused = shell.invoke("not_listed", &[], Value::Null).unwrap_err();
-        assert!(refused.is_string(), "{refused}");
+        assert!(
+            refused
+                .as_str()
+                .is_some_and(|refused| refused.contains("not allowed")),
+            "{refused}"
+        );
     }
 }
