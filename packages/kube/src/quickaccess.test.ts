@@ -68,13 +68,7 @@ function scripted(): FakeBackend {
   fake.contexts(context("staging"), context("kind-local", { color: "blue" }));
   fake.reply("cluster_version", { gitVersion: "v1.33.4" });
   fake.reply("namespaces_list", NAMESPACES);
-  fake.reply("list_query", ({ query }) =>
-    listed(
-      [...AUTH_PODS, LEDGER_POD].filter(({ id }) =>
-        id.toLowerCase().includes((query.text ?? "").toLowerCase()),
-      ),
-    ),
-  );
+  fake.reply("list_query", () => listed(AUTH_PODS));
   return fake;
 }
 
