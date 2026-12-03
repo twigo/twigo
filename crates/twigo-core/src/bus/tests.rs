@@ -1773,7 +1773,7 @@ async fn a_preview_s_clients_send_the_dry_run_they_were_made_for_and_not_the_sam
     let dry = format!("{GADGET}?dryRun=All");
     let write = Attributes::of(&patch(&dry));
     assert_eq!(write.class, RequestClass::Write);
-    let previewing = kit.bus.previewing(&ui, "kind-a", &write).unwrap();
+    let previewing = kit.bus.previewing(&ui, &write);
 
     previewing.api.request_text(patch(&dry)).await.unwrap();
     let refused = previewing

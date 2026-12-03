@@ -23,7 +23,7 @@ use hyper_rustls::{FixedServerNameResolver, HttpsConnectorBuilder};
 use hyper_timeout::TimeoutConnector;
 use hyper_util::client::legacy::connect::{Connect, Connection};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
-use kube::client::{Body, ConfigExt};
+use kube::client::{Body, ConfigExt, middleware};
 use kube::{Client, Config};
 use rustls::client::Resumption;
 use rustls::pki_types::InvalidDnsNameError;
@@ -95,7 +95,7 @@ pub struct Clients {
 }
 
 /// Builds the two kube clients of a gate over the context's shared ones.
-type Stack = Arc<dyn Fn(&Gate) -> Result<(Client, Client), Error> + Send + Sync>;
+type Stack = Arc<dyn Fn(&Gate) -> (Client, Client) + Send + Sync>;
 
 /// Which clients these are: every [`Clients`] built takes one of its own, so
 /// what was learnt over clients a rebuild replaced, which may reach another
@@ -188,9 +188,12 @@ pub struct Options {
     pub provider: Option<Provider>,
 }
 
-/// What every actor's clients of a context share.
+/// What every actor's clients of a context share, kube's token file cache
+/// among them.
 struct Shared<A, S> {
     config: Config,
+    auth: Option<middleware::AuthLayer>,
+    headers: middleware::ExtraHeadersLayer,
     provider: Option<Provider>,
     identity: Arc<Identity>,
     api: hyper_util::client::legacy::Client<A, Body>,
@@ -204,19 +207,18 @@ where
     A: Connect + Clone + Send + Sync + 'static,
     S: Connect + Clone + Send + Sync + 'static,
 {
-    fn clients(&self, gate: &Gate) -> Result<(Client, Client), Error> {
+    fn clients(&self, gate: &Gate) -> (Client, Client) {
         let config = &self.config;
-        let auth = config.auth_layer()?;
         let outer = ServiceBuilder::new()
             .layer(gate.layer())
             .layer(config.base_uri_layer())
-            .option_layer(auth.as_ref())
+            .option_layer(self.auth.as_ref())
             .option_layer(
                 self.provider
                     .as_ref()
                     .map(|provider| AuthLayer::new(provider.clone(), Arc::clone(&self.identity))),
             )
-            .layer(config.extra_headers_layer()?)
+            .layer(self.headers.clone())
             .layer(UserAgentLayer::of(gate.actor()));
         let api = outer
             .clone()
@@ -227,10 +229,10 @@ where
             .layer(gate.recheck())
             .service(self.api.clone());
         let sessions = outer.layer(gate.recheck()).service(self.sessions.clone());
-        Ok((
+        (
             Client::new(api, config.default_namespace.clone()),
             Client::new(sessions, config.default_namespace.clone()),
-        ))
+        )
     }
 }
 
@@ -352,6 +354,8 @@ impl Clients {
             .build::<_, Body>(sessions);
 
         let shared = Shared {
+            auth: config.auth_layer()?,
+            headers: config.extra_headers_layer()?,
             config: config.clone(),
             provider: options.provider,
             identity,
@@ -360,7 +364,7 @@ impl Clients {
             counter: counter.clone(),
             connections: connections.clone(),
         };
-        let (api, sessions) = shared.clients(&gate)?;
+        let (api, sessions) = shared.clients(&gate);
         Ok(Clients {
             api,
             sessions,
@@ -387,19 +391,19 @@ impl Clients {
 
     /// Another actor's clients of this context, over its shared connections
     /// and stream counter, of the build and cluster of these.
-    pub fn actor(&self, actor: Actor) -> Result<Self, Error> {
+    pub fn actor(&self, actor: Actor) -> Self {
         self.gated(self.gate.of(actor))
     }
 
     /// These clients for a plan the person confirmed, which let through the
     /// writes it lists, `writes`, and no other ([`Steward::planned`]).
-    pub fn planned(&self, steward: &Steward, writes: &[Attributes]) -> Result<Self, Error> {
+    pub fn planned(&self, steward: &Steward, writes: &[Attributes]) -> Self {
         self.gated(steward.planned(&self.gate, writes))
     }
 
-    fn gated(&self, gate: Gate) -> Result<Self, Error> {
-        let (api, sessions) = (self.stack)(&gate)?;
-        Ok(Self {
+    fn gated(&self, gate: Gate) -> Self {
+        let (api, sessions) = (self.stack)(&gate);
+        Self {
             api,
             sessions,
             build: self.build,
@@ -408,7 +412,7 @@ impl Clients {
             connections: self.connections.clone(),
             gate,
             stack: Arc::clone(&self.stack),
-        })
+        }
     }
 
     /// A session's permit, which it holds for its life, since the upgraded
@@ -617,6 +621,44 @@ mod tests {
                 ("/hangs".to_owned(), Some(agent))
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn every_actor_s_clients_of_a_context_send_the_token_its_clients_read_from_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("token");
+        std::fs::write(&file, "first").unwrap();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let service = {
+            let sent = Arc::clone(&sent);
+            tower::service_fn(move |request: http::Request<Body>| {
+                let authorization = request.headers().get(http::header::AUTHORIZATION).cloned();
+                sent.lock().unwrap().push(authorization);
+                async {
+                    Ok::<_, Infallible>(http::Response::new(Full::new(Bytes::from_static(b"{}"))))
+                }
+            })
+        };
+        let mut config = Config::new(http::Uri::from_static("https://fake.invalid"));
+        config.auth_info.token_file = Some(file.display().to_string());
+        let ui = Clients::piped(
+            &config,
+            Gate::unrestricted(),
+            Options::default(),
+            Pipe::new(service),
+        )
+        .unwrap();
+        std::fs::write(&file, "second").unwrap();
+        let rewritten = ui.actor(Actor::Terminal);
+        std::fs::remove_file(&file).unwrap();
+        let removed = ui.actor(Actor::Terminal);
+
+        for clients in [&ui, &rewritten, &removed] {
+            let request = http::Request::get("/version").body(Vec::new()).unwrap();
+            clients.api.request_text(request).await.unwrap();
+        }
+        let first = http::HeaderValue::from_static("Bearer first");
+        assert_eq!(*sent.lock().unwrap(), vec![Some(first); 3]);
     }
 
     #[tokio::test]

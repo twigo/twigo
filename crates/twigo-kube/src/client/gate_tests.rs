@@ -287,7 +287,7 @@ async fn each_actor_has_its_own_clients_with_its_own_answers_over_the_same_budge
         ..Budgets::default()
     };
     let clients = server.clients(budgets, policy.gate("c", Actor::Ui));
-    let terminal = clients.actor(Actor::Terminal).unwrap();
+    let terminal = clients.actor(Actor::Terminal);
 
     let refused = send(&terminal.api, "POST", CONFIGMAPS).await.unwrap_err();
     let blocked = errors::request(&refused).blocked.unwrap();
@@ -334,7 +334,7 @@ async fn another_actor_s_clients_made_from_a_run_s_pass_none_of_its_plan_s_write
     let policy = in_mode(Mode::Guarded);
     let clients = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
     let run = planned(&clients, &policy, &[("POST", CONFIGMAPS)]);
-    let terminal = run.actor(Actor::Terminal).unwrap();
+    let terminal = run.actor(Actor::Terminal);
 
     let refused = send(&terminal.api, "POST", CONFIGMAPS).await.unwrap_err();
     let blocked = errors::request(&refused).blocked.unwrap();
@@ -352,7 +352,7 @@ async fn the_sessions_budget_is_shared_by_every_actor() {
         ..Budgets::default()
     };
     let clients = server.clients(budgets, Policy::open().gate("c", Actor::Ui));
-    let terminal = clients.actor(Actor::Terminal).unwrap();
+    let terminal = clients.actor(Actor::Terminal);
     let held = clients.admit_session(None).await;
     assert!(terminal.try_admit(Class::Session).is_none());
     assert_eq!(clients.usage().borrow().sessions.held, 1);
@@ -367,7 +367,7 @@ async fn the_audit_log_has_what_the_gate_sent_or_stopped_but_reads_and_the_ui_s_
     let policy = audited(Mode::ReadWrite, Audit::open(&path));
     let server = Server::default();
     let ui = server.clients(Budgets::default(), policy.gate("c", Actor::Ui));
-    let terminal = ui.actor(Actor::Terminal).unwrap();
+    let terminal = ui.actor(Actor::Terminal);
     let ui = planned(
         &ui,
         &policy,

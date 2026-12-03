@@ -12,7 +12,6 @@ use super::{Bus, ContextClients, Progress};
 use crate::Window;
 use crate::actions::Prepared;
 use crate::actions::undo::Revert;
-use crate::{ClientsError, connections};
 
 /// What an action plans with for a page: the policy refuses the writes it
 /// knows of before it reads anything, and the clients it reads with are bound
@@ -103,21 +102,8 @@ impl RunCx {
                 ),
             ));
         }
-        planned(&clients, &self.steward, &self.context, &self.writes).map(Arc::new)
+        Ok(Arc::new(clients.planned(&self.steward, &self.writes)))
     }
-}
-
-/// `clients` for a plan on `context` that lists `writes`.
-pub(super) fn planned(
-    clients: &Clients,
-    steward: &Steward,
-    context: &str,
-    writes: &[Attributes],
-) -> Result<Clients, IpcError> {
-    clients.planned(steward, writes).map_err(|error| {
-        let error = connections::Error::Clients(error);
-        IpcError::from(&ClientsError::Connect(context.to_owned(), Box::new(error)))
-    })
 }
 
 #[cfg(test)]

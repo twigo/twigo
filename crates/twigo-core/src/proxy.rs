@@ -98,11 +98,7 @@ impl Proxy {
         {
             return Ok(Arc::clone(built));
         }
-        let actor = Arc::new(
-            clients
-                .actor(Actor::Terminal)
-                .map_err(|error| refusal::Refusal::unreachable(&error))?,
-        );
+        let actor = Arc::new(clients.actor(Actor::Terminal));
         terminal.insert(holder.context.clone(), Arc::clone(&actor));
         Ok(actor)
     }

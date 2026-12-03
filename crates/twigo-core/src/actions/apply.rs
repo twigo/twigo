@@ -869,8 +869,7 @@ async fn previewing(
         return Ok(Arc::clone(clients));
     }
     let Some(blocked) = core.policy.blocked(&target.context, &write, Actor::Ui) else {
-        let previewing = core.bus.previewing(clients, &target.context, &write)?;
-        return Ok(Arc::new(previewing));
+        return Ok(Arc::new(core.bus.previewing(clients, &write)));
     };
     if attributes.class != RequestClass::Write {
         return Ok(Arc::clone(clients));

@@ -87,7 +87,7 @@ pub fn planned(
             Attributes::of(&request.body(()).unwrap())
         })
         .collect();
-    clients.planned(&Steward::of(policy), &writes).unwrap()
+    clients.planned(&Steward::of(policy), &writes)
 }
 
 /// The cluster `TWIGO_TEST_KUBECONFIG` names.

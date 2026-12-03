@@ -225,7 +225,7 @@ async fn another_actor_s_clients_reach_the_same_server_under_their_own_rules() {
     let policy = Policy::open();
     policy.set_mode("c", Some(Mode::Guarded)).unwrap();
     let clients = cluster.clients(&policy);
-    let terminal = clients.actor(Actor::Terminal).unwrap();
+    let terminal = clients.actor(Actor::Terminal);
 
     let maps = cluster.maps(&terminal.api);
     maps.list(&ListParams::default()).await.unwrap();

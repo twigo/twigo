@@ -434,17 +434,12 @@ impl Bus {
         started
     }
 
-    /// The clients a preview on `context` dry-runs with where the gate may
+    /// The clients a preview dry-runs with where the gate may
     /// take its dry run for `write` by the time it goes, as to a group
     /// outside kube-apiserver's own: they let that dry run through, as a
     /// plan's let what it lists, and not the same request without `dryRun`.
-    pub(crate) fn previewing(
-        &self,
-        clients: &Clients,
-        context: &str,
-        write: &Attributes,
-    ) -> Result<Clients, IpcError> {
-        cx::planned(clients, &self.steward, context, std::slice::from_ref(write))
+    pub(crate) fn previewing(&self, clients: &Clients, write: &Attributes) -> Clients {
+        clients.planned(&self.steward, std::slice::from_ref(write))
     }
 
     /// Keeps what a preview prepared, unless a newer preview of the object
