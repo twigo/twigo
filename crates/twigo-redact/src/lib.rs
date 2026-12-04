@@ -65,7 +65,7 @@ fn secret(object: &Value) -> bool {
 /// How many values [`for_view`] masks in `object`: each of a Secret's, and
 /// the `release` of a ConfigMap that holds a Helm release.
 pub fn masked(object: &Value) -> usize {
-    if object["apiVersion"] == "v1" && object["kind"] == "Secret" {
+    if secret(object) {
         entries(object).count() + loose(object).count()
     } else {
         usize::from(holds_helm_release(object) && object["data"].get("release").is_some())
@@ -80,7 +80,7 @@ pub fn for_view_as(mut object: Value, release: bool) -> Value {
     if let Some(metadata) = object.get_mut("metadata").and_then(Value::as_object_mut) {
         metadata.remove("managedFields");
     }
-    if object["apiVersion"] == "v1" && object["kind"] == "Secret" {
+    if secret(&object) {
         mask_secret(&mut object);
     } else if release && config_map(&object) {
         if let Some(release) = object
@@ -317,7 +317,7 @@ pub fn is_mask(text: &str) -> bool {
 /// A Secret's value of `key` (ARCHITECTURE 3.6): its text, or its base64 when
 /// it is not UTF-8, and whether it is; refused for any other kind.
 pub fn secret_value(object: &Value, key: &str) -> Result<(String, bool), IpcError> {
-    if object["apiVersion"] != "v1" || object["kind"] != "Secret" {
+    if !secret(object) {
         return Err(IpcError::new(
             ErrorCode::SecretNotASecret,
             "only a Secret's values are revealed".to_owned(),
