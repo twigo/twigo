@@ -16,7 +16,7 @@ export function grantLine(
   namespaces: Namespaces,
   logs: boolean,
 ): string {
-  return `${label} reads ${context}: ${scopeLine(namespaces, logs)}; it never changes anything, and never reads a Secret's values.`;
+  return `${label} reads ${context}: ${scopeLine(namespaces, logs)}; it never changes anything, and gets Secrets and Helm values masked but everything else as it is.`;
 }
 
 export function when(ms: number): string {

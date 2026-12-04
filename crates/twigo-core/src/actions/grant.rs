@@ -59,7 +59,7 @@ pub(crate) async fn grant(
         confirm: "Grant".to_owned(),
         destructive: false,
         consequences: vec![format!(
-            "{label} reads {context}: {read}, {with}; it never changes anything, and never reads a Secret's values."
+            "{label} reads {context}: {read}, {with}; it never changes anything, and gets Secrets and Helm values masked but everything else as it is."
         )],
         affected: Vec::new(),
         command_line: None,
