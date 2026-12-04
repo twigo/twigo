@@ -24,8 +24,8 @@ use twigo_kinds::{PODS, Reach, Resource};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Target {
-    reach: Reach,
-    resource: Resource,
+    pub reach: Reach,
+    pub resource: Resource,
     pub namespace: String,
     pub name: String,
 }
@@ -202,40 +202,18 @@ impl Subscriptions {
         }
     }
 
-    /// The label selector that picks the target's pods, which its
-    /// controller adopts only if they match: its own, or the one a
-    /// CronJob's Jobs have; empty when it picks every pod, as a Job's
-    /// `manualSelector` may, and none when it picks no pod. Not yet known
-    /// while the Jobs have not been listed.
+    /// The target's [`selector_of`], none picking no pod while it has no
+    /// object; not yet known while the Jobs it needs have not been listed.
     fn selector(&self) -> Option<Option<String>> {
         let Some(object) = self.object.items().into_iter().next() else {
             return Some(None);
         };
-        let Ok(Selecting { spec }) = serde_json::from_str(object.json.get()) else {
-            return Some(None);
-        };
-        let picked = match spec {
-            Spec {
-                selector: Some(selector),
-                ..
-            } => Selector::try_from(selector).ok(),
-            Spec {
-                job_template: Some(_),
-                ..
-            } => {
-                let jobs = self.controlled.as_ref().filter(|jobs| jobs.listed())?;
-                let uid = object.meta.uid.as_deref()?;
-                let uids: BTreeSet<String> = jobs
-                    .items()
-                    .iter()
-                    .filter(|row| controlled_by(row.meta(), |owner| owner == uid))
-                    .filter_map(|row| row.meta.uid.as_deref().map(str::to_owned))
-                    .collect();
-                (!uids.is_empty()).then(|| Selector::from(Expression::In(JOB_UID.to_owned(), uids)))
-            }
-            Spec { .. } => None,
-        };
-        Some(picked.map(|selector| selector.to_string()))
+        selector_of(&object, || {
+            self.controlled
+                .as_ref()
+                .filter(|jobs| jobs.listed())
+                .map(Subscription::items)
+        })
     }
 
     /// The target's own state first, then the others'.
@@ -301,24 +279,15 @@ impl Subscriptions {
             Following::Selector { pods, .. } if !pods.listed() => return None,
             Following::Selector { pods, .. } => pods,
         };
-        let Some(uid) = object.as_ref().and_then(|object| object.meta.uid.clone()) else {
+        let Some(object) = object else {
             return Some(Vec::new());
         };
-        let owners: HashSet<Box<str>> = match controlled {
-            Some(controlled) => controlled
-                .items()
-                .iter()
-                .filter(|row| controlled_by(row.meta(), |owner| owner == &*uid))
-                .filter_map(|row| row.meta.uid.clone())
-                .collect(),
-            None => HashSet::from([uid]),
-        };
-        Some(
-            pods.items()
-                .into_iter()
-                .filter(|pod| controlled_by(&pod.meta, |owner| owners.contains(owner)))
-                .collect(),
-        )
+        let controlled = controlled.map(Subscription::items);
+        Some(controlled_pods(
+            &object,
+            controlled.as_deref(),
+            pods.items(),
+        ))
     }
 
     /// The columns the server prints for pods, Status among them.
@@ -362,6 +331,65 @@ impl Subscriptions {
             _ => Vec::new(),
         }
     }
+}
+
+/// The label selector that picks the pods of `object`, which its
+/// controller adopts only if they match: its own, or the one a CronJob's
+/// Jobs have, which `jobs` gives, the namespace's Jobs; empty when it
+/// picks every pod, as a Job's `manualSelector` may, and none when it
+/// picks no pod. Not yet known while `jobs` has none.
+pub(crate) fn selector_of(
+    object: &Object,
+    jobs: impl FnOnce() -> Option<Vec<Arc<Row>>>,
+) -> Option<Option<String>> {
+    let Ok(Selecting { spec }) = serde_json::from_str(object.json.get()) else {
+        return Some(None);
+    };
+    let picked = match spec {
+        Spec {
+            selector: Some(selector),
+            ..
+        } => Selector::try_from(selector).ok(),
+        Spec {
+            job_template: Some(_),
+            ..
+        } => {
+            let jobs = jobs()?;
+            let uid = object.meta.uid.as_deref()?;
+            let uids: BTreeSet<String> = jobs
+                .iter()
+                .filter(|row| controlled_by(row.meta(), |owner| owner == uid))
+                .filter_map(|row| row.meta.uid.as_deref().map(str::to_owned))
+                .collect();
+            (!uids.is_empty()).then(|| Selector::from(Expression::In(JOB_UID.to_owned(), uids)))
+        }
+        Spec { .. } => None,
+    };
+    Some(picked.map(|selector| selector.to_string()))
+}
+
+/// The pods among those its selector picked that `object` controls: its
+/// own, or the ones of the ReplicaSets or Jobs among `controlled` that it
+/// controls.
+pub(crate) fn controlled_pods(
+    object: &Object,
+    controlled: Option<&[Arc<Row>]>,
+    pods: Vec<Arc<Object>>,
+) -> Vec<Arc<Object>> {
+    let Some(uid) = object.meta.uid.as_deref() else {
+        return Vec::new();
+    };
+    let owners: HashSet<&str> = match controlled {
+        Some(controlled) => controlled
+            .iter()
+            .filter(|row| controlled_by(row.meta(), |owner| owner == uid))
+            .filter_map(|row| row.meta.uid.as_deref())
+            .collect(),
+        None => HashSet::from([uid]),
+    };
+    pods.into_iter()
+        .filter(|pod| controlled_by(&pod.meta, |owner| owners.contains(owner)))
+        .collect()
 }
 
 /// Whether a controller owner reference names an owner `owners` takes.
