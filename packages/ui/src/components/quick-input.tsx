@@ -18,14 +18,14 @@ function QuickInput({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-/** The combobox of a listbox: `controls` is the list's id, `active` the id of the row under the cursor, none when no row is. */
+/** The combobox of a listbox: `controls` is the list's id, none while there is no list and it is not expanded, `active` the id of the row under the cursor, none when no row is. */
 function QuickInputField({
   className,
   controls,
   active,
   ...props
 }: React.ComponentProps<"input"> & {
-  controls: string;
+  controls: string | undefined;
   active: string | undefined;
 }) {
   return (
@@ -39,7 +39,7 @@ function QuickInputField({
         type="text"
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded
+        aria-expanded={controls !== undefined}
         aria-controls={controls}
         aria-activedescendant={active}
         autoComplete="off"
@@ -55,8 +55,23 @@ function QuickInputField({
   );
 }
 
+/** What quick access shows under its input, scrolling as one: its list and the lines that are not rows, which a listbox may not hold. */
+function QuickInputBody({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="quick-input-body"
+      tabIndex={-1}
+      className={cn(
+        "max-h-[min(440px,60vh)] overflow-y-auto overflow-x-hidden py-1",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/** The rows, in groups: nothing else, and none at all while there is no row. */
 function QuickInputList({
-  className,
   multiselectable,
   ...props
 }: React.ComponentProps<"div"> & { multiselectable: boolean }) {
@@ -64,13 +79,8 @@ function QuickInputList({
     <div
       data-slot="quick-input-list"
       role="listbox"
-      tabIndex={-1}
       aria-label="Suggestions"
       aria-multiselectable={multiselectable || undefined}
-      className={cn(
-        "max-h-[min(440px,60vh)] overflow-y-auto overflow-x-hidden py-1",
-        className,
-      )}
       {...props}
     />
   );
@@ -147,6 +157,7 @@ function QuickInputOption({
 export {
   QuickInput,
   QuickInputField,
+  QuickInputBody,
   QuickInputList,
   QuickInputEmpty,
   QuickInputGroup,

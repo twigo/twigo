@@ -4,6 +4,7 @@ import {
   HighlightedLabel,
   Kbd,
   QuickInput,
+  QuickInputBody,
   QuickInputEmpty,
   QuickInputField,
   QuickInputGroup,
@@ -315,7 +316,7 @@ function Open({ session }: { session: Session }) {
       >
         <QuickInputField
           ref={field}
-          controls={`${ids}-list`}
+          controls={items.length > 0 ? `${ids}-list` : undefined}
           active={active && rowIds.get(active)}
           aria-label="Quick access"
           // An input starts with all its value selected, as VS Code's.
@@ -332,7 +333,7 @@ function Open({ session }: { session: Session }) {
             ask?.placeholder ?? pick?.placeholder ?? provider?.placeholder
           }
         />
-        <QuickInputList id={`${ids}-list`} multiselectable={many}>
+        <QuickInputBody>
           {many && (
             <p role="status" className="sr-only">
               {checks.touched ? `${words(count)} selected` : ""}
@@ -353,32 +354,37 @@ function Open({ session }: { session: Session }) {
             result.state === "ready" &&
             items.length === 0 && <QuickInputEmpty>No results</QuickInputEmpty>
           )}
-          {groups.map(({ group, items: rows }) => (
-            <QuickInputGroup key={group ?? ""} heading={group}>
-              {rows.map((item) => (
-                <Row
-                  key={item.id}
-                  id={rowIds.get(item)}
-                  item={item}
-                  cursor={item === active}
-                  on={on(item)}
-                  many={many}
-                  tiled={tiled}
-                  onPoint={() => {
-                    setCursor({ value, id: item.id });
-                  }}
-                  onSelect={() => {
-                    if (on(item) !== undefined && checks.touched) toggle(item);
-                    else accept(item, { side: false });
-                  }}
-                  onToggle={() => {
-                    toggle(item);
-                  }}
-                />
+          {items.length > 0 && (
+            <QuickInputList id={`${ids}-list`} multiselectable={many}>
+              {groups.map(({ group, items: rows }) => (
+                <QuickInputGroup key={group ?? ""} heading={group}>
+                  {rows.map((item) => (
+                    <Row
+                      key={item.id}
+                      id={rowIds.get(item)}
+                      item={item}
+                      cursor={item === active}
+                      on={on(item)}
+                      many={many}
+                      tiled={tiled}
+                      onPoint={() => {
+                        setCursor({ value, id: item.id });
+                      }}
+                      onSelect={() => {
+                        if (on(item) !== undefined && checks.touched)
+                          toggle(item);
+                        else accept(item, { side: false });
+                      }}
+                      onToggle={() => {
+                        toggle(item);
+                      }}
+                    />
+                  ))}
+                </QuickInputGroup>
               ))}
-            </QuickInputGroup>
-          ))}
-        </QuickInputList>
+            </QuickInputList>
+          )}
+        </QuickInputBody>
         <Footer
           provider={provider}
           moves={!ask}

@@ -27,8 +27,6 @@ const KNOWN_VIOLATIONS: [rule: string, html: RegExp, target?: RegExp][] = [
     / class="native-edit-context" /,
     /^\.(original|modified)-in-monaco-diff-editor /,
   ],
-  // Quick access's list has no option while it asks for a value.
-  ["aria-required-children", / aria-label="Suggestions" /],
 ];
 
 /**
