@@ -14,6 +14,7 @@ use base64::engine::general_purpose::PAD;
 use serde_json::Value;
 use twigo_ipc::{ErrorCode, IpcError};
 
+pub mod gitops;
 mod held;
 pub mod manifest;
 mod scrub;
@@ -44,18 +45,21 @@ const SECRET_FIELDS: [&str; 6] = [
     "data",
 ];
 
-/// The object as an MCP client reads it (ARCHITECTURE 6.6): as [`for_view`]
-/// shows it, and a Secret only with its metadata, its type, whether it is
-/// immutable and each key of `data` with its value's size, so never its
-/// `stringData`.
-pub fn for_agent(object: Value) -> Value {
+/// The object as an MCP client reads it (ARCHITECTURE 6.6), and how many
+/// values it masked: as [`for_view`] shows it, a Secret only with its
+/// metadata, its type, whether it is immutable and each key of `data` with
+/// its value's size, so never its `stringData`, and the Helm values of a
+/// Flux or Argo CD object masked ([`gitops::mask_values`]).
+pub fn for_agent(object: Value) -> (Value, usize) {
+    let masked = masked(&object);
     let mut object = for_view(object);
     if secret(&object)
         && let Some(fields) = object.as_object_mut()
     {
         fields.retain(|field, _| SECRET_FIELDS.contains(&field.as_str()));
     }
-    object
+    let values = gitops::mask_values(&mut object);
+    (object, masked + values)
 }
 
 fn secret(object: &Value) -> bool {
@@ -450,7 +454,7 @@ mod tests {
 
     #[test]
     fn an_agent_reads_a_secret_s_metadata_type_and_sizes_and_nothing_else() {
-        let shown = for_agent(json!({
+        let (shown, masked) = for_agent(json!({
             "apiVersion": "v1",
             "kind": "Secret",
             "metadata": {
@@ -478,13 +482,14 @@ mod tests {
                 "data": { "password": "<7 bytes>" },
             })
         );
+        assert_eq!(masked, 2);
         let config = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
             "metadata": { "name": "settings" },
             "data": { "mode": "fast" },
         });
-        assert_eq!(for_agent(config.clone()), config);
+        assert_eq!(for_agent(config.clone()), (config, 0));
     }
 
     #[test]

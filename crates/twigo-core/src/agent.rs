@@ -328,9 +328,9 @@ impl Agent {
             let (objects, cut) = self.items(&listing, Format::Object, &mut decoder).await?;
             let mut rows = Vec::with_capacity(objects.len());
             for object in objects {
-                let json = parsed(&object)?;
-                noted.masked += twigo_redact::masked(&json);
-                let shown = object_of(twigo_redact::for_agent(json));
+                let (shown, masked) = twigo_redact::for_agent(parsed(&object)?);
+                noted.masked += masked;
+                let shown = object_of(shown);
                 rows.push((object.meta, object.cells, Some(shown)));
             }
             (decoder.columns().cloned(), rows, cut)
@@ -430,8 +430,9 @@ impl Agent {
                     .request(request)
                     .await
                     .map_err(|error| twigo_kube::errors::request(&error))?;
-                noted.masked = twigo_redact::masked(&object);
-                twigo_redact::for_agent(object)
+                let (object, masked) = twigo_redact::for_agent(object);
+                noted.masked = masked;
+                object
             }
         };
         let Value::Object(object) = fields::cut(object, &fields) else {
@@ -461,8 +462,8 @@ impl Agent {
         let scope = scope(&resource, args.namespace.as_deref())?;
         let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
         let (object, columns) = read_object(clients, &resource, &scope, &args.name).await?;
-        let json = parsed(&object)?;
-        noted.masked = twigo_redact::masked(&json);
+        let mut json = parsed(&object)?;
+        noted.masked = twigo_redact::masked(&json) + twigo_redact::gitops::mask_values(&mut json);
         let events = match &object.meta.uid {
             Some(uid) => object_events(&reach.clients, &json, uid, &scope).await,
             None => EventList::default(),

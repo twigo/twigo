@@ -68,6 +68,16 @@ impl Cluster {
                 ),
                 ("events.k8s.io", "v1", vec![("events", "Event", true)]),
                 (
+                    "helm.toolkit.fluxcd.io",
+                    "v2",
+                    vec![("helmreleases", "HelmRelease", true)],
+                ),
+                (
+                    "argoproj.io",
+                    "v1alpha1",
+                    vec![("applications", "Application", true)],
+                ),
+                (
                     "kwok.x-k8s.io",
                     "v1alpha1",
                     vec![("stages", "Stage", false)],
@@ -287,6 +297,52 @@ fn release(namespace: &str, name: &str, version: u32, status: &str) -> Value {
         "config": {"password": "hunter22", "user": "admin-user", "replicas": 2, "debug": false},
         "manifest": "---\n# Source: demo/templates/secret.yaml\napiVersion: v1\nkind: Secret\nmetadata:\n  name: db\nstringData:\n  password: hunter22\n",
     })
+}
+
+/// A Flux `HelmRelease` and an Argo CD `Application` of `namespace`,
+/// each holding `value` in its Helm values and its last-applied
+/// annotation.
+fn gitops(namespace: &str, value: &str) -> [(&'static str, &'static str, Value); 2] {
+    let applied = |values: Value| json!({"spec": {"values": values}}).to_string();
+    let flux = json!({
+        "apiVersion": "helm.toolkit.fluxcd.io/v2",
+        "kind": "HelmRelease",
+        "metadata": {
+            "name": "db",
+            "namespace": namespace,
+            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!({"password": value}))},
+        },
+        "spec": {
+            "chart": {"spec": {"chart": "db", "version": "1.0.0"}},
+            "values": {"auth": {"password": value, "port": 5432, "tls": true}},
+        },
+    });
+    let argo = json!({
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Application",
+        "metadata": {
+            "name": "db",
+            "namespace": namespace,
+            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+        },
+        "spec": {
+            "project": "default",
+            "sources": [{
+                "repoURL": "https://charts.example.com",
+                "chart": "db",
+                "helm": {
+                    "values": format!("password: {value}\n"),
+                    "valuesObject": {"password": value},
+                    "parameters": [{"name": "auth.password", "value": value}],
+                },
+            }],
+        },
+        "status": {"sync": {"comparedTo": {"source": {"helm": {"valuesObject": {"password": value}}}}}},
+    });
+    [
+        ("helm.toolkit.fluxcd.io", "helmreleases", flux),
+        ("argoproj.io", "applications", argo),
+    ]
 }
 
 async fn digest(core: &Started, steward: &Steward) -> ClusterDigest {
@@ -962,6 +1018,90 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
             named("describe", json!(3)),
             named("events", json!(0)),
             named("list", Value::Null),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn flux_and_argo_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), false)
+        .unwrap();
+    for (group, resource, object) in gitops("a", "hunter22") {
+        cluster.fake.put(group, resource, Some("a"), object);
+    }
+    let agent = core.agent(mine, 1);
+
+    let flux = agent
+        .get(get("helmreleases", Some("a"), "db", &[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        flux.object["spec"]["values"],
+        json!({"auth": {"password": "<8 bytes>", "port": "<4 bytes>", "tls": true}})
+    );
+    assert_eq!(flux.object["metadata"]["annotations"], json!({}));
+    let argo = agent
+        .get(get("applications", Some("a"), "db", &[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        argo.object["spec"]["sources"][0]["helm"],
+        json!({
+            "values": "<19 bytes>",
+            "valuesObject": {"password": "<8 bytes>"},
+            "parameters": [{"name": "auth.password", "value": "<8 bytes>"}],
+        })
+    );
+    assert_eq!(
+        argo.object["status"]["sync"]["comparedTo"]["source"]["helm"]["valuesObject"],
+        json!({"password": "<8 bytes>"})
+    );
+    let described = [
+        agent
+            .describe(describe("helmreleases", Some("a"), "db"))
+            .await
+            .unwrap(),
+        agent
+            .describe(describe("applications", Some("a"), "db"))
+            .await
+            .unwrap(),
+    ];
+    let text = serde_json::to_string(&(&flux, &argo, &described)).unwrap();
+    assert!(!text.contains("hunter22"), "{text}");
+    assert!(
+        serde_json::to_string(&described[0])
+            .unwrap()
+            .contains("<8 bytes>"),
+        "{text}"
+    );
+
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let masked: Vec<(String, Value)> = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .map(|line| {
+            (
+                line["tool"].as_str().unwrap().to_owned(),
+                line["masked"].clone(),
+            )
+        })
+        .collect();
+    let named = |tool: &str, masked: u32| (tool.to_owned(), json!(masked));
+    assert_eq!(
+        masked,
+        [
+            named("get", 2),
+            named("get", 4),
+            named("describe", 2),
+            named("describe", 4)
         ]
     );
 }
