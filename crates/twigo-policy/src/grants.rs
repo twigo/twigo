@@ -146,7 +146,7 @@ impl Grant {
     /// it names: in a namespace it reads, or what is in none where it reads
     /// all, but for discovery, the server's version and its OpenAPI, which
     /// every grant reads; a pod's logs only where it says so.
-    fn covers(&self, attributes: &Attributes) -> bool {
+    pub fn covers(&self, attributes: &Attributes) -> bool {
         let reads_logs = attributes.subresource.as_deref() == Some("log");
         let scoped = match (&attributes.namespace, &attributes.resource) {
             (Some(namespace), _) => match &self.namespaces {

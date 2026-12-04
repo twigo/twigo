@@ -34,7 +34,7 @@ The owner plans to share links to what Twigo shows, and a link has to be recogni
   A new kind is a row of the table and cases in `packages/protocol/src/address-cases.json`.
 - **A case file that TypeScript and Rust both run.**
   Each case is an address and what it parses to (space or none, kind, the kind's fields, and for a shared link its cluster and context), and the file lists addresses that must not parse.
-  The table of kinds runs every case both ways; Rust's `object_of`, `compared` and `list_scope`, which read the names of a person's recent editors for the problem report, run the ones that concern them.
+  The table of kinds runs every case both ways; Rust's `object_of`, `compared` and `list_scope`, which read the names of a person's recent editors for the problem report, run the ones that concern them, and Rust's `Target::address`, which writes what an MCP client opens in Twigo's window, writes every case bound to a space of the kinds an agent opens.
 - **Monaco's URIs are no editor addresses** and have schemes of their own: `twigo-edit:` for the YAML editor's texts, `twigo-helm:` for a release's texts and `twigo-schema:` for the schemas the YAML editor validates by; a diff's models get none, and Monaco names them.
 
 ## Why
@@ -56,4 +56,4 @@ The owner plans to share links to what Twigo shows, and a link has to be recogni
 
 - `packages/workbench/src/editors/address.ts`, and the registry in `packages/workbench/src/editors/registry.ts`.
 - `packages/kube/src/uri.ts`, the table of kinds, and `packages/protocol/src/address-cases.json`, the cases.
-- `crates/twigo-core/src/state.rs` (`object_of`, `compared`, `list_scope`) and its test over the cases, `crates/twigo-core/src/state/addresses.rs`.
+- `crates/twigo-core/src/state.rs` (`object_of`, `compared`, `list_scope`), `crates/twigo-core/src/opening.rs` (`Target::address`) and their test over the cases, `crates/twigo-core/src/state/addresses.rs`.

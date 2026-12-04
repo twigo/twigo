@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::Space;
+
 /// The namespaces a grant reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -111,4 +113,8 @@ pub enum AgentEvent {
     /// A client was made or forgotten, or a grant given or withdrawn, so what
     /// `mcp_clients` answers may have changed.
     Changed,
+    /// An agent opened `address`, an editor of `space`, the space of the
+    /// context it read, which Twigo found or opened: told to the page that
+    /// had the focus last, else to one other page.
+    Open { space: Space, address: String },
 }

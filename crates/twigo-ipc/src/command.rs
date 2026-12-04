@@ -956,8 +956,8 @@ impl Command for McpGrantWithdraw {
 
 /// Follows what this page hears of the agents: each ask of a context an
 /// agent has no grant on, once a minute at most for one client and context,
-/// and each change of the clients and their grants. A later follower of the
-/// same page replaces an earlier one.
+/// each change of the clients and their grants, and what an agent opens in
+/// Twigo's window. A later follower of the same page replaces an earlier one.
 pub struct AgentsWatch;
 
 impl Command for AgentsWatch {

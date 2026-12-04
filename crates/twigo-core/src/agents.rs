@@ -1,7 +1,8 @@
 //! What the pages hear of the agents connected to Twigo (ARCHITECTURE 6.4):
 //! an agent that asked to read a context it has no grant on, which a page
-//! offers to grant, and each change of the clients and their grants, so
-//! that a page's list of them reads them again.
+//! offers to grant, each change of the clients and their grants, so that a
+//! page's list of them reads them again, and what an agent opens in Twigo's
+//! window.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::time::Instant;
-use twigo_ipc::AgentEvent;
+use twigo_ipc::{AgentEvent, Space};
 use twigo_policy::ClientId;
 
 use crate::windows::{Followers, Unfollow, WindowId};
@@ -71,6 +72,15 @@ impl Agents {
             context: context.to_owned(),
             at: Timestamp::now().as_millisecond(),
         });
+    }
+
+    /// Tells the page of `first`, else one other page, to open `address`, an
+    /// editor of `space`; whether a page was told.
+    pub(crate) fn open(&self, first: Option<&WindowId>, space: Space, address: String) -> bool {
+        let event = AgentEvent::Open { space, address };
+        let mut state = self.state();
+        first.is_some_and(|first| state.followers.tell(first, event.clone()))
+            || state.followers.tell_one(&event)
     }
 
     /// Tells every page that the clients or their grants changed.

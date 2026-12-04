@@ -3,13 +3,14 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use twigo_ipc::{
-    AgentEvent, BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds,
+    AgentEvent, BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds, Gvr,
     IpcError, Namespaces, PlanRequest,
 };
 use twigo_kube::client::Actor;
 use twigo_log::problems;
 
 use super::*;
+use crate::opening::{Filters, Opened, Target};
 use crate::testing::TestCore;
 use crate::{Started, Window};
 
@@ -61,10 +62,10 @@ async fn edit(core: &Core, dir: &Path, kubeconfig: &str) {
         .unwrap();
 }
 
-async fn read(core: &Core, client: ClientId, context: &str) -> IpcError {
+async fn read(core: &Core, client: ClientId, context: &str, path: &str) -> IpcError {
     let clients = core.clients(context).await.unwrap();
     let agent = clients.actor(Actor::Mcp(client));
-    let request = http::Request::get(PODS).body(Vec::new()).unwrap();
+    let request = http::Request::get(path).body(Vec::new()).unwrap();
     let error = agent.api.request_text(request).await.unwrap_err();
     twigo_kube::errors::request(&error)
 }
@@ -129,7 +130,7 @@ async fn withdrawing_a_grant_or_forgetting_its_client_ends_its_reads_at_once() {
 
     give(&core, client, "kind-a", Namespaces::All).await;
     assert_eq!(
-        read(&core, client, "kind-a").await.kind,
+        read(&core, client, "kind-a", PODS).await.kind,
         ErrorKind::Unavailable
     );
     let withdrawn = WithdrawMcpGrant {
@@ -137,16 +138,16 @@ async fn withdrawing_a_grant_or_forgetting_its_client_ends_its_reads_at_once() {
         context: "kind-a".to_owned(),
     };
     core.mcp_grant_withdraw(withdrawn).unwrap();
-    assert!(no_grant(&read(&core, client, "kind-a").await));
+    assert!(no_grant(&read(&core, client, "kind-a", PODS).await));
     assert!(core.mcp_clients().await.unwrap()[0].grants.is_empty());
 
     give(&core, client, "kind-a", Namespaces::All).await;
     assert_eq!(
-        read(&core, client, "kind-a").await.kind,
+        read(&core, client, "kind-a", PODS).await.kind,
         ErrorKind::Unavailable
     );
     core.mcp_client_forget(&id).unwrap();
-    assert!(no_grant(&read(&core, client, "kind-a").await));
+    assert!(no_grant(&read(&core, client, "kind-a", PODS).await));
     assert!(core.mcp_clients().await.unwrap().is_empty());
 }
 
@@ -219,7 +220,7 @@ async fn a_grant_gives_what_its_plan_said_and_only_on_the_cluster_it_was_planned
     );
     assert_eq!(plan.command_line, None);
     assert!(plan.affected.is_empty());
-    assert!(no_grant(&read(&core, client, "kind-a").await));
+    assert!(no_grant(&read(&core, client, "kind-a", PODS).await));
 
     run(&core, &window, request).await.unwrap();
     let listed = core.mcp_clients().await.unwrap();
@@ -232,7 +233,7 @@ async fn a_grant_gives_what_its_plan_said_and_only_on_the_cluster_it_was_planned
     };
     assert_eq!(listed[0].grants, [given]);
     assert_eq!(
-        read(&core, client, "kind-a").await.kind,
+        read(&core, client, "kind-a", PODS).await.kind,
         ErrorKind::Unavailable
     );
 
@@ -288,7 +289,7 @@ fn at(events: &[AgentEvent]) -> Vec<i64> {
         .iter()
         .filter_map(|event| match event {
             AgentEvent::Asked { at, .. } => Some(*at),
-            AgentEvent::Changed => None,
+            _ => None,
         })
         .collect()
 }
@@ -346,4 +347,132 @@ async fn a_page_hears_an_agents_ask_once_a_minute_for_a_context_and_each_change_
     assert_eq!(heard(&mut events), [AgentEvent::Changed]);
     core.mcp_client_forget(&id).unwrap();
     assert_eq!(heard(&mut events), [AgentEvent::Changed]);
+}
+
+fn pod(namespace: &str) -> Target {
+    Target::Object {
+        gvr: Gvr {
+            group: String::new(),
+            version: "v1".to_owned(),
+            resource: "pods".to_owned(),
+        },
+        namespace: Some(namespace.to_owned()),
+        name: "p".to_owned(),
+    }
+}
+
+fn opened(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<(String, String)> {
+    heard(events)
+        .into_iter()
+        .filter_map(|event| match event {
+            AgentEvent::Open { space, address } => Some((space.id, address)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn follow(core: &Core, window: &Window) -> mpsc::UnboundedReceiver<AgentEvent> {
+    let (send, events) = mpsc::unbounded_channel();
+    core.follow_agents(window, move |event| send.send(event).is_ok());
+    events
+}
+
+#[tokio::test]
+async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).kubeconfig(TWO).start();
+    core.catalog.contexts().await;
+    let id = core.mcp_client_make("an agent").unwrap();
+    let client = client_id(&id).unwrap();
+    give(
+        &core,
+        client,
+        "kind-a",
+        Namespaces::Only(["a".to_owned()].into()),
+    )
+    .await;
+    let address = "twigo://kind-a/object//v1/pods/a/p".to_owned();
+
+    let none = core.agent_open(client, "kind-a", &pod("a")).await.unwrap();
+    assert_eq!(none, Opened::NoWindow);
+    assert_eq!(none.to_string(), "no Twigo window is open");
+
+    let main = windows.open("main");
+    let side = windows.open("side");
+    let mut on_main = follow(&core, &main);
+    let mut on_side = follow(&core, &side);
+    for (label, other) in [("side", "main"), ("main", "side")] {
+        windows.focus(label, true);
+        windows.focus(other, true);
+        windows.focus(label, false);
+        windows.focus(other, false);
+        windows.focus(label, true);
+        let answer = core.agent_open(client, "kind-a", &pod("a")).await.unwrap();
+        assert_eq!(answer.to_string(), "opened");
+        let (to, not) = if label == "side" {
+            (&mut on_side, &mut on_main)
+        } else {
+            (&mut on_main, &mut on_side)
+        };
+        assert_eq!(opened(to), [("kind-a".to_owned(), address.clone())]);
+        assert!(heard(not).is_empty());
+    }
+    windows.end("main");
+    let answer = core.agent_open(client, "kind-a", &pod("a")).await.unwrap();
+    assert_eq!(answer, Opened::Opened);
+    assert_eq!(opened(&mut on_side), [("kind-a".to_owned(), address)]);
+
+    let outside = core
+        .agent_open(client, "kind-a", &pod("b"))
+        .await
+        .unwrap_err();
+    let read_outside = read(&core, client, "kind-a", "/api/v1/namespaces/b/pods/p").await;
+    assert!(no_grant(&outside));
+    assert_eq!(outside.blocked, read_outside.blocked);
+    let logs = Target::Logs {
+        gvr: Gvr {
+            group: String::new(),
+            version: "v1".to_owned(),
+            resource: "pods".to_owned(),
+        },
+        namespace: "a".to_owned(),
+        name: "p".to_owned(),
+    };
+    let refused = core.agent_open(client, "kind-a", &logs).await.unwrap_err();
+    let read_logs = read(&core, client, "kind-a", "/api/v1/namespaces/a/pods/p/log").await;
+    assert_eq!(refused.blocked, read_logs.blocked);
+    let list = Target::List {
+        gvr: Gvr {
+            group: "apps".to_owned(),
+            version: "v1".to_owned(),
+            resource: "deployments".to_owned(),
+        },
+        filters: Filters::default(),
+    };
+    let refused = core.agent_open(client, "kind-a", &list).await.unwrap_err();
+    assert!(no_grant(&refused));
+    assert!(heard(&mut on_side).is_empty());
+
+    let elsewhere = core
+        .agent_open(client, "kind-b", &pod("a"))
+        .await
+        .unwrap_err();
+    let read_elsewhere = read(&core, client, "kind-b", "/api/v1/namespaces/a/pods/p").await;
+    assert_eq!(elsewhere.blocked, read_elsewhere.blocked);
+    assert!(
+        matches!(&heard(&mut on_side)[..], [AgentEvent::Asked { context, .. }] if context == "kind-b")
+    );
+
+    edit(
+        &core,
+        dir.path(),
+        &TWO.replace("http://127.0.0.1:1", "http://127.0.0.3:1"),
+    )
+    .await;
+    let moved = core
+        .agent_open(client, "kind-a", &pod("a"))
+        .await
+        .unwrap_err();
+    assert!(no_grant(&moved));
+    assert!(opened(&mut on_side).is_empty());
 }

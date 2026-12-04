@@ -22,6 +22,7 @@ mod grants;
 mod helm;
 mod kept;
 pub mod objects;
+pub mod opening;
 mod proxy;
 pub mod report;
 mod shell_environment;
