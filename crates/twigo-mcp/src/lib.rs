@@ -12,10 +12,14 @@ mod endpoint;
 mod listen;
 #[cfg(unix)]
 mod preamble;
+#[cfg(unix)]
+mod shim;
 
-pub use client::{ClientText, InvalidClient};
+pub use client::{ClientText, InvalidClient, MODE, client_argument};
 #[cfg(unix)]
 pub use directory::DirectoryError;
 pub use endpoint::{EndpointError, endpoint};
 #[cfg(unix)]
 pub use listen::{Connection, ListenError, Listener, listen};
+#[cfg(unix)]
+pub use shim::{ShimError, pipe_stdio, run};

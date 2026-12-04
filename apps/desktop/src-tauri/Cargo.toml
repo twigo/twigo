@@ -36,6 +36,7 @@ twigo-env.workspace = true
 twigo-ipc.workspace = true
 twigo-keyboard = { workspace = true, features = ["os"] }
 twigo-log.workspace = true
+twigo-mcp.workspace = true
 twigo-netmon.workspace = true
 twigo-panic.workspace = true
 

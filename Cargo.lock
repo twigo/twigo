@@ -5940,6 +5940,7 @@ dependencies = [
  "twigo-ipc",
  "twigo-keyboard",
  "twigo-log",
+ "twigo-mcp",
  "twigo-netmon",
  "twigo-panic",
  "twigo-policy",

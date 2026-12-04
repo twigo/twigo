@@ -20,7 +20,7 @@ thiserror.workspace = true
 dirs.workspace = true
 libc.workspace = true
 nix.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt", "time"] }
 tracing.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

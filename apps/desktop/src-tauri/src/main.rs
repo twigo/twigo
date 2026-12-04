@@ -9,6 +9,7 @@ mod ipc;
 mod main_window;
 
 use std::ffi::OsString;
+use std::io::{self, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,6 +27,15 @@ use twigo_log::{Facts, Log};
 /// builds only.
 #[cfg(any(debug_assertions, feature = "bench"))]
 const EXPLICIT_KUBECONFIG: &str = "TWIGO_KUBECONFIG";
+
+/// The explicit mode's MCP socket, which both the app's listener and the
+/// `twigo mcp` shim use in place of the user's own place for it. Debug and
+/// bench builds only, as `TWIGO_KUBECONFIG` is.
+#[cfg(all(unix, any(debug_assertions, feature = "bench")))]
+const EXPLICIT_MCP_SOCKET: &str = "TWIGO_MCP_SOCKET";
+
+#[cfg(unix)]
+const MCP_USAGE: &str = "usage: twigo mcp --client <id>";
 
 /// The name of a duty or an item that panics each time it runs, for the check
 /// build that has the `inject` feature, as `TWIGO_KUBECONFIG` is for the
@@ -46,6 +56,15 @@ struct Duties(JoinHandle<()>);
 fn explicit_kubeconfig() -> Option<PathBuf> {
     #[cfg(any(debug_assertions, feature = "bench"))]
     if let Some(file) = std::env::var_os(EXPLICIT_KUBECONFIG).filter(|v| !v.is_empty()) {
+        return Some(file.into());
+    }
+    None
+}
+
+#[cfg(unix)]
+fn explicit_mcp_socket() -> Option<PathBuf> {
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    if let Some(file) = std::env::var_os(EXPLICIT_MCP_SOCKET).filter(|v| !v.is_empty()) {
         return Some(file.into());
     }
     None
@@ -81,6 +100,21 @@ fn main() {
         return;
     }
 
+    // The context names the app's identifier, which the MCP socket's place
+    // depends on. It comes before everything else Tauri needs: the shim of an
+    // agent starts no log, panic hook, single-instance lock, login shell,
+    // core or window, and nothing but the app's MCP frames goes to its stdout.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "joined at once by the macro's own code: a panic of the thread that makes the context ends the process with exit 101"
+    )]
+    let context = tauri::generate_context!();
+    if let [_, mode, rest @ ..] = &args[..]
+        && mode == twigo_mcp::MODE
+    {
+        std::process::exit(mcp(rest, &context.config().identifier));
+    }
+
     // After the `--dump-env` copy has returned, which never opens the log.
     twigo_log::install_hook(env!("CARGO_PKG_VERSION"));
     #[cfg(feature = "inject")]
@@ -108,11 +142,6 @@ fn main() {
     let builder = builder.plugin(bench::plugin());
     #[cfg(all(feature = "bench", target_os = "macos"))]
     let builder = builder.activate_ignoring_other_apps(false);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "joined at once by the macro's own code: a panic of the thread that makes the context ends the process with exit 101"
-    )]
-    let context = tauri::generate_context!();
     let app = builder
         .setup({
             let fatal = fatal.clone();
@@ -198,6 +227,41 @@ fn main() {
         }
         _ => {}
     });
+}
+
+/// `twigo mcp --client <id>`: the exit code of the shim that pipes an agent's
+/// stdio to the running app's MCP socket.
+#[cfg(unix)]
+fn mcp(args: &[OsString], identifier: &str) -> i32 {
+    let Some(client) = twigo_mcp::client_argument(args) else {
+        say(MCP_USAGE);
+        return 2;
+    };
+    let path = match twigo_mcp::endpoint(identifier, explicit_mcp_socket()) {
+        Ok(path) => path,
+        Err(error) => {
+            say(&error);
+            return 1;
+        }
+    };
+    match twigo_mcp::pipe_stdio(&path, &client) {
+        Ok(()) => 0,
+        Err(error) => {
+            say(&error);
+            1
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn mcp(_args: &[OsString], _identifier: &str) -> i32 {
+    say(&twigo_mcp::EndpointError::Unsupported);
+    1
+}
+
+/// A line on stderr, which whoever started this process shows.
+fn say(line: impl std::fmt::Display) {
+    let _ = writeln!(io::stderr(), "{line}");
 }
 
 /// A window's focus, and a window gone: its page and its focus end with it.

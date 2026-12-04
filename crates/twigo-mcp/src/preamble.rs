@@ -32,6 +32,12 @@ pub enum PreambleError {
     Client(#[from] InvalidClient),
 }
 
+/// The line that names `client` to the app, newline included. The id's
+/// alphabet needs no escaping.
+pub fn line(client: &ClientText) -> String {
+    format!("{{\"client\":\"{client}\"}}\n")
+}
+
 /// Reads the line and no byte after it, which belongs to the stream that is
 /// handed on.
 pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> Result<ClientText, PreambleError> {
@@ -66,9 +72,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_line_reads_to_its_id() {
-        let client = read_bytes(b"{\"client\":\"k3j9x\"}\n").await.unwrap();
-        assert_eq!(client.as_str(), "k3j9x");
+    async fn a_line_reads_back_to_its_id() {
+        let client: ClientText = "k3j9x".parse().unwrap();
+        assert_eq!(read_bytes(line(&client).as_bytes()).await.unwrap(), client);
     }
 
     #[tokio::test]
