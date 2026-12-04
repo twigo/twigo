@@ -7,14 +7,13 @@ use serde_json::Value;
 
 /// The part of a JSON-RPC line the shim reads.
 #[derive(Default, Deserialize)]
-pub(crate) struct Head<'a> {
-    #[serde(borrow)]
-    pub(crate) method: Option<&'a str>,
+pub(crate) struct Head {
+    pub(crate) method: Option<String>,
     pub(crate) id: Option<Value>,
 }
 
-impl Head<'_> {
-    pub(crate) fn of(line: &[u8]) -> Head<'_> {
+impl Head {
+    pub(crate) fn of(line: &[u8]) -> Self {
         serde_json::from_slice(line).unwrap_or_default()
     }
 }
@@ -61,8 +60,8 @@ impl Initialize {
 impl Said {
     /// Keeps the handshake of the agent's line, which a later server hears
     /// again; whether it was one.
-    pub(crate) fn heard(&mut self, head: &Head<'_>, line: &[u8]) -> bool {
-        match (head.method, &head.id) {
+    pub(crate) fn heard(&mut self, head: &Head, line: &[u8]) -> bool {
+        match (head.method.as_deref(), &head.id) {
             (Some("initialize"), Some(id)) => {
                 self.initialize = Some(Initialize {
                     request: Request {
@@ -89,7 +88,7 @@ impl Said {
         if self.heard(&head, line) {
             return;
         }
-        match (head.method, head.id) {
+        match (head.method.as_deref(), head.id) {
             (Some("notifications/cancelled"), None) => self.cancelled(line),
             (Some(_), Some(id)) => self.unanswered.push(Request {
                 id,
@@ -115,7 +114,7 @@ impl Said {
     /// Settles the request a line of the app's answers.
     pub(crate) fn answered(&mut self, line: &[u8]) {
         let head = Head::of(line);
-        let (None, Some(id)) = (head.method, head.id) else {
+        let (None, Some(id)) = (head.method.as_deref(), head.id) else {
             return;
         };
         match &mut self.initialize {
@@ -199,6 +198,14 @@ mod tests {
 
         said.answered(&answer("1"));
         assert!(said.initialize.as_ref().unwrap().answered);
+    }
+
+    #[test]
+    fn a_method_written_with_escapes_is_the_method_it_spells() {
+        const ESCAPED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools\\/call\"}\n";
+        let mut said = Said::default();
+        said.sent(ESCAPED);
+        assert_eq!(unanswered(&mut said), [ESCAPED]);
     }
 
     #[test]

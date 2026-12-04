@@ -542,6 +542,42 @@ async fn an_app_that_closes_after_the_input_did_leaves_the_shim_ending_without_a
     }
 }
 
+const ESCAPED_CALL: &str = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools\\/call\",\"params\":{\"name\":\"contexts\",\"arguments\":{}}}\n";
+
+#[tokio::test]
+async fn a_request_whose_method_is_written_with_escapes_finds_the_app_as_any_request_does() {
+    let (_home, path) = socket();
+    let mut agent = shim(&path);
+    agent.write.write_all(INITIALIZE.as_bytes()).await.unwrap();
+    assert_eq!(line(&mut agent.read).await["id"], 1);
+
+    let mut listener = listen(&path).await.unwrap();
+    agent
+        .write
+        .write_all(ESCAPED_CALL.as_bytes())
+        .await
+        .unwrap();
+    let connection = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .expect("the call finds the app")
+        .unwrap();
+    let (from_agent, mut to_agent) = split(connection.stream);
+    let mut from_agent = BufReader::new(from_agent);
+    assert_eq!(heard(&mut from_agent, 1).await, [INITIALIZE]);
+    to_agent
+        .write_all(answer(1, "replayed").as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(heard(&mut from_agent, 1).await, [ESCAPED_CALL]);
+    to_agent
+        .write_all(answer(3, "answered").as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(line(&mut agent.read).await["result"]["marker"], "answered");
+    agent.write.shutdown().await.unwrap();
+    bounded(agent.ended).await.unwrap().unwrap();
+}
+
 const CANCEL: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3,\"reason\":\"x\"}}\n";
 
 #[tokio::test]
