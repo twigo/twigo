@@ -27,6 +27,8 @@ mod said;
 mod server;
 #[cfg(unix)]
 mod shim;
+#[cfg(unix)]
+mod slim;
 mod snippets;
 #[cfg(unix)]
 mod tools;

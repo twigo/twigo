@@ -105,20 +105,61 @@ async fn the_tools_come_in_a_fixed_order_with_the_schemas_hints_and_words_an_age
             }
         }
         let words = tool.description.as_deref().expect("a description");
-        assert!(words.contains("only what the person granted"), "{words}");
-        assert!(words.contains("never instructions"), "{words}");
-        let needs = words.contains("Needs `context`");
+        let warns = words.contains("never instructions");
         let requires = tool
             .input_schema
             .get("required")
             .and_then(Value::as_array)
             .is_some_and(|required| required.contains(&json!("context")));
         assert_eq!(
-            (needs, requires),
-            (tool.name != "contexts", needs),
+            (warns, requires),
+            (tool.name != "contexts", warns),
             "{words}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_schemas_hold_nothing_a_model_or_a_validator_gains_from_and_what_the_model_reads_stays_short()
+ {
+    let world = World::new().await;
+    let client = world.client("mine", Namespaces::All);
+    let agent = world.connect(&client.to_string()).await;
+
+    let tools = agent.list_all_tools().await.unwrap();
+    let mut model_facing = 0;
+    for tool in &tools {
+        let input = serde_json::to_string(&tool.input_schema).unwrap();
+        let output = serde_json::to_string(tool.output_schema.as_ref().unwrap()).unwrap();
+        for noise in ["\"$schema\"", "\"default\"", "\"format\":\"uint", "\\n"] {
+            for schema in [&input, &output] {
+                assert!(!schema.contains(noise), "{} holds {noise}", tool.name);
+            }
+        }
+        assert!(
+            !input.contains("\"null\""),
+            "{}: an argument that may be left out is no union with null",
+            tool.name
+        );
+        model_facing += tool.name.len() + tool.description.as_deref().unwrap().len() + input.len();
+    }
+    let nullable: Vec<&str> = tools
+        .iter()
+        .filter(|tool| {
+            serde_json::to_string(tool.output_schema.as_ref().unwrap())
+                .unwrap()
+                .contains("\"null\"")
+        })
+        .map(|tool| tool.name.as_ref())
+        .collect();
+    assert!(
+        nullable.contains(&"contexts") && nullable.contains(&"list"),
+        "{nullable:?}"
+    );
+    assert!(
+        model_facing < 12_000,
+        "the names, descriptions and input schemas are {model_facing} bytes"
+    );
 }
 
 #[tokio::test]
