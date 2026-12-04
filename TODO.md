@@ -2,9 +2,8 @@
 
 Findings that belong to no step yet.
 
-- What the smoke passes over (`apps/desktop/smoke/app.ts`, `KNOWN_VIOLATIONS` and `KNOWN_ERRORS`), each entry to go with its fix, in a pass of its own after the development transport:
-  - `aria-input-field-name`: both sides of Monaco's diff editor have no name; it is the library's markup, so its entry may stay with that reason;
-  - Monaco's diff editor throws an uncaught `no diff result available` as the apply preview opens; it was gone once with React's StrictMode taken out, the cause is not found.
+- What the smoke passes over (`apps/desktop/smoke/app.ts`, `KNOWN_VIOLATIONS`), each entry to go with its fix, in a pass of its own after the development transport:
+  - `aria-input-field-name`: both sides of Monaco's diff editor have no name; it is the library's markup, so its entry may stay with that reason.
 - The namespace picker: Enter after a click on an option opens it again and leaves a backdrop that takes the clicks (seen once in the smoke's browser, not investigated).
 - Proxies (`twigo_kube::client::proxy`):
   - Go converts non-ASCII hosts and `NO_PROXY` entries to punycode before matching; Twigo compares them as written.
@@ -100,7 +99,6 @@ Findings that belong to no step yet.
   - After an apply the editor holds the applied text until the live object differs from the one the edit was based on or equals the preview's result (`WorkingCopies.applied`), and a Secret's is never held: an admission webhook or a controller that puts the change back before the watch delivers it, as something else than the result, leaves the held text until it is edited or its editor closed, and the order of the plan's end and the watch against kind was not measured.
   - Closing a dirty editor keeps its copy and Discard Changes asks nothing.
   - Compare with… offers the objects of the kind in the space and those opened lately, not another space's.
-  - In the dev server a diff editor logs "no diff result available" as it mounts, under StrictMode's second mount; the production build served by `vite preview` logged none (2026-11-08).
 - The integrated terminal (`twigo_core::terminal`, ARCHITECTURE 4.6):
   - The person's `terminal.usePolicyProxy`, which turns the proxy on for `read-write` contexts too, waits for the settings files of M3; so far only the admin's policy file sets it.
   - On Ubuntu the global zshrc runs `compinit` while `ZDOTDIR` is still Twigo's (`crates/twigo-env/src/terminal.rs`), so `.zcompdump` is written into the terminal's directory and goes with its tab: each terminal builds its completion dump anew; not measured how long that takes.

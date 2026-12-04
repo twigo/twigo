@@ -14,6 +14,7 @@ const fake = vi.hoisted(() => ({
   hosts: [] as HTMLElement[],
   content: 0,
   listeners: new Set<() => void>(),
+  disposed: [] as string[],
 }));
 
 vi.mock("./monaco", () => ({
@@ -22,7 +23,7 @@ vi.mock("./monaco", () => ({
     createModel: (value: string) => ({
       getValue: () => value,
       setValue: () => undefined,
-      dispose: () => undefined,
+      dispose: () => fake.disposed.push(`model ${value}`),
     }),
     createDiffEditor: (
       host: HTMLElement,
@@ -33,6 +34,9 @@ vi.mock("./monaco", () => ({
       const view = {
         disposed: false,
         restored: undefined as unknown,
+        createViewModel: () => ({
+          dispose: () => fake.disposed.push("view model"),
+        }),
         setModel: () => undefined,
         saveViewState: () => "where it was",
         restoreViewState(state: unknown) {
@@ -48,6 +52,7 @@ vi.mock("./monaco", () => ({
         }),
         dispose() {
           this.disposed = true;
+          fake.disposed.push("editor");
         },
       };
       fake.views.push(view);
@@ -63,6 +68,7 @@ afterEach(() => {
   fake.hosts.length = 0;
   fake.listeners.clear();
   fake.content = 0;
+  fake.disposed.length = 0;
 });
 
 const shown = (on: boolean) => (
@@ -79,6 +85,16 @@ test("a diff not on screen has no view, and shown again it is where it was", () 
   view.rerender(shown(true));
   expect(fake.views).toHaveLength(2);
   expect(fake.views[1]?.restored).toBe("where it was");
+});
+
+test("a diff's view model goes with its editor, before the texts it compares", () => {
+  render(<DiffView original="a: 1" modified="a: 2" />).unmount();
+  expect(fake.disposed).toEqual([
+    "editor",
+    "view model",
+    "model a: 1",
+    "model a: 2",
+  ]);
 });
 
 test("a diff folds the lines that did not change only when asked to", () => {

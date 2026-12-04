@@ -27,17 +27,6 @@ const KNOWN_VIOLATIONS: [rule: string, html: RegExp, target?: RegExp][] = [
   ],
 ];
 
-/**
- * The uncaught errors the app throws and the flows pass over.
- *
- * @todo: remove an entry once the app no longer throws it.
- */
-const KNOWN_ERRORS = [
-  // Monaco's diff editor rejects it as the apply preview opens. It was gone
-  // with React's StrictMode taken out once; the cause is not found.
-  "no diff result available",
-];
-
 const failed = (page: Page) => page.getByText("Twigo could not start");
 
 const reloads = new WeakMap<Page, number>();
@@ -67,7 +56,7 @@ export const test = base.extend({
   page: async ({ page }, provide) => {
     const errors: string[] = [];
     page.on("pageerror", ({ message }) => {
-      if (!KNOWN_ERRORS.includes(message)) errors.push(`uncaught: ${message}`);
+      errors.push(`uncaught: ${message}`);
     });
     page.on("console", (message) => {
       if (message.type() === "error") errors.push(`console: ${message.text()}`);

@@ -46,7 +46,11 @@ export default function DiffView({
       renderOverviewRuler: false,
       hideUnchangedRegions: { enabled: collapseUnchanged },
     });
-    view.setModel(pair);
+    // Monaco 0.58.0 never disposes a view model that `setModel` makes, so
+    // its diff would go on computing after the models: this one is ours, and
+    // goes with the editor, before them.
+    const viewModel = view.createViewModel(pair);
+    view.setModel(viewModel);
     if (place.current) view.restoreViewState(place.current);
     // The modified side's content includes the zones that line it up with the original and hold the folded lines.
     const fit = () => {
@@ -67,9 +71,8 @@ export default function DiffView({
     return () => {
       resizing?.dispose();
       place.current = view.saveViewState();
-      // A diff still being computed fails once its models are gone.
-      view.setModel(null);
       view.dispose();
+      viewModel.dispose();
       pair.original.dispose();
       pair.modified.dispose();
       diff.current = undefined;
