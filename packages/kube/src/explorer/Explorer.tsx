@@ -106,7 +106,8 @@ function ResourceTree({
           ...pins.map((pin): TreeRow => {
             const gvr = parseListUri(pin.uri)?.gvr;
             return {
-              id: pin.uri,
+              id: `pinned:${pin.uri}`,
+              address: pin.uri,
               depth: 0,
               label: <Pinned title={pin.title} detail={pin.detail} />,
               ...(gvr && { icon: kindIcon(gvr) }),

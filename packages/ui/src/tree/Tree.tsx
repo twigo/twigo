@@ -13,6 +13,8 @@ import type { ListController } from "../lib/list";
 /** A row of a tree as it shows: the owner flattens what is open. */
 export interface TreeRow {
   readonly id: string;
+  /** What a leaf opens and is active for, when that is not its `id`: two rows may open one address. */
+  readonly address?: string;
   /** The row it sits under, which Left goes back to. */
   readonly parent?: string;
   readonly depth: number;
@@ -25,6 +27,8 @@ export interface TreeRow {
   /** A small label over a run of rows, which the cursor passes by. */
   readonly heading?: boolean;
 }
+
+const addressOf = (row: TreeRow) => row.address ?? row.id;
 
 /**
  * A tree of 22 px rows (ARCHITECTURE 4.9), as wide as the tree so a click
@@ -43,9 +47,9 @@ export function Tree({
 }: {
   label: string;
   rows: readonly TreeRow[];
-  /** The row of what is open elsewhere, such as the active editor. */
+  /** The address of what is open elsewhere, such as the active editor: every leaf that opens it shows as active. */
   active?: string;
-  onOpen: (id: string, keep: boolean) => void;
+  onOpen: (address: string, keep: boolean) => void;
   onToggle: (id: string) => void;
   register?: (element: HTMLElement, controller: ListController) => () => void;
 }) {
@@ -54,7 +58,9 @@ export function Tree({
   const [cursor, setCursor] = useState<string>();
   const at = Math.max(
     0,
-    rows.findIndex((row) => row.id === (cursor ?? active)),
+    rows.findIndex((row) =>
+      cursor === undefined ? addressOf(row) === active : row.id === cursor,
+    ),
   );
   const current = rows[at];
   const rowId = (index: number) => `${ids}-${String(index)}`;
@@ -86,7 +92,7 @@ export function Tree({
         const target = row();
         if (!target || target.heading) return;
         if (target.open !== undefined) latest.current.onToggle(target.id);
-        else latest.current.onOpen(target.id, false);
+        else latest.current.onOpen(addressOf(target), false);
       },
       collapse() {
         const target = row();
@@ -140,15 +146,15 @@ export function Tree({
             key={row.id}
             id={rowId(index)}
             row={row}
-            active={row.open === undefined && row.id === active}
+            active={row.open === undefined && addressOf(row) === active}
             cursor={index === at}
             onClick={() => {
               setCursor(row.id);
               if (row.open !== undefined) onToggle(row.id);
-              else onOpen(row.id, false);
+              else onOpen(addressOf(row), false);
             }}
             onDoubleClick={() => {
-              if (row.open === undefined) onOpen(row.id, true);
+              if (row.open === undefined) onOpen(addressOf(row), true);
             }}
           />
         ),
