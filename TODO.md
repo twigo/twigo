@@ -4,7 +4,7 @@ Findings that belong to no step yet.
 
 - What the smoke passes over (`apps/desktop/smoke/app.ts`, `KNOWN_VIOLATIONS`), each entry to go with its fix:
   - `aria-input-field-name`: both sides of Monaco's diff editor have no name, though `DiffView` gives them theirs.
-    Monaco 0.58.0 reads `originalAriaLabel` and `modifiedAriaLabel` only from the options that just changed, and sets the sides' options with neither as the editor is created and each time its options or its layout change, so both names are blank ([`diffEditorEditors.ts`](https://github.com/microsoft/vscode/blob/c132f72ae9f5ff80093e7d722c36f03755865b20/src/vs/editor/browser/widget/diffEditor/components/diffEditorEditors.ts#L80-L98)).
+    Monaco 0.58.0 reads `originalAriaLabel` and `modifiedAriaLabel` only from the options that just changed, and sets the sides' options with neither as the editor is created and each time its options change or it switches between side by side and inline (`renderSideBySide`), so both names are blank ([`diffEditorEditors.ts`](https://github.com/microsoft/vscode/blob/c132f72ae9f5ff80093e7d722c36f03755865b20/src/vs/editor/browser/widget/diffEditor/components/diffEditorEditors.ts#L82-L100)).
     The entry goes once Monaco keeps them.
 - Proxies (`twigo_kube::client::proxy`):
   - Go converts non-ASCII hosts and `NO_PROXY` entries to punycode before matching; Twigo compares them as written.
