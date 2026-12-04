@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { toIpcError } from "@twigo/protocol";
 import { createFake, space } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
 import { nameOf, tabsIn } from "../testing";
@@ -58,4 +59,18 @@ test("each open lets the window's host know, and an address no editor opens is r
   open("staging", "twigo://staging/unknown/x");
   expect(opened).toHaveBeenCalledTimes(1);
   expect(report).toHaveBeenCalledTimes(1);
+});
+
+test("an open of a space whose context the catalog lacks moves nothing, tells the host nothing and is reported as an unlisted context", async () => {
+  const { workbench, open } = await mounted();
+  const opened = vi.fn();
+  workbench.agents.opened.subscribe(opened);
+  const report = vi.spyOn(workbench, "report");
+  open("ghost", "twigo://ghost/note/web");
+  expect(workbench.spaces.active?.id).toBe("prod-eu");
+  expect(workbench.spaces.get("ghost")).toBeUndefined();
+  expect(tabsIn("editor")).toEqual([]);
+  expect(opened).not.toHaveBeenCalled();
+  expect(report).toHaveBeenCalledTimes(1);
+  expect(toIpcError(report.mock.calls[0]?.[0]).code).toBe("context.not-listed");
 });

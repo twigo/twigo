@@ -172,11 +172,15 @@ export class Spaces {
 
   /** The spaces the rail shows; every saved one until the catalog is read. */
   get list(): readonly Space[] {
-    const all = this.#all ?? [];
-    if (this.catalog.list === undefined) return all;
-    return all.filter((space) =>
-      space.contexts.every((name) => this.catalog.find(name)),
+    return (this.#all ?? []).filter(
+      (space) => this.lacking(space) === undefined,
     );
+  }
+
+  /** The first context of `space` that the catalog does not list, which keeps the rail from showing the space; none until the catalog is read. */
+  lacking(space: Space): string | undefined {
+    if (this.catalog.list === undefined) return undefined;
+    return space.contexts.find((name) => !this.catalog.find(name));
   }
 
   get active(): Space | undefined {
