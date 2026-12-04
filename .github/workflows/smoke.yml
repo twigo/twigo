@@ -84,10 +84,12 @@ jobs:
           kubectl --kubeconfig "$kubeconfig" -n twigo-smoke wait --for=condition=Available deployment/ticker --timeout=180s
           kubectl --kubeconfig "$kubeconfig" -n twigo-smoke wait --for=condition=Ready pod/web --timeout=180s
       - run: pnpm --filter @twigo/desktop smoke
+        env:
+          TWIGO_SMOKE_DIR: ${{ runner.temp }}/smoke
       - name: Keep the trace and the host's log
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: smoke
-          path: apps/desktop/test-results
+          path: ${{ runner.temp }}/smoke
           if-no-files-found: ignore
