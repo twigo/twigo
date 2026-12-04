@@ -60,29 +60,31 @@ The window, chosen with the owner on live variants of it:
 - An id in the launch command is what Twigo can bind a grant to on a stdio pipe: the name an agent gives itself is its own word, and a process of the person's says nothing about itself that another of their processes cannot say too.
   Anything that runs as the person reads `~/.kube/config` already, so the socket keeps out other users, and a grant per client bounds what an agent reads by mistake, not what code running as the person can do.
 - An agent's answer can go wherever its other tools reach, so a Secret's value never enters one; keys and sizes are enough to reason about a workload's configuration.
-  Twigo masks by what an object is, a Secret, a release, a Flux or Argo CD object's Helm values, as the window does, since masking by patterns misses what no pattern names ([decision](helm-release-masking.md)).
+  Twigo masks by what an object is, a Secret with its annotations, a release, the Helm values of a Flux, Argo CD or helm-controller object, as the window does, since masking by patterns misses what no pattern names ([decision](helm-release-masking.md)).
+  Of a release's manifest an agent reads only which objects it makes: a chart may render any value into any object, so no scrub of its text holds them all, and the objects themselves are reads under the grant.
 - A context's name can move to another cluster with an edit of a kubeconfig, and a grant given on a staging cluster must not read production by its name.
 - Every mode lets reads through, so a mode that capped a grant that only reads would say nothing.
 - An agent's call that waited for the person would hang while nobody looks at the window; a refusal at once in words lets the agent tell the person, and the quiet entry puts the grant one click away without taking their attention from what they do.
 - A call that names its context says which cluster it read in its answer, its refusal and its audit line, where a context kept by a session would read wherever the session last pointed.
 - Agents start their servers as they start, often before Twigo: a `twigo mcp` that answers the tool list and says that Twigo is not running keeps an agent's configuration working, and one that launched Twigo would open it for every agent that starts.
 - rmcp 3.12.1 logs each request's arguments and each result at `debug` ([`received request`](https://github.com/modelcontextprotocol/rust-sdk/blob/rmcp-v3.12.1/crates/rmcp/src/service.rs#L1664), [`response message`](https://github.com/modelcontextprotocol/rust-sdk/blob/rmcp-v3.12.1/crates/rmcp/src/service.rs#L1717)), which would put what an agent read in the log, so its target is capped and its version pinned, and an upgrade is a change that reads what it logs.
-- A loop that calls a tool again at once would turn each call into requests to the cluster and lines of the audit log, which the rate limit stops before either.
+- A loop that calls a tool again at once would turn each call into requests to the cluster, which the rate limit stops before any is sent, while each call it refuses is still a line of the audit log, so the log shows the loop.
 
 ## Consequences
 
 - An agent reads nothing until the person grants it a context in the window, and each other context it needs is another grant.
 - A context that moved to another cluster leaves its grants on the page as moved, reading nothing until they are given again.
 - While `grants.json` cannot be read, no agent reads through Twigo ([decision](kept-files.md)).
-- Two points landed narrower than the list says: a session is one connection, so a `twigo mcp` that reconnects after Twigo restarts begins another, and a call refused by the rate limit, of an unknown tool or with arguments that fit no schema reaches no core and leaves no audit line.
-- A page that starts after an agent's ask does not show it.
+- A session is one `twigo mcp` process, whose number each of its connections names, so a `twigo mcp` that reconnects after Twigo restarts goes on in its session.
+- Every call is one audit line as it ends: one the agent cancels says `cancelled`, and one the MCP server refuses before the core, over the rate limit, with arguments that fit no schema or of a client that is no id, says `failed` with its code and names no context; only a call of an unknown tool, which the protocol refuses, leaves none.
+- The core keeps an agent's ask ten minutes, so a page that starts within them shows it; a Not now in one page leaves it in the other pages open then.
 - Windows has no MCP until a socket of its own is built for it.
 - A test runs the launch command of Claude Code's snippet against the development host; no test runs an agent.
 
 ## Where it is implemented
 
-- `crates/twigo-mcp/`: the socket's place (`endpoint.rs`, `directory.rs`), the listener (`listen.rs`, `preamble.rs`), the shim (`shim.rs`, `said.rs`, `away.rs`), the server and its tools (`server.rs`, `tools.rs`, `slim.rs`, `answer.rs`, `limit.rs`) and the snippets (`snippets.rs`).
-- `crates/twigo-core/src/agent.rs` and `crates/twigo-core/src/agent/`: what each tool reads; `grants.rs`, `agents.rs`, `opening.rs` and `actions/grant.rs` beside them.
+- `crates/twigo-mcp/`: the socket's place (`endpoint.rs`, `directory.rs`), the listener (`listen.rs`, `preamble.rs`), the shim (`shim.rs`, `said.rs`, `away.rs`), the server and its tools (`server.rs`, `tools.rs`, `slim.rs`, `answer.rs`, `limit.rs`), the binary an agent's launch names (`binary.rs`) and the snippets (`snippets.rs`).
+- `crates/twigo-core/src/agent.rs` and `crates/twigo-core/src/agent/`: what each tool reads and the cap on its result (`cap.rs`); `grants.rs`, `agents.rs`, `opening.rs` and `actions/grant.rs` beside them.
 - `crates/twigo-policy/src/actor.rs`, `grants.rs`, `approval.rs` (`Masked`) and `audit.rs` (`mcp`, `grant`); the MCP client's rows in `crates/twigo-policy/tests/policy/gate.rs`.
 - `crates/twigo-redact/src/lib.rs` (`for_agent`) and `gitops.rs`; `crates/twigo-sessions/src/logs/once.rs`.
 - `crates/twigo-ipc/src/mcp.rs` and `grants.rs`; the cap on rmcp's log in `crates/twigo-log/src/lib.rs`.
