@@ -70,7 +70,7 @@ function QuickInputBody({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-/** The rows, in groups: nothing else, and none at all while there is no row. */
+/** The rows, in groups: nothing else. A caller leaves it empty and busy while its rows load, and takes it away once there is no row. */
 function QuickInputList({
   multiselectable,
   ...props

@@ -231,6 +231,11 @@ function Open({ session }: { session: Session }) {
   const alone = many && !checks.touched && active?.checked !== undefined;
   const action = active !== undefined && active.checked === undefined;
   const loading = result.state === "loading";
+  // While a value's rows load the list stays as the last answer left it, empty and busy, so that typing neither collapses the combobox nor expands it.
+  const listed = loading
+    ? loaded === undefined ||
+      (loaded.result.state === "ready" && loaded.result.items.length > 0)
+    : items.length > 0;
   // Nothing left to take: no row under the cursor and no tick made.
   // The rows of a filter typed may put one under the cursor once they load, those of an empty filter never do.
   const closes =
@@ -316,7 +321,7 @@ function Open({ session }: { session: Session }) {
       >
         <QuickInputField
           ref={field}
-          controls={items.length > 0 ? `${ids}-list` : undefined}
+          controls={listed ? `${ids}-list` : undefined}
           active={active && rowIds.get(active)}
           aria-label="Quick access"
           // An input starts with all its value selected, as VS Code's.
@@ -354,8 +359,12 @@ function Open({ session }: { session: Session }) {
             result.state === "ready" &&
             items.length === 0 && <QuickInputEmpty>No results</QuickInputEmpty>
           )}
-          {items.length > 0 && (
-            <QuickInputList id={`${ids}-list`} multiselectable={many}>
+          {listed && (
+            <QuickInputList
+              id={`${ids}-list`}
+              multiselectable={many}
+              aria-busy={loading || undefined}
+            >
               {groups.map(({ group, items: rows }) => (
                 <QuickInputGroup key={group ?? ""} heading={group}>
                   {rows.map((item) => (
