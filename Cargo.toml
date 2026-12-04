@@ -100,6 +100,8 @@ pty-process = { version = "0.5.4", features = ["async"] }
 rcgen = "0.14.10"
 regex = "1.13.1"
 ring = "0.17.14"
+# Pinned to the release: it carries the logging that the log's filter caps (`twigo-log`), and a new release is a change to review.
+rmcp = { version = "=3.12.1", default-features = false, features = ["server"] }
 rustls = { version = "0.23.46", default-features = false }
 # The major rmcp derives its tools' schemas with.
 schemars = "1.2.3"
