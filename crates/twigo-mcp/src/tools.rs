@@ -29,38 +29,15 @@ pub(crate) enum Failure {
     Core(IpcError),
 }
 
-/// What a result's size can cut: a list's last items, a log's oldest, or
-/// nothing.
-pub(crate) enum Shape {
-    /// The array under `items`, whose last items go first; `narrow_with` names
-    /// the arguments that narrow the read, given the call's and the result.
-    List {
-        items: &'static str,
-        narrow_with: fn(&JsonObject, &Value) -> &'static [&'static str],
-    },
-    /// The array under `items`, oldest first, whose oldest items go first,
-    /// and the result's `truncated` bounds say `cap` for it.
-    Newest {
-        items: &'static str,
-        narrow_with: &'static [&'static str],
-    },
-    /// One object, which only these arguments can make smaller.
-    One {
-        narrow_with: &'static [&'static str],
-    },
-}
-
 type Call = Box<
     dyn for<'a> Fn(&'a Agent, &'a JsonObject) -> BoxFuture<'a, Result<Value, Failure>>
         + Send
         + Sync,
 >;
 
-/// A tool: what a client lists of it, how its result is cut to fit, and how
-/// it calls the core.
+/// A tool: what a client lists of it, and how it calls the core.
 pub(crate) struct Entry {
     pub(crate) tool: Tool,
-    pub(crate) shape: Shape,
     check: fn(&JsonObject) -> Result<(), String>,
     call: Call,
 }
@@ -93,10 +70,6 @@ pub(crate) fn all() -> &'static [Entry] {
                  mode in Twigo and this agent's `grant` there (none until the person gives one in \
                  Twigo). It connects to no cluster.",
                 false,
-                Shape::List {
-                    items: "contexts",
-                    narrow_with: |_, _| &[],
-                },
                 |agent, args| Box::pin(agent.contexts(args)),
             ),
             entry::<ListArgs, ListResult>(
@@ -106,10 +79,6 @@ pub(crate) fn all() -> &'static [Entry] {
                  has `object`: its metadata and each key with the size of its value, never a \
                  value. Helm releases are the kind `releases.helm.sh`.",
                 true,
-                Shape::List {
-                    items: "rows",
-                    narrow_with: narrow_list,
-                },
                 |agent, args| Box::pin(agent.list(args)),
             ),
             entry::<GetArgs, GetResult>(
@@ -118,9 +87,6 @@ pub(crate) fn all() -> &'static [Entry] {
                  A Secret shows its keys with the size of each value, never a value. Helm releases \
                  are the kind `releases.helm.sh`, their values masked.",
                 true,
-                Shape::One {
-                    narrow_with: &["fields"],
-                },
                 |agent, args| Box::pin(agent.get(args)),
             ),
             entry::<DescribeArgs, DescribeResult>(
@@ -129,7 +95,6 @@ pub(crate) fn all() -> &'static [Entry] {
                  and why), conditions, containers and events. Use it to find out why an object is \
                  unhealthy, and `get` for the object itself. Not for `releases.helm.sh`.",
                 true,
-                Shape::One { narrow_with: &[] },
                 |agent, args| Box::pin(agent.describe(args)),
             ),
             entry::<EventsArgs, EventsResult>(
@@ -137,16 +102,6 @@ pub(crate) fn all() -> &'static [Entry] {
                 "Lists events, newest first: one object's (give `kind`, `name` and `namespace`) or \
                  a whole namespace's (give `namespace` alone). Not for `releases.helm.sh`.",
                 true,
-                Shape::List {
-                    items: "events",
-                    narrow_with: |arguments, _| {
-                        if arguments.contains_key("kind") {
-                            &["limit"]
-                        } else {
-                            &["kind", "name", "limit"]
-                        }
-                    },
-                },
                 |agent, args| Box::pin(agent.events(args)),
             ),
             entry::<LogsArgs, LogsResult>(
@@ -156,10 +111,6 @@ pub(crate) fn all() -> &'static [Entry] {
                  text. `truncated` lists what cut the read short (`pods`, `lines`, `bytes`, \
                  `limit`, `cap`), the oldest entries dropped. Not for `releases.helm.sh`.",
                 true,
-                Shape::Newest {
-                    items: "entries",
-                    narrow_with: &["sinceSeconds", "sinceTime", "level", "filter", "container"],
-                },
                 |agent, args| Box::pin(agent.logs(args)),
             ),
             entry::<SchemaArgs, SchemaResult>(
@@ -172,9 +123,6 @@ pub(crate) fn all() -> &'static [Entry] {
                  values follows the array's or the map's own name. Use it to learn what a field \
                  of an object means. It does not take `releases.helm.sh`.",
                 true,
-                Shape::One {
-                    narrow_with: &["path"],
-                },
                 |agent, args| Box::pin(agent.schema(args)),
             ),
             entry::<AccessArgs, AccessResult>(
@@ -184,9 +132,6 @@ pub(crate) fn all() -> &'static [Entry] {
                  did not answer. It tells what the cluster's rules say; Twigo changes nothing for \
                  an agent.",
                 true,
-                Shape::One {
-                    narrow_with: &["checks"],
-                },
                 |agent, args| Box::pin(agent.access(args)),
             ),
             entry::<OpenArgs, OpenResult>(
@@ -197,7 +142,6 @@ pub(crate) fn all() -> &'static [Entry] {
                  release or the releases' table. It opens only what this agent may read, and \
                  tells whether a Twigo window was open to show it.",
                 true,
-                Shape::One { narrow_with: &[] },
                 |agent, args| Box::pin(agent.open(args)),
             ),
         ]
@@ -232,29 +176,12 @@ pub(crate) fn listed() -> Vec<Tool> {
     all().iter().map(|entry| entry.tool.clone()).collect()
 }
 
-const NARROW_NAMESPACED: &[&str] = &["namespaces", "labelSelector", "fieldSelector", "limit"];
-const NARROW_CLUSTER: &[&str] = &["labelSelector", "fieldSelector", "limit"];
-
-/// A kind that lives in no namespace has no `namespaces` to narrow with.
-fn narrow_list(_: &JsonObject, result: &Value) -> &'static [&'static str] {
-    let namespaced = result["rows"]
-        .as_array()
-        .and_then(|rows| rows.first())
-        .is_some_and(|row| !row["namespace"].is_null());
-    if namespaced {
-        NARROW_NAMESPACED
-    } else {
-        NARROW_CLUSTER
-    }
-}
-
 /// A tool of the arguments `A` and the result `R`; `context` says whether it
 /// is one of its arguments.
 fn entry<A, R>(
     name: &'static str,
     what: &str,
     context: bool,
-    shape: Shape,
     call: for<'a> fn(&'a Agent, A) -> BoxFuture<'a, Result<R, IpcError>>,
 ) -> Entry
 where
@@ -282,7 +209,6 @@ where
     }
     Entry {
         tool,
-        shape,
         check: |arguments| read::<A>(arguments).map(drop),
         call: Box::new(move |agent, arguments| {
             Box::pin(async move {

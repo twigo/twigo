@@ -493,7 +493,7 @@ async fn a_list_over_the_cap_loses_its_last_items_and_says_how_to_narrow() {
 
 #[tokio::test]
 async fn the_contexts_over_the_cap_lose_their_last_entries_too() {
-    let names: Vec<String> = (0..150).map(|index| long("kind-", index)).collect();
+    let names: Vec<String> = (0..150).map(|index| long("kind-x", index)).collect();
     let world = World::with_contexts(&names).await;
     let client = world.client("mine", Namespaces::All);
     let agent = world.connect(&client.to_string()).await;
@@ -503,7 +503,7 @@ async fn the_contexts_over_the_cap_lose_their_last_entries_too() {
     let contexts = data(&result);
     let kept = contexts["contexts"].as_array().unwrap().len();
     assert!(0 < kept && kept < 152, "{kept}");
-    assert_eq!(contexts["contexts"][0]["name"], long("kind-", 0));
+    assert_eq!(contexts["contexts"][0]["name"], "kind-a");
     assert_eq!(contexts["truncated"]["returned"], kept);
     assert_eq!(contexts["truncated"]["cap"], CAP);
     assert_eq!(narrowing(&contexts["truncated"]), Vec::<&str>::new());

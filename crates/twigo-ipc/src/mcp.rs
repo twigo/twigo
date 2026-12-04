@@ -130,7 +130,8 @@ pub struct ListResult {
     /// time, RFC 3339.
     pub columns: Vec<String>,
     pub rows: Vec<ListRow>,
-    /// Set when the read stopped at the limit with rows left unread.
+    /// Set when the read stopped at the limit with rows left unread, or the
+    /// result's size cap left the last rows out.
     pub truncated: Option<Truncated>,
 }
 
@@ -250,8 +251,8 @@ pub struct EventsArgs {
 pub struct EventsResult {
     pub header: Header,
     pub events: Vec<Event>,
-    /// Set when there were more events than the limit: the older were left
-    /// out.
+    /// Set when there were more events than the limit or the result's size
+    /// cap holds: the older were left out.
     pub truncated: Option<Truncated>,
 }
 

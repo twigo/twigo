@@ -2386,10 +2386,100 @@ async fn the_audit_log_has_a_line_for_each_call_and_each_refused_request_and_no_
                 "tool": "contexts", "outcome": "answered", "items": 3, "masked": 0,
             }),
             on(
-                "open",
+                "open_in_twigo",
                 pod.clone(),
                 json!({"outcome": "answered", "items": 0, "masked": 0}),
             ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
+    const CAP: usize = 40_000;
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let long = |index: usize| format!("s{index:0>6}{}", "x".repeat(230));
+    for index in 0..400 {
+        cluster.fake.put(
+            "",
+            "secrets",
+            Some("a"),
+            json!({
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {"name": long(index), "namespace": "a"},
+                "data": {"password": "aHVudGVyMjI=", "user": "YWRtaW4="},
+            }),
+        );
+    }
+    cluster.fake.put(
+        "",
+        "configmaps",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": "fat", "namespace": "a"},
+            "data": {"note": "y".repeat(50_000)},
+        }),
+    );
+    let agent = core.agent(mine, 1);
+
+    let listed = agent
+        .list(ListArgs {
+            limit: Some(500),
+            ..list("kind-a", "secrets", &[])
+        })
+        .await
+        .unwrap();
+    let size = serde_json::to_string(&listed).unwrap().chars().count();
+    let kept = listed.rows.len();
+    assert!(size <= CAP && 0 < kept && kept < 400, "{size} {kept}");
+    assert_eq!(listed.rows[0].name, long(0));
+    assert_eq!(
+        listed.truncated,
+        Some(Truncated {
+            returned: kept as u32,
+            narrow_with: ["namespaces", "labelSelector", "fieldSelector", "limit"]
+                .map(str::to_owned)
+                .to_vec(),
+            cap: Some(CAP as u32),
+        })
+    );
+    let fat = agent
+        .get(get("configmaps", Some("a"), "fat", &[]))
+        .await
+        .unwrap_err();
+    assert_eq!(fat.code, ErrorCode::McpTooLarge);
+
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let outcomes: Vec<Value> = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .map(|line| {
+            json!([
+                line["tool"],
+                line["outcome"],
+                line["items"],
+                line["masked"],
+                line["code"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            json!(["list", "answered", kept, 2 * kept, null]),
+            json!(["get", "failed", null, null, "mcp.too-large"]),
         ]
     );
 }

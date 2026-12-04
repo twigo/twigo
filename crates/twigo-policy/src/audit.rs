@@ -277,7 +277,9 @@ impl From<&Refused> for Why<'_> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpCall<'a> {
-    pub client: ClientId,
+    /// None for an agent whose launch named no client Twigo could make.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<ClientId>,
     /// What the person named the client; none for a client the grants'
     /// file does not hold.
     #[serde(skip_serializing_if = "Option::is_none")]

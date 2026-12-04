@@ -8,7 +8,8 @@ use std::time::Duration;
 use rmcp::ErrorData as McpError;
 use rmcp::ServerHandler;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, ListToolsResult, PaginatedRequestParams, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ListToolsResult,
+    PaginatedRequestParams, ServerConfig,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -18,7 +19,7 @@ use twigo_log::Repeats;
 use twigo_panic::{Supervisor, contain, reports};
 use twigo_policy::ClientId;
 
-use crate::answer::{answered, failed, invalid, refused};
+use crate::answer::{failed, invalid, refused};
 use crate::limit::Limits;
 use crate::listen::listen;
 use crate::tools::{self, Failure};
@@ -100,17 +101,19 @@ impl Server {
     /// stream ends, in the session `session` of the `twigo mcp` process that
     /// made it, which its other connections share. A client text that is no
     /// client id is served too, and every call of it answers that the agent
-    /// is not connected.
+    /// is not connected, as the audit log records.
     pub async fn serve<S>(self: &Arc<Self>, client: &str, session: u64, stream: S)
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
+        let client = client.parse::<ClientId>().ok();
         let handler = Handler {
             server: Arc::clone(self),
-            agent: client
-                .parse::<ClientId>()
-                .ok()
-                .map(|id| (id, self.core.agent(id, session))),
+            client,
+            agent: match client {
+                Some(id) => self.core.agent(id, session),
+                None => self.core.stranger(session),
+            },
         };
         tracing::debug!(session, "an MCP connection opened");
         let served = contain("mcp connection", async {
@@ -133,7 +136,8 @@ impl Server {
 
 struct Handler {
     server: Arc<Server>,
-    agent: Option<(ClientId, Agent)>,
+    client: Option<ClientId>,
+    agent: Agent,
 }
 
 impl ServerHandler for Handler {
@@ -155,10 +159,13 @@ impl ServerHandler for Handler {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let entry = tools::named(&request.name)?;
-        let Some((client, agent)) = &self.agent else {
+        let Some(client) = self.client else {
+            self.agent
+                .refused(&request.name, ErrorCode::McpNotConnected);
             return Ok(refused(&IpcError::mcp_not_connected()).into());
         };
-        if !self.server.limits.take(*client) {
+        if !self.server.limits.take(client) {
+            self.agent.refused(&request.name, ErrorCode::McpRateLimited);
             return Ok(failed(
                 ErrorCode::McpRateLimited,
                 "too many calls in a short time; wait a moment and call again",
@@ -166,7 +173,7 @@ impl ServerHandler for Handler {
             .into());
         }
         let arguments = request.arguments.unwrap_or_default();
-        let called = contain("mcp call", entry.call(agent, &arguments));
+        let called = contain("mcp call", entry.call(&self.agent, &arguments));
         let called = tokio::select! {
             () = context.ct.cancelled() => {
                 return Err(McpError::internal_error("the agent cancelled this call", None));
@@ -174,8 +181,12 @@ impl ServerHandler for Handler {
             called = called => called,
         };
         match called {
-            Ok(Ok(value)) => Ok(answered(entry, &arguments, value).into()),
-            Ok(Err(Failure::Arguments(message))) => Ok(invalid(&message).into()),
+            Ok(Ok(value)) => Ok(CallToolResult::structured(value).into()),
+            Ok(Err(Failure::Arguments(message))) => {
+                self.agent
+                    .refused(&request.name, ErrorCode::McpInvalidArgument);
+                Ok(invalid(&message).into())
+            }
             Ok(Err(Failure::Core(error))) => Ok(refused(&error).into()),
             Err(_) => Ok(refused(&IpcError::panicked("this call")).into()),
         }

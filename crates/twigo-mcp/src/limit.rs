@@ -1,6 +1,7 @@
 //! How many calls an MCP client makes: a token bucket for each client, held
 //! across its connections, so a loop that calls a tool again at once cannot
-//! turn each call into a request to the cluster and a line of the audit log.
+//! turn each call into a request to the cluster. A call over it is refused,
+//! and its audit line says so.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

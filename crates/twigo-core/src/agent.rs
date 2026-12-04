@@ -2,6 +2,7 @@
 //! own clients, whose gate lets out only what the person's grant on the
 //! context covers, and never waiting for a person.
 
+mod cap;
 mod fields;
 mod kinds;
 mod releases;
@@ -50,10 +51,13 @@ use crate::opening::{Filters, Target};
 const REVIEWS: usize = 8;
 
 /// One MCP client's reads, in one session of its agent's: each call is a
-/// line of the audit log.
+/// line of the audit log, and so is each call the MCP server refuses before
+/// it reaches the core ([`Agent::refused`]). Each answers within the
+/// characters an agent's client takes of one result.
 pub struct Agent {
     core: Arc<Core>,
-    client: ClientId,
+    /// None for an agent whose launch named no client Twigo could make.
+    client: Option<ClientId>,
     session: u64,
 }
 
@@ -79,7 +83,17 @@ impl Core {
     pub fn agent(self: &Arc<Self>, client: ClientId, session: u64) -> Agent {
         Agent {
             core: Arc::clone(self),
-            client,
+            client: Some(client),
+            session,
+        }
+    }
+
+    /// The reads of an agent whose launch named no client Twigo could make,
+    /// in its session `session`: each answers that it is not connected.
+    pub fn stranger(self: &Arc<Self>, session: u64) -> Agent {
+        Agent {
+            core: Arc::clone(self),
+            client: None,
             session,
         }
     }
@@ -216,7 +230,7 @@ impl Agent {
         )];
         let items = |opened: &OpenResult| usize::from(opened.opened);
         self.call(
-            "open",
+            "open_in_twigo",
             Some(&args.context),
             &targets,
             items,
@@ -310,8 +324,28 @@ impl Agent {
         answered
     }
 
+    /// Records a call of `tool` that the MCP server refused with `code`
+    /// before it reached the core: one over the client's rate, one whose
+    /// arguments fit no schema of the tool's, or one of an agent that is not
+    /// connected.
+    pub fn refused(&self, tool: &str, code: ErrorCode) {
+        let held = self.connected(&mut Noted::default()).ok();
+        let label = held.as_ref().map(|(_, client)| client.label());
+        self.core.policy.audit().mcp(&McpCall {
+            client: self.client,
+            label,
+            session: self.session,
+            tool,
+            context: None,
+            cluster: None,
+            mode: None,
+            targets: &[],
+            outcome: McpOutcome::Failed { code },
+        });
+    }
+
     async fn listed_contexts(&self, noted: &mut Noted) -> Result<ContextsResult, IpcError> {
-        let client = self.connected(noted)?;
+        let (_, client) = self.connected(noted)?;
         let catalog = self.core.catalog.contexts().await;
         let env = self.core.proxy_env.borrow().clone();
         let mut seen = HashSet::new();
@@ -332,10 +366,16 @@ impl Agent {
                 }
             })
             .collect();
-        Ok(ContextsResult {
+        let listed = ContextsResult {
             contexts,
             truncated: None,
-        })
+        };
+        cap::first(
+            listed,
+            |read| &mut read.contexts,
+            |read| &mut read.truncated,
+            &[],
+        )
     }
 
     async fn listed(&self, args: &ListArgs, noted: &mut Noted) -> Result<ListResult, IpcError> {
@@ -350,17 +390,19 @@ impl Agent {
                 return Err(invalid("Helm releases take no selector"));
             }
             let (rows, cut) = self.releases(&reach, &scopes, limit).await?;
-            return Ok(ListResult {
+            let listed = ListResult {
                 header: reach.header,
                 kind: resource.name(),
                 columns: releases::COLUMNS.map(str::to_owned).to_vec(),
                 rows,
-                truncated: cut.then(|| Truncated {
-                    returned: limit as u32,
-                    narrow_with: vec!["namespaces".to_owned()],
-                    cap: None,
-                }),
-            });
+                truncated: cut.then(|| limited(limit, &["namespaces"])),
+            };
+            return cap::first(
+                listed,
+                |listed| &mut listed.rows,
+                |listed| &mut listed.truncated,
+                &["namespaces", "limit"],
+            );
         }
         let selectors = Selectors {
             field: args.field_selector.clone(),
@@ -373,13 +415,14 @@ impl Agent {
             selectors: &selectors,
             limit,
         };
+        let mut masks = Vec::new();
         let (columns, rows, cut) = if secrets(&resource) {
             let mut decoder = ObjectDecoder::new();
             let (objects, cut) = self.items(&listing, Format::Object, &mut decoder).await?;
             let mut rows = Vec::with_capacity(objects.len());
             for object in objects {
                 let (shown, masked) = twigo_redact::for_agent(parsed(&object)?);
-                noted.masked += masked;
+                masks.push(masked);
                 let shown = object_of(shown);
                 rows.push((object.meta, object.cells, Some(shown)));
             }
@@ -413,7 +456,8 @@ impl Agent {
                 object,
             })
             .collect();
-        Ok(ListResult {
+        let narrow_with = narrowing(resource.namespaced);
+        let listed = ListResult {
             header: reach.header,
             kind: resource.name(),
             columns: shown
@@ -421,12 +465,16 @@ impl Agent {
                 .map(|&index| columns[index].name.to_string())
                 .collect(),
             rows,
-            truncated: cut.then(|| Truncated {
-                returned: limit as u32,
-                narrow_with: narrowing(resource.namespaced),
-                cap: None,
-            }),
-        })
+            truncated: cut.then(|| limited(limit, narrow_with)),
+        };
+        let listed = cap::first(
+            listed,
+            |listed| &mut listed.rows,
+            |listed| &mut listed.truncated,
+            &[narrow_with, &["limit"]].concat(),
+        )?;
+        noted.masked = masks.iter().take(listed.rows.len()).sum();
+        Ok(listed)
     }
 
     /// The first `listing.limit` items of its scopes, one after another, read
@@ -493,10 +541,11 @@ impl Agent {
                 "the server answered with no object",
             ));
         };
-        Ok(GetResult {
+        let got = GetResult {
             header: reach.header,
             object,
-        })
+        };
+        cap::whole(got, &["fields"])
     }
 
     async fn described(
@@ -523,10 +572,11 @@ impl Agent {
         let facts = facts(&reach.clients, twigo_describe::needs(&json)).await;
         let printed = objects::printed(&columns, &object.cells);
         let overview = objects::overview(&json, &printed, &events, &facts);
-        Ok(DescribeResult {
+        let described = DescribeResult {
             header: reach.header,
             overview: object_of(overview),
-        })
+        };
+        cap::whole(described, &[])
     }
 
     async fn events_read(
@@ -554,12 +604,12 @@ impl Agent {
                     )
                 })?;
                 let selector = objects::events_selector(&parsed(&object)?, uid);
-                (scope, Some(selector), Vec::new())
+                (scope, Some(selector), &[][..])
             }
             (None, None, Some(namespace)) => (
                 Scope::Namespace(namespace.clone()),
                 None,
-                vec!["kind".to_owned(), "name".to_owned()],
+                &["kind", "name"][..],
             ),
             _ => {
                 return Err(invalid(
@@ -578,15 +628,17 @@ impl Agent {
         events.sort_by_cached_key(|event| twigo_describe::newness(&event.event));
         let cut = events.len() > limit;
         events.truncate(limit);
-        Ok(EventsResult {
+        let read = EventsResult {
             header: reach.header,
             events,
-            truncated: cut.then_some(Truncated {
-                returned: limit as u32,
-                narrow_with,
-                cap: None,
-            }),
-        })
+            truncated: cut.then(|| limited(limit, narrow_with)),
+        };
+        cap::first(
+            read,
+            |read| &mut read.events,
+            |read| &mut read.truncated,
+            &[narrow_with, &["limit"]].concat(),
+        )
     }
 
     async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<OpenResult, IpcError> {
@@ -657,7 +709,7 @@ impl Agent {
             limit,
         };
         let read = logs::read_once(&reach.clients, ask).await?;
-        Ok(LogsResult {
+        cap::newest(LogsResult {
             header: reach.header,
             entries: read
                 .entries
@@ -708,7 +760,7 @@ impl Agent {
         let schema: Map<String, Value> =
             serde_json::from_str(&schema).expect("a JSON Schema the core made is an object");
         let node = schema::node(&schema, args.path.as_deref())?;
-        Ok(SchemaResult {
+        let read = SchemaResult {
             header: reach.header,
             kind: resource.name(),
             api_version: if resource.group.is_empty() {
@@ -721,7 +773,8 @@ impl Agent {
             definition: node.definition,
             description: node.description,
             fields: node.fields,
-        })
+        };
+        cap::whole(read, &["path"])
     }
 
     async fn reviewed(
@@ -784,7 +837,7 @@ impl Agent {
             .buffered(REVIEWS)
             .collect()
             .await;
-        Ok(AccessResult {
+        let reviewed = AccessResult {
             header: reach.header,
             checks: args
                 .checks
@@ -793,18 +846,19 @@ impl Agent {
                 .zip(answers)
                 .map(|(check, answer)| AccessAnswer { check, answer })
                 .collect(),
-        })
+        };
+        cap::whole(reviewed, &["checks"])
     }
 
     /// This client as the grants' file holds it, else the refusal every
     /// call of a client the person did not connect gets.
-    fn connected(&self, noted: &mut Noted) -> Result<twigo_policy::Client, IpcError> {
-        let clients = self.core.policy.clients().ok();
-        let client = clients
-            .and_then(|mut clients| clients.remove(&self.client))
+    fn connected(&self, noted: &mut Noted) -> Result<(ClientId, twigo_policy::Client), IpcError> {
+        let held = self.client.zip(self.core.policy.clients().ok());
+        let (id, client) = held
+            .and_then(|(id, mut clients)| Some((id, clients.remove(&id)?)))
             .ok_or_else(IpcError::mcp_not_connected)?;
         noted.label = Some(client.label().to_owned());
-        Ok(client)
+        Ok((id, client))
     }
 
     /// `context` with this client's grant on it and its clients, which
@@ -818,11 +872,11 @@ impl Agent {
         target: &str,
         noted: &mut Noted,
     ) -> Result<Reach, IpcError> {
-        let client = self.connected(noted)?;
+        let (id, client) = self.connected(noted)?;
         let access = self.core.policy.access(context);
         noted.mode = Some(access.mode);
         let no_grant = || {
-            self.core.agent_asked(self.client, context);
+            self.core.agent_asked(id, context);
             no_grant(context, &access, RequestClass::Read, verb, target)
         };
         let Some(grant) = client.contexts().get(context).cloned() else {
@@ -833,7 +887,7 @@ impl Agent {
             .clients(context)
             .await
             .map_err(|error| IpcError::from(&error))?
-            .actor(Actor::Mcp(self.client));
+            .actor(Actor::Mcp(id));
         let cluster = clients.cluster().digest();
         noted.cluster = Some(cluster);
         if grant.cluster() != cluster {
@@ -1174,13 +1228,21 @@ fn object_of(value: impl Serialize) -> Map<String, Value> {
 }
 
 /// The arguments that narrow a read of a kind.
-fn narrowing(namespaced: bool) -> Vec<String> {
-    let namespaces = namespaced.then_some("namespaces");
-    namespaces
-        .into_iter()
-        .chain(["labelSelector", "fieldSelector"])
-        .map(str::to_owned)
-        .collect()
+fn narrowing(namespaced: bool) -> &'static [&'static str] {
+    if namespaced {
+        &["namespaces", "labelSelector", "fieldSelector"]
+    } else {
+        &["labelSelector", "fieldSelector"]
+    }
+}
+
+/// What a read that stopped at its `limit` with items left says.
+fn limited(limit: usize, narrow_with: &[&str]) -> Truncated {
+    Truncated {
+        returned: limit as u32,
+        narrow_with: narrow_with.iter().map(|&name| name.to_owned()).collect(),
+        cap: None,
+    }
 }
 
 /// A row's cell as JSON: an age as when the object was made, RFC 3339.

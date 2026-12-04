@@ -296,11 +296,19 @@ impl World {
     }
 
     pub fn audited(&self, client: ClientId) -> Vec<Value> {
+        self.mcp_lines()
+            .into_iter()
+            .filter(|line| line["client"] == json!(client))
+            .collect()
+    }
+
+    /// The `mcp` lines of the audit log, of every client.
+    pub fn mcp_lines(&self) -> Vec<Value> {
         std::fs::read_to_string(self.data.path().join("audit.jsonl"))
             .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .filter(|line| line["event"] == "mcp" && line["client"] == json!(client))
+            .filter(|line| line["event"] == "mcp")
             .collect()
     }
 
