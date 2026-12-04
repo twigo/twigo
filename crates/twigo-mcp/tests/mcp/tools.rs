@@ -8,7 +8,7 @@ use twigo_panic::inject;
 use crate::world::{Agent, World, call, data, invalid, refusal, text};
 
 const CAP: usize = 40_000;
-const NOT_CONNECTED: &str = "this agent is not connected to Twigo; connect it in Twigo's settings";
+const NOT_CONNECTED: &str = "this agent is not connected to Twigo; connect it with Connect an Agent… on Twigo's Agents page";
 
 fn only(namespaces: &[&str]) -> Namespaces {
     Namespaces::Only(namespaces.iter().map(|&n| n.to_owned()).collect())

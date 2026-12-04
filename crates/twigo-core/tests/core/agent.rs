@@ -642,7 +642,7 @@ async fn a_client_the_grants_do_not_hold_is_refused_by_every_read() {
         assert_eq!(refused.code, ErrorCode::McpNotConnected);
         assert_eq!(
             refused.message,
-            "this agent is not connected to Twigo; connect it in Twigo's settings"
+            "this agent is not connected to Twigo; connect it with Connect an Agent… on Twigo's Agents page"
         );
     }
     assert!(cluster.sent().is_empty());

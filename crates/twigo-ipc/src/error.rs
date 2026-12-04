@@ -52,7 +52,7 @@ impl IpcError {
     pub fn mcp_not_connected() -> Self {
         Self::new(
             ErrorCode::McpNotConnected,
-            "this agent is not connected to Twigo; connect it in Twigo's settings",
+            "this agent is not connected to Twigo; connect it with Connect an Agent… on Twigo's Agents page",
         )
     }
 
