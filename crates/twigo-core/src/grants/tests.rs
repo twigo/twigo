@@ -563,6 +563,10 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
     let none = open(&core, client, pod("a")).await.unwrap();
     assert!(!none.opened);
     assert_eq!(none.message, "no Twigo window is open");
+    windows.open("unheard");
+    assert!(!open(&core, client, pod("a")).await.unwrap().opened);
+    assert!(core.spaces_list().is_empty(), "no space opened");
+    windows.end("unheard");
 
     let main = windows.open("main");
     let side = windows.open("side");

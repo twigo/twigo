@@ -633,14 +633,13 @@ impl<E> Followers<E> {
         told
     }
 
-    /// Tells `event` to the follower of one page that lasts, and drops each
-    /// follower that says its page is gone; whether one was told.
-    pub(crate) fn tell_one(&mut self, event: &E) -> bool
-    where
-        E: Clone,
-    {
-        let pages: Vec<WindowId> = self.by_page.keys().cloned().collect();
-        pages.iter().any(|window| self.tell(window, event.clone()))
+    /// The pages that last and have a follower.
+    pub(crate) fn pages(&self) -> Vec<WindowId> {
+        self.by_page
+            .keys()
+            .filter(|window| !window.ended())
+            .cloned()
+            .collect()
     }
 
     /// Tells the follower of every page that lasts.

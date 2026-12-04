@@ -152,13 +152,28 @@ impl Agents {
         self.state().asks.retain(|(asking, _), _| *asking != client);
     }
 
-    /// Tells the page of `first`, else one other page, to open `address`, an
-    /// editor of `space`; whether a page was told.
-    pub(crate) fn open(&self, first: Option<&WindowId>, space: Space, address: String) -> bool {
-        let event = AgentEvent::Open { space, address };
+    /// Tells the page of `first`, else one other page, to open what
+    /// `opened` makes: the space it opens and the address of an editor in
+    /// it; whether a page was told. With no page following, `opened` never
+    /// runs.
+    pub(crate) fn open(
+        &self,
+        first: Option<&WindowId>,
+        opened: impl FnOnce() -> (Space, String),
+    ) -> bool {
         let mut state = self.state();
-        first.is_some_and(|first| state.followers.tell(first, event.clone()))
-            || state.followers.tell_one(&event)
+        let mut pages = state.followers.pages();
+        if let Some(at) = pages.iter().position(|page| Some(page) == first) {
+            pages.swap(0, at);
+        }
+        if pages.is_empty() {
+            return false;
+        }
+        let (space, address) = opened();
+        let event = AgentEvent::Open { space, address };
+        pages
+            .iter()
+            .any(|page| state.followers.tell(page, event.clone()))
     }
 
     /// Tells every page that the clients or their grants changed.
