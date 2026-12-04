@@ -707,7 +707,11 @@ impl Agent {
                 &outside.target(),
             ));
         }
-        let opened = self.core.show(&args.context, &target).await?;
+        let label = noted
+            .label
+            .as_deref()
+            .expect("reach notes the client's label");
+        let opened = self.core.show(&args.context, &target, label).await?;
         let message = if opened {
             "opened"
         } else {

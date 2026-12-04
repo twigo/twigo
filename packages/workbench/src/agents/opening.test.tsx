@@ -47,12 +47,13 @@ async function mounted() {
   });
   await act(() => workbench.agents.watch());
   render(<WorkbenchView workbench={workbench} />);
-  const open = (id: string, address: string) => {
+  const open = (id: string, address: string, label = "Claude Code") => {
     act(() => {
       fake.stream("agents_watch").push({
         event: "open",
         space: space(id),
         address,
+        label,
       });
     });
   };
@@ -80,7 +81,7 @@ function elsewhere() {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
 }
 
-const entry = () => screen.queryByRole("button", { name: /^An agent opened / });
+const entry = () => screen.queryByRole("button", { name: / opened / });
 
 test("while the window has the focus, an open in the active space adds a tab behind the person's and moves neither it nor the keys", async () => {
   const { workbench, open } = await mounted();
@@ -210,7 +211,7 @@ test("an open of a space whose context the catalog lacks moves nothing, tells th
 test("an open while the window has the focus is a quiet entry at the status bar's right, named by its words, its tooltip where Show goes", async () => {
   const { open } = await mounted();
   open("dev", "twigo://dev/note/web");
-  const button = screen.getByRole("button", { name: "An agent opened web" });
+  const button = screen.getByRole("button", { name: "Claude Code opened web" });
   expect(button.title).toBe("Show web");
   expect(button.className).toContain("text-quiet");
   const bar = screen.getByRole("contentinfo");
@@ -221,7 +222,7 @@ test("Show goes there as the person's own open does, the keys included, and the 
   const { workbench, open, focused } = await mounted();
   await keysIn(workbench, "twigo://prod-eu/note/mine");
   open("prod-eu", "twigo://prod-eu/note/web");
-  const button = screen.getByRole("button", { name: "An agent opened web" });
+  const button = screen.getByRole("button", { name: "Claude Code opened web" });
   act(() => {
     button.focus();
   });
@@ -231,7 +232,9 @@ test("Show goes there as the person's own open does, the keys included, and the 
   expect(document.activeElement).not.toBe(button);
   expect(entry()).toBeNull();
   open("dev", "twigo://dev/note/api");
-  fireEvent.click(screen.getByRole("button", { name: "An agent opened api" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Claude Code opened api" }),
+  );
   expect(workbench.spaces.active?.id).toBe("dev");
   await screen.findByText("body of twigo://dev/note/api");
   expect(workbench.editors.active).toBe("twigo://dev/note/api");
@@ -267,12 +270,12 @@ test("the newest open is the entry, and it goes ten minutes after it", async () 
   act(() => {
     vi.advanceTimersByTime(OPENED_LASTS_MS - 1000);
   });
-  open("staging", "twigo://staging/note/api");
+  open("staging", "twigo://staging/note/api", "Cursor");
   expect(
     screen
-      .getAllByRole("button", { name: /^An agent opened / })
+      .getAllByRole("button", { name: / opened / })
       .map((button) => button.textContent),
-  ).toEqual(["An agent opened api"]);
+  ).toEqual(["Cursor opened api"]);
   act(() => {
     vi.advanceTimersByTime(OPENED_LASTS_MS - 1000);
   });

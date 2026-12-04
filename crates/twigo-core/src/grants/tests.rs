@@ -533,11 +533,15 @@ fn pod(namespace: &str) -> OpenArgs {
     opening(OpenView::Object, "pods", Some(namespace), Some("p"))
 }
 
-fn opened(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<(String, String)> {
+fn opened(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<(String, String, String)> {
     heard(events)
         .into_iter()
         .filter_map(|event| match event {
-            AgentEvent::Open { space, address } => Some((space.id, address)),
+            AgentEvent::Open {
+                space,
+                address,
+                label,
+            } => Some((space.id, address, label)),
             _ => None,
         })
         .collect()
@@ -595,13 +599,19 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         } else {
             (&mut on_main, &mut on_side)
         };
-        assert_eq!(opened(to), [("kind-a".to_owned(), address.clone())]);
+        assert_eq!(
+            opened(to),
+            [("kind-a".to_owned(), address.clone(), "an agent".to_owned())]
+        );
         assert!(heard(not).is_empty());
     }
     windows.end("main");
     let answer = open(&core, client, pod("a")).await.unwrap();
     assert!(answer.opened);
-    assert_eq!(opened(&mut on_side), [("kind-a".to_owned(), address)]);
+    assert_eq!(
+        opened(&mut on_side),
+        [("kind-a".to_owned(), address, "an agent".to_owned())]
+    );
 
     let outside = open(&core, client, pod("b")).await.unwrap_err();
     let read_outside = read(&core, client, "kind-a", "/api/v1/namespaces/b/pods/p").await;
@@ -701,7 +711,7 @@ async fn an_agent_opens_a_kind_by_any_name_kubectl_takes_it_by_and_nothing_by_an
         let address = format!("twigo://kind-a/{address}");
         assert_eq!(
             opened(&mut events),
-            [("kind-a".to_owned(), address)],
+            [("kind-a".to_owned(), address, "an agent".to_owned())],
             "{what}"
         );
     }

@@ -69,16 +69,22 @@ pub struct Filters {
 }
 
 impl Core {
-    /// Shows `target` of `context` in Twigo's window, in the context's space,
-    /// which it opens if the person has none: in the page that had the focus
-    /// last, else in one other page; whether a page heard it. With no page to
-    /// hear it nothing changes, no space opened.
+    /// Shows `target` of `context` in Twigo's window for the agent of the
+    /// client the person named `label`, in the context's space, which it
+    /// opens if the person has none: in the page that had the focus last,
+    /// else in one other page; whether a page heard it. With no page to hear
+    /// it nothing changes, no space opened.
     /// [`crate::Agent::open`] checks first that the agent's grant covers what
     /// the editor reads.
-    pub(crate) async fn show(&self, context: &str, target: &Target) -> Result<bool, IpcError> {
+    pub(crate) async fn show(
+        &self,
+        context: &str,
+        target: &Target,
+        label: &str,
+    ) -> Result<bool, IpcError> {
         self.listed(context).await?;
         let focused = self.pages.focused();
-        Ok(self.agents.open(focused.as_ref(), || {
+        Ok(self.agents.open(focused.as_ref(), label, || {
             let space = self.state.open_space(context);
             let address = target.address(&space.id);
             (space, address)

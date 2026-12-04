@@ -27,6 +27,7 @@ test("an agent's open asks for the person's attention once each time and never t
       event: "open",
       space: space("dev"),
       address: "twigo://dev/list/v1/pods",
+      label: "Claude Code",
     });
   };
   workbench.editors.register({

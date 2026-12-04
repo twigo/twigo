@@ -176,7 +176,7 @@ export class Workbench {
       (error) => {
         this.report(error);
       },
-      (space, address) => this.agentOpens.open(space, address),
+      (space, address, label) => this.agentOpens.open(space, address, label),
     );
   }
 

@@ -83,7 +83,11 @@ export class Agents {
     private readonly backend: Backend,
     private readonly operations: Pick<Operations, "run">,
     private readonly report: (error: unknown) => void,
-    private readonly show: (space: Space, address: string) => boolean,
+    private readonly show: (
+      space: Space,
+      address: string,
+      label: string,
+    ) => boolean,
   ) {}
 
   get clients(): readonly McpClient[] {
@@ -272,9 +276,13 @@ export class Agents {
     this.#drop(key);
   }
 
-  #opened({ space, address }: Extract<AgentEvent, { event: "open" }>): void {
+  #opened({
+    space,
+    address,
+    label,
+  }: Extract<AgentEvent, { event: "open" }>): void {
     try {
-      if (!this.show(space, address)) return;
+      if (!this.show(space, address, label)) return;
     } catch (error) {
       this.report(error);
       return;

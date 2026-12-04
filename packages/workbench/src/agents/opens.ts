@@ -10,6 +10,8 @@ export const OPENED_LASTS_MS = 10 * 60 * 1000;
 export interface Opened {
   readonly space: Space;
   readonly uri: string;
+  /** What the person named the agent's client. */
+  readonly label: string;
 }
 
 /**
@@ -43,8 +45,8 @@ export class AgentOpens {
     return this.#told;
   }
 
-  /** Opens `uri` of `space`; whether it did, which it does not for a space whose context the catalog lacks. */
-  open(space: Space, uri: string): boolean {
+  /** Opens `uri` of `space` for the agent the person named `label`; whether it did, which it does not for a space whose context the catalog lacks. */
+  open(space: Space, uri: string, label: string): boolean {
     const lacking = this.spaces.lacking(space);
     if (lacking !== undefined) {
       this.report(
@@ -58,7 +60,7 @@ export class AgentOpens {
     if (document.hasFocus()) {
       this.editors.add(uri);
       this.spaces.add(space);
-      this.#tell({ space, uri });
+      this.#tell({ space, uri, label });
     } else {
       this.spaces.show(space);
       this.editors.open(uri, { preserveFocus: true });

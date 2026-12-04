@@ -165,11 +165,12 @@ impl Agents {
 
     /// Tells the page of `first`, else one other page, to open what
     /// `opened` makes: the space it opens and the address of an editor in
-    /// it; whether a page was told. With no page following, `opened` never
-    /// runs.
+    /// it, for the client the person named `label`; whether a page was told.
+    /// With no page following, `opened` never runs.
     pub(crate) fn open(
         &self,
         first: Option<&WindowId>,
+        label: &str,
         opened: impl FnOnce() -> (Space, String),
     ) -> bool {
         let mut state = self.state();
@@ -181,7 +182,11 @@ impl Agents {
             return false;
         }
         let (space, address) = opened();
-        let event = AgentEvent::Open { space, address };
+        let event = AgentEvent::Open {
+            space,
+            address,
+            label: label.to_owned(),
+        };
         pages
             .iter()
             .any(|page| state.followers.tell(page, event.clone()))

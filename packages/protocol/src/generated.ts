@@ -35,7 +35,7 @@ title: string, objects: Array<ObjectRef>, };
 /**
  * What a page hears of the agents connected to Twigo.
  */
-export type AgentEvent = { "event": "asked", client: string, label: string, context: string, at: number, } | { "event": "changed" } | { "event": "dismissed", client: string, context: string, } | { "event": "open", space: Space, address: string, };
+export type AgentEvent = { "event": "asked", client: string, label: string, context: string, at: number, } | { "event": "changed" } | { "event": "dismissed", client: string, context: string, } | { "event": "open", space: Space, address: string, label: string, };
 
 export type AnsiColor = "black" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan" | "white" | "brightBlack" | "brightRed" | "brightGreen" | "brightYellow" | "brightBlue" | "brightMagenta" | "brightCyan" | "brightWhite";
 

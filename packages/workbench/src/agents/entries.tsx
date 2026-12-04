@@ -40,7 +40,7 @@ export function useOpenedEntries(): readonly StatusEntry[] {
   return [
     {
       id: "opened",
-      text: openedText(title),
+      text: openedText(told.label, title),
       icon: Bot,
       quiet: true,
       tooltip: `Show ${provider.tooltip?.(url) ?? title}`,

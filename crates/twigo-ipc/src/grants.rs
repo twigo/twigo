@@ -137,8 +137,13 @@ pub enum AgentEvent {
     /// The person answered the ask of the client `client` for `context` with
     /// Not now on a page, so every page puts it away.
     Dismissed { client: String, context: String },
-    /// An agent opened `address`, an editor of `space`, the space of the
-    /// context it read, which Twigo found or opened: told to the page that
-    /// had the focus last, else to one other page.
-    Open { space: Space, address: String },
+    /// The agent of the client the person named `label` opened `address`, an
+    /// editor of `space`, the space of the context it read, which Twigo found
+    /// or opened: told to the page that had the focus last, else to one other
+    /// page.
+    Open {
+        space: Space,
+        address: String,
+        label: String,
+    },
 }

@@ -35,6 +35,7 @@ async function keysInPods() {
         event: "open",
         space: space(id),
         address,
+        label: "Claude Code",
       });
     });
     await settle(4);

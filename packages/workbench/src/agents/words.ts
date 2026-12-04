@@ -68,6 +68,6 @@ export function asksTooltip(asks: readonly Ask[]): string {
   return `${text}: ${asks.map(askLine).join("; ")}`;
 }
 
-export function openedText(title: string): string {
-  return `An agent opened ${title}`;
+export function openedText(label: string, title: string): string {
+  return `${label} opened ${title}`;
 }
