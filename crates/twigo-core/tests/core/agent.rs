@@ -1779,6 +1779,47 @@ async fn a_call_refused_for_no_grant_tells_a_following_page_once() {
 }
 
 #[tokio::test]
+async fn a_page_hears_of_a_grant_that_moved_before_its_ask_and_of_each_use_a_call_wrote() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let elsewhere = ClusterDigest::of("anywhere");
+    steward
+        .give(mine, "kind-b", elsewhere, Namespaces::All, false)
+        .unwrap();
+    cluster.pod("a", "p");
+    let window = windows.open("main");
+    let (send, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    core.follow_agents(&window, move |event| send.send(event).is_ok());
+    let mut told = || {
+        std::iter::from_fn(|| heard.try_recv().ok())
+            .map(|event| match event {
+                AgentEvent::Changed => "changed".to_owned(),
+                AgentEvent::Asked { context, .. } => format!("asked {context}"),
+                other => format!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let agent = core.agent(mine, 1);
+
+    agent.list(list("kind-a", "pods", &[])).await.unwrap();
+    assert_eq!(told(), ["changed"], "its first use");
+    agent.list(list("kind-a", "pods", &[])).await.unwrap();
+    assert!(told().is_empty(), "no use written within a minute");
+    for _ in 0..2 {
+        let refused = agent.list(list("kind-b", "pods", &[])).await.unwrap_err();
+        assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
+    }
+    assert_eq!(told(), ["changed", "asked kind-b"]);
+}
+
+#[tokio::test]
 async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

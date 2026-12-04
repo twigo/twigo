@@ -61,18 +61,21 @@ pub struct Agent {
     session: u64,
 }
 
-/// What a call's audit line says that the call learns as it runs.
+/// What a call's audit line says that the call learns as it runs, and the
+/// last use of the grant it reached, as it reached it.
 #[derive(Default)]
 struct Noted {
     label: Option<String>,
     mode: Option<Mode>,
     cluster: Option<ClusterDigest>,
     masked: usize,
+    used: Option<Option<Timestamp>>,
 }
 
 /// A call's audit line, written as the call ends, whatever ends it: one
 /// whose future is dropped first, as when its agent cancels the request,
-/// keeps the outcome it starts with.
+/// keeps the outcome it starts with. The pages then hear of a use of the
+/// grant the call reached that its requests wrote.
 struct Line<'a> {
     agent: &'a Agent,
     tool: &'a str,
@@ -95,6 +98,11 @@ impl Drop for Line<'_> {
             targets: self.targets,
             outcome: self.outcome,
         });
+        if let (Some(client), Some(context), Some(before)) =
+            (self.agent.client, self.context, self.noted.used)
+        {
+            self.agent.core.agent_used(client, context, before);
+        }
     }
 }
 
@@ -922,12 +930,12 @@ impl Agent {
         self.core.listed(context).await?;
         let access = self.core.policy.access(context);
         noted.mode = Some(access.mode);
-        let no_grant = || {
-            self.core.agent_asked(id, context);
+        let no_grant = |moved| {
+            self.core.agent_asked(id, context, moved);
             no_grant(context, &access, RequestClass::Read, verb, target)
         };
         let Some(grant) = client.contexts().get(context).cloned() else {
-            return Err(no_grant());
+            return Err(no_grant(false));
         };
         let clients = self
             .core
@@ -938,8 +946,9 @@ impl Agent {
         let cluster = clients.cluster().digest();
         noted.cluster = Some(cluster);
         if grant.cluster() != cluster {
-            return Err(no_grant());
+            return Err(no_grant(true));
         }
+        noted.used = Some(grant.used());
         Ok(Reach {
             header: Header {
                 context: context.to_owned(),

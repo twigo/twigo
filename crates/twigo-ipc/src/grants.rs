@@ -129,8 +129,10 @@ pub enum AgentEvent {
         context: String,
         at: i64,
     },
-    /// A client was made or forgotten, or a grant given or withdrawn, so what
-    /// `mcp_clients` answers may have changed.
+    /// A client was made or forgotten, a grant given or withdrawn, a call
+    /// found a grant whose context moved to another cluster, told before
+    /// that call's ask, or a call's requests wrote a grant's last use, so
+    /// what `mcp_clients` answers may have changed.
     Changed,
     /// An agent opened `address`, an editor of `space`, the space of the
     /// context it read, which Twigo found or opened: told to the page that

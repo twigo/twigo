@@ -1,8 +1,8 @@
 //! What the pages hear of the agents connected to Twigo (ARCHITECTURE 6.4):
 //! an agent that asked to read a context it has no grant on, which a page
-//! offers to grant, each change of the clients and their grants, so that a
-//! page's list of them reads them again, and what an agent opens in Twigo's
-//! window.
+//! offers to grant, each change of the clients and their grants, their
+//! last uses among them, so that a page's list of them reads them again,
+//! and what an agent opens in Twigo's window.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -102,8 +102,11 @@ impl Agents {
 
     /// Tells every page that the client `client`, named `label`, asked to
     /// read `context`, unless they heard so less than a minute ago, and
-    /// keeps the ask for the pages that follow later.
-    pub(crate) fn asked(&self, client: ClientId, label: &str, context: &str) {
+    /// keeps the ask for the pages that follow later. Where its grant there
+    /// `moved` to another cluster, the pages hear first that the clients
+    /// changed, so that a page reads the grant's state before it weighs the
+    /// ask.
+    pub(crate) fn asked(&self, client: ClientId, label: &str, context: &str, moved: bool) {
         let now = Instant::now();
         let mut state = self.state();
         state.expire(now);
@@ -125,6 +128,9 @@ impl Agents {
                 waits: true,
             },
         );
+        if moved {
+            state.followers.tell_all(&AgentEvent::Changed);
+        }
         state.followers.tell_all(&AgentEvent::Asked {
             client: client.to_string(),
             label: label.to_owned(),
@@ -176,7 +182,8 @@ impl Agents {
             .any(|page| state.followers.tell(page, event.clone()))
     }
 
-    /// Tells every page that the clients or their grants changed.
+    /// Tells every page that the clients or their grants changed, a grant's
+    /// last use included.
     pub(crate) fn changed(&self) {
         self.state().followers.tell_all(&AgentEvent::Changed);
     }

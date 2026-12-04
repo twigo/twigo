@@ -71,6 +71,10 @@ export class Agents {
   #asks: readonly Ask[] = [];
   readonly #expiries = new Map<string, ReturnType<typeof setTimeout>>();
   #reads = 0;
+  /** Reads of the clients under way. */
+  #reading = 0;
+  /** Asks told while the clients were being read: the core tells a change of them before an ask that depends on it, so each is weighed once the reads under way have landed. */
+  #weighing: readonly Ask[] = [];
   #menuOpen = false;
   #sheet: Sheet | undefined;
   #connecting: Connecting | undefined;
@@ -123,6 +127,16 @@ export class Agents {
 
   /** Reads the clients again; the answer of an older read never replaces a newer one. */
   async refresh(): Promise<void> {
+    this.#reading += 1;
+    try {
+      await this.#read();
+    } finally {
+      this.#reading -= 1;
+      if (this.#reading === 0) this.#weigh();
+    }
+  }
+
+  async #read(): Promise<void> {
     const read = ++this.#reads;
     let clients: readonly McpClient[];
     let unreadable: ErrorLike | undefined;
@@ -256,8 +270,26 @@ export class Agents {
     context,
     at,
   }: Extract<AgentEvent, { event: "asked" }>) {
-    if (this.#holds(client, context)) return;
     const ask: Ask = { client, label, context, at };
+    if (this.#reading > 0) {
+      const key = askKey(ask);
+      this.#weighing = [
+        ...this.#weighing.filter((other) => askKey(other) !== key),
+        ask,
+      ];
+      return;
+    }
+    this.#keep(ask);
+  }
+
+  #weigh(): void {
+    const weighing = this.#weighing;
+    this.#weighing = [];
+    for (const ask of weighing) this.#keep(ask);
+  }
+
+  #keep(ask: Ask): void {
+    if (this.#holds(ask.client, ask.context)) return;
     const key = askKey(ask);
     clearTimeout(this.#expiries.get(key));
     this.#expiries.set(
