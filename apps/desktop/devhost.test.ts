@@ -131,7 +131,7 @@ test("it runs the host from the repository's root with the token, the page's one
   expect(args).toEqual(["run", "-q", "-p", "twigo-devhost", "--"]);
   expect(cwd).toBe("/repo");
   expect(env.TWIGO_DEVHOST_TOKEN).toMatch(/^[0-9a-f]{64}$/);
-  expect(env.TWIGO_DEVHOST_ORIGINS).toBe("http://127.0.0.1:1431");
+  expect(env.TWIGO_DEVHOST_ORIGIN).toBe("http://127.0.0.1:1431");
   expect(env.TWIGO_KUBECONFIG).toBe("/kind.yaml");
 });
 

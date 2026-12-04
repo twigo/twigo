@@ -1,5 +1,5 @@
-//! Who may open a page: a browser on this machine, at one of the page's
-//! origins, that offers the run's token. Browsers send `Origin` on every
+//! Who may open a page: a browser on this machine, at the page's origin,
+//! that offers the run's token. Browsers send `Origin` on every
 //! WebSocket handshake and apply no CORS to it, so without the check any site
 //! the person visits could open a page with the UI's authority, a local shell
 //! among it; the token keeps out other users of this machine and other pages
@@ -23,17 +23,17 @@ const TOKEN: &str = "token.";
 /// the token.
 pub struct Gate {
     token: String,
-    origins: Vec<String>,
+    origin: String,
     host: String,
 }
 
 impl Gate {
-    /// The gate of a listener on 127.0.0.1:`port` for a page at one of
-    /// `origins` that offers `token`.
-    pub fn new(token: String, origins: Vec<String>, port: u16) -> Self {
+    /// The gate of a listener on 127.0.0.1:`port` for a page at `origin` that
+    /// offers `token`.
+    pub fn new(token: String, origin: String, port: u16) -> Self {
         Self {
             token,
-            origins,
+            origin,
             host: format!("127.0.0.1:{port}"),
         }
     }
@@ -45,7 +45,7 @@ impl Gate {
             return Err("its Host is not this listener");
         }
         let origin = headers.get(ORIGIN).and_then(|origin| origin.to_str().ok());
-        if !origin.is_some_and(|origin| self.origins.iter().any(|ours| origin == ours)) {
+        if origin != Some(self.origin.as_str()) {
             return Err("its Origin is not the page's");
         }
         let offered: Vec<&str> = headers

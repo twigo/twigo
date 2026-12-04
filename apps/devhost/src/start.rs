@@ -1,5 +1,5 @@
 //! What the host needs before it starts: the kubeconfig, the token, the
-//! page's origins and the seed, if any, from its environment, and the
+//! page's origin and the seed, if any, from its environment, and the
 //! keyboard layout from its arguments.
 
 use std::ffi::OsString;
@@ -40,8 +40,8 @@ const KUBECONFIG: &str = "TWIGO_KUBECONFIG";
 /// What the page offers as the protocol `token.<token>`, made by whoever
 /// starts the host.
 const TOKEN: &str = "TWIGO_DEVHOST_TOKEN";
-/// The exact origins of the page, comma-separated.
-const ORIGINS: &str = "TWIGO_DEVHOST_ORIGINS";
+/// The exact origin of the page.
+const ORIGIN: &str = "TWIGO_DEVHOST_ORIGIN";
 /// A directory whose tree the host copies into its own before the core reads
 /// the files there.
 pub(crate) const SEED: &str = "TWIGO_DEVHOST_SEED";
@@ -52,7 +52,7 @@ pub struct Config {
     pub layout: KeyboardLayout,
     pub seed: Option<PathBuf>,
     token: String,
-    origins: Vec<String>,
+    origin: String,
 }
 
 impl Config {
@@ -64,21 +64,21 @@ impl Config {
     ) -> Result<Self, String> {
         let layout = layout(args)?;
         let read = |name: &str| var(name).filter(|value| !value.is_empty());
-        let (kubeconfig, token, origins) = (read(KUBECONFIG), read(TOKEN), read(ORIGINS));
+        let (kubeconfig, token, origin) = (read(KUBECONFIG), read(TOKEN), read(ORIGIN));
         let seed = read(SEED).map(PathBuf::from);
         let missing: Vec<&str> = [
             (KUBECONFIG, kubeconfig.is_none()),
             (TOKEN, token.is_none()),
-            (ORIGINS, origins.is_none()),
+            (ORIGIN, origin.is_none()),
         ]
         .into_iter()
         .filter_map(|(name, missing)| missing.then_some(name))
         .collect();
-        let (Some(kubeconfig), Some(token), Some(origins)) = (kubeconfig, token, origins) else {
+        let (Some(kubeconfig), Some(token), Some(origin)) = (kubeconfig, token, origin) else {
             return Err(format!(
                 "twigo-devhost cannot start without {}: {KUBECONFIG} names a kubeconfig whose \
                  kind-* and kwok-* contexts it serves, {TOKEN} is 64 hex characters the page \
-                 offers, and {ORIGINS} the page's origins, comma-separated",
+                 offers, and {ORIGIN} the page's origin",
                 missing.join(", ")
             ));
         };
@@ -87,27 +87,21 @@ impl Config {
             .ok()
             .filter(|token| token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()))
             .ok_or_else(|| format!("{TOKEN} is not 64 hex characters"))?;
-        let origins = origins
-            .to_str()
-            .ok_or_else(|| format!("{ORIGINS} is not text"))?
-            .split(',')
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        if origins.iter().any(String::is_empty) {
-            return Err(format!("{ORIGINS} names an empty origin"));
-        }
+        let origin = origin
+            .into_string()
+            .map_err(|_| format!("{ORIGIN} is not text"))?;
         Ok(Self {
             kubeconfig: kubeconfig.into(),
             layout,
             seed,
             token,
-            origins,
+            origin,
         })
     }
 
     /// The gate of a listener on `port`.
     pub fn gate(&self, port: u16) -> Gate {
-        Gate::new(self.token.clone(), self.origins.clone(), port)
+        Gate::new(self.token.clone(), self.origin.clone(), port)
     }
 }
 
@@ -152,7 +146,7 @@ mod tests {
         vec![
             (KUBECONFIG, "/tmp/kind.yaml"),
             (TOKEN, GOOD),
-            (ORIGINS, "http://localhost:1431,http://127.0.0.1:1431"),
+            (ORIGIN, "http://127.0.0.1:1431"),
         ]
     }
 
@@ -166,10 +160,7 @@ mod tests {
         assert_eq!(config.kubeconfig, PathBuf::from("/tmp/kind.yaml"));
         assert_eq!(config.layout.id, "com.apple.keylayout.US");
         assert_eq!(config.token, GOOD);
-        assert_eq!(
-            config.origins,
-            ["http://localhost:1431", "http://127.0.0.1:1431"]
-        );
+        assert_eq!(config.origin, "http://127.0.0.1:1431");
         let dvorak = read(&["--layout", "dvorak"], &all()).unwrap();
         assert_eq!(dvorak.layout.id, "com.apple.keylayout.Dvorak");
     }
@@ -199,7 +190,7 @@ mod tests {
         }
         let none = refusal(&[], &[]);
         assert!(
-            none.contains(&format!("{KUBECONFIG}, {TOKEN}, {ORIGINS}")),
+            none.contains(&format!("{KUBECONFIG}, {TOKEN}, {ORIGIN}")),
             "{none}"
         );
     }
@@ -216,10 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn it_refuses_an_empty_origin_an_unknown_layout_and_any_other_argument() {
-        let mut vars = all();
-        vars[2] = (ORIGINS, "http://localhost:1431,");
-        assert!(refusal(&[], &vars).contains(ORIGINS));
+    fn it_refuses_an_unknown_layout_and_any_other_argument() {
         for args in [&["--layout", "qwertz"][..], &["--layout"], &["--port", "1"]] {
             let refused = refusal(args, &all());
             assert!(

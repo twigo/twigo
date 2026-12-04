@@ -45,7 +45,7 @@ async fn served_by(dir: &Path, core: Arc<Core>, windows: Windows, host: Arc<dyn 
         .await
         .unwrap();
     let port = listener.local_addr().unwrap().port();
-    let gate = Gate::new(TOKEN.to_owned(), vec![ORIGIN.to_owned()], port);
+    let gate = Gate::new(TOKEN.to_owned(), ORIGIN.to_owned(), port);
     let fatal = Fatal::default();
     tokio::spawn(serve(listener, gate, windows, table, {
         let fatal = Arc::clone(&fatal);

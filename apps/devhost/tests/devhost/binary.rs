@@ -72,7 +72,7 @@ impl Running {
             .env("TMPDIR", dir.join("tmp"))
             .env("TWIGO_KUBECONFIG", dir.join("kubeconfig"))
             .env("TWIGO_DEVHOST_TOKEN", TOKEN)
-            .env("TWIGO_DEVHOST_ORIGINS", ORIGIN)
+            .env("TWIGO_DEVHOST_ORIGIN", ORIGIN)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
@@ -193,7 +193,7 @@ fn it_refuses_to_start_without_its_variables_and_says_which() {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("TWIGO_KUBECONFIG, TWIGO_DEVHOST_TOKEN, TWIGO_DEVHOST_ORIGINS"),
+        stderr.contains("TWIGO_KUBECONFIG, TWIGO_DEVHOST_TOKEN, TWIGO_DEVHOST_ORIGIN"),
         "{stderr}"
     );
 }

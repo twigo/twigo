@@ -129,7 +129,7 @@ export function twigoHost({
           env: {
             ...process.env,
             TWIGO_DEVHOST_TOKEN: token,
-            TWIGO_DEVHOST_ORIGINS: `http://${HOST}:${String(port)}`,
+            TWIGO_DEVHOST_ORIGIN: `http://${HOST}:${String(port)}`,
           },
           stdio: ["pipe", "pipe", "pipe"],
         },

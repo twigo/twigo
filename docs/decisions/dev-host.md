@@ -24,7 +24,7 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   - A reload is a new connection and a new page.
 - The envelope:
   - it listens on 127.0.0.1 only, at a port the OS picks;
-  - the handshake is refused with 403 unless `Host` is `127.0.0.1` or `localhost` at that port, `Origin` is one of the page's origins, and the page offers the run's token, 32 random bytes in hex, in `Sec-WebSocket-Protocol`, compared in constant time;
+  - the handshake is refused with 403 unless `Host` is `127.0.0.1` or `localhost` at that port, `Origin` is the page's origin, and the page offers the run's token, 32 random bytes in hex, in `Sec-WebSocket-Protocol`, compared in constant time;
   - only the `kind-*` and `kwok-*` contexts of the one kubeconfig in `TWIGO_KUBECONFIG` are served;
   - state, log and cache live in a directory made for the run and removed at its end.
 - The wire:
@@ -66,7 +66,7 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
 - A headless binary, rather than a feature of the app, gives:
   - no window to place, no focus taken while someone works, no display needed in CI;
   - a build of the host alone;
-  - no listener, token or origin list that a release could switch on by mistake.
+  - no listener, token or origin check that a release could switch on by mistake.
 - What it gives up: the OS's keyboard layout, which needs the main thread and a display, and native dialogs.
 - Browsers send `Origin` on a WebSocket handshake and apply no CORS to it.
   Without the origin check, any site the person visited could open a page with the UI's authority, a local shell among it.
