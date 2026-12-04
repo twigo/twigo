@@ -1721,6 +1721,109 @@ async fn an_mcp_client_reads_only_what_its_grant_on_the_context_and_its_cluster_
     }
 }
 
+/// A read the core makes for an MCP client with the UI's clients, and what
+/// each of [`grants`] lets through in every mode; a refusal's reason.
+fn core_reads_table() -> Vec<(&'static str, Method, &'static str, [Answer; 3], BlockReason)> {
+    let get = Method::GET;
+    vec![
+        (
+            "a Secret",
+            get.clone(),
+            "/api/v1/namespaces/a/secrets/s",
+            EVERY_GRANT,
+            BlockReason::NoGrant,
+        ),
+        (
+            "Secrets",
+            get.clone(),
+            SECRETS,
+            EVERY_GRANT,
+            BlockReason::NoGrant,
+        ),
+        (
+            "Helm's release Secrets",
+            get.clone(),
+            "/api/v1/namespaces/a/secrets?labelSelector=owner%3Dhelm",
+            EVERY_GRANT,
+            BlockReason::NoGrant,
+        ),
+        (
+            "a Secret in another namespace",
+            get.clone(),
+            "/api/v1/namespaces/b/secrets/s",
+            ALL_NAMESPACES,
+            BlockReason::NoGrant,
+        ),
+        (
+            "the Secrets of every namespace",
+            get.clone(),
+            "/api/v1/secrets",
+            ALL_NAMESPACES,
+            BlockReason::NoGrant,
+        ),
+        (
+            "a pod's logs",
+            get.clone(),
+            "/api/v1/namespaces/a/pods/p/log",
+            LOGS,
+            BlockReason::NoGrant,
+        ),
+        ("pods", get, PODS, EVERY_GRANT, BlockReason::NoGrant),
+        (
+            "a dry run of a Secret",
+            Method::PATCH,
+            "/api/v1/namespaces/a/secrets/s?dryRun=All",
+            NO_GRANT,
+            BlockReason::Agent,
+        ),
+        (
+            "a write of a Secret",
+            Method::PUT,
+            "/api/v1/namespaces/a/secrets/s",
+            NO_GRANT,
+            BlockReason::Agent,
+        ),
+    ]
+}
+
+#[test]
+fn a_grant_covers_the_core_s_reads_for_an_mcp_client_as_reads_of_its_cluster() {
+    let cluster = ClusterDigest::of("https://127.0.0.1:6443 trusting a CA");
+    let moved = ClusterDigest::of("https://127.0.0.1:6443 trusting another CA");
+    for (what, method, uri, answers, refused) in core_reads_table() {
+        let attributes =
+            Attributes::of(&Request::builder().method(method).uri(uri).body(()).unwrap());
+        for ((grant, namespaces, logs), answer) in grants().into_iter().zip(answers) {
+            for column in COLUMNS {
+                let policy = column.policy();
+                let steward = Steward::of(&policy);
+                let mine = steward.make_client("mine").unwrap();
+                let stranger = steward.make_client("a stranger").unwrap();
+                steward
+                    .give(mine, "c", cluster, namespaces.clone(), logs)
+                    .unwrap();
+                let what = format!("{what} under {grant} in {column:?}");
+                let reason = |client, context, cluster| {
+                    policy
+                        .authorize_for(client, context, cluster, &attributes)
+                        .err()
+                        .map(|blocked| blocked.reason)
+                };
+                let wanted = (answer == Block).then_some(refused);
+                assert_eq!(reason(mine, "c", cluster), wanted, "{what}");
+                for (client, context, cluster, named) in [
+                    (stranger, "c", cluster, "for another client"),
+                    (mine, "d", cluster, "on another context"),
+                    (mine, "c", moved, "on a moved cluster"),
+                ] {
+                    let got = reason(client, context, cluster);
+                    assert_eq!(got, Some(refused), "{what} {named}");
+                }
+            }
+        }
+    }
+}
+
 /// The approvals a terminal's request may carry through the policy proxy,
 /// in the order of [`Approved::answers`].
 const APPROVALS: [&str; 7] = [

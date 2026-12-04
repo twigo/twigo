@@ -12,6 +12,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
     Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource, Namespaces,
+    RequestClass,
 };
 
 use crate::audit::{By, Entry, GrantChange, Granted};
@@ -572,6 +573,34 @@ impl Policy {
     ) -> Result<(), Box<Blocked>> {
         let access = self.access(context);
         self.decide(context, access, attributes, actor, None, || false)
+            .map(|_| ())
+    }
+
+    /// Whether the MCP client `client`'s grant on `context`, of clients that
+    /// reach `cluster`, covers a read the core makes for it with the UI's
+    /// clients, refused as the client's own read would be. A read of
+    /// Secrets counts as any other read, as the core builds what the client
+    /// sees of them, which its own clients may never read; anything else
+    /// is decided as the client's own request.
+    pub fn authorize_for(
+        &self,
+        client: ClientId,
+        context: &str,
+        cluster: ClusterDigest,
+        attributes: &Attributes,
+    ) -> Result<(), Box<Blocked>> {
+        let reads = matches!(attributes.verb.as_str(), "get" | "list" | "watch");
+        let class = match attributes.class {
+            RequestClass::SecretRead if reads => RequestClass::Read,
+            class => class,
+        };
+        let read = Attributes {
+            class,
+            ..attributes.clone()
+        };
+        let access = self.access(context);
+        let actor = Actor::Mcp(client);
+        self.decide(context, access, &read, actor, Some(cluster), || false)
             .map(|_| ())
     }
 
