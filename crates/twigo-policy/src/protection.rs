@@ -126,18 +126,10 @@ impl Kept {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let json = json(choices);
-        let Err(error) = crate::write_private(path, &json) else {
-            return Ok(());
-        };
-        // The save's last step, the directory's fsync, comes after the
-        // rename, so a failed save may have put the file in place.
-        if std::fs::read(path).is_ok_and(|held| held == json) {
-            tracing::warn!(path = %path.display(), %error, "the save of the person's protection failed, but the file holds what it wrote");
-            return Ok(());
-        }
-        tracing::error!(path = %path.display(), %error, "could not save the person's protection");
-        Err(Refused::Unsaved(self.file(), error.kind()))
+        crate::private::keep(path, &json(choices)).map_err(|error| {
+            tracing::error!(path = %path.display(), %error, "could not save the person's protection");
+            Refused::Unsaved(self.file(), error.kind())
+        })
     }
 
     pub(crate) fn file(&self) -> String {
