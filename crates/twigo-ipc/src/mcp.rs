@@ -45,6 +45,8 @@ pub struct ContextsArgs {}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ContextsResult {
     pub contexts: Vec<ContextEntry>,
+    /// Set when the result's size cap left the last contexts out.
+    pub truncated: Option<Truncated>,
 }
 
 /// One context, as `contexts` lists it.
@@ -147,14 +149,17 @@ pub struct ListRow {
     pub object: Option<Map<String, Value>>,
 }
 
-/// What a read the limit cut returned, and how to narrow it.
+/// What a read the limit or the size cap cut returned, and how to narrow it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Truncated {
-    /// How many it returned: the limit.
+    /// How many it returned: the limit, or fewer where the cap cut it.
     pub returned: u32,
     /// The arguments that narrow the read to fewer.
     pub narrow_with: Vec<String>,
+    /// The most characters a result holds, when it cut this one: fewer came
+    /// back than the limit asked for.
+    pub cap: Option<u32>,
 }
 
 /// The arguments of `get`.
@@ -352,6 +357,10 @@ pub enum LogBound {
     /// More entries passed than `limit` keeps, the oldest dropped: narrow
     /// with a time, `level` or `filter`, or raise `limit`.
     Limit,
+    /// The result was over the characters an agent's client takes of one
+    /// result, and Twigo dropped its oldest entries: narrow with a time,
+    /// `level`, `filter` or `container`.
+    Cap,
 }
 
 /// The arguments of `schema`.

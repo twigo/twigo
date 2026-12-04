@@ -36,7 +36,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "test-util")]
-pub use capture::{Captured, capture};
+pub use capture::{Captured, capture, capture_at};
 pub use facts::Facts;
 pub use panic::{install_hook, panic_location};
 pub use repeats::Repeats;

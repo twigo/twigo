@@ -12,7 +12,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 shlex.workspace = true
@@ -21,11 +20,30 @@ twigo-ipc.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 dirs.workspace = true
+futures.workspace = true
 libc.workspace = true
 nix.workspace = true
-tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt", "time"] }
+rmcp.workspace = true
+schemars.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt", "sync", "time"] }
 tracing.workspace = true
+twigo-core.workspace = true
+twigo-log.workspace = true
+twigo-panic.workspace = true
+twigo-policy.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+kube.workspace = true
+rmcp = { workspace = true, features = ["client"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true
+twigo-cache = { workspace = true, features = ["test-util"] }
+twigo-core = { workspace = true, features = ["test-util"] }
+twigo-kube = { workspace = true, features = ["test-util"] }
+twigo-log = { workspace = true, features = ["test-util"] }
+twigo-panic = { workspace = true, features = ["inject"] }
+twigo-policy = { workspace = true, features = ["test-util"] }

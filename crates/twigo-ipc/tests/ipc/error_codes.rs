@@ -237,6 +237,8 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (KeyboardNotFound, "keyboard.not-found", NotFound),
     (McpNotConnected, "mcp.not-connected", Permissions),
     (McpInvalidArgument, "mcp.invalid-argument", InvalidInput),
+    (McpTooLarge, "mcp.too-large", InvalidInput),
+    (McpRateLimited, "mcp.rate-limited", Unavailable),
     (KindUnknown, "kind.unknown", NotFound),
     (KindAmbiguous, "kind.ambiguous", InvalidInput),
 ];

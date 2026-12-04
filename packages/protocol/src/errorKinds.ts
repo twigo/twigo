@@ -156,6 +156,8 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "keyboard.not-found": "notFound",
   "mcp.not-connected": "permissions",
   "mcp.invalid-argument": "invalidInput",
+  "mcp.too-large": "invalidInput",
+  "mcp.rate-limited": "unavailable",
   "kind.unknown": "notFound",
   "kind.ambiguous": "invalidInput",
 };

@@ -1815,6 +1815,7 @@ async fn events_come_newest_first_from_where_the_grant_reads() {
         Some(Truncated {
             returned: 2,
             narrow_with: vec!["kind".to_owned(), "name".to_owned()],
+            cap: None,
         })
     );
     cluster.sent();

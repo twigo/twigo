@@ -221,8 +221,11 @@ pub async fn read_once(clients: &Clients, ask: Once) -> Result<Read, IpcError> {
         Some(Since::At(at)) => asks.since_time = Some(at),
         None => {}
     }
-    let fetched: Vec<Fetched> = stream::iter(&reads)
-        .map(|wanted| fetch(clients, &target.namespace, wanted, &asks, &spec))
+    let mut fetches = Vec::with_capacity(reads.len());
+    for wanted in &reads {
+        fetches.push(fetch(clients, &target.namespace, wanted, &asks, &spec));
+    }
+    let fetched: Vec<Fetched> = stream::iter(fetches)
         .buffered(PARALLEL)
         .try_collect()
         .await?;

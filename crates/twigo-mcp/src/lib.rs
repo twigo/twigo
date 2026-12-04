@@ -4,17 +4,27 @@
 
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+#[cfg(unix)]
+mod answer;
 mod client;
 #[cfg(unix)]
 mod directory;
 mod endpoint;
 #[cfg(unix)]
+mod limit;
+#[cfg(unix)]
 mod listen;
+#[cfg(unix)]
+mod open;
 #[cfg(unix)]
 mod preamble;
 #[cfg(unix)]
+mod server;
+#[cfg(unix)]
 mod shim;
 mod snippets;
+#[cfg(unix)]
+mod tools;
 
 pub use client::{ClientText, InvalidClient, MODE, client_argument};
 #[cfg(unix)]
@@ -22,6 +32,8 @@ pub use directory::DirectoryError;
 pub use endpoint::{EndpointError, endpoint};
 #[cfg(unix)]
 pub use listen::{Connection, ListenError, Listener, listen};
+#[cfg(unix)]
+pub use server::Server;
 #[cfg(unix)]
 pub use shim::{ShimError, pipe_stdio, run};
 pub use snippets::snippets;

@@ -328,7 +328,10 @@ impl Agent {
                 }
             })
             .collect();
-        Ok(ContextsResult { contexts })
+        Ok(ContextsResult {
+            contexts,
+            truncated: None,
+        })
     }
 
     async fn listed(&self, args: &ListArgs, noted: &mut Noted) -> Result<ListResult, IpcError> {
@@ -351,6 +354,7 @@ impl Agent {
                 truncated: cut.then(|| Truncated {
                     returned: limit as u32,
                     narrow_with: vec!["namespaces".to_owned()],
+                    cap: None,
                 }),
             });
         }
@@ -416,6 +420,7 @@ impl Agent {
             truncated: cut.then(|| Truncated {
                 returned: limit as u32,
                 narrow_with: narrowing(resource.namespaced),
+                cap: None,
             }),
         })
     }
@@ -574,6 +579,7 @@ impl Agent {
             truncated: cut.then_some(Truncated {
                 returned: limit as u32,
                 narrow_with,
+                cap: None,
             }),
         })
     }
@@ -768,12 +774,7 @@ impl Agent {
         let clients = self.core.policy.clients().ok();
         let client = clients
             .and_then(|mut clients| clients.remove(&self.client))
-            .ok_or_else(|| {
-                IpcError::new(
-                    ErrorCode::McpNotConnected,
-                    "this agent is not connected to Twigo; connect it in Twigo's settings",
-                )
-            })?;
+            .ok_or_else(IpcError::mcp_not_connected)?;
         noted.label = Some(client.label().to_owned());
         Ok(client)
     }

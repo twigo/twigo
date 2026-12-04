@@ -47,6 +47,15 @@ impl IpcError {
         )
     }
 
+    /// What every call of an MCP client gets that the grants' file does not
+    /// hold.
+    pub fn mcp_not_connected() -> Self {
+        Self::new(
+            ErrorCode::McpNotConnected,
+            "this agent is not connected to Twigo; connect it in Twigo's settings",
+        )
+    }
+
     pub fn with_server(mut self, server: ServerStatus) -> Self {
         self.server = Some(server);
         self
@@ -365,6 +374,11 @@ error_codes! {
     McpNotConnected = "mcp.not-connected", Permissions;
     /// An MCP client's arguments contradict themselves or what they name.
     McpInvalidArgument = "mcp.invalid-argument", InvalidInput;
+    /// One object that an MCP client's read returned is over the size cap of
+    /// a result, which only fewer of its fields make smaller.
+    McpTooLarge = "mcp.too-large", InvalidInput;
+    /// An MCP client made more calls than Twigo answers in the time.
+    McpRateLimited = "mcp.rate-limited", Unavailable;
     /// A kind's name that nothing the context serves answers to.
     KindUnknown = "kind.unknown", NotFound;
     /// A kind's name that more than one group serves, none of them the core.
