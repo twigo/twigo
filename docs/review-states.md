@@ -3,8 +3,12 @@
 Design reviews and UI checkpoints run in the browser mode on the real core against kind, with kwok for 5,000 pods ([decision](decisions/dev-host.md), [ARCHITECTURE 4.9](ARCHITECTURE.md#49-design-language-d8)).
 A state the base cluster does not show is reached by one of the recipes below, never by a recorded or scripted page.
 
-Each recipe was run on 2026-12-03 and 2026-12-04 on kind 1.37.0 as `bench/cluster.sh` makes it (kwok 0.8.0, metrics-server 0.9.1), with the page in Google Chrome 158 headless, driven by Playwright 1.65.2 (`channel: "chrome"`), and the state seen as the recipe says.
-A recipe that was not run says so in place, and [the last section](#states-no-recipe-reaches) lists the states none reaches.
+The recipes were first run on 2026-12-03 and 2026-12-04 on kind 1.37.0 as `bench/cluster.sh` makes it (kwok 0.8.0, metrics-server 0.9.1), with the page in Google Chrome 158 headless, driven by Playwright 1.65.2 (`channel: "chrome"`), before the host's and the page's start-up changes.
+On 2026-12-04 these were run again at `e2465216`, on a new kind 1.37.0, with the page in Chromium 159.0.8154.6 headless (`channel: "chromium"`): each command and undo from a shell that held only `env.sh`, and the page's text compared with the recipe's.
+They are the base's live kubeconfig watch, 5,000 pods, a list still loading, a list connecting, every recipe under Refused and unreachable, Stale and reconnecting, Credential plugins (all but the cases it marks), Modes, an approval from a terminal (`Deny` only), Metrics (forbidden and absent), A panic (`list settle` and `unlock expiry`), and the page without a token, with a wrong one and after the host ends.
+After each of them a list of the cluster's objects and of the kubeconfig copy's contexts, users and clusters was the base's.
+Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day on this head.
+[The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
 
@@ -17,23 +21,27 @@ kubectl --kubeconfig $kubeconfig apply -f apps/desktop/smoke/fixtures.yaml
 ```
 
 The fixtures are the smoke's: in `twigo-smoke` a Deployment `ticker` whose container has a shell, a Pod `web` whose container (CoreDNS) has none, a Service `web` and two ConfigMaps, `settings` and `corefile`.
-The 5,000 pods are the Deployment `bench` in the namespace `bench`; with the cluster's own and the fixtures' the list counted 5,033 on the fresh cluster of 2026-12-03, and 5,034 once metrics-server ran two pods during a redeploy.
+The 5,000 pods are the Deployment `bench` in the namespace `bench`; with the cluster's own and the fixtures' the home counts 5,033 pods on the fresh cluster (2026-12-04), and 5,034 while a second metrics-server pod runs, as it does after a redeploy of it.
 
 The host serves one kubeconfig, and a recipe changes a copy of it, so that `$kubeconfig` stays the cluster's admin:
 
 ```sh
-k() { kubectl --kubeconfig "$kubeconfig" "$@"; }
 export TWIGO_KUBECONFIG=$TWIGO_BENCH_DIR/work.kubeconfig
 cp $kubeconfig $TWIGO_KUBECONFIG
-w() { kubectl --kubeconfig "$TWIGO_KUBECONFIG" "$@"; }
-base=kind-twigo-$name
-server=$(w config view --raw -o jsonpath="{.clusters[?(@.name=='$base')].cluster.server}")
+cat > $TWIGO_BENCH_DIR/env.sh <<EOF
+export TWIGO_BENCH_DIR=$TWIGO_BENCH_DIR TWIGO_KUBECONFIG=$TWIGO_KUBECONFIG
+name=$name kubeconfig=$kubeconfig base=kind-twigo-$name
+k() { kubectl --kubeconfig "\$kubeconfig" "\$@"; }
+w() { kubectl --kubeconfig "\$TWIGO_KUBECONFIG" "\$@"; }
+server=\$(w config view --raw -o jsonpath="{.clusters[?(@.name=='\$base')].cluster.server}")
+EOF
+. $TWIGO_BENCH_DIR/env.sh
 k create namespace review-rbac
 pnpm --filter @twigo/desktop browser
 ```
 
 The last command prints the page's URL: open it in Chrome, or drive it with Playwright as `apps/desktop/smoke/app.ts` does.
-The commands that follow run in another shell with the same variables.
+The commands that follow run in another shell, which starts with `. $TWIGO_BENCH_DIR/env.sh`: it holds the variables and the functions `k` and `w` above, and the first shell's `echo $TWIGO_BENCH_DIR` names the directory.
 `review-rbac` is where the recipes make the service accounts they need.
 
 - **The host watches its kubeconfig.**
@@ -43,8 +51,10 @@ The commands that follow run in another shell with the same variables.
   A fresh run opens the first context in alphabetical order, not the kubeconfig's current one: open the one a recipe names from "Open a space".
 - **Every run is a first start for the credential plugins.**
   The trust file lives in the run's directory, which the host removes at its end.
-- **Vite reloads the page once** when it first optimizes a dependency of the editor or the terminal (`optimized dependencies changed. reloading`, 2026-12-03, a cold `node_modules/.vite`).
-  A terminal opened before the reload ends with the old page; open it again.
+- **Vite does not reload the page** when an editor or a terminal first opens: with `apps/desktop/node_modules/.vite` removed, the page loaded once through a Deployment's YAML editor and a terminal, and Vite logged no `optimized dependencies changed` (2026-12-04).
+- **A page without the host's token** says `Twigo could not start`, `This page was opened without the development host's token, which the URL carries after its #`, and `internal.ipc`.
+  A page with a wrong token, or one opened at `http://localhost:1431` while the host takes the origin `http://127.0.0.1:1431` (its `Origin` is not the page's, `gate.rs`), says `The development host refused this page, or is not running: …` and `window.gone`; the console logs a handshake that failed with `403`.
+  A page the host ends, by SIGTERM to its process, says `The development host closed. Start it again with … and open the URL it prints.` and `window.gone` (2026-12-04, Chromium).
 - **Both themes** are the OS's setting in Chrome and `colorScheme` in Playwright.
 - **Undo** is the last line of a recipe.
   The cluster is left as the base once it has run.
@@ -56,12 +66,12 @@ When the reviews are done: stop the command (SIGTERM to its pid, which removes t
 ### 5,000 pods
 
 Open a space on `$base`, then quick access (`⌘P`) with `:pods`.
-The home shows Pods 5,034 (2026-12-04) and the status bar `5,034 pods`; CPU and Memory carry the usage that `bench/pods.sh` gives each pod through kwok's annotations, which metrics-server reads.
+The home shows Pods 5,033 (2026-12-04) and the status bar `5,033 pods`; CPU and Memory carry the usage that `bench/pods.sh` gives each pod through kwok's annotations, which metrics-server reads.
 `:pods bench` narrows it to the Deployment's 5,000: the namespace chip `bench`, the header `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`, the status bar `5,000 pods`.
 
 ### A list still loading
 
-A relay that lets the API server's answers through at 100 KB/s holds the first list of 5,034 pods open for about 8 s.
+A relay that lets the API server's answers through at 100 KB/s holds the first list of 5,033 pods open for about 9 s.
 
 ```sh
 cat > $TWIGO_BENCH_DIR/slow.mjs <<'EOF'
@@ -93,7 +103,7 @@ w config set-context kind-slow --cluster=slow --user=$base
 ```
 
 Open a space on `kind-slow` and `:pods`, as a new run: a space whose list was loaded before does not load again.
-The status bar says `Connecting…`, then `Loading · 1,078` at 1 s and `Loading · 3,650` at 5 s, with skeleton rows in the list, and the rows and `5,034 pods` at 8 s (polled every second, 2026-12-04).
+The status bar says `Connecting…`, then `Loading · 2,625` at 1 s and `Loading · 3,709` at 5 s, with skeleton rows in the list, and the rows and `5,033 pods` at 9 s (polled every second from the list's opening, 2026-12-04; a second run showed `Loading · 2,620` at 1 s).
 Undo: `kill $relay; w config delete-context kind-slow; w config delete-cluster slow`.
 
 ### A list connecting: `Connecting · unreachable`, `Connecting · timed out`
@@ -105,7 +115,7 @@ docker pause twigo-$name-control-plane
 ```
 
 Open `:services` (any kind the page has not listed).
-The status bar says `Connecting…`, then `Connecting · unreachable` at 45 s and `Connecting · timed out` at 90 s (polled every 3 s, 2026-12-04).
+The status bar says `Connecting…`, then `Connecting · unreachable` and `Connecting · timed out`: first seen 42 s and 72 s after the list opened (polled every 3 s, so each is a moment within 3 s; the pause came 1 to 2 s before the list opened; run once on the head, 2026-12-04).
 The list shows the same line over no rows.
 Undo: `docker unpause twigo-$name-control-plane`.
 
@@ -133,7 +143,7 @@ w config set-credentials nobody --token=$(k -n review-rbac create token nobody -
 w config set-context kind-forbidden --cluster=$base --user=nobody
 ```
 
-Undo: `w config delete-context kind-forbidden`.
+Undo: `w config delete-context kind-forbidden; w config delete-user nobody; k -n review-rbac delete serviceaccount nobody`.
 
 ### Unauthorized
 
@@ -142,7 +152,7 @@ w config set-credentials unauthorized --token=not-a-token
 w config set-context kind-unauthorized --cluster=$base --user=unauthorized
 ```
 
-Undo: `w config delete-context kind-unauthorized`.
+Undo: `w config delete-context kind-unauthorized; w config delete-user unauthorized`.
 
 ### A wrong CA
 
@@ -185,9 +195,9 @@ The API server stops answering without closing its connections, so nothing break
 docker pause twigo-$name-control-plane
 ```
 
-By 45 s the status bar says `No updates · reconnecting · connection lost` (polled every 3 s, so the first moment is not measured), the 5,033 rows stay (the cluster of 2026-12-03), and CPU and Memory turn to dashes with an info mark in their headers.
-By 90 s the cause is `timed out`.
-Undo: `docker unpause twigo-$name-control-plane`; the label and the dashes are gone 3 s later.
+The status bar says `No updates · reconnecting · connection lost` first seen 42 s after the pause, and `No updates · reconnecting · timed out` first seen 72 s after it (polled every 3 s; run once on the head, 2026-12-04).
+The 5,033 rows stay, and CPU and Memory turn to dashes whose headers say `metrics-server does not answer, so there are no CPU or memory figures.`
+Undo: `docker unpause twigo-$name-control-plane`; the label was gone 1 s later (polled every 1 s; the dashes were not checked).
 `docker stop` instead of `pause`, which refuses the connection at once, was not run.
 
 ## Credential plugins
@@ -247,7 +257,7 @@ Stop the run and start it again, so that it is a first start.
   The panel does not open by itself: click `Sign-in failed` in the status bar.
   It says `Could not sign in to kind-plugin-failed`, the same error, `Run aws sso login in a terminal, then try again.`, the plugin's output, `Close` and `Try again`.
 
-Undo: `for mode in ok devicecode browser failed; do w config delete-context kind-plugin-$mode; w config delete-user plugin-$mode; done`, stop the run (it ends a plugin still waiting), `rm -r $plugins`, `k delete clusterrolebinding review-admin`.
+Undo: `for mode in ok devicecode browser failed; do w config delete-context kind-plugin-$mode; w config delete-user plugin-$mode; done`, stop the run (it ends a plugin still waiting), `rm -r $plugins`, `k delete clusterrolebinding review-admin; k -n review-rbac delete serviceaccount admin`.
 
 ## Modes
 
@@ -284,7 +294,7 @@ The chip's popover has Mode, Type and, on a locked context, `Unlock for 15 minut
 A person's choice there goes to `protection.json` in the run's directory (`"environments": {"kind-twigo-review": "development"}` after the answer in [Shells](#shells), 2026-12-04) and lasts until the run ends.
 The Scale on `kind-staging` is not confirmed in the recipe, so nothing changes in the cluster.
 Choosing Read-write in the popover of `kind-ro` asks `Make kind-ro read-write?`, says `It sets aside the read-only its kubeconfig sets.`, and wants `Type kind-ro to confirm` before `Make read-write` (`Cancel` or `Esc` leaves the chip `Read-only`, 2026-12-04): the friction of setting a lock aside.
-Undo: `for c in staging prod ro; do w config delete-context kind-$c; done`.
+Undo, once [the approval recipe](#an-approval-from-a-terminal) is done with `kind-staging`: `for c in staging prod ro; do w config delete-context kind-$c; done`.
 
 ## An approval from a terminal
 
@@ -414,7 +424,7 @@ w config set-context kind-viewer --cluster=$base --user=viewer
 ```
 
 Open `kind-viewer` and `:pods twigo-smoke`: the CPU and Memory headers say `You may not read metrics here, so there are no CPU or memory figures.`, the cells are dashes, and so are an object's vitals with the same sentence.
-Undo: `w config delete-context kind-viewer; w config delete-user viewer; k delete clusterrolebinding review-viewer; k delete clusterrole review-nometrics`.
+Undo: `w config delete-context kind-viewer; w config delete-user viewer; k delete clusterrolebinding review-viewer; k delete clusterrole review-nometrics; k -n review-rbac delete serviceaccount viewer`.
 
 - **Absent.**
   Remove the Metrics API's registration:
@@ -424,7 +434,17 @@ k delete apiservice v1beta1.metrics.k8s.io
 ```
 
 Open `$base` as a new run, `:pods twigo-smoke`: the list has no CPU and Memory columns, and an object's vitals say `No figures yet: the Metrics API has not answered, or is absent.`
-Undo: `k apply -f $TWIGO_BENCH_DIR/$name/metrics-server.yaml` and `k wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io`.
+Undo: register the APIService again from the manifest `bench/cluster.sh` applied, and nothing else of it:
+
+```sh
+python3 - $TWIGO_BENCH_DIR/$name/metrics-server.yaml <<'EOF' | k apply -f -
+import sys
+print(*[doc for doc in open(sys.argv[1]).read().split("\n---\n") if "kind: APIService" in doc])
+EOF
+k wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io
+```
+
+Applying the whole manifest again would reset the Deployment's arguments, which drops the `--kubelet-insecure-tls` that `bench/cluster.sh` patched in: the new pod cannot scrape the nodes, the old one stays, and the home counts 5,034 pods (2026-12-04).
 
 ## A panic
 
@@ -437,7 +457,9 @@ TWIGO_DEVHOST_FEATURES=inject TWIGO_PANIC="list settle" pnpm --filter @twigo/des
 Cargo builds the host with the feature before it starts.
 Every list ends on `Twigo hit an internal error`, `This view stopped.`, `internal.panic`, `Reopen` and `Report…`; the home's counts say the same, and the status bar says `Error`.
 Other item names (`pod shell`, `forward`, `log stream`, `hub upstream`, `plan run`) were not run.
-A duty that panics (`TWIGO_PANIC="unlock expiry"`) ends in the fatal path, which the app shows as a sheet on its window: the host has none, so it prints `twigo-devhost cannot go on: unlock expiry cannot go on`, exits with 1, and the page says `Twigo could not start`, `The development host is not reachable at ws://127.0.0.1:<port>, or it refused this page.` and `internal.ipc`.
+A duty that panics (`TWIGO_PANIC="unlock expiry"`) ends in the fatal path, which the app shows as a sheet on its window: the host has none, so it prints `twigo-devhost cannot go on: unlock expiry cannot go on` and exits with 1 within 2 s of its start, while Vite goes on serving.
+The page says `Twigo could not start`, `The development host refused this page, or is not running: …` and `window.gone`, and the console logs a WebSocket that was refused (2026-12-04, Chromium).
+The text there blames a link copied before a restart, which is not what happened: the host is gone.
 The dialog itself is not reached.
 
 ## A keyboard layout
@@ -572,7 +594,7 @@ Undo: `rm -r $seed`.
 
 A context's API client keeps 24 watches at most ([checks](../.claude/rules/checks.md)), and a list that cannot get one waits.
 In one space open lists from quick access one after another, each `:` and a kind: `pods`, `deploy`, `ds`, `sts`, `rs`, `jobs`, `cronjobs`, `cm`, `secrets`, `sa`, `svc`, `ing`, `ep`, `netpol`, `pvc`, `pv`, `sc`, `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings`, `nodes`, `ns`, `events`, `hpa`, `pdb`.
-The first 22 lists load, the status bar showing each one's count (a list of 5,034 pods, 6 deployments, and so on); the 23rd, `:ns`, and each after it show `Waiting for a stream slot`, with an empty list that stays so (2026-12-04, with the home's counts and the explorer already open).
+The first 22 lists load, the status bar showing each one's count (a list of pods, 6 deployments, and so on); the 23rd, `:ns`, and each after it show `Waiting for a stream slot`, with an empty list that stays so (2026-12-04, with the home's counts and the explorer already open).
 Undo: close the tabs.
 
 ## States no recipe reaches
