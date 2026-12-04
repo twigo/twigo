@@ -28,9 +28,9 @@ pub struct Header {
     /// What Twigo lets the person change in the context. An agent only
     /// reads, whatever the mode.
     pub mode: Mode,
-    /// The cluster the context reaches, as a SHA-256 of its address and the
-    /// certificates it is trusted with: a grant holds while this stays the
-    /// same.
+    /// The cluster the context reaches, as a SHA-256 of its address, the
+    /// name its certificate is checked against and the certificates it is
+    /// trusted with: a grant holds while this stays the same.
     pub cluster: String,
 }
 
@@ -175,9 +175,9 @@ pub struct GetArgs {
 #[serde(rename_all = "camelCase")]
 pub struct GetResult {
     pub header: Header,
-    /// The object, `metadata.managedFields` and the last-applied annotation
-    /// left out, a Helm release's values masked as `<N bytes>`, cut to
-    /// `fields` when given.
+    /// The object, `metadata.managedFields` left out and the release a
+    /// ConfigMap of Helm's holds masked as `<N bytes>`, cut to `fields` when
+    /// given.
     pub object: Map<String, Value>,
 }
 
