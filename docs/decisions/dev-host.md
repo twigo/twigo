@@ -24,7 +24,7 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   - A reload is a new connection and a new page.
 - The envelope:
   - it listens on 127.0.0.1 only, at a port the OS picks;
-  - the handshake is refused with 403 unless `Host` is `127.0.0.1` or `localhost` at that port, `Origin` is the page's origin, and the page offers the run's token, 32 random bytes in hex, in `Sec-WebSocket-Protocol`, compared in constant time;
+  - the handshake is refused with 403 unless `Host` is `127.0.0.1:<port>` of that listener, `Origin` is the page's origin, and the page offers the run's token, 32 random bytes in hex, in `Sec-WebSocket-Protocol`, compared in constant time;
   - only the `kind-*` and `kwok-*` contexts of the one kubeconfig in `TWIGO_KUBECONFIG` are served;
   - state, log and cache live in a directory made for the run and removed at its end, on SIGINT, SIGTERM, SIGHUP and a closed stdin, and not after a SIGKILL of the host itself.
 - The wire:
