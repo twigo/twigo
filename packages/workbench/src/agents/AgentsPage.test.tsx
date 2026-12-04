@@ -6,8 +6,9 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
+import { withScreenSize } from "@twigo/ui/testing";
 import { inWorkbench } from "../testing";
 import { AgentsPage } from "./AgentsPage";
 import { client, grant, withAgents } from "./fake";
@@ -29,6 +30,9 @@ const CLAUDE = client("a1", "Claude Code", {
   ],
 });
 const CURSOR = client("b2", "Cursor", { made: Date.UTC(2026, 10, 20, 8, 0) });
+const CODEX = client("c3", "Codex", {
+  grants: [grant("dev"), grant("qa", { namespaces: { only: ["web"] } })],
+});
 
 async function shown(
   clients = [CLAUDE, CURSOR],
@@ -199,4 +203,80 @@ test("the palette's Agents opens twigo:///agents, which the editor service resol
   await workbench.commands.execute(OPEN_AGENTS, workbench.keys.lookup(null));
   expect(open).toHaveBeenCalledWith("twigo:///agents");
   expect(workbench.commands.get(OPEN_AGENTS)?.title).toBe("Agents");
+});
+
+const headers = (table: HTMLElement) =>
+  within(table)
+    .getAllByRole("columnheader")
+    .map((header) => header.textContent);
+
+const EVERY_COLUMN = [
+  "Context",
+  "Namespaces",
+  "Logs",
+  "Last used",
+  "State",
+  "Actions",
+];
+
+test("every card draws the same columns in the same template, whatever its grants hold", async () => {
+  await shown([CLAUDE, CODEX]);
+  const [first, second] = screen.getAllByRole("table");
+  if (!first || !second) throw new Error("a table for each client with grants");
+  expect(headers(first)).toEqual(EVERY_COLUMN);
+  expect(headers(second)).toEqual(EVERY_COLUMN);
+  const template = first.style.getPropertyValue("--columns");
+  expect(template).not.toBe("");
+  expect(second.style.getPropertyValue("--columns")).toBe(template);
+  for (const table of [first, second]) {
+    for (const row of within(table).getAllByRole("row")) {
+      expect(row.children).toHaveLength(EVERY_COLUMN.length);
+    }
+  }
+});
+
+describe("as the page narrows", () => {
+  const layout = withScreenSize(1000);
+  const cards = () => {
+    const wrapper =
+      screen.getAllByRole("table")[0]?.parentElement?.parentElement;
+    if (!wrapper) throw new Error("the cards' wrapper");
+    return wrapper;
+  };
+  const columns = () => screen.getAllByRole("table").map(headers);
+
+  test("each card loses the same columns, the last used first, and they come back as it widens", async () => {
+    await shown([CLAUDE, CODEX]);
+    expect(columns()).toEqual([EVERY_COLUMN, EVERY_COLUMN]);
+    const steps: [number, string[]][] = [
+      [700, ["Context", "Namespaces", "Logs", "State", "Actions"]],
+      [640, ["Context", "Namespaces", "State", "Actions"]],
+      [500, ["Context", "Namespaces", "Actions"]],
+      [360, ["Context", "Actions"]],
+      [200, ["Context", "Actions"]],
+    ];
+    for (const [width, kept] of steps) {
+      layout.resize(cards(), width);
+      expect(columns()).toEqual([kept, kept]);
+    }
+    layout.resize(cards(), 500);
+    expect(columns()).toEqual([
+      ["Context", "Namespaces", "Actions"],
+      ["Context", "Namespaces", "Actions"],
+    ]);
+    layout.resize(cards(), 1000);
+    expect(columns()).toEqual([EVERY_COLUMN, EVERY_COLUMN]);
+  });
+
+  test("a row draws a cell for each column its card shows, and the grants keep their words", async () => {
+    await shown([CLAUDE]);
+    layout.resize(cards(), 500);
+    const prod = within(row("prod-eu"));
+    expect(prod.getByText("default, payments")).toBeTruthy();
+    expect(prod.queryByText("Yes")).toBeNull();
+    expect(prod.queryByText("Holds")).toBeNull();
+    expect(
+      prod.getByRole("toolbar", { name: "Claude Code on prod-eu" }),
+    ).toBeTruthy();
+  });
 });

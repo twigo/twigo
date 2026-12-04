@@ -1,15 +1,27 @@
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Bot } from "lucide-react";
 import type { McpClient, McpGrant } from "@twigo/protocol";
 import {
   Callout,
   Card,
+  cn,
   EmptyState,
   FullActionRow,
   StatusDot,
-  Table,
+  useWidth,
 } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
+import {
+  columnsIn,
+  LEAST_ROOM,
+  template,
+  type Column,
+  type GrantColumn,
+} from "./columns";
 import { grantState, namespacesCell, unreadableLine, when } from "./words";
+
+/** What a card's own padding takes of its width, in px (`px-3`). */
+const CARD_PADDING = 24;
 
 export function AgentsPage() {
   const workbench = useWorkbench();
@@ -19,6 +31,9 @@ export function AgentsPage() {
   useChanges(commands.changes);
   useChanges(keys.changes);
   const { clients, unreadable } = agents;
+  const [cards, setCards] = useState<HTMLElement | null>(null);
+  const width = useWidth(cards);
+  const columns = columnsIn(width > 0 ? width - CARD_PADDING : Infinity);
   return (
     <div className="h-full overflow-y-auto bg-editor">
       <div className="mx-auto grid max-w-[880px] gap-4 px-6 py-5">
@@ -41,16 +56,28 @@ export function AgentsPage() {
             </p>
           </EmptyState>
         ) : (
-          clients.map((client) => (
-            <ClientCard key={client.id} client={client} />
-          ))
+          <div
+            ref={setCards}
+            style={{ minWidth: LEAST_ROOM + CARD_PADDING }}
+            className="grid gap-4"
+          >
+            {clients.map((client) => (
+              <ClientCard key={client.id} client={client} columns={columns} />
+            ))}
+          </div>
         )}
       </div>
     </div>
   );
 }
 
-function ClientCard({ client }: { client: McpClient }) {
+function ClientCard({
+  client,
+  columns,
+}: {
+  client: McpClient;
+  columns: readonly Column[];
+}) {
   const workbench = useWorkbench();
   const lookup = workbench.keys.lookup(null);
   const { id, label, made, grants } = client;
@@ -71,42 +98,92 @@ function ClientCard({ client }: { client: McpClient }) {
       {grants.length === 0 ? (
         <p className="text-support">{label} reads nothing yet.</p>
       ) : (
-        <Table
-          label={`${label}'s grants`}
-          columns={[
-            "Context",
-            "Namespaces",
-            "Logs",
-            "Last used",
-            "State",
-            "Actions",
-          ]}
-          rows={grants.map((grant) => [
-            <span key="context" className="text-strong">
-              {grant.context}
-            </span>,
-            <span key="namespaces" className="text-content">
-              {namespacesCell(grant.namespaces)}
-            </span>,
-            <span key="logs" className="text-content">
-              {grant.logs ? "Yes" : "No"}
-            </span>,
-            <span key="used" className="text-support">
-              {grant.used === null ? "Never" : when(grant.used)}
-            </span>,
-            <GrantState key="state" grant={grant} />,
-            <FullActionRow
-              key="actions"
-              label={`${label} on ${grant.context}`}
-              actions={workbench.actions("agents/grant", lookup, {
-                client: id,
-                context: grant.context,
-              })}
-            />,
-          ])}
-        />
+        <GrantsTable client={client} columns={columns} />
       )}
     </Card>
+  );
+}
+
+const ROW = "grid grid-cols-[var(--columns)] gap-x-3";
+
+function GrantsTable({
+  client,
+  columns,
+}: {
+  client: McpClient;
+  columns: readonly Column[];
+}) {
+  const workbench = useWorkbench();
+  const lookup = workbench.keys.lookup(null);
+  const { id, label, grants } = client;
+  const cells: Record<GrantColumn, (grant: McpGrant) => ReactNode> = {
+    Context: (grant) => <span className="text-strong">{grant.context}</span>,
+    Namespaces: (grant) => (
+      <span className="text-content">{namespacesCell(grant.namespaces)}</span>
+    ),
+    Logs: (grant) => (
+      <span className="text-content">{grant.logs ? "Yes" : "No"}</span>
+    ),
+    "Last used": (grant) => (
+      <span className="text-support">
+        {grant.used === null ? "Never" : when(grant.used)}
+      </span>
+    ),
+    State: (grant) => <GrantState grant={grant} />,
+    Actions: (grant) => (
+      <FullActionRow
+        label={`${label} on ${grant.context}`}
+        actions={workbench.actions("agents/grant", lookup, {
+          client: id,
+          context: grant.context,
+        })}
+      />
+    ),
+  };
+  return (
+    <div
+      role="table"
+      aria-label={`${label}'s grants`}
+      style={{ "--columns": template(columns) } as CSSProperties}
+    >
+      <div
+        role="row"
+        className={cn(ROW, "h-6 items-center text-xs text-support")}
+      >
+        {columns.map(({ name }) => (
+          <div
+            key={name}
+            role="columnheader"
+            className="font-semibold whitespace-nowrap"
+          >
+            {name}
+          </div>
+        ))}
+      </div>
+      {grants.map((grant) => (
+        <div
+          key={grant.context}
+          role="row"
+          className={cn(
+            ROW,
+            "items-baseline border-t border-border-subtle py-1",
+          )}
+        >
+          {columns.map(({ name, grows }) => (
+            <div
+              key={name}
+              role="cell"
+              className={cn(
+                "min-w-0",
+                grows ? "break-words" : "whitespace-nowrap",
+              )}
+            >
+              {cells[name](grant)}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }
 
