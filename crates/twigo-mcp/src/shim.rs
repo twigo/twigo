@@ -180,9 +180,9 @@ async fn exchange(
                 if read.map_err(ShimError::Io)? == 0 || !line.ends_with(b"\n") {
                     break;
                 }
-                said.sent(line);
-                to_app.write_all(line).await?;
-                line.clear();
+                let sent = std::mem::take(line);
+                said.sent(&sent);
+                to_app.write_all(&sent).await?;
             }
             read = from_app.read_until(b'\n', &mut answer) => {
                 if !forward(read?, &mut answer, said, output).await? {

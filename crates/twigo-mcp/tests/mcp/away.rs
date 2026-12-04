@@ -285,6 +285,69 @@ async fn every_connection_of_one_shim_carries_its_session_and_another_shim_has_i
     assert_ne!(other.session, first.session);
 }
 
+#[tokio::test]
+async fn requests_sent_as_the_app_closes_are_answered_once_each_and_the_next_app_takes_the_one_after()
+ {
+    for round in 0..24 {
+        let (_home, path) = socket();
+        let mut listener = listen(&path).await.unwrap();
+        let mut agent = shim(&path);
+        let connection = listener.accept().await.unwrap();
+        let (from_agent, mut to_agent) = split(connection.stream);
+        let mut from_agent = BufReader::new(from_agent);
+        agent.write.write_all(INITIALIZE.as_bytes()).await.unwrap();
+        assert_eq!(heard(&mut from_agent, 1).await, [INITIALIZE]);
+        to_agent
+            .write_all(answer(1, "app").as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(line(&mut agent.read).await["id"], 1);
+        agent.write.write_all(INITIALIZED.as_bytes()).await.unwrap();
+        assert_eq!(heard(&mut from_agent, 1).await, [INITIALIZED]);
+
+        drop((from_agent, to_agent, listener));
+        agent.write.write_all(PING.as_bytes()).await.unwrap();
+        assert_eq!(
+            line(&mut agent.read).await,
+            json!({"jsonrpc": "2.0", "id": 2, "result": {}}),
+            "{round}"
+        );
+
+        let mut listener = listen(&path).await.unwrap();
+        agent.write.write_all(LATER_CALL.as_bytes()).await.unwrap();
+        let connection = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .unwrap_or_else(|_| panic!("the call that follows finds the app again: {round}"))
+            .unwrap();
+        let (from_agent, mut to_agent) = split(connection.stream);
+        let mut from_agent = BufReader::new(from_agent);
+        assert_eq!(heard(&mut from_agent, 1).await, [INITIALIZE]);
+        to_agent
+            .write_all(answer(1, "replayed").as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(
+            heard(&mut from_agent, 2).await,
+            [INITIALIZED, LATER_CALL],
+            "{round}"
+        );
+        to_agent
+            .write_all(answer(6, "answered").as_bytes())
+            .await
+            .unwrap();
+        let told = line(&mut agent.read).await;
+        assert_eq!(told["id"], 6, "{round}");
+        assert_eq!(told["result"]["marker"], "answered", "{round}");
+
+        agent.write.shutdown().await.unwrap();
+        drop((from_agent, to_agent, listener));
+        let mut rest = String::new();
+        bounded(agent.read.read_line(&mut rest)).await.unwrap();
+        assert_eq!(rest, "", "{round}");
+        bounded(agent.ended).await.unwrap().unwrap();
+    }
+}
+
 const PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
 const LATER_PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\"}\n";
 const LATER_CALL: &str = "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"contexts\",\"arguments\":{}}}\n";
