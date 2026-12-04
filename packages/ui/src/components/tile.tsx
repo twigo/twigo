@@ -17,16 +17,21 @@ const TINT: Readonly<Record<TileColor, string>> = {
 /**
  * Two letters on the tint of a colour, as the rail draws a space and the
  * pickers draw a space or a context; without a colour, quieter on the card.
- * What it holds, such as a status dot, sits over it.
+ * What it holds, such as a status dot, sits over it. With a `label` its
+ * letters are an image of what it stands for, so that a control that holds the
+ * tile takes its name from it.
  */
 export function Tile({
   letters,
+  label,
   color,
   size = "md",
   className,
   children,
 }: {
   letters: string;
+  /** What the letters stand for: the tile's name as an image. */
+  label?: string;
   color: TileColor | undefined;
   /** `sm` in a row, `md` on the rail. */
   size?: "sm" | "md";
@@ -44,7 +49,13 @@ export function Tile({
         className,
       )}
     >
-      {letters}
+      {label === undefined ? (
+        letters
+      ) : (
+        <span role="img" aria-label={label}>
+          {letters}
+        </span>
+      )}
       {children}
     </span>
   );

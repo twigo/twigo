@@ -126,7 +126,6 @@ function RailTile({
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label={space.name}
           aria-current={selected}
           onClick={onSelect}
           className="group relative flex w-full justify-center"
@@ -140,6 +139,7 @@ function RailTile({
           />
           <SpaceTile
             space={space}
+            label={space.name}
             className={
               selected
                 ? "ring-1 ring-content/60"

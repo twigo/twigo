@@ -193,6 +193,24 @@ export class KeyboardMapper {
       .join("+");
   }
 
+  /**
+   * The press in the syntax of `aria-keyshortcuts` (WAI-ARIA 1.2): `Meta+Shift+K`.
+   * None for a numpad key, which has no key value of its own.
+   */
+  shortcut(press: Press): string | undefined {
+    if (press.code.startsWith("Numpad")) return undefined;
+    const key = this.#labels.get(press.code) ?? press.code;
+    return [
+      press.ctrl && "Control",
+      press.alt && "Alt",
+      press.shift && "Shift",
+      press.meta && "Meta",
+      key === "+" ? "Plus" : key,
+    ]
+      .filter(Boolean)
+      .join("+");
+  }
+
   #namedLabel(code: string): string {
     if (this.platform === "mac") return MAC_SYMBOLS[code] ?? code;
     return WORDS[code] ?? code;

@@ -57,6 +57,10 @@ const GAP = 8;
 
 const NOTHING = () => undefined;
 
+/** A health choice with its count written as the trigger shows it: `Failing 3`. */
+const counted = ({ label, count }: SegmentedItem<Health | "all">) =>
+  `${label} ${(count ?? 0).toLocaleString("en")}`;
+
 /** The chip at its natural size in the forms it takes, in the order `chipFor` reads them. */
 const COPIES = [
   { key: "whole" },
@@ -109,7 +113,7 @@ function Scope({
       label={
         own
           ? `This list shows ${scope.all} whatever the space's scope is`
-          : scope.tooltip
+          : scope.label
       }
       {...(!own && {
         onOpen,
@@ -154,6 +158,9 @@ function Actions({
   const groupable = (list?.columns ?? []).filter(
     (candidate) => columnRule(gvr, candidate).groups,
   );
+  const grouping = groupable.find(
+    (candidate) => candidate.name === preset.group,
+  )?.name;
   const find = keybindings.primary("list.find");
   const pin = pinOf(services, spaces, uri);
   const isPinned = pin !== undefined && pinned.has(input.space, pin.uri);
@@ -421,10 +428,11 @@ function Actions({
         ) : (
           <ActionDropdown
             label="Rows by health"
+            choice={counted(current)}
             actions={[
               items.map((item) => ({
                 id: item.value,
-                label: `${item.label} ${(item.count ?? 0).toLocaleString("en")}`,
+                label: counted(item),
                 checked: item.value === current.value,
                 run: () => {
                   choose(item.value);
@@ -437,6 +445,7 @@ function Actions({
                 <StatusDot tone={current.tone} />
               )}
               {current.label}
+              {/* The row draws no space between them; text read off the page needs one. */}{" "}
               <Count
                 value={current.count ?? 0}
                 digits={current.digits}
@@ -480,6 +489,7 @@ function Actions({
       {groupable.length > 0 && (
         <ActionDropdown
           label="Group rows"
+          choice={stage < STAGES.group ? grouping : undefined}
           title="Group by"
           actions={[
             [
@@ -508,9 +518,7 @@ function Actions({
               className="inline-flex h-6.5 items-center gap-1.5 rounded-md px-2 text-xs text-support outline-none hover:bg-row-hover hover:text-content focus-visible:shadow-[var(--focus-ring)] data-[state=open]:bg-row-hover"
             >
               <ListTree aria-hidden className="size-3.5" />
-              {groupable.some((candidate) => candidate.name === preset.group)
-                ? preset.group
-                : "Group"}
+              {grouping ?? "Group"}
             </button>
           ) : (
             <button

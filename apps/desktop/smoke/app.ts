@@ -19,29 +19,6 @@ const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
  * @todo: remove an entry once the app has fixed what it names.
  */
 const KNOWN_VIOLATIONS: [rule: string, html: RegExp, target?: RegExp][] = [
-  // The search button's name leaves out the shortcut it shows.
-  ["label-content-name-mismatch", /^<button[^>]* aria-label="Search /],
-  // A space's button in the rail is named by its context and shows its initials.
-  [
-    "label-content-name-mismatch",
-    / aria-current="true" class="group relative /,
-  ],
-  // An action's name leaves out the key its button shows.
-  [
-    "label-content-name-mismatch",
-    / aria-label="[^"]+" tabindex="-?\d" class="inline-flex h-6\.5 /,
-  ],
-  // The log's menu of where the lines start is named by what it sets and shows the choice.
-  // axe cuts the value of an attribute at 20 characters.
-  ["label-content-name-mismatch", / aria-label="Where the lines star/],
-  // A list's menu of rows by health is named by what it sets and, once its
-  // toolbar gives way, as on Linux's wider fonts, shows the choice and its count.
-  ["label-content-name-mismatch", / aria-label="Rows by health"/],
-  // An object's link in the details is named by its kind and name and shows its name.
-  [
-    "label-content-name-mismatch",
-    /^<button type="button" title="[^"]+" aria-label="[^"]+" class="rounded-sm text-left text-brand /,
-  ],
   // The vitals' dl holds a div in a div where a dt and a dd belong.
   ["definition-list", / aria-label="Vitals" /],
   // A tab holds its close button.

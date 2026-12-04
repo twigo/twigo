@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, beforeEach, expect, test, vi } from "vitest";
 import {
+  ActionBar,
   ActionContextMenu,
   ActionDropdown,
   type Action,
@@ -41,6 +42,35 @@ function openDropdown(actions: ActionGroups, keepOpen = false) {
     ctrlKey: false,
   });
 }
+
+test("a trigger that shows its choice is named by what it sets, then the choice, word for word", () => {
+  const menu = (choice?: string) => (
+    <ActionDropdown
+      label="Rows by health"
+      choice={choice}
+      actions={[[action("Failing 3")]]}
+    >
+      <button type="button">Failing 3</button>
+    </ActionDropdown>
+  );
+  const { rerender } = render(menu("Failing 3"));
+  expect(
+    screen.getByRole("button", { name: "Rows by health: Failing 3" }),
+  ).toBeTruthy();
+  rerender(menu());
+  expect(screen.getByRole("button", { name: "Rows by health" })).toBeTruthy();
+});
+
+test("a bar's button is named by its label, and its keys are a shortcut that aria-keyshortcuts says", () => {
+  render(
+    <ActionBar
+      actions={[[action("Edit", { keys: "⌘E", shortcut: "Meta+E" })]]}
+    />,
+  );
+  const edit = screen.getByRole("button", { name: "Edit" });
+  expect(edit.textContent).toBe("Edit⌘E");
+  expect(edit.getAttribute("aria-keyshortcuts")).toBe("Meta+E");
+});
 
 test("a context menu's action runs as the menu closes, with the focus back where it was", async () => {
   let focused: Element | null = null;

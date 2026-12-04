@@ -149,7 +149,7 @@ test("the breadcrumb follows the space and its namespace scope", async () => {
   ).toBe("payments");
 });
 
-test("several namespaces read as the scope chip does, the first name and how many follow, with every name in the tooltip and a name that says them", async () => {
+test("several namespaces read as the scope chip does, the first name and how many follow, with every name in the tooltip and a name that holds what is shown", async () => {
   const { workbench, container } = await mounted();
   act(() => {
     workbench.spaces.update("prod-eu", (state) => ({
@@ -158,7 +158,7 @@ test("several namespaces read as the scope chip does, the first name and how man
     }));
   });
   const scope = screen.getByRole("button", {
-    name: "Select namespace, auth and 2 more",
+    name: "Select namespace, auth +2",
   });
   expect(scope.textContent).toBe("auth+2");
   const copy = container.querySelector('[data-copy="words"]')?.textContent;
@@ -489,6 +489,22 @@ test("the search folds to an icon that keeps its key hint and still opens quick 
 
   measure(1280);
   expect(search().textContent).toBe("Search prod-eu⌘P");
+});
+
+test("the search is named by what it shows, its text or, folded, its icon as an image, and its keys are a shortcut that aria-keyshortcuts says", async () => {
+  await mounted();
+  const search = () => screen.getByRole("button", { name: "Search prod-eu" });
+  for (const width of [1280, 1100]) {
+    measure(width);
+    expect(search().hasAttribute("aria-label")).toBe(false);
+    expect(search().getAttribute("aria-keyshortcuts")).toBe("Meta+P");
+    expect(search().querySelector("kbd")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+  }
+  expect(search().querySelector("[role=img]")?.getAttribute("aria-label")).toBe(
+    "Search prod-eu",
+  );
 });
 
 test("the chip folds to its icon last, its words kept for the tooltip and the popover", async () => {

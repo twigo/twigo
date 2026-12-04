@@ -1074,7 +1074,7 @@ First the search field folds to an icon that keeps its key, ⌘P, and still open
 Each crumb is cut in the middle, a fixed head and tail around a middle that shrinks to no less than 2em, so that a whole glyph and the ellipsis always show, the scope first and the name only once the scope is at its floor.
 The name keeps 28 characters, head and tail together, its tail the part after its last `:` or `/` while that leaves the head 4 characters, 1 to 24, else its last 12, so that an EKS ARN keeps its cluster's name; the scope keeps 16, its tail the part after its name's last `-` by the same rule, so `All namespaces` is never cut, and no text as short as its floor is.
 The scope crumb reads as the scope chip does (4.4): `All namespaces`, or the first namespace cut in the middle and `+N` for the others, with every name in its tooltip, so a scope of any length takes no more of the bar than one long name, and the hidden copy that decides the stages measures that form.
-The crumbs' accessible names say what they hold, `Switch space, prod-eu` and `Select namespace, payments and 2 more`.
+The crumbs' accessible names say what they hold, `Switch space, prod-eu` and `Select namespace, payments +2`.
 A stage counts half a pixel for each rounded width it adds up, so that a part stays whole only where it fits whichever way the widths were rounded.
 The bar stays 36 px high, which the position of the macOS traffic lights in `tauri.conf.json` is tied to.
 The mode chip after the context's name says its type and its lock, `Production · read-only`, and opens what set it and the choices the person has (6.4).

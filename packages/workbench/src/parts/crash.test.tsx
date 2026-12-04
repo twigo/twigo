@@ -66,6 +66,9 @@ test("a crashed title bar, space rail or status item leaves the rest of the wind
     ]),
   );
   expect(screen.getByText("still here")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Try again: Title bar crashed" }),
+  ).toBeTruthy();
   act(() => {
     workbench.quickAccess.show(">");
   });

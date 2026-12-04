@@ -1,5 +1,5 @@
 import { act, within } from "@testing-library/react";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import type { withScreenSize } from "@twigo/ui/testing";
 import type { Workbench } from "@twigo/workbench";
 import { tabPaths } from "../src/tabPaths";
@@ -14,6 +14,15 @@ export async function settle(steps = 6) {
       vi.advanceTimersToNextFrame();
     });
   }
+}
+
+export function expectButtons(
+  container: HTMLElement,
+  names: readonly string[],
+) {
+  expect(within(container).getAllByRole("button")).toEqual(
+    names.map((name) => within(container).getByRole("button", { name })),
+  );
 }
 
 export const hoverIcons = (row: HTMLElement) =>

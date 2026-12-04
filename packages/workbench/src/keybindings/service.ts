@@ -110,6 +110,14 @@ export class Keybindings {
     return presses.map((press) => this.#mapper.label(press)).join(" ");
   }
 
+  /** The keys of a binding as `aria-keyshortcuts` says them, which cannot say a chord of several presses. */
+  shortcut(presses: readonly Press[]): string | undefined {
+    const [press, ...rest] = presses;
+    return press && rest.length === 0
+      ? this.#mapper.shortcut(press)
+      : undefined;
+  }
+
   #resolution(event: KeyboardEvent) {
     const press = this.#mapper.fromEvent(event);
     if (!press) return undefined;

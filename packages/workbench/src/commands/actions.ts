@@ -33,6 +33,7 @@ export function menuActions(
         const command = commands.get(item.command);
         if (!command) return [];
         const binding = keybindings.primary(item.command);
+        const shortcut = binding && keybindings.shortcut(binding.presses);
         const enabled = commands.enabled(item.command, lookup);
         const lock = enabled && command.sends ? modeLock(lookup) : undefined;
         const reason = enabled ? lock : commands.reason(item.command, lookup);
@@ -42,6 +43,7 @@ export function menuActions(
             label: command.title,
             ...(command.icon && { icon: command.icon }),
             ...(binding && { keys: keybindings.label(binding.presses) }),
+            ...(shortcut && { shortcut }),
             ...(command.danger && { danger: true }),
             ...(item.pinned && { pinned: true }),
             disabled: !enabled,

@@ -120,10 +120,6 @@ function Breadcrumb({
 }) {
   const { quickAccess } = useWorkbench();
   const scope = scopeWords(namespaces);
-  const spoken =
-    scope.more > 0
-      ? `${scope.name} and ${String(scope.more)} more`
-      : scope.name;
   const opening = (prefix: string) =>
     copy
       ? undefined
@@ -142,7 +138,7 @@ function Breadcrumb({
       {copy ? <ModeChipCopy /> : <ModeChip folded={chipFolded} />}
       <ChevronRight aria-hidden className="size-3.5 shrink-0 text-quiet" />
       <Crumb
-        label={`Select namespace, ${spoken}`}
+        label={`Select namespace, ${scope.shown}`}
         tooltip={scope.more > 0 ? scope.tooltip : undefined}
         onClick={opening("ns ")}
         className={cn(!copy && "max-w-max flex-1 basis-0")}
@@ -213,12 +209,13 @@ function CommandCenter({
 }) {
   const { quickAccess } = useWorkbench();
   const label = searchLabel(space);
+  const keys = useSearchKeys();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label={label}
+          aria-keyshortcuts={keys?.shortcut}
           onClick={() => {
             quickAccess.show("");
           }}
@@ -239,6 +236,19 @@ function CommandCenter({
 const searchLabel = (space: Space | undefined) =>
   `Search ${space?.name ?? "Twigo"}`;
 
+/** The keys of quick access, as the keycap prints them and as `aria-keyshortcuts` says them. */
+function useSearchKeys() {
+  const { keybindings } = useWorkbench();
+  useChanges(keybindings.changes);
+  const binding = keybindings.primary("workbench.action.quickOpen");
+  return (
+    binding && {
+      label: keybindings.label(binding.presses),
+      shortcut: keybindings.shortcut(binding.presses),
+    }
+  );
+}
+
 function SearchFace({
   space,
   folded,
@@ -246,18 +256,19 @@ function SearchFace({
   space: Space | undefined;
   folded: boolean;
 }) {
-  const { keybindings } = useWorkbench();
-  useChanges(keybindings.changes);
-  const binding = keybindings.primary("workbench.action.quickOpen");
+  const keys = useSearchKeys();
+  const label = searchLabel(space);
   return (
     <>
-      <Search aria-hidden className="size-3.5 shrink-0" />
-      {!folded && (
-        <span className="flex-1 truncate text-left">{searchLabel(space)}</span>
+      {folded ? (
+        <Search role="img" aria-label={label} className="size-3.5 shrink-0" />
+      ) : (
+        <Search aria-hidden className="size-3.5 shrink-0" />
       )}
-      {binding && (
-        <Kbd className="rounded-[3px]">
-          {keybindings.label(binding.presses)}
+      {!folded && <span className="flex-1 truncate text-left">{label}</span>}
+      {keys && (
+        <Kbd aria-hidden className="rounded-[3px]">
+          {keys.label}
         </Kbd>
       )}
     </>

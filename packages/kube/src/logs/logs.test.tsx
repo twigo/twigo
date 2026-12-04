@@ -316,7 +316,8 @@ test("a narrow tab's fields open in a row of their own from their icons", async 
     document.activeElement,
   );
   expect(
-    screen.getByRole("button", { name: "Where the lines start" }).textContent,
+    screen.getByRole("button", { name: "Where the lines start: 15 min" })
+      .textContent,
   ).toBe("15 min");
   session.close();
 });

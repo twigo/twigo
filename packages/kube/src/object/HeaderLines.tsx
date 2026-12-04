@@ -303,7 +303,10 @@ function Parts({
       >
         {owner.gvr && <KindIcon gvr={owner.gvr} className="size-3 shrink-0" />}
         {stage.ownerKind && (
-          <span className="ident shrink-0">{owner.target.kind}</span>
+          <>
+            <span className="ident shrink-0">{owner.target.kind}</span>
+            {/* The link's row draws no space here; the text read off the page needs one. */}{" "}
+          </>
         )}
         <Text text={owner.target.name} form={formOf(stage.owner)} />
       </Linked>

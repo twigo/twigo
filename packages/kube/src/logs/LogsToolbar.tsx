@@ -216,6 +216,7 @@ export function LogsToolbar({
   );
   const fieldsShown =
     compact && (tab.fields || view.filter !== null || view.search !== null);
+  const start = rangeLabel(source.since, narrow);
 
   return (
     <>
@@ -236,6 +237,7 @@ export function LogsToolbar({
         ) : (
           <ActionDropdown
             label="Where the lines start"
+            choice={start}
             align="start"
             actions={[
               RANGES.map(({ id, label, since }): Action => ({
@@ -250,7 +252,7 @@ export function LogsToolbar({
           >
             <TriggerButton>
               <Clock aria-hidden className="size-3.5 text-support" />
-              {rangeLabel(source.since, narrow)}
+              {start}
               <ChevronDown aria-hidden className="size-3 text-support" />
             </TriggerButton>
           </ActionDropdown>

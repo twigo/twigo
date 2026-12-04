@@ -11,7 +11,7 @@ export function LinkButton({
 }: {
   onClick: () => void;
   title?: string;
-  /** Its accessible name, where its text is in parts that a screen reader would run together. */
+  /** Its accessible name, where its text shows only a part of what the link names; the words it shows come in it, in order. */
   label?: string;
   className?: string;
   children: ReactNode;

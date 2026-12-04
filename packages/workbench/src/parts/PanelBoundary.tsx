@@ -70,6 +70,7 @@ export function PartCrash({
   iconOnly?: boolean;
 }) {
   const message = `${crash.label} crashed: ${crash.error.message}`;
+  const shown = `${crash.label} crashed`;
   return (
     <div
       role="alert"
@@ -81,12 +82,12 @@ export function PartCrash({
     >
       <button
         type="button"
-        aria-label={iconOnly ? `${message}. Try again` : "Try again"}
+        aria-label={iconOnly ? `${message}. Try again` : `Try again: ${shown}`}
         onClick={crash.retry}
         className="flex shrink-0 items-center gap-1.5 rounded-sm hover:underline"
       >
         <CircleAlert className="size-3.5 shrink-0" />
-        {!iconOnly && <span className="truncate">{crash.label} crashed</span>}
+        {!iconOnly && <span className="truncate">{shown}</span>}
       </button>
     </div>
   );

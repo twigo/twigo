@@ -1275,9 +1275,9 @@ test("a header's click folds its group, Left goes from a row to its header, and 
   expect(screen.queryByRole("columnheader", { name: "Namespace" })).toBeNull();
   expect(groupHeaders().map((row) => groupOf(row)[0])[0]).toBe("auth");
   expect(
-    within(screen.getByRole("button", { name: "Group rows" })).getByText(
-      "Namespace",
-    ),
+    within(
+      screen.getByRole("button", { name: "Group rows: Namespace" }),
+    ).getByText("Namespace"),
   ).toBeTruthy();
 });
 

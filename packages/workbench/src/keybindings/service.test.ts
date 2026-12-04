@@ -85,6 +85,15 @@ test("an unbound key passes through", () => {
   expect(event.defaultPrevented).toBe(false);
 });
 
+test("a binding of one press says its keys to aria-keyshortcuts, and a chord of several says none", () => {
+  const { keybindings } = setup();
+  const presses = (command: string) => keybindings.primary(command)?.presses;
+  expect(keybindings.shortcut(presses("palette") ?? [])).toBe("Shift+Meta+P");
+  expect(presses("keybindings")).toHaveLength(2);
+  expect(keybindings.shortcut(presses("keybindings") ?? [])).toBeUndefined();
+  expect(keybindings.shortcut([])).toBeUndefined();
+});
+
 test("a chord waits, shows as pending, then runs", async () => {
   const { keybindings, ran } = setup();
   const changes = vi.fn();
