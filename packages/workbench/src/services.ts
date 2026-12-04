@@ -183,7 +183,7 @@ export class Workbench {
           return false;
         }
         this.spaces.show(space);
-        this.editors.open(address);
+        this.editors.open(address, { preserveFocus: true });
         return true;
       },
     );

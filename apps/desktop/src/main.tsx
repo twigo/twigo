@@ -12,8 +12,8 @@ import {
 import type { SocketClose } from "@twigo/protocol/socket";
 import { createWorkbench, platformOf, WorkbenchView } from "@twigo/workbench";
 import { StartupFailure } from "./App";
+import { installAgentAttention } from "./attention";
 import { logWebviewErrors } from "./diagnostics";
-import { installAgentFocus } from "./focus";
 import { installNativeMenu } from "./nativeMenu";
 import { installZoom } from "./zoom";
 import "./index.css";
@@ -69,7 +69,7 @@ async function start(backend: Backend) {
   );
   registerKube(workbench);
   await installZoom(workbench);
-  if (isTauri()) installAgentFocus(workbench);
+  if (isTauri()) installAgentAttention(workbench);
   if (isTauri() && workbench.platform === "mac") installNativeMenu(workbench);
   return <WorkbenchView workbench={workbench} />;
 }

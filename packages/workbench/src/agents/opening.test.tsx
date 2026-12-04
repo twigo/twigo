@@ -74,3 +74,17 @@ test("an open of a space whose context the catalog lacks moves nothing, tells th
   expect(report).toHaveBeenCalledTimes(1);
   expect(toIpcError(report.mock.calls[0]?.[0]).code).toBe("context.not-listed");
 });
+
+test("an agent's open leaves the focus where the person's keys are, whatever the open puts on screen", async () => {
+  const { open } = await mounted();
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  outside.focus();
+  open("dev", "twigo://dev/note/web");
+  await screen.findByText("body of twigo://dev/note/web");
+  expect(document.activeElement).toBe(outside);
+  open("dev", "twigo://dev/note/api");
+  await screen.findByText("body of twigo://dev/note/api");
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
+});
