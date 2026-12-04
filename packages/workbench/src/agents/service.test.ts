@@ -217,6 +217,23 @@ test("a grant that holds answers its ask, one that moved does not, and a client 
   expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
 });
 
+test("an ask for a grant that already holds is not kept, and one for a grant that moved is", async () => {
+  const fake = createFake();
+  fake.reply("mcp_clients", [
+    client("a1", "Claude Code", {
+      grants: [
+        grant("prod-eu", { holds: "holds" }),
+        grant("staging", { holds: "moved" }),
+      ],
+    }),
+  ]);
+  const { agents } = await watching(fake);
+  ask(fake, {});
+  ask(fake, { context: "staging" });
+  ask(fake, { context: "dev" });
+  expect(agents.asks.map(({ context }) => context)).toEqual(["dev", "staging"]);
+});
+
 const ON_THE_SHEET = { namespaces: { only: ["a", "b"] }, logs: true };
 
 const holding = (rest: Parameters<typeof grant>[1]) =>

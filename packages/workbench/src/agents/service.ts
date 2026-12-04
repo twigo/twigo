@@ -251,6 +251,7 @@ export class Agents {
     context,
     at,
   }: Extract<AgentEvent, { event: "asked" }>) {
+    if (this.#holds(client, context)) return;
     const ask: Ask = { client, label, context, at };
     const key = askKey(ask);
     clearTimeout(this.#expiries.get(key));
@@ -287,13 +288,22 @@ export class Agents {
     }
   }
 
+  #holds(client: string, context: string): boolean {
+    return (
+      this.#clients
+        .find(({ id }) => id === client)
+        ?.grants.some(
+          (grant) => grant.context === context && grant.holds === "holds",
+        ) === true
+    );
+  }
+
   #answered(): void {
     for (const ask of this.#asks) {
-      const client = this.#clients.find(({ id }) => id === ask.client);
-      const granted = client?.grants.some(
-        ({ context, holds }) => context === ask.context && holds === "holds",
-      );
-      if (client === undefined || granted === true) this.#drop(askKey(ask));
+      const known = this.#clients.some(({ id }) => id === ask.client);
+      if (!known || this.#holds(ask.client, ask.context)) {
+        this.#drop(askKey(ask));
+      }
     }
   }
 }
