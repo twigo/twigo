@@ -15,8 +15,8 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
 - The kubectl command a dialog shows does what the action does: `crates/twigo-core/tests/live/bus/` runs each on kind.
 - A plan lists the exact objects it acts on and those that follow by reading them, and sends no write before the confirmation (decided 2026-11-08).
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
-- The mock backend stands in for the core until a development transport runs the core itself: its bus (`packages/protocol/src/mock/bus.ts`) mirrors each action, and the friction table and `covers` are held by `packages/protocol/src/friction-cases.json`, which Rust and the mock both run (decided 2026-11-28).
-  A rule the mock copies from Rust is held by a case file that both run, and nothing new goes into the mock without one ([ARCHITECTURE 2.3](../ARCHITECTURE.md#23-frontend-packages)).
+- The friction table and `covers` are held by `crates/twigo-policy/tests/cases/friction-cases.json` (decided 2026-11-28).
+  A rule the webview copies from Rust is held by a case file that both run, and nothing is copied without one ([ARCHITECTURE 2.3](../ARCHITECTURE.md#23-frontend-packages)).
 - An action's writes add their rows to the gate's table ([decision](policy-gate.md)).
 - A change of a context's protection, the person's mode, its type or an unlock, is a plan too, with no writes and no kubectl command: the policy names its friction from the access before and after, checks it as it makes the change, and the audit log records it (decided 2026-11-19, D16; the rule is in "Changes of protection", [ARCHITECTURE 6.4](../ARCHITECTURE.md#64-read-only-enforcement-twigo-policy)).
 

@@ -48,7 +48,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --features live -- -D warnings
+      # The development host's fatal-path test runs a duty that keeps panicking, which `inject` arms.
+      - run: cargo clippy -p twigo-devhost --all-targets --features inject -- -D warnings
       - run: cargo test --tests
+      - run: cargo test -p twigo-devhost --features inject --tests
       - run: cargo test --doc
       - name: Follow the keyboard layout on a live X server
         run: xvfb-run -a sh -c 'TWIGO_TEST_X11_DISPLAY=$DISPLAY cargo test -p twigo-keyboard --test x11 -- --ignored'

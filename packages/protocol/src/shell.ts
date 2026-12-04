@@ -9,15 +9,10 @@ import type {
 
 /**
  * What Rust holds a shell session to (ARCHITECTURE 3.2, 4.6), as the webview
- * tells it and the mock keeps it: the exec, attach and port-forward
- * sessions Twigo opens on one cluster, the most output bytes in a frame,
- * and the unacknowledged output at which it stops reading, and below which
- * it reads again.
+ * tells it: the exec, attach and port-forward sessions Twigo opens on one
+ * cluster.
  */
 export const CLUSTER_SESSIONS = 64;
-export const SHELL_FRAME_BYTES = 64 * 1024;
-export const SHELL_HIGH_WATER = 256 * 1024;
-export const SHELL_LOW_WATER = 64 * 1024;
 
 /**
  * Where a session's output goes, usually a terminal's `write`: `parsed` is

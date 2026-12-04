@@ -1,0 +1,146 @@
+import { act, render } from "@testing-library/react";
+import { vi } from "vitest";
+import {
+  context,
+  createFake,
+  type FakeBackend,
+  type Opened,
+} from "@twigo/protocol/testing";
+import { WorkbenchView, type Workbench } from "@twigo/workbench";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { Discovery } from "../src/discovery";
+import { registerEdits } from "../src/edit/commands";
+import { createEdits, editLookup } from "../src/edit/services";
+import { ObjectTabs } from "../src/object/tabs";
+import { registerKube } from "../src/register";
+import { base, BARE, EDITED, ready } from "./edits";
+import { testSignal } from "./setup";
+import { settle } from "./workbench";
+
+/**
+ * The workbench of `testWorkbench` with the kube package registered and
+ * drawn, on the fake the test scripted.
+ */
+export async function mountKube(
+  fake: FakeBackend = createFake(),
+): Promise<Workbench> {
+  const signal = testSignal();
+  const pending = testWorkbench(fake);
+  await vi.advanceTimersByTimeAsync(10);
+  signal?.throwIfAborted();
+  const workbench = await pending;
+  signal?.throwIfAborted();
+  registerKube(workbench);
+  render(<WorkbenchView workbench={workbench} />);
+  await settle();
+  return workbench;
+}
+
+/** `mountKube` with the list at `uri` opened, which asks the fake for its stream: `fake.stream("list_subscribe")`. */
+export async function openList(
+  fake: FakeBackend = createFake(),
+  uri = "twigo://prod-eu/list/v1/pods",
+): Promise<Workbench> {
+  const workbench = await mountKube(fake);
+  act(() => {
+    workbench.editors.open(uri);
+  });
+  await settle();
+  return workbench;
+}
+
+/** A fake that tells `onOpen` of each shell the webview opens, before the open is answered, as Rust may; the shells are `fake.streams("shell_open")`. */
+export function fakeShells(
+  onOpen?: (shell: Opened<"shell_open">) => void,
+): FakeBackend {
+  const fake = createFake();
+  if (onOpen) {
+    fake.reply("shell_open", (_request, shell) => {
+      onOpen(shell);
+      return null;
+    });
+  }
+  return fake;
+}
+
+const READY = ready();
+
+const knowing = (fake: FakeBackend, name: string) => {
+  if (!fake.contexts().some((known) => known.name === name)) {
+    fake.contexts(context(name));
+  }
+};
+
+/**
+ * A workbench on `fake`, with its edit commands registered and a copy of a
+ * ConfigMap edited in `space` (a context of that name is added to the
+ * catalog unless it has one), whose dry-run answers that the change is ready:
+ * script `apply_preview` after this to say another. `open` and `close` stand
+ * in for the editors, and `run` runs a command of the edit.
+ */
+export async function setupEdit(
+  fake: FakeBackend = createFake(),
+  space = "dev",
+) {
+  knowing(fake, space);
+  fake.reply("apply_preview", READY);
+  const workbench = await testWorkbench(fake);
+  workbench.spaces.select(space);
+  const edits = createEdits(workbench);
+  const discovery = new Discovery(workbench);
+  registerEdits(workbench, { discovery, edits, tabs: new ObjectTabs() });
+  const open = vi
+    .spyOn(workbench.editors, "open")
+    .mockImplementation(() => undefined);
+  const close = vi
+    .spyOn(workbench.editors, "close")
+    .mockImplementation(() => undefined);
+  const uri = `twigo://${space}/object//v1/configmaps/default/settings`;
+  edits.copies.edit(uri, EDITED, {
+    space,
+    base: JSON.stringify(base),
+    lock: "7",
+  });
+  edits.copies.see(uri, JSON.stringify(base), false);
+  const run = (id: string) =>
+    workbench.commands.execute(
+      id,
+      editLookup(edits, uri, workbench.keys.lookup(null)),
+      { uri },
+    );
+  return {
+    fake,
+    workbench,
+    edits,
+    discovery,
+    open,
+    close,
+    uri,
+    run,
+    ready: READY,
+  };
+}
+
+/** `setupEdit` of the space `dev`, with a new manifest written in its editor to be applied to `target`, where the namespaces `namespaces` are shown. */
+export async function setupManifest(
+  fake: FakeBackend,
+  namespaces: readonly string[],
+  target = "dev",
+) {
+  knowing(fake, target);
+  const setup = await setupEdit(fake, "dev");
+  const { workbench, edits, discovery } = setup;
+  await discovery.resources("dev");
+  workbench.spaces.update(target, (state) => ({ ...state, namespaces }));
+  const manifest = "twigo://dev/manifest/1";
+  edits.copies.write(manifest, "dev", BARE);
+  const pick = vi.spyOn(workbench.quickAccess, "pick");
+  pick.mockResolvedValue({ id: target, label: target });
+  const execute = (id: string) =>
+    workbench.commands.execute(
+      id,
+      editLookup(edits, manifest, workbench.keys.lookup(null)),
+      { uri: manifest },
+    );
+  return { ...setup, manifest, pick, execute };
+}

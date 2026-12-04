@@ -8,15 +8,29 @@ import {
 } from "@testing-library/react";
 import { useCallback } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ListBatch, RequestOf, Row } from "@twigo/protocol";
-import { createMockBackend, SCRAPE_MS } from "@twigo/protocol/testing";
+import type { Row, ViewState } from "@twigo/protocol";
 import {
-  hoverIcons,
-  mountKube,
-  openList,
-  scriptedBackend,
-  settle,
-} from "../../test/workbench";
+  context,
+  createFake,
+  firstBatch,
+  listBatch,
+  POD_COLUMNS,
+  row,
+  type FakeBackend,
+  type Pushed,
+  wire,
+} from "@twigo/protocol/testing";
+import {
+  answering,
+  listed,
+  METERED_POD_COLUMNS,
+  pods,
+  restarted,
+  viewing,
+  serving,
+} from "../../test/cluster";
+import { mountKube, openList as openOnFake } from "../../test/fake";
+import { hoverIcons, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 
 const gridRenders = vi.hoisted(() => ({ count: 0, rows: [] as string[] }));
@@ -52,6 +66,27 @@ afterEach(() => {
   vi.useRealTimers();
   gridRenders.rows = [];
 });
+
+const openList = (fake: FakeBackend = viewing(createFake()), uri?: string) =>
+  openOnFake(fake, uri);
+
+const emptied = () =>
+  answering(
+    createFake(),
+    listBatch({
+      columns: [...POD_COLUMNS],
+      window: { start: 0, ids: [] },
+    }),
+  );
+
+const refusing = (status: ViewState) =>
+  answering(createFake(), listBatch({ status }));
+
+const only = (status: string) =>
+  answering(
+    createFake(),
+    firstBatch(METERED_POD_COLUMNS, pods(6, { statuses: [status] })),
+  );
 
 const header = (name: string) => screen.getByRole("columnheader", { name });
 const template = () =>
@@ -93,10 +128,31 @@ test("rows from the window render with the server's priority-0 columns", async (
 });
 
 test("clicking a header sorts by that column, then reverses, keeping rows on screen", async () => {
-  await openList();
+  const fake = serving(createFake());
+  await openList(fake);
+  const pods = fake.stream("list_subscribe");
+  const first = listed(pods.request).upserts;
+  const ready = (row: Row) => String(row.cells[2]);
+  const ordered = (direction: 1 | -1) =>
+    [...first].sort((a, b) => direction * ready(a).localeCompare(ready(b)));
+  const push = async (direction: 1 | -1) => {
+    pods.push(
+      listBatch({
+        total: first.length,
+        window: { start: 0, ids: ordered(direction).map((r) => r.id) },
+        upserts: first,
+      }),
+    );
+    await settle();
+  };
   fireEvent.click(within(header("Ready")).getByRole("button"));
   expect(rows().length).toBeGreaterThan(10);
   await settle();
+  expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
+    view: 1,
+    sort: { column: "Ready", descending: false },
+  });
+  await push(1);
   expect(header("Ready").getAttribute("aria-sort")).toBe("ascending");
   const cells = () =>
     rows()
@@ -105,16 +161,27 @@ test("clicking a header sorts by that column, then reverses, keeping rows on scr
   expect(cells()).toEqual(["0/1", "0/1", "0/1"]);
   fireEvent.click(within(header("Ready")).getByRole("button"));
   await settle();
+  expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
+    view: 2,
+    sort: { column: "Ready", descending: true },
+  });
+  await push(-1);
   expect(header("Ready").getAttribute("aria-sort")).toBe("descending");
-  expect(cells()).toEqual(["3/3", "3/3", "3/3"]);
+  expect(cells()).toEqual(["1/1", "1/1", "1/1"]);
 });
 
-test("a space without pods shows the empty state, not an error", async () => {
-  const workbench = await mountKube(createMockBackend("live"));
+const inDev = async (fake: FakeBackend) => {
+  fake.contexts(context("dev"));
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.spaces.select("dev");
   });
   await settle();
+  return workbench;
+};
+
+test("a space without pods shows the empty state, not an error", async () => {
+  const workbench = await inDev(emptied());
   act(() => {
     workbench.editors.open("twigo://dev/list/v1/pods");
   });
@@ -123,7 +190,7 @@ test("a space without pods shows the empty state, not an error", async () => {
 });
 
 test("an empty list names its space, then the namespaces it is narrowed to", async () => {
-  const workbench = await mountKube(createMockBackend("live"));
+  const workbench = await inDev(emptied());
   act(() => {
     workbench.spaces.select("dev");
     workbench.spaces.update("dev", (state) => ({
@@ -160,7 +227,26 @@ test("an empty list names its space, then the namespaces it is narrowed to", asy
 });
 
 test("an empty list that leaves namespaces out speaks of the ones shown, not of where it looks", async () => {
-  const workbench = await mountKube(createMockBackend("partsQueued"));
+  const workbench = await inDev(
+    answering(
+      createFake(),
+      listBatch({
+        columns: [...POD_COLUMNS],
+        window: { start: 0, ids: [] },
+        parts: {
+          count: 5,
+          omitted: 0,
+          unready: [
+            {
+              part: { kind: "namespace", name: "e" },
+              state: { state: "queued" },
+              shown: false,
+            },
+          ],
+        },
+      }),
+    ),
+  );
   act(() => {
     workbench.spaces.select("dev");
     workbench.spaces.update("dev", (state) => ({
@@ -187,9 +273,17 @@ test("an empty list that leaves namespaces out speaks of the ones shown, not of 
 });
 
 test("an empty list of all namespaces that leaves some out speaks of the ones the person may list", async () => {
-  const workbench = await mountKube(createMockBackend("rbacNamespaces"));
+  const workbench = await inDev(
+    answering(
+      createFake(),
+      listBatch({
+        columns: [...POD_COLUMNS],
+        window: { start: 0, ids: [] },
+        parts: { count: 1, omitted: 11, unready: [] },
+      }),
+    ),
+  );
   act(() => {
-    workbench.spaces.select("dev");
     workbench.editors.open("twigo://dev/list/v1/pods");
   });
   await settle(30);
@@ -212,7 +306,17 @@ test("an empty list of all namespaces that leaves some out speaks of the ones th
 });
 
 test("a list of all namespaces that is refused says so and offers to choose namespaces, and a selection that is refused keeps its words", async () => {
-  const workbench = await mountKube(createMockBackend("rbacTypedNamespaces"));
+  const fake = answering(createFake(), ({ gvr, namespaced, namespaces }) =>
+    listBatch({
+      status: {
+        state: "forbidden",
+        verb: namespaced && namespaces.length === 0 ? "list" : "watch",
+        resource: gvr.resource,
+      },
+    }),
+  );
+  fake.reply("namespaces_list", ["auth", "payments"]);
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
@@ -243,16 +347,22 @@ test("a list of all namespaces that is refused says so and offers to choose name
 });
 
 test.each([
-  ["unauthorized", "Sign-in needed"],
-  ["error", "Could not load pods"],
-] as const)("%s shows its own panel with a retry", async (scenario, title) => {
-  const backend = createMockBackend(scenario);
-  const subscribe = vi.spyOn(backend, "subscribe");
-  await openList(backend);
+  [{ state: "unauthorized" }, "Sign-in needed"],
+  [
+    {
+      state: "error",
+      error: wire(
+        "server.invalid",
+        "field label not supported: spec.containers",
+      ),
+    },
+    "Could not load pods",
+  ],
+] as const)("%o shows its own panel with a retry", async (state, title) => {
+  const fake = refusing(state);
+  await openList(fake);
   expect(screen.getByText(title)).toBeTruthy();
-  const lists = () =>
-    subscribe.mock.calls.filter(([command]) => command === "list_subscribe")
-      .length;
+  const lists = () => fake.streams("list_subscribe").length;
   const opened = lists();
   await settle();
   expect(lists()).toBe(opened);
@@ -282,61 +392,44 @@ test("a scroll during a resubscribe reaches the new subscription before it shows
 });
 
 test("under StrictMode the list subscribes once and shows rows", async () => {
-  const backend = createMockBackend("ready");
-  const subscribe = vi.spyOn(backend, "subscribe");
-  const invoke = vi.spyOn(backend, "invoke");
+  const fake = viewing(createFake());
   configure({ reactStrictMode: true });
   try {
-    await openList(backend);
+    await openList(fake);
   } finally {
     configure({ reactStrictMode: false });
   }
-  const subscribes = subscribe.mock.calls.filter(
-    ([command]) => command === "list_subscribe",
-  );
-  const unsubscribes = invoke.mock.calls.filter(
-    ([command]) => command === "list_unsubscribe",
-  );
-  expect(subscribes.length - unsubscribes.length).toBe(1);
+  expect(
+    fake.streams("list_subscribe").length -
+      fake.requests("list_unsubscribe").length,
+  ).toBe(1);
   expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(10);
 });
 
 test("a sort changes the view on the subscription the list has and closes nothing, and unmounting leaves none open", async () => {
-  const backend = createMockBackend("ready");
-  const subscribe = vi.spyOn(backend, "subscribe");
-  const invoke = vi.spyOn(backend, "invoke");
-  await openList(backend);
-  const count = (calls: readonly (readonly unknown[])[], name: string) =>
-    calls.filter(([command]) => command === name).length;
-  const subscribed = count(subscribe.mock.calls, "list_subscribe");
-  const closed = count(invoke.mock.calls, "list_unsubscribe");
+  const fake = viewing(createFake());
+  await openList(fake);
+  const subscribed = fake.streams("list_subscribe").length;
+  const closed = fake.requests("list_unsubscribe").length;
   fireEvent.click(within(header("Ready")).getByRole("button"));
   await settle();
-  expect(count(subscribe.mock.calls, "list_subscribe")).toBe(subscribed);
-  expect(count(invoke.mock.calls, "list_unsubscribe")).toBe(closed);
-  const views = invoke.mock.calls.flatMap(([command, request]) =>
-    command === "list_set_view" ? [request as RequestOf<"list_set_view">] : [],
-  );
+  expect(fake.streams("list_subscribe")).toHaveLength(subscribed);
+  expect(fake.requests("list_unsubscribe")).toHaveLength(closed);
+  const views = fake.requests("list_set_view");
   expect(views).toHaveLength(1);
   expect(views[0]).toMatchObject({ view: 1, sort: { column: "Ready" } });
   expect(header("Ready").getAttribute("aria-sort")).not.toBe("none");
   cleanup();
   await settle(1);
-  expect(count(invoke.mock.calls, "list_unsubscribe")).toBe(
-    count(subscribe.mock.calls, "list_subscribe"),
+  expect(fake.requests("list_unsubscribe")).toHaveLength(
+    fake.streams("list_subscribe").length,
   );
 });
 
 const IDS = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
 
-function batch(
-  seq: number,
-  restarts: Record<string, string>,
-  first = false,
-): ListBatch {
-  return {
-    seq,
-    view: 0,
+function batch(restarts: Record<string, string>, first = false) {
+  return listBatch({
     total: IDS.length,
     columns: first
       ? [
@@ -350,47 +443,44 @@ function batch(
         ]
       : null,
     window: first ? { start: 0, ids: IDS } : null,
-    upserts: Object.entries(restarts).map(([id, value]) => ({
-      id,
-      created: null,
-      received: "2026-11-16T12:00:00.000Z",
-      generated: null,
-      cells: [id, value],
-    })),
-    status: { state: "ready" },
-    counts: null,
-    groups: null,
-    metrics: null,
+    upserts: Object.entries(restarts).map(([id, value]) =>
+      row(id, [id, value]),
+    ),
+  });
+}
+
+async function listening() {
+  const fake = createFake();
+  await openOnFake(fake);
+  const list = fake.stream("list_subscribe");
+  return async (pushed: Pushed<"list_subscribe">) => {
+    act(() => {
+      list.push(pushed);
+    });
+    await settle(1);
   };
 }
 
 test("a changed cell flashes through the next batch, and a storm flashes nothing", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
+  const send = await listening();
   const restarts = (id: string) =>
     cellOf(
       screen.getByText(id).closest<HTMLElement>("[role=row]") ?? undefined,
       "Restarts",
     )?.firstElementChild;
-  const send = async (b: ListBatch) => {
-    act(() => {
-      script.send(b);
-    });
-    await settle(1);
-  };
 
-  await send(batch(1, Object.fromEntries(IDS.map((id) => [id, "0"])), true));
+  await send(batch(Object.fromEntries(IDS.map((id) => [id, "0"])), true));
   expect(restarts("a")?.className).not.toContain("animate-flash");
 
-  await send(batch(2, { a: "1" }));
+  await send(batch({ a: "1" }));
   const flashing = restarts("a");
   expect(flashing?.className).toContain("animate-flash");
 
-  await send(batch(3, {}));
+  await send(batch({}));
   expect(restarts("a")).toBe(flashing);
   expect(restarts("a")?.className).toContain("animate-flash");
 
-  await send(batch(4, Object.fromEntries(IDS.slice(1).map((id) => [id, "2"]))));
+  await send(batch(Object.fromEntries(IDS.slice(1).map((id) => [id, "2"]))));
   expect(
     IDS.slice(1).filter((id) =>
       restarts(id)?.className.includes("animate-flash"),
@@ -399,25 +489,21 @@ test("a changed cell flashes through the next batch, and a storm flashes nothing
 });
 
 test("a batch draws the rows whose cells it changed, and the one whose flash ended, and no other", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
-  const send = async (b: ListBatch) => {
+  const push = await listening();
+  const send = async (pushed: Pushed<"list_subscribe">) => {
     gridRenders.rows = [];
-    act(() => {
-      script.send(b);
-    });
-    await settle(1);
+    await push(pushed);
     return [...new Set(gridRenders.rows)];
   };
 
   expect(
-    await send(batch(1, Object.fromEntries(IDS.map((id) => [id, "0"])), true)),
+    await send(batch(Object.fromEntries(IDS.map((id) => [id, "0"])), true)),
   ).toEqual(IDS);
-  expect(await send(batch(2, { a: "1", c: "1" }))).toEqual(["a", "c"]);
-  expect(await send(batch(3, {}))).toEqual([]);
+  expect(await send(batch({ a: "1", c: "1" }))).toEqual(["a", "c"]);
+  expect(await send(batch({}))).toEqual([]);
   await act(() => vi.advanceTimersByTimeAsync(1100));
-  expect(await send(batch(4, {}))).toEqual(["a", "c"]);
-  expect(await send(batch(5, {}))).toEqual([]);
+  expect(await send(batch({}))).toEqual(["a", "c"]);
+  expect(await send(batch({}))).toEqual([]);
 });
 
 test("a scroll that keeps rows in the window draws none of them again", async () => {
@@ -434,29 +520,20 @@ test("a scroll that keeps rows in the window draws none of them again", async ()
 });
 
 test("seconds passing render the ages and not the grid", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
-  act(() => {
-    script.send({
-      ...batch(1, {}, true),
-      total: 1,
-      columns: [
+  const send = await listening();
+  await send(
+    firstBatch(
+      [
         { name: "Name", kind: "string", priority: 0 },
         { name: "Age", kind: "age", priority: 0 },
       ],
-      window: { start: 0, ids: ["a"] },
-      upserts: [
-        {
-          id: "a",
+      [
+        row("a", ["a", null], {
           created: new Date(Date.now() - 5000).toISOString(),
-          received: "2026-11-16T12:00:00.000Z",
-          generated: null,
-          cells: ["a", null],
-        },
+        }),
       ],
-    });
-  });
-  await settle(1);
+    ),
+  );
   const age = () =>
     textOf(
       screen.getByText("a").closest<HTMLElement>("[role=row]") ?? undefined,
@@ -472,13 +549,10 @@ test("seconds passing render the ages and not the grid", async () => {
 });
 
 test("a restart's age and the end of its warning come in its cell, not in the grid", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
-  act(() => {
-    script.send({
-      ...batch(1, {}, true),
-      total: 1,
-      columns: [
+  const send = await listening();
+  await send(
+    firstBatch(
+      [
         { name: "Name", kind: "string", priority: 0 },
         { name: "Status", kind: "string", priority: 0 },
         {
@@ -488,19 +562,13 @@ test("a restart's age and the end of its warning come in its cell, not in the gr
           printsDuration: true,
         },
       ],
-      window: { start: 0, ids: ["a"] },
-      upserts: [
-        {
-          id: "a",
-          created: null,
+      [
+        row("a", ["a", "Running", "3 (59m ago)"], {
           received: new Date().toISOString(),
-          generated: null,
-          cells: ["a", "Running", "3 (59m ago)"],
-        },
+        }),
       ],
-    });
-  });
-  await settle(1);
+    ),
+  );
   const cell = () =>
     screen
       .getByText("a")
@@ -520,8 +588,8 @@ test("a restart's age and the end of its warning come in its cell, not in the gr
 });
 
 test("the name takes the free width until an edge's drag sizes it, and the kind keeps the width", async () => {
-  const backend = createMockBackend("ready");
-  await openList(backend);
+  const fake = viewing(createFake());
+  await openList(fake);
   expect(template()).toBe(
     "28px minmax(160px, 1fr) 120px 56px 168px 132px 72px 80px 64px 32px",
   );
@@ -539,7 +607,7 @@ test("the name takes the free width until an edge's drag sizes it, and the kind 
   await settle(1);
 
   cleanup();
-  await openList(backend);
+  await openList(restarted(fake, viewing(createFake())));
   expect(template().startsWith("28px 48px ")).toBe(true);
 });
 
@@ -556,7 +624,9 @@ test.each([
 ])(
   "%s need no horizontal scroll at 1280 px with the explorer open, Age whole",
   async (_, space, uri) => {
-    const workbench = await mountKube(createMockBackend("ready"));
+    const fake = viewing(createFake());
+    fake.contexts(context("staging"));
+    const workbench = await mountKube(fake);
     act(() => {
       workbench.spaces.select(space);
     });
@@ -584,7 +654,6 @@ const shownAt = (width: number) => {
 };
 
 test("a list gives up columns as it narrows and takes back the same ones in the same order as it widens, and the person's choices stay as they were", async () => {
-  const backend = createMockBackend("ready");
   const choices = JSON.stringify({
     version: 1,
     value: {
@@ -592,19 +661,17 @@ test("a list gives up columns as it narrows and takes back the same ones in the 
       widths: { Name: 200 },
     },
   });
-  const set = backend.invoke("state_set", [
-    { space: null, key: PODS_PRESET, value: choices },
-  ]);
-  await act(() => vi.advanceTimersByTimeAsync(50));
-  await set;
-  const workbench = await openList(backend);
+  const fake = viewing(createFake());
+  fake.reply("state_load", { app: { [PODS_PRESET]: choices }, spaces: {} });
+  const workbench = await openList(fake);
   const stored = async () => {
     await act(() => workbench.state.settled());
-    const loaded = backend.invoke("state_load", null);
-    await act(() => vi.advanceTimersByTimeAsync(50));
-    return (await loaded).app[PODS_PRESET];
+    return fake
+      .requests("state_set")
+      .flat()
+      .filter(({ key }) => key === PODS_PRESET);
   };
-  expect(await stored()).toBe(choices);
+  expect(await stored()).toEqual([]);
   const widths = [1100, 900, 608, 465, 300];
   const narrowing = widths.map(shownAt);
   expect(narrowing).toEqual([
@@ -628,17 +695,14 @@ test("a list gives up columns as it narrows and takes back the same ones in the 
     ["", "Name", "Status", "", ""],
     ["", "Name", "", ""],
   ]);
-  expect(await stored()).toBe(choices);
+  expect(await stored()).toEqual([]);
   const widening = [...widths].reverse().map(shownAt).reverse();
   expect(widening).toEqual(narrowing);
-  expect(await stored()).toBe(choices);
+  expect(await stored()).toEqual([]);
 });
 
 test("the last column to give way is Status, and Ready joins it first", async () => {
-  await openList(
-    createMockBackend("ready"),
-    "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
-  );
+  await openList(only("CrashLoopBackOff"));
   expect(textOf(rows()[0], "Status")).toBe("CrashLoopBackOff");
   expect(shownAt(420)).toEqual(["", "Name", "Status", ""]);
   const merged = textOf(rows()[0], "Status");
@@ -656,10 +720,7 @@ const trackOf = (name: string) => {
 };
 
 test("Status keeps the room that Ready's value takes when the person sized it, and what the person's drag keeps is the width without that room, never below a column's minimum", async () => {
-  await openList(
-    createMockBackend("ready"),
-    "twigo://prod-eu/list/v1/pods?q=CrashLoopBackOff",
-  );
+  await openList(only("CrashLoopBackOff"));
   const drag = async (by: number) => {
     const edge = screen.getByRole("separator", { name: "Resize Status" });
     fireEvent.pointerDown(edge, { clientX: 300, pointerId: 1 });
@@ -685,7 +746,6 @@ test("Status keeps the room that Ready's value takes when the person sized it, a
 });
 
 test("a sort by a column the width has dropped stays, and the Name header says so until the column is back", async () => {
-  vi.setSystemTime(Math.floor(Date.now() / SCRAPE_MS) * SCRAPE_MS);
   await openList();
   fireEvent.click(within(header("Memory")).getByRole("button"));
   await settle();
@@ -718,21 +778,6 @@ test("a width change renders the grid once, for every row at once, and the same 
   layout.resize(grid(), 900);
   expect(gridRenders.count).toBe(renders + 1);
 });
-
-test.each([
-  ["every namespace", "twigo://prod-eu/list/v1/pods", true],
-  ["one namespace", "twigo://prod-eu/list/v1/pods?ns=auth", false],
-])(
-  "Namespace is a column of a list of %s only when it says more",
-  async (_, uri, has) => {
-    await openList(createMockBackend("ready"), uri);
-    expect(
-      screen
-        .getAllByRole("columnheader")
-        .some((h) => h.textContent === "Namespace"),
-    ).toBe(has);
-  },
-);
 
 test("a double click on a header's edge fits the column to its widest text or its title, narrowing it too", async () => {
   const measured = (element: Element) => element.textContent.length * 10;
@@ -779,13 +824,17 @@ test("a double click on a header's edge fits the column to its widest text or it
 });
 
 test("filters that match nothing say so and offer to clear them", async () => {
-  await openList(
-    createMockBackend("ready"),
-    "twigo://prod-eu/list/v1/pods?q=no-such-pod",
-  );
+  const fake = answering(createFake(), firstBatch(METERED_POD_COLUMNS, []));
+  await openList(fake, "twigo://prod-eu/list/v1/pods?q=no-such-pod");
   expect(screen.getByText("No matching pods in prod-eu")).toBeTruthy();
   expect(screen.queryByText("No pods in prod-eu")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  await settle();
+  expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
+    text: null,
+  });
+  const list = fake.stream("list_subscribe");
+  list.push(listed(list.request));
   await settle();
   expect(screen.queryByText("No matching pods in prod-eu")).toBeNull();
   expect(rows().length).toBeGreaterThan(10);
@@ -886,31 +935,23 @@ test("a health picked while j waits for its row drops the move", async () => {
   expect(selected.filter((name) => name !== first)).toEqual([]);
 });
 
-function warnBatch(seq: number, ids: readonly string[], creating: number) {
-  return {
-    seq,
-    total: IDS.length,
-    columns: [
+function warnBatch(ids: readonly string[], creating: number) {
+  return firstBatch(
+    [
       { name: "Name", kind: "string", priority: 0 },
       { name: "Status", kind: "string", priority: 0 },
     ],
-    window: { start: 0, ids: [...ids] },
-    upserts: ids.map((id) => ({
-      id,
-      created: null,
-      received: "2026-11-16T12:00:00.000Z",
-      generated: null,
-      cells: [id, "Pending"],
-    })),
-    status: { state: "ready" },
-    counts: [
-      { value: "Pending", count: IDS.length },
-      ...(creating > 0
-        ? [{ value: "ContainerCreating", count: creating }]
-        : []),
-    ],
-    groups: null,
-  } as ListBatch;
+    ids.map((id) => row(id, [id, "Pending"])),
+    {
+      total: IDS.length,
+      counts: [
+        { value: "Pending", count: IDS.length },
+        ...(creating > 0
+          ? [{ value: "ContainerCreating", count: creating }]
+          : []),
+      ],
+    },
+  );
 }
 
 const selectedNames = () =>
@@ -928,38 +969,40 @@ async function waitOnE() {
 }
 
 test("j waiting for its row lands though the picked health's values refresh meanwhile", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend, "twigo://prod-eu/list/v1/pods?h=warn");
+  const fake = createFake();
+  await openOnFake(fake, "twigo://prod-eu/list/v1/pods?h=warn");
+  const list = fake.stream("list_subscribe");
   act(() => {
-    script.send(warnBatch(1, IDS.slice(0, 5), 1));
+    list.push(warnBatch(IDS.slice(0, 5), 1));
   });
   await settle(2);
   act(() => {
-    script.send(warnBatch(1, IDS.slice(0, 5), 1));
+    list.push(warnBatch(IDS.slice(0, 5), 1));
   });
   await settle(2);
   await waitOnE();
   act(() => {
-    script.send({ ...warnBatch(2, [], 0), columns: null, window: null });
+    list.push({ ...warnBatch([], 0), columns: null, window: null });
   });
   await settle(2);
   act(() => {
-    script.send(warnBatch(1, IDS, 0));
+    list.push(warnBatch(IDS, 0));
   });
   await settle(2);
   expect(selectedNames()).toEqual(["f"]);
 });
 
 test("j pressed while a URI's health still shows every row is dropped once its rows arrive", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend, "twigo://prod-eu/list/v1/pods?h=warn");
+  const fake = createFake();
+  await openOnFake(fake, "twigo://prod-eu/list/v1/pods?h=warn");
+  const list = fake.stream("list_subscribe");
   act(() => {
-    script.send(warnBatch(1, IDS.slice(0, 5), 1));
+    list.push(warnBatch(IDS.slice(0, 5), 1));
   });
   await settle(2);
   await waitOnE();
   act(() => {
-    script.send(warnBatch(1, IDS, 1));
+    list.push(warnBatch(IDS, 1));
   });
   await settle(2);
   expect(selectedNames().filter((name) => name !== "e")).toEqual([]);
@@ -995,59 +1038,33 @@ async function choose(column: string) {
   await settle(1);
 }
 
-test.each([
-  ["IP", "10.244.", true],
-  [undefined, "10.244.", false],
-  ["Namespace", "kube-system", false],
-  [undefined, "kube-system", true],
-])(
-  "with %s toggled the text %s matches rows: %s",
-  async (column, text, matches) => {
-    await openList();
-    if (column) await choose(column);
-    fireEvent.change(screen.getByRole("textbox", { name: "Filter rows" }), {
-      target: { value: text },
-    });
-    await settle();
-    expect(screen.queryByText("No matching pods in prod-eu") === null).toBe(
-      matches,
-    );
-  },
-);
-
 test("the first subscription already carries the column choices the text filter follows", async () => {
-  const backend = createMockBackend("ready");
-  const workbench = await openList(backend);
+  const fake = viewing(createFake());
+  const workbench = await openList(fake);
   await choose("IP");
-  const subscribe = vi.spyOn(backend, "subscribe");
+  const before = fake.streams("list_subscribe").length;
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods?q=10.244.");
   });
   await settle();
-  const queries = subscribe.mock.calls.flatMap(([command, request]) =>
-    command === "list_subscribe" &&
-    typeof request === "object" &&
-    request &&
-    "columns" in request
-      ? [request.columns]
-      : [],
-  );
-  expect(queries).toEqual([{ IP: true }]);
+  expect(
+    fake
+      .streams("list_subscribe")
+      .slice(before)
+      .map(({ request }) => request.columns),
+  ).toEqual([{ IP: true }]);
 });
 
 test("a failing row carries its tone, a name reads in its parts, and restarts read as a count and its age", async () => {
-  await openList();
+  await openList(
+    answering(createFake(), firstBatch(METERED_POD_COLUMNS, pods(14))),
+  );
   const parts = (row: HTMLElement | undefined, column: string) =>
     [
       ...(cellOf(row, column)?.querySelectorAll(":scope > span span") ?? []),
     ].filter((part) => part.children.length === 0);
-  const filter = async (text: string) => {
-    fireEvent.change(screen.getByRole("textbox", { name: "Filter rows" }), {
-      target: { value: text },
-    });
-    await settle();
-    return rows()[0];
-  };
+  const withStatus = (status: string) =>
+    rows().find((row) => textOf(row, "Status") === status);
 
   const running = rows().find((row) => textOf(row, "Status") === "Running");
   expect(running?.hasAttribute("data-tone")).toBe(false);
@@ -1063,7 +1080,7 @@ test("a failing row carries its tone, a name reads in its parts, and restarts re
   expect(name[1]?.textContent).toMatch(/^[0-9a-z]+-$/);
   expect(name[2]?.textContent).toMatch(/^[0-9a-z]{5}$/);
 
-  const failing = await filter("CrashLoopBackOff");
+  const failing = withStatus("CrashLoopBackOff");
   expect(textOf(failing, "Status")).toBe("CrashLoopBackOff");
   expect(failing?.getAttribute("data-tone")).toBe("error");
   const restarts = parts(failing, "Restarts").map((part) => part.textContent);
@@ -1071,26 +1088,20 @@ test("a failing row carries its tone, a name reads in its parts, and restarts re
   expect(restarts[0]).toMatch(/^\d+$/);
   expect(restarts[1]).toMatch(/^(\d+[smhd])+ ago$/);
 
-  const pending = await filter("Pending");
+  const pending = withStatus("Pending");
   expect(textOf(pending, "Status")).toBe("Pending");
   expect(pending?.getAttribute("data-tone")).toBe("warn");
 });
 
 test("a pod that is not ready and restarted within the hour warns in Ready alone, and a ready one in Restarts", async () => {
-  const script = scriptedBackend();
-  await openList(script.backend);
-  const pod = (id: string, ready: string) => ({
-    id,
-    created: null,
-    received: new Date().toISOString(),
-    generated: null,
-    cells: [id, ready, "Running", "1 (46m ago)"],
-  });
-  act(() => {
-    script.send({
-      ...batch(1, {}, true),
-      total: 2,
-      columns: [
+  const send = await listening();
+  const pod = (id: string, ready: string) =>
+    row(id, [id, ready, "Running", "1 (46m ago)"], {
+      received: new Date().toISOString(),
+    });
+  await send(
+    firstBatch(
+      [
         { name: "Name", kind: "string", priority: 0 },
         { name: "Ready", kind: "string", priority: 0 },
         { name: "Status", kind: "string", priority: 0 },
@@ -1101,11 +1112,9 @@ test("a pod that is not ready and restarted within the hour warns in Ready alone
           printsDuration: true,
         },
       ],
-      window: { start: 0, ids: ["a", "b"] },
-      upserts: [pod("a", "0/1"), pod("b", "1/1")],
-    });
-  });
-  await settle(1);
+      [pod("a", "0/1"), pod("b", "1/1")],
+    ),
+  );
   const warns = (id: string, column: string) =>
     cellOf(
       screen.getByText(id).closest<HTMLElement>("[role=row]") ?? undefined,
@@ -1135,9 +1144,51 @@ async function groupBy(column: string) {
   await settle();
 }
 
+function byNamespace(
+  collapsed: readonly string[] = [],
+): Pushed<"list_subscribe"> {
+  const held = pods(25);
+  const inNamespace = (row: Row) => String(row.cells[1]);
+  const names = [...new Set(held.map(inNamespace))].sort();
+  const of = (name: string) => held.filter((row) => inNamespace(row) === name);
+  const counts = (members: readonly Row[]) => {
+    const tally = new Map<string, number>();
+    for (const row of members) {
+      const status = String(row.cells[3]);
+      tally.set(status, (tally.get(status) ?? 0) + 1);
+    }
+    return [...tally]
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+  };
+  return listBatch({
+    total: held.length,
+    counts: counts(held),
+    upserts: held,
+    window: {
+      start: 0,
+      ids: names
+        .filter((name) => !collapsed.includes(name))
+        .flatMap(of)
+        .map(({ id }) => id),
+    },
+    groups: names.map((value) => ({
+      value,
+      rows: of(value).length,
+      counts: counts(of(value)),
+    })),
+  });
+}
+
 test("grouping by Namespace puts each group's rows under a header with its counts, and hides the column", async () => {
-  await openList();
+  const fake = serving(createFake());
+  await openList(fake);
   await groupBy("Namespace");
+  expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
+    groupBy: { column: "Namespace", collapsed: [] },
+  });
+  fake.stream("list_subscribe").push(byNamespace());
+  await settle();
   expect(screen.queryByRole("columnheader", { name: "Namespace" })).toBeNull();
   const shown = rows();
   const [first] = shown;
@@ -1146,32 +1197,17 @@ test("grouping by Namespace puts each group's rows under a header with its count
     (row, index) => index > 0 && row.hasAttribute("aria-expanded"),
   );
   const auth = shown.slice(1, next < 0 ? undefined : next);
-  expect(auth.length).toBeGreaterThan(10);
+  expect(auth).toHaveLength(5);
   expect(
     auth.filter((row) => !textOf(row, "Name").startsWith("auth-")),
   ).toEqual([]);
 
-  for (let open = 0; open < 12; open++) {
-    const header = groupHeaders().find(
-      (row) => row.getAttribute("aria-expanded") === "true",
-    );
-    if (!header) break;
-    fireEvent.click(header);
-    await settle();
-  }
   const groups = groupHeaders().map(groupOf);
   expect(groups.map(([value]) => value)).toEqual([
     "auth",
-    "batch",
     "checkout",
-    "default",
-    "ingress-nginx",
-    "kube-system",
     "ledger",
-    "monitoring",
-    "notify",
     "payments",
-    "platform",
     "search",
   ]);
   const sum = (word: string) =>
@@ -1179,7 +1215,7 @@ test("grouping by Namespace puts each group's rows under a header with its count
       const part = parts.find((text) => text.endsWith(` ${word}`));
       return total + Number(part?.split(" ")[0]?.replace(/,/g, "") ?? 0);
     }, 0);
-  expect(sum("pods")).toBe(5000);
+  expect(sum("pods")).toBe(25);
   expect(sum("failing")).toBe(statusCount("failing"));
   expect(sum("pending")).toBe(statusCount("pending"));
   expect(sum("failing")).toBeGreaterThan(0);
@@ -1187,18 +1223,26 @@ test("grouping by Namespace puts each group's rows under a header with its count
 });
 
 test("a header's click folds its group, Left goes from a row to its header, and the kind keeps the grouping", async () => {
-  const backend = createMockBackend("ready");
-  await openList(backend);
+  const fake = serving(createFake());
+  await openList(fake);
+  const pods = fake.stream("list_subscribe");
   await groupBy("Namespace");
+  pods.push(byNamespace());
+  await settle();
   const [auth] = groupHeaders();
   if (!auth) throw new Error("no groups");
   fireEvent.click(auth);
   await settle();
-  const [folded, batch, firstOfBatch, secondOfBatch] = rows();
+  expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
+    groupBy: { column: "Namespace", collapsed: ["auth"] },
+  });
+  pods.push(byNamespace(["auth"]));
+  await settle();
+  const [folded, checkout, firstOfCheckout, secondOfCheckout] = rows();
   expect(folded && groupOf(folded)[0]).toBe("auth");
   expect(folded?.getAttribute("aria-expanded")).toBe("false");
-  expect(batch && groupOf(batch)[0]).toBe("batch");
-  expect(textOf(firstOfBatch, "Name").startsWith("batch-")).toBe(true);
+  expect(checkout && groupOf(checkout)[0]).toBe("checkout");
+  expect(textOf(firstOfCheckout, "Name").startsWith("checkout-")).toBe(true);
 
   focusGrid();
   key("KeyJ");
@@ -1209,17 +1253,25 @@ test("a header's click folds its group, Left goes from a row to its header, and 
   const selected = () =>
     rows().filter((row) => row.getAttribute("aria-selected") === "true");
   expect(selected().map((row) => textOf(row, "Name"))).toEqual([
-    textOf(secondOfBatch, "Name"),
+    textOf(secondOfCheckout, "Name"),
   ]);
   key("ArrowLeft");
   await settle(2);
-  expect(selected().map((row) => groupOf(row)[0])).toEqual(["batch"]);
+  expect(selected().map((row) => groupOf(row)[0])).toEqual(["checkout"]);
   key("ArrowLeft");
+  await settle();
+  expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
+    groupBy: { column: "Namespace", collapsed: ["auth", "checkout"] },
+  });
+  pods.push(byNamespace(["auth", "checkout"]));
   await settle();
   expect(groupHeaders()[1]?.getAttribute("aria-expanded")).toBe("false");
 
   cleanup();
-  await openList(backend);
+  const next = restarted(fake, serving(createFake()));
+  await openList(next);
+  next.stream("list_subscribe").push(byNamespace());
+  await settle();
   expect(screen.queryByRole("columnheader", { name: "Namespace" })).toBeNull();
   expect(groupHeaders().map((row) => groupOf(row)[0])[0]).toBe("auth");
   expect(
@@ -1230,8 +1282,9 @@ test("a header's click folds its group, Left goes from a row to its header, and 
 });
 
 test("a hovered row's verbs read that row's own state, not the selected row's", async () => {
-  const script = scriptedBackend();
-  const workbench = await mountKube(script.backend);
+  const fake = createFake();
+  fake.contexts(context("dev"));
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.spaces.select("dev");
   });
@@ -1240,33 +1293,23 @@ test("a hovered row's verbs read that row's own state, not the selected row's", 
     workbench.editors.open("twigo://dev/list/v1/nodes");
   });
   await settle();
+  const node = (name: string, status: string) =>
+    row(`dev/${name}`, [name, status, "v1.37.1"]);
   act(() => {
-    script.send({
-      seq: 1,
-      view: 0,
-      total: 3,
-      columns: [
-        { name: "Name", kind: "string", priority: 0 },
-        { name: "Status", kind: "string", priority: 0 },
-        { name: "Version", kind: "string", priority: 0 },
-      ],
-      window: { start: 0, ids: ["dev/a", "dev/b", "dev/c"] },
-      upserts: [
-        ["dev/a", "Ready,SchedulingDisabled"],
-        ["dev/b", "Ready"],
-        ["dev/c", "Ready,SchedulingDisabled"],
-      ].map(([id = "", status]) => ({
-        id,
-        created: null,
-        received: "2026-11-16T12:00:00.000Z",
-        generated: null,
-        cells: [id.slice(4), status ?? "", "v1.37.1"],
-      })),
-      status: { state: "ready" },
-      counts: null,
-      groups: null,
-      metrics: null,
-    });
+    fake.stream("list_subscribe").push(
+      firstBatch(
+        [
+          { name: "Name", kind: "string", priority: 0 },
+          { name: "Status", kind: "string", priority: 0 },
+          { name: "Version", kind: "string", priority: 0 },
+        ],
+        [
+          node("a", "Ready,SchedulingDisabled"),
+          node("b", "Ready"),
+          node("c", "Ready,SchedulingDisabled"),
+        ],
+      ),
+    );
   });
   await settle(1);
   focusGrid();

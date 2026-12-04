@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use twigo_ipc::{
     BlockReason, Blocked, Cell, ColumnValues, ContextAccess, Environment, ErrorCode, ErrorKind,
-    Grouping, Gvr, IpcError, ListQuery, Lock, LockSource, Mode, ModeSource, Part, PartState, Parts,
-    RequestClass, RowId, ServerCause, ServerStatus, Sort, SubscriptionId, ViewState,
+    Frame, Grouping, Gvr, IpcError, ListQuery, Lock, LockSource, Message, Mode, ModeSource, Part,
+    PartState, Parts, RequestClass, RowId, ServerCause, ServerStatus, ShellEvent, ShellMessage,
+    Sort, SubscriptionId, ViewState,
 };
 
 fn wire<T: serde::Serialize>(value: &T) -> Value {
@@ -339,4 +340,22 @@ fn a_refused_state_says_its_words_as_an_error_and_the_others_say_none() {
     };
     assert_eq!(error.refusal(), Some(failed));
     assert_eq!(ViewState::Stale { cause: None }.refusal(), None);
+}
+
+#[test]
+fn a_terminal_s_output_is_framed_as_its_bytes_and_its_events_and_other_messages_as_json() {
+    let output = ShellMessage::Output(b"\x1b[1mhi\xff".to_vec());
+    assert_eq!(
+        output.frame().unwrap(),
+        Frame::Raw(b"\x1b[1mhi\xff".to_vec())
+    );
+    let running = ShellMessage::Event(ShellEvent::Running);
+    assert_eq!(
+        running.frame().unwrap(),
+        Frame::Json(r#"{"state":"running"}"#.to_owned())
+    );
+    assert_eq!(
+        SubscriptionId(3).frame().unwrap(),
+        Frame::Json("3".to_owned())
+    );
 }

@@ -1,11 +1,6 @@
 import { act } from "@testing-library/react";
-import type {
-  ApprovalAsk,
-  ApprovalEvent,
-  Backend,
-  KeyboardLayout,
-} from "@twigo/protocol";
-import { createFrames, createMockBackend } from "@twigo/protocol/testing";
+import type { ApprovalAsk, KeyboardLayout } from "@twigo/protocol";
+import { createFake, createFrames, wire } from "@twigo/protocol/testing";
 import { expect, test, vi } from "vitest";
 import { createWorkbench, type Workbench } from "./services";
 
@@ -17,50 +12,26 @@ const DVORAK: KeyboardLayout = {
   },
 };
 
-function layoutBackend(early: KeyboardLayout) {
-  const mock = createMockBackend("ready");
-  let send: (layout: KeyboardLayout) => void = () => undefined;
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command !== "keyboard_layout_watch") {
-        return mock.subscribe(command, request, onMessage);
-      }
-      send = onMessage;
-      send(early);
-      return Promise.resolve(US);
-    },
-  };
-  return { backend, send: (layout: KeyboardLayout) => send(layout) };
-}
-
 const sidebarKey = (workbench: Workbench) =>
   workbench.keybindings.primary("workbench.action.toggleSidebarVisibility")
     ?.presses[0].code;
 
 test("a layout sent before the watch answers wins over its answer, and later ones follow", async () => {
-  const { backend, send } = layoutBackend(DVORAK);
+  const fake = createFake();
+  fake.reply("keyboard_layout_watch", (_request, stream) => {
+    stream.push(DVORAK);
+    return US;
+  });
   const workbench = await act(() =>
-    createWorkbench(backend, "mac", createFrames()),
+    createWorkbench(fake, "mac", createFrames()),
   );
   expect(sidebarKey(workbench)).toBe("KeyN");
-  send(US);
+  fake.stream("keyboard_layout_watch").push(US);
   expect(sidebarKey(workbench)).toBe("KeyB");
 });
 
 test("the window follows the approval broker from startup", async () => {
-  const mock = createMockBackend("ready");
-  let send: (event: ApprovalEvent) => void = () => undefined;
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command !== "approvals_watch") {
-        return mock.subscribe(command, request, onMessage);
-      }
-      send = onMessage;
-      return Promise.resolve(null);
-    },
-  };
+  const fake = createFake();
   const ask: ApprovalAsk = {
     id: 1,
     context: "staging",
@@ -76,15 +47,20 @@ test("the window follows the approval broker from startup", async () => {
     unmarked: false,
   };
   const workbench = await act(() =>
-    createWorkbench(backend, "mac", createFrames()),
+    createWorkbench(fake, "mac", createFrames()),
   );
-  send({ event: "asked", ask });
+  fake.stream("approvals_watch").push({ event: "asked", ask });
   expect(workbench.approvals.asks).toEqual([ask]);
 });
 
 test("the window follows the problems of Twigo's own files from the start", async () => {
+  const fake = createFake();
+  fake.reply("problems_watch", [
+    wire("state.set-aside", "set aside"),
+    wire("audit.off", "off"),
+  ]);
   const workbench = await act(() =>
-    createWorkbench(createMockBackend("problems"), "mac", createFrames()),
+    createWorkbench(fake, "mac", createFrames()),
   );
   await vi.waitFor(() => {
     expect(workbench.problems.list.map(({ code }) => code)).toEqual([

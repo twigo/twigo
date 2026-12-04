@@ -2,10 +2,10 @@ import { act } from "@testing-library/react";
 import { Trash2 } from "lucide-react";
 import { expect, test, vi } from "vitest";
 import type { Lookup } from "../contextkey/when";
-import { testWorkbench } from "../testing";
+import { testWorkbench, threeSpaces } from "../fake";
 
 async function withScale() {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const run = vi.fn();
   workbench.commands.register({
     id: "scale",

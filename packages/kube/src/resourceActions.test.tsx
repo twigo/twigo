@@ -7,11 +7,19 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { AccessQuery, ResourceRef } from "@twigo/protocol";
-import { createMockBackend, protect } from "@twigo/protocol/testing";
+import {
+  ACCESS,
+  context,
+  createFake,
+  plan,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
-import type { Lookup, Workbench } from "@twigo/workbench";
+import type { Lookup } from "@twigo/workbench";
 import { tabsIn, toastWords } from "@twigo/workbench/testing";
-import { hoverIcons, mountKube, openList, settle } from "../test/workbench";
+import { serving } from "../test/cluster";
+import { mountKube, openList } from "../test/fake";
+import { hoverIcons, settle } from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { CURSOR_REST_MS, REFUSED_MS } from "./capabilities";
 import { canShell } from "./exec/kinds";
@@ -33,7 +41,7 @@ afterEach(() => {
 
 test("l on a row opens its logs through k8s.logs.open", async () => {
   const workbench = await openList(
-    createMockBackend("ready"),
+    serving(createFake()),
     "twigo://prod-eu/list/apps/v1/deployments",
   );
   const execute = vi.spyOn(workbench.commands, "execute");
@@ -60,10 +68,12 @@ test("l on a row opens its logs through k8s.logs.open", async () => {
 });
 
 test("s on a pod's row opens its shell through k8s.shell.open, and means nothing on a deployment's", async () => {
-  const pods = await openList(
-    createMockBackend("ready"),
-    "twigo://prod-eu/list/v1/pods",
-  );
+  const fake = serving(createFake());
+  fake.reply("shell_containers", {
+    containers: ["app", "sidecar"],
+    default: "app",
+  });
+  const pods = await openList(fake, "twigo://prod-eu/list/v1/pods");
   const execute = vi.spyOn(pods.commands, "execute");
   const grid = screen.getAllByRole("grid")[0];
   if (!grid) throw new Error("a list of pods");
@@ -86,7 +96,7 @@ test("s on a pod's row opens its shell through k8s.shell.open, and means nothing
   cleanup();
 
   const deployments = await openList(
-    createMockBackend("ready"),
+    serving(createFake()),
     "twigo://prod-eu/list/apps/v1/deployments",
   );
   const other = vi.spyOn(deployments.commands, "execute");
@@ -105,7 +115,15 @@ test("s on a pod's row opens its shell through k8s.shell.open, and means nothing
 });
 
 test("⌘⌫ on a row asks the bus to delete it, and its dialog names the cluster", async () => {
-  const workbench = await mountKube();
+  const fake = cluster();
+  fake.action(
+    plan({
+      context: { name: "staging", environment: "staging", mode: "guarded" },
+      friction: { kind: "typed", text: "staging" },
+      question: "Delete pod auth-api-1 from staging?",
+    }),
+  );
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.spaces.select("staging");
   });
@@ -151,8 +169,24 @@ test("⌘⌫ on a row asks the bus to delete it, and its dialog names the cluste
   expect(screen.getByLabelText("Type staging to confirm")).toBeTruthy();
 });
 
-async function openInStaging(scenario: "ready" | "viewer", uri: string) {
-  const workbench = await mountKube(createMockBackend(scenario));
+const READS = ["get", "list", "watch"];
+
+function cluster(): FakeBackend {
+  const fake = serving(createFake());
+  fake.contexts(
+    context("staging", { access: ACCESS.staging, color: "orange" }),
+  );
+  return fake;
+}
+
+function viewer(): FakeBackend {
+  const fake = cluster();
+  reviews(fake, ({ checks }) => checks.map(({ verb }) => READS.includes(verb)));
+  return fake;
+}
+
+async function openInStaging(fake: FakeBackend, uri: string) {
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.spaces.select("staging");
   });
@@ -165,17 +199,10 @@ async function openInStaging(scenario: "ready" | "viewer", uri: string) {
 }
 
 function reviews(
-  workbench: Workbench,
+  fake: FakeBackend,
   answer: (query: AccessQuery) => boolean[] | Promise<boolean[]>,
 ) {
-  const original = workbench.backend.invoke.bind(workbench.backend);
-  return vi
-    .spyOn(workbench.backend, "invoke")
-    .mockImplementation((command: string, request: unknown) =>
-      command === "access_review"
-        ? Promise.resolve(answer(request as AccessQuery))
-        : original(command as never, request as never),
-    );
+  fake.reply("access_review", answer);
 }
 
 async function selectFirst(): Promise<HTMLElement> {
@@ -190,12 +217,12 @@ async function selectFirst(): Promise<HTMLElement> {
 }
 
 test("a person RBAC lets only read sees the writes disabled", async () => {
-  for (const [scenario, allowed] of [
-    ["viewer", false],
-    ["ready", true],
+  for (const [fake, allowed] of [
+    [viewer(), false],
+    [cluster(), true],
   ] as const) {
     const workbench = await openInStaging(
-      scenario,
+      fake,
       "twigo://staging/list/apps/v1/deployments",
     );
     const main = await selectFirst();
@@ -216,7 +243,7 @@ test("a person RBAC lets only read sees the writes disabled", async () => {
 
 test("⇧S asks for the replicas in quick access and scales to what is typed", async () => {
   const workbench = await openInStaging(
-    "ready",
+    cluster(),
     "twigo://staging/list/apps/v1/deployments",
   );
   const run = vi
@@ -241,7 +268,7 @@ test("⇧S asks for the replicas in quick access and scales to what is typed", a
 
 test("⌘⌫ with marked rows deletes those rows", async () => {
   const workbench = await openInStaging(
-    "ready",
+    cluster(),
     "twigo://staging/list/v1/pods",
   );
   const run = vi
@@ -298,23 +325,17 @@ const INITIAL_REPEAT_MS = 500;
 const KEY_REPEAT_MS = 90;
 
 test("a held key asks about the row it moves to first, the row of its first repeat and the row it stops on, and about each row that it rests on", async () => {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/v1/pods",
-  );
-  const invoke = vi.spyOn(workbench.backend, "invoke");
+  const fake = cluster();
+  await openInStaging(fake, "twigo://staging/list/v1/pods");
   const main = await selectFirst();
-  invoke.mockClear();
+  const before = fake.requests("access_review").length;
   const asked = () =>
-    invoke.mock.calls.flatMap(([command, request]) =>
-      command === "access_review"
-        ? [
-            (request as AccessQuery).checks.flatMap(({ name }) =>
-              name === null ? [] : [name],
-            ),
-          ]
-        : [],
-    );
+    fake
+      .requests("access_review")
+      .slice(before)
+      .map((query) =>
+        query.checks.flatMap(({ name }) => (name === null ? [] : [name])),
+      );
   fireEvent.keyDown(main, { code: "KeyJ", key: "j" });
   await act(() => vi.advanceTimersByTimeAsync(INITIAL_REPEAT_MS));
   for (let repeat = 0; repeat < 4; repeat++) {
@@ -344,7 +365,7 @@ test("a held key asks about the row it moves to first, the row of its first repe
 
 test("a move after the cursor rested asks at once, so a delete the cluster refuses is disabled before ⌘⌫ can send it", async () => {
   const workbench = await openInStaging(
-    "viewer",
+    viewer(),
     "twigo://staging/list/apps/v1/deployments",
   );
   const run = vi
@@ -371,29 +392,23 @@ test("a move after the cursor rested asks at once, so a delete the cluster refus
 });
 
 test("a list asks for its capability keys again when the catalog lists the contexts anew", async () => {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/apps/v1/deployments",
-  );
-  const invoke = vi.spyOn(workbench.backend, "invoke");
+  const fake = cluster();
+  await openInStaging(fake, "twigo://staging/list/apps/v1/deployments");
   await selectFirst();
-  const reviews = () =>
-    invoke.mock.calls.filter(([command]) => command === "access_review").length;
+  const reviews = () => fake.requests("access_review").length;
   const before = reviews();
-  const marked = protect(workbench.backend, {
-    action: "setEnvironment",
-    context: "staging",
-    environment: "development",
+  act(() => {
+    fake.contexts(
+      context("staging", { access: ACCESS.development, color: "green" }),
+    );
   });
-  await settle(4);
-  await marked;
   await settle(4);
   expect(reviews()).toBeGreaterThan(before);
 });
 
 test("a Job that ended offers neither Suspend nor Resume", async () => {
   const workbench = await openInStaging(
-    "ready",
+    cluster(),
     "twigo://staging/list/batch/v1/jobs",
   );
   const job = (state: Record<string, boolean>) => (key: string) =>
@@ -419,13 +434,11 @@ test("a Job that ended offers neither Suspend nor Resume", async () => {
 });
 
 test("the delete of marked rows asks for those rows, not the selected one", async () => {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/v1/pods",
-  );
+  const fake = cluster();
+  const workbench = await openInStaging(fake, "twigo://staging/list/v1/pods");
   const asked: AccessQuery[] = [];
   let refused: string | null = null;
-  reviews(workbench, (query) => {
+  reviews(fake, (query) => {
     asked.push(query);
     return query.checks.map(
       (check) => !(check.verb === "delete" && check.name === refused),
@@ -448,13 +461,11 @@ test("the delete of marked rows asks for those rows, not the selected one", asyn
 });
 
 test("a row moved onto from one whose delete was refused may be deleted while its own review is out", async () => {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/v1/pods",
-  );
+  const fake = cluster();
+  const workbench = await openInStaging(fake, "twigo://staging/list/v1/pods");
   let refused: string | null = null;
   let held = false;
-  reviews(workbench, (query) => {
+  reviews(fake, (query) => {
     if (held) return new Promise<boolean[]>(() => undefined);
     return query.checks.map((check) => {
       if (check.verb === "delete" && check.name !== null)
@@ -477,19 +488,15 @@ test("a row moved onto from one whose delete was refused may be deleted while it
 });
 
 test("marked rows marked again after their marks were cleared are asked about again", async () => {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/v1/pods",
-  );
-  const invoke = vi.spyOn(workbench.backend, "invoke");
+  const fake = cluster();
+  await openInStaging(fake, "twigo://staging/list/v1/pods");
   const main = await selectFirst();
   const marked = () =>
-    invoke.mock.calls.filter(
-      ([command, request]) =>
-        command === "access_review" &&
-        (request as AccessQuery).checks.length === 1 &&
-        (request as AccessQuery).checks[0]?.verb === "delete",
-    ).length;
+    fake
+      .requests("access_review")
+      .filter(
+        ({ checks }) => checks.length === 1 && checks[0]?.verb === "delete",
+      ).length;
   fireEvent.keyDown(main, { code: "KeyX", key: "x" });
   await settle(4);
   const once = marked();
@@ -621,14 +628,31 @@ test("a pinned write RBAC refuses stays in its place, disabled, saying why, and 
   ).toEqual([]);
 });
 
+const GATE = {
+  context: "prod-eu",
+  mode: "read-only",
+  source: { kind: "environment", environment: "production" },
+  class: "write",
+  reason: "mode",
+  verb: "patch",
+  target: "deployments in payments",
+} as const;
+
+function refusing(): FakeBackend {
+  const fake = serving(createFake());
+  fake.refuse(
+    "command_plan",
+    "policy.blocked",
+    "prod-eu is read-only (production), so Twigo did not send patch deployments in payments",
+    { blocked: GATE },
+  );
+  return fake;
+}
+
 test("a write the context's mode holds, clicked in the details' row, reaches the gate, whose refusal offers the unlock, and runs no further", async () => {
   const error = vi.spyOn(notify, "error");
-  const workbench = await openList(
-    createMockBackend("ready"),
-    "twigo://prod-eu/list/apps/v1/deployments",
-  );
-  const invoke = vi.spyOn(workbench.backend, "invoke");
-  const subscribe = vi.spyOn(workbench.backend, "subscribe");
+  const fake = refusing();
+  await openList(fake, "twigo://prod-eu/list/apps/v1/deployments");
   const row = screen.getAllByRole("row")[1];
   fireEvent.click(row ?? document.body);
   await settle(4);
@@ -644,13 +668,10 @@ test("a write the context's mode holds, clicked in the details' row, reaches the
   );
   fireEvent.click(restart);
   await settle(4);
-  expect(invoke).toHaveBeenCalledWith(
-    "command_plan",
+  expect(fake.requests("command_plan")).toEqual([
     expect.objectContaining({ action: "restart", space: "prod-eu" }),
-  );
-  expect(
-    subscribe.mock.calls.filter(([command]) => command === "command_execute"),
-  ).toEqual([]);
+  ]);
+  expect(fake.streams("command_execute")).toEqual([]);
   const [message, options] =
     error.mock.calls[error.mock.calls.length - 1] ?? [];
   expect(toastWords(message)).toMatch(/^prod-eu is read-only/);
@@ -672,13 +693,11 @@ function twoOfANamespace(): [HTMLElement, HTMLElement] {
 }
 
 test("a hovered row asks RBAC for itself: its refused verb draws enabled until the answer, then disabled with the reason, does not run, and draws no row of its namespace disabled", async () => {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/apps/v1/deployments",
-  );
+  const fake = cluster();
+  await openInStaging(fake, "twigo://staging/list/apps/v1/deployments");
   const held: (() => void)[] = [];
   const asked: AccessQuery[] = [];
-  const invoke = reviews(workbench, (query) => {
+  reviews(fake, (query) => {
     asked.push(query);
     return new Promise<boolean[]>((resolve) => {
       held.push(() => {
@@ -710,9 +729,7 @@ test("a hovered row asks RBAC for itself: its refused verb draws enabled until t
   );
   fireEvent.click(restart(first));
   await settle(4);
-  expect(
-    invoke.mock.calls.filter(([command]) => command === "command_plan"),
-  ).toEqual([]);
+  expect(fake.requests("command_plan")).toEqual([]);
 
   fireEvent.pointerLeave(first);
   fireEvent.pointerEnter(second);
@@ -722,45 +739,33 @@ test("a hovered row asks RBAC for itself: its refused verb draws enabled until t
 });
 
 test("a hovered row's refused verb is enabled again once the review asked again fails, as the details' is", async () => {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/apps/v1/deployments",
-  );
-  let answers = true;
-  reviews(workbench, (query) =>
-    answers
-      ? query.checks.map((check) => check.verb !== "patch")
-      : Promise.reject(new Error("no answer")),
-  );
+  const fake = cluster();
+  await openInStaging(fake, "twigo://staging/list/apps/v1/deployments");
+  reviews(fake, (query) => query.checks.map((check) => check.verb !== "patch"));
   const row = screen.getAllByRole("row")[3];
   if (!row) throw new Error("a list of deployments");
   const restart = () => within(row).getByRole("button", { name: "Restart" });
   fireEvent.pointerEnter(row);
   await settle(2);
   expect(restart().getAttribute("aria-disabled")).toBe("true");
-  answers = false;
+  fake.reject("access_review", new Error("no answer"));
   await act(() => vi.advanceTimersByTimeAsync(REFUSED_MS));
   await settle(1);
   expect(restart().getAttribute("aria-disabled")).toBeNull();
 });
 
 test("a hovered row's verb that another resource as a whole refuses is enabled again once the review asked again fails, as the details' is", async () => {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/batch/v1/cronjobs",
-  );
-  let answers = true;
-  reviews(workbench, (query) =>
-    answers
-      ? query.checks.map((check) => check.resource !== "jobs")
-      : Promise.reject(new Error("no answer")),
+  const fake = cluster();
+  await openInStaging(fake, "twigo://staging/list/batch/v1/cronjobs");
+  reviews(fake, (query) =>
+    query.checks.map((check) => check.resource !== "jobs"),
   );
   const [first] = twoOfANamespace();
   const trigger = () => within(first).getByRole("button", { name: "Trigger" });
   fireEvent.pointerEnter(first);
   await settle(2);
   expect(trigger().getAttribute("aria-disabled")).toBe("true");
-  answers = false;
+  fake.reject("access_review", new Error("no answer"));
   await act(() => vi.advanceTimersByTimeAsync(REFUSED_MS));
   await settle(1);
   expect(trigger().getAttribute("aria-disabled")).toBeNull();
@@ -775,13 +780,11 @@ test("a hovered row's verb that another resource as a whole refuses is enabled a
 });
 
 test("a hovered row's verb that another resource as a whole refuses draws disabled at once on a row of the same namespace", async () => {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/batch/v1/cronjobs",
-  );
+  const fake = cluster();
+  await openInStaging(fake, "twigo://staging/list/batch/v1/cronjobs");
   const held: (() => void)[] = [];
   reviews(
-    workbench,
+    fake,
     (query) =>
       new Promise((resolve) => {
         held.push(() => {
@@ -814,12 +817,10 @@ test("a hovered row's verb that another resource as a whole refuses draws disabl
 });
 
 async function askedDeployments() {
-  const workbench = await openInStaging(
-    "ready",
-    "twigo://staging/list/apps/v1/deployments",
-  );
+  const fake = cluster();
+  await openInStaging(fake, "twigo://staging/list/apps/v1/deployments");
   const asked: AccessQuery[] = [];
-  reviews(workbench, (query) => {
+  reviews(fake, (query) => {
     asked.push(query);
     return query.checks.map((check) => check.verb !== "patch");
   });
@@ -884,12 +885,8 @@ test("a hovered row is never asked about where the list leaves its icons no room
 
 test("a hovered row's verb the context's mode holds runs on that row and meets the gate's refusal, which offers the unlock", async () => {
   const error = vi.spyOn(notify, "error");
-  const workbench = await openList(
-    createMockBackend("ready"),
-    "twigo://prod-eu/list/apps/v1/deployments",
-  );
-  const invoke = vi.spyOn(workbench.backend, "invoke");
-  const subscribe = vi.spyOn(workbench.backend, "subscribe");
+  const fake = refusing();
+  await openList(fake, "twigo://prod-eu/list/apps/v1/deployments");
   const row = screen.getAllByRole("row")[3];
   if (!row) throw new Error("a list of deployments");
   const name = row.querySelector('[data-column="Name"]')?.textContent;
@@ -899,18 +896,14 @@ test("a hovered row's verb the context's mode holds runs on that row and meets t
   expect(restart.getAttribute("aria-disabled")).toBeNull();
   fireEvent.click(restart);
   await settle(4);
-  const plans = invoke.mock.calls.filter(
-    ([command]) => command === "command_plan",
-  );
+  const plans = fake.requests("command_plan");
   expect(plans).toHaveLength(1);
-  expect(plans[0]?.[1]).toMatchObject({
+  expect(plans[0]).toMatchObject({
     action: "restart",
     space: "prod-eu",
     target: { name },
   });
-  expect(
-    subscribe.mock.calls.filter(([command]) => command === "command_execute"),
-  ).toEqual([]);
+  expect(fake.streams("command_execute")).toEqual([]);
   const [message, options] =
     error.mock.calls[error.mock.calls.length - 1] ?? [];
   expect(toastWords(message)).toMatch(/^prod-eu is read-only/);
@@ -919,7 +912,14 @@ test("a hovered row's verb the context's mode holds runs on that row and meets t
 
 test("a press that moves no focus, on a hover icon, in the details or on the marked rows' bar of the list beside the active one, acts on that list's rows", async () => {
   const active = "twigo://staging/list/apps/v1/deployments";
-  const workbench = await openInStaging("ready", active);
+  const fake = cluster();
+  fake.action(
+    plan({
+      context: { name: "staging", environment: "staging", mode: "guarded" },
+      friction: { kind: "typed", text: "staging" },
+    }),
+  );
+  const workbench = await openInStaging(fake, active);
   act(() => {
     workbench.editors.open(`${active}?q=auth`, { side: true });
   });
@@ -936,17 +936,14 @@ test("a press that moves no focus, on a hover icon, in the details or on the mar
   expect(nameOf(hovered)).not.toBe(nameOf(selected));
   fireEvent.click(selected);
   await settle(4);
-  const invoke = vi.spyOn(workbench.backend, "invoke");
   const planned = () =>
-    invoke.mock.calls
-      .filter(([command]) => command === "command_plan")
-      .map(([, request]) => {
-        const { target, targets } = request as {
-          target?: ResourceRef;
-          targets?: ResourceRef[];
-        };
-        return target?.name ?? targets?.map(({ name }) => name).join();
-      });
+    fake.requests("command_plan").map((request) => {
+      const { target, targets } = request as {
+        target?: ResourceRef;
+        targets?: ResourceRef[];
+      };
+      return target?.name ?? targets?.map(({ name }) => name).join();
+    });
   const press = (element: HTMLElement, name: string | RegExp) => {
     act(() => {
       workbench.editors.activate(active);
@@ -999,14 +996,14 @@ test("a press that moves no focus, on a hover icon, in the details or on the mar
 
 test("a resource command whose lookup names no list acts on nothing, though a list with a selected row is active", async () => {
   const uri = "twigo://staging/list/apps/v1/deployments";
-  const workbench = await openInStaging("ready", uri);
+  const fake = cluster();
+  const workbench = await openInStaging(fake, uri);
   const grid = screen.getByRole("grid");
   const row = within(grid).getAllByRole("row")[1];
   if (!row) throw new Error("a list of deployments");
   fireEvent.click(row);
   await settle(4);
   expect(workbench.editors.active).toBe(uri);
-  const invoke = vi.spyOn(workbench.backend, "invoke");
   const inList = workbench.keys.lookup(grid);
   const nowhere: Lookup = (key) => (key === LIST_URI ? undefined : inList(key));
   expect(workbench.commands.enabled("k8s.resource.restart", nowhere)).toBe(
@@ -1016,7 +1013,5 @@ test("a resource command whose lookup names no list acts on nothing, though a li
     void workbench.commands.execute("k8s.resource.restart", nowhere);
   });
   await settle(4);
-  expect(
-    invoke.mock.calls.filter(([command]) => command === "command_plan"),
-  ).toEqual([]);
+  expect(fake.requests("command_plan")).toEqual([]);
 });

@@ -1,26 +1,25 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import {
-  BLOCKED_AFTER_MS,
-  createMockBackend,
-  LOSES_POD_AFTER_MS,
-  READY_AFTER_MS,
-  RECONNECTS_FOR_MS,
-  type MockScenario,
-} from "@twigo/protocol/testing";
-import { patching } from "../../test/forward";
-import { mountKube, settle } from "../../test/workbench";
+import { IpcError, type Forward } from "@twigo/protocol";
+import { createFake } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
+import {
+  forward,
+  forwarding,
+  refused,
+  restored,
+  SERVICES,
+} from "../../test/forward";
+import { mountKube } from "../../test/fake";
+import { settle } from "../../test/workbench";
 
 withScreenSize(1400);
 
-const SERVICES = { group: "", version: "v1", resource: "services" };
-const target = (space: string, name: string) => ({
-  space,
-  gvr: SERVICES,
-  namespace: "payments",
-  name,
-});
+const payments = (name: string, rest: Partial<Forward> = {}) =>
+  forward({
+    target: { space: "prod-eu", gvr: SERVICES, namespace: "payments", name },
+    ...rest,
+  });
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -33,10 +32,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function mounted(scenario: MockScenario = "live") {
-  const backend = createMockBackend(scenario);
-  const workbench = await mountKube(backend);
-  return { workbench, backend };
+async function mounted(initial: readonly Forward[] = []) {
+  const fake = createFake();
+  const core = forwarding(fake, initial);
+  const workbench = await mountKube(fake);
+  return { workbench, fake, core };
 }
 
 const entry = () =>
@@ -52,7 +52,7 @@ test("with no forward running the status bar has no entry", async () => {
 });
 
 test("one entry counts the space's running forwards, a stopped one not, a failed one still, and names them", async () => {
-  await mounted("forwardRestored");
+  await mounted(restored());
   const button = entry();
   expect(button?.textContent).toBe("2 forwards");
   expect(button?.getAttribute("title")).toBe(
@@ -64,14 +64,14 @@ test("one entry counts the space's running forwards, a stopped one not, a failed
 });
 
 const holdsNothing = (name: string) =>
-  patching(createMockBackend("forwardRestored"), (forward) =>
-    forward.target.name === name && forward.state.state === "failed"
-      ? { ...forward, addresses: [] }
-      : forward,
+  restored().map((each) =>
+    each.target.name === name && each.state.state === "failed"
+      ? { ...each, addresses: [] }
+      : each,
   );
 
 test("a failed forward that listens nowhere is not counted, and still warns and is named as not listening", async () => {
-  await mountKube(holdsNothing("payments-legacy"));
+  await mounted(holdsNothing("payments-legacy"));
   expect(entry()?.textContent).toBe("1 forward");
   expect(warns(entry())).toBe(true);
   expect(tooltip()).toBe(
@@ -80,9 +80,8 @@ test("a failed forward that listens nowhere is not counted, and still warns and 
 });
 
 test("with nothing else listening the entry counts none, warns, and names the forward that listens nowhere", async () => {
-  const backend = holdsNothing("payments-legacy");
-  await mountKube(backend);
-  await act(() => backend.invoke("forward_stop", 1));
+  const { core } = await mounted(holdsNothing("payments-legacy"));
+  core.stop(1);
   await settle(4);
   expect(entry()?.textContent).toBe("0 forwards");
   expect(warns(entry())).toBe(true);
@@ -92,54 +91,56 @@ test("with nothing else listening the entry counts none, warns, and names the fo
 });
 
 test("the entry warns while a forward fails, and not once nothing does", async () => {
-  const { backend } = await mounted("forwardRestored");
+  const { core } = await mounted(restored());
   expect(warns(entry())).toBe(true);
-  await act(() => backend.invoke("forward_remove", 3));
+  core.removed(3);
   await settle(4);
   expect(entry()?.textContent).toBe("1 forward");
   expect(warns(entry())).toBe(false);
 });
 
 test("a forward that reconnects makes the entry warn for as long as it waits", async () => {
-  const { backend } = await mounted("forwardReconnecting");
-  await act(() =>
-    backend.invoke("forward_start", {
-      target: target("prod-eu", "payments-api"),
-      port: 80,
-      local: null,
-    }),
+  const { core } = await mounted();
+  const api = core.told(
+    payments("payments-api", { portName: "http", local: 8080 }),
   );
-  await act(() => vi.advanceTimersByTimeAsync(READY_AFTER_MS + 100));
+  await settle(2);
   expect(entry()?.textContent).toBe("1 forward");
   expect(warns(entry())).toBe(false);
   expect(tooltip()).toBe("Port forwards: payments-api:http → 8080");
 
-  await act(() => vi.advanceTimersByTimeAsync(LOSES_POD_AFTER_MS));
+  core.told({
+    ...api,
+    state: {
+      state: "reconnecting",
+      reason: new IpcError(
+        "forward.no-ready-pod",
+        "pod payments-api-6d8b9c7f5-4tkzn is gone; waiting for another ready pod",
+      ),
+    },
+    pod: null,
+    podPort: null,
+  });
+  await settle(2);
   expect(warns(entry())).toBe(true);
   expect(tooltip()).toBe(
     "Port forwards: payments-api:http → 8080 (reconnecting)",
   );
 
-  await act(() => vi.advanceTimersByTimeAsync(RECONNECTS_FOR_MS));
+  core.told({ ...api, pod: "payments-api-6d8b9c7f5-q8wxm" });
+  await settle(2);
   expect(warns(entry())).toBe(false);
 });
 
 test("the forwards of other spaces are not counted", async () => {
-  const { backend } = await mounted();
-  await act(() => backend.invoke("space_open", "qa"));
-  await act(() =>
-    backend.invoke("forward_start", {
-      target: target("qa", "payments-api"),
-      port: 80,
-      local: null,
-    }),
-  );
+  const { core } = await mounted();
+  core.told(forward({ target: { ...forward().target, space: "qa" } }));
   await settle(4);
   expect(entry()).toBeNull();
 });
 
 test("a click on the entry shows the Port forwards in the side bar", async () => {
-  const { workbench } = await mounted("forwardRestored");
+  const { workbench } = await mounted(restored());
   expect(screen.queryByRole("grid", { name: "Port forwards" })).toBeNull();
   const button = entry();
   if (!button) throw new Error("no entry");
@@ -152,25 +153,29 @@ test("a click on the entry shows the Port forwards in the side bar", async () =>
 });
 
 test("stopping the last running forward takes the entry away", async () => {
-  const { backend } = await mounted("forwardRestored");
-  await act(() => backend.invoke("forward_stop", 1));
-  await act(() => backend.invoke("forward_stop", 3));
+  const { core } = await mounted(restored());
+  core.stop(1);
+  core.stop(3);
   await settle(4);
   expect(entry()).toBeNull();
 });
 
 test("a forward the mode refuses makes the entry warn and names it by the mode", async () => {
-  const { backend } = await mounted("forwardBlocked");
-  await act(() =>
-    backend.invoke("forward_start", {
-      target: target("prod-eu", "payments-api"),
-      port: 80,
-      local: null,
+  const { core } = await mounted();
+  core.told(
+    payments("payments-api", {
+      local: 8080,
+      state: {
+        state: "failed",
+        error: refused("prod-eu", "payments", {
+          kind: "policyFile",
+          file: "/Library/Application Support/Twigo/policy.json",
+          pattern: "prod-*",
+        }),
+      },
     }),
   );
-  await act(() =>
-    vi.advanceTimersByTimeAsync(READY_AFTER_MS + BLOCKED_AFTER_MS + 100),
-  );
+  await settle(2);
   expect(warns(entry())).toBe(true);
   expect(tooltip()).toBe("Port forwards: payments-api:http → 8080 (read-only)");
 });

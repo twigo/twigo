@@ -1,12 +1,18 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { testWorkbench } from "../testing";
+import { createFake } from "@twigo/protocol/testing";
+import { BROKEN_FILE, LOCKED_FILE, testWorkbench } from "../fake";
 import { WorkbenchView } from "../WorkbenchView";
 
 afterEach(cleanup);
 
 test("when every kubeconfig file failed the start says so and names the files with their words", async () => {
-  const workbench = await testWorkbench("kubeconfigAllFailed");
+  const fake = createFake();
+  fake.reply("contexts_watch", {
+    contexts: [],
+    failures: [BROKEN_FILE, LOCKED_FILE],
+  });
+  const workbench = await testWorkbench(fake);
   render(<WorkbenchView workbench={workbench} />);
   await act(() => Promise.resolve());
   const start = screen.getByText(

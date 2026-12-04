@@ -1,0 +1,42 @@
+[package]
+name = "twigo-devhost"
+description = "The development host: Twigo's core and command table over a WebSocket, for the webview in a browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# `TWIGO_PANIC=<name>` makes the duty or item of that name panic each time it runs, as the app's.
+inject = ["twigo-panic/inject"]
+
+[lints]
+workspace = true
+
+[dependencies]
+futures.workspace = true
+open.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+twigo-commands.workspace = true
+twigo-core.workspace = true
+twigo-env.workspace = true
+twigo-ipc.workspace = true
+twigo-keyboard.workspace = true
+twigo-log.workspace = true
+twigo-netmon.workspace = true
+twigo-panic.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+twigo-core = { workspace = true, features = ["test-util"] }
+twigo-keyboard = { workspace = true, features = ["test-util"] }
+twigo-log = { workspace = true, features = ["test-util"] }

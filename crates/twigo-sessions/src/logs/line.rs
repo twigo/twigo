@@ -210,8 +210,8 @@ fn indexed(index: u16) -> Option<AnsiColor> {
 }
 
 /// The nearest of the sixteen in the VGA palette, which anstyle-lossy
-/// matches with a weighted distance; any palette would do, and a fixed one
-/// keeps Rust and the mock alike.
+/// matches with a weighted distance; any palette would do, and the log cases
+/// (`tests/cases/log-cases.json`) hold this one.
 fn rgb(r: u16, g: u16, b: u16) -> Option<AnsiColor> {
     let channel = |value: u16| u8::try_from(value).ok();
     let color = RgbColor(channel(r)?, channel(g)?, channel(b)?);

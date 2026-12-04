@@ -1,10 +1,10 @@
 import { expect, test, vi } from "vitest";
-import { testWorkbench } from "@twigo/workbench/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
 import type { EditorBuffer } from "./copies";
 import { createEdits } from "./services";
 
 test("an editor that closes loses its buffer and keeps its copy", async () => {
-  const workbench = await testWorkbench("ready");
+  const workbench = await testWorkbench();
   const onClose = vi.spyOn(workbench.editors, "onClose");
   const edits = createEdits(workbench);
   const listener = onClose.mock.calls[0]?.[0];

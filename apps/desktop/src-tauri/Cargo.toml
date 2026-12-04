@@ -10,7 +10,7 @@ publish.workspace = true
 
 [features]
 # The bench mode of bench/harness.sh: commands that write results and quit (src/bench.rs).
-bench = ["dep:objc2", "dep:serde_json"]
+bench = ["dep:objc2"]
 # `TWIGO_PANIC=<name>` makes the duty or item of that name panic each time it runs, for the check build.
 inject = ["twigo-panic/inject"]
 
@@ -19,9 +19,10 @@ workspace = true
 
 [build-dependencies]
 tauri-build.workspace = true
+twigo-ipc.workspace = true
 
 [dependencies]
-serde_json = { workspace = true, optional = true }
+serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 tauri-plugin-opener.workspace = true
@@ -29,6 +30,7 @@ tauri-plugin-single-instance.workspace = true
 tauri-plugin-window-state.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
+twigo-commands.workspace = true
 twigo-core.workspace = true
 twigo-env.workspace = true
 twigo-ipc.workspace = true
@@ -38,7 +40,6 @@ twigo-netmon.workspace = true
 twigo-panic.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tauri = { workspace = true, features = ["test"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros"] }

@@ -9,7 +9,7 @@ async function apply(factor: number): Promise<void> {
 
 /**
  * Applies the workbench's interface zoom: the webview's own in the app, the
- * page's CSS `zoom` in the browser mock. Resolves once a starting factor other
+ * page's CSS `zoom` in a browser. Resolves once a starting factor other
  * than 1 is applied, so the first render needs no jump; the webview starts at
  * 1, so a starting factor of 1 sends nothing and the first render does not
  * wait for a command that changes nothing. Each later change follows, one at

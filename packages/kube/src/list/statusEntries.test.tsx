@@ -1,26 +1,23 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type {
-  Backend,
-  Discovered,
-  ListBatch,
-  Parts,
-  PartState,
-  ViewState,
+import {
+  IpcError,
+  type Parts,
+  type PartState,
+  type ViewState,
 } from "@twigo/protocol";
-import { createFrames, createMockBackend } from "@twigo/protocol/testing";
-import { StateStore, Workbench, WorkbenchView } from "@twigo/workbench";
-import { openList, settle } from "../../test/workbench";
+import {
+  createFake,
+  listBatch,
+  RESOURCES,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
+import { answering, listed, pods, serving } from "../../test/cluster";
+import { mountKube, openList } from "../../test/fake";
+import { settle } from "../../test/workbench";
 import { cellTone } from "../columns";
 import { PODS } from "../kinds";
-import { registerKube } from "../register";
 import { partsLine } from "./statusEntries";
 
 withScreenSize();
@@ -34,70 +31,107 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const VERSION = "v1.33.4";
+
+function listing(): FakeBackend {
+  const fake = serving(createFake());
+  fake.reply("cluster_version", { gitVersion: VERSION });
+  return fake;
+}
+
+const stating = (status: ViewState) =>
+  answering(listing(), listBatch({ status }));
+
+const withParts = (parts: Parts, status?: ViewState) =>
+  answering(listing(), (query) => ({
+    ...listed(query),
+    ...(status && { status }),
+    parts,
+  }));
+
+const AZURE = {
+  command: "kubelogin",
+  args: ["get-token", "--login", "devicecode"],
+  env: [],
+  digest: "azure-prod-eu",
+  signsIn: true,
+};
+
 test("the cluster's version comes once its credential does", async () => {
-  const backend = createMockBackend("untrusted");
-  const workbench = new Workbench(
-    backend,
-    "mac",
-    { id: "us", keys: {} },
-    await StateStore.load(backend, () => undefined),
-    createFrames(),
-  );
-  registerKube(workbench);
-  await act(() =>
-    Promise.all([workbench.catalog.watch(), workbench.spaces.load()]),
-  );
+  const fake = createFake();
+  let signedIn = false;
+  fake.reply("context_auth_watch", { state: "untrusted", plugin: AZURE });
+  fake.reply("exec_trust", null);
+  fake.reply("context_sign_in", () => {
+    signedIn = true;
+    fake.stream("context_auth_watch").push({
+      state: "plugin",
+      plugin: AZURE,
+      status: { state: "ready", expires: null },
+    });
+    return null;
+  });
+  fake.reply("cluster_version", () => {
+    if (!signedIn) {
+      throw new IpcError("credentials.untrusted", "the plugin is not trusted");
+    }
+    return { gitVersion: VERSION };
+  });
+  const workbench = await mountKube(fake);
   await act(() => workbench.credentials.start());
-  render(<WorkbenchView workbench={workbench} />);
   await act(() => vi.advanceTimersByTimeAsync(100));
-  expect(screen.queryByText("v1.33.4")).toBeNull();
+  expect(screen.queryByText(VERSION)).toBeNull();
 
   const { auth } = workbench.credentials;
   if (auth.state !== "untrusted") throw new Error(auth.state);
   await act(() => workbench.credentials.trust(auth.plugin.digest));
   await act(() => vi.advanceTimersByTimeAsync(7000));
-  expect(await screen.findByText("v1.33.4")).toBeTruthy();
+  expect(await screen.findByText(VERSION)).toBeTruthy();
 });
 
 const entry = (text: string) => screen.getByText(text).closest("[title]");
 
 test("while connected only the version shows", async () => {
-  await openList();
-  expect(entry("v1.33.4")?.getAttribute("title")).toBe(
-    "Connected · Kubernetes v1.33.4",
+  await openList(listing());
+  expect(entry(VERSION)?.getAttribute("title")).toBe(
+    `Connected · Kubernetes ${VERSION}`,
   );
   expect(screen.queryByText("Connected")).toBeNull();
 });
 
 test.each([
-  ["queued", "Waiting for a stream slot", "Waiting"],
-  ["connecting", "Connecting…", "Connecting"],
-  ["syncing", "Loading · 1,850", "Syncing"],
-  ["stale", "No updates · reconnecting", "Reconnecting"],
-  ["relisting", "v1.33.4", "Connected"],
+  [{ state: "queued" }, "Waiting for a stream slot", "Waiting"],
+  [{ state: "connecting" }, "Connecting…", "Connecting"],
+  [{ state: "syncing", loaded: 1850 }, "Loading · 1,850", "Syncing"],
+  [{ state: "stale" }, "No updates · reconnecting", "Reconnecting"],
+  [{ state: "relisting" }, VERSION, "Connected"],
 ] as const)(
-  "a %s list's cluster entry reads %s",
-  async (scenario, text, connection) => {
-    await openList(createMockBackend(scenario));
+  "a %o list's cluster entry reads %s",
+  async (status, text, connection) => {
+    await openList(stating(status));
     expect(entry(text)?.getAttribute("title")).toBe(
-      `${connection} · Kubernetes v1.33.4`,
+      `${connection} · Kubernetes ${VERSION}`,
     );
   },
 );
 
 test.each([
-  ["forbidden", "Forbidden", "You may not list pods."],
   [
-    "unauthorized",
+    { state: "forbidden", verb: "list", resource: "pods" },
+    "Forbidden",
+    "You may not list pods.",
+  ],
+  [
+    { state: "unauthorized" },
     "Unauthorized",
     "The cluster does not accept the credentials.",
   ],
 ] as const)(
-  "a %s list's cluster entry reads %s, and its tooltip carries the refusal's message",
-  async (scenario, text, message) => {
-    await openList(createMockBackend(scenario));
+  "a %o list's cluster entry reads %s, and its tooltip carries the refusal's message",
+  async (status, text, message) => {
+    await openList(stating(status));
     const title = entry(text)?.getAttribute("title") ?? "";
-    expect(title.split("\n")[0]).toBe(`${text} · Kubernetes v1.33.4`);
+    expect(title.split("\n")[0]).toBe(`${text} · Kubernetes ${VERSION}`);
     expect(title).toContain(message);
   },
 );
@@ -139,85 +173,90 @@ test("a part that cannot connect names its cause in the parts' tooltip", () => {
 });
 
 test("the status bar counts the active list's rows", async () => {
-  await openList();
+  await openList(listing());
   expect(screen.getByText("5,000 pods")).toBeTruthy();
 });
 
+const aloneIn = (fake: FakeBackend) =>
+  answering(fake, (query) => {
+    const all = listed(query);
+    const [first] = all.upserts;
+    const kept = first ? [first] : [];
+    return {
+      ...all,
+      total: kept.length,
+      window: { start: 0, ids: kept.map(({ id }) => id) },
+      upserts: kept,
+    };
+  });
+
 test("a list of one row counts it by the resource's singular", async () => {
   await openList(
-    undefined,
-    "twigo://prod-eu/list/apps/v1/deployments?ns=payments&q=gateway",
+    aloneIn(listing()),
+    "twigo://prod-eu/list/apps/v1/deployments",
   );
   expect(screen.getByText("1 deployment")).toBeTruthy();
   expect(screen.queryByText("1 deployments")).toBeNull();
 });
 
 test("a list of one row counts it by the words of the title of the kind discovery serves, whichever version it serves", async () => {
-  const mock = createMockBackend("ready");
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe: (command, request, onMessage) =>
-      mock.subscribe(command, request, (message) => {
-        const found = message as Discovered;
-        onMessage(
-          command === "resources_watch" && found.state === "ready"
-            ? {
-                ...found,
-                resources: found.resources.map((resource) =>
-                  resource.gvr.resource === "deployments"
-                    ? {
-                        ...resource,
-                        kind: "StatefulSet",
-                        gvr: { ...resource.gvr, version: "v1beta1" },
-                      }
-                    : resource,
-                ),
-              }
-            : message,
-        );
-      }),
-  };
-  await openList(
-    backend,
-    "twigo://prod-eu/list/apps/v1/deployments?ns=payments&q=gateway",
-  );
+  const fake = aloneIn(listing());
+  fake.reply("resources_watch", (id, stream) => {
+    stream.push({
+      state: "ready",
+      cluster: `https://${id}.example:6443`,
+      resources: RESOURCES.map((resource) =>
+        resource.gvr.resource === "deployments"
+          ? {
+              ...resource,
+              kind: "StatefulSet",
+              gvr: { ...resource.gvr, version: "v1beta1" },
+            }
+          : resource,
+      ),
+    });
+    return null;
+  });
+  await openList(fake, "twigo://prod-eu/list/apps/v1/deployments");
   expect(screen.getByText("1 stateful set")).toBeTruthy();
 });
 
+const MAY_LIST: Parts = { count: 1, omitted: 11, unready: [] };
+
 test("a list of all namespaces that leaves some out says how many it reads of how many there are, quietly", async () => {
-  await openList(createMockBackend("rbacNamespaces"));
+  await openList(withParts(MAY_LIST));
   await settle(30);
   const cluster = entry("1 of 12 namespaces");
   expect(cluster?.getAttribute("title")).toBe(
     [
       "Pods in the 1 namespace these credentials may list; 11 others are left out",
-      "Connected · Kubernetes v1.33.4",
+      `Connected · Kubernetes ${VERSION}`,
     ].join("\n"),
   );
   expect(cluster?.className).toContain("text-quiet");
-  expect(screen.queryByText("v1.33.4")).toBeNull();
+  expect(screen.queryByText(VERSION)).toBeNull();
 });
 
 test("a list of all namespaces says connecting while the core works out which it reads, with no refusal and no count of one, and then how many it reads", async () => {
-  const mock = createMockBackend("rbacNamespaces");
-  let release: (() => void) | undefined;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
+  const fake = listing();
+  await openList(fake);
+  const list = fake.stream("list_subscribe");
+  act(() => {
+    list.push(
+      listBatch({
+        status: { state: "connecting" },
+        parts: { count: 1, omitted: 0, unready: [] },
+      }),
+    );
   });
-  const backend: Backend = {
-    ...mock,
-    invoke: (command, request) =>
-      command === "list_ack"
-        ? held.then(() => mock.invoke(command, request))
-        : mock.invoke(command, request),
-  };
-  await openList(backend);
   await settle(10);
   expect(screen.getAllByText("Connecting…").length).toBeGreaterThan(0);
   expect(screen.queryByText(/Forbidden|may not list/)).toBeNull();
   expect(screen.queryByText(/ of \d+ namespaces$/)).toBeNull();
 
-  release?.();
+  act(() => {
+    list.push({ ...listed(list.request), parts: MAY_LIST });
+  });
   await settle(30);
   expect(entry("1 of 12 namespaces")).toBeTruthy();
   expect(screen.queryByText("Connecting…")).toBeNull();
@@ -225,11 +264,11 @@ test("a list of all namespaces says connecting while the core works out which it
 
 test("a selection, which leaves none out, keeps the cluster's version", async () => {
   await openList(
-    createMockBackend("rbacNamespaces"),
+    withParts({ count: 1, omitted: 0, unready: [] }),
     "twigo://prod-eu/list/v1/pods?ns=default",
   );
   await settle(30);
-  expect(entry("v1.33.4")?.className).not.toContain("text-quiet");
+  expect(entry(VERSION)?.className).not.toContain("text-quiet");
   expect(screen.queryByText(/ of \d+ namespaces$/)).toBeNull();
 });
 
@@ -241,16 +280,38 @@ const pressed = () =>
     .map((button) => button.textContent);
 
 test.each([
-  ["failing", "error", "Failing"],
-  ["pending", "warn", "Pending"],
+  [
+    "failing",
+    "error",
+    "Failing",
+    ["CrashLoopBackOff", "ImagePullBackOff", "Error"],
+  ],
+  ["pending", "warn", "Pending", ["Pending", "ContainerCreating"]],
 ] as const)(
   "the %s count is an entry whose click shows only those rows",
-  async (name, tone, title) => {
-    await openList();
+  async (name, tone, title, statuses) => {
+    const fake = listing();
+    await openList(fake);
     const count = screen.getByRole("button", {
       name: new RegExp(`^[\\d,]+ ${name}$`),
     });
     fireEvent.click(count);
+    await settle();
+    expect(fake.requests("list_set_view").slice(-1)[0]).toMatchObject({
+      values: { column: "Status" },
+    });
+    const shown = Number(count.textContent.split(" ")[0]?.replace(/,/g, ""));
+    const kept = pods(shown, { statuses });
+    const first = kept.slice(0, 40);
+    act(() => {
+      fake.stream("list_subscribe").push(
+        listBatch({
+          total: shown,
+          window: { start: 0, ids: first.map(({ id }) => id) },
+          upserts: first,
+        }),
+      );
+    });
     await settle();
     expect(pressed()).toEqual([expect.stringMatching(`^${title}`)]);
     const rows = screen.getAllByRole("row").slice(1);
@@ -280,6 +341,12 @@ const part = (name: string, state: ViewState, shown = false): PartState => ({
 
 const of22 = (...unready: PartState[]): Parts => ({
   count: 22,
+  unready,
+  omitted: 0,
+});
+
+const of3 = (...unready: PartState[]): Parts => ({
+  count: 3,
   unready,
   omitted: 0,
 });
@@ -428,25 +495,45 @@ test("a list of one part, or with every part ready, says nothing of its parts", 
 const OWN = "twigo://prod-eu/list/v1/pods?ns=auth,default,payments";
 
 test("a list that has the rows of one namespace says the others are refused, in the cluster entry", async () => {
-  await openList(createMockBackend("rbacNamespaces"), OWN);
+  await openList(
+    withParts(of3(part("auth", FORBIDDEN), part("payments", FORBIDDEN))),
+    OWN,
+  );
   await act(() => vi.advanceTimersByTimeAsync(1500));
   const forbidden = entry("Forbidden · 2 of 3 namespaces");
   expect(forbidden?.getAttribute("title")).toBe(
-    "auth, payments: You may not watch pods. · server.forbidden\nKubernetes v1.33.4",
+    `auth, payments: You may not watch pods. · server.forbidden\nKubernetes ${VERSION}`,
   );
   expect(screen.queryByText("Access denied")).toBeNull();
   expect(screen.getAllByRole("row").length).toBeGreaterThan(1);
 });
 
 test("a list whose only namespace that may be read is still loading is no denial yet", async () => {
-  await openList(createMockBackend("rbacNamespaces"), OWN);
+  await openList(
+    withParts(
+      of3(
+        part("auth", FORBIDDEN),
+        part("default", { state: "connecting" }),
+        part("payments", FORBIDDEN),
+      ),
+      { state: "connecting" },
+    ),
+    OWN,
+  );
   expect(screen.queryByText("Access denied")).toBeNull();
   expect(screen.queryByRole("grid")).not.toBeNull();
 });
 
 test("a list in which every namespace is refused is replaced by the denial", async () => {
   await openList(
-    createMockBackend("rbacNamespaces"),
+    withParts(
+      {
+        count: 2,
+        omitted: 0,
+        unready: [part("auth", FORBIDDEN), part("payments", FORBIDDEN)],
+      },
+      FORBIDDEN,
+    ),
     "twigo://prod-eu/list/v1/pods?ns=auth,payments",
   );
   expect(screen.getByText("Access denied")).toBeTruthy();
@@ -457,7 +544,14 @@ test("a list in which every namespace is refused is replaced by the denial", asy
 
 test("a list whose last namespaces wait for a stream shows the rows it has and says so", async () => {
   await openList(
-    createMockBackend("partsQueued"),
+    withParts({
+      count: 5,
+      omitted: 0,
+      unready: [
+        part("payments", { state: "queued" }, true),
+        part("search", { state: "queued" }),
+      ],
+    }),
     "twigo://prod-eu/list/v1/pods?ns=auth,default,ledger,payments,search",
   );
   await act(() => vi.advanceTimersByTimeAsync(1500));
@@ -466,42 +560,30 @@ test("a list whose last namespaces wait for a stream shows the rows it has and s
       "title",
     ),
   ).toBe(
-    "payments: rows as last listed\nsearch: no rows yet\nKubernetes v1.33.4",
+    `payments: rows as last listed\nsearch: no rows yet\nKubernetes ${VERSION}`,
   );
   expect(screen.getAllByRole("row").length).toBeGreaterThan(1);
 });
 
 test("a list of one part says what its part waits for, not that its updates stopped", async () => {
-  const real = createMockBackend("ready");
-  const backend: Backend = {
-    invoke: (command, request) => real.invoke(command, request),
-    subscribe: (command, request, onMessage) =>
-      real.subscribe(command, request, (message) => {
-        const batch = message as ListBatch;
-        onMessage(
-          command === "list_subscribe"
-            ? {
-                ...batch,
-                status: { state: "stale" },
-                parts: {
-                  count: 1,
-                  omitted: 0,
-                  unready: [
-                    {
-                      part: { kind: "cluster" },
-                      state: { state: "queued" },
-                      shown: true,
-                    },
-                  ],
-                },
-              }
-            : message,
-        );
-      }),
-  };
-  await openList(backend);
+  await openList(
+    withParts(
+      {
+        count: 1,
+        omitted: 0,
+        unready: [
+          {
+            part: { kind: "cluster" },
+            state: { state: "queued" },
+            shown: true,
+          },
+        ],
+      },
+      { state: "stale" },
+    ),
+  );
   expect(entry("Waiting for a stream slot")?.getAttribute("title")).toBe(
-    "Waiting · Kubernetes v1.33.4",
+    `Waiting · Kubernetes ${VERSION}`,
   );
   expect(screen.queryByText("No updates · reconnecting")).toBeNull();
 });

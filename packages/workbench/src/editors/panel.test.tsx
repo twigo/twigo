@@ -8,9 +8,10 @@ import {
 } from "@testing-library/react";
 import { PanelBottom } from "lucide-react";
 import { afterEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/testing";
+import type { FakeBackend } from "@twigo/protocol/testing";
 import { useEditorShown } from "../react";
-import { click, nameOf, tabOf, tabsIn, testWorkbench } from "../testing";
+import { stored, testWorkbench, threeSpaces } from "../fake";
+import { click, nameOf, tabOf, tabsIn } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 
 afterEach(() => {
@@ -25,8 +26,8 @@ function Shown({ uri }: { uri: string }) {
   return null;
 }
 
-async function mounted(backend = createMockBackend("ready")) {
-  const workbench = await testWorkbench("ready", backend);
+async function mounted(fake: FakeBackend = threeSpaces()) {
+  const workbench = await testWorkbench(fake);
   workbench.editors.register({
     id: "test.note",
     kind: "note",
@@ -635,8 +636,8 @@ test("the panel's layout comes back with its space", async () => {
 });
 
 test("the layouts of both areas come back from what was stored, as a restart reads them", async () => {
-  const backend = createMockBackend("ready");
-  const first = await mounted(backend);
+  const fake = threeSpaces();
+  const first = await mounted(fake);
   act(() => {
     first.editors.open("twigo://prod-eu/note/a", { preview: false });
     first.editors.open("twigo://prod-eu/note/b", { preview: false });
@@ -647,7 +648,9 @@ test("the layouts of both areas come back from what was stored, as a restart rea
   cleanup();
   await first.workbench.state.settled();
 
-  await mounted(backend);
+  const restarted = threeSpaces();
+  restarted.reply("state_load", stored(fake));
+  await mounted(restarted);
   expect(tabsIn("editor")).toEqual([
     "twigo://prod-eu/note/a",
     "twigo://prod-eu/note/b",
@@ -703,7 +706,7 @@ test("the panel's tabs come back after a switch to another space and back", asyn
     editors.open("twigo://prod-eu/session/x");
   });
   const other = workbench.spaces.list.find((each) => each.id !== first);
-  if (!other) throw new Error("the mock lists one space");
+  if (!other) throw new Error("the fake lists one space");
   act(() => {
     workbench.spaces.select(other.id);
   });
@@ -759,7 +762,7 @@ test("a space that comes back with a maximized panel gives the focus to the pane
   });
   await act(() => maximize(workbench));
   const other = workbench.spaces.list.find((each) => each.id !== first);
-  if (!other) throw new Error("the mock lists one space");
+  if (!other) throw new Error("the fake lists one space");
   act(() => {
     workbench.spaces.select(other.id);
   });
@@ -1164,7 +1167,7 @@ test("a space that gives way, and an editor moved to another group, hide nothing
   expect(panel().visible).toBe(true);
   expect(panelElement()?.contains(document.activeElement)).toBe(true);
   const other = workbench.spaces.list.find((each) => each.id !== first);
-  if (!other) throw new Error("the mock lists one space");
+  if (!other) throw new Error("the fake lists one space");
   act(() => {
     workbench.spaces.select(other.id);
   });

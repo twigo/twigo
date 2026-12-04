@@ -1,11 +1,7 @@
-import { act, render, within } from "@testing-library/react";
+import { act, within } from "@testing-library/react";
 import { vi } from "vitest";
-import type { Backend, ListBatch, RequestOf } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
 import type { withScreenSize } from "@twigo/ui/testing";
-import { WorkbenchView, type Workbench } from "@twigo/workbench";
-import { testWorkbench } from "@twigo/workbench/testing";
-import { registerKube } from "../src/register";
+import type { Workbench } from "@twigo/workbench";
 import { tabPaths } from "../src/tabPaths";
 import { testSignal } from "./setup";
 
@@ -18,61 +14,6 @@ export async function settle(steps = 6) {
       vi.advanceTimersToNextFrame();
     });
   }
-}
-
-export async function mountKube(
-  backend: Backend = createMockBackend("ready"),
-): Promise<Workbench> {
-  const signal = testSignal();
-  const pending = testWorkbench("ready", backend);
-  await vi.advanceTimersByTimeAsync(10);
-  signal?.throwIfAborted();
-  const workbench = await pending;
-  signal?.throwIfAborted();
-  registerKube(workbench);
-  render(<WorkbenchView workbench={workbench} />);
-  await settle();
-  return workbench;
-}
-
-export async function openList(
-  backend: Backend = createMockBackend("ready"),
-  uri = "twigo://prod-eu/list/v1/pods",
-): Promise<Workbench> {
-  const workbench = await mountKube(backend);
-  act(() => {
-    workbench.editors.open(uri);
-  });
-  await settle();
-  return workbench;
-}
-
-export function scriptedBackend() {
-  const mock = createMockBackend("ready");
-  let send: ((batch: ListBatch) => void) | undefined;
-  let view = 0;
-  let seq = 0;
-  const backend: Backend = {
-    invoke: (command, request) => {
-      if (command === "list_set_view") {
-        view = (request as RequestOf<"list_set_view">).view;
-      }
-      return command.startsWith("list_")
-        ? Promise.resolve(null as never)
-        : mock.invoke(command, request);
-    },
-    subscribe(command, request, onMessage) {
-      if (command !== "list_subscribe")
-        return mock.subscribe(command, request, onMessage);
-      send = onMessage;
-      seq = 0;
-      return Promise.resolve(1 as never);
-    },
-  };
-  return {
-    backend,
-    send: (batch: ListBatch) => send?.({ ...batch, seq: ++seq, view }),
-  };
 }
 
 export const hoverIcons = (row: HTMLElement) =>

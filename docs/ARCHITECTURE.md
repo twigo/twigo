@@ -202,8 +202,8 @@ The hook of `twigo-log` records every panic first (4.10).
   An exec or a port-forward through the policy proxy ends when its context relocks, and when the wait for that relock panics.
 - **A plan** whose run panics ends `Failed` with `internal.panic`, its `ended` line in the audit log says `failed`, and its bus entry and undo go free.
   A plan is never retried, since a write must not go out twice.
-- **A command** that is async answers `internal.panic`.
-  A sync one runs inside Tauri's own handler, which on macOS is called from wry's `extern "C"` URL scheme handler, so a panic there aborted the process (`SIGABRT`, exit 134, in a probe on macOS 27.2.1 with Tauri 2.12.7, 2026-11-21); the invoke handler now runs under `catch_unwind`, and a panic takes the fatal path.
+- **A command** that answers later answers `internal.panic`: the command table runs its handler's future under `twigo_panic::contain`, and logs the code of each error such a command answers once, at `info`.
+  One that answers now runs inside Tauri's own handler, which on macOS is called from wry's `extern "C"` URL scheme handler, so a panic there aborted the process (`SIGABRT`, exit 134, in a probe on macOS 27.2.1 with Tauri 2.12.7, 2026-11-21); the invoke handler now runs under `catch_unwind`, and a panic takes the fatal path.
   So do the page-load and window callbacks, after whose panic tao would stop the app with no `RunEvent::Exit`, so with no flush of the state.
 - **The fatal path** writes the log, ends every unlock at once, so that the windows, the sessions and the audit log hear each end as at its time, and asks in a native dialog, since the webview may be what the panic broke, whether to restart or quit.
   Before it asks it rechecks every forward against its mode itself, since the forwards' modes duty that would may be the one that died: a forward the mode now refuses fails and ends its connections, and where that recheck panics every forward closes, as at a quit.
@@ -221,8 +221,8 @@ The hook of `twigo-log` records every panic first (4.10).
   `twigo-keyboard` calls each subscriber under `catch_unwind`, so no OS callback unwinds: the subscriber that panicked is dropped and logged, its page hears no more layouts until it asks again, and the others go on.
   A panic of the X11 thread itself ends it, so the layout is read no more; only the log shows it.
 - **A task or thread that spawns bare** says its panic story where it spawns, in an `#[expect]` on the call, since clippy refuses `tokio::spawn`, `std::thread::spawn` and the other spawns otherwise ([decision](decisions/panics.md)).
-- **The rest** is left to tokio, and the hook's record is all its panic leaves: among it the forward's pump, whose row then stops changing, the metrics poll, the sign-in and fingerprint followers, the terminals' kubeconfig watcher threads, a page's other followers, whose page then hears no more of their value until it asks again, and the proxy's connections.
-- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and the kubeconfig watch at each change of its files, in a build with the app's `inject` feature, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `forward modes` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, and the threads `state writer` and `kubeconfig watch`.
+- **The rest** is left to tokio, and the hook's record is all its panic leaves: among it the forward's pump, whose row then stops changing, the metrics poll, the sign-in and fingerprint followers, the terminals' kubeconfig watcher threads, a page's other followers, whose page then hears no more of their value until it asks again, the proxy's connections and the development host's.
+- `TWIGO_PANIC=<name>` makes the duty or the item of that name panic each time it runs, and the kubeconfig watch at each change of its files, in a build with the `inject` feature of the app or of the development host, which turns on `twigo-panic`'s and which a release build never has: the names are `catalog sources`, `seen contexts`, `terminal offers`, `unlock expiry`, `forward modes` and, where the app gives a network watch, `network` for the duties, then `supervisor`, `forward restore`, `network events`, `list`, `helm releases`, `helm release`, `helm decode`, `object`, `logs`, `log stream`, `pod shell`, `terminal`, `forward`, `forward recheck`, `hub upstream`, `list settle`, `namespaces renewal`, `store lock`, `discovery follower`, `plan run`, `credential run`, `credential output`, `shell environment`, `command`, `policy proxy`, `proxy relock`, and the threads `state writer` and `kubeconfig watch`.
 
 A wasmtime trap ends the extension call, not the app.
 Each webview is already a separate OS process managed by the system.
@@ -241,9 +241,9 @@ The network's watch the core starts itself: `setup` hands `Core::start` the func
 So a page reaches only its own, and a plan runs only from the page that made it (5.1).
 Its end is one function: its items end, its runs stop and its followers go, then its asks are denied and its offers withdrawn, with nothing sent to the page that went.
 What outlives a call, the broker's asks, the offers and the proxy's tokens, names its page by a `WindowId` that no other page has, so an ask or an offer that comes after its page ended is denied or not made, never shown in the window's next page.
-Only the shell makes pages, through the `Windows` that `Core::new` returns beside the core: it opens a page as one starts to load (`PageLoadEvent::Started`), ends it at the window's `Destroyed`, and tells it which windows have the focus, which a reload keeps and `Destroyed` ends, so the core knows whether any has it.
+Only a transport makes pages, through the `Windows` that `Core::new` returns beside the core: the development host one per connection (below), and the shell, which opens a page as one starts to load (`PageLoadEvent::Started`), ends it at the window's `Destroyed`, and tells it which windows have the focus, which a reload keeps and `Destroyed` ends, so the core knows whether any has it.
 A command lands only in the page that sent it.
-A page asks for its id first, with `page_id`, and names it in the `twigo-page` header of every command after, which the shell's `Page` argument resolves to the window's current page only while the ids match, else the command answers `window.gone`: a label outlives its page, so a command sent before a reload that reaches the shell once the next page has started would otherwise land in the next page and keep what it opened there.
+A page asks for its id first, with `page_id`, and names it in the `twigo-page` header of every command after, which the shell resolves, for a command the table binds to a page, to the window's current page only while the ids match, else the command answers `window.gone`: a label outlives its page, so a command sent before a reload that reaches the shell once the next page has started would otherwise land in the next page and keep what it opened there.
 The header's name, `PageId::HEADER`, is rendered into `generated.ts` as `PAGE_HEADER`, which the protocol client imports.
 A `page_id` that fails, as it does while the window shows no page, answers its command with why, and the next command asks for the id again.
 Every transport Tauri uses carries the header.
@@ -266,7 +266,9 @@ Tauri sends each command by `fetch` to its custom protocol, and when that `fetch
 A reload fails every `fetch` of the old document still in flight while its script still runs, the commands the core has already received among them, so the script sends each of them again.
 Upstream this is [tauri#14154](https://github.com/tauri-apps/tauri/issues/14154), open, which the maintainers reproduced on macOS and Windows without finding a fix in the script, since the error of an aborted `fetch` does not tell it from a blocked protocol; [tauri#15881](https://github.com/tauri-apps/tauri/pull/15881), open, would skip the fallback only once a call has succeeded, so a reload during a page's first call would still repeat it.
 So every command but `page_id` names, beside its page, its number in the document that sent it, from 1, in the `twigo-send` header, whose name is rendered into `generated.ts` as `SEND_HEADER`.
-The shell's invoke handler, which every command of the app passes inside the fatal path's guard, receives each number of a page once before the command's handler runs (`Windows::receive`): a number its page sent before answers `command.repeated` and leaves a line at `debug` with the page and the command's name, and a command that names no page or no number answers `window.gone`.
+The shell's one invoke handler, which every command of the app passes inside the fatal path's guard, receives each number of a page once before the command's handler runs (`Windows::receive`): a number its page sent before answers `command.repeated` and leaves a line at `debug` with the page and the command's name, and a command that names no page or no number answers `window.gone`.
+Then it answers `page_id` itself and hands every other command to the command table, `twigo-commands` (2.2), which takes the page where the command is bound to one, then the payload's `request` and its `channel`, and answers now, inline on the main thread in the order the commands came, or later, through Tauri's resolver on its runtime.
+The main window's permission of each command comes from the same list, `twigo_ipc::NAMES`: `build.rs` declares the app's commands from it, and `setup` adds the capability that allows them at runtime.
 The record of what a page sent outlives the page, since a repeat may arrive after the next page started, when a command bound to no page is still received and its repeat must still be refused; the core keeps the records of the pages its windows show and of the last eight that ended, and a command that names an older page answers `window.gone`.
 A record is the number up to which every number arrived and the numbers that arrived above it, 1,024 at most: past them every number below the lowest of those that has not arrived counts as arrived, and should one arrive after all it answers `command.repeated`.
 No timer decides.
@@ -278,11 +280,47 @@ Port-forwards outlive windows: a window that goes stops following them, and they
 A send ends a follower only when it fails, which Tauri 2.12.7 does only once the event loop is gone: a reloaded page and a closed window both take it ([`Channel`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/channel.rs#L428-L438), [`send_user_message`](https://github.com/tauri-apps/tauri/blob/tauri-runtime-wry-v2.12.5/crates/tauri-runtime-wry/src/lib.rs#L259-L276)).
 Detached editor windows (VS Code's auxiliary windows) come after the MVP.
 
+**The development host.**
+`twigo-devhost` (`apps/devhost`) serves the command table over a WebSocket on 127.0.0.1, so that the webview runs in a browser against the real core, for development only.
+It needs `TWIGO_KUBECONFIG`, so that only that file's `kind-*` and `kwok-*` contexts count, `TWIGO_DEVHOST_TOKEN`, 64 hex characters its parent makes, and `TWIGO_DEVHOST_ORIGIN`, the page's exact origin, and refuses to start, naming each one that is missing.
+It keeps its state, log, cache and policy file in a directory of its own, which it removes as it exits, so it never touches the app's, and once it listens it prints one line on stdout, `twigo-devhost listening on ws://127.0.0.1:<port>`, the listener's own address with the port the OS gave.
+`TWIGO_DEVHOST_SEED` names a directory whose tree, `policy.json` and `data/` with the core's files, the host copies into its own before the core reads them, which it does once, at its start; the seed, which may be a link to a directory, is only read, and one that is missing or holds a symbolic link or anything but files and directories is refused with exit 2, naming it.
+A seed must not change while the host copies it: an entry is checked by the type its directory listed, so a link put in its place after that is followed.
+`--layout <us|ukrainian|german|french|dvorak>` gives the core one of the layouts recorded from macOS (`LayoutWatch::fixed`), `us` unless told, since the host reads no keyboard of its own.
+The core starts with the network watch, as in the app, which needs no display: on Linux, in a container with no system bus, it warns that logind's sleep signal is out of reach and still sees the network change (Ubuntu 26.04 in Docker, 2026-12-03).
+SIGINT, SIGTERM, SIGHUP and the close of its stdin end the sessions, write the state and remove the directory, at any moment after the directory exists, as the host registers the signals before it makes it; one that comes while the host copies a seed stops the copy between two entries, and the host ends without its ready line; a SIGKILL of the host itself leaves the directory.
+The stdin is a pipe that its parent holds, so that a parent killed with SIGKILL still ends the host, and the fatal path logs why, fails closed, says it on stderr and exits with 1, as there is no window to ask in.
+The handshake answers 403, before the upgrade, to a Host other than `127.0.0.1:<port>`, to an Origin that is not the page's, or none, and to a `Sec-WebSocket-Protocol` that does not offer both `twigo` and `token.<the token>`, which it compares in constant time and never logs.
+Browsers send `Origin` on every WebSocket handshake and apply no CORS to it, so without the check any site the person visits could open a page with the UI's authority, a local shell among it; the token keeps out the other users of the machine, since only the URL that the browser mode prints for the page carries it, in a fragment that a browser never sends to a server, and nothing Vite serves holds it.
+In the browser mode Vite serves the page on `http://127.0.0.1:1431` alone, the one origin `TWIGO_DEVHOST_ORIGIN` names, and a held port stops it from starting.
+`localhost` may reach `::1` or `127.0.0.1`, and another account can hold the one Vite does not.
+In the browser mode Vite sends `Content-Security-Policy: frame-ancestors 'none'` on every response it serves, as the app's CSP does, so no site frames the page.
+A connection is a page, `browser-<n>`, which has the focus while the connection lasts and ends as it closes.
+A WebSocket delivers in order and never sends a message twice, so no `page_id`, page header or send number crosses it.
+The wire is text frames of JSON, but for a terminal's output:
+
+- page to host, `{"id": <n>, "command": "<name>", "request": <json>}`, the ids rising from 1;
+- host to page, `{"id": <n>, "ok": <response>}` or `{"id": <n>, "error": <IpcError>}`, a channel's `{"channel": <n>, "message": <json>}` and, once the core drops the command's sink, `{"channel": <n>, "end": true}`; a channel's id is its command's, and its messages may come before the answer;
+- host to page, binary: a terminal's output after its channel's id in 4 bytes, big-endian;
+- a frame the host cannot read, a binary one, one over 4 MiB, one that is not UTF-8 or not a command, or one whose id is not above the last, closes the connection with 1008 and why.
+
+The socket backend passes a close's code and reason to the page, and whether the socket had opened.
+A socket that never opened is a host that refused the page, for a token or an address that is not the run's, or one that is not running, which a browser cannot tell apart, so the page says that it could not connect and to open the URL the command prints, or to start the command if it is not running.
+After a 1008, which the host sends for a message it refuses, the page shows the host's reason and says to reload it, since the host still runs; after any other close it says to reload the page and, if the host has stopped, to start the command again and open the URL it prints, since the close frame of a page that fell behind waits behind the bytes the page is not reading, and the page may see 1006 for it; a close while the page starts keeps that screen.
+
+Commands run in the order they came on a thread of the connection's own, outside tokio's runtime as the app's run on the main thread, so a handler that answers now and calls `tokio::spawn` panics in the browser mode as it does in the app; the answers of those that answer later are awaited on tasks of their own, and a command that panics as it answers now takes the fatal path, as in the app.
+One writer per connection drains a queue of 64 MiB, which every sink pushes to without waiting.
+That holds what can wait for a page today: the flush kernel sends an item's next batch only once the page has acknowledged the last, the largest today about 1 MB, a Helm release such as the Helm live test's of 13 dashboards, and a terminal stops reading at 256 KiB unacknowledged, so 64 MiB holds 48 such batches and 64 terminals at once.
+A page that falls behind past it loses its connection, which the queue tells the connection's task, never a frame, since the page fails a view on a gap in its batches.
+A page may send a message of 4 MiB at most, since the API server takes a write's body up to 3 MiB and the page sends an edit's text inside a JSON string.
+Its host saves a file to `downloads` in its directory and answers the path, and opens a link or a file's folder through the `open` crate.
+
 ### 2.2 Repository layout
 
 ```
 twigo/
-├─ apps/desktop/              Tauri app: thin glue; src-tauri only wires crates into commands/channels
+├─ apps/desktop/              Tauri app: thin glue; src-tauri serves the command table over Tauri's IPC
+├─ apps/devhost/              twigo-devhost: the command table over a WebSocket on 127.0.0.1, for the webview in a browser (2.1)
 ├─ crates/
 │  ├─ twigo-core/             app services: spaces, catalog, state store, command bus and its actions, policy proxy and approval broker, open objects and Helm releases, the port-forward manager, the terminals' kubeconfigs and their offers, the problem report; settings layers later (4.8)
 │  ├─ twigo-kube/             contexts, client factory, credential runner, discovery/OpenAPI cache
@@ -296,7 +334,8 @@ twigo/
 │  ├─ twigo-env/              login-shell environment resolution, which twigo-core runs and words for the windows; no IPC types
 │  ├─ twigo-log/              the diagnostics log's subscriber, the rotating file the audit log shares, the panic hook, the facts of a run, the problems of Twigo's own files
 │  ├─ twigo-panic/            the supervisor of the app-wide duties, the helper that ends an item, the join that raises a panic again, the seam that arms a panic by name
-│  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); channel framing
+│  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); the command list; a channel's frame, JSON or a terminal's bytes
+│  ├─ twigo-commands/         the command table: a handler per command over twigo-core, which every transport serves
 │  ├─ twigo-keyboard/         active keyboard layout and its changes, from TIS, xkbcommon and ToUnicodeEx
 │  ├─ twigo-netmon/           wake from sleep and network changes, from IOKit, SystemConfiguration, logind and rtnetlink
 │  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described with `twigo-describe`'s section builders, their secret-grade parts masked; CLI bridge later
@@ -304,7 +343,7 @@ twigo/
 │  ├─ ui/                     design system (from legacy libs/ui)
 │  ├─ workbench/              parts, registries, commands, keybindings, context keys, quick access, settings UI
 │  ├─ kube/                   explorer, resource tables, resource editors, YAML/diff, logs, terminal views
-│  ├─ protocol/               generated TS types + typed invoke/channel client + mock backend
+│  ├─ protocol/               generated TS types + typed invoke/channel client, its socket backend, and a scripted fake for tests
 │  └─ utils/
 ├─ extensions/                later (7.2): first-party extensions built on the public API (fixture + dogfood)
 ├─ bench/                     kind/kwok cluster scripts, perf harness (harness.sh)
@@ -336,8 +375,13 @@ Why these crates:
 - `twigo-log` holds what logging needs once, so no crate sets up a subscriber of its own: the rotating file that both the diagnostics log and the audit log write through, the subscriber with its run-time filter, the panic hook, the facts of a run and the list of the problems of Twigo's own files (4.10), which is why it depends on `twigo-ipc` for `IpcError`.
   Every other crate logs through `tracing` and takes from `twigo-log` no more than a repeated failure's count and the problems it reports, except `twigo-policy`, whose audit log writes through the rotating file, and `twigo-core`, whose problem report reads the facts of a run and the places of panics.
 - `twigo-panic` holds what containing a panic needs once, so the crates that spawn an item or join a task do not each write it: it depends on no other crate of Twigo, and `twigo-kube`, `twigo-cache`, `twigo-sessions`, `twigo-core` and the app use it, and `twigo-netmon` only for its seam.
+- `twigo-commands` holds the command table once, so every transport serves the same handlers: it needs no Tauri, asks its transport for a command's page, request and channel, and its host for a save path, a link and a reveal.
+  A command `twigo_ipc::commands!` lists with no handler does not compile.
+- `apps/devhost` is a binary of its own, which the app never depends on, with no Tauri in its tree: it serves the table `twigo-commands` holds over its own wire, with a host that saves to its directory and opens through the `open` crate, so the webview in a browser runs against the core the app runs.
+- `twigo-ipc` frames a channel's message once for every transport: JSON, or a terminal's bytes, which Tauri sends as an `ArrayBuffer` and the development host as a binary frame.
 - `twigo-keyboard` keeps the OS's keyboard APIs out of `apps/desktop`.
   It needs no Tauri, and its tests read named layouts without a window.
+  `LayoutWatch::fixed` stays at one layout, with no OS and no main thread, for a host that has no keyboard of its own; the layouts recorded from macOS's installed ones live in the crate.
   The APIs are its `os` feature, on by default for the crate's own tests, which the workspace dependency's `default-features = false` keeps off for `twigo-core` and the app's own dependency line turns on, so `twigo-core` holds the watch the app started and builds with no OS library, as the cluster tests' jobs build it.
 - `twigo-netmon` keeps the OS's power and network notifications out of the transport, which only learns that the machine woke or the network changed.
 - Three parts that 2.1 draws as planned have no crate yet:
@@ -346,7 +390,7 @@ Why these crates:
   - the `twigo mcp` shim, which is a mode of the app's own binary and runs in `main()` before the Tauri builder, as `--dump-env` does (6.1), so not a crate of its own.
 
 `apps/desktop/src-tauri` holds no domain logic.
-It translates Tauri commands and channels into calls on `twigo-core`, and keeps nothing per window: a page-bound command takes the page its header names, and a watch binds its channel to a sink of `twigo-core`'s.
+It serves the command table over Tauri's IPC, with the dialog and the opener plugins as the table's host, and keeps nothing per window: a page-bound command takes the page its header names, and a watch binds its channel to a sink of `twigo-core`'s.
 
 ### 2.3 Frontend packages
 
@@ -355,7 +399,7 @@ It translates Tauri commands and channels into calls on `twigo-core`, and keeps 
 | `packages/ui`        | Tokens, and primitives (shadcn/Radix) for every recurring pattern: actions and their menus, tones and status dots, counts, keys, fields, segmented controls, view switches (`TabBar`), the data grid, the tree, the line list and styled text, the histogram, property lists, sections, callouts and banners, toasts (`notify`), empty, loading and error states                                                                                               | —                             |
 | `packages/workbench` | Layout parts and the panel's own dockview, contribution registries, command, menu, keybinding and context-key services, the list service and its `list.*` commands, quick access, the command bus's friction, countdowns and undo, the asks of the approval broker, the toaster (4.7), Twigo's own problems and Report a Problem (4.10), spaces UI, editor service over the editor area and the panel; the notification centre (4.7) and the settings UI later | `ui`, `protocol`              |
 | `packages/kube`      | Every Kubernetes view and editor, column rules and cells, status entries; registers into the workbench registries                                                                                                                                                                                                                                                                                                                                              | `ui`, `workbench`, `protocol` |
-| `packages/protocol`  | Generated request and response types, a channel client with seq/ack, and a **mock backend** that runs the UI in a plain browser on fixtures (design reviews, component tests)                                                                                                                                                                                                                                                                                  | —                             |
+| `packages/protocol`  | Generated request and response types, a channel client with seq/ack, the socket backend of the development host (`./socket`), and a scripted fake backend for component tests (`./testing`)                                                                                                                                                                                                                                                                    | —                             |
 | `packages/utils`     | Pure helpers without React or IPC, such as formatters                                                                                                                                                                                                                                                                                                                                                                                                          | —                             |
 | `apps/desktop/src`   | Bootstraps the workbench, registers `kube`, and applies the interface zoom to the webview (`zoom.ts`)                                                                                                                                                                                                                                                                                                                                                          | all                           |
 | `apps/desktop/bench` | The bench mode's entry and driver, built only by `vite build --mode bench` ([bench](bench.md))                                                                                                                                                                                                                                                                                                                                                                 | all                           |
@@ -365,10 +409,12 @@ The ESLint boundary rule from legacy now enforces the whole table; above all, `w
 The workbench only learns about Kubernetes through registries.
 Contributions are data that the workbench renders, menus become `ui` actions through `workbench.actions`, and outside `ui` and the workbench's parts class names only lay things out ([decision](decisions/frontend-architecture.md)).
 
-The mock backend in `packages/protocol` stands in for the core until a development transport replaces it (decided 2026-11-28):
+The webview holds no copy of the core: component tests script the fake backend of `@twigo/protocol/testing`, whose replies are what the test says and which fails a test on a command nobody scripted, and a page in a browser runs on the real core in the development host (2.1).
+The rules it does copy from Rust are held by case files (decided 2026-11-28):
 
-- A rule it copies from Rust is held by a case file that Rust and the mock both run, each from the crate that owns the rule and from a test beside the mock's copy: `query-cases.json` (the query view and the text filter, 3.4), `printed-cases.json` (printed durations, 3.4), `friction-cases.json` (friction and `covers`, 6.4), `forward-cases.json` (a forward's default port, 4.6), `selector-cases.json` (a label selector's refusals, 3.4), `apply-cases.json` (what a preview refuses before it asks the cluster, 6.5), `log-cases.json` (4.6), `address-cases.json` (editor addresses, 4.3: the table of kinds, and the problem report's readers of the names a recent editor carries) and `state-cases.json` (what `state_set` stores, takes away and refuses, 4.8).
-- Nothing new goes into the mock without a case file; a state machine the mock copies, such as flow control, a page's one watch and the access review, is held by a test of the mock's own.
+- `packages/protocol/src` holds the case files that Rust and the webview both run, each from the crate that owns the rule and from the webview's test: `address-cases.json` (editor addresses, 4.3: the table of kinds, and the problem report's readers of the names a recent editor carries) and `text-cases.json` (the text filter's dialect, 3.4).
+- The cases that only Rust runs are beside their runners, in the crate's `tests/cases`: `query-cases.json` (the query view, 3.4), `printed-cases.json` (printed durations, 3.4), `friction-cases.json` (friction and `covers`, 6.4), `forward-cases.json` (a forward's default port, 4.6), `selector-cases.json` (a label selector's refusals, 3.4), `apply-cases.json` (what a preview refuses before it asks the cluster, 6.5), `log-cases.json` (4.6) and `state-cases.json` (what `state_set` stores, takes away and refuses, 4.8).
+- Nothing the webview copies from Rust goes in without a case file.
 
 ## 3. Data flow: watchers → cache → batching → UI store
 
@@ -648,7 +694,7 @@ Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscri
   Until that Reset comes the view holds no row and no index, only the samples its rows had, so a change of rows that comes first has nothing to join and is dropped, the Reset carrying every row.
   Changes that come while a batch waits are made together and the batch names the last.
   A batch is sent for a change that moves nothing, so the webview always hears its number.
-  Tauri runs each async command as a task of its own on a multi-thread runtime ([`respond_async_serialized_inner`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/mod.rs#L371-L375)), and a regex compiles before a change reaches its list, so two changes can arrive out of order: the list drops a change numbered no higher than the newest it holds or has taken, and its batches never name a number lower than the last.
+  Tauri runs each command that answers later as a task of its own on a multi-thread runtime ([`respond_async_serialized_inner`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/mod.rs#L371-L375)), and a regex compiles before a change reaches its list, so two changes can arrive out of order: the list drops a change numbered no higher than the newest it holds or has taken, and its batches never name a number lower than the last.
   A channel hands its messages to the webview in the order they were sent, since each carries the index it was sent with ([`Channel::send`](https://github.com/tauri-apps/tauri/blob/tauri-v2.12.7/crates/tauri/src/ipc/channel.rs#L284), [`Channel`](https://github.com/tauri-apps/tauri/blob/%40tauri-apps/api-v2.12.5/packages/api/src/core.ts#L129-L176)), so a batch of an older view never reaches the list's snapshot after a newer one's, and the webview keeps no guard of its own.
 - Each reader of a row store has a feed of the keys changed since it last read, coalesced, and a key added since then and deleted again leaves it, so it holds no more keys than the reader held and the store holds, however long the reader waits.
   A flush drains it, updates the index row by row and computes what changed **inside the window**; a relist, new columns, new upstreams or a part that starts or stops showing send every row again.
@@ -671,12 +717,12 @@ Quick access and Compare use it (4.5, 4.3); a list the person keeps open subscri
     The step is the unit the server prints the age in: a second below ten minutes, a minute below eight hours, an hour below eight days, a day below eight years, then a year ([duration.go](https://github.com/kubernetes/apimachinery/blob/v0.37.2/pkg/util/duration/duration.go#L48-L93)).
   - So a pod printed again, by a relist or by a change of its status under the same restart age, keeps its stamp, and sends nothing when its cells read as before, while an age that reads otherwise, or an event's Last Seen that reads `0s` again 3 s or more after the held print (its second and the 2 s margin), as each repeat of the event prints it, takes the new stamp.
   - The view sends a row again when its stamp changed, as when a cell did, since the webview draws its ages and the sort orders it by the stamp; by the rule above that happens only when a moment moved.
-  - The mock backend stamps rows and keeps their stamps by the same rule, and `packages/protocol/src/printed-cases.json` holds cases that both it and Rust run.
+  - `crates/twigo-cache/tests/cases/printed-cases.json` holds the cases of this rule.
 - A list sends the rows of each part that has listed and is not refused, whatever the other parts are, so a view of 22 namespaces, one of them forbidden, shows the rows of the other 21, and its sort, filter, counts, groups and total are exact over them (3.7).
-- The mock backend sorts, filters and groups by the same rules, and `packages/protocol/src/query-cases.json` holds cases that both it and Rust's query view run.
-  Its regexes are the browser's, which agree with Rust's `regex` crate only where both the pattern and the text are ASCII, without carriage returns, in the syntax both have, since the crate's `\d`, `\w`, `\s` and case folding follow Unicode and its `.` matches a carriage return, and it prints numbers as JavaScript does, `1e-7` where Rust prints `0.0000001`: the shared cases keep to what both read alike, and the mock refuses what the crate refuses in the two families `query-cases.json` holds, a look-around and a back-reference (`\1`, `\k<name>`, `\0`), with `filter.invalid-regex`.
+- `crates/twigo-cache/tests/cases/query-cases.json` holds the cases of the query view's sort, filter, counts and groups.
+- The webview's `parseText` reads the same text filter for the object page's filter and for quick access.
+  Its regexes are the browser's, which agree with Rust's `regex` crate only where both the pattern and the text are ASCII, without carriage returns, in the syntax both have, since the crate's `\d`, `\w`, `\s` and case folding follow Unicode and its `.` matches a carriage return: `packages/protocol/src/text-cases.json` keeps to what both read alike, and `parseText` refuses what the crate refuses in the two families the cases hold, a look-around and a back-reference (`\1`, `\k<name>`, `\0`), with `filter.invalid-regex`.
   It reads a class as the crate does, hyphens and a `]` first in it as members and a class in it as part of it, so that a look-around sign in one is none; the crate's `&&`, `--` and `~~` operators in a class, a negated class in a class and `[:name:]` are still the browser's.
-  It sends the pod columns once a list knows them, from its first page on, and an empty list of columns before, as Rust does.
 - Multi-context spaces (7.2): the query view merges the upstreams of several contexts and adds a Context column.
   Row identity is `context/namespace/name` already, so one-context spaces, all that M1 serves, need no change then.
 - Marks are row IDs, so a mark costs the webview no row; a delete of several sends one `ResourceRef` per marked row, and no command marks every row of a list.
@@ -1046,7 +1092,7 @@ The entry that lists open shells (4.6) gives way to it meanwhile.
 
 The interface zoom is the app's too.
 Zoom In (⌘=, ⇧⌘= and the numpad's +), Zoom Out (⌘- and the numpad's −) and Reset Zoom (⌘0 and the numpad's 0), with Ctrl on Linux and Windows, step it from 0.5 to 2 in tenths; the palette and the macOS View menu hold them too.
-The workbench keeps the factor under `window/zoom` (4.8), read once at start, and `apps/desktop` applies a stored factor other than 1 before the first render (the webview starts at 1, so 1 sends nothing and the first render does not wait for a command that changes nothing), then each change in turn: in the app as the webview's zoom, which wry sets on macOS as WKWebView's `pageZoom` ([mod.rs at wry-v0.57.1](https://github.com/tauri-apps/wry/blob/wry-v0.57.1/src/wkwebview/mod.rs#L1024-L1031)), and in the mock as CSS `zoom` on `<html>`.
+The workbench keeps the factor under `window/zoom` (4.8), read once at start, and `apps/desktop` applies a stored factor other than 1 before the first render (the webview starts at 1, so 1 sends nothing and the first render does not wait for a command that changes nothing), then each change in turn: in the app as the webview's zoom, which wry sets on macOS as WKWebView's `pageZoom` ([mod.rs at wry-v0.57.1](https://github.com/tauri-apps/wry/blob/wry-v0.57.1/src/wkwebview/mod.rs#L1024-L1031)), and in a browser as CSS `zoom` on `<html>`.
 In WKWebView that zoom scales `devicePixelRatio`, the screen's scale times the page zoom ([`devicePixelRatio`](https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/page/LocalDOMWindow.cpp#L1780-L1794)), while resolution media queries keep the screen's scale (a plain WKWebView on macOS 27.2, 2026-11-14).
 On a layout where `=` needs ⇧, as the German one, ⌘+ zooms nothing, while the numpad's + works on every layout ([`TODO.md`](../TODO.md)).
 
@@ -1313,7 +1359,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
     There are 24 px above a section and 8 px under its header, and 4 px between two folded ones.
     A section opens as its `fold` says until the person folds or opens it, and that is kept per kind while the app runs, a `finding` over it; the person can still fold a finding's section for the object they folded it in.
     The fields a section hides behind `5 defaults` show, in the support role with a `default` tag, once the person reveals them, which is kept per kind too, and `Hide defaults` folds them again.
-  - `/` while an Overview holds the focus opens a filter at the end of the views row, or on a line of its own where the row has no room, `Filter this Pod`, in the list's syntax (`!not`, `/regex/`), by the one matcher the list's text filter has, `parseText`, which the mock's tests and Rust's hold to `query-cases.json`.
+  - `/` while an Overview holds the focus opens a filter at the end of the views row, or on a line of its own where the row has no room, `Filter this Pod`, in the list's syntax (`!not`, `/regex/`), by the one matcher the list's text filter has, `parseText`, which it and Rust's `TextFilter` hold to `text-cases.json`.
     It matches section titles, labels, values and the rows of a container's groups, the hidden defaults too, since a filter shows what a fold hides: a section with a match opens, the others and the rows that do not match hide, and the row says `3 matches in 2 sections`.
     Enter moves the focus to the first match, Escape clears the text, and the folds the person had come back.
     The filter's text, and where the page was scrolled to, are kept by the editor's URI, the list editor's for the inspector, so that moving to another object of the kind leaves the text where it was and the section that was at the top at the top, at the same offset into it.
@@ -2046,8 +2092,8 @@ It lives in `packages/ui`: the tokens, and primitives that draw every recurring 
 - **How quality is kept.**
   - Tokens only: a lint rule rejects raw colour literals outside `packages/ui`.
   - `packages/ui/src/styles/roles.test.ts` resolves `theme.css` and holds every text role at 4.5:1 on each surface, and the figures the comment over the roles states.
-  - The `packages/protocol` mock backend runs the whole workbench in a browser on fixtures: 5k-pod lists, every state.
-    Every visual change is reviewed there with before and after screenshots.
+  - Every visual change is reviewed in a browser on the real core, the development host against kind with kwok for 5k-pod lists, in both themes, with before and after screenshots ([decision](decisions/dev-host.md)).
+    A state a plain cluster does not show is reached by its recipe in [review states](review-states.md), never by a recorded or scripted page, which would be a mock again.
 - **Settled with the owner** on 2026-10-31, from variants on live tokens:
   - the flash on changed cells is the cell's background tint (4.4);
   - the context dot is a filled dot before the name (4.2), dropped on 2026-11-01: the colour now tints the rail tile and the title bar;
@@ -3087,9 +3133,9 @@ Their plans read the objects and what the garbage collector takes with them (eve
   The window's navigation handler refuses every URL but the bundle's origin, `tauri://localhost` (`http://tauri.localhost` on Windows), and in a development build the dev server's, and logs the scheme and host of each refusal.
   Links open outside through `url_open`, so nothing in the app navigates the page.
   Tier-2 frames' `twigo-ext:` joins the handler when it joins the CSP's `frame-src`, since the handler sees every frame's navigation.
-- **The mock.**
-  `apps/desktop/src/main.tsx` imports the mock backend only under `import.meta.env.DEV`, which Vite replaces with a constant, so a release bundle holds none of its fixtures.
-  A release page that is not inside Tauri shows the start-up failure and no workbench.
+- **The development transport.**
+  `apps/desktop/src/main.tsx` imports the socket backend only under `import.meta.env.DEV` and `import.meta.env.MODE === "browser"`, which Vite replaces with constants, so a release bundle holds no socket backend, no `token.` protocol and no `virtual:twigo-host`, as `release.test.ts` holds.
+  A release page that is not inside Tauri shows the start-up failure and no workbench, and a page in the browser mode whose URL has no token, or one that is not 64 hex characters, says so and how to get the URL.
 - **Monaco's sanitizer.**
   monaco-editor 0.58.0 carries its own DOMPurify, which `apps/desktop/vite.config.ts` replaces with the npm package in the build and in the dev server's pre-bundle, so the package's updates and advisories reach it.
 - **Secrets in the webview.**

@@ -1,10 +1,16 @@
 import { act } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
-import { listQuery, type Backend, type Resource } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { listQuery, type ListedRows, type Resource } from "@twigo/protocol";
+import {
+  context,
+  createFake,
+  podRow,
+  POD_COLUMNS,
+  RESOURCES,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import type { QuickAccessContext } from "@twigo/workbench";
-import { testWorkbench } from "@twigo/workbench/testing";
-import RESOURCES from "../../protocol/src/mock/resources.json";
+import { testWorkbench } from "@twigo/workbench/fake";
 import { cellTone } from "./columns";
 import { PODS } from "./kinds";
 import { registerKube } from "./register";
@@ -15,8 +21,59 @@ const NOWHERE: QuickAccessContext = { lookup: () => undefined };
 const opening = (): QuickAccessContext => ({ lookup: () => undefined });
 const DISCOVERY: readonly Resource[] = RESOURCES;
 
-async function kube(...rig: Parameters<typeof testWorkbench>) {
-  const workbench = await testWorkbench(...rig);
+const NAMESPACES = [
+  "payments",
+  "checkout",
+  "search",
+  "ledger",
+  "notify",
+  "platform",
+  "monitoring",
+  "ingress-nginx",
+  "auth",
+  "batch",
+  "default",
+  "kube-system",
+];
+
+const AUTH_PODS = [
+  podRow("auth-api-1a4uyl1-r2bkk", { namespace: "auth" }),
+  podRow("auth-api-1a4uyl1-xk2m9", {
+    namespace: "auth",
+    status: "CrashLoopBackOff",
+  }),
+  podRow("auth-api-1a4uyl1-p7d3w", { namespace: "auth", status: "Pending" }),
+  podRow("auth-api-1a4uyl1-b9q8z", {
+    namespace: "auth",
+    status: "ContainerCreating",
+  }),
+];
+
+const LEDGER_POD = podRow("ledger-api-5c8f7-t2j4n", { namespace: "ledger" });
+
+function listed(rows: ListedRows["rows"], rest: Partial<ListedRows> = {}) {
+  return {
+    total: rows.length,
+    columns: [...POD_COLUMNS],
+    rows: [...rows],
+    counts: null,
+    status: { state: "ready" },
+    parts: { count: 1, unready: [], omitted: 0 },
+    ...rest,
+  } satisfies ListedRows;
+}
+
+function scripted(): FakeBackend {
+  const fake = createFake();
+  fake.contexts(context("staging"), context("kind-local", { color: "blue" }));
+  fake.reply("cluster_version", { gitVersion: "v1.33.4" });
+  fake.reply("namespaces_list", NAMESPACES);
+  fake.reply("list_query", () => listed(AUTH_PODS));
+  return fake;
+}
+
+async function kube(fake: FakeBackend = scripted()) {
+  const workbench = await testWorkbench(fake);
   registerKube(workbench);
   const run = async (value: string, context = opening()) => {
     const resolved = workbench.quickAccess.resolve(value);
@@ -34,7 +91,7 @@ async function kube(...rig: Parameters<typeof testWorkbench>) {
       },
     };
   };
-  return { workbench, run };
+  return { fake, workbench, run };
 }
 
 describe("the k9s grammar", () => {
@@ -281,22 +338,20 @@ test("ns says in words what the ticked set is", async () => {
 });
 
 test("ns asks for the namespaces once an opening, whatever is typed", async () => {
-  const { workbench, run } = await kube();
-  const invoke = vi.spyOn(workbench.backend, "invoke");
-  const context = opening();
+  const { fake, run } = await kube();
+  const here = opening();
   for (const typed of ["ns ", "ns p", "ns pa", "ns pay"]) {
-    await run(typed, context);
+    await run(typed, here);
   }
-  const asked = () =>
-    invoke.mock.calls.filter(([command]) => command === "namespaces_list");
+  const asked = () => fake.requests("namespaces_list");
   expect(asked()).toHaveLength(1);
   await run("ns ", opening());
   expect(asked()).toHaveLength(2);
 });
 
 test("ns offers the current namespaces ticked and a typed name where namespaces may not be listed", async () => {
-  const workbench = await testWorkbench("forbidden");
-  registerKube(workbench);
+  const { fake, workbench } = await kube();
+  fake.refuse("namespaces_list", "server.forbidden");
   workbench.spaces.update("prod-eu", (state) => ({
     ...state,
     namespaces: ["team-a"],
@@ -333,9 +388,8 @@ test("no prefix finds pods by name and opens the pick's list with its details", 
     .spyOn(workbench.editors, "open")
     .mockImplementation(() => undefined);
   const found = await run("auth-api-1a4");
-  expect(found.items.length).toBeGreaterThan(0);
-  expect(found.items.every((item) => item.label.includes("auth-api-1a4"))).toBe(
-    true,
+  expect(found.items.map((item) => item.label)).toEqual(
+    AUTH_PODS.map(({ cells }) => cells[0]),
   );
   const [first] = found.items;
   await found.accept();
@@ -474,11 +528,12 @@ test("no prefix shows the recent editors that match, best first, and opens one",
 });
 
 test("no prefix keeps the recent editors that match when the pods' query is refused, and says why among the pods", async () => {
-  const { workbench, run } = await withRecent();
+  const { fake, workbench, run } = await withRecent();
   workbench.spaces.update("prod-eu", (state) => ({
     ...state,
     recent: [...state.recent, { uri: LIST, title: "Pods /(/" }],
   }));
+  fake.refuse("list_query", "filter.invalid-regex");
   const { items } = await run("/(/");
   expect(items).toMatchObject([
     { id: `recent:${LIST}`, label: "Pods /(/", group: "Recent" },
@@ -502,23 +557,13 @@ test("a space's connection carries its Kubernetes version once connected", async
 });
 
 test("no prefix asks Rust for the first pods of the space's namespaces by the text typed", async () => {
-  const real = createMockBackend("ready");
-  const asked: unknown[] = [];
-  const backend: Backend = {
-    invoke: (command, request) => {
-      if (command === "list_query") asked.push(request);
-      return real.invoke(command, request);
-    },
-    subscribe: (command, request, onMessage) =>
-      real.subscribe(command, request, onMessage),
-  };
-  const { workbench, run } = await kube("ready", backend);
+  const { fake, workbench, run } = await kube();
   workbench.spaces.update("prod-eu", (state) => ({
     ...state,
     namespaces: ["auth", "ledger"],
   }));
   const found = await run("  auth-api ");
-  expect(asked).toEqual([
+  expect(fake.requests("list_query")).toEqual([
     {
       query: listQuery({
         space: "prod-eu",
@@ -535,16 +580,28 @@ test("no prefix asks Rust for the first pods of the space's namespaces by the te
 });
 
 test("no prefix offers the pods of the namespaces that have listed while another is still queued", async () => {
-  const four = ["auth", "default", "ledger", "payments"];
-  const pods = async (scenario: "ready" | "partsQueued", names: string[]) => {
-    const { workbench, run } = await kube(scenario);
-    workbench.spaces.update("prod-eu", (state) => ({
-      ...state,
-      namespaces: names,
-    }));
-    return (await run("")).items.map(({ id }) => id);
-  };
-  const whole = await pods("ready", four);
-  expect(whole.length).toBeGreaterThan(0);
-  expect(await pods("partsQueued", [...four, "search"])).toEqual(whole);
+  const { fake, workbench, run } = await kube();
+  workbench.spaces.update("prod-eu", (state) => ({
+    ...state,
+    namespaces: ["auth", "default", "ledger", "payments", "search"],
+  }));
+  fake.reply("list_query", () =>
+    listed([...AUTH_PODS, LEDGER_POD], {
+      status: { state: "stale" },
+      parts: {
+        count: 5,
+        omitted: 0,
+        unready: [
+          {
+            part: { kind: "namespace", name: "search" },
+            state: { state: "queued" },
+            shown: false,
+          },
+        ],
+      },
+    }),
+  );
+  expect((await run("")).items.map(({ id }) => id)).toEqual(
+    [...AUTH_PODS, LEDGER_POD].map(({ id }) => id),
+  );
 });

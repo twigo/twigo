@@ -158,7 +158,7 @@ mod tests {
 
     use super::*;
 
-    const CASES: &str = include_str!("../../../packages/protocol/src/friction-cases.json");
+    const CASES: &str = include_str!("../tests/cases/friction-cases.json");
 
     #[derive(Deserialize)]
     struct Cases {
@@ -263,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shared_friction_cases_pass() {
+    fn the_friction_cases_pass() {
         let cases: Cases = serde_json::from_str(CASES).unwrap();
         let wrong: Vec<&str> = cases
             .friction
@@ -277,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shared_covers_cases_pass() {
+    fn the_covers_cases_pass() {
         let cases: Cases = serde_json::from_str(CASES).unwrap();
         let wrong: Vec<&str> = cases
             .covers

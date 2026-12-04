@@ -21,7 +21,7 @@ Lists ask for metadata only (3.3), so the times the text came from are not there
 - A row keeps its stamp while every printed duration in it can stand for the moment the held print stands for: it reads the same age, and less than that age's step in `HumanDuration` has passed, give or take 2 s ([duration.go](https://github.com/kubernetes/apimachinery/blob/v0.37.2/pkg/util/duration/duration.go#L48-L93)).
   Otherwise it takes the new stamp, and the view sends the row again.
 - Such a column sorts by the moment it stands for, the latest first, and a pod's Restarts by its count, then that moment; the text filter reads no age in it, a pod's Restarts by its count and nothing of a cell that is only a duration.
-- The mock backend follows the same rules from a copy of `table::PRINTED`, and shared cases hold both sides: `packages/protocol/src/printed-cases.json` for the stamp, `query-cases.json` for the sort and the filter.
+- Cases hold the core's rules: `crates/twigo-cache/tests/cases/printed-cases.json` for the stamp, `query-cases.json` for the sort and the filter.
 
 ## Why
 
@@ -51,5 +51,5 @@ A person filters by what they read, and the age they read is not the printed one
 - The core: the printed text and the stamp's rule in [`crates/twigo-cache/src/printed.rs`](../../crates/twigo-cache/src/printed.rs), which columns print one in [`table.rs`](../../crates/twigo-cache/src/table.rs), the stamp kept in [`store.rs`](../../crates/twigo-cache/src/store.rs), taken in [`upstream.rs`](../../crates/twigo-cache/src/upstream.rs) and [`meta.rs`](../../crates/twigo-cache/src/meta.rs), sent again in [`view/batch.rs`](../../crates/twigo-cache/src/view/batch.rs), and sorted in [`view/sort.rs`](../../crates/twigo-cache/src/view/sort.rs).
 - The wire: `Row.received` and `Column.printsDuration` in [`crates/twigo-ipc/src/list.rs`](../../crates/twigo-ipc/src/list.rs).
 - The webview: `printedAt` and `printedAge` in [`packages/kube/src/age.ts`](../../packages/kube/src/age.ts), `Since` and `Restarts` in [`packages/kube/src/list/cells.tsx`](../../packages/kube/src/list/cells.tsx), which the details' stand-in cells in [`packages/kube/src/Details.tsx`](../../packages/kube/src/Details.tsx) draw their columns with, the column's `ticks` in [`columns.ts`](../../packages/kube/src/columns.ts), and `useNowAs` in [`useNow.ts`](../../packages/kube/src/useNow.ts).
-- The mock: [`packages/protocol/src/mock/printed.ts`](../../packages/protocol/src/mock/printed.ts) and [`query.ts`](../../packages/protocol/src/mock/query.ts), with [`printed-cases.json`](../../packages/protocol/src/printed-cases.json).
-- The rule [`.claude/rules/printed-durations.md`](../../.claude/rules/printed-durations.md) holds it for work in the core's cache, `packages/kube` and the mock.
+- The cases: [`printed-cases.json`](../../crates/twigo-cache/tests/cases/printed-cases.json) and [`query-cases.json`](../../crates/twigo-cache/tests/cases/query-cases.json).
+- The rule [`.claude/rules/printed-durations.md`](../../.claude/rules/printed-durations.md) holds it for work in the core's cache and `packages/kube`.

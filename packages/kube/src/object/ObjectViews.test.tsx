@@ -6,8 +6,11 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { openList, settle } from "../../test/workbench";
+import { createFake } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
+import { serving } from "../../test/cluster";
+import { openList } from "../../test/fake";
+import { settle } from "../../test/workbench";
 import { OBJECT_TABS } from "./tabs";
 
 vi.mock("../edit/YamlEditor", () => ({ default: () => <div /> }));
@@ -31,7 +34,7 @@ const titles = (list: HTMLElement) =>
     .map((tab) => tab.textContent.replace(/\d+$/, ""));
 
 test("the details and an editor show the same views, in a row above the object's content", async () => {
-  await openList();
+  await openList(serving(createFake()));
   const [first] = screen.getAllByRole("row").slice(1);
   if (!first) throw new Error("no rows");
   fireEvent.click(first);
@@ -71,7 +74,7 @@ test("the details and an editor show the same views, in a row above the object's
 });
 
 test("`/` with the focus in the details opens a filter in the views row, which hides what does not match and says what did; the list keeps its own `/`", async () => {
-  await openList();
+  await openList(serving(createFake()));
   const [first] = screen.getAllByRole("row").slice(1);
   if (!first) throw new Error("no rows");
   fireEvent.click(first);
@@ -139,7 +142,7 @@ test("`/` with the focus in the details opens a filter in the views row, which h
 });
 
 test("Escape with the focus in the page clears the filter's text and returns to its field, before it closes the details", async () => {
-  await openList();
+  await openList(serving(createFake()));
   const [first] = screen.getAllByRole("row").slice(1);
   if (!first) throw new Error("no rows");
   fireEvent.click(first);

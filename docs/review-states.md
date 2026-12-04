@@ -1,0 +1,610 @@
+# Review states: recipes for what a plain cluster does not show
+
+Design reviews and UI checkpoints run in the browser mode on the real core against kind, with kwok for 5,000 pods ([decision](decisions/dev-host.md), [ARCHITECTURE 4.9](ARCHITECTURE.md#49-design-language-d8)).
+A state the base cluster does not show is reached by one of the recipes below, never by a recorded or scripted page.
+
+The recipes were first run on 2026-12-03 and 2026-12-04 on kind 1.37.0 as `bench/cluster.sh` makes it (kwok 0.8.0, metrics-server 0.9.1), with the page in Google Chrome 158 headless, driven by Playwright 1.65.2 (`channel: "chrome"`), before the host's and the page's start-up changes.
+On 2026-12-04 these were run again at `6c8dcb22`, on a new kind 1.37.0, with the page in Chromium 159.0.8154.6 headless (`channel: "chromium"`): each command and undo from a shell that held only `env.sh`, and the page's text compared with the recipe's.
+They are the base's live kubeconfig watch, 5,000 pods, a list still loading, a list connecting, every recipe under Refused and unreachable, Stale and reconnecting, Credential plugins (all but the cases it marks), Modes, an approval from a terminal (`Deny` only), Metrics (forbidden and absent), A panic (`list settle` and `unlock expiry`), and the page without a token, with a wrong one and after the host ends.
+After each of them a list of the cluster's objects and of the kubeconfig copy's contexts, users and clusters was the base's.
+Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day on this head.
+[The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
+
+## The base
+
+```sh
+export TWIGO_BENCH_DIR=$(mktemp -d)
+name=review
+kubeconfig=$(bench/cluster.sh up $name 1.37 | tail -1)
+bench/pods.sh $kubeconfig 5000
+kubectl --kubeconfig $kubeconfig apply -f apps/desktop/smoke/fixtures.yaml
+```
+
+The fixtures are the smoke's: in `twigo-smoke` a Deployment `ticker` whose container has a shell, a Pod `web` whose container (CoreDNS) has none, a Service `web` and two ConfigMaps, `settings` and `corefile`.
+The 5,000 pods are the Deployment `bench` in the namespace `bench`; with the cluster's own and the fixtures' the home counts 5,033 pods on the fresh cluster (2026-12-04), and 5,034 while a second metrics-server pod runs, as it does after a redeploy of it.
+
+The host serves one kubeconfig, and a recipe changes a copy of it, so that `$kubeconfig` stays the cluster's admin:
+
+```sh
+export TWIGO_KUBECONFIG=$TWIGO_BENCH_DIR/work.kubeconfig
+cp $kubeconfig $TWIGO_KUBECONFIG
+cat > $TWIGO_BENCH_DIR/env.sh <<EOF
+export TWIGO_BENCH_DIR=$TWIGO_BENCH_DIR TWIGO_KUBECONFIG=$TWIGO_KUBECONFIG
+name=$name kubeconfig=$kubeconfig base=kind-twigo-$name
+k() { kubectl --kubeconfig "\$kubeconfig" "\$@"; }
+w() { kubectl --kubeconfig "\$TWIGO_KUBECONFIG" "\$@"; }
+server=\$(w config view --raw -o jsonpath="{.clusters[?(@.name=='\$base')].cluster.server}")
+EOF
+. $TWIGO_BENCH_DIR/env.sh
+k create namespace review-rbac
+pnpm --filter @twigo/desktop browser
+```
+
+The last command prints the page's URL: open it in Chrome, or drive it with Playwright as `apps/desktop/smoke/app.ts` does.
+The commands that follow run in another shell, which starts with `. $TWIGO_BENCH_DIR/env.sh`: it holds the variables and the functions `k` and `w` above, and the first shell's `echo $TWIGO_BENCH_DIR` names the directory.
+`review-rbac` is where the recipes make the service accounts they need.
+
+- **The host watches its kubeconfig.**
+  A context added to or removed from the copy appears in the page's "Open a space" list at once, with no restart.
+- **A run keeps the page's state.**
+  The open spaces, tabs and answers stay until the command stops, so a recipe that must start from the first start stops it and runs it again.
+  A fresh run opens the first context in alphabetical order, not the kubeconfig's current one: open the one a recipe names from "Open a space".
+- **Every run is a first start for the credential plugins.**
+  The trust file lives in the run's directory, which the host removes at its end.
+- **Vite does not reload the page** when an editor or a terminal first opens: with `apps/desktop/node_modules/.vite` removed, the page loaded once through a Deployment's YAML editor and a terminal, and Vite logged no `optimized dependencies changed` (2026-12-04).
+- **A page without the host's token**, or with one that is not 64 hex characters (`#token=a+b`, `#token=abc,`, 2026-12-04, Chromium), says `Twigo could not start`, `This page was opened without the development host's token, which the URL carries after its #`, and `internal.ipc`.
+  A page with a wrong token, or one opened at `http://localhost:1431` while the host takes the origin `http://127.0.0.1:1431` (its `Origin` is not the page's, `gate.rs`), says `The page could not connect to the development host, which refused it or is not running. …` and `window.gone`; the console logs a handshake that failed with `403`.
+  A page the host ends, by SIGTERM to its process, says `The development host closed. Reload the page, and if the host has stopped, start it again with … and open the URL it prints.` and `window.gone` (2026-12-04, Chromium).
+- **Both themes** are the OS's setting in Chrome and `colorScheme` in Playwright.
+- **Undo** is the last line of a recipe.
+  The cluster is left as the base once it has run.
+
+When the reviews are done: stop the command (SIGTERM to its pid, which removes the host's directory) and run `bench/cluster.sh down $name`.
+
+## Lists
+
+### 5,000 pods
+
+Open a space on `$base`, then quick access (`⌘P`) with `:pods`.
+The home shows Pods 5,033 (2026-12-04) and the status bar `5,033 pods`; CPU and Memory carry the usage that `bench/pods.sh` gives each pod through kwok's annotations, which metrics-server reads.
+`:pods bench` narrows it to the Deployment's 5,000: the namespace chip `bench`, the header `All 5,000 · Failing 0 · Pending 0 · Healthy 5,000`, the status bar `5,000 pods`.
+
+### A list still loading
+
+A relay that lets the API server's answers through at 100 KB/s holds the first list of 5,033 pods open for about 9 s.
+
+```sh
+cat > $TWIGO_BENCH_DIR/slow.mjs <<'EOF'
+import net from "node:net";
+const [listen, target, rate] = process.argv.slice(2).map(Number);
+net.createServer((client) => {
+  const server = net.connect(target, "127.0.0.1");
+  client.pipe(server);
+  const queue = [];
+  server.on("data", (chunk) => queue.push(chunk));
+  const timer = setInterval(() => {
+    let budget = rate / 10;
+    while (queue.length > 0 && budget > 0) {
+      const chunk = queue.shift();
+      if (chunk.length > budget) queue.unshift(chunk.subarray(budget));
+      client.write(chunk.subarray(0, budget));
+      budget -= chunk.length;
+    }
+  }, 100);
+  const end = () => { clearInterval(timer); client.destroy(); server.destroy(); };
+  client.on("error", end).on("close", end);
+  server.on("error", end).on("close", end);
+}).listen(listen, "127.0.0.1");
+EOF
+node $TWIGO_BENCH_DIR/slow.mjs 17001 ${server##*:} 100000 & relay=$!
+w config view --raw -o jsonpath="{.clusters[?(@.name=='$base')].cluster.certificate-authority-data}" | base64 -d > $TWIGO_BENCH_DIR/ca.pem
+w config set-cluster slow --server=https://127.0.0.1:17001 --certificate-authority=$TWIGO_BENCH_DIR/ca.pem --embed-certs=true
+w config set-context kind-slow --cluster=slow --user=$base
+```
+
+Open a space on `kind-slow` and `:pods`, as a new run: a space whose list was loaded before does not load again.
+The status bar says `Connecting…`, then `Loading · 2,625` at 1 s and `Loading · 3,709` at 5 s, with skeleton rows in the list, and the rows and `5,033 pods` at 9 s (polled every second from the list's opening, 2026-12-04; a second run showed `Loading · 2,620` at 1 s).
+Undo: `kill $relay; w config delete-context kind-slow; w config delete-cluster slow`.
+
+### A list connecting: `Connecting · unreachable`, `Connecting · timed out`
+
+Pause the control plane before a kind is listed for the first time.
+
+```sh
+docker pause twigo-$name-control-plane
+```
+
+Open `:services` (any kind the page has not listed).
+The status bar says `Connecting…`, then `Connecting · unreachable` and `Connecting · timed out`: first seen 42 s and 72 s after the list opened (polled every 3 s, so each is a moment within 3 s; the pause came 1 to 2 s before the list opened; run once on the head, 2026-12-04).
+The list shows the same line over no rows.
+Undo: `docker unpause twigo-$name-control-plane`.
+
+## Refused and unreachable
+
+Each recipe adds a context to the copy and opens its space.
+The home shows the failure on each count and the explorer once.
+On all but `forbidden`, quick access shows the failure instead of the kinds, since discovery fails, so the home is where to look.
+
+| State                                              | Home and list say                                                                                                                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forbidden`                                        | `You may not watch pods.` with `server.forbidden`; a pod list: `Access denied · You may not list pods in every namespace at once.`, `Choose namespaces` |
+| `unauthorized`                                     | `Unauthorized` with `server.unauthorized`, on the explorer and each count                                                                               |
+| a wrong CA                                         | `The cluster's certificate cannot be verified: UnknownIssuer` with `connect.certificate`                                                                |
+| an unreachable server                              | `The cluster refused the connection: Connection refused (os error 61)` with `connect.refused`                                                           |
+| a kubeconfig that cannot be read or parsed (below) | `The kubeconfig file could not be read`, the file and why, `kubeconfig.unreadable` or `kubeconfig.unparsable`                                           |
+
+### Forbidden
+
+A service account that is bound to nothing: it authenticates and may do nothing.
+
+```sh
+k -n review-rbac create serviceaccount nobody
+w config set-credentials nobody --token=$(k -n review-rbac create token nobody --duration 8h)
+w config set-context kind-forbidden --cluster=$base --user=nobody
+```
+
+Undo: `w config delete-context kind-forbidden; w config delete-user nobody; k -n review-rbac delete serviceaccount nobody`.
+
+### Unauthorized
+
+```sh
+w config set-credentials unauthorized --token=not-a-token
+w config set-context kind-unauthorized --cluster=$base --user=unauthorized
+```
+
+Undo: `w config delete-context kind-unauthorized; w config delete-user unauthorized`.
+
+### A wrong CA
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null -out $TWIGO_BENCH_DIR/other-ca.pem -days 2 -subj "/CN=not-the-cluster-ca"
+w config set-cluster wrong-ca --server=$server --certificate-authority=$TWIGO_BENCH_DIR/other-ca.pem --embed-certs=true
+w config set-context kind-wrong-ca --cluster=wrong-ca --user=$base
+```
+
+Undo: `w config delete-context kind-wrong-ca; w config delete-cluster wrong-ca`.
+
+### An unreachable server
+
+```sh
+w config set-cluster unreachable --server=https://127.0.0.1:1 --insecure-skip-tls-verify=true
+w config set-context kind-unreachable --cluster=unreachable --user=$base
+```
+
+Undo: `w config delete-context kind-unreachable; w config delete-cluster unreachable`.
+
+### A kubeconfig that cannot be read
+
+The host serves one file, so every context goes, and the page says so while it runs: no reload, no restart.
+
+```sh
+cp $TWIGO_KUBECONFIG $TWIGO_KUBECONFIG.good
+chmod 000 $TWIGO_KUBECONFIG
+```
+
+The page shows `The kubeconfig file could not be read` with the file's path, `The file cannot be read: permission denied` and `kubeconfig.unreadable`, and a notification with the same.
+`echo '{{{' > $TWIGO_KUBECONFIG` instead gives `The file cannot be parsed at line 1, column 3` and `kubeconfig.unparsable`.
+Undo: `chmod 600 $TWIGO_KUBECONFIG; cp $TWIGO_KUBECONFIG.good $TWIGO_KUBECONFIG; rm $TWIGO_KUBECONFIG.good`.
+
+## Stale and reconnecting
+
+Open `:pods` on `$base` and pause the control plane.
+The API server stops answering without closing its connections, so nothing breaks at once.
+
+```sh
+docker pause twigo-$name-control-plane
+```
+
+The status bar says `No updates · reconnecting · connection lost` first seen 42 s after the pause, and `No updates · reconnecting · timed out` first seen 72 s after it (polled every 3 s; run once on the head, 2026-12-04).
+The 5,033 rows stay, and CPU and Memory turn to dashes whose headers say `metrics-server does not answer, so there are no CPU or memory figures.`
+Undo: `docker unpause twigo-$name-control-plane`; the label was gone 1 s later (polled every 1 s; the dashes were not checked).
+`docker stop` instead of `pause`, which refuses the connection at once, was not run.
+
+## Credential plugins
+
+A plugin is a script that prints an `ExecCredential`.
+This one hands out the token of a cluster-admin service account and behaves as its first argument says.
+
+```sh
+plugins=$(mktemp -d)
+k -n review-rbac create serviceaccount admin
+k create clusterrolebinding review-admin --clusterrole=cluster-admin --serviceaccount=review-rbac:admin
+k -n review-rbac create token admin --duration 8h > $plugins/token
+cat > $plugins/plugin.sh <<'EOF'
+#!/bin/sh
+emit() {
+  printf '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"%s","expirationTimestamp":"%s"}}\n' \
+    "$(cat "$(dirname "$0")/token")" "$(date -u -v+2H +%Y-%m-%dT%H:%M:%SZ)"
+}
+case $1 in
+  ok) emit ;;
+  devicecode)
+    echo "To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ABCD1234 to authenticate." >&2
+    sleep 600; emit ;;
+  browser)
+    echo "Opening http://localhost:8000 in your default browser." >&2
+    sleep 600; emit ;;
+  failed)
+    echo "error: could not get a token: your session has expired, run aws sso login" >&2
+    exit 1 ;;
+esac
+EOF
+chmod +x $plugins/plugin.sh
+for mode in ok devicecode browser failed; do
+  w config set-credentials plugin-$mode --exec-api-version=client.authentication.k8s.io/v1 --exec-command=$plugins/plugin.sh --exec-arg=$mode --exec-interactive-mode=Never
+  w config set-context kind-plugin-$mode --cluster=$base --user=plugin-$mode
+done
+```
+
+`date -u -v+2H` is BSD's, which is what this Mac has; the GNU form was not run.
+Keep the script out of the directory of the kubeconfig: `kubectl config set-credentials` writes a command that lies there as a bare name (`plugin.sh`, 2026-12-04), which the host then spawns through `PATH` and does not find (`exec: executable plugin.sh not found`, `credentials.plugin-missing`; not run).
+Never click the link in the sign-in panel: the host opens it with the OS.
+
+Stop the run and start it again, so that it is a first start.
+
+- **Asked for review.**
+  The page opens on `Trust the credential programs in your kubeconfig?`: each program with the contexts that use it, and `Ask me later` and `Trust all`.
+- **Untrusted.**
+  `Ask me later`, then open the space of `kind-plugin-ok`: `Run this command for kind-plugin-ok?` with `Not now` and `Trust and connect`, and the home saying `credentials.untrusted`.
+- **Device code.**
+  `Trust all`, then open `kind-plugin-devicecode`.
+  The sign-in panel opens above the status bar: `Sign in to kind-plugin-devicecode`, `Enter this code on the sign-in page: ABCD1234`, the link `https://microsoft.com/devicelogin`, `Show output`, the elapsed time and `Cancel`; the status bar says `Signing in…`.
+- **Browser.**
+  `kind-plugin-browser`: `If no browser opened, open this link:` and `http://localhost:8000`, the same status.
+  A plugin that prints nothing shows `Finish signing in in your browser.`; that form was not run.
+- **Failed.**
+  `kind-plugin-failed`: the status bar says `Sign-in failed` and the home `sign in again: exec: executable … failed with exit code 1` with `credentials.plugin-failed`, on the explorer and each count.
+  The panel does not open by itself: click `Sign-in failed` in the status bar.
+  It says `Could not sign in to kind-plugin-failed`, the same error, `Run aws sso login in a terminal, then try again.`, the plugin's output, `Close` and `Try again`.
+
+Undo: `for mode in ok devicecode browser failed; do w config delete-context kind-plugin-$mode; w config delete-user plugin-$mode; done`, stop the run (it ends a plugin still waiting), `rm -r $plugins`, `k delete clusterrolebinding review-admin; k -n review-rbac delete serviceaccount admin`.
+
+## Modes
+
+The mode of a context comes from its kubeconfig and the person's choices ([ARCHITECTURE 6.4](ARCHITECTURE.md#64-read-only-enforcement-twigo-policy)); the admin's policy file is read from [a seed](#the-admins-policy-file).
+A kubeconfig marks a context with a `twigo` extension, which `kubectl config` cannot write, so this helper writes it:
+
+```sh
+mark() {
+  w config view --raw -o json | python3 -c '
+import json, sys
+config = json.load(sys.stdin)
+name, extension, base, path = sys.argv[1:]
+config["contexts"] = [c for c in config["contexts"] if c["name"] != "kind-" + name]
+config["contexts"].append({"name": "kind-" + name, "context": {"cluster": base, "user": base,
+    "extensions": [{"name": "twigo", "extension": json.loads(extension)}]}})
+json.dump(config, open(path, "w"))' "$1" "$2" $base $TWIGO_KUBECONFIG
+}
+mark staging '{"environment":"Staging"}'
+mark prod '{"environment":"Production"}'
+mark ro '{"readOnly":true}'
+```
+
+Open each space and the chip beside the context's name.
+The write below is a Scale of the Deployment `ticker`: `:deploy twigo-smoke`, its row, "Open in an editor", Scale, and `2`.
+
+| Context           | Chip                     | A write                                                                                                                                                                                                                     |
+| ----------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `$base`, unmarked | `Not marked`             | `What is kind-twigo-review?` with Production, Staging, Development and Local: its first write or exec asks what the context is                                                                                              |
+| `kind-staging`    | `Staging · guarded`      | `Scale deployment ticker in twigo-smoke to 2 on kind-staging?`, the `kubectl` it runs, and `Type kind-staging to confirm`                                                                                                   |
+| `kind-prod`       | `Production · read-only` | a toast: `kind-prod is read-only as Production by default, so Twigo did not send patch deployments/ticker/scale in twigo-smoke`, `policy.blocked` and `Unlock for 15 minutes`                                               |
+| `kind-ro`         | `Read-only`              | `kind-ro is read-only by its kubeconfig, so Twigo did not send patch deployments/ticker/scale in twigo-smoke`, `policy.blocked` and `Unlock for 15 minutes`; its popover says `twigo.readOnly in its kubeconfig sets this.` |
+
+The chip's popover has Mode, Type and, on a locked context, `Unlock for 15 minutes`.
+A person's choice there goes to `protection.json` in the run's directory (`"environments": {"kind-twigo-review": "development"}` after the answer in [Shells](#shells), 2026-12-04) and lasts until the run ends.
+The Scale on `kind-staging` is not confirmed in the recipe, so nothing changes in the cluster.
+Choosing Read-write in the popover of `kind-ro` asks `Make kind-ro read-write?`, says `It sets aside the read-only its kubeconfig sets.`, and wants `Type kind-ro to confirm` before `Make read-write` (`Cancel` or `Esc` leaves the chip `Read-only`, 2026-12-04): the friction of setting a lock aside.
+Undo, once [the approval recipe](#an-approval-from-a-terminal) is done with `kind-staging`: `for c in staging prod ro; do w config delete-context kind-$c; done`.
+
+## An approval from a terminal
+
+A terminal of a context that is not read-write gets a kubeconfig that goes through the policy proxy, so a write of its `kubectl` asks the window.
+Open the space of `kind-staging` (from [Modes](#modes)), press ``⌃` `` for a terminal and type:
+
+```sh
+kubectl create namespace review-approval
+```
+
+The page raises `Allow Terminal 1 to create namespaces/review-approval on kind-staging?` over the whole window, with the client's own words (`kubectl create namespace`), the object against the result of a dry run in a diff, and `Deny`, `Allow once` and `Allow for 15 minutes`.
+On `$base`, which nobody marked, the same command raises `What is kind-twigo-review?` with the four types and `Deny`.
+Answer `Deny` and nothing is written: `k get namespace review-approval` is `NotFound`.
+`Allow once` and `Allow for 15 minutes` were not run; after either, `k delete namespace review-approval` undoes the write.
+
+## Apply
+
+Open the ConfigMap `settings` (`:cm twigo-smoke`, its row, "Open in an editor", the YAML tab).
+Monaco draws only the lines in view, so a field far down is reached by scrolling the editor.
+
+- **A dry-run diff.**
+  Add a key under `data` (`extra: edited`) and press `Apply…` (`⌘S`): the tab `Apply · settings` shows the live object against the result of the dry run on the context.
+  Playwright sees the uncaught `no diff result available` that the smoke lists as known.
+- **A conflict with another manager.**
+  The fixtures were made by `kubectl apply`, whose client-side manager owns every field it sent.
+  Change an existing value, `retries: "3"` to `"9"`, and press `Apply…`: `Other managers own 1 of the fields you changed`, the field `.data.retries`, `Owned by kubectl-client-side-apply`, and `Force`, `Drop my change` and `Dismiss`.
+  Nothing is sent until one is chosen.
+- **An immutable field.**
+  The same edit on a Pod's defaulted field is a conflict first, since the manager above owns what the server defaulted.
+  A Pod made by server-side apply has those fields owned by nobody:
+
+```sh
+k apply --server-side -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata: { name: owned, namespace: twigo-smoke }
+spec:
+  nodeSelector: { node-role.kubernetes.io/control-plane: "" }
+  tolerations: [{ key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }]
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: dns
+      image: registry.k8s.io/coredns/coredns:v1.14.6
+      imagePullPolicy: Never
+      args: ["-conf", "/etc/coredns/Corefile"]
+      volumeMounts: [{ name: corefile, mountPath: /etc/coredns }]
+  volumes: [{ name: corefile, configMap: { name: corefile } }]
+EOF
+```
+
+Open `owned`, change `restartPolicy: Always` to `Never` and press `Apply…`: `The server refuses to change that field`, the server's `pod updates may not change fields other than …`, and `Delete and recreate`, which asks before it does.
+Do not choose it.
+Undo: `k delete pod owned`.
+
+None of these writes anything, so there is nothing else to undo.
+
+## Shells
+
+- **A pod with no shell.**
+  Open the Pod `web` (`:pods twigo-smoke`, its row, "Open in an editor") and press `Shell`.
+  On an unmarked context it first asks what the context is: answer Development.
+  The panel opens with a tab `web · dns` marked `ended`, the badge `No shell` and `This container has no shell.`, with the runtime's words `OCI runtime exec failed … exec: "sh": executable file not found in $PATH`.
+  The answer marks the context for the run only.
+- **A finished pod.**
+
+```sh
+k apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata: { name: finished, namespace: twigo-smoke }
+spec:
+  restartPolicy: Never
+  nodeSelector: { node-role.kubernetes.io/control-plane: "" }
+  tolerations: [{ key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }]
+  containers:
+    - name: done
+      image: docker.io/kindest/local-path-helper:v20260131-7181c60a
+      imagePullPolicy: Never
+      command: ["bash", "-c", "echo done"]
+EOF
+```
+
+The pod is `Completed` a few seconds after it is made.
+Its object page shows `Completed`, `Finished 23s ago` and the container `Terminated · Completed`, and Shell and Attach are dimmed; the tooltip of Shell says `No container runs`.
+Undo: `k delete pod finished`.
+
+## Forwards
+
+Open `web` as above and press `Forward`, then the option `web 8080`.
+
+- **A port that is taken.**
+  First hold the port with something else, in another shell:
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1 & holder=$!
+```
+
+The forward does not start: a notification says `8080 is in use by another process or forward, so web:web is not forwarded.` with `Use 8081`.
+Undo: `kill $holder`.
+
+- **A pod that went.**
+  With the forward `Ready` (`localhost:8080 on 127.0.0.1 and ::1`):
+
+```sh
+k -n twigo-smoke delete pod web --wait=false
+curl -s -m 5 http://127.0.0.1:8080/health
+```
+
+A forward only learns that its pod is gone when a connection comes: the `curl` is that connection.
+The forward's tab then says `Failed`, `Pod web is gone`, `target.gone` and `It still listens on localhost:8080. Start tries it again.`; before the `curl` it stays `Ready` for at least 15 s.
+Undo: `k apply -f apps/desktop/smoke/fixtures.yaml` makes the pod again, and stopping the run closes the forward.
+
+## Metrics
+
+- **Present.**
+  The base: the pod list's CPU and Memory columns, and the vitals of an object page (`web` showed `6m` and `9Mi` 23 s after its pod was made, 2026-12-04).
+- **Forbidden.**
+  A service account that reads pods but not the Metrics API.
+  The role `view` includes the Metrics API, since metrics-server's manifest aggregates its reader role into it, so the role is made here:
+
+```sh
+k create clusterrole review-nometrics --verb=get,list,watch --resource='*.,*.apps'
+k -n review-rbac create serviceaccount viewer
+k create clusterrolebinding review-viewer --clusterrole=review-nometrics --serviceaccount=review-rbac:viewer
+w config set-credentials viewer --token=$(k -n review-rbac create token viewer --duration 8h)
+w config set-context kind-viewer --cluster=$base --user=viewer
+```
+
+Open `kind-viewer` and `:pods twigo-smoke`: the CPU and Memory headers say `You may not read metrics here, so there are no CPU or memory figures.`, the cells are dashes, and so are an object's vitals with the same sentence.
+Undo: `w config delete-context kind-viewer; w config delete-user viewer; k delete clusterrolebinding review-viewer; k delete clusterrole review-nometrics; k -n review-rbac delete serviceaccount viewer`.
+
+- **Absent.**
+  Remove the Metrics API's registration:
+
+```sh
+k delete apiservice v1beta1.metrics.k8s.io
+```
+
+Open `$base` as a new run, `:pods twigo-smoke`: the list has no CPU and Memory columns, and an object's vitals say `No figures yet: the Metrics API has not answered, or is absent.`
+Undo: register the APIService again from the manifest `bench/cluster.sh` applied, and nothing else of it:
+
+```sh
+python3 - $TWIGO_BENCH_DIR/$name/metrics-server.yaml <<'EOF' | k apply -f -
+import sys
+print(*[doc for doc in open(sys.argv[1]).read().split("\n---\n") if "kind: APIService" in doc])
+EOF
+k wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io
+```
+
+Applying the whole manifest again would reset the Deployment's arguments, which drops the `--kubelet-insecure-tls` that `bench/cluster.sh` patched in: the new pod cannot scrape the nodes, the old one stays, and the home counts 5,034 pods (2026-12-04).
+
+## A panic
+
+The host builds with the `inject` feature when `TWIGO_DEVHOST_FEATURES` names it, and `TWIGO_PANIC` names the duty or item that panics each time it runs ([panics](decisions/panics.md)):
+
+```sh
+TWIGO_DEVHOST_FEATURES=inject TWIGO_PANIC="list settle" pnpm --filter @twigo/desktop browser
+```
+
+Cargo builds the host with the feature before it starts.
+Every list ends on `Twigo hit an internal error`, `This view stopped.`, `internal.panic`, `Reopen` and `Report…`; the home's counts say the same, and the status bar says `Error`.
+Other item names (`pod shell`, `forward`, `log stream`, `hub upstream`, `plan run`) were not run.
+A duty that panics (`TWIGO_PANIC="unlock expiry"`) ends in the fatal path, which the app shows as a sheet on its window: the host has none, so it prints `twigo-devhost cannot go on: unlock expiry cannot go on` and exits with 1 within 2 s of its start, while Vite goes on serving.
+The page says `Twigo could not start`, `The page could not connect to the development host, which refused it or is not running. …` and `window.gone`, and the console logs a WebSocket that was refused (2026-12-04, Chromium).
+The dialog itself is not reached.
+
+## A keyboard layout
+
+`TWIGO_LAYOUT` takes `us`, `ukrainian`, `german`, `french` or `dvorak` and fixes the layout the host reports for the run:
+
+```sh
+TWIGO_LAYOUT=german pnpm --filter @twigo/desktop browser
+```
+
+The shortcuts the page prints follow it (2026-12-04).
+The filter's key is `/` on `us`, `ukrainian` and `dvorak`, `⇧7` on `german` and `⇧:` on `french`.
+New Terminal's key is ``⌃⇧` `` on `us`, `french` and `dvorak`, `⌃⇧'` on `ukrainian`, and it has none on `german`.
+
+## Files the host reads at its start
+
+The core reads the admin's policy file, the person's `protection.json`, `state.json` and `audit.jsonl` once, as it starts, from the host's directory, which the host makes under a random name as it starts.
+`TWIGO_DEVHOST_SEED` names a directory whose tree the host copies into its own before the core reads it: `policy.json` at its top, and the core's files in `data/`.
+`pnpm --filter @twigo/desktop browser` passes the variable on, so a recipe stops the command and starts it again with the seed; give an absolute path.
+The seed is only read: the run writes to its copy, which the host removes as it ends.
+A seed that is missing, or holds a symbolic link or anything but files and directories, stops the command with `twigo-devhost exited with code 2 before it listened:` and a line that names the seed; a link to the seed's directory is taken as the directory.
+The seed must not change while the host copies it: an entry is checked by the type its directory listed, so a link put in its place after that is followed.
+A file the host cannot read cannot be copied, so a recipe makes an unreadable file by text that does not read, or by a directory in its place, which the core cannot read as a file (`is a directory`).
+Each recipe makes its seed under `$TWIGO_BENCH_DIR/seeds`, and its undo removes it.
+The command runs in the shell that holds only `env.sh`, which has no `seed`, so a recipe's start line names the seed's path in full.
+The recipes of this section were run on 2026-12-04 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, driven by Playwright 1.65.2 (`channel: "chromium"`); each time the seed was as it was after the run, and the host's directory was gone.
+
+### The admin's policy file
+
+A policy file sets the mode of the contexts its patterns match, whether `read-only` allows a port-forward, and which contexts' terminals go through the policy proxy.
+Four contexts of the cluster, which one policy file sets apart:
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/policy
+mkdir -p $seed
+cat > $seed/policy.json <<'EOF'
+{
+  "contexts": {
+    "kind-policy-ro": "read-only",
+    "kind-policy-guarded": "guarded",
+    "kind-policy-proxied": "read-write",
+    "kind-policy-direct": "read-write"
+  },
+  "readOnly": { "allowPortForward": false },
+  "terminal": { "usePolicyProxy": ["kind-policy-proxied"] }
+}
+EOF
+for c in ro guarded proxied direct; do w config set-context kind-policy-$c --cluster=$base --user=$base; done
+```
+
+Stop the command and start it again as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/policy pnpm --filter @twigo/desktop browser`.
+Open each space.
+The chip says `Read-only`, `Guarded`, `Read-write` and `Read-write`, and `$base` stays `Not marked`.
+The chip's popover shows the mode as a word, with no choice, and says `kind-policy-ro in <the run's directory>/policy.json sets this. Twigo cannot change or unlock it.`; a person's choice cannot set a context aside from it.
+
+| Context               | A Scale of the Deployment `ticker`, as in [Modes](#modes)                                                                                                                                                                | Forward on the Pod `web`, port 8080                                                                                                                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind-policy-ro`      | a toast: `kind-policy-ro is read-only by kind-policy-ro in <the run's directory>/policy.json, so Twigo did not send patch deployments/ticker/scale in twigo-smoke` and `policy.blocked`, with no `Unlock for 15 minutes` | a toast: `web:web is not forwarded: kind-policy-ro is read-only by kind-policy-ro in <the run's directory>/policy.json, so Twigo did not send get pods/web/portforward in twigo-smoke` and `policy.blocked`, since `allowPortForward` is false |
+| `kind-policy-guarded` | `Scale deployment ticker in twigo-smoke to 2 on kind-policy-guarded?`, the `kubectl` it runs and `Type kind-policy-guarded to confirm`; `Cancel` sends nothing                                                           | the forward opens: `web:web → 8080 opened`, `Ready`, `localhost:8080 on 127.0.0.1 and ::1`                                                                                                                                                     |
+
+A write on the two read-write contexts goes through, as on any read-write context; none was sent from them.
+Without `allowPortForward: false` a read-only context forwards: `web:web → 8080 opened` and `Ready` on `kind-policy-ro`, with a policy file of the one entry `"kind-policy-ro": "read-only"`.
+The forward on `kind-policy-guarded` holds 8080 until the run stops.
+
+A terminal (``⌃` ``) of the two read-write contexts shows where the policy file's `terminal.usePolicyProxy` acts: type `echo $KUBECONFIG`.
+On `kind-policy-proxied` it is `<the run's directory>/data/proxy/process-<n>.kubeconfig`, the policy proxy's.
+On `kind-policy-direct` it is `<the run's directory>/data/terminals/<n>/kubeconfig`, then a colon and the path of the kubeconfig the host serves: the person's own.
+The proxy asks nothing of a read-write context: a `kubectl create namespace` typed in the proxied terminal created the namespace with no question (2026-12-04, then deleted).
+Undo: `for c in ro guarded proxied direct; do w config delete-context kind-policy-$c; done; rm -r $seed`.
+
+### An unreadable policy file
+
+A policy file that does not read leaves every context read-only, and every terminal and port-forward as the strictest reading says.
+Three files that do not read:
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/policy-unreadable
+mkdir -p $seed
+echo '{"contexts": {"kind-*": "readonly"}}' > $seed/policy.json
+```
+
+The same seed with `printf '{"contexts": {\n' > $seed/policy.json` is a file that ends too early, and with `rm $seed/policy.json; mkdir $seed/policy.json` a directory in its place.
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/policy-unreadable pnpm --filter @twigo/desktop browser` and open any space.
+The chip says `Read-only` on every context, `$base` included, and its popover has no choice and no unlock, only `<the run's directory>/policy.json cannot be read (<why>), so every context is read-only until an admin fixes it and Twigo restarts.`
+The why is `it says something the policy file does not at line 1, column 34` for the first file, `it ends too early at line 2, column 0` for the second and `is a directory` for the third; it names no word of the file.
+A forward on `web` says `web:web is not forwarded: <the context> is read-only because <the run's directory>/policy.json cannot be read, so Twigo did not send get pods/web/portforward in twigo-smoke` with `policy.blocked`, and a terminal's `$KUBECONFIG` is the proxy's.
+Undo: `rm -r $seed`.
+
+### An unreadable protection file, and Start Over…
+
+The person's modes and types are in `protection.json`, which Twigo only writes itself.
+One it cannot read keeps `read-only` every context the admin's policy file sets no mode for, and takes no change until the person starts over.
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/protection-unreadable
+mkdir -p $seed/data
+echo '{{{' > $seed/data/protection.json
+```
+
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/protection-unreadable pnpm --filter @twigo/desktop browser`.
+The page opens with a notification: `Twigo could not read protection.json, which holds the modes and types you set, so every context an admin's policy file sets no mode for is read-only until you start over, which moves that file aside, or restore it and restart Twigo`, `protection.unreadable`, `Start Over…`, `Reveal Log File` and `Report…`.
+The chip of `$base` says `Read-only`; its popover shows Mode and Type as words and says `<the run's directory>/data/protection.json, which holds the modes and types you set, cannot be read (it is not JSON at line 1, column 2), so every context an admin's policy file sets no mode for is read-only until you start over, which moves it aside, or restore it and restart Twigo.`, with a `Start Over…` button.
+`{"version": 2, "modes": {}, "environments": {}}` in the file gives `it is of a version this Twigo does not know`, and a directory in its place `is a directory`.
+`Start Over…` in the popover asks `Start over without the modes and types you set?`: `It moves <the run's directory>/data/protection.json, which cannot be read (…), to <the run's directory>/data/protection.json.unreadable, in place of any file there.`, `Every context you marked before asks again: one that an admin's policy file or its kubeconfig locks keeps that lock, and any other asks what it is before its first write or exec.` and `Type protection.json to confirm`, with `Cancel` and `Start Over`.
+After it a notification says `Started over without the modes and types you set` and the chip says `Not marked`.
+The run's `data` holds `protection.json.unreadable`; the seed is as it was.
+Undo: `rm -r $seed`.
+
+### A state set aside
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/state-unreadable
+mkdir -p $seed/data
+echo '{{{' > $seed/data/state.json
+```
+
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/state-unreadable pnpm --filter @twigo/desktop browser`.
+The page opens with a notification: `Twigo could not read its saved state, so it started without it: your spaces and your forwards are gone`, `state.set-aside`, `Reveal Log File` and `Report…`.
+The run's `data` holds `state.json.unreadable` beside a new `state.json`.
+Undo: `rm -r $seed`.
+
+### An audit log that cannot open
+
+A directory where the log goes makes the open fail:
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/audit-unopenable
+mkdir -p $seed/data/audit.jsonl
+```
+
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/audit-unopenable pnpm --filter @twigo/desktop browser`.
+The page opens with a notification: `The audit log could not be opened, so Twigo records none of what it sends to a cluster`, `audit.off`, `Reveal Log File` and `Report…`.
+Undo: `rm -r $seed`.
+
+## More lists than the watch budget
+
+A context's API client keeps 24 watches at most ([checks](../.claude/rules/checks.md)), and a list that cannot get one waits.
+In one space open lists from quick access one after another, each `:` and a kind: `pods`, `deploy`, `ds`, `sts`, `rs`, `jobs`, `cronjobs`, `cm`, `secrets`, `sa`, `svc`, `ing`, `ep`, `netpol`, `pvc`, `pv`, `sc`, `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings`, `nodes`, `ns`, `events`, `hpa`, `pdb`.
+The first 22 lists load, the status bar showing each one's count (a list of pods, 6 deployments, and so on); the 23rd, `:ns`, and each after it show `Waiting for a stream slot`, with an empty list that stays so (2026-12-04, with the home's counts and the explorer already open).
+Undo: close the tabs.
+
+## States no recipe reaches
+
+| State              | Why, and what it would take                                                                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the panic's dialog | It is the app's native sheet, and the host has no window ([A panic](#a-panic)).                                                                                                       |
+| `relisting`        | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list. |
+
+Not tried yet: a person who may list namespaces and read one (`1 of 12 namespaces`), several approvals at once or one withdrawn, a terminal's offer to move a tool's kubeconfig entries, a login shell whose environment times out, `sh` as the terminal's shell, a forward `reconnecting` behind a Deployment, and a Helm release's states.

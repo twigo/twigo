@@ -1,9 +1,7 @@
 //! Records what the OpenAPI tests read from a kind cluster that has kwok's
 //! CRDs (`bench/cluster.sh`): the index and the documents of `apis/apps/v1`
 //! and of kwok's group, as the server sent them, into
-//! `crates/twigo-apply/tests/fixtures/openapi`, and the JSON Schema that
-//! `schema_get` answers for a few kinds into the mock backend's
-//! `packages/protocol/src/mock/schemas.json`.
+//! `crates/twigo-apply/tests/fixtures/openapi`.
 //!
 //! TWIGO_TEST_KUBECONFIG=… cargo run -p twigo-kube --example record_openapi
 #![expect(clippy::print_stdout, reason = "an example's output is its result")]
@@ -14,17 +12,9 @@ use http::Request;
 use http_body_util::BodyExt;
 use kube::Client;
 use kube::client::Body;
-use serde_json::{Map, Value};
-use twigo_kube::openapi::{self, Cache};
+use serde_json::Value;
 
 const DOCUMENTS: [&str; 2] = ["apis/apps/v1", "apis/kwok.x-k8s.io/v1alpha1"];
-
-const KINDS: [(&str, &str, &str); 4] = [
-    ("apps", "v1", "Deployment"),
-    ("", "v1", "Pod"),
-    ("", "v1", "ConfigMap"),
-    ("kwok.x-k8s.io", "v1alpha1", "Stage"),
-];
 
 async fn get(client: &Client, path: &str) -> Vec<u8> {
     let request = Request::get(path)
@@ -64,33 +54,4 @@ async fn main() {
         std::fs::write(fixtures.join(&file), get(&clients.api, url).await).unwrap();
         println!("{}", fixtures.join(file).display());
     }
-
-    let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::new(dir.path());
-    let mut schemas = Map::new();
-    for (group, version, kind) in KINDS {
-        let document = openapi::load(&clients.api, &cache, group, version)
-            .await
-            .unwrap();
-        let schema = document
-            .json_schema(group, version, kind)
-            .unwrap_or_else(|| panic!("the cluster has no {kind}"));
-        let api_version = if group.is_empty() {
-            version.to_owned()
-        } else {
-            format!("{group}/{version}")
-        };
-        schemas.insert(
-            format!("{api_version}/{kind}"),
-            serde_json::from_str(&schema).unwrap(),
-        );
-    }
-    let file =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/protocol/src/mock/schemas.json");
-    std::fs::write(
-        &file,
-        serde_json::to_string_pretty(&schemas).unwrap() + "\n",
-    )
-    .unwrap();
-    println!("{}", file.display());
 }

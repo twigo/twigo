@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { fakeShells, sized, withTerminalLayout } from "../../test/terminal";
+import { fakeShells } from "../../test/fake";
+import { sized, withTerminalLayout } from "../../test/terminal";
 import { ExecTabs } from "../exec/tabs";
 import { started, TerminalTabs } from "../terminal/tabs";
 import { execUri, terminalUri } from "../uri";
@@ -75,8 +76,6 @@ const SHELLS: readonly {
 
 const LOST = "The connection was lost. A shell cannot be resumed.";
 
-const bytes = (output: string) => new TextEncoder().encode(output).buffer;
-
 function lines(tab: ShellTerminal): string[] {
   const { active } = tab.term.buffer;
   const all = Array.from(
@@ -92,7 +91,7 @@ describe.each(SHELLS)("$name", ({ starter }) => {
     const fake = fakeShells(onOpen);
     const report = vi.fn();
     const tabs = starter({
-      backend: fake.backend,
+      backend: fake,
       platform: "mac",
       report,
       openUrl: vi.fn(),
@@ -125,8 +124,9 @@ describe.each(SHELLS)("$name", ({ starter }) => {
         return tab;
       },
       output: async (session: number, text: string) => {
-        fake.opens[session]?.send({ state: "running" });
-        fake.opens[session]?.send(bytes(text));
+        const shell = fake.streams("shell_open")[session];
+        shell?.push({ state: "running" });
+        shell?.push(text);
         await vi.advanceTimersByTimeAsync(10);
       },
       refit: (tab: ShellTerminal, width: number) => {
@@ -135,7 +135,7 @@ describe.each(SHELLS)("$name", ({ starter }) => {
         tab.setShown(true);
       },
       end: (session: number) => {
-        fake.opens[session]?.send({
+        fake.streams("shell_open")[session]?.push({
           state: "ended",
           end: { reason: "connectionLost" },
         });
@@ -255,16 +255,16 @@ describe.each(SHELLS)("$name", ({ starter }) => {
     begin(8);
     begin(9);
     await vi.advanceTimersByTimeAsync(10);
-    expect(fake.opens.map(({ request }) => request.id)).toEqual([7, 9]);
+    expect(fake.requests("shell_open").map(({ id }) => id)).toEqual([7, 9]);
     await output(1, "you@mac ~ % ");
     expect(lines(tab)).toEqual(["you@mac ~ %", "you@mac ~ %"]);
   });
 
   test("output that comes with the open goes on a line of its own", async () => {
-    const { start, output } = setup(({ request, send }) => {
-      if (request.id === 8) {
-        send({ state: "running" });
-        send(bytes("EAGER% "));
+    const { start, output } = setup((shell) => {
+      if (shell.request.id === 8) {
+        shell.push({ state: "running" });
+        shell.push("EAGER% ");
       }
     });
     const tab = await start(7);
@@ -291,7 +291,7 @@ describe.each(SHELLS)("$name", ({ starter }) => {
     expect(lines(tab)).toEqual(["you@mac ~ %", LOST]);
     begin(8);
     await vi.advanceTimersByTimeAsync(10);
-    expect(fake.opens.map(({ request }) => request.id)).toEqual([7, 8]);
+    expect(fake.requests("shell_open").map(({ id }) => id)).toEqual([7, 8]);
   });
 
   test("a resize while a start waits to be parsed still opens its session", async () => {
@@ -302,7 +302,7 @@ describe.each(SHELLS)("$name", ({ starter }) => {
     await Promise.resolve();
     refit(tab, 600);
     await vi.advanceTimersByTimeAsync(10);
-    expect(fake.opens.map(({ request }) => request.id)).toEqual([7, 8]);
+    expect(fake.requests("shell_open").map(({ id }) => id)).toEqual([7, 8]);
     await output(1, "you@mac ~ % ");
     expect(lines(tab)).toEqual(["you@mac ~ %", "you@mac ~ %"]);
   });
@@ -320,13 +320,13 @@ describe.each(SHELLS)("$name", ({ starter }) => {
     expect(lines(tab)).toEqual(["you@mac ~ %", LOST]);
     restart(9);
     await vi.advanceTimersByTimeAsync(10);
-    expect(fake.opens.map(({ request }) => request.id)).toEqual([8, 9]);
+    expect(fake.requests("shell_open").map(({ id }) => id)).toEqual([8, 9]);
   });
 
   test("a restored tab restarted before it is shown opens its session after the reset when the backend answers inside the open", async () => {
-    const { restored, restart, show } = setup(({ send }) => {
-      send({ state: "running" });
-      send(bytes("\x1b[?2004hEAGER% "));
+    const { restored, restart, show } = setup((shell) => {
+      shell.push({ state: "running" });
+      shell.push("\x1b[?2004hEAGER% ");
     });
     const tab = restored();
     restart(8);
@@ -338,9 +338,9 @@ describe.each(SHELLS)("$name", ({ starter }) => {
   });
 
   test("a restored tab restarted and shown in one task opens its session after the reset", async () => {
-    const { restored, restart, show } = setup(({ send }) => {
-      send({ state: "running" });
-      send(bytes("\x1b[?2004hEAGER% "));
+    const { restored, restart, show } = setup((shell) => {
+      shell.push({ state: "running" });
+      shell.push("\x1b[?2004hEAGER% ");
     });
     const tab = restored();
     restart(8);
@@ -353,20 +353,20 @@ describe.each(SHELLS)("$name", ({ starter }) => {
   test("a resize between two slices of output parses none of it twice", async () => {
     const { start, fake } = setup();
     const tab = await start(7);
-    fake.opens[0]?.send({ state: "running" });
+    const shell = fake.streams("shell_open")[0];
+    shell?.push({ state: "running" });
     let now = 0;
     vi.spyOn(performance, "now").mockImplementation(() => (now += 13));
     for (const text of ["A\r\n", "B\r\n", "C\r\n", "D\r\n"]) {
-      fake.opens[0]?.send(bytes(text));
+      shell?.push(text);
     }
     await vi.advanceTimersToNextTimerAsync();
     tab.term.resize(tab.term.cols - 1, tab.term.rows);
     await vi.advanceTimersByTimeAsync(10);
     expect(lines(tab)).toEqual(["A", "B", "C", "D"]);
-    const acked = (fake.sent("shell_ack") as { bytes: number }[]).reduce(
-      (sum, ack) => sum + ack.bytes,
-      0,
-    );
+    const acked = fake
+      .requests("shell_ack")
+      .reduce((sum, ack) => sum + ack.bytes, 0);
     expect(acked).toBe(12);
   });
 });

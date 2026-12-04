@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 import type { KeyboardLayout } from "@twigo/protocol";
-import dvorak from "../../../protocol/src/mock/layouts/dvorak.json";
-import french from "../../../protocol/src/mock/layouts/french.json";
-import german from "../../../protocol/src/mock/layouts/german.json";
-import ukrainian from "../../../protocol/src/mock/layouts/ukrainian.json";
-import us from "../../../protocol/src/mock/layouts/us.json";
+import dvorak from "../../../../crates/twigo-keyboard/layouts/dvorak.json";
+import french from "../../../../crates/twigo-keyboard/layouts/french.json";
+import german from "../../../../crates/twigo-keyboard/layouts/german.json";
+import ukrainian from "../../../../crates/twigo-keyboard/layouts/ukrainian.json";
+import us from "../../../../crates/twigo-keyboard/layouts/us.json";
 import { parseKeys, type Platform } from "./chord";
 import { isBare, KeyboardMapper } from "./mapper";
 

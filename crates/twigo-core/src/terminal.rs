@@ -21,12 +21,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use futures::future::Either;
 use twigo_ipc::{
     AnswerKubeconfigOffer, ErrorCode, IpcError, KubeconfigOffer, KubeconfigOfferAnswer,
-    KubeconfigOfferEvent, Mode, NewTerminal, ProxyWhy, ShellEnd, ShellEvent, TerminalKind,
-    TerminalSession,
+    KubeconfigOfferEvent, Mode, NewTerminal, ProxyWhy, ShellEnd, ShellEvent, ShellMessage,
+    TerminalKind, TerminalSession,
 };
 use twigo_kube::kubeconfig::{Names, Reach, Sources};
 use twigo_policy::Policy;
-use twigo_sessions::shell::Frame;
 use twigo_sessions::terminal::{Spec, Terminal};
 
 use crate::proxy::ProxyProcess;
@@ -63,11 +62,11 @@ impl Shell {
         &self,
         cols: u16,
         rows: u16,
-        send: impl FnMut(Frame) -> bool + Send + 'static,
+        send: impl FnMut(ShellMessage) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
         let mut send = send;
-        let send = move |frame: Frame| {
-            if let Frame::Event(ShellEvent::Ended {
+        let send = move |frame: ShellMessage| {
+            if let ShellMessage::Event(ShellEvent::Ended {
                 end: ShellEnd::Failed { error },
             }) = &frame
             {
@@ -81,7 +80,8 @@ impl Shell {
                 let proxy = local.proxy.clone();
                 let mut send = send;
                 local.session.open(cols, rows, move |frame| {
-                    if let (Some(proxy), Frame::Event(ShellEvent::Ended { .. })) = (&proxy, &frame)
+                    if let (Some(proxy), ShellMessage::Event(ShellEvent::Ended { .. })) =
+                        (&proxy, &frame)
                     {
                         drop(proxy.lock().expect("proxy lock").take());
                     }

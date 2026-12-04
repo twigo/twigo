@@ -15,7 +15,7 @@
 - A cluster to keep: `export TWIGO_BENCH_DIR=$(mktemp -d)`, `kubeconfig=$(bench/cluster.sh up <name> 1.37 | tail -1)`, then `TWIGO_TEST_KUBECONFIG=$kubeconfig bench/live-tests.sh`, and `bench/cluster.sh down <name>` with the same `TWIGO_BENCH_DIR` when done.
   `bench/live-tests.sh` is the one run of the live tests that CI and `bench/test-matrix.sh` share: it fails unless it ran as many tests as `cargo test … --features live -- --ignored --list` shows for the same crates, since an `--ignored` run without the feature builds no cluster test and still passes.
 - Before a push, run only the checks the change affects.
-  CI runs the rest, the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/live-tests.sh`, `bench/pods.sh` or the Cargo files changes, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
+  CI runs the rest: the live tests on every release when anything under `crates/`, `bench/harness`, `bench/cluster.sh`, `bench/live-tests.sh`, `bench/pods.sh` or the Cargo files changes, the webview's smoke on 1.37 (`pnpm --filter @twigo/desktop smoke`, [the webview checks](checks-webview.md)) when anything under `crates/`, `apps/` or `packages/`, `bench/cluster.sh` or the Cargo and pnpm files changes, and the frame probe on WebKitGTK when `bench/ipc` or the Cargo files change.
 
 ## Gotchas
 
@@ -32,8 +32,8 @@
   `api` counts its streams, 24 watches at most by default, so a test or tool that opens more raises `Options::budgets`, or its watches wait.
   Never `~/.kube/config` or the current context (clippy refuses `Config::infer()` and the other calls that read them, `clippy.toml`): tests and examples take their cluster from `twigo_kube::testing::cluster()` (or `kind()` where they need a kubelet), which reads `TWIGO_TEST_KUBECONFIG` and refuses contexts other than `kind-*` and `kwok-*`.
 - `Clients::new` takes the gate of the context it is for, so no client goes around the policy: the app's comes from `Policy::gate`, and tests and tools that own their clusters pass `Gate::unrestricted()`, which exists only under `twigo-policy`'s `test-util` feature.
-- Tauri runs a plain `#[tauri::command] fn` on the main thread, outside its tokio runtime, where `tokio::spawn` panics; tests that call the core inside `#[tokio::test]` never see it.
-  A core method that spawns is `async`, so its handler has to be too, as `command_execute` is.
+- A command's handler that answers now runs on its transport's thread, in the app the main thread and in the development host a thread of each connection, outside tokio's runtime, where `tokio::spawn` panics; tests that call the core inside `#[tokio::test]` never see it.
+  A core method that spawns is `async`, so its handler answers later, as `command_execute`'s does.
 - A crate's integration tests are modules of one binary, `tests/<name>/main.rs`, and its cluster tests are modules of its `live` binary behind `required-features = ["live"]`; one that needs a process of its own is a target of its own, with the reason in the crate's manifest ([decision](../../docs/decisions/test-binaries.md)).
   The modules of the `live` binary run in parallel against one cluster: a test makes what it needs in a namespace of its own, and where it lists across namespaces it takes the whole list.
 - A test that counts connections with `lsof` gets a test binary of its own, because `lsof` counts the whole process.

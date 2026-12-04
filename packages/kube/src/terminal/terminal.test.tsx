@@ -6,25 +6,33 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend, Mode } from "@twigo/protocol";
+import type { KubeconfigOfferEvent } from "@twigo/protocol";
 import {
-  createMockBackend,
-  OFFER_AFTER_MS,
-  type MockScenario,
-  protect,
+  ACCESS,
+  context,
+  createFake,
+  type FakeBackend,
 } from "@twigo/protocol/testing";
 import { WorkbenchView, type Platform, type Workbench } from "@twigo/workbench";
+import { testWorkbench } from "@twigo/workbench/fake";
 import {
   click,
   nameOf,
   stripOf,
   tabOf as tabElement,
   tabsIn,
-  testWorkbench,
 } from "@twigo/workbench/testing";
+import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { ctrlC, withTerminalLayout } from "../../test/terminal";
+import {
+  ctrlC,
+  KUBECONFIG,
+  PROXY,
+  terminals,
+  withTerminalLayout,
+  type TerminalSession,
+} from "../../test/terminal";
 import { terminalUri } from "../uri";
 import { workbenchKey } from "../xterm/keys";
 import { tabPaths } from "../tabPaths";
@@ -45,36 +53,43 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const MODES = {
+  readOnly: { ...ACCESS.production, environment: null },
+  guarded: ACCESS.staging,
+  readWrite: ACCESS.development,
+};
+
 interface Mounted {
   readonly workbench: Workbench;
   readonly tabs: TerminalTabs;
-  readonly backend: Backend;
+  readonly fake: FakeBackend;
+  readonly shells: ReturnType<typeof terminals>;
   readonly press: () => Promise<boolean>;
   readonly create: () => Promise<void>;
 }
 
 async function mounted(
-  scenario: MockScenario = "ready",
   space = "qa",
   platform: Platform = "mac",
+  script?: (fake: FakeBackend) => void,
+  session?: TerminalSession,
 ): Promise<Mounted> {
-  const backend = createMockBackend(scenario);
-  const workbench = await testWorkbench(scenario, backend, platform);
+  const fake = createFake();
+  fake.contexts(
+    context("qa"),
+    context("dev"),
+    context("staging", { access: ACCESS.staging }),
+  );
+  const shells = terminals(fake, session);
+  shells.kind = (name) => (name === "staging" ? PROXY : KUBECONFIG);
+  script?.(fake);
+  const workbench = await testWorkbench(fake, platform);
   const tabs = createTerminalTabs(workbench);
   registerTerminals(
     workbench,
     tabs,
     tabPaths(workbench, { last: () => undefined }),
   );
-  if (space === "qa") {
-    await act(() =>
-      protect(backend, {
-        action: "setEnvironment",
-        context: space,
-        environment: "development",
-      }),
-    );
-  }
   await act(() => workbench.spaces.open(space));
   act(() => {
     workbench.spaces.select(space);
@@ -86,7 +101,8 @@ async function mounted(
   return {
     workbench,
     tabs,
-    backend,
+    fake,
+    shells,
     press,
     create: async () => {
       const run = press();
@@ -121,9 +137,22 @@ function tabOf(tabs: TerminalTabs, n = 1, space = "qa"): TerminalTab {
   return tab;
 }
 
-async function setMode(backend: Backend, context: string, mode: Mode) {
-  await act(() => protect(backend, { action: "setMode", context, mode }));
+async function setMode(
+  fake: FakeBackend,
+  name: string,
+  access: (typeof MODES)[keyof typeof MODES],
+) {
+  act(() => {
+    fake.contexts(context(name, { access }));
+  });
   await settle(4);
+}
+
+async function say(fake: FakeBackend, output: string) {
+  act(() => {
+    fake.stream("shell_open").push(output);
+  });
+  await settle(2);
 }
 
 async function type(tab: TerminalTab, input: string): Promise<void> {
@@ -134,12 +163,11 @@ async function type(tab: TerminalTab, input: string): Promise<void> {
 }
 
 test("New Terminal creates a terminal of the space's context, titled by its number, and its shell runs in the tab", async () => {
-  const { workbench, tabs, backend, create } = await mounted();
-  const invoke = vi.spyOn(backend, "invoke");
+  const { workbench, tabs, fake, create } = await mounted();
   await create();
-  expect(
-    invoke.mock.calls.find(([command]) => command === "terminal_create")?.[1],
-  ).toEqual({ context: "qa", label: "Terminal 1" });
+  expect(fake.requests("terminal_create")).toEqual([
+    { context: "qa", label: "Terminal 1" },
+  ]);
   expect(panelTabs()).toEqual([uriOf(1)]);
   expect(workbench.editors.title(uriOf(1))).toBe("Terminal 1");
   const tab = tabOf(tabs);
@@ -167,37 +195,32 @@ test("a tab takes the first number its space has not, two quick presses included
 });
 
 test("a terminal the core refuses is reported and opens no tab", async () => {
-  const { workbench, backend, create } = await mounted();
+  const { workbench, fake, create } = await mounted();
   const report = vi.spyOn(workbench, "report");
-  vi.spyOn(backend, "invoke").mockRejectedValue(new Error("no pty"));
+  fake.refuse("terminal_create", "terminal.start-failed", "no pty");
   await create();
   expect(report).toHaveBeenCalledOnce();
   expect(panelTabs()).toEqual([]);
 });
 
 test("a tab the layout restored says its terminal ended when Twigo closed, runs nothing, and Restart creates a terminal at its URI", async () => {
-  const { workbench, tabs, backend } = await mounted();
-  const invoke = vi.spyOn(backend, "invoke");
-  const subscribe = vi.spyOn(backend, "subscribe");
+  const { workbench, tabs, fake } = await mounted();
   const uri = uriOf(3);
   act(() => {
     workbench.editors.open(uri);
   });
   await settle(10);
   screen.getByText("This terminal ended when Twigo closed");
-  const sessions = (calls: readonly (readonly unknown[])[]) =>
-    calls
-      .map(([command]) => String(command))
-      .filter((command) => /^(shell_|terminal_)/.test(command));
-  expect(sessions(invoke.mock.calls)).toEqual([]);
-  expect(sessions(subscribe.mock.calls)).toEqual([]);
+  const sessions = () =>
+    fake.calls.filter(({ command }) => /^(shell_|terminal_)/.test(command));
+  expect(sessions()).toEqual([]);
   expect(tabs.get(uri)?.kind).toBeUndefined();
 
   fireEvent.click(screen.getByRole("button", { name: "Restart" }));
   await settle(10);
-  expect(
-    invoke.mock.calls.find(([command]) => command === "terminal_create")?.[1],
-  ).toEqual({ context: "qa", label: "Terminal 3" });
+  expect(fake.requests("terminal_create")).toEqual([
+    { context: "qa", label: "Terminal 3" },
+  ]);
   expect(
     screen.queryByText("This terminal ended when Twigo closed"),
   ).toBeNull();
@@ -206,26 +229,8 @@ test("a tab the layout restored says its terminal ended when Twigo closed, runs 
 });
 
 test("a tab closed while Restart waits for the core stays closed, and the session the core answers with is closed", async () => {
-  const { workbench, tabs, backend } = await mounted();
-  const original = backend.invoke.bind(backend);
-  let answer: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => {
-    answer = resolve;
-  });
-  const created: number[] = [];
-  const closed: unknown[] = [];
-  vi.spyOn(backend, "invoke").mockImplementation(
-    async (command: string, request: unknown) => {
-      if (command === "shell_close") closed.push(request);
-      if (command !== "terminal_create") {
-        return original(command as never, request as never);
-      }
-      await gate;
-      const session = await original(command, request as never);
-      created.push(session.id);
-      return session;
-    },
-  );
+  const { workbench, tabs, fake } = await mounted();
+  const created = fake.hold("terminal_create");
   const uri = uriOf(3);
   act(() => {
     workbench.editors.open(uri);
@@ -237,49 +242,54 @@ test("a tab closed while Restart waits for the core stays closed, and the sessio
     workbench.editors.close(uri);
   });
   await settle(4);
-  answer();
+  created.release({
+    id: 41,
+    kind: KUBECONFIG,
+    shell: "zsh",
+    kubeconfigKept: true,
+  });
   await settle(10);
 
   expect(panelTabs()).toEqual([]);
   expect(tabs.has(uri)).toBe(false);
-  expect(created).toHaveLength(1);
-  expect(closed).toEqual(created);
+  expect(fake.requests("terminal_create")).toHaveLength(1);
+  expect(fake.requests("shell_close")).toEqual([41]);
 });
 
 test("Restart on an ended terminal starts a new session in the same tab, keeping what it showed, and the core decides its kind again", async () => {
-  const { tabs, backend, create } = await mounted();
+  const { tabs, fake, shells, create } = await mounted();
   await create();
   const tab = tabOf(tabs);
   expect(tab.kind).toEqual({ kind: "kubeconfig" });
   await type(tab, "echo first\r");
+  await say(fake, "echo first\r\nfirst\r\n");
   await type(tab, "exit 4\r");
+  shells.end(1, { reason: "exited", code: 4 });
+  await settle(4);
   expect(tab.getStatus()).toEqual({
     state: "ended",
     end: { reason: "exited", code: 4 },
   });
   screen.getByText("Exit 4");
 
-  await act(() =>
-    protect(backend, { action: "setMode", context: "qa", mode: "guarded" }),
-  );
-  const invoke = vi.spyOn(backend, "invoke");
+  shells.kind = () => PROXY;
   fireEvent.click(screen.getByRole("button", { name: "Restart Terminal" }));
   await settle(10);
   expect(tabs.get(uriOf(1))).toBe(tab);
   expect(tab.getStatus().state).toBe("running");
   expect(tab.kind).toEqual({ kind: "proxy", why: "mode" });
-  expect(invoke.mock.calls.map(([command]) => command)).toContain(
-    "terminal_create",
-  );
+  expect(fake.requests("terminal_create")).toHaveLength(2);
   expect(text(tab)).toContain("first");
   expect(text(tab)).toContain("Session ended with exit code 4.");
 });
 
 test("a shell killed by a signal says which in the tab and in the scrollback", async () => {
-  const { tabs, create } = await mounted();
+  const { tabs, shells, create } = await mounted();
   await create();
   const tab = tabOf(tabs);
   await type(tab, "kill -9 $$\r");
+  shells.end(1, { reason: "signaled", signal: "KILL" });
+  await settle(4);
   screen.getByText("SIGKILL");
   expect(text(tab)).toContain("Session ended by SIGKILL.");
   screen.getByRole("button", { name: "Restart Terminal" });
@@ -292,10 +302,9 @@ test("a running terminal offers no Restart", async () => {
 });
 
 test("Restart Terminal is enabled where the focus is in a terminal that ended or that holds real credentials on a context that is not read-write, and nowhere else", async () => {
-  const { workbench, tabs, backend, create } = await mounted();
+  const { workbench, tabs, fake, shells, create } = await mounted();
   await create();
   const tab = tabOf(tabs);
-  const invoke = vi.spyOn(backend, "invoke");
   const restart = async () => {
     await workbench.commands.execute(
       "k8s.terminal.restart",
@@ -303,34 +312,36 @@ test("Restart Terminal is enabled where the focus is in a terminal that ended or
       { uri: uriOf(1) },
     );
     await settle(6);
-    return invoke.mock.calls.filter(([c]) => c === "terminal_create").length;
+    return fake.requests("terminal_create").length - 1;
   };
   expect(await restart()).toBe(0);
-  await setMode(backend, "qa", "guarded");
+  await setMode(fake, "qa", MODES.guarded);
+  shells.kind = () => PROXY;
   expect(await restart()).toBe(1);
   expect(tab.kind).toEqual({ kind: "proxy", why: "mode" });
   expect(await restart()).toBe(1);
   await type(tab, "exit\r");
+  shells.end(2, { reason: "exited", code: 0 });
+  await settle(4);
   expect(await restart()).toBe(2);
 });
 
 test("the terminal of a space is the space's own: a staging terminal asks the core for staging", async () => {
-  const { workbench, tabs, backend } = await mounted("ready", "qa");
+  const { workbench, tabs, fake } = await mounted("qa");
   await act(() => workbench.spaces.open("staging"));
   act(() => {
     workbench.spaces.select("staging");
   });
   await settle(6);
-  const invoke = vi.spyOn(backend, "invoke");
   const run = workbench.commands.execute(
     "k8s.terminal.new",
     workbench.keys.lookup(null),
   );
   await settle(10);
   await run;
-  expect(
-    invoke.mock.calls.find(([command]) => command === "terminal_create")?.[1],
-  ).toEqual({ context: "staging", label: "Terminal 1" });
+  expect(fake.requests("terminal_create")).toEqual([
+    { context: "staging", label: "Terminal 1" },
+  ]);
   expect(tabs.get(uriOf(1, "staging"))?.kind).toEqual({
     kind: "proxy",
     why: "mode",
@@ -405,9 +416,8 @@ function withNote(workbench: Workbench) {
 }
 
 test("Toggle Terminal shows a terminal the layout restored behind another tab, and starts none", async () => {
-  const { workbench, tabs, backend } = await mounted();
+  const { workbench, tabs, fake } = await mounted();
   withNote(workbench);
-  const invoke = vi.spyOn(backend, "invoke");
   act(() => {
     workbench.editors.open(uriOf(1));
     workbench.editors.open("twigo://qa/note/a");
@@ -420,9 +430,7 @@ test("Toggle Terminal shows a terminal the layout restored behind another tab, a
   expect(workbench.editors.activeIn("panel")).toBe("twigo://qa/note/a");
 
   await press(document.body, TOGGLE);
-  expect(invoke.mock.calls.map(([command]) => command)).not.toContain(
-    "terminal_create",
-  );
+  expect(fake.requests("terminal_create")).toEqual([]);
   expect(panelTabs().sort()).toEqual(["twigo://qa/note/a", uriOf(1)]);
   expect(panelShown(workbench)).toBe(true);
   expect(workbench.editors.activeIn("panel")).toBe(uriOf(1));
@@ -476,20 +484,17 @@ test("Toggle Terminal over a terminal the layout restored focuses its view, so a
 });
 
 test("a click on a terminal's tab gives its terminal the focus, so the keys reach its session", async () => {
-  const { workbench, tabs, backend, create } = await mounted();
+  const { workbench, tabs, fake, create } = await mounted();
   await create();
   await create();
-  const invoke = vi.spyOn(backend, "invoke");
-  const inputs = () =>
-    invoke.mock.calls
-      .filter(([command]) => command === "shell_input")
-      .map(([, request]) => request as { id: number; data: number[] });
+  const inputs = () => fake.requests("shell_input").slice(skipped);
+  let skipped = 0;
   await type(tabOf(tabs, 1), "1");
   await type(tabOf(tabs, 2), "2");
   const [one, two] = inputs().map(({ id }) => id);
   expect(one).not.toBe(two);
   expect(workbench.editors.activeIn("panel")).toBe(uriOf(2));
-  invoke.mockClear();
+  skipped = fake.requests("shell_input").length;
 
   click(tabElement(uriOf(1)));
   await settle(4);
@@ -504,23 +509,18 @@ test("a click on a terminal's tab gives its terminal the focus, so the keys reac
 });
 
 test("a click on the empty part of the tab strip leaves the terminal that has the focus with it", async () => {
-  const { tabs, backend, create } = await mounted();
+  const { tabs, fake, create } = await mounted();
   await create();
   await create();
   const textarea = tabOf(tabs, 2).term.textarea;
   expect(document.activeElement).toBe(textarea);
-  const invoke = vi.spyOn(backend, "invoke");
 
   click(stripOf("panel"));
   await settle(4);
   expect(document.activeElement).toBe(textarea);
   ctrlC(document.activeElement ?? document.body);
   await settle(2);
-  expect(
-    invoke.mock.calls
-      .filter(([command]) => command === "shell_input")
-      .map(([, request]) => (request as { data: number[] }).data),
-  ).toEqual([[3]]);
+  expect(fake.requests("shell_input").map(({ data }) => data)).toEqual([[3]]);
 });
 
 test("New Terminal is on Ctrl+Shift+` and starts another terminal, from a terminal too", async () => {
@@ -535,7 +535,7 @@ test("New Terminal is on Ctrl+Shift+` and starts another terminal, from a termin
 test.each<Platform>(["mac", "linux"])(
   "on %s the terminal's own keys win over the shell, and the other Ctrl chords stay with it",
   async (platform) => {
-    const { workbench, tabs, create } = await mounted("ready", "qa", platform);
+    const { workbench, tabs, create } = await mounted("qa", platform);
     await create();
     const { textarea } = tabOf(tabs).term;
     if (!textarea) throw new Error("no terminal");
@@ -554,13 +554,7 @@ test.each<Platform>(["mac", "linux"])(
 
 test("where ` needs Shift, as on the recorded German layout, the two terminal keys are one chord that Toggle takes, and New Terminal stays in the palette with no key beside it", async () => {
   const { workbench, tabs } = await mounted();
-  workbench.keybindings.setLayout(
-    await createMockBackend("ready", "german").subscribe(
-      "keyboard_layout_watch",
-      null,
-      () => undefined,
-    ),
-  );
+  workbench.keybindings.setLayout(german);
   const chord = { key: "`", code: "Equal", ctrlKey: true, shiftKey: true };
   expect(workbench.keybindings.primary("k8s.terminal.new")).toBeUndefined();
   expect(
@@ -590,7 +584,7 @@ test.each<[Platform, boolean]>([
 ])(
   "on %s a Ctrl binding of quick access, the palette, the panel's toggle or the zoom is taken from the shell: %s",
   async (platform, taken) => {
-    const { workbench, tabs, create } = await mounted("ready", "qa", platform);
+    const { workbench, tabs, create } = await mounted("qa", platform);
     await create();
     const { textarea } = tabOf(tabs).term;
     if (!textarea) throw new Error("no terminal");
@@ -631,10 +625,12 @@ async function pick(workbench: Workbench, id?: string) {
 }
 
 test("Go to Terminal… and Close Terminal… list the space's terminals with the state of those that ended", async () => {
-  const { workbench, tabs, create } = await mounted();
+  const { workbench, tabs, shells, create } = await mounted();
   await create();
   await create();
   await type(tabOf(tabs, 2), "exit 1\r");
+  shells.end(2, { reason: "exited", code: 1 });
+  await settle(4);
   const lookup = workbench.keys.lookup(null);
 
   const go = workbench.commands.execute("k8s.terminal.show", lookup);
@@ -690,8 +686,10 @@ test("the picks list only the terminals of the space that shows, and wait for a 
 async function restarted(
   layout: ReturnType<Workbench["spaces"]["state"]>["panelEditors"],
 ) {
-  const backend = createMockBackend("ready");
-  const workbench = await testWorkbench("ready", backend, "mac");
+  const fake = createFake();
+  fake.contexts(context("qa"));
+  terminals(fake);
+  const workbench = await testWorkbench(fake);
   const tabs = createTerminalTabs(workbench);
   registerTerminals(
     workbench,
@@ -730,11 +728,9 @@ test("after a restart the terminals restored behind another panel tab are in the
   expect(tabs.list().map(([uri]) => uri)).toEqual([uriOf(1), uriOf(2)]);
   expect(tabs.get(uriOf(1))?.getStatus().state).toBe("restored");
 
-  const invoke = vi.spyOn(workbench.backend, "invoke");
+  const { fake } = first;
   await press(document.body, TOGGLE);
-  expect(invoke.mock.calls.map(([command]) => command)).not.toContain(
-    "terminal_create",
-  );
+  expect(fake.requests("terminal_create")).toEqual([]);
   expect(panelShown(workbench)).toBe(true);
   expect(workbench.editors.activeIn("panel")).toBe(uriOf(1));
 
@@ -768,14 +764,15 @@ const tabIcon = (uri: string) =>
   tabStrip().querySelector(`[data-tab-panel-id="${uri}"] svg`)?.classList;
 
 test("the kind is a chip beside the state, and the warning turns it to warn with Restart beside it", async () => {
-  const { workbench, backend, create } = await mounted("ready", "dev");
+  const { workbench, fake, shells, create } = await mounted("dev");
   await create();
   screen.getByText("Your credentials");
   expect(screen.queryByRole("button", { name: "Restart Terminal" })).toBeNull();
   expect(tabIcon(uriOf(1, "dev"))).toContain("lucide-terminal");
 
-  await setMode(backend, "dev", "read-only");
+  await setMode(fake, "dev", MODES.readOnly);
   screen.getByText("Your credentials · read-only context");
+  shells.kind = () => ({ kind: "proxy", why: "mode" });
   fireEvent.click(screen.getByRole("button", { name: "Restart Terminal" }));
   await settle(10);
   screen.getByText("Proxy · read-only");
@@ -784,7 +781,7 @@ test("the kind is a chip beside the state, and the warning turns it to warn with
 });
 
 test("the state beside the chip keeps its words whole, so only the chip gives way to the tabs", async () => {
-  const { create } = await mounted("ready", "dev");
+  const { create } = await mounted("dev");
   await create();
   expect(screen.getByText("Running").parentElement?.className).toContain(
     "shrink-0",
@@ -792,26 +789,31 @@ test("the state beside the chip keeps its words whole, so only the chip gives wa
 });
 
 test("the chip says the proxy and the mode of a guarded context, and follows the mode", async () => {
-  const { backend, create } = await mounted("ready", "staging");
+  const { fake, create } = await mounted("staging");
   await create();
   screen.getByText("Proxy · guarded");
-  await setMode(backend, "staging", "read-only");
+  await setMode(fake, "staging", MODES.readOnly);
   screen.getByText("Proxy · read-only");
   expect(screen.queryByRole("button", { name: "Restart Terminal" })).toBeNull();
 });
 
-async function later(ms: number) {
-  await act(() => vi.advanceTimersByTimeAsync(ms));
+const EKS = "arn:aws:eks:eu-west-1:123456789012:cluster";
+
+async function direct(fake: FakeBackend, session: number, contexts: string[]) {
+  const event: KubeconfigOfferEvent = { event: "direct", session, contexts };
+  act(() => {
+    fake.stream("kubeconfig_offers_watch").push(event);
+  });
   await settle(2);
 }
 
-const EKS = "arn:aws:eks:eu-west-1:123456789012:cluster";
+const DIRECT = [`${EKS}/prod-eu-2`, `${EKS}/prod-eu-3`];
 
 test("a proxy terminal whose file a tool wrote its own contexts into says so on its chip, offers no Restart for it, and the chip follows a delete-context of one of them, not of the proxy's own", async () => {
-  const { tabs, create } = await mounted("terminalOffer", "staging");
+  const { tabs, fake, create } = await mounted("staging");
   await create();
   screen.getByText("Proxy · guarded");
-  await later(OFFER_AFTER_MS);
+  await direct(fake, 1, DIRECT);
   screen.getByText("Proxy · guarded, 2 contexts direct");
   expect(screen.queryByRole("button", { name: "Restart Terminal" })).toBeNull();
 
@@ -820,22 +822,26 @@ test("a proxy terminal whose file a tool wrote its own contexts into says so on 
   screen.getByText("Proxy · guarded, 2 contexts direct");
 
   await type(tab, `kubectl config delete-context ${EKS}/prod-eu-2\r`);
+  await direct(fake, 1, [`${EKS}/prod-eu-3`]);
   screen.getByText("Proxy · guarded, arn:aws:eks:…/prod-eu-3 direct");
 
   await type(tab, `kubectl config delete-context ${EKS}/prod-eu-3\r`);
+  await direct(fake, 1, []);
   screen.getByText("Proxy · guarded");
   expect(screen.queryByText(/direct/)).toBeNull();
 });
 
 test("a restarted terminal is a new session and starts without direct contexts, and the old session's stay with it", async () => {
-  const { tabs, workbench, create } = await mounted("terminalOffer", "staging");
+  const { tabs, workbench, fake, shells, create } = await mounted("staging");
   await create();
-  await later(OFFER_AFTER_MS);
+  await direct(fake, 1, DIRECT);
   screen.getByText("Proxy · guarded, 2 contexts direct");
   const tab = tabOf(tabs, 1, "staging");
   const before = tab.session;
 
   await type(tab, "exit\r");
+  shells.end(1, { reason: "exited", code: 0 });
+  await settle(4);
   screen.getByText("Proxy · guarded, 2 contexts direct");
   fireEvent.click(screen.getByRole("button", { name: "Restart Terminal" }));
   await settle(10);
@@ -846,10 +852,10 @@ test("a restarted terminal is a new session and starts without direct contexts, 
 });
 
 test("direct contexts are of one terminal: another terminal of the space has none on its chip", async () => {
-  const { workbench, tabs, create } = await mounted("terminalOffer", "staging");
+  const { workbench, tabs, fake, create } = await mounted("staging");
   await create();
   await create();
-  await later(OFFER_AFTER_MS);
+  await direct(fake, 1, DIRECT);
   expect(tabOf(tabs, 1, "staging").session).not.toBe(
     tabOf(tabs, 2, "staging").session,
   );
@@ -869,7 +875,11 @@ test.each([
 ])(
   "a terminal in the shell Twigo cannot keep KUBECONFIG in says so on its chip: %s",
   async (space, chip) => {
-    const { tabs, create } = await mounted("terminalShell", space);
+    const { tabs, create } = await mounted(space, "mac", undefined, {
+      shell: "sh",
+      prompt: "sh-3.2$ ",
+      kubeconfigKept: false,
+    });
     await create();
     screen.getByText(chip);
     expect(tabOf(tabs, 1, space).getStatus().state).toBe("running");
@@ -881,14 +891,14 @@ test.each([
 );
 
 test("a shell that keeps KUBECONFIG says nothing of it", async () => {
-  const { create } = await mounted("ready", "staging");
+  const { create } = await mounted("staging");
   await create();
   screen.getByText("Proxy · guarded");
   expect(screen.queryByText(/KUBECONFIG/)).toBeNull();
 });
 
 test("a tab nothing started says no kind", async () => {
-  const { workbench } = await mounted("ready", "dev");
+  const { workbench } = await mounted("dev");
   act(() => {
     workbench.editors.open(uriOf(1, "dev"));
   });

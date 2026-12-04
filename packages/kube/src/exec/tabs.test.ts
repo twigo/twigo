@@ -1,13 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ShellEnd } from "@twigo/protocol";
+import type { CommandName, ShellEnd, ShellMessage } from "@twigo/protocol";
 import { srgbHex } from "@twigo/ui";
 import { execUri, type ExecInput } from "../uri";
-import {
-  enter,
-  fakeShells,
-  sized,
-  withTerminalLayout,
-} from "../../test/terminal";
+import { fakeShells } from "../../test/fake";
+import { enter, sized, withTerminalLayout } from "../../test/terminal";
 import { ExecTabs, type ExecSession, type WebglRenderer } from "./tabs";
 import { attached } from "./words";
 
@@ -71,7 +67,7 @@ function setup(
   const openUrl = vi.fn();
   const binds = vi.fn(options.binds ?? (() => false));
   const tabs = new ExecTabs({
-    backend: fake.backend,
+    backend: fake,
     platform: "mac",
     report,
     openUrl,
@@ -93,7 +89,17 @@ function setup(
     await vi.advanceTimersByTimeAsync(10);
     return tab;
   };
-  return { ...fake, tabs, report, openUrl, binds, container, mounted };
+  return {
+    opens: () => fake.streams("shell_open"),
+    calls: fake.calls,
+    sent: <C extends CommandName>(command: C) => fake.requests(command),
+    tabs,
+    report,
+    openUrl,
+    binds,
+    container,
+    mounted,
+  };
 }
 
 const text = (tab: {
@@ -124,13 +130,13 @@ test("the session opens once the terminal is mounted and fitted, with its size",
   const tab = tabs.get(URI);
   if (!tab) throw new Error("no tab");
   await vi.advanceTimersByTimeAsync(10);
-  expect(opens).toEqual([]);
+  expect(opens()).toEqual([]);
   sized(tab);
   tab.attach(container());
-  expect(opens).toEqual([]);
+  expect(opens()).toEqual([]);
   tab.setShown(true);
   await vi.advanceTimersByTimeAsync(10);
-  expect(opens.map(({ request }) => request)).toEqual([
+  expect(opens().map(({ request }) => request)).toEqual([
     { id: 7, cols: 78, rows: 20 },
   ]);
   expect(tab.term.cols).toBe(78);
@@ -141,13 +147,13 @@ test("Start on a tab that nothing started waits for the terminal's size too", as
   const tab = tabs.tab(URI, INPUT);
   tabs.start(URI, INPUT, shell(7));
   await vi.advanceTimersByTimeAsync(10);
-  expect(opens).toEqual([]);
+  expect(opens()).toEqual([]);
   expect(tab.getStatus()).toEqual({ state: "connecting" });
   sized(tab);
   tab.attach(container());
   tab.setShown(true);
   await vi.advanceTimersByTimeAsync(10);
-  expect(opens.map(({ request }) => request)).toEqual([
+  expect(opens().map(({ request }) => request)).toEqual([
     { id: 7, cols: 78, rows: 20 },
   ]);
 });
@@ -165,8 +171,8 @@ test("the terminal survives a remount: its element moves and nothing restarts", 
     await vi.advanceTimersByTimeAsync(10);
     return made;
   })();
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("hello\r\n"));
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("hello\r\n"));
   await vi.advanceTimersByTimeAsync(10);
   const element = tab.host;
   const term = tab.term;
@@ -181,7 +187,7 @@ test("the terminal survives a remount: its element moves and nothing restarts", 
   expect(tab.host.parentElement).toBe(second);
   expect(tab.term).toBe(term);
   expect(text(tab)).toContain("hello");
-  expect(opens).toHaveLength(1);
+  expect(opens()).toHaveLength(1);
   expect(calls.filter(({ command }) => command === "shell_close")).toEqual([]);
 });
 
@@ -263,8 +269,8 @@ test("a hidden tab goes on parsing and acknowledging what its session writes", a
   const tab = await mounted();
   tab.setShown(false);
   await vi.advanceTimersByTimeAsync(10);
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("while hidden\r\n"));
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("while hidden\r\n"));
   await vi.advanceTimersByTimeAsync(50);
   expect(text(tab)).toContain("while hidden");
   expect(sent("shell_ack")).toEqual([{ id: 7, bytes: 14 }]);
@@ -273,7 +279,7 @@ test("a hidden tab goes on parsing and acknowledging what its session writes", a
 test("a layout change fits the terminal once it settles, and only a new size is sent", async () => {
   const { mounted, opens, sent } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
+  opens()[0]?.push({ state: "running" });
   await vi.advanceTimersByTimeAsync(10);
 
   tab.layout();
@@ -301,8 +307,8 @@ test("an attach to a process with no terminal and no stdin draws its lines from 
     ATTACH,
     ATTACH_URI,
   );
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("first\nsecond\n"));
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("first\nsecond\n"));
   await vi.advanceTimersByTimeAsync(10);
   const lines = text(tab).split("\n");
   expect(lines).toContain("first");
@@ -336,8 +342,8 @@ test("an attach to a process with a terminal and stdin says that what is typed r
     ATTACH,
     ATTACH_URI,
   );
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("first\nsecond"));
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("first\nsecond"));
   await vi.advanceTimersByTimeAsync(10);
   expect(squeezed(text(tab))).toContain(squeezed(attached("api", true)));
   expect(text(tab).split("\n")).toContain("     second");
@@ -351,7 +357,7 @@ test("an attach to a process with a terminal and stdin says that what is typed r
 test("a shell says nothing of an attach", async () => {
   const { mounted, opens } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
+  opens()[0]?.push({ state: "running" });
   await vi.advanceTimersByTimeAsync(10);
   expect(text(tab)).not.toContain("Attached");
 });
@@ -361,7 +367,7 @@ test("typed keys and pastes go to the session in bytes, and the keys of a bound 
     binds: (event) => event.metaKey,
   });
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
+  opens()[0]?.push({ state: "running" });
   await vi.advanceTimersByTimeAsync(10);
   const textarea = tab.term.textarea;
   if (!textarea) throw new Error("no textarea");
@@ -393,7 +399,7 @@ test("keys typed while the shell connects go to it, and none while it waits for 
   await vi.advanceTimersByTimeAsync(10);
   expect(sent("shell_input")).toEqual([{ id: 7, data: [13] }]);
 
-  opens[0]?.send({ state: "queued" });
+  opens()[0]?.push({ state: "queued" });
   textarea.dispatchEvent(enter());
   await vi.advanceTimersByTimeAsync(10);
   expect(sent("shell_input")).toHaveLength(1);
@@ -402,7 +408,7 @@ test("keys typed while the shell connects go to it, and none while it waits for 
 test("a chord that is not a binding reaches the terminal", async () => {
   const { mounted, opens, sent, binds } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
+  opens()[0]?.push({ state: "running" });
   await vi.advanceTimersByTimeAsync(10);
   tab.term.textarea?.dispatchEvent(enter({ metaKey: true }));
   await vi.advanceTimersByTimeAsync(10);
@@ -413,8 +419,8 @@ test("a chord that is not a binding reaches the terminal", async () => {
 test("a paste goes in brackets while the shell asks for them", async () => {
   const { mounted, opens, sent } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("\x1b[?2004h"));
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("\x1b[?2004h"));
   await vi.advanceTimersByTimeAsync(10);
   tab.term.textarea?.dispatchEvent(
     Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
@@ -459,9 +465,9 @@ test.each<[ShellEnd, string]>([
   async (end, words) => {
     const { mounted, opens } = setup();
     const tab = await mounted();
-    opens[0]?.send({ state: "running" });
-    opens[0]?.send(bytes("output\r\n"));
-    opens[0]?.send({ state: "ended", end });
+    opens()[0]?.push({ state: "running" });
+    opens()[0]?.push(bytes("output\r\n"));
+    opens()[0]?.push({ state: "ended", end });
     await vi.advanceTimersByTimeAsync(50);
     const scrollback = text(tab);
     expect(scrollback).toContain(`output\n\n${words}`);
@@ -475,9 +481,9 @@ test.each<[ShellEnd, string]>([
 test("a session that ends in the alternate screen leaves it for the words, and one that does not keeps its cursor", async () => {
   const { mounted, opens } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("plain\r\n"));
-  opens[0]?.send({ state: "ended", end: { reason: "exited", code: 0 } });
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("plain\r\n"));
+  opens()[0]?.push({ state: "ended", end: { reason: "exited", code: 0 } });
   await vi.advanceTimersByTimeAsync(50);
   expect(text(tab).split("\n").slice(0, 3)).toEqual([
     "plain",
@@ -487,9 +493,11 @@ test("a session that ends in the alternate screen leaves it for the words, and o
 
   const other = setup();
   const alternate = await other.mounted();
-  other.opens[0]?.send({ state: "running" });
-  other.opens[0]?.send(bytes("\x1b[?1049hvim"));
-  other.opens[0]?.send({ state: "ended", end: { reason: "exited", code: 1 } });
+  other.opens()[0]?.push({ state: "running" });
+  other.opens()[0]?.push(bytes("\x1b[?1049hvim"));
+  other
+    .opens()[0]
+    ?.push({ state: "ended", end: { reason: "exited", code: 1 } });
   await vi.advanceTimersByTimeAsync(50);
   expect(alternate.term.buffer.active.type).toBe("normal");
 });
@@ -497,15 +505,15 @@ test("a session that ends in the alternate screen leaves it for the words, and o
 test("a restart closes what ended, opens a new session at the terminal's size and keeps the scrollback", async () => {
   const { mounted, opens, sent, tabs } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("first\r\n"));
-  opens[0]?.send({ state: "ended", end: { reason: "exited", code: 0 } });
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("first\r\n"));
+  opens()[0]?.push({ state: "ended", end: { reason: "exited", code: 0 } });
   await vi.advanceTimersByTimeAsync(50);
 
   tabs.start(URI, INPUT, shell(8));
   await vi.advanceTimersByTimeAsync(10);
   expect(sent("shell_close")).toEqual([7]);
-  expect(opens.map(({ request }) => request)).toEqual([
+  expect(opens().map(({ request }) => request)).toEqual([
     { id: 7, cols: 78, rows: 20 },
     { id: 8, cols: 78, rows: 20 },
   ]);
@@ -519,13 +527,13 @@ test("a restart resets the modes the old program left, and focus sends no report
   const { mounted, opens, sent, tabs } = setup();
   const tab = await mounted();
   const fresh = { ...tab.term.modes };
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(
     bytes(
       "\x1b[?1004h\x1b[?1h\x1b[?66h\x1b[?6h\x1b[?45h\x1b[?2026h\x1b[?7l\x1b[4h\x1b[?1000h\x1b[?1006h\x1b[?2004h",
     ),
   );
-  opens[0]?.send({ state: "ended", end: { reason: "connectionLost" } });
+  opens()[0]?.push({ state: "ended", end: { reason: "connectionLost" } });
   await vi.advanceTimersByTimeAsync(50);
   expect(tab.term.modes).not.toEqual(fresh);
 
@@ -540,11 +548,11 @@ test("a restart resets the modes the old program left, and focus sends no report
 test("an ending turns focus reporting off, so a terminal focused in the task of a restart reports nothing to the new shell", async () => {
   const { mounted, opens, sent, tabs } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("\x1b[?1004h\x1b[?1000h\x1b[?1006h\x1b[?2004h"));
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("\x1b[?1004h\x1b[?1000h\x1b[?1006h\x1b[?2004h"));
   await vi.advanceTimersByTimeAsync(10);
   expect(tab.term.modes.sendFocusMode).toBe(true);
-  opens[0]?.send({ state: "ended", end: { reason: "connectionLost" } });
+  opens()[0]?.push({ state: "ended", end: { reason: "connectionLost" } });
   await vi.advanceTimersByTimeAsync(50);
   expect(tab.term.modes).toMatchObject({
     sendFocusMode: false,
@@ -608,7 +616,7 @@ test("closing a tab closes its session and its terminal, and one never opened to
 test("a session that waits is live, and the tab says it queued", async () => {
   const { mounted, opens } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "queued" });
+  opens()[0]?.push({ state: "queued" });
   expect(tab.getStatus()).toEqual({ state: "queued" });
   expect(tab.live).toBe(true);
 });
@@ -620,11 +628,9 @@ test("the state a tab says follows the session, each change of it is told, and a
   expect(tabs.state(URI)).toBe("connecting");
   const told = vi.fn();
   tabs.changes.subscribe(told);
-  const send = (
-    message: Parameters<NonNullable<(typeof opens)[0]>["send"]>[0],
-  ) => {
+  const send = (message: ShellMessage) => {
     told.mockClear();
-    opens[0]?.send(message);
+    opens()[0]?.push(message);
     return told.mock.calls.length;
   };
   expect(send({ state: "queued" })).toBe(1);
@@ -681,8 +687,8 @@ test("the theme follows the document's tokens, in sRGB hex, as the app toggles i
 test("a terminal keeps 5000 lines", async () => {
   const { mounted, opens } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("x\r\n".repeat(9000)));
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("x\r\n".repeat(9000)));
   await vi.advanceTimersByTimeAsync(200);
   expect(tab.term.buffer.active.length).toBe(5000 + tab.term.rows);
 });
@@ -690,8 +696,8 @@ test("a terminal keeps 5000 lines", async () => {
 test("a copy takes the selection through the copy event, and nothing without one", async () => {
   const { mounted, opens } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("hello world\r\n"));
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("hello world\r\n"));
   await vi.advanceTimersByTimeAsync(50);
   const copy = () => {
     const setData = vi.fn();
@@ -710,9 +716,9 @@ test("a copy takes the selection through the copy event, and nothing without one
 test("a finished tab keeps its scrollback to read and select", async () => {
   const { mounted, opens } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("kept line\r\n"));
-  opens[0]?.send({ state: "ended", end: { reason: "exited", code: 0 } });
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("kept line\r\n"));
+  opens()[0]?.push({ state: "ended", end: { reason: "exited", code: 0 } });
   await vi.advanceTimersByTimeAsync(50);
   tab.term.selectAll();
   expect(tab.term.hasSelection()).toBe(true);
@@ -723,12 +729,12 @@ test("a finished tab keeps its scrollback to read and select", async () => {
 test("a program's mouse and paste modes end with its session, so the text can be selected", async () => {
   const { mounted, opens } = setup();
   const tab = await mounted();
-  opens[0]?.send({ state: "running" });
-  opens[0]?.send(bytes("\x1b[?1000h\x1b[?1006h\x1b[?2004h"));
+  opens()[0]?.push({ state: "running" });
+  opens()[0]?.push(bytes("\x1b[?1000h\x1b[?1006h\x1b[?2004h"));
   await vi.advanceTimersByTimeAsync(50);
   expect(tab.term.modes.mouseTrackingMode).toBe("vt200");
   expect(tab.term.modes.bracketedPasteMode).toBe(true);
-  opens[0]?.send({ state: "ended", end: { reason: "connectionLost" } });
+  opens()[0]?.push({ state: "ended", end: { reason: "connectionLost" } });
   await vi.advanceTimersByTimeAsync(50);
   expect(tab.term.modes.mouseTrackingMode).toBe("none");
   expect(tab.term.modes.bracketedPasteMode).toBe(false);

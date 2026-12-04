@@ -1,12 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import {
-  INITIAL_OBJECT,
-  IpcError,
-  type Backend,
-  type ViewState,
-} from "@twigo/protocol";
-import { testWorkbench } from "@twigo/workbench/testing";
+import { INITIAL_OBJECT, type ViewState } from "@twigo/protocol";
+import { createFake, wire } from "@twigo/protocol/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
 import { RequestDetail } from "./approvals/RequestDetail";
 import { FailedBar } from "./edit/answers";
 import { Previews } from "./edit/previews";
@@ -100,29 +96,25 @@ test("an object that cannot be read says its code under the message too", () => 
 });
 
 test("the bar over a dry run the server refused says its code under the message", async () => {
-  const refusal = new IpcError(
+  const fake = createFake();
+  fake.refuse(
+    "apply_preview",
     "server.invalid",
     "ConfigMap settings is invalid",
-    undefined,
     {
-      reason: "Invalid",
-      causes: [
-        { reason: "FieldValueInvalid", field: "data", message: "too long" },
-      ],
+      server: {
+        reason: "Invalid",
+        causes: [
+          { reason: "FieldValueInvalid", field: "data", message: "too long" },
+        ],
+      },
     },
   );
-  const backend: Backend = {
-    invoke: () => Promise.reject(refusal),
-    subscribe: () => Promise.reject(refusal),
-  };
-  const failed = await new Previews(backend).run(
-    "twigo://dev/object/settings",
-    {
-      space: "dev",
-      opened: null,
-      text: "kind: ConfigMap\nmetadata:\n  name: settings\n",
-    },
-  );
+  const failed = await new Previews(fake).run("twigo://dev/object/settings", {
+    space: "dev",
+    opened: null,
+    text: "kind: ConfigMap\nmetadata:\n  name: settings\n",
+  });
   if (failed?.state !== "failed") throw new Error("the preview did not fail");
   render(<FailedBar failure={failed} />);
   expect(screen.getByText("Cannot apply")).toBeTruthy();
@@ -167,7 +159,18 @@ test("what could not be listed for an object, and a dry run's refusal in an appr
 });
 
 test("a space whose discovery failed says why and its code on its connection", async () => {
-  const workbench = await testWorkbench("discoveryFails");
+  const fake = createFake();
+  fake.reply("resources_watch", (_space, stream) => {
+    stream.push({
+      state: "failed",
+      error: wire(
+        "connect.refused",
+        "The cluster refused the connection: Connection refused (os error 61)",
+      ),
+    });
+    return null;
+  });
+  const workbench = await testWorkbench(fake);
   registerKube(workbench);
   await vi.waitFor(() => {
     expect(workbench.spaceStatus.get("prod-eu")).toEqual({

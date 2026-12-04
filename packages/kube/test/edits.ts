@@ -1,11 +1,9 @@
-import { vi } from "vitest";
-import type { ApplyRequest, Backend } from "@twigo/protocol";
-import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
-import { testWorkbench } from "@twigo/workbench/testing";
-import { Discovery } from "../src/discovery";
-import { registerEdits } from "../src/edit/commands";
-import { createEdits, editLookup } from "../src/edit/services";
-import { ObjectTabs } from "../src/object/tabs";
+import {
+  IpcError,
+  type ApplyPreviewed,
+  type ContextAccess,
+} from "@twigo/protocol";
+import { ACCESS, objectBatch, type FakeBackend } from "@twigo/protocol/testing";
 
 export const base = {
   apiVersion: "v1",
@@ -16,71 +14,92 @@ export const base = {
 export const EDITED =
   "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: default\ndata:\n  a: '1'\n";
 
-export async function setupEdit(
-  scenario: MockScenario,
-  space = "dev",
-  gate?: Promise<void>,
-) {
-  const real = createMockBackend(scenario);
-  const sent: ApplyRequest[] = [];
-  const backend: Backend = {
-    invoke: async (command, request) => {
-      if (command === "apply_preview") {
-        sent.push(request as ApplyRequest);
-        await gate;
-      }
-      return real.invoke(command, request);
-    },
-    subscribe: (command, request, onMessage) =>
-      real.subscribe(command, request, onMessage),
+export function ready(
+  rest: Partial<Extract<ApplyPreviewed, { state: "ready" }>> = {},
+): Extract<ApplyPreviewed, { state: "ready" }> {
+  return {
+    state: "ready",
+    id: 1,
+    live: base,
+    result: { ...base, data: { a: "1" } },
+    warnings: [],
+    removals: [],
+    ignored: [],
+    strategy: "serverSideApply",
+    ...rest,
   };
-  const workbench = await testWorkbench(scenario, backend);
-  workbench.spaces.select(space);
-  const edits = createEdits(workbench);
-  const discovery = new Discovery(workbench);
-  registerEdits(workbench, { discovery, edits, tabs: new ObjectTabs() });
-  const open = vi
-    .spyOn(workbench.editors, "open")
-    .mockImplementation(() => undefined);
-  const close = vi
-    .spyOn(workbench.editors, "close")
-    .mockImplementation(() => undefined);
-  const uri = `twigo://${space}/object//v1/configmaps/default/settings`;
-  edits.copies.edit(uri, EDITED, {
-    space,
-    base: JSON.stringify(base),
-    lock: "7",
-  });
-  edits.copies.see(uri, JSON.stringify(base), false);
-  const run = (id: string) =>
-    workbench.commands.execute(
-      id,
-      editLookup(edits, uri, workbench.keys.lookup(null)),
-      { uri },
-    );
-  return { workbench, edits, discovery, sent, open, close, uri, run };
 }
+
+export const POLICY_LOCK: ContextAccess = {
+  ...ACCESS.production,
+  source: {
+    kind: "policyFile",
+    file: "/Library/Application Support/Twigo/policy.json",
+    pattern: "prod-*",
+  },
+};
+
+/** Opens each object of `manifests`, by its name, with its manifest, and refuses any other as not listed. */
+export function serving(
+  fake: FakeBackend,
+  manifests: Readonly<Record<string, string>>,
+): void {
+  let opened = 0;
+  fake.reply("object_open", ({ object: { name } }, stream) => {
+    const manifest = manifests[name];
+    if (manifest === undefined) {
+      throw new IpcError("object.not-listed", `no object ${name}`);
+    }
+    // A channel's first batch comes after the open returned: from inside it, the stream is not built yet.
+    queueMicrotask(() => {
+      stream.push(objectBatch({ manifest }));
+    });
+    return ++opened;
+  });
+}
+
+const CONFLICTS = [
+  { path: ".spec.replicas", manager: "kube-controller-manager" },
+  { path: ".metadata.labels.team", manager: "kubectl-client-side-apply" },
+];
+
+export const ANSWERS = {
+  unchanged: { state: "unchanged", ignored: [".status"] },
+  conflicts: { state: "conflicts", conflicts: CONFLICTS },
+  stale: {
+    state: "stale",
+    message:
+      'Operation cannot be fulfilled on configmaps "settings": the object has been modified; please apply your changes to the latest version and try again',
+    keepable: true,
+  },
+  listsMoved: {
+    state: "stale",
+    message:
+      ".spec.template.spec.containers changed on the server since this edit was opened, and the edit sends it whole, so keeping yours would revert that change",
+    keepable: false,
+  },
+  immutable: {
+    state: "immutable",
+    message:
+      'ConfigMap "settings" is invalid: spec.selector: Invalid value: field is immutable',
+    recreate: null,
+  },
+  recreate: {
+    state: "immutable",
+    message:
+      'ConfigMap "settings" is invalid: spec.template: Invalid value: field is immutable',
+    recreate: 2,
+  },
+  removals: ready({
+    warnings: ["metadata.annotations: this annotation is deprecated"],
+    removals: [".metadata.labels.team"],
+    ignored: [".status"],
+  }),
+  mergePatch: ready({
+    removals: [".spec.strategy.rollingUpdate"],
+    strategy: "mergePatch",
+  }),
+} as const satisfies Record<string, ApplyPreviewed>;
 
 export const BARE =
   "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: fresh\ndata:\n  a: '1'\n";
-
-export async function setupManifest(
-  namespaces: readonly string[],
-  target = "dev",
-) {
-  const setup = await setupEdit("live", "dev");
-  const { workbench, edits, discovery } = setup;
-  await discovery.resources("dev");
-  workbench.spaces.update(target, (state) => ({ ...state, namespaces }));
-  const manifest = "twigo://dev/manifest/1";
-  edits.copies.write(manifest, "dev", BARE);
-  const pick = vi.spyOn(workbench.quickAccess, "pick");
-  pick.mockResolvedValue({ id: target, label: target });
-  const execute = (id: string) =>
-    workbench.commands.execute(
-      id,
-      editLookup(edits, manifest, workbench.keys.lookup(null)),
-      { uri: manifest },
-    );
-  return { ...setup, manifest, pick, execute };
-}

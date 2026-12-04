@@ -5934,6 +5934,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "twigo-commands",
  "twigo-core",
  "twigo-env",
  "twigo-ipc",
@@ -6037,6 +6038,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "twigo-commands"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "twigo-core",
+ "twigo-ipc",
+ "twigo-keyboard",
+ "twigo-log",
+ "twigo-panic",
+]
+
+[[package]]
 name = "twigo-core"
 version = "0.1.0"
 dependencies = [
@@ -6101,6 +6118,31 @@ dependencies = [
  "twigo-ipc",
  "twigo-kinds",
  "twigo-redact",
+]
+
+[[package]]
+name = "twigo-devhost"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "open",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "twigo-commands",
+ "twigo-core",
+ "twigo-env",
+ "twigo-ipc",
+ "twigo-keyboard",
+ "twigo-log",
+ "twigo-netmon",
+ "twigo-panic",
+ "walkdir",
 ]
 
 [[package]]

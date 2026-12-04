@@ -1,16 +1,15 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { EditorShownContext } from "@twigo/workbench";
-import {
-  carriesCode,
-  inWorkbench,
-  testWorkbench,
-} from "@twigo/workbench/testing";
+import { createFake, OBJECTS } from "@twigo/protocol/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { carriesCode, inWorkbench } from "@twigo/workbench/testing";
 import { Discovery } from "../discovery";
 import { diffUri } from "../uri";
 import { DiffEditor } from "./DiffEditors";
 import { resourceVersionOf, yamlOfJson } from "./object";
-import { setupEdit } from "../../test/edits";
+import { base, serving } from "../../test/edits";
+import { setupEdit } from "../../test/fake";
 import { createEdits, editLookup } from "./services";
 
 vi.mock("./DiffView", () => ({
@@ -30,8 +29,25 @@ const SECRET = "twigo://prod-eu/object//v1/secrets/auth/credentials";
 const OTHER_SECRET = "twigo://prod-eu/object//v1/secrets/auth/tokens";
 const NOT_RECORDED = "twigo://prod-eu/object//v1/limitranges/auth/limits";
 
+const pod = (name: string, version = "1", spec: object = {}) =>
+  JSON.stringify({
+    apiVersion: "v1",
+    kind: "Pod",
+    metadata: { name, resourceVersion: version },
+    spec,
+  });
+
+const SERVED = {
+  "auth-api-1a4uyl1-r2bkk": pod("auth-api-1a4uyl1-r2bkk"),
+  "auth-api-1a4uyl1-x": pod("auth-api-1a4uyl1-x"),
+  credentials: OBJECTS.secret.manifest,
+  tokens: OBJECTS.secret.manifest,
+};
+
 async function shown(uri: string) {
-  const workbench = await testWorkbench("ready");
+  const fake = createFake();
+  serving(fake, SERVED);
+  const workbench = await testWorkbench(fake);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   const view = () => (
@@ -42,7 +58,7 @@ async function shown(uri: string) {
 }
 
 test("a diff tab that is the active editor and displays the preview makes it shown, and one in the background does not", async () => {
-  const { workbench, edits, uri } = await setupEdit("live", "dev");
+  const { workbench, edits, uri } = await setupEdit(createFake(), "dev");
   await edits.previews.run(uri, {
     space: "dev",
     opened: null,
@@ -67,7 +83,7 @@ test("a diff tab that is the active editor and displays the preview makes it sho
 });
 
 test("a diff tab under a maximized panel is the active editor but not on screen, so its preview is shown once the panel is restored", async () => {
-  const { workbench, edits, uri } = await setupEdit("live", "dev");
+  const { workbench, edits, uri } = await setupEdit(createFake(), "dev");
   await edits.previews.run(uri, {
     space: "dev",
     opened: null,
@@ -93,7 +109,11 @@ test("a diff tab under a maximized panel is the active editor but not on screen,
 });
 
 test("the diff against the server follows the object itself, which nothing else has open", async () => {
-  const workbench = await testWorkbench("ready");
+  const fake = createFake();
+  serving(fake, {
+    "auth-api-1a4uyl1-r2bkk": pod("auth-api-1a4uyl1-r2bkk", "2"),
+  });
+  const workbench = await testWorkbench(fake);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   edits.copies.edit(POD, "kind: Pod\n", {
@@ -122,14 +142,16 @@ test("the diff against the server follows the object itself, which nothing else 
 });
 
 test("the diff against the server tells the working copy what it read, so that Keep mine locks to what the diff shows", async () => {
-  const workbench = await testWorkbench("ready");
+  const fake = createFake();
+  serving(fake, {
+    "auth-api-1a4uyl1-r2bkk": pod("auth-api-1a4uyl1-r2bkk", "2", {
+      nodeName: "node-2",
+    }),
+  });
+  const workbench = await testWorkbench(fake);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
-  const older = JSON.stringify({
-    apiVersion: "v1",
-    kind: "Pod",
-    metadata: { name: "auth-api-1a4uyl1-r2bkk", resourceVersion: "1" },
-  });
+  const older = pod("auth-api-1a4uyl1-r2bkk");
   edits.copies.edit(POD, "kind: Pod\n", {
     space: "prod-eu",
     base: older,
@@ -161,7 +183,9 @@ test("the diff against the server tells the working copy what it read, so that K
 });
 
 test("the diff against the server offers Reload and Keep mine, and no Compare, which is where it is", async () => {
-  const { workbench, edits, discovery, uri } = await setupEdit("ready", "dev");
+  const fake = createFake();
+  serving(fake, { settings: JSON.stringify(base) });
+  const { workbench, edits, discovery, uri } = await setupEdit(fake, "dev");
   render(
     <DiffEditor
       uri={diffUri({ kind: "server", editor: uri })}

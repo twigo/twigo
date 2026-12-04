@@ -7,19 +7,27 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend, ListBatch } from "@twigo/protocol";
-import { createMockBackend, SCRAPE_MS } from "@twigo/protocol/testing";
-import type { QuickAccessContext } from "@twigo/workbench";
-import { injecting } from "../../test/inject";
 import {
-  hoverIcons,
-  mountKube,
-  openList,
-  scriptedBackend,
-  settle,
-} from "../../test/workbench";
+  context,
+  createFake,
+  listBatch,
+  row,
+  RESOURCES,
+  wire,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
+import type { QuickAccessContext } from "@twigo/workbench";
+import {
+  listed,
+  pods,
+  POD_COUNTS,
+  restarted,
+  serving,
+  viewing,
+} from "../../test/cluster";
+import { mountKube, openList as openOn } from "../../test/fake";
+import { hoverIcons, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
-import { cellTone } from "../columns";
 import { DWELL_MS } from "../Details";
 import { PODS } from "../kinds";
 import { parseListUri } from "../uri";
@@ -35,6 +43,9 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
 });
+
+const openList = (fake: FakeBackend = viewing(createFake()), uri?: string) =>
+  openOn(fake, uri);
 
 const NOWHERE: QuickAccessContext = { lookup: () => undefined };
 const rows = () => screen.getAllByRole("row").slice(1);
@@ -111,22 +122,20 @@ test("an editor that takes the focus back gives it to the list's grid, where the
 });
 
 function withLateDiscovery() {
-  const mock = createMockBackend("ready");
+  const fake = viewing(createFake());
   const held: (() => void)[] = [];
-  const subscribe: Backend["subscribe"] = (command, request, onMessage) =>
-    mock.subscribe(
-      command,
-      request,
-      command === "resources_watch"
-        ? (message) => {
-            held.push(() => {
-              onMessage(message);
-            });
-          }
-        : onMessage,
-    );
+  fake.reply("resources_watch", (id, stream) => {
+    held.push(() => {
+      stream.push({
+        state: "ready",
+        cluster: `https://${id}.example:6443`,
+        resources: [...RESOURCES],
+      });
+    });
+    return null;
+  });
   return {
-    backend: { invoke: mock.invoke.bind(mock), subscribe } satisfies Backend,
+    fake,
     arrive: () => {
       for (const deliver of held.splice(0)) deliver();
     },
@@ -134,8 +143,8 @@ function withLateDiscovery() {
 }
 
 test("a list that opens takes the focus when its grid mounts with the data", async () => {
-  const { backend, arrive } = withLateDiscovery();
-  const workbench = await mountKube(backend);
+  const { fake, arrive } = withLateDiscovery();
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
@@ -147,8 +156,8 @@ test("a list that opens takes the focus when its grid mounts with the data", asy
 });
 
 test("a grid that mounts after the focus moved on leaves it where it is", async () => {
-  const { backend, arrive } = withLateDiscovery();
-  const workbench = await mountKube(backend);
+  const { fake, arrive } = withLateDiscovery();
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
@@ -174,8 +183,25 @@ test("Enter on the selected row opens its details", async () => {
   expect(details()).not.toBeNull();
 });
 
-test("a health shows only its rows while every count stays, All counting every row", async () => {
-  await openList();
+const FAILING = ["CrashLoopBackOff", "Error", "ImagePullBackOff"];
+
+const viewed = (fake: FakeBackend) =>
+  fake.requests("list_set_view").slice(-1)[0];
+
+function narrowedTo(statuses: readonly string[]) {
+  const found = pods(12, { statuses });
+  return listBatch({
+    total: found.length,
+    window: { start: 0, ids: found.map(({ id }) => id) },
+    upserts: found,
+    counts: [...POD_COUNTS],
+  });
+}
+
+test("a health asks for its values and shows the rows the core answers with, every count staying, All counting every row", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
+  const list = fake.stream("list_subscribe");
   const counts = () =>
     ["All", "Failing", "Pending", "Healthy"].map(
       (name) => health(name).textContent,
@@ -185,46 +211,62 @@ test("a health shows only its rows while every count stays, All counting every r
   fireEvent.click(health("Failing"));
   await settle();
   expect(health("Failing").getAttribute("aria-pressed")).toBe("true");
-  expect(rows().length).toBeGreaterThan(0);
-  expect(
-    rows().filter((row) => cellTone(PODS, "Status", statusOf(row)) !== "error"),
-  ).toEqual([]);
+  expect(viewed(fake)?.values).toEqual({
+    column: "Status",
+    values: FAILING,
+  });
+  act(() => {
+    list.push(narrowedTo(FAILING));
+  });
+  await settle();
+  expect(rows().map(nameOf)).toEqual(
+    pods(12, { statuses: FAILING }).map(({ cells }) => String(cells[0])),
+  );
   expect(counts()).toEqual(before);
   fireEvent.click(health("All"));
   await settle();
+  expect(viewed(fake)?.values).toBeNull();
+  act(() => {
+    list.push(listed(list.request));
+  });
+  await settle();
   expect(screen.getByText("5,000 pods")).toBeTruthy();
 });
 
-test("All on a list whose URI picks a health shows every row", async () => {
-  await openList(
-    createMockBackend("ready"),
-    "twigo://prod-eu/list/v1/pods?h=warn",
-  );
+test("All on a list whose URI picks a health asks for every row", async () => {
+  const fake = serving(createFake());
+  await openList(fake, "twigo://prod-eu/list/v1/pods?h=warn");
+  const list = fake.stream("list_subscribe");
   expect(health("Pending").getAttribute("aria-pressed")).toBe("true");
-  expect(rows().length).toBeGreaterThan(0);
-  expect(
-    rows().filter((row) => cellTone(PODS, "Status", statusOf(row)) !== "warn"),
-  ).toEqual([]);
+  expect(viewed(fake)?.values).toEqual({
+    column: "Status",
+    values: ["ContainerCreating", "Pending"],
+  });
   fireEvent.click(health("All"));
   await settle();
   expect(health("All").getAttribute("aria-pressed")).toBe("true");
+  expect(viewed(fake)?.values).toBeNull();
+  act(() => {
+    list.push(listed(list.request));
+  });
+  await settle();
   expect(screen.getByText("5,000 pods")).toBeTruthy();
-  expect(
-    rows().some((row) => cellTone(PODS, "Status", statusOf(row)) !== "warn"),
-  ).toBe(true);
 });
 
-test("/ in the list focuses the filter field, and its text filters the rows", async () => {
-  await openList();
+test("/ in the list focuses the filter field, whose text the list asks the core for and shows the rows it answers with", async () => {
+  const fake = serving(createFake());
+  await openList(fake);
   focusGrid();
   key("Slash");
   expect(document.activeElement).toBe(filterField());
   fireEvent.change(filterField(), { target: { value: "ImagePullBackOff" } });
   await settle();
-  expect(rows().length).toBeGreaterThan(0);
-  expect(rows().filter((row) => statusOf(row) !== "ImagePullBackOff")).toEqual(
-    [],
-  );
+  expect(viewed(fake)?.text).toBe("ImagePullBackOff");
+  act(() => {
+    fake.stream("list_subscribe").push(narrowedTo(["ImagePullBackOff"]));
+  });
+  await settle();
+  expect(rows().map(statusOf)).toEqual(Array(12).fill("ImagePullBackOff"));
 });
 
 test("the filter field takes the focus when / asks for it, not each time the list shows again", async () => {
@@ -335,8 +377,8 @@ test("beside docked details a list with room shows a hovered row's icons on ever
 });
 
 test("the column chooser shows a wide column, and the kind keeps the choice", async () => {
-  const backend = createMockBackend("ready");
-  await openList(backend);
+  const fake = viewing(createFake());
+  await openList(fake);
   expect(screen.queryByRole("columnheader", { name: "IP" })).toBeNull();
   openMenu(screen.getByRole("button", { name: "Choose columns" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "IP" }));
@@ -345,7 +387,7 @@ test("the column chooser shows a wide column, and the kind keeps the choice", as
   expect(screen.getByRole("columnheader", { name: "IP" })).toBeTruthy();
 
   cleanup();
-  await openList(backend);
+  await openList(restarted(fake, viewing(createFake())));
   expect(screen.getByRole("columnheader", { name: "IP" })).toBeTruthy();
 });
 
@@ -379,42 +421,40 @@ test("two lists of a space keep their own selected row for the details and the r
 });
 
 test("a list whose space comes back keeps its health and subscribes with that health's values", async () => {
-  const backend = createMockBackend("ready");
-  const workbench = await openList(backend);
+  const fake = viewing(createFake());
+  fake.contexts(context("staging"));
+  const workbench = await openList(fake);
   fireEvent.click(health("Failing"));
   await settle();
   act(() => {
     workbench.spaces.select("staging");
   });
   await settle();
-  const subscribe = vi.spyOn(backend, "subscribe");
+  const before = fake.streams("list_subscribe").length;
   act(() => {
     workbench.spaces.select("prod-eu");
   });
   await settle();
   expect(health("Failing").getAttribute("aria-pressed")).toBe("true");
-  const values = subscribe.mock.calls.flatMap(([command, query]) =>
-    command === "list_subscribe" &&
-    typeof query === "object" &&
-    query !== null &&
-    "values" in query
-      ? [query.values?.values]
-      : [],
-  );
-  expect(values).toEqual([["CrashLoopBackOff", "Error", "ImagePullBackOff"]]);
+  expect(
+    fake
+      .streams("list_subscribe")
+      .slice(before)
+      .map(({ request }) => request.values?.values),
+  ).toEqual([["CrashLoopBackOff", "Error", "ImagePullBackOff"]]);
   expect(rows().length).toBeGreaterThan(0);
 });
 
 test("going to a pod again shows its details again after they were closed", async () => {
   const workbench = await openList();
-  const provider = workbench.quickAccess.resolve("auth-api-1a4")?.provider;
+  const provider = workbench.quickAccess.resolve("auth-api-12en3")?.provider;
   if (!provider) throw new Error("no provider");
   const goTo = async () => {
-    const pending = provider.items("auth-api-1a4", NOWHERE);
+    const pending = provider.items("auth-api-12en3", NOWHERE);
     await settle();
     const [first] = await pending;
     if (!first) throw new Error("no pods");
-    await act(() => provider.accept(first, "auth-api-1a4", NOWHERE));
+    await act(() => provider.accept(first, "auth-api-12en3", NOWHERE));
     await settle();
     return first.label;
   };
@@ -439,25 +479,14 @@ test("going to a pod again shows its details again after they were closed", asyn
 });
 
 test("a list subscribes with the scope discovery gives, and waits for it", async () => {
-  const mock = createMockBackend("ready");
-  const queries: unknown[] = [];
-  let answer: (() => void) | undefined;
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command === "list_subscribe") queries.push(request);
-      if (command !== "resources_watch") {
-        return mock.subscribe(command, request, onMessage);
-      }
-      answer = () => void mock.subscribe(command, request, onMessage);
-      return Promise.resolve(null as never);
-    },
-  };
-  await openList(backend);
-  expect(queries).toEqual([]);
-  act(() => answer?.());
+  const { fake, arrive } = withLateDiscovery();
+  await openList(fake);
+  expect(fake.streams("list_subscribe")).toEqual([]);
+  act(arrive);
   await settle();
-  expect(queries).toMatchObject([{ namespaced: true }]);
+  expect(
+    fake.streams("list_subscribe").map(({ request }) => request),
+  ).toMatchObject([{ namespaced: true }]);
   expect(rows().length).toBeGreaterThan(0);
 });
 
@@ -473,24 +502,21 @@ test("a kind the cluster does not serve says so instead of a list", async () => 
 });
 
 test("a list of a version discovery does not prefer subscribes with that resource's scope", async () => {
-  const mock = createMockBackend("ready");
-  const queries: unknown[] = [];
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command === "list_subscribe") queries.push(request);
-      return mock.subscribe(command, request, onMessage);
-    },
-  };
-  const workbench = await openList(backend);
-  queries.length = 0;
+  const fake = viewing(createFake());
+  const workbench = await openList(fake);
+  const before = fake.streams("list_subscribe").length;
   act(() => {
     workbench.editors.open(
       "twigo://prod-eu/list/autoscaling/v1/horizontalpodautoscalers",
     );
   });
   await settle();
-  expect(queries).toMatchObject([
+  expect(
+    fake
+      .streams("list_subscribe")
+      .slice(before)
+      .map(({ request }) => request),
+  ).toMatchObject([
     {
       gvr: { group: "autoscaling", version: "v1" },
       namespaced: true,
@@ -499,27 +525,15 @@ test("a list of a version discovery does not prefer subscribes with that resourc
 });
 
 test("a failed discovery shows its error instead of a list", async () => {
-  const mock = createMockBackend("ready");
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command !== "resources_watch") {
-        return mock.subscribe(command, request, onMessage);
-      }
-      setTimeout(() => {
-        (onMessage as (message: unknown) => void)({
-          state: "failed",
-          error: {
-            code: "connect.other",
-            kind: "unavailable",
-            message: "no route to the cluster",
-          },
-        });
-      }, 0);
-      return Promise.resolve(null as never);
-    },
-  };
-  await openList(backend);
+  const fake = viewing(createFake());
+  fake.reply("resources_watch", (_space, stream) => {
+    stream.push({
+      state: "failed",
+      error: wire("connect.other", "no route to the cluster"),
+    });
+    return null;
+  });
+  await openList(fake);
   const title = screen.getByText("Could not load pods");
   const state = title.parentElement ?? title;
   expect(within(state).getByText("no route to the cluster")).toBeDefined();
@@ -527,11 +541,9 @@ test("a failed discovery shows its error instead of a list", async () => {
 });
 
 test("the details open the object once the selection rests on a row, not while it moves", async () => {
-  const backend = createMockBackend("ready");
-  const subscribe = vi.spyOn(backend, "subscribe");
-  await openList(backend);
-  const opened = () =>
-    subscribe.mock.calls.filter(([command]) => command === "object_open");
+  const fake = viewing(createFake());
+  await openList(fake);
+  const opened = () => fake.streams("object_open");
   const [first] = rows();
   if (!first) throw new Error("no rows");
   fireEvent.click(first);
@@ -546,7 +558,7 @@ test("the details open the object once the selection rests on a row, not while i
   const shown = rows().find(
     (row) => row.getAttribute("aria-selected") === "true",
   );
-  expect(opened()[0]?.[1]).toMatchObject({
+  expect(opened()[0]?.request).toMatchObject({
     object: {
       namespaced: true,
       namespace: cellOf(shown, "Namespace"),
@@ -745,18 +757,12 @@ test("a double click on a row opens its object in a tab of its own, keeps the li
 });
 
 test("the details say why the object cannot open, over the row's cells", async () => {
-  const mock = createMockBackend("ready");
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command === "object_open")
-        return Promise.reject(
-          new Error("Command object_open not allowed by ACL"),
-        );
-      return mock.subscribe(command, request, onMessage);
-    },
-  };
-  await openList(backend);
+  const fake = viewing(createFake());
+  fake.reject(
+    "object_open",
+    new Error("Command object_open not allowed by ACL"),
+  );
+  await openList(fake);
   const [first] = rows();
   if (!first) throw new Error("no rows");
   fireEvent.click(first);
@@ -835,7 +841,9 @@ test("a row's box marks it, x marks the cursor's row, shift+down marks while mov
 });
 
 test("a change of the list's text, health or namespaces clears its marks, its space coming back does not", async () => {
-  const workbench = await openList();
+  const fake = viewing(createFake());
+  fake.contexts(context("staging"));
+  const workbench = await openList(fake);
   const mark = async () => {
     fireEvent.click(
       within(rows()[0] ?? document.body).getByRole("checkbox", {
@@ -899,7 +907,6 @@ const pinButton = (label: string) =>
 const explorer = () => screen.getByRole("tree", { name: "Resources" });
 
 test("a cluster-scoped list keeps its marks as the namespace scope changes", async () => {
-  vi.setSystemTime(Math.ceil(Date.now() / SCRAPE_MS) * SCRAPE_MS - 1000);
   const workbench = await openList(undefined, "twigo://prod-eu/list/v1/nodes");
   const before = rows().map(nameOf);
   fireEvent.click(
@@ -921,7 +928,8 @@ test("a cluster-scoped list keeps its marks as the namespace scope changes", asy
 });
 
 test("the pin keeps the list with its namespaces, text and health, opens it so, and unpins on a second press", async () => {
-  const workbench = await openList();
+  const fake = serving(createFake());
+  const workbench = await openList(fake);
   act(() => {
     workbench.spaces.update("prod-eu", (state) => ({
       ...state,
@@ -952,10 +960,14 @@ test("the pin keeps the list with its namespaces, text and health, opens it so, 
   });
   expect(health("Failing").getAttribute("aria-pressed")).toBe("true");
   expect(filterField()).toHaveProperty("value", "api");
-  expect(rows().length).toBeGreaterThan(0);
-  expect(
-    rows().filter((row) => cellTone(PODS, "Status", statusOf(row)) !== "error"),
-  ).toEqual([]);
+  expect(fake.stream("list_subscribe").request).toMatchObject({
+    namespaces: ["auth", "payments"],
+    text: "api",
+  });
+  expect(viewed(fake)?.values).toEqual({
+    column: "Status",
+    values: FAILING,
+  });
 
   fireEvent.click(pinButton("Unpin from the explorer"));
   await settle(1);
@@ -965,7 +977,7 @@ test("the pin keeps the list with its namespaces, text and health, opens it so, 
 
 test("a list opens with the text and health of its URI, and keeps what is picked in it while it stays open", async () => {
   const uri = "twigo://prod-eu/list/v1/pods?q=api&h=error";
-  const workbench = await openList(createMockBackend("ready"), uri);
+  const workbench = await openList(undefined, uri);
   fireEvent.click(pinButton("Pin to the explorer"));
   await settle(1);
   fireEvent.click(health("All"));
@@ -1000,7 +1012,9 @@ test("under StrictMode a list keeps what is picked in it as its space comes back
   const uri = "twigo://prod-eu/list/v1/pods?h=error";
   configure({ reactStrictMode: true });
   try {
-    const workbench = await openList(createMockBackend("ready"), uri);
+    const fake = viewing(createFake());
+    fake.contexts(context("staging"));
+    const workbench = await openList(fake, uri);
     fireEvent.click(health("All"));
     fireEvent.change(filterField(), { target: { value: "api" } });
     await settle();
@@ -1029,47 +1043,29 @@ test("under StrictMode a list keeps what is picked in it as its space comes back
 });
 
 const PODS_URI = "twigo://prod-eu/list/v1/pods";
-const podsBatch = (
-  crashing: number,
-  first = false,
-): Omit<ListBatch, "seq"> => ({
-  view: 0,
-  total: 3 + crashing,
-  columns: first
-    ? [
-        { name: "Name", kind: "string", priority: 0 },
-        { name: "Status", kind: "string", priority: 0 },
-      ]
-    : null,
-  window: first ? { start: 0, ids: ["a", "b", "c"] } : null,
-  upserts: first
-    ? ["a", "b", "c"].map((id) => ({
-        id,
-        created: null,
-        received: "2026-11-16T12:00:00.000Z",
-        generated: null,
-        cells: [id, "Running"],
-      }))
-    : [],
-  status: { state: "ready" },
-  counts: [
-    { value: "Running", count: 3 },
-    ...(crashing > 0 ? [{ value: "CrashLoopBackOff", count: crashing }] : []),
-  ],
-  groups: null,
-  metrics: null,
-});
+const NAME_AND_STATUS = [
+  { name: "Name", kind: "string", priority: 0 },
+  { name: "Status", kind: "string", priority: 0 },
+] as const;
+const podsBatch = (crashing: number, first = false) =>
+  listBatch({
+    total: 3 + crashing,
+    columns: first ? [...NAME_AND_STATUS] : null,
+    window: first ? { start: 0, ids: ["a", "b", "c"] } : null,
+    upserts: first ? ["a", "b", "c"].map((id) => row(id, [id, "Running"])) : [],
+    counts: [
+      { value: "Running", count: 3 },
+      ...(crashing > 0 ? [{ value: "CrashLoopBackOff", count: crashing }] : []),
+    ],
+  });
 
 async function podsList() {
-  const stream = injecting<ListBatch>(
-    scriptedBackend().backend,
-    "list_subscribe",
-    "list_ack",
-  );
-  const workbench = await openList(stream.backend, PODS_URI);
+  const fake = createFake();
+  const workbench = await openList(fake, PODS_URI);
+  const list = fake.stream("list_subscribe");
   const send = async (crashing: number, first = false) => {
     act(() => {
-      stream.inject(podsBatch(crashing, first));
+      list.push(podsBatch(crashing, first));
     });
     await settle();
   };

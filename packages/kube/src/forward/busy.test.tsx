@@ -1,7 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createMockBackend } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
-import { testWorkbench } from "@twigo/workbench/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
 import { tellBind } from "./busy";
 
 afterEach(() => {
@@ -10,7 +9,7 @@ afterEach(() => {
 
 async function told(local: number, why: "inUse" | "notPermitted") {
   const warning = vi.spyOn(notify, "warning");
-  const workbench = await testWorkbench("live", createMockBackend("live"));
+  const workbench = await testWorkbench();
   const again = vi.fn();
   tellBind(
     workbench,
@@ -48,7 +47,7 @@ test("a port in use says so, whatever the number", async () => {
 
 test("a busy answer asks nothing again until the button for the free port is pressed", async () => {
   const warning = vi.spyOn(notify, "warning");
-  const workbench = await testWorkbench("live", createMockBackend("live"));
+  const workbench = await testWorkbench();
   const again = vi.fn().mockResolvedValueOnce({
     outcome: "busy",
     local: 8081,

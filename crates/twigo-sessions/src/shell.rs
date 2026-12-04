@@ -17,7 +17,7 @@ use tokio::io::{AsyncWriteExt, SimplexStream, WriteHalf};
 use tokio::sync::watch;
 use tokio_util::io::ReaderStream;
 use tokio_util::task::AbortOnDropHandle;
-use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent};
+use twigo_ipc::{ErrorCode, IpcError, ShellEnd, ShellEvent, ShellMessage};
 use twigo_kube::client::{Clients, Waiting};
 use twigo_panic::contain;
 
@@ -25,8 +25,6 @@ use crate::console::{Ask, Commands, Handle, Heard, Out, Source, pump};
 use crate::flow::FRAME_MAX;
 use connect::{Connect, Connected, Kube};
 use ending::ending;
-
-pub use crate::console::Frame;
 
 /// `sh` exists wherever a shell can run at all; a person's `exit 1` can never
 /// start a second shell, as it would after a retry on failure, because `exec`
@@ -119,7 +117,7 @@ impl Session {
         &self,
         cols: u16,
         rows: u16,
-        send: impl FnMut(Frame) -> bool + Send + 'static,
+        send: impl FnMut(ShellMessage) -> bool + Send + 'static,
     ) -> Result<(), IpcError> {
         let parked = self.parked.lock().expect("shell lock").take();
         let Some(parked) = parked else {
@@ -161,9 +159,9 @@ pub(crate) async fn abandoned(mut abandoned: watch::Receiver<bool>) {
 
 /// Runs the session; if it panics, it ends `Failed`, and nothing starts it
 /// again.
-async fn serve(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
+async fn serve(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) {
     if contain("pod shell", run(parked, &mut send)).await.is_err() {
-        send(Frame::Event(ShellEvent::Ended {
+        send(ShellMessage::Event(ShellEvent::Ended {
             end: ShellEnd::Failed {
                 error: IpcError::panicked("this shell"),
             },
@@ -176,7 +174,7 @@ async fn serve(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
 /// change of the network under them. Its socket is on the sessions client,
 /// whose connections are not tracked, so a retirement ends nothing: a new
 /// certificate or a failed probe retires connections it never used.
-async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
+async fn run(parked: Parked, mut send: impl FnMut(ShellMessage) -> bool + Send) {
     let Parked {
         clients,
         connect,
@@ -188,7 +186,7 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
     let mut network = clients.connections().network();
     macro_rules! end {
         ($end:expr) => {{
-            send(Frame::Event(ShellEvent::Ended { end: $end }));
+            send(ShellMessage::Event(ShellEvent::Ended { end: $end }));
             return;
         }};
     }
@@ -207,7 +205,7 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
                 permit = &mut admit => break permit,
                 Ok(()) = waiting.changed() => {
                     if *waiting.borrow_and_update()
-                        && !send(Frame::Event(ShellEvent::Queued))
+                        && !send(ShellMessage::Event(ShellEvent::Queued))
                     {
                         return;
                     }
@@ -215,7 +213,7 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
             }
         }
     };
-    if !send(Frame::Event(ShellEvent::Connecting)) {
+    if !send(ShellMessage::Event(ShellEvent::Connecting)) {
         return;
     }
     network.borrow_and_update();
@@ -232,7 +230,7 @@ async fn run(parked: Parked, mut send: impl FnMut(Frame) -> bool + Send) {
             error: twigo_kube::errors::request(&error),
         }),
     };
-    if !send(Frame::Event(ShellEvent::Running)) {
+    if !send(ShellMessage::Event(ShellEvent::Running)) {
         return;
     }
     let (source, _held) = remote(connected, &spec);
@@ -348,7 +346,7 @@ impl<O: Stream<Item = std::io::Result<Bytes>> + Send + Unpin> Source for Remote<
         }
     }
 
-    async fn finish<F: FnMut(Frame) -> bool + Send>(
+    async fn finish<F: FnMut(ShellMessage) -> bool + Send>(
         mut self,
         over: Self::Over,
         out: &mut Out<F>,

@@ -11,15 +11,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   IpcError,
   type ApprovalAsk,
-  type ApprovalEvent,
-  type Backend,
   type Plan,
   type PlanRequest,
 } from "@twigo/protocol";
-import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
+import { plan, type FakeBackend } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
+import { testWorkbench, threeSpaces } from "../fake";
 import { ConfirmHost } from "../operations/ConfirmHost";
-import { carriesCode, inWorkbench, testWorkbench } from "../testing";
+import { carriesCode, inWorkbench } from "../testing";
 import { ApprovalHost } from "./ApprovalHost";
 import { ASK_GUARD_MS } from "./service";
 
@@ -95,33 +94,54 @@ const DELETE = ask(9, {
   lastingMinutes: null,
 });
 
-async function broker(scenario: MockScenario = "ready") {
-  const mock = createMockBackend(scenario);
+function unmarkedQa(marking?: Promise<void>): FakeBackend {
+  const fake = planning();
+  let marked = false;
+  fake.reply("command_plan", (request) => {
+    if (request.action === "setEnvironment") {
+      return plan({ id: 8, friction: { kind: "atOnce" } });
+    }
+    if (marked) return PLAN;
+    throw new IpcError("policy.blocked", "qa is not marked", {
+      context: "qa",
+      mode: "guarded",
+      source: { kind: "unmarked" },
+      class: "write",
+      reason: "unmarked",
+      verb: "patch",
+      target: "nodes/qa-node-1",
+    });
+  });
+  fake.reply("command_execute", async (request, stream) => {
+    if (request.plan === 8) {
+      await marking;
+      marked = true;
+    }
+    stream.push({ state: "done", text: "Done", undoUntil: null });
+    return null;
+  });
+  return fake;
+}
+
+function planning(): FakeBackend {
+  const fake = threeSpaces();
+  fake.reply("command_plan", PLAN);
+  return fake;
+}
+
+async function broker(fake: FakeBackend = planning()) {
   const answers: unknown[] = [];
   const control: {
-    emit: (event: ApprovalEvent) => void;
     refuse: IpcError | undefined;
     hold: Promise<void> | undefined;
-  } = { emit: () => undefined, refuse: undefined, hold: undefined };
-  const backend: Backend = {
-    async invoke(command, request) {
-      if (command === "command_plan" && scenario === "ready") return PLAN;
-      if (command === "command_cancel") return null;
-      if (command !== "approval_answer") return mock.invoke(command, request);
-      answers.push(request);
-      await control.hold;
-      if (control.refuse) throw control.refuse;
-      return null;
-    },
-    subscribe(command, request, onMessage) {
-      if (command !== "approvals_watch") {
-        return mock.subscribe(command, request, onMessage);
-      }
-      control.emit = onMessage;
-      return Promise.resolve(null);
-    },
-  };
-  const workbench = await testWorkbench(scenario, backend);
+  } = { refuse: undefined, hold: undefined };
+  fake.reply("approval_answer", async (request) => {
+    answers.push(request);
+    await control.hold;
+    if (control.refuse) throw control.refuse;
+    return null;
+  });
+  const workbench = await testWorkbench(fake);
   workbench.approvals.registerDetails({
     component: ({ detail }) => <p>Detail of a {detail.kind}</p>,
     wide: ({ kind }) => kind === "diff",
@@ -136,12 +156,14 @@ async function broker(scenario: MockScenario = "ready") {
   );
   const raise = (...asks: ApprovalAsk[]) => {
     act(() => {
-      for (const next of asks) control.emit({ event: "asked", ask: next });
+      for (const next of asks) {
+        fake.stream("approvals_watch").push({ event: "asked", ask: next });
+      }
     });
   };
   const withdraw = (id: number) => {
     act(() => {
-      control.emit({ event: "withdrawn", id });
+      fake.stream("approvals_watch").push({ event: "withdrawn", id });
     });
   };
   return { workbench, answers, control, raise, withdraw };
@@ -591,7 +613,7 @@ test("an ask on screen that a plan's confirmation then covers is withdrawn witho
 });
 
 test("an ask that arrives while the question of what a context is is open waits behind it, and one withdrawn there leaves without a word", async () => {
-  const { workbench, raise, withdraw } = await broker("protection");
+  const { workbench, raise, withdraw } = await broker(unmarkedQa());
   const info = vi.spyOn(notify, "info");
   const outcome = workbench.operations.run(
     { action: "cordon", space: "qa", node: "qa-node-1", unschedulable: true },
@@ -621,7 +643,11 @@ test("an ask that arrives while the question of what a context is is open waits 
 });
 
 test("an ask withdrawn between the answer to the question what a context is and the command's own confirmation leaves without a word, and the asks wait behind it", async () => {
-  const { workbench, raise, withdraw } = await broker("protection");
+  let finishMarking: () => void = () => undefined;
+  const marking = new Promise<void>((resolve) => {
+    finishMarking = resolve;
+  });
+  const { workbench, raise, withdraw } = await broker(unmarkedQa(marking));
   const info = vi.spyOn(notify, "info");
   raise(ask(1), ask(2));
   const outcome = workbench.operations.run(
@@ -647,6 +673,7 @@ test("an ask withdrawn between the answer to the question what a context is and 
   expect(info).not.toHaveBeenCalled();
   expect(titles()).toEqual([]);
 
+  finishMarking();
   await waitFor(() => {
     expect(workbench.operations.asking).toBeDefined();
   });

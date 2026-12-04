@@ -7,11 +7,13 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend } from "@twigo/protocol";
 import {
-  createMockBackend,
-  protect,
-  type MockScenario,
+  ACCESS,
+  context,
+  createFake,
+  objectBatch,
+  OBJECTS,
+  type FakeBackend,
 } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { WorkbenchView, type Platform, type Workbench } from "@twigo/workbench";
@@ -20,14 +22,21 @@ import {
   stripOf,
   tabOf as tabElement,
   tabsIn,
-  testWorkbench,
   toastWords,
 } from "@twigo/workbench/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { mountKube } from "../../test/fake";
+import {
+  CONFIRM,
+  FORBIDDEN,
+  NO_SHELL,
+  PANICKED,
+  shelling,
+} from "../../test/exec";
 import { bareTabPaths, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { ctrlC, withTerminalLayout } from "../../test/terminal";
 import { execUri, objectUri, type ExecInput } from "../uri";
-import { registerKube } from "../register";
 import { createExecTabs, registerExec } from "./register";
 import { ExecTabs, type WebglRenderer } from "./tabs";
 
@@ -43,6 +52,7 @@ const FIRST: Record<string, string> = {
   "prod-eu": "auth-api-1a4uyl1-r2bkk",
 };
 const ONE = { container: "api" };
+const ONE_CONTAINER = { containers: ["api"] };
 const RUNNING: ExecInput = {
   space: "qa",
   namespace: NAMESPACE,
@@ -64,7 +74,7 @@ afterEach(() => {
 interface Mounted {
   readonly workbench: Workbench;
   readonly tabs: ExecTabs;
-  readonly backend: Backend;
+  readonly fake: FakeBackend;
   readonly start: (
     space: string,
     more?: Record<string, unknown>,
@@ -75,16 +85,48 @@ interface Mounted {
   ) => Promise<void>;
 }
 
+function scripted(shells: Parameters<typeof shelling>[1] = {}): FakeBackend {
+  const fake = createFake();
+  fake.contexts(context("qa"), context("staging", { access: ACCESS.staging }));
+  shelling(fake, shells);
+  return fake;
+}
+
+function refusedInProduction(fake: FakeBackend) {
+  const target = `pods/${FIRST["prod-eu"] ?? ""}/exec in ${NAMESPACE}`;
+  fake.refuse(
+    "command_plan",
+    "policy.blocked",
+    `prod-eu is read-only as Production by default, so Twigo did not send create ${target}`,
+    {
+      blocked: {
+        context: "prod-eu",
+        mode: "read-only",
+        source: ACCESS.production.source,
+        class: "exec",
+        reason: "mode",
+        verb: "create",
+        target,
+      },
+    },
+  );
+}
+
+function typed(fake: FakeBackend) {
+  const seen = fake.requests("shell_input").length;
+  return () => fake.requests("shell_input").slice(seen);
+}
+
 async function mounted(
-  scenario: MockScenario = "ready",
+  shells: Parameters<typeof shelling>[1] = {},
   webgl?: () => WebglRenderer,
   platform: Platform = "mac",
 ): Promise<Mounted> {
-  const backend = createMockBackend(scenario);
-  const workbench = await testWorkbench(scenario, backend, platform);
+  const fake = scripted(shells);
+  const workbench = await testWorkbench(fake, platform);
   const tabs = webgl
     ? new ExecTabs({
-        backend,
+        backend: fake,
         platform: workbench.platform,
         report: (error) => {
           workbench.report(error);
@@ -95,13 +137,6 @@ async function mounted(
       })
     : createExecTabs(workbench);
   registerExec(workbench, tabs, bareTabPaths(workbench));
-  await act(() =>
-    protect(backend, {
-      action: "setEnvironment",
-      context: "qa",
-      environment: "development",
-    }),
-  );
   await act(() => workbench.spaces.open("qa"));
   act(() => {
     workbench.spaces.select("qa");
@@ -111,7 +146,7 @@ async function mounted(
   return {
     workbench,
     tabs,
-    backend,
+    fake,
     start: (space, more = {}) =>
       workbench.commands.execute(
         "k8s.shell.open",
@@ -172,7 +207,7 @@ test("a shell asks which container when several run, the default first, and open
 });
 
 test("the container the pod names as its default comes first in the picker, the others in their order", async () => {
-  const { workbench, start } = await mounted("shellDefaultSecond");
+  const { workbench, start } = await mounted({ preferred: "istio-proxy" });
   const run = start("qa");
   await settle(4);
   const asking = workbench.quickAccess.session?.pick;
@@ -187,21 +222,21 @@ test("the container the pod names as its default comes first in the picker, the 
 });
 
 test("a cancelled picker opens no tab and plans nothing", async () => {
-  const { workbench, tabs, backend, start } = await mounted();
-  const invoke = vi.spyOn(backend, "invoke");
+  const { workbench, tabs, fake, start } = await mounted();
+  const seen = fake.calls.length;
   const run = start("qa");
   await settle(4);
   await pick(workbench);
   await run;
   expect(panelTabs()).toEqual([]);
   expect(tabs.list()).toEqual([]);
-  expect(invoke.mock.calls.map(([command]) => command)).toEqual([
+  expect(fake.calls.slice(seen).map(({ command }) => command)).toEqual([
     "shell_containers",
   ]);
 });
 
 test("a pod with one container opens at once, and an attach is its own tab", async () => {
-  const { tabs, open, workbench } = await mounted("shellOneContainer");
+  const { tabs, open, workbench } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   await open("qa", { ...ONE, kind: "attach" });
   expect(panelTabs()).toEqual([
@@ -215,7 +250,12 @@ test("a pod with one container opens at once, and an attach is its own tab", asy
 });
 
 test("a pod that runs nothing is reported in words and opens no tab", async () => {
-  const { workbench, open } = await mounted("shellOneContainer");
+  const { workbench, fake, open } = await mounted(ONE_CONTAINER);
+  fake.refuse(
+    "shell_containers",
+    "shell.pod-not-running",
+    "Pod batch-indexer-p30d69-rylld has finished",
+  );
   const report = vi.spyOn(workbench, "report");
   await open("qa", {
     name: "batch-indexer-p30d69-rylld",
@@ -228,7 +268,8 @@ test("a pod that runs nothing is reported in words and opens no tab", async () =
 });
 
 test("a read-only context refuses the plan, offers the unlock and opens no tab", async () => {
-  const { workbench, open } = await mounted("shellOneContainer");
+  const { workbench, fake, open } = await mounted(ONE_CONTAINER);
+  refusedInProduction(fake);
   const error = vi.spyOn(notify, "error");
   await act(() => workbench.spaces.open("prod-eu"));
   await open("prod-eu", ONE);
@@ -242,7 +283,10 @@ test("a read-only context refuses the plan, offers the unlock and opens no tab",
 });
 
 test("a guarded context asks to confirm a shell, and a cancel opens nothing", async () => {
-  const { workbench, tabs, start } = await mounted("shellOneContainer");
+  const { workbench, tabs, start } = await mounted({
+    ...ONE_CONTAINER,
+    friction: CONFIRM,
+  });
   await act(() => workbench.spaces.open("staging"));
   const first = start("staging", ONE);
   await settle(4);
@@ -270,7 +314,7 @@ test("a guarded context asks to confirm a shell, and a cancel opens nothing", as
 });
 
 test("a second shell on a container opens another tab", async () => {
-  const fresh = await mounted("shellOneContainer");
+  const fresh = await mounted(ONE_CONTAINER);
   await fresh.open("qa", ONE);
   await fresh.open("qa", ONE);
   expect(panelTabs()).toEqual([
@@ -280,8 +324,7 @@ test("a second shell on a container opens another tab", async () => {
 });
 
 test("two quick presses on a container make two tabs, and neither closes the other's session", async () => {
-  const { backend, start } = await mounted("shellOneContainer");
-  const invoke = vi.spyOn(backend, "invoke");
+  const { fake, start } = await mounted(ONE_CONTAINER);
   const first = start("qa", ONE);
   const second = start("qa", ONE);
   await settle(10);
@@ -291,11 +334,14 @@ test("two quick presses on a container make two tabs, and neither closes the oth
     execUri(RUNNING),
     execUri({ ...RUNNING, n: 2 }),
   ]);
-  expect(invoke.mock.calls.filter(([c]) => c === "shell_close")).toEqual([]);
+  expect(fake.requests("shell_close")).toEqual([]);
 });
 
 test("a cancelled plan frees its place for the next press", async () => {
-  const { workbench, start } = await mounted("shellOneContainer");
+  const { workbench, start } = await mounted({
+    ...ONE_CONTAINER,
+    friction: CONFIRM,
+  });
   await act(() => workbench.spaces.open("staging"));
   const first = start("staging", ONE);
   await settle(4);
@@ -316,7 +362,7 @@ test("a cancelled plan frees its place for the next press", async () => {
 });
 
 async function planAway() {
-  const mount = await mounted("shellOneContainer");
+  const mount = await mounted({ ...ONE_CONTAINER, friction: CONFIRM });
   const { workbench, start } = mount;
   await act(() => workbench.spaces.open("staging"));
   await act(() => workbench.spaces.open("prod-eu"));
@@ -353,8 +399,7 @@ test("a shell planned while another space shows opens when its space comes back"
 });
 
 test("a shell planned while another space shows ends, with its place freed, when the person goes to a third", async () => {
-  const { workbench, tabs, backend, uri } = await planAway();
-  const invoke = vi.spyOn(backend, "invoke");
+  const { workbench, tabs, fake, uri } = await planAway();
   act(() => {
     workbench.spaces.select("prod-eu");
   });
@@ -365,14 +410,15 @@ test("a shell planned while another space shows ends, with its place freed, when
   await settle(10);
   expect(panelTabs()).toEqual([]);
   expect(tabs.has(uri)).toBe(false);
-  expect(invoke.mock.calls.filter(([c]) => c === "shell_close")).toHaveLength(
-    1,
-  );
+  expect(fake.requests("shell_close")).toHaveLength(1);
   expect(screen.queryByText(/\d+ shells?$/)).toBeNull();
 });
 
 test("a restart that answers after the person left keeps the live terminal for the layout's tab, whichever space comes next", async () => {
-  const { workbench, tabs, backend } = await mounted("shellOneContainer");
+  const { workbench, tabs, fake } = await mounted({
+    ...ONE_CONTAINER,
+    friction: CONFIRM,
+  });
   await act(() => workbench.spaces.open("staging"));
   await act(() => workbench.spaces.open("prod-eu"));
   act(() => {
@@ -394,7 +440,6 @@ test("a restart that answers after the person left keeps the live terminal for t
     workbench.spaces.select("qa");
   });
   await settle(4);
-  const invoke = vi.spyOn(backend, "invoke");
   act(() => {
     workbench.operations.asking?.confirm(undefined);
   });
@@ -404,7 +449,7 @@ test("a restart that answers after the person left keeps the live terminal for t
   });
   await settle(10);
   expect(tabs.has(uri)).toBe(true);
-  expect(invoke.mock.calls.filter(([c]) => c === "shell_close")).toEqual([]);
+  expect(fake.requests("shell_close")).toEqual([]);
 
   act(() => {
     workbench.spaces.select("staging");
@@ -416,45 +461,41 @@ test("a restart that answers after the person left keeps the live terminal for t
 });
 
 test("a tab the layout restored says its shell ended when Twigo closed, runs nothing, and Start plans a shell", async () => {
-  const { workbench, backend } = await mounted("shellOneContainer");
-  const invoke = vi.spyOn(backend, "invoke");
-  const subscribe = vi.spyOn(backend, "subscribe");
+  const { workbench, fake } = await mounted(ONE_CONTAINER);
+  const seen = fake.calls.length;
   const uri = execUri(RUNNING);
   act(() => {
     workbench.editors.open(uri);
   });
   await settle(10);
   screen.getByText("This shell ended when Twigo closed");
-  const shells = (calls: readonly (readonly unknown[])[]) =>
-    calls
-      .map(([command]) => String(command))
+  const sent = () =>
+    fake.calls
+      .slice(seen)
+      .map(({ command }) => command)
       .filter((command) => /^(shell_|command_)/.test(command));
-  expect(shells(invoke.mock.calls)).toEqual([]);
-  expect(shells(subscribe.mock.calls)).toEqual([]);
+  expect(sent()).toEqual([]);
   expect(screen.getAllByText("Ended").length).toBeGreaterThan(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Start" }));
   await settle(10);
-  expect(invoke.mock.calls.map(([command]) => command)).toContain(
-    "command_plan",
-  );
-  expect(
-    invoke.mock.calls.find(([command]) => command === "command_plan")?.[1],
-  ).toEqual({
-    action: "shell",
-    target: {
-      space: "qa",
-      namespace: NAMESPACE,
-      pod: POD,
-      container: "api",
+  expect(fake.requests("command_plan")).toEqual([
+    {
+      action: "shell",
+      target: {
+        space: "qa",
+        namespace: NAMESPACE,
+        pod: POD,
+        container: "api",
+      },
+      kind: "shell",
     },
-    kind: "shell",
-  });
+  ]);
   expect(screen.queryByText("This shell ended when Twigo closed")).toBeNull();
 });
 
 test("an ending is worded in the tab's actions with Restart there", async () => {
-  const inline = await mounted("shellNoShell");
+  const inline = await mounted({ session: NO_SHELL });
   await inline.open("qa", ONE);
   await settle(10);
   screen.getByText("No shell");
@@ -463,7 +504,7 @@ test("an ending is worded in the tab's actions with Restart there", async () => 
 });
 
 test("Restart asks again and starts a new session in the same tab", async () => {
-  const { workbench, tabs, open } = await mounted("shellNoShell");
+  const { workbench, tabs, open } = await mounted({ session: NO_SHELL });
   await open("qa", ONE);
   const uri = execUri(RUNNING);
   const tab = tabs.get(uri);
@@ -476,7 +517,7 @@ test("Restart asks again and starts a new session in the same tab", async () => 
 });
 
 test("a shell that Twigo's own code stopped says so over the terminal, opens again with Reopen and reports with Report…", async () => {
-  const { workbench, tabs, open } = await mounted("shellPanicked");
+  const { workbench, tabs, open } = await mounted({ session: PANICKED });
   await open("qa", ONE);
   await settle(10);
   expect(screen.getByText("Twigo hit an internal error.")).toBeTruthy();
@@ -506,14 +547,16 @@ test("a shell that Twigo's own code stopped says so over the terminal, opens aga
 });
 
 test("a shell that failed for any other reason has no banner of Twigo's", async () => {
-  const { open } = await mounted("shellFailed");
+  const { open } = await mounted({ session: FORBIDDEN });
   await open("qa", ONE);
   await settle(10);
   expect(screen.queryByRole("button", { name: "Report…" })).toBeNull();
 });
 
 test("a tab closed while Restart waits for its plan stays closed, and the session the plan ends with is closed", async () => {
-  const { workbench, tabs, backend, open } = await mounted("shellNoShell");
+  const { workbench, tabs, fake, open } = await mounted({
+    session: NO_SHELL,
+  });
   await open("qa", ONE);
   const uri = execUri(RUNNING);
   const original = workbench.operations.run.bind(workbench.operations);
@@ -530,14 +573,6 @@ test("a tab closed while Restart waits for its plan stays closed, and the sessio
       return outcome;
     },
   );
-  const closed: unknown[] = [];
-  const invoke = backend.invoke.bind(backend);
-  vi.spyOn(backend, "invoke").mockImplementation(
-    (command: string, request: unknown) => {
-      if (command === "shell_close") closed.push(request);
-      return invoke(command as never, request as never);
-    },
-  );
   fireEvent.click(screen.getByRole("button", { name: "Restart Shell" }));
   await settle(4);
   act(() => {
@@ -550,18 +585,18 @@ test("a tab closed while Restart waits for its plan stays closed, and the sessio
   expect(panelTabs()).toEqual([]);
   expect(tabs.has(uri)).toBe(false);
   expect(sessions).toHaveLength(1);
-  expect(closed).toContain(sessions[0]);
+  expect(fake.requests("shell_close")).toContain(sessions[0]);
 });
 
 test("a shell that waits says so in the tab, with the cluster's sessions", async () => {
-  const { open } = await mounted("shellQueued");
+  const { open } = await mounted({ session: "queued" });
   await open("qa", ONE);
   screen.getByText("Waiting for a place among the cluster's 64 sessions.");
   screen.getByText("Queued");
 });
 
 test("the status bar lists open shells while there are any, to go to one or close it", async () => {
-  const { workbench, tabs, open } = await mounted("shellOneContainer");
+  const { workbench, tabs, open } = await mounted(ONE_CONTAINER);
   expect(screen.queryByText(/shells?$/)).toBeNull();
   await open("qa", ONE);
   await open("qa", ONE);
@@ -596,13 +631,13 @@ test("the status bar lists open shells while there are any, to go to one or clos
 });
 
 test("a shell that ended is not counted among the open ones", async () => {
-  const { open } = await mounted("shellNoShell");
+  const { open } = await mounted({ session: NO_SHELL });
   await open("qa", ONE);
   expect(screen.queryByText(/^\d+ shells?$/)).toBeNull();
 });
 
 test("a shell tab that opens takes the focus", async () => {
-  const { open } = await mounted("shellOneContainer");
+  const { open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   expect(document.activeElement).toBe(
     document.querySelector(".xterm-helper-textarea"),
@@ -610,7 +645,7 @@ test("a shell tab that opens takes the focus", async () => {
 });
 
 test("a panel shown again gives the focus to the active tab's terminal", async () => {
-  const { workbench, tabs, open } = await mounted("shellOneContainer");
+  const { workbench, tabs, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   await open("qa", ONE);
   const textarea = tabs.get(execUri({ ...RUNNING, n: 2 }))?.term.textarea;
@@ -632,7 +667,7 @@ test("a panel shown again gives the focus to the active tab's terminal", async (
 });
 
 test("a panel shown while quick access is open leaves the focus in it", async () => {
-  const { workbench, tabs, open } = await mounted("shellOneContainer");
+  const { workbench, tabs, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   act(() => {
     workbench.spaces.setPart("qa", "panel", { visible: false });
@@ -655,7 +690,7 @@ test("a panel shown while quick access is open leaves the focus in it", async ()
 });
 
 test("a panel shown with split groups gives the focus to the active group's tab only", async () => {
-  const { workbench, tabs, open } = await mounted("shellOneContainer");
+  const { workbench, tabs, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   await open("qa", ONE);
   const first = execUri(RUNNING);
@@ -685,7 +720,7 @@ test("a panel shown with split groups gives the focus to the active group's tab 
 });
 
 test("a space that comes back with a maximized panel gives the focus to its shell", async () => {
-  const { workbench, tabs, open } = await mounted("shellOneContainer");
+  const { workbench, tabs, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   act(() => {
     workbench.spaces.setPart("qa", "panel", { maximized: true });
@@ -703,7 +738,7 @@ test("a space that comes back with a maximized panel gives the focus to its shel
 });
 
 test("the terminal's keys never reach a list's bare ones", async () => {
-  const { workbench, open } = await mounted("shellOneContainer");
+  const { workbench, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   const textarea = document.querySelector<HTMLTextAreaElement>(
     ".xterm-helper-textarea",
@@ -746,7 +781,7 @@ const panelShown = (workbench: Workbench) =>
   workbench.spaces.state("qa").parts.panel.visible;
 
 test("a ⌘ binding stays the workbench's, and the second press of a chord goes to it, not to the shell", async () => {
-  const { workbench, backend, open } = await mounted("shellOneContainer");
+  const { workbench, fake, open } = await mounted(ONE_CONTAINER);
   const ran = vi.fn();
   workbench.commands.register({
     id: "test.chord",
@@ -759,8 +794,7 @@ test("a ⌘ binding stays the workbench's, and the second press of a chord goes 
   ]);
   await open("qa", ONE);
   const textarea = terminalOf();
-  const invoke = vi.spyOn(backend, "invoke");
-  const inputs = () => invoke.mock.calls.filter(([c]) => c === "shell_input");
+  const inputs = typed(fake);
 
   keydown(textarea, { key: "k", code: "KeyK", metaKey: true }, 75);
   expect(workbench.keybindings.pending).toHaveLength(1);
@@ -777,18 +811,15 @@ test("a ⌘ binding stays the workbench's, and the second press of a chord goes 
 });
 
 test("on Linux and Windows quick access, the command palette and the panel's toggle win over the shell, and every other Ctrl chord stays with it", async () => {
-  const { workbench, backend, open } = await mounted(
-    "shellOneContainer",
+  const { workbench, fake, open } = await mounted(
+    ONE_CONTAINER,
     undefined,
     "linux",
   );
   await open("qa", ONE);
   const textarea = terminalOf();
-  const invoke = vi.spyOn(backend, "invoke");
-  const inputs = () =>
-    invoke.mock.calls
-      .filter(([c]) => c === "shell_input")
-      .map(([, request]) => (request as { data: number[] }).data);
+  const sent = typed(fake);
+  const inputs = () => sent().map(({ data }) => data);
 
   keydown(textarea, { key: "p", code: "KeyP", ctrlKey: true }, 80);
   await settle(4);
@@ -822,25 +853,21 @@ test("on Linux and Windows quick access, the command palette and the panel's tog
 });
 
 test("a click on a shell's tab gives its terminal the focus, so the keys reach its session", async () => {
-  const { workbench, tabs, backend, open } = await mounted("shellOneContainer");
+  const { workbench, tabs, fake, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   await open("qa", ONE);
   const uris = [execUri(RUNNING), execUri({ ...RUNNING, n: 2 })] as const;
-  const invoke = vi.spyOn(backend, "invoke");
-  const inputs = () =>
-    invoke.mock.calls
-      .filter(([command]) => command === "shell_input")
-      .map(([, request]) => request as { id: number; data: number[] });
+  const first = typed(fake);
   for (const uri of uris) {
     act(() => {
       tabs.get(uri)?.term.input("x");
     });
     await settle(2);
   }
-  const [one, two] = inputs().map(({ id }) => id);
+  const [one, two] = first().map(({ id }) => id);
   expect(one).not.toBe(two);
   expect(workbench.editors.activeIn("panel")).toBe(uris[1]);
-  invoke.mockClear();
+  const inputs = typed(fake);
 
   click(tabElement(uris[0]));
   await settle(4);
@@ -852,27 +879,23 @@ test("a click on a shell's tab gives its terminal the focus, so the keys reach i
 });
 
 test("a click on the empty part of the tab strip leaves the shell that has the focus with it", async () => {
-  const { tabs, backend, open } = await mounted("shellOneContainer");
+  const { tabs, fake, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   await open("qa", ONE);
   const textarea = tabs.get(execUri({ ...RUNNING, n: 2 }))?.term.textarea;
   expect(document.activeElement).toBe(textarea);
-  const invoke = vi.spyOn(backend, "invoke");
+  const inputs = typed(fake);
 
   click(stripOf("panel"));
   await settle(4);
   expect(document.activeElement).toBe(textarea);
   ctrlC(document.activeElement ?? document.body);
   await settle(2);
-  expect(
-    invoke.mock.calls
-      .filter(([command]) => command === "shell_input")
-      .map(([, request]) => (request as { data: number[] }).data),
-  ).toEqual([[3]]);
+  expect(inputs().map(({ data }) => data)).toEqual([[3]]);
 });
 
 test("a tab that moves to another view keeps its terminal and its session", async () => {
-  const { workbench, tabs, backend, open } = await mounted("shellOneContainer");
+  const { workbench, tabs, fake, open } = await mounted(ONE_CONTAINER);
   await open("qa", ONE);
   await open("qa", ONE);
   const uri = execUri({ ...RUNNING, n: 2 });
@@ -881,8 +904,7 @@ test("a tab that moves to another view keeps its terminal and its session", asyn
   const groups = () =>
     document.querySelectorAll('[aria-label="Panel"] .dv-groupview');
   expect(groups()).toHaveLength(1);
-  const subscribe = vi.spyOn(backend, "subscribe");
-  const invoke = vi.spyOn(backend, "invoke");
+  const seen = fake.calls.length;
   act(() => {
     workbench.editors.moveActive("right", "panel");
   });
@@ -900,8 +922,10 @@ test("a tab that moves to another view keeps its terminal and its session", asyn
   expect(tabs.get(uri)).toBe(tab);
   expect(tab?.host).toBe(host);
   expect(host?.isConnected).toBe(true);
-  expect(subscribe).not.toHaveBeenCalled();
-  expect(invoke.mock.calls.filter(([c]) => c === "shell_close")).toEqual([]);
+  expect(fake.calls.slice(seen).map(({ command }) => command)).not.toContain(
+    "shell_open",
+  );
+  expect(fake.requests("shell_close")).toEqual([]);
 });
 
 test("a hidden panel or a tab behind another holds no WebGL, and showing it loads one", async () => {
@@ -917,7 +941,7 @@ test("a hidden panel or a tab behind another holds no WebGL, and showing it load
       onContextLoss: () => ({ dispose: () => undefined }),
     };
   };
-  const { workbench, tabs, open } = await mounted("shellOneContainer", webgl);
+  const { workbench, tabs, open } = await mounted(ONE_CONTAINER, webgl);
   await open("qa", ONE);
   const first = tabs.get(execUri(RUNNING));
   expect(first?.renderer).toBe("webgl");
@@ -941,26 +965,41 @@ test("a hidden panel or a tab behind another holds no WebGL, and showing it load
 });
 
 async function kubeMounted(space = "qa") {
-  const workbench = await testWorkbench("shellOneContainer");
-  registerKube(workbench);
+  const fake = scripted(ONE_CONTAINER);
+  const workbench = await mountKube(fake);
   await act(() => workbench.spaces.open(space));
   act(() => {
     workbench.spaces.select(space);
   });
-  render(<WorkbenchView workbench={workbench} />);
   await settle();
-  return workbench;
+  return { workbench, fake };
+}
+
+async function objectOpen(
+  { workbench, fake }: Awaited<ReturnType<typeof kubeMounted>>,
+  uri: string,
+  kind: keyof typeof OBJECTS,
+) {
+  act(() => {
+    workbench.editors.open(uri);
+  });
+  await settle(10);
+  const { overview, manifest } = OBJECTS[kind];
+  act(() => {
+    fake.stream("object_open").push(objectBatch({ overview, manifest }));
+  });
+  await settle(10);
 }
 
 test("a pod's editor offers Shell in its title, and a deployment's does not", async () => {
-  const workbench = await kubeMounted();
+  const mount = await kubeMounted();
+  const { workbench } = mount;
   const execute = vi.spyOn(workbench.commands, "execute");
-  act(() => {
-    workbench.editors.open(
-      objectUri({ space: "qa", gvr: PODS, namespace: NAMESPACE, name: POD }),
-    );
-  });
-  await settle(10);
+  await objectOpen(
+    mount,
+    objectUri({ space: "qa", gvr: PODS, namespace: NAMESPACE, name: POD }),
+    "pod",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Shell" }));
   await settle(10);
   expect(execute).toHaveBeenCalledWith(
@@ -976,34 +1015,33 @@ test("a pod's editor offers Shell in its title, and a deployment's does not", as
   cleanup();
 
   const other = await kubeMounted();
-  act(() => {
-    other.editors.open(
-      objectUri({
-        space: "qa",
-        gvr: { group: "apps", version: "v1", resource: "deployments" },
-        namespace: NAMESPACE,
-        name: "auth-api",
-      }),
-    );
-  });
-  await settle(10);
+  await objectOpen(
+    other,
+    objectUri({
+      space: "qa",
+      gvr: { group: "apps", version: "v1", resource: "deployments" },
+      namespace: NAMESPACE,
+      name: "auth-api",
+    }),
+    "deployment",
+  );
   expect(screen.queryByRole("button", { name: "Shell" })).toBeNull();
 });
 
 test("on a read-only context a pod's editor draws its Shell with the lock, saying why, and its press still reaches the gate", async () => {
-  const workbench = await kubeMounted("prod-eu");
+  const mount = await kubeMounted("prod-eu");
+  refusedInProduction(mount.fake);
   const error = vi.spyOn(notify, "error");
-  act(() => {
-    workbench.editors.open(
-      objectUri({
-        space: "prod-eu",
-        gvr: PODS,
-        namespace: NAMESPACE,
-        name: FIRST["prod-eu"] ?? "",
-      }),
-    );
-  });
-  await settle(10);
+  await objectOpen(
+    mount,
+    objectUri({
+      space: "prod-eu",
+      gvr: PODS,
+      namespace: NAMESPACE,
+      name: FIRST["prod-eu"] ?? "",
+    }),
+    "pod",
+  );
   const shell = screen.getByRole("button", { name: "Shell" });
   act(() => {
     shell.focus();

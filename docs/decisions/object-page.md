@@ -81,5 +81,5 @@ The driver is in no commit.
 - The contract: `Header`, `Section.summary`, `tone` and `fold`, `Field.default`, `Condition.explained`, `EventList.listed` and `Value::Spans` in [`crates/twigo-ipc/src/object.rs`](../../crates/twigo-ipc/src/object.rs).
 - The core: the kinds' layouts, summaries, findings, sentences and vitals in [`crates/twigo-describe/src`](../../crates/twigo-describe/src), `layout.rs` for the order, tones and folds, `header.rs` for the owner and the sentence.
 - The page: [`packages/kube/src/object`](../../packages/kube/src/object), and [`Details.tsx`](../../packages/kube/src/Details.tsx) for the inspector: `Overview.tsx`, `outline.ts` and `overviewStates.ts` for folds, `pageFilter.ts` and `pageStates.ts` for the filter and the place, `HeaderLines.tsx`, `Vitals.tsx`, `verdict.ts`, `ObjectEditor.tsx` and `pageStage.ts`.
-- The mock, which stands in for the core: [`packages/protocol/src/mock`](../../packages/protocol/src/mock), `header.ts`, `sections.ts`, `pods.ts`, `jobs.ts` and `objects.ts`, with `objects.json` written by the core's `overviews` test.
+- The fixture the webview's tests read: [`objects.json`](../../packages/protocol/src/testing/fixtures/objects.json), written by the core's `overviews` test.
 - The rule [`.claude/rules/object-page.md`](../../.claude/rules/object-page.md) holds it for work in these files.

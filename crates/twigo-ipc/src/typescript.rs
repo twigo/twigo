@@ -4,26 +4,13 @@ use std::fmt::Write;
 
 use ts_rs::{Config, TS, TypeVisitor};
 
-use crate::command::{
-    AccessReview, ApplyPreview, ApprovalAnswerSend, ApprovalsWatch, ClusterVersionGet, Command,
-    CommandCancel, CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextSignIn,
-    ContextSignInCancel, ContextsWatch, DiagnosticsLog, ExecReviewGet, ExecTrust, ForwardPortsGet,
-    ForwardRemove, ForwardResume, ForwardStart, ForwardStop, ForwardsWatch, HelmCompare,
-    HelmListSubscribe, HelmReleaseAck, HelmReleaseClose, HelmReleaseOpen, HelmReleaseSetView,
-    KeyboardLayoutWatch, KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck, ListQueryOnce,
-    ListSetView, ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet, LogReveal, LogsAck,
-    LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, NamespacesList,
-    ObjectAck, ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, PageIdGet, ProblemsWatch,
-    ReportOpenIssue, ReportProblem, ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge,
-    ShellClose, ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen,
-    ShellSendInput, ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate,
-    UrlOpen,
-};
+use crate::command::Command;
 use crate::{ErrorCode, PageId, SEND_HEADER, ShellEvent};
 
 /// The TypeScript module of `packages/protocol`: every type the commands
-/// reach, the `Commands` table that types its invoke client, and the names of
-/// the headers that name a command's page and its number in the page.
+/// reach, the `Commands` table that types its clients, and what Tauri's
+/// client names outside it: the command that asks for the page's id, and the
+/// headers that name a command's page and its number in the page.
 pub fn typescript() -> String {
     let mut module = Module {
         cfg: Config::new().with_large_int("number"),
@@ -31,80 +18,9 @@ pub fn typescript() -> String {
         declarations: BTreeMap::new(),
         commands: String::new(),
     };
-    module.command::<PageIdGet>();
-    module.command::<SpacesList>();
-    module.command::<ContextsWatch>();
-    module.command::<ContextRelock>();
-    module.command::<CommandPlan>();
-    module.command::<CommandExecute>();
-    module.command::<CommandCancel>();
-    module.command::<AccessReview>();
-    module.command::<ApplyPreview>();
-    module.command::<SpaceOpen>();
-    module.command::<ResourcesWatch>();
-    module.command::<NamespacesList>();
-    module.command::<ClusterVersionGet>();
-    module.command::<ListSubscribe>();
-    module.command::<ListQueryOnce>();
-    module.command::<ListSetWindow>();
-    module.command::<ListSetView>();
-    module.command::<ListAck>();
-    module.command::<ListUnsubscribe>();
-    module.command::<ObjectOpen>();
-    module.command::<ObjectSetParts>();
-    module.command::<ObjectAck>();
-    module.command::<ObjectValues>();
-    module.command::<ObjectClose>();
-    module.command::<HelmListSubscribe>();
-    module.command::<HelmReleaseOpen>();
-    module.command::<HelmReleaseSetView>();
-    module.command::<HelmReleaseAck>();
-    module.command::<HelmReleaseClose>();
-    module.command::<HelmCompare>();
-    module.command::<SchemaGet>();
-    module.command::<ShellContainersGet>();
-    module.command::<ShellOpen>();
+    commands(&mut module);
     module.visit::<ShellEvent>();
-    module.command::<ShellSendInput>();
-    module.command::<ShellSetSize>();
-    module.command::<ShellAcknowledge>();
-    module.command::<ShellClose>();
-    module.command::<TerminalCreate>();
-    module.command::<KubeconfigOffersWatch>();
-    module.command::<KubeconfigOfferAnswerSend>();
-    module.command::<ForwardPortsGet>();
-    module.command::<ForwardStart>();
-    module.command::<ForwardStop>();
-    module.command::<ForwardResume>();
-    module.command::<ForwardRemove>();
-    module.command::<ForwardsWatch>();
-    module.command::<LogsOpen>();
-    module.command::<LogsSetSource>();
-    module.command::<LogsSetView>();
-    module.command::<LogsSetWindow>();
-    module.command::<LogsAck>();
-    module.command::<LogsDownload>();
-    module.command::<LogsClose>();
-    module.command::<KeyboardLayoutWatch>();
-    module.command::<StateLoad>();
-    module.command::<StateSet>();
-    module.command::<ProblemsWatch>();
-    module.command::<ShellEnvironmentWatch>();
-    module.command::<ShellEnvironmentRetry>();
-    module.command::<ContextAuthWatch>();
-    module.command::<ContextSignIn>();
-    module.command::<ContextSignInCancel>();
-    module.command::<ExecReviewGet>();
-    module.command::<ExecTrust>();
-    module.command::<ApprovalsWatch>();
-    module.command::<ApprovalAnswerSend>();
-    module.command::<UrlOpen>();
-    module.command::<DiagnosticsLog>();
-    module.command::<LogReveal>();
-    module.command::<LogLevelSet>();
-    module.command::<ReportProblem>();
-    module.command::<ReportOpenIssue>();
-    module.command::<ReportSave>();
+    module.visit::<PageId>();
 
     let mut out = String::from(
         "// Generated from crates/twigo-ipc: TWIGO_UPDATE_TYPESCRIPT=1 cargo test -p twigo-ipc --test ipc typescript\n",
@@ -117,6 +33,12 @@ pub fn typescript() -> String {
     out.push_str("\nexport type Commands = {\n");
     out.push_str(&module.commands);
     out.push_str("};\n");
+    writeln!(
+        out,
+        "\nexport const PAGE_ID_COMMAND = {};",
+        serde_json::to_string(PageId::COMMAND).expect("a name serializes")
+    )
+    .expect("writing to a String cannot fail");
     writeln!(
         out,
         "\nexport const PAGE_HEADER = {};",
@@ -132,7 +54,7 @@ pub fn typescript() -> String {
     out
 }
 
-/// The kind of every error code, as the table the mock reads beside the
+/// The kind of every error code, as the table the webview reads beside the
 /// generated module, so that it cannot disagree with `ErrorCode::kind`.
 pub fn error_kinds() -> String {
     let mut out = String::from(
@@ -150,6 +72,16 @@ pub fn error_kinds() -> String {
     out.push_str("};\n");
     out
 }
+
+macro_rules! declare {
+    ($($command:ty),* $(,)?) => {
+        fn commands(module: &mut Module) {
+            $(module.command::<$command>();)*
+        }
+    };
+}
+
+crate::commands!(declare);
 
 struct Module {
     cfg: Config,

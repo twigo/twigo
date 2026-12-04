@@ -7,6 +7,8 @@ import { beforeAll, expect, test, vi } from "vitest";
 const PURIFY =
   /\.version\s*=\s*["'`]([\d.]+)["'`]\s*[,;]\s*[\w$]+\.removed\s*=\s*\[\]/g;
 
+const SOCKET_PROTOCOLS = /["'`]twigo["'`]\s*,\s*[`"']token\./;
+
 const versions = (code: string) =>
   [...code.matchAll(PURIFY)].map(([, version]) => version);
 
@@ -29,13 +31,14 @@ beforeAll(async () => {
   }
 }, 60_000);
 
-test("the release bundle holds no mock backend", () => {
+test("the release bundle holds no development transport", () => {
   expect(chunks.length).toBeGreaterThan(0);
   expect(chunks.map((chunk) => chunk.fileName)).not.toContainEqual(
-    expect.stringMatching(/mock/),
+    expect.stringMatching(/socket|developmentHost/),
   );
   for (const { code } of chunks) {
-    expect(code).not.toContain("MOCK_SCENARIOS");
+    expect(code).not.toContain("virtual:twigo-host");
+    expect(code).not.toMatch(SOCKET_PROTOCOLS);
     expect(code).not.toContain("jsxDEV");
   }
 });

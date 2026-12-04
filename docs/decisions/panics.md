@@ -19,9 +19,9 @@ Decided 2026-11-21.
   A hub upstream that panicked ends `Failed`, which the hub's existing path for an ended upstream starts for the next list, and a store that a panic under its lock poisoned is emptied and cleared before that relist.
 - **A plan** whose run panics ends `Failed` with `internal.panic`, with an `ended` line of the outcome `failed` in the audit log and its bus entry and undo freed.
   It is never retried, since a write must not go out twice.
-- **A command**: an async one runs through `contained()` and answers `internal.panic`.
-  The invoke handler runs under `catch_unwind`, and a panic of a sync command takes the fatal path.
-  The panic is caught around the generated handler, not through the fields of Tauri's `Invoke`, which Tauri marks as not stable.
+- **A command**: one that answers later runs under `twigo_panic::contain` in the command table and answers `internal.panic`.
+  The invoke handler runs under `catch_unwind`, and a panic of one that answers now takes the fatal path.
+  The panic is caught around the whole handler, which reads the fields of Tauri's `Invoke`: Tauri marks the struct as not stable, and no other way hands a handler of its own the message and the resolver, so a change of it fails the build.
 - **The fatal path** writes the log, ends every unlock at once (the audit log's `relocked` line says `fatal`), rechecks every forward against its mode and closes every forward where that recheck panics (`Core::fail_closed`), then shows a native dialog through `tauri-plugin-dialog` that says Twigo must restart, with Restart and Quit; either answer leaves a line in the log and writes the state, and Restart calls `AppHandle::request_restart`.
   It is native because the webview may be what the panic broke.
   It is a sheet on Twigo's focused window, or its main one, given as the dialog's parent; where no window is left the fatal path writes the state and shows nothing, and the exit under way goes on.
@@ -35,7 +35,7 @@ Decided 2026-11-21.
   A reason that starts `left to tokio (ARCHITECTURE 2.1):` names a task or thread that section leaves bare.
   One that starts `uncontained:` names a task or thread of an item or a duty that it does not leave bare, whose panic only the log shows, and which stays as it is until a change gives it an end.
   The lint does not see a `JoinSet`'s tasks, which the set joins by `join_next`, nor `hyper_util`'s `TokioExecutor`, which spawns inside hyper.
-  What review still holds is that an async command runs through `contained()` and that no `.expect("… does not panic")` stands in for `twigo_panic::joined` or `blocking`.
+  What review still holds is that no `.expect("… does not panic")` stands in for `twigo_panic::joined` or `blocking`.
 - One seam, behind the `inject` feature of `twigo-panic`: a name armed with `inject::arm` makes the supervisor's duty, `contain`'s item or a few other sites of that name panic.
   An arm counts in the runtime it was made in, and a thread checks it in the runtime that started it, so the tests of one process, each on a runtime of its own, never spend each other's arms; an arm made outside any runtime counts everywhere, as the check build's, where `TWIGO_PANIC=<name>` arms it each time.
   A release build never has the feature.

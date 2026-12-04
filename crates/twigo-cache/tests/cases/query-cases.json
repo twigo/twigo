@@ -1,0 +1,2168 @@
+{
+  "about": "What Rust's query view (crates/twigo-cache/tests/cache/query_cases.rs) does with a list's rows: it sorts, filters, counts, groups and windows them (ARCHITECTURE 3.4). The dialect of the filter's text, which the webview's parseText reads too, is held by packages/protocol/src/text-cases.json; the cases here hold which cells a text is matched against. Rows hold the server's cells, null in Age columns, and the time the server printed them in `received`, the epoch when a row has none, which the durations of a column that says `printsDuration` count back from, as the core's Table decoder says of a pod's Restarts, a CronJob's Last Schedule, an event's Last Seen and First Seen, and a date column; each list's rows pass through its namespaces first, as the hub's upstreams do. A case's query lists only what it sets; ids are in the window's order, and the window indexes the rows of the groups not collapsed; a case that sets groupBy expects its groups, none without `groups`; and a case that expects `refused` expects the query refused with that error kind. The CPU and Memory columns of the pods and nodes lists are of kind cpu and memory, whose cells are integers of nanocores and bytes, or null for a row without a sample: Rust joins them from its poller's samples, before the Age column, and a metric is sorted by, with rows without a value last in both directions, and never matched by the text filter, counted, grouped or valued.",
+  "context": "kind-test",
+  "lists": [
+    {
+      "name": "pods",
+      "namespaced": true,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Ready",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Status",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Restarts",
+          "kind": "string",
+          "priority": 0,
+          "printsDuration": true
+        },
+        {
+          "name": "CPU",
+          "kind": "cpu",
+          "priority": 0
+        },
+        {
+          "name": "Memory",
+          "kind": "memory",
+          "priority": 0
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        },
+        {
+          "name": "IP",
+          "kind": "string",
+          "priority": 1
+        }
+      ],
+      "rows": [
+        {
+          "namespace": "alpha",
+          "name": "web-1",
+          "created": "2026-11-01T10:00:00Z",
+          "labels": {
+            "app": "web",
+            "tier": "front"
+          },
+          "cells": [
+            "web-1",
+            "1/1",
+            "Running",
+            "0",
+            50172044,
+            208896,
+            null,
+            "10.0.0.1"
+          ],
+          "owners": [
+            {
+              "uid": "rs-a",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "alpha",
+          "name": "web-2",
+          "created": "2026-11-01T11:00:00Z",
+          "labels": {
+            "app": "web",
+            "tier": "front",
+            "canary": "true"
+          },
+          "cells": [
+            "web-2",
+            "0/1",
+            "CrashLoopBackOff",
+            "12 (5m ago)",
+            null,
+            null,
+            null,
+            "10.0.0.2"
+          ],
+          "owners": [
+            {
+              "uid": "rs-a",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "alpha",
+          "name": "web-10",
+          "created": "2026-10-30T09:00:00Z",
+          "received": "2026-11-16T13:30:00Z",
+          "labels": {
+            "app": "web",
+            "tier": "front"
+          },
+          "cells": [
+            "web-10",
+            "1/2",
+            "Running",
+            "3 (1h ago)",
+            1500000,
+            41943040,
+            null,
+            "10.0.0.3"
+          ],
+          "owners": [
+            {
+              "uid": "rs-b",
+              "controller": true
+            }
+          ]
+        },
+        {
+          "namespace": "alpha",
+          "name": "db-1",
+          "created": "2026-10-01T00:00:00Z",
+          "received": "2026-11-16T12:00:00Z",
+          "labels": {
+            "app": "db",
+            "tier": "back",
+            "gen": "3"
+          },
+          "cells": [
+            "db-1",
+            "2/2",
+            "Running",
+            "3 (5m ago)",
+            250000000,
+            41943040,
+            null,
+            "10.0.1.1"
+          ],
+          "owners": [
+            {
+              "uid": "rs-a",
+              "controller": false
+            }
+          ]
+        },
+        {
+          "namespace": "beta",
+          "name": "web-09",
+          "created": "2026-11-02T08:00:00Z",
+          "labels": {
+            "app": "web"
+          },
+          "cells": [
+            "web-09",
+            "1/1",
+            "Pending",
+            "0",
+            null,
+            null,
+            null,
+            "10.0.2.1"
+          ]
+        },
+        {
+          "namespace": "beta",
+          "name": "Web-3",
+          "created": "2026-11-02T09:00:00Z",
+          "labels": {
+            "app": "web",
+            "gen": "1"
+          },
+          "cells": [
+            "Web-3",
+            "1/1",
+            "Running",
+            "1 (45s ago)",
+            0,
+            1048576,
+            null,
+            "10.0.2.2"
+          ]
+        },
+        {
+          "namespace": "beta",
+          "name": "api-1",
+          "created": "2026-11-02T07:00:00Z",
+          "labels": {
+            "app": "api",
+            "tier": "back"
+          },
+          "cells": [
+            "api-1",
+            "0/0",
+            "Error",
+            "0",
+            1500000,
+            2569932800,
+            null,
+            "10.0.2.3"
+          ]
+        },
+        {
+          "namespace": "beta",
+          "name": "api-2",
+          "created": "2026-10-15T00:00:00Z",
+          "labels": {},
+          "cells": [
+            "api-2",
+            "0/3",
+            "Completed",
+            "2",
+            250000000,
+            1048576,
+            null,
+            "10.0.2.4"
+          ]
+        }
+      ],
+      "cases": [
+        {
+          "name": "owners keep the rows their uids control",
+          "query": {
+            "owners": ["rs-a", "rs-b"]
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": [
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-2",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "an owner that is no controller keeps nothing",
+          "query": {
+            "owners": ["rs-a"],
+            "namespaces": ["alpha"],
+            "text": "db"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "no owners keep no rows",
+          "query": {
+            "owners": []
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "by Name in natural order, with Namespace after Name",
+          "query": {},
+          "window": [0, 50],
+          "expect": {
+            "columns": [
+              "Name",
+              "Namespace",
+              "Ready",
+              "Status",
+              "Restarts",
+              "CPU",
+              "Memory",
+              "Age",
+              "IP"
+            ],
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-2",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "Restarts by count, then by the moment of the last restart, the latest first",
+          "query": {
+            "sort": {
+              "column": "Restarts",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/alpha/web-1",
+              "kind-test/beta/api-1",
+              "kind-test/beta/web-09",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/web-10",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-2"
+            ]
+          }
+        },
+        {
+          "name": "descending keeps ties in id order",
+          "query": {
+            "sort": {
+              "column": "Restarts",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/alpha/web-2",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-10",
+              "kind-test/beta/api-2",
+              "kind-test/beta/Web-3",
+              "kind-test/alpha/web-1",
+              "kind-test/beta/api-1",
+              "kind-test/beta/web-09"
+            ]
+          }
+        },
+        {
+          "name": "the filter never reads the age that Restarts printed",
+          "query": {
+            "text": "5m"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "the filter reads the count of Restarts",
+          "query": {
+            "text": "12"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/alpha/web-2"]
+          }
+        },
+        {
+          "name": "Ready by its fraction, then its total, 0/0 as whole",
+          "query": {
+            "sort": {
+              "column": "Ready",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/alpha/web-2",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/web-10",
+              "kind-test/beta/api-1",
+              "kind-test/alpha/web-1",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09",
+              "kind-test/alpha/db-1"
+            ]
+          }
+        },
+        {
+          "name": "Age from the creation time, youngest first",
+          "query": {
+            "sort": {
+              "column": "Age",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09",
+              "kind-test/beta/api-1",
+              "kind-test/alpha/web-2",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-10",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/db-1"
+            ]
+          }
+        },
+        {
+          "name": "by the Namespace column Rust adds",
+          "query": {
+            "sort": {
+              "column": "Namespace",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/api-2",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-2",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "Status as text in natural order",
+          "query": {
+            "sort": {
+              "column": "Status",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-2",
+              "kind-test/alpha/web-2",
+              "kind-test/beta/api-1",
+              "kind-test/beta/web-09",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-10",
+              "kind-test/beta/Web-3"
+            ]
+          }
+        },
+        {
+          "name": "a sort by a column the list lacks sorts by Name",
+          "query": {
+            "sort": {
+              "column": "Nominated Node",
+              "descending": true
+            }
+          },
+          "window": [0, 3],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/db-1"
+            ]
+          }
+        },
+        {
+          "name": "the filter skips columns of a higher priority",
+          "query": {
+            "text": "10.0.2"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "the filter reads a column the user shows",
+          "query": {
+            "text": "10.0.2",
+            "columns": {
+              "IP": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/api-2",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09"
+            ]
+          }
+        },
+        {
+          "name": "the filter skips a column the user hides, but never Name",
+          "query": {
+            "text": "web",
+            "columns": {
+              "Name": false,
+              "Status": false
+            }
+          },
+          "window": [0, 2],
+          "expect": {
+            "total": 5,
+            "ids": ["kind-test/alpha/web-1", "kind-test/alpha/web-2"]
+          }
+        },
+        {
+          "name": "the filter reads the Namespace column",
+          "query": {
+            "text": "alpha"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-2",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "name only reads Name, not Ready or Restarts, whose text holds the same digit",
+          "query": {
+            "text": "1",
+            "nameOnly": true
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "name only holds against a column the user shows",
+          "query": {
+            "text": "10.0.2",
+            "nameOnly": true,
+            "columns": {
+              "IP": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "under one namespace there is no Namespace column to match",
+          "query": {
+            "namespaces": ["alpha"],
+            "text": "alpha"
+          },
+          "window": [0, 50],
+          "expect": {
+            "columns": [
+              "Name",
+              "Ready",
+              "Status",
+              "Restarts",
+              "CPU",
+              "Memory",
+              "Age",
+              "IP"
+            ],
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "namespaces",
+          "query": {
+            "namespaces": ["beta", "gamma"]
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/api-2",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09"
+            ]
+          }
+        },
+        {
+          "name": "a label equality",
+          "query": {
+            "labelSelector": "app=web"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 5,
+            "ids": [
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-2",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "a label set and an absent label",
+          "query": {
+            "labelSelector": "tier in (front, back),!canary"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "notin keeps rows without the label",
+          "query": {
+            "labelSelector": "tier notin (front)"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 5,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/db-1",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09"
+            ]
+          }
+        },
+        {
+          "name": "a label compared as an integer",
+          "query": {
+            "labelSelector": "gen>2"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/alpha/db-1"]
+          }
+        },
+        {
+          "name": "counts take every match before values drop rows",
+          "query": {
+            "countBy": "Status",
+            "values": {
+              "column": "Status",
+              "values": ["Error", "CrashLoopBackOff"]
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/beta/api-1", "kind-test/alpha/web-2"],
+            "counts": [
+              {
+                "value": "Running",
+                "count": 4
+              },
+              {
+                "value": "Completed",
+                "count": 1
+              },
+              {
+                "value": "CrashLoopBackOff",
+                "count": 1
+              },
+              {
+                "value": "Error",
+                "count": 1
+              },
+              {
+                "value": "Pending",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "name": "counts come after the text and the labels",
+          "query": {
+            "countBy": "Status",
+            "text": "web",
+            "labelSelector": "tier"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": [
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-2",
+              "kind-test/alpha/web-10"
+            ],
+            "counts": [
+              {
+                "value": "Running",
+                "count": 2
+              },
+              {
+                "value": "CrashLoopBackOff",
+                "count": 1
+              }
+            ]
+          }
+        },
+        {
+          "name": "a count or values for a column the list lacks do nothing",
+          "query": {
+            "countBy": "Phase",
+            "values": {
+              "column": "Phase",
+              "values": ["Failed"]
+            }
+          },
+          "window": [0, 1],
+          "expect": {
+            "total": 8,
+            "ids": ["kind-test/beta/api-1"],
+            "counts": []
+          }
+        },
+        {
+          "name": "groups follow the natural order of their text, not the sort's keys",
+          "query": {
+            "groupBy": {
+              "column": "Restarts",
+              "collapsed": []
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/alpha/web-1",
+              "kind-test/beta/web-09",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/web-10",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-2"
+            ],
+            "groups": [
+              {
+                "value": "0",
+                "rows": 3,
+                "counts": []
+              },
+              {
+                "value": "1 (45s ago)",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "2",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "3 (1h ago)",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "3 (5m ago)",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "12 (5m ago)",
+                "rows": 1,
+                "counts": []
+              }
+            ]
+          }
+        },
+        {
+          "name": "a collapsed group counts in the total, the counts and its rows, but not in the window",
+          "query": {
+            "groupBy": {
+              "column": "Namespace",
+              "collapsed": ["alpha", "gamma"]
+            },
+            "countBy": "Status"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/api-2",
+              "kind-test/beta/Web-3",
+              "kind-test/beta/web-09"
+            ],
+            "counts": [
+              {
+                "value": "Running",
+                "count": 4
+              },
+              {
+                "value": "Completed",
+                "count": 1
+              },
+              {
+                "value": "CrashLoopBackOff",
+                "count": 1
+              },
+              {
+                "value": "Error",
+                "count": 1
+              },
+              {
+                "value": "Pending",
+                "count": 1
+              }
+            ],
+            "groups": [
+              {
+                "value": "alpha",
+                "rows": 4,
+                "counts": [
+                  {
+                    "value": "Running",
+                    "count": 3
+                  },
+                  {
+                    "value": "CrashLoopBackOff",
+                    "count": 1
+                  }
+                ]
+              },
+              {
+                "value": "beta",
+                "rows": 4,
+                "counts": [
+                  {
+                    "value": "Completed",
+                    "count": 1
+                  },
+                  {
+                    "value": "Error",
+                    "count": 1
+                  },
+                  {
+                    "value": "Pending",
+                    "count": 1
+                  },
+                  {
+                    "value": "Running",
+                    "count": 1
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "the window indexes the rows of the groups not collapsed",
+          "query": {
+            "groupBy": {
+              "column": "Status",
+              "collapsed": ["CrashLoopBackOff"]
+            }
+          },
+          "window": [1, 4],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/beta/web-09",
+              "kind-test/alpha/db-1"
+            ],
+            "groups": [
+              {
+                "value": "Completed",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "CrashLoopBackOff",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "Error",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "Pending",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "Running",
+                "rows": 4,
+                "counts": []
+              }
+            ]
+          }
+        },
+        {
+          "name": "values empty a group, which goes, while the counts keep every row",
+          "query": {
+            "groupBy": {
+              "column": "Namespace",
+              "collapsed": []
+            },
+            "countBy": "Status",
+            "values": {
+              "column": "Status",
+              "values": ["Error"]
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/beta/api-1"],
+            "counts": [
+              {
+                "value": "Running",
+                "count": 4
+              },
+              {
+                "value": "Completed",
+                "count": 1
+              },
+              {
+                "value": "CrashLoopBackOff",
+                "count": 1
+              },
+              {
+                "value": "Error",
+                "count": 1
+              },
+              {
+                "value": "Pending",
+                "count": 1
+              }
+            ],
+            "groups": [
+              {
+                "value": "beta",
+                "rows": 1,
+                "counts": [
+                  {
+                    "value": "Completed",
+                    "count": 1
+                  },
+                  {
+                    "value": "Error",
+                    "count": 1
+                  },
+                  {
+                    "value": "Pending",
+                    "count": 1
+                  },
+                  {
+                    "value": "Running",
+                    "count": 1
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "a group column the list lacks groups nothing, and collapses nothing",
+          "query": {
+            "groupBy": {
+              "column": "Phase",
+              "collapsed": [""]
+            }
+          },
+          "window": [0, 2],
+          "expect": {
+            "total": 8,
+            "ids": ["kind-test/beta/api-1", "kind-test/beta/api-2"]
+          }
+        },
+        {
+          "name": "under one namespace there is no Namespace column to group by",
+          "query": {
+            "namespaces": ["alpha"],
+            "groupBy": {
+              "column": "Namespace",
+              "collapsed": []
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-2",
+              "kind-test/alpha/web-10"
+            ]
+          }
+        },
+        {
+          "name": "a window in the middle",
+          "query": {},
+          "window": [2, 4],
+          "expect": {
+            "total": 8,
+            "ids": ["kind-test/alpha/db-1", "kind-test/alpha/web-1"]
+          }
+        },
+        {
+          "name": "a window past the end",
+          "query": {},
+          "window": [7, 20],
+          "expect": {
+            "total": 8,
+            "ids": ["kind-test/alpha/web-10"]
+          }
+        },
+        {
+          "name": "a window after every row",
+          "query": {},
+          "window": [10, 20],
+          "expect": {
+            "total": 8,
+            "ids": []
+          }
+        },
+        {
+          "name": "a namespace named twice is one namespace",
+          "query": {
+            "namespaces": ["alpha", "alpha"]
+          },
+          "window": [0, 1],
+          "expect": {
+            "columns": [
+              "Name",
+              "Ready",
+              "Status",
+              "Restarts",
+              "CPU",
+              "Memory",
+              "Age",
+              "IP"
+            ],
+            "total": 4,
+            "ids": ["kind-test/alpha/db-1"]
+          }
+        },
+        {
+          "name": "a closed regex that does not parse is refused",
+          "query": {
+            "text": "/web-(/"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput",
+            "code": "filter.invalid-regex"
+          }
+        },
+        {
+          "name": "a selector apimachinery refuses is refused",
+          "query": {
+            "labelSelector": "app in web"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput"
+          }
+        },
+        {
+          "name": "an integer past 64 bits is refused",
+          "query": {
+            "labelSelector": "gen>99999999999999999999"
+          },
+          "window": [0, 1],
+          "expect": {
+            "refused": "invalidInput"
+          }
+        },
+        {
+          "name": "a label named as an Object.prototype member is a label like any other",
+          "query": {
+            "labelSelector": "toString"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "CPU ascending, equal values in id order and rows without a sample last",
+          "query": {
+            "sort": {
+              "column": "CPU",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/Web-3",
+              "kind-test/alpha/web-10",
+              "kind-test/beta/api-1",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/db-1",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/web-2",
+              "kind-test/beta/web-09"
+            ]
+          }
+        },
+        {
+          "name": "CPU descending keeps rows without a sample last, and ties in id order",
+          "query": {
+            "sort": {
+              "column": "CPU",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/alpha/db-1",
+              "kind-test/beta/api-2",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-10",
+              "kind-test/beta/api-1",
+              "kind-test/beta/Web-3",
+              "kind-test/alpha/web-2",
+              "kind-test/beta/web-09"
+            ]
+          }
+        },
+        {
+          "name": "Memory descending",
+          "query": {
+            "sort": {
+              "column": "Memory",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/beta/api-1",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-10",
+              "kind-test/beta/api-2",
+              "kind-test/beta/Web-3",
+              "kind-test/alpha/web-1",
+              "kind-test/alpha/web-2",
+              "kind-test/beta/web-09"
+            ]
+          }
+        },
+        {
+          "name": "Memory ascending leaves rows without a sample last too",
+          "query": {
+            "sort": {
+              "column": "Memory",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 8,
+            "ids": [
+              "kind-test/alpha/web-1",
+              "kind-test/beta/api-2",
+              "kind-test/beta/Web-3",
+              "kind-test/alpha/db-1",
+              "kind-test/alpha/web-10",
+              "kind-test/beta/api-1",
+              "kind-test/alpha/web-2",
+              "kind-test/beta/web-09"
+            ]
+          }
+        },
+        {
+          "name": "a metric is a window like any column",
+          "query": {
+            "sort": {
+              "column": "CPU",
+              "descending": false
+            }
+          },
+          "window": [6, 50],
+          "expect": {
+            "total": 8,
+            "ids": ["kind-test/alpha/web-2", "kind-test/beta/web-09"]
+          }
+        },
+        {
+          "name": "the text filter never matches a metric cell, shown or not",
+          "query": {
+            "text": "5017204",
+            "columns": {
+              "CPU": true,
+              "Memory": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "a count, a group or values by a metric do nothing",
+          "query": {
+            "countBy": "CPU",
+            "groupBy": {
+              "column": "Memory",
+              "collapsed": []
+            },
+            "values": {
+              "column": "CPU",
+              "values": ["0"]
+            }
+          },
+          "window": [0, 1],
+          "expect": {
+            "total": 8,
+            "ids": ["kind-test/beta/api-1"],
+            "counts": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "deployments",
+      "namespaced": true,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Ready",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Up-to-date",
+          "kind": "integer",
+          "priority": 0
+        },
+        {
+          "name": "Available",
+          "kind": "integer",
+          "priority": 0
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        }
+      ],
+      "rows": [
+        {
+          "namespace": "alpha",
+          "name": "web",
+          "created": "2026-10-01T00:00:00Z",
+          "labels": {},
+          "cells": ["web", "3/3", 3, 3, null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "api",
+          "created": "2026-10-02T00:00:00Z",
+          "labels": {},
+          "cells": ["api", "1/3", 3, 1, null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "db",
+          "created": "2026-10-03T00:00:00Z",
+          "labels": {},
+          "cells": ["db", "0/1", 1, 0, null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "cache",
+          "created": "2026-10-04T00:00:00Z",
+          "labels": {},
+          "cells": ["cache", "2/2", 2, 2, null]
+        }
+      ],
+      "cases": [
+        {
+          "name": "integers sort as numbers",
+          "query": {
+            "namespaces": ["alpha"],
+            "sort": {
+              "column": "Available",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "columns": ["Name", "Ready", "Up-to-date", "Available", "Age"],
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/web",
+              "kind-test/alpha/cache",
+              "kind-test/alpha/api",
+              "kind-test/alpha/db"
+            ]
+          }
+        },
+        {
+          "name": "the filter reads integers as text",
+          "query": {
+            "namespaces": ["alpha"],
+            "text": "3"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/alpha/api", "kind-test/alpha/web"]
+          }
+        },
+        {
+          "name": "counts and values read integers as text",
+          "query": {
+            "namespaces": ["alpha"],
+            "countBy": "Available",
+            "values": {
+              "column": "Up-to-date",
+              "values": ["3"]
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/alpha/api", "kind-test/alpha/web"],
+            "counts": [
+              {
+                "value": "0",
+                "count": 1
+              },
+              {
+                "value": "1",
+                "count": 1
+              },
+              {
+                "value": "2",
+                "count": 1
+              },
+              {
+                "value": "3",
+                "count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "nodes",
+      "namespaced": false,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Status",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Roles",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "CPU",
+          "kind": "cpu",
+          "priority": 0
+        },
+        {
+          "name": "Memory",
+          "kind": "memory",
+          "priority": 0
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        },
+        {
+          "name": "Version",
+          "kind": "string",
+          "priority": 0
+        }
+      ],
+      "rows": [
+        {
+          "namespace": null,
+          "name": "node-a",
+          "created": "2026-09-01T00:00:00Z",
+          "labels": {},
+          "cells": [
+            "node-a",
+            "Ready",
+            "control-plane",
+            277147502,
+            2569932800,
+            null,
+            "v1.33.10"
+          ]
+        },
+        {
+          "namespace": null,
+          "name": "node-b",
+          "created": "2026-09-02T00:00:00Z",
+          "labels": {},
+          "cells": ["node-b", "NotReady", "<none>", null, null, null, "v1.33.9"]
+        },
+        {
+          "namespace": null,
+          "name": "node-c",
+          "created": "2026-09-03T00:00:00Z",
+          "labels": {},
+          "cells": [
+            "node-c",
+            "Ready,SchedulingDisabled",
+            "<none>",
+            100000000,
+            1073741824,
+            null,
+            "v1.37.0"
+          ]
+        }
+      ],
+      "cases": [
+        {
+          "name": "a cluster-scoped resource ignores namespaces and has no Namespace column",
+          "query": {
+            "namespaces": ["alpha", "beta"]
+          },
+          "window": [0, 50],
+          "expect": {
+            "columns": [
+              "Name",
+              "Status",
+              "Roles",
+              "CPU",
+              "Memory",
+              "Age",
+              "Version"
+            ],
+            "total": 3,
+            "ids": ["kind-test/node-a", "kind-test/node-b", "kind-test/node-c"]
+          }
+        },
+        {
+          "name": "versions in natural order",
+          "query": {
+            "sort": {
+              "column": "Version",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": ["kind-test/node-b", "kind-test/node-a", "kind-test/node-c"]
+          }
+        },
+        {
+          "name": "a negated substring",
+          "query": {
+            "text": "!notready"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/node-a", "kind-test/node-c"]
+          }
+        },
+        {
+          "name": "Memory descending puts the node without a sample last",
+          "query": {
+            "sort": {
+              "column": "Memory",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": ["kind-test/node-a", "kind-test/node-c", "kind-test/node-b"]
+          }
+        },
+        {
+          "name": "CPU ascending puts the node without a sample last",
+          "query": {
+            "sort": {
+              "column": "CPU",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": ["kind-test/node-c", "kind-test/node-a", "kind-test/node-b"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "widgets",
+      "namespaced": false,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Enabled",
+          "kind": "boolean",
+          "priority": 0
+        },
+        {
+          "name": "Weight",
+          "kind": "number",
+          "priority": 0
+        },
+        {
+          "name": "Took",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        }
+      ],
+      "rows": [
+        {
+          "namespace": null,
+          "name": "w-a",
+          "created": "2026-11-01T00:00:00Z",
+          "labels": {},
+          "cells": ["w-a", true, 2, "1h5m", null]
+        },
+        {
+          "namespace": null,
+          "name": "w-b",
+          "created": "2026-11-01T00:00:00Z",
+          "labels": {},
+          "cells": ["w-b", false, 1.5, "45s", null]
+        },
+        {
+          "namespace": null,
+          "name": "w-c",
+          "created": "2026-11-01T00:00:00Z",
+          "labels": {},
+          "cells": ["w-c", true, 10, "2d", null]
+        },
+        {
+          "namespace": null,
+          "name": "w-d",
+          "created": "2026-11-01T00:00:00Z",
+          "labels": {},
+          "cells": ["w-d", false, 0.25, "5m", null]
+        }
+      ],
+      "cases": [
+        {
+          "name": "numbers sort by value",
+          "query": {
+            "sort": {
+              "column": "Weight",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/w-d",
+              "kind-test/w-b",
+              "kind-test/w-a",
+              "kind-test/w-c"
+            ]
+          }
+        },
+        {
+          "name": "booleans sort false before true",
+          "query": {
+            "sort": {
+              "column": "Enabled",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/w-a",
+              "kind-test/w-c",
+              "kind-test/w-b",
+              "kind-test/w-d"
+            ]
+          }
+        },
+        {
+          "name": "durations sort by their seconds",
+          "query": {
+            "sort": {
+              "column": "Took",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/w-b",
+              "kind-test/w-d",
+              "kind-test/w-a",
+              "kind-test/w-c"
+            ]
+          }
+        },
+        {
+          "name": "the filter reads numbers as text",
+          "query": {
+            "text": "1.5"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/w-b"]
+          }
+        },
+        {
+          "name": "the filter reads booleans as text",
+          "query": {
+            "text": "true",
+            "countBy": "Enabled"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 2,
+            "ids": ["kind-test/w-a", "kind-test/w-c"],
+            "counts": [
+              {
+                "value": "true",
+                "count": 2
+              }
+            ]
+          }
+        },
+        {
+          "name": "a duration in a column that does not print one is text to the filter",
+          "query": {
+            "text": "1h5m"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/w-a"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "persistentvolumes",
+      "namespaced": false,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Capacity",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Status",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Claim",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "StorageClass",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        }
+      ],
+      "rows": [
+        {
+          "namespace": null,
+          "name": "pv-1",
+          "created": "2026-10-01T00:00:00Z",
+          "labels": {},
+          "cells": ["pv-1", "10Gi", "Bound", "alpha/data", "standard", null]
+        },
+        {
+          "namespace": null,
+          "name": "pv-2",
+          "created": "2026-10-02T00:00:00Z",
+          "labels": {},
+          "cells": ["pv-2", "5Gi", "Available", "", "standard", null]
+        },
+        {
+          "namespace": null,
+          "name": "pv-3",
+          "created": "2026-10-03T00:00:00Z",
+          "labels": {},
+          "cells": ["pv-3", "20Gi", "Bound", "beta/logs", "", null]
+        },
+        {
+          "namespace": null,
+          "name": "pv-10",
+          "created": "2026-10-04T00:00:00Z",
+          "labels": {},
+          "cells": ["pv-10", "1Gi", "Released", "alpha/old", "fast", null]
+        },
+        {
+          "namespace": null,
+          "name": "pv-9",
+          "created": "2026-10-05T00:00:00Z",
+          "labels": {},
+          "cells": ["pv-9", "2Gi", "Available", "", "", null]
+        }
+      ],
+      "cases": [
+        {
+          "name": "the empty value groups last",
+          "query": {
+            "groupBy": {
+              "column": "Claim",
+              "collapsed": []
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 5,
+            "ids": [
+              "kind-test/pv-1",
+              "kind-test/pv-10",
+              "kind-test/pv-3",
+              "kind-test/pv-2",
+              "kind-test/pv-9"
+            ],
+            "groups": [
+              {
+                "value": "alpha/data",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "alpha/old",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "beta/logs",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "",
+                "rows": 2,
+                "counts": []
+              }
+            ]
+          }
+        },
+        {
+          "name": "the empty value collapses as any other, and rows keep the query's sort",
+          "query": {
+            "groupBy": {
+              "column": "StorageClass",
+              "collapsed": [""]
+            },
+            "sort": {
+              "column": "Name",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 5,
+            "ids": ["kind-test/pv-10", "kind-test/pv-2", "kind-test/pv-1"],
+            "groups": [
+              {
+                "value": "fast",
+                "rows": 1,
+                "counts": []
+              },
+              {
+                "value": "standard",
+                "rows": 2,
+                "counts": []
+              },
+              {
+                "value": "",
+                "rows": 2,
+                "counts": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "events",
+      "namespaced": true,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Last Seen",
+          "kind": "string",
+          "priority": 0,
+          "printsDuration": true
+        },
+        {
+          "name": "Reason",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        }
+      ],
+      "rows": [
+        {
+          "namespace": "alpha",
+          "name": "e-1",
+          "created": "2026-11-16T10:00:00Z",
+          "received": "2026-11-16T12:00:00Z",
+          "labels": {},
+          "cells": ["e-1", "2m", "Pulled", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "e-2",
+          "created": "2026-11-16T10:00:00Z",
+          "received": "2026-11-16T12:30:00Z",
+          "labels": {},
+          "cells": ["e-2", "10m", "Started", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "e-3",
+          "created": "2026-11-16T10:00:00Z",
+          "received": "2026-11-16T12:00:00Z",
+          "labels": {},
+          "cells": ["e-3", "1h", "Pulled", null]
+        },
+        {
+          "namespace": "alpha",
+          "name": "e-4",
+          "created": "2026-11-16T10:00:00Z",
+          "labels": {},
+          "cells": ["e-4", "<unknown>", "Created", null]
+        }
+      ],
+      "cases": [
+        {
+          "name": "Last Seen sorts by the moment its age stands for, the latest first",
+          "query": {
+            "namespaces": ["alpha"],
+            "sort": {
+              "column": "Last Seen",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/e-2",
+              "kind-test/alpha/e-1",
+              "kind-test/alpha/e-3",
+              "kind-test/alpha/e-4"
+            ]
+          }
+        },
+        {
+          "name": "descending reverses it, text that is no duration last of all",
+          "query": {
+            "namespaces": ["alpha"],
+            "sort": {
+              "column": "Last Seen",
+              "descending": true
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/e-4",
+              "kind-test/alpha/e-3",
+              "kind-test/alpha/e-1",
+              "kind-test/alpha/e-2"
+            ]
+          }
+        },
+        {
+          "name": "the filter never reads an age that Last Seen printed",
+          "query": {
+            "namespaces": ["alpha"],
+            "text": "10m"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        },
+        {
+          "name": "the filter reads Last Seen text that is no duration",
+          "query": {
+            "namespaces": ["alpha"],
+            "text": "unknown"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/alpha/e-4"]
+          }
+        },
+        {
+          "name": "counts keep the text as it was printed",
+          "query": {
+            "namespaces": ["alpha"],
+            "countBy": "Last Seen"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 4,
+            "ids": [
+              "kind-test/alpha/e-1",
+              "kind-test/alpha/e-2",
+              "kind-test/alpha/e-3",
+              "kind-test/alpha/e-4"
+            ],
+            "counts": [
+              {
+                "value": "10m",
+                "count": 1
+              },
+              {
+                "value": "1h",
+                "count": 1
+              },
+              {
+                "value": "2m",
+                "count": 1
+              },
+              {
+                "value": "<unknown>",
+                "count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "gadgets",
+      "namespaced": false,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Renewed",
+          "kind": "date",
+          "priority": 0,
+          "printsDuration": true
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        }
+      ],
+      "rows": [
+        {
+          "namespace": null,
+          "name": "g-a",
+          "created": "2026-11-01T00:00:00Z",
+          "received": "2026-11-16T12:00:00Z",
+          "labels": {},
+          "cells": ["g-a", "5m", null]
+        },
+        {
+          "namespace": null,
+          "name": "g-b",
+          "created": "2026-11-01T00:00:00Z",
+          "received": "2026-11-16T13:30:00Z",
+          "labels": {},
+          "cells": ["g-b", "1h", null]
+        },
+        {
+          "namespace": null,
+          "name": "g-c",
+          "created": "2026-11-01T00:00:00Z",
+          "received": "2026-11-16T12:00:00Z",
+          "labels": {},
+          "cells": ["g-c", "30s", null]
+        }
+      ],
+      "cases": [
+        {
+          "name": "a date column sorts by the moment its age stands for, the latest first",
+          "query": {
+            "sort": {
+              "column": "Renewed",
+              "descending": false
+            }
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 3,
+            "ids": ["kind-test/g-b", "kind-test/g-c", "kind-test/g-a"]
+          }
+        },
+        {
+          "name": "and the filter reads none of its ages",
+          "query": {
+            "text": "5m"
+          },
+          "window": [0, 50],
+          "expect": {
+            "total": 0,
+            "ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "crontabs",
+      "namespaced": false,
+      "columns": [
+        {
+          "name": "Name",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Restarts",
+          "kind": "string",
+          "priority": 0
+        },
+        {
+          "name": "Age",
+          "kind": "age",
+          "priority": 0
+        }
+      ],
+      "rows": [
+        {
+          "namespace": null,
+          "name": "c-a",
+          "created": "2026-11-01T00:00:00Z",
+          "received": "2026-11-16T12:00:00Z",
+          "labels": {},
+          "cells": ["c-a", "5m", null]
+        },
+        {
+          "namespace": null,
+          "name": "c-b",
+          "created": "2026-11-01T00:00:00Z",
+          "received": "2026-11-16T12:30:00Z",
+          "labels": {},
+          "cells": ["c-b", "10m", null]
+        },
+        {
+          "namespace": null,
+          "name": "c-c",
+          "created": "2026-11-01T00:00:00Z",
+          "received": "2026-11-16T12:00:00Z",
+          "labels": {},
+          "cells": ["c-c", "1h", null]
+        }
+      ],
+      "cases": [
+        {
+          "name": "a column named as a pod's Restarts that prints no duration sorts as text, durations by their seconds",
+          "query": {
+            "sort": {
+              "column": "Restarts",
+              "descending": false
+            }
+          },
+          "window": [0, 10],
+          "expect": {
+            "total": 3,
+            "ids": ["kind-test/c-a", "kind-test/c-b", "kind-test/c-c"]
+          }
+        },
+        {
+          "name": "and the filter reads its text",
+          "query": {
+            "text": "10m"
+          },
+          "window": [0, 10],
+          "expect": {
+            "total": 1,
+            "ids": ["kind-test/c-b"]
+          }
+        }
+      ]
+    }
+  ]
+}

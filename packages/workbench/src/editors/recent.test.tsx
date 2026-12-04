@@ -1,12 +1,14 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { nameOf, testWorkbench } from "../testing";
+import { createFake, context, type FakeBackend } from "@twigo/protocol/testing";
+import { testWorkbench } from "../fake";
+import { nameOf } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 
 afterEach(cleanup);
 
-async function mounted() {
-  const workbench = await testWorkbench();
+async function mounted(fake: FakeBackend = createFake()) {
+  const workbench = await testWorkbench(fake);
   workbench.editors.register({
     id: "test.note",
     kind: "note",
@@ -43,7 +45,9 @@ test("an editor opened to the side gets a new group to the right of the active o
 });
 
 test("each space keeps the editors it opened, newest first, in its state", async () => {
-  const { workbench, open } = await mounted();
+  const fake = createFake();
+  fake.contexts(context("staging"));
+  const { workbench, open } = await mounted(fake);
   open("twigo://prod-eu/note/a");
   open("twigo://prod-eu/note/b");
   open("twigo://prod-eu/note/a");
@@ -59,11 +63,16 @@ test("each space keeps the editors it opened, newest first, in its state", async
     { uri: "twigo://staging/note/staged", title: "staged" },
   ]);
   await workbench.state.settled();
-  const stored = await workbench.backend.invoke("state_load", null);
-  expect(JSON.parse(stored.spaces.staging?.recent ?? "null")).toEqual({
-    version: 1,
-    value: [{ uri: "twigo://staging/note/staged", title: "staged" }],
-  });
+  const stored = fake
+    .requests("state_set")
+    .flat()
+    .filter(({ space, key }) => space === "staging" && key === "recent");
+  expect(stored.map(({ value }) => value)).toEqual([
+    JSON.stringify({
+      version: 1,
+      value: [{ uri: "twigo://staging/note/staged", title: "staged" }],
+    }),
+  ]);
 });
 
 test("a recent editor takes the title its editor gives it", async () => {

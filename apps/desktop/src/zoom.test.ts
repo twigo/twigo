@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { testWorkbench } from "@twigo/workbench/testing";
+import { createFake } from "@twigo/protocol/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
 import { installZoom } from "./zoom";
 
 const host = vi.hoisted(() => ({
@@ -22,15 +23,12 @@ afterEach(() => {
 });
 
 async function startingAt(factor: number) {
-  const first = await testWorkbench();
-  await first.backend.invoke("state_set", [
-    {
-      space: null,
-      key: "window/zoom",
-      value: JSON.stringify({ version: 1, value: factor }),
-    },
-  ]);
-  return testWorkbench("ready", first.backend);
+  const fake = createFake();
+  fake.reply("state_load", {
+    app: { "window/zoom": JSON.stringify({ version: 1, value: factor }) },
+    spaces: {},
+  });
+  return testWorkbench(fake);
 }
 
 test("in the app the webview hears the starting factor once, then each change", async () => {

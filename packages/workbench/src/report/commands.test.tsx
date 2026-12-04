@@ -1,27 +1,19 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import type { Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { createFake } from "@twigo/protocol/testing";
 import { Toaster } from "@twigo/ui";
 import { nativeMenus } from "../commands/nativeMenu";
-import { inWorkbench, testWorkbench } from "../testing";
+import { testWorkbench } from "../fake";
+import { inWorkbench } from "../testing";
 import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
 import { REPORT_PROBLEM, REVEAL_LOG_FILE, SET_LOG_LEVEL } from "./commands";
 
 afterEach(cleanup);
 
 async function recording() {
-  const mock = createMockBackend("ready");
-  const calls: [string, unknown][] = [];
-  const backend: Backend = {
-    invoke: (command, request) => {
-      calls.push([command, request]);
-      return mock.invoke(command, request);
-    },
-    subscribe: (command, request, onMessage) =>
-      mock.subscribe(command, request, onMessage),
-  };
-  return { workbench: await testWorkbench("ready", backend), calls };
+  const fake = createFake();
+  fake.reply("log_level_set", null);
+  return { workbench: await testWorkbench(fake), fake };
 }
 
 test("Help lists the report, the log file and the log level after Quick Access Help, and the palette has them in Help", async () => {
@@ -37,7 +29,7 @@ test("Help lists the report, the log file and the log level after Quick Access H
 });
 
 test("Set Log Level… offers Info, Debug and Trace, says that the choice lasts until Twigo quits, and sends the one picked", async () => {
-  const { workbench, calls } = await recording();
+  const { workbench, fake } = await recording();
   render(
     <>
       <QuickAccessWidget />
@@ -67,7 +59,7 @@ test("Set Log Level… offers Info, Debug and Trace, says that the choice lasts 
     screen.getByRole("option", { name: /Debug/ }).click();
     await done;
   });
-  expect(calls).toContainEqual(["log_level_set", { level: "debug" }]);
+  expect(fake.requests("log_level_set")).toEqual([{ level: "debug" }]);
   expect(
     await screen.findByText("Twigo logs at debug until it quits."),
   ).toBeTruthy();

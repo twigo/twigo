@@ -6,10 +6,11 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
-import { mountKube, openList, settle } from "../../test/workbench";
+import { context, createFake, listBatch, wire } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
+import { restarted, serving } from "../../test/cluster";
+import { mountKube, openList } from "../../test/fake";
+import { settle } from "../../test/workbench";
 
 withScreenSize();
 
@@ -35,7 +36,7 @@ const press = (code: string) => {
 };
 
 test("the list keys move through the tree, left and right close and open sections, Enter opens a kind", async () => {
-  const workbench = await mountKube();
+  const workbench = await mountKube(serving(createFake()));
   tree().focus();
   expect(focused()).toBe("Workloads");
 
@@ -59,7 +60,7 @@ test("the list keys move through the tree, left and right close and open section
 });
 
 test("a kind opened from the tree leaves the focus in the tree, whose keys go on", async () => {
-  const workbench = await mountKube();
+  const workbench = await mountKube(serving(createFake()));
   tree().focus();
   press("ArrowDown");
   press("Enter");
@@ -73,8 +74,9 @@ test("a kind opened from the tree leaves the focus in the tree, whose keys go on
 });
 
 test("open sections are kept per space, across switches and windows", async () => {
-  const backend = createMockBackend("ready");
-  const workbench = await mountKube(backend);
+  const fake = serving(createFake());
+  fake.contexts(context("staging"));
+  const workbench = await mountKube(fake);
   fireEvent.click(item("Config"));
   expect(item("Config").getAttribute("aria-expanded")).toBe("true");
 
@@ -92,7 +94,7 @@ test("open sections are kept per space, across switches and windows", async () =
   expect(item("Config").getAttribute("aria-expanded")).toBe("true");
 
   cleanup();
-  await mountKube(backend);
+  await mountKube(restarted(fake));
   expect(item("Config").getAttribute("aria-expanded")).toBe("true");
 });
 
@@ -104,16 +106,20 @@ const healthButton = (name: string) =>
   );
 
 test("a kind whose list is open shows every row it has, and an error dot while some fail", async () => {
-  const workbench = await mountKube();
+  const fake = serving(createFake());
+  const workbench = await mountKube(fake);
   expect(item("Pods").textContent).toBe("Pods");
   act(() => {
     workbench.editors.open("twigo://prod-eu/list/v1/pods");
   });
   await settle();
+  const pods = fake.stream("list_subscribe");
   expect(item(/^Pods/).textContent).toBe("Pods5,000");
   expect(errorDot(item(/^Pods/))).not.toBeNull();
 
   fireEvent.click(healthButton("Failing"));
+  await settle();
+  pods.push(listBatch({ total: 240 }));
   await settle();
   expect(item(/^Pods/).textContent).toBe("Pods5,000");
 
@@ -121,54 +127,60 @@ test("a kind whose list is open shows every row it has, and an error dot while s
     target: { value: "Running" },
   });
   await settle();
-  expect(item(/^Pods/).textContent).toMatch(/^Pods[\d,]+$/);
-  expect(item(/^Pods/).textContent).not.toBe("Pods5,000");
+  pods.push(
+    listBatch({ total: 4700, counts: [{ value: "Running", count: 4700 }] }),
+  );
+  await settle();
+  expect(item(/^Pods/).textContent).toBe("Pods4,700");
   expect(errorDot(item(/^Pods/))).toBeNull();
 });
 
 test("a pinned list shows the rows its filters keep", async () => {
+  const fake = serving(createFake());
   const workbench = await openList(
-    createMockBackend("ready"),
+    fake,
     "twigo://prod-eu/list/v1/pods?h=error",
   );
+  fake.stream("list_subscribe").push(listBatch({ total: 240 }));
+  await settle();
   fireEvent.click(screen.getByRole("button", { name: "Pin to the explorer" }));
   await settle(1);
   const failing = screen
     .getAllByRole("button", { name: /^[\d,]+ failing$/ })[0]
     ?.textContent.split(" ")[0];
-  expect(failing).toMatch(/^[\d,]+$/);
+  expect(failing).toBe("240");
   const pinned = item(/^PodsFailing/);
-  expect(pinned.textContent).toBe(`PodsFailing${failing ?? ""}`);
+  expect(pinned.textContent).toBe("PodsFailing240");
   expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods?h=error");
 });
 
 test("a kind whose open list shows no rows counts nothing", async () => {
-  await openList(createMockBackend("forbidden"));
+  const fake = serving(createFake());
+  fake.reply("list_subscribe", (_query, stream) => {
+    queueMicrotask(() => {
+      stream.push(
+        listBatch({
+          status: { state: "forbidden", verb: "list", resource: "pods" },
+        }),
+      );
+    });
+    return 1;
+  });
+  await openList(fake);
   expect(screen.getByText("Access denied")).toBeTruthy();
   expect(item(/^Pods/).textContent).toBe("Pods");
 });
 
 test("a failed discovery says why in place of the tree", async () => {
-  const mock = createMockBackend("ready");
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command !== "resources_watch")
-        return mock.subscribe(command, request, onMessage);
-      setTimeout(() => {
-        (onMessage as (message: unknown) => void)({
-          state: "failed",
-          error: {
-            code: "connect.other",
-            kind: "unavailable",
-            message: "no route to the cluster",
-          },
-        });
-      }, 0);
-      return Promise.resolve(null as never);
-    },
-  };
-  await mountKube(backend);
+  const fake = createFake();
+  fake.reply("resources_watch", (_space, stream) => {
+    stream.push({
+      state: "failed",
+      error: wire("connect.other", "no route to the cluster"),
+    });
+    return null;
+  });
+  await mountKube(fake);
   const sideBar = screen.getByRole("region", { name: "Primary Side Bar" });
   expect(within(sideBar).getByText("no route to the cluster")).toBeTruthy();
   expect(screen.queryByRole("tree", { name: "Resources" })).toBeNull();

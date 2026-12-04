@@ -4,10 +4,12 @@
 //! terminal's size. Over the session's channel come the bytes of its output,
 //! each frame an `ArrayBuffer`, and its [`ShellEvent`]s in the same order.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{IpcError, SubscriptionId};
+use crate::{Frame, IpcError, Message, SubscriptionId};
 
 /// A pod a shell may be opened in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -130,7 +132,28 @@ pub enum ShellEnd {
 }
 
 /// What a session's channel carries: its output as bytes, and its events.
-/// Only TypeScript reads this type, which Rust sends as two kinds of body.
-#[derive(TS)]
+#[derive(Clone, PartialEq, TS)]
 #[ts(type = "ArrayBuffer | ShellEvent")]
-pub struct ShellMessage;
+pub enum ShellMessage {
+    Output(Vec<u8>),
+    Event(ShellEvent),
+}
+
+/// Prints the output's size, never the output.
+impl fmt::Debug for ShellMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Output(bytes) => write!(f, "Output({} bytes)", bytes.len()),
+            Self::Event(event) => f.debug_tuple("Event").field(event).finish(),
+        }
+    }
+}
+
+impl Message for ShellMessage {
+    fn frame(self) -> serde_json::Result<Frame> {
+        match self {
+            Self::Output(bytes) => Ok(Frame::Raw(bytes)),
+            Self::Event(event) => serde_json::to_string(&event).map(Frame::Json),
+        }
+    }
+}

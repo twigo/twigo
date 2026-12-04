@@ -1,14 +1,14 @@
 import { act } from "@testing-library/react";
 import { FolderTree, Waypoints } from "lucide-react";
 import { expect, test, vi } from "vitest";
-import { testWorkbench } from "./testing";
+import { testWorkbench, threeSpaces } from "./fake";
 import type { Workbench } from "./services";
 
 const enabled = (workbench: Workbench, command: string) =>
   workbench.commands.enabled(command, workbench.keys.lookup(null));
 
 test("selectSpaceN selects the Nth space and is enabled while there is one", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   expect(enabled(workbench, "workbench.action.selectSpace3")).toBe(true);
   expect(enabled(workbench, "workbench.action.selectSpace4")).toBe(false);
 
@@ -20,7 +20,7 @@ test("selectSpaceN selects the Nth space and is enabled while there is one", asy
   );
   expect(workbench.spaces.active?.id).toBe("staging");
 
-  await act(() => workbench.spaces.open("kind-local"));
+  await act(() => workbench.spaces.open("qa"));
   expect(enabled(workbench, "workbench.action.selectSpace4")).toBe(true);
   expect(enabled(workbench, "workbench.action.selectSpace5")).toBe(false);
 });

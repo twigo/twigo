@@ -6,14 +6,18 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import {
-  BLOCKED_AFTER_MS,
-  createMockBackend,
-  READY_AFTER_MS,
-  type MockScenario,
-} from "@twigo/protocol/testing";
+import type { Forward } from "@twigo/protocol";
+import { context, createFake } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
-import { mountKube, settle } from "../../test/workbench";
+import { mountKube } from "../../test/fake";
+import {
+  forward,
+  forwarding,
+  refused,
+  restored,
+  SERVICES,
+} from "../../test/forward";
+import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { forwardUri } from "../uri";
 
@@ -30,22 +34,45 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** Mounts the whole workbench on prod-eu, where forwardRestored keeps three forwards, and shows the Port forwards. */
-async function mounted(scenario: MockScenario = "forwardRestored") {
-  const backend = createMockBackend(scenario);
-  const invoke = vi.spyOn(backend, "invoke");
-  const workbench = await mountKube(backend);
+async function mounted(initial: readonly Forward[] = restored()) {
+  const fake = createFake();
+  fake.contexts(context("qa"));
+  const core = forwarding(fake, initial);
+  const workbench = await mountKube(fake);
   fireEvent.click(screen.getByRole("tab", { name: "Port forwards" }));
   await settle(6);
   return {
     workbench,
-    backend,
-    calls: (command: string): unknown[] =>
-      invoke.mock.calls
-        .filter(([name]) => name === command)
-        .map(([, request]) => request),
+    fake,
+    core,
+    calls: (command: "forward_remove" | "forward_stop"): unknown[] => [
+      ...fake.requests(command),
+    ],
   };
 }
+
+const gateway = (rest: Partial<Forward> = {}) =>
+  forward({
+    target: {
+      space: "prod-eu",
+      gvr: SERVICES,
+      namespace: "payments",
+      name: "payments-gateway",
+    },
+    ...rest,
+  });
+
+const resumed = (core: ReturnType<typeof forwarding>) => {
+  const stopped = core.get(2);
+  if (!stopped) throw new Error("no forward 2");
+  core.told({
+    ...stopped,
+    addresses: ["127.0.0.1", "::1"],
+    state: { state: "ready" },
+    pod: "payments-gateway-6d8b9c7f5-4tkzn",
+    podPort: 9090,
+  });
+};
 
 const grid = () => screen.getByRole("grid", { name: "Port forwards" });
 const rows = () => within(grid()).getAllByRole("row");
@@ -120,7 +147,7 @@ test("the Port forwards container joins the Explorer in the side bar's header, a
 });
 
 test("the state's words show only while a forward is not ready, and a ready row's dot says its state instead", async () => {
-  const { backend } = await mounted();
+  const { core } = await mounted();
   expect(rows().map(stateWords)).toEqual(["Restored", "Stopped", "Failed"]);
   expect(rows().map((row) => dot(row)?.getAttribute("aria-hidden"))).toEqual([
     "true",
@@ -128,8 +155,8 @@ test("the state's words show only while a forward is not ready, and a ready row'
     "true",
   ]);
 
-  await act(() => backend.invoke("forward_resume", { id: 2, local: null }));
-  await act(() => vi.advanceTimersByTimeAsync(700));
+  resumed(core);
+  await settle(2);
   expect(parts(row(1))).toEqual([
     "dot",
     "icon",
@@ -142,29 +169,29 @@ test("the state's words show only while a forward is not ready, and a ready row'
 });
 
 test("the dot keeps the state's tone, and pulses while the state is in flight", async () => {
-  const { backend } = await mounted();
+  const { core } = await mounted();
   vi.setTimerTickMode("manual");
   const tones = () => rows().map((row) => dot(row)?.className ?? "");
   expect(tones()[0]).toContain("bg-quiet");
   expect(tones()[2]).toContain("bg-error");
   expect(tones()[2]).not.toContain("animate-pulse");
 
-  const started = backend.invoke("forward_start", {
-    target: {
-      space: "prod-eu",
-      gvr: { group: "", version: "v1", resource: "services" },
-      namespace: "payments",
-      name: "payments-gateway",
-    },
-    port: 80,
-    local: null,
-  });
+  const starting = core.told(
+    gateway({
+      id: 4,
+      port: 80,
+      local: 8080,
+      state: { state: "starting" },
+      pod: null,
+      podPort: null,
+    }),
+  );
   await settle(2);
-  await started;
   expect(stateWords(row(3))).toBe("Starting");
   expect(tones()[3]).toContain("animate-pulse");
 
-  await act(() => vi.advanceTimersByTimeAsync(READY_AFTER_MS + 100));
+  core.told({ ...starting, state: { state: "ready" } });
+  await settle(2);
   expect(stateWords(row(3))).toBeUndefined();
   expect(tones()[3]).toContain("bg-ok");
   expect(tones()[3]).not.toContain("animate-pulse");
@@ -197,7 +224,7 @@ test("a stopped forward's dot is a ring in the list and in its tab, and a restor
 });
 
 test("a row's tooltip carries its kind, its ports, its state with the reason, and its pod", async () => {
-  const { backend } = await mounted();
+  const { core } = await mounted();
   const failed = await tooltip(row(2));
   expect(failed).toContain("Deployment payments-legacy");
   expect(failed).toContain("http 8080 → localhost:8082");
@@ -206,8 +233,8 @@ test("a row's tooltip carries its kind, its ports, its state with the reason, an
   );
   expect(failed).not.toContain("Pod ");
 
-  await act(() => backend.invoke("forward_resume", { id: 2, local: null }));
-  await act(() => vi.advanceTimersByTimeAsync(700));
+  resumed(core);
+  await settle(2);
   const ready = await tooltip(row(1));
   expect(ready).toContain("Service payments-gateway");
   expect(ready).toContain("metrics 9090 → localhost:9090");
@@ -234,16 +261,16 @@ test("the local port goes, whole, with the ⋯ that lies over it: on the row's h
 });
 
 test("a failed row carries its tone, and a ready one has none", async () => {
-  const { backend } = await mounted();
-  await act(() => backend.invoke("forward_resume", { id: 2, local: null }));
-  await act(() => vi.advanceTimersByTimeAsync(700));
+  const { core } = await mounted();
+  resumed(core);
+  await settle(2);
   const [, ready, failed] = rows();
   expect(failed?.getAttribute("data-tone")).toBe("error");
   expect(ready?.hasAttribute("data-tone")).toBe(false);
 });
 
 test("with no forwards the view says how to start one", async () => {
-  await mounted("live");
+  await mounted([]);
   screen.getByText("No port forwards in prod-eu");
   screen.getByText(/press f to forward a port of it to this machine/);
   expect(stop()).toBeNull();
@@ -269,7 +296,7 @@ test("a click opens the forward's tab as a preview", async () => {
 });
 
 test("⌘C copies the selected forward's address, and ⌫ and Delete remove it", async () => {
-  const { calls } = await mounted();
+  const { calls, core } = await mounted();
   const write = vi.fn(() => Promise.resolve());
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -283,6 +310,8 @@ test("⌘C copies the selected forward's address, and ⌫ and Delete remove it",
   press("Backspace");
   await settle(6);
   expect(calls("forward_remove")).toEqual([1]);
+  core.removed(1);
+  await settle(6);
   expect(rows().map(stateWords)).toEqual(["Stopped", "Failed"]);
 
   press("Delete");
@@ -296,9 +325,11 @@ const selectedRows = () =>
   );
 
 test("a removal at the end of the list leaves the cursor on the row before it, and one in the middle on the row after", async () => {
-  const { calls } = await mounted();
+  const { calls, core } = await mounted();
   await select(2);
   press("Backspace");
+  await settle(6);
+  core.removed(3);
   await settle(6);
   expect(rows().map(stateWords)).toEqual(["Restored", "Stopped"]);
   expect(selectedRows()).toEqual([1]);
@@ -309,29 +340,35 @@ test("a removal at the end of the list leaves the cursor on the row before it, a
   press("Backspace");
   await settle(6);
   expect(middle.calls("forward_remove")).toEqual([2]);
+  middle.core.removed(2);
+  await settle(6);
   expect(rows().map(stateWords)).toEqual(["Restored", "Failed"]);
   expect(selectedRows()).toEqual([1]);
   expect(calls("forward_remove")).toEqual([3]);
 });
 
 test("a forward removed elsewhere that the list has not selected leaves the cursor on its row", async () => {
-  const { backend } = await mounted();
+  const { core } = await mounted();
   await select(2);
   expect(selectedRows()).toEqual([2]);
-  await act(() => backend.invoke("forward_remove", 1));
+  core.removed(1);
   await settle(4);
   expect(rows().map(stateWords)).toEqual(["Stopped", "Failed"]);
   expect(selectedRows()).toEqual([1]);
 });
 
 test("Stop all leaves the focus in the list, where the keys of the list go on working", async () => {
-  const { calls } = await mounted();
+  const { calls, core } = await mounted();
   await select(0);
   act(() => {
     stopAll().focus();
   });
   expect(document.activeElement).toBe(stopAll());
   fireEvent.click(stopAll());
+  await settle(6);
+  expect(calls("forward_stop")).toEqual([1, 3]);
+  core.stop(1);
+  core.stop(3);
   await settle(6);
   expect(stop()).toBeNull();
   expect(document.activeElement).toBe(grid());
@@ -416,44 +453,22 @@ test("the first right click on a row opens its menu, which carries the tab's act
   ]);
 });
 
+const qa = () => forward({ id: 4, local: 8099, port: 80, portName: "http" });
+
 test("Stop all leaves the forwards of other spaces running", async () => {
-  const { backend, calls } = await mounted();
-  await act(() => backend.invoke("space_open", "qa"));
-  await act(() =>
-    backend.invoke("forward_start", {
-      target: {
-        space: "qa",
-        gvr: { group: "", version: "v1", resource: "services" },
-        namespace: "auth",
-        name: "auth-api",
-      },
-      port: 80,
-      local: 8099,
-    }),
-  );
-  await act(() => vi.advanceTimersByTimeAsync(700));
+  const { core, calls } = await mounted();
+  core.told(qa());
+  await settle(4);
   fireEvent.click(stopAll());
   await settle(6);
   expect(calls("forward_stop")).toEqual([1, 3]);
 });
 
-test("forwards of other spaces are not listed: one started in another space while this one is active adds no row, and shows alone in its own", async () => {
-  const { workbench, backend } = await mounted();
+test("forwards of other spaces are not listed: one told in another space while this one is active adds no row, and shows alone in its own", async () => {
+  const { workbench, core } = await mounted();
   expect(rows().map(stateWords)).toEqual(["Restored", "Stopped", "Failed"]);
-  await act(() => backend.invoke("space_open", "qa"));
-  await act(() =>
-    backend.invoke("forward_start", {
-      target: {
-        space: "qa",
-        gvr: { group: "", version: "v1", resource: "services" },
-        namespace: "auth",
-        name: "auth-api",
-      },
-      port: 80,
-      local: 8099,
-    }),
-  );
-  await act(() => vi.advanceTimersByTimeAsync(700));
+  core.told(qa());
+  await settle(4);
   expect(rows().map((row) => row.textContent)).toEqual([
     "payments-api:httpRestored→ 8081",
     "payments-gateway:metricsStopped→ 9090",
@@ -484,22 +499,15 @@ test("a row's menu shows the keys that do the same", async () => {
 });
 
 test("a forward that the mode refuses is a row in the warning tone that says the mode", async () => {
-  const { backend } = await mounted("forwardBlocked");
-  await act(() =>
-    backend.invoke("forward_start", {
-      target: {
-        space: "prod-eu",
-        gvr: { group: "", version: "v1", resource: "services" },
-        namespace: "payments",
-        name: "payments-api",
-      },
+  const { core } = await mounted([]);
+  core.told(
+    gateway({
       port: 80,
-      local: null,
+      local: 8080,
+      state: { state: "failed", error: refused("prod-eu", "payments") },
     }),
   );
-  await act(() =>
-    vi.advanceTimersByTimeAsync(READY_AFTER_MS + BLOCKED_AFTER_MS + 100),
-  );
+  await settle(2);
   expect(stateWords(row(0))).toBe("Read-only");
   expect(row(0).getAttribute("data-tone")).toBe("warn");
 });

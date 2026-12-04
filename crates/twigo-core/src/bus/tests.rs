@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use twigo_ipc::{
     BlockReason, Discovered, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode,
     ModeSource, OperationEvent, PlanId, PlanRequest, RequestClass, ShellEnd, ShellEvent, ShellKind,
-    ShellTarget,
+    ShellMessage, ShellTarget,
 };
 use twigo_kinds::NODES;
 use twigo_kube::client::{Clients, Options};
@@ -24,7 +24,7 @@ use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
 use crate::testing::{Script, TestCore};
 use crate::windows::Pages;
-use crate::{Core, ShellFrame, Started, Window, Windows};
+use crate::{Core, Started, Window, Windows};
 
 const KUBECONFIG: &str = "
 clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]
@@ -1828,7 +1828,7 @@ async fn opened(window: &Window, id: twigo_ipc::SubscriptionId) -> Arc<Mutex<Vec
                 rows: 24,
             },
             move |frame| {
-                if let ShellFrame::Event(event) = frame {
+                if let ShellMessage::Event(event) = frame {
                     sent.lock().unwrap().push(event);
                 }
                 true

@@ -8,13 +8,13 @@ use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
     AnswerKubeconfigOffer, Environment, ErrorCode, ErrorKind, KubeconfigNames, KubeconfigOffer,
     KubeconfigOfferAnswer, KubeconfigOfferEvent, Mode, NewTerminal, OpenShell, ProxyWhy, ShellAck,
-    ShellEnd, ShellEvent, ShellInput, ShellResize, SubscriptionId, TerminalKind,
+    ShellEnd, ShellEvent, ShellInput, ShellMessage, ShellResize, SubscriptionId, TerminalKind,
 };
 use twigo_policy::{Audit, Choices, Connection, Metadata, Policy, PolicyFile, Protection};
 
 use super::kind;
 use crate::testing::TestCore;
-use crate::{ShellFrame, Started, Window, Windows};
+use crate::{Started, Window, Windows};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -197,7 +197,7 @@ impl Setup {
                 .expect("a frame within 10 s")
                 .expect("frames until the end");
             match frame {
-                ShellFrame::Output(bytes) => {
+                ShellMessage::Output(bytes) => {
                     let acked = ShellAck {
                         id,
                         bytes: bytes.len() as u32,
@@ -205,11 +205,11 @@ impl Setup {
                     self.window.shell_ack(acked).unwrap();
                     output.extend(bytes);
                 }
-                ShellFrame::Event(ShellEvent::Ended { end }) => {
+                ShellMessage::Event(ShellEvent::Ended { end }) => {
                     let output = String::from_utf8_lossy(&output).replace("\r\n", "\n");
                     return (output, end);
                 }
-                ShellFrame::Event(_) => {}
+                ShellMessage::Event(_) => {}
             }
         }
     }

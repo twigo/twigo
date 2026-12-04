@@ -5,6 +5,7 @@ mod access;
 mod action;
 mod apply;
 mod approval;
+mod channel;
 pub mod command;
 mod credentials;
 mod diagnostics;
@@ -40,6 +41,8 @@ pub use apply::{
 pub use approval::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, ApprovalId, NoDiff,
 };
+pub use channel::{Frame, Message, NoChannel};
+pub use command::NAMES;
 pub use credentials::{ContextAuth, EnvVar, ExecPlugin, ExecReview, PluginStatus, ReviewedPlugin};
 pub use diagnostics::{DiagnosticsEntry, DiagnosticsLevel, LogVerbosity, SetLogLevel};
 pub use discovery::{ClusterVersion, Discovered, Resource};

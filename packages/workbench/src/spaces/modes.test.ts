@@ -2,15 +2,20 @@ import { act } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ContextAccess, Lock } from "@twigo/protocol";
 import {
+  ACCESS,
+  context,
+  createFake,
   createFrames,
-  createMockBackend,
-  UNMARKED,
+  plan,
+  unlocked,
+  type FakeBackend,
 } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
 import { registerCore } from "../core";
+import { testWorkbench, threeSpaces } from "../fake";
 import { Workbench } from "../services";
 import { StateStore } from "../state/store";
-import { confirmAsking, testWorkbench, toastWords } from "../testing";
+import { confirmAsking, toastWords } from "../testing";
 import {
   RELOCK_CONTEXT,
   SET_CONTEXT_ENVIRONMENT,
@@ -24,11 +29,11 @@ afterEach(() => {
 });
 
 function access(fields: Partial<ContextAccess>): ContextAccess {
-  return { ...UNMARKED, mode: "read-write", ...fields };
+  return { ...ACCESS.unmarked, mode: "read-write", ...fields };
 }
 
 test("a context nobody marked has a quiet chip", () => {
-  expect(chipLabel(UNMARKED)).toBe("Not marked");
+  expect(chipLabel(ACCESS.unmarked)).toBe("Not marked");
 });
 
 test("the chip says the type and the mode", () => {
@@ -146,8 +151,46 @@ test("the countdown rounds up and stops at zero", () => {
   expect(countdown(-5)).toBe("0:00");
 });
 
+const QUARTER_HOUR = 15 * 60_000;
+
+const PRODUCTION = context("prod-eu", {
+  color: "red",
+  access: ACCESS.production,
+});
+
+function protecting(): FakeBackend {
+  const fake = threeSpaces();
+  fake.action(plan({ question: "Unlock prod-eu?", confirm: "Unlock" }));
+  fake.reply("context_relock", () => {
+    fake.contexts(PRODUCTION);
+    return null;
+  });
+  return fake;
+}
+
+const unlock = (fake: FakeBackend) => {
+  act(() => {
+    fake.contexts(
+      context("prod-eu", {
+        color: "red",
+        access: unlocked(Date.now() + QUARTER_HOUR),
+      }),
+    );
+  });
+};
+
+const LOCAL: ContextAccess = {
+  mode: "read-write",
+  source: { kind: "environment", environment: "local" },
+  environment: "local",
+  unlockedUntil: null,
+};
+
+const AT_ONCE = plan({ friction: { kind: "atOnce" } });
+
 test("context keys follow the mode and an unlock", async () => {
-  const workbench = await testWorkbench();
+  const fake = protecting();
+  const workbench = await testWorkbench(fake);
   const { keys, commands, catalog, spaces } = workbench;
   const key = (name: string) => keys.lookup(null)(name);
   const lookup = () => keys.lookup(null);
@@ -157,15 +200,20 @@ test("context keys follow the mode and an unlock", async () => {
   expect(key("context.readOnly")).toBe(true);
   expect(key("context.unlocked")).toBe(false);
 
-  const unlock = commands.execute(UNLOCK_CONTEXT, lookup());
+  const asked = commands.execute(UNLOCK_CONTEXT, lookup());
   await confirmAsking(workbench);
-  await act(() => unlock);
+  await act(() => asked);
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "unlock", context: "prod-eu" },
+  ]);
+  unlock(fake);
   expect(key("context.mode")).toBe("guarded");
   expect(key("context.readOnly")).toBe(false);
   expect(key("context.unlocked")).toBe(true);
   expect(catalog.find("prod-eu")?.access.unlockedUntil).not.toBeNull();
 
   await act(() => commands.execute(RELOCK_CONTEXT, lookup()));
+  expect(fake.requests("context_relock")).toEqual(["prod-eu"]);
   expect(key("context.mode")).toBe("read-only");
   expect(key("context.unlocked")).toBe(false);
 
@@ -176,23 +224,47 @@ test("context keys follow the mode and an unlock", async () => {
   expect(key("context.readOnly")).toBe(false);
 });
 
+test("the relock the core sends by itself reaches the context keys", async () => {
+  const fake = protecting();
+  const workbench = await testWorkbench(fake);
+  const { keys, commands } = workbench;
+  const key = (name: string) => keys.lookup(null)(name);
+  await act(() => Promise.resolve());
+  const asked = commands.execute(UNLOCK_CONTEXT, keys.lookup(null));
+  await confirmAsking(workbench);
+  await act(() => asked);
+  unlock(fake);
+  expect(key("context.unlocked")).toBe(true);
+  act(() => {
+    fake.contexts(PRODUCTION);
+  });
+  expect(key("context.unlocked")).toBe(false);
+  expect(key("context.readOnly")).toBe(true);
+});
+
 test("unlocking and relocking follow enablement, whatever the mode", async () => {
-  const workbench = await testWorkbench();
+  const fake = protecting();
+  const workbench = await testWorkbench(fake);
   const { commands, keys } = workbench;
   await act(() => Promise.resolve());
   const enabled = (id: string) => commands.enabled(id, keys.lookup(null));
   expect(enabled(UNLOCK_CONTEXT)).toBe(true);
   expect(enabled(RELOCK_CONTEXT)).toBe(false);
-  const unlock = commands.execute(UNLOCK_CONTEXT, keys.lookup(null));
-  await confirmAsking(workbench);
-  await act(() => unlock);
+  unlock(fake);
   expect(enabled(UNLOCK_CONTEXT)).toBe(false);
   expect(enabled(RELOCK_CONTEXT)).toBe(true);
 });
 
 test("the mode command sets the mode outright, or asks and plans what was picked", async () => {
-  const workbench = await testWorkbench();
-  const { commands, keys, catalog, quickAccess } = workbench;
+  const fake = threeSpaces();
+  fake.action(
+    AT_ONCE,
+    undefined,
+    (request) => request.action === "setMode" && request.context === "qa",
+  );
+  fake.action(plan({ id: 5 }));
+  const workbench = await testWorkbench(fake);
+  const { commands, keys, quickAccess } = workbench;
   await act(() => Promise.resolve());
   await act(() =>
     commands.execute(SET_CONTEXT_MODE, keys.lookup(null), {
@@ -200,11 +272,9 @@ test("the mode command sets the mode outright, or asks and plans what was picked
       value: "guarded",
     }),
   );
-  expect(catalog.find("qa")?.access.mode).toBe("guarded");
-  expect(catalog.find("qa")?.access.source).toEqual({
-    kind: "user",
-    overrides: null,
-  });
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setMode", context: "qa", mode: "guarded" },
+  ]);
 
   const asked = commands.execute(SET_CONTEXT_MODE, keys.lookup(null));
   await act(() => Promise.resolve());
@@ -220,21 +290,18 @@ test("the mode command sets the mode outright, or asks and plans what was picked
   });
   await confirmAsking(workbench);
   await act(() => asked);
-  expect(catalog.find("prod-eu")?.access.mode).toBe("read-write");
-  expect(catalog.find("prod-eu")?.access.source).toEqual({
-    kind: "user",
-    overrides: {
-      mode: "read-only",
-      source: { kind: "environment", environment: "production" },
-    },
-  });
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setMode", context: "qa", mode: "guarded" },
+    { action: "setMode", context: "prod-eu", mode: "read-write" },
+  ]);
 });
 
 test("the palette's Default and None send no value, and the current None sends nothing", async () => {
-  const workbench = await testWorkbench();
-  const { commands, keys, catalog, quickAccess, backend } = workbench;
+  const fake = threeSpaces();
+  fake.action(plan());
+  const workbench = await testWorkbench(fake);
+  const { commands, keys, catalog, quickAccess } = workbench;
   await act(() => Promise.resolve());
-  const invoke = vi.spyOn(backend, "invoke");
   const pickFrom = async (command: string, id: string, asks = false) => {
     const run = commands.execute(command, keys.lookup(null));
     await act(() => Promise.resolve());
@@ -247,20 +314,25 @@ test("the palette's Default and None send no value, and the current None sends n
   };
 
   await pickFrom(SET_CONTEXT_MODE, "guarded", true);
-  expect(catalog.find("prod-eu")?.access.source).toMatchObject({
-    kind: "user",
-  });
   await pickFrom(SET_CONTEXT_MODE, "none", true);
-  expect(catalog.find("prod-eu")?.access.source).toEqual({
-    kind: "environment",
-    environment: "production",
-  });
-
   await pickFrom(SET_CONTEXT_ENVIRONMENT, "none", true);
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setMode", context: "prod-eu", mode: "guarded" },
+    { action: "setMode", context: "prod-eu", mode: null },
+    { action: "setEnvironment", context: "prod-eu", environment: null },
+  ]);
+
+  act(() => {
+    fake.contexts(
+      context("prod-eu", {
+        color: "red",
+        access: { ...ACCESS.production, environment: null },
+      }),
+    );
+  });
   expect(catalog.find("prod-eu")?.access.environment).toBeNull();
-  invoke.mockClear();
   await pickFrom(SET_CONTEXT_ENVIRONMENT, "none");
-  expect(invoke).not.toHaveBeenCalled();
+  expect(fake.requests("command_plan")).toHaveLength(3);
 });
 
 test("the rail's menu offers the mode and the type", async () => {
@@ -274,16 +346,11 @@ test("the rail's menu offers the mode and the type", async () => {
 });
 
 test("before the catalog is read the commands are off, rather than doing nothing", async () => {
-  const backend = createMockBackend();
-  const subscribe = backend.subscribe.bind(backend);
-  vi.spyOn(backend, "subscribe").mockImplementation((command, request, on) =>
-    command === "contexts_watch"
-      ? new Promise(() => undefined)
-      : subscribe(command, request, on),
-  );
-  const state = await StateStore.load(backend, () => undefined);
+  const fake = createFake();
+  fake.hold("contexts_watch");
+  const state = await StateStore.load(fake, () => undefined);
   const workbench = new Workbench(
-    backend,
+    fake,
     "mac",
     { id: "us", keys: {} },
     state,
@@ -298,8 +365,11 @@ test("before the catalog is read the commands are off, rather than doing nothing
   expect(enabled(SET_CONTEXT_ENVIRONMENT)).toBe(false);
 });
 
-test("marking a context sets its default mode and its colour", async () => {
-  const { commands, keys, catalog, colors } = await testWorkbench();
+test("marking a context sets its colour from the type it is given", async () => {
+  const fake = threeSpaces();
+  fake.action(AT_ONCE);
+  const workbench = await testWorkbench(fake);
+  const { commands, keys, catalog, colors } = workbench;
   await act(() => Promise.resolve());
   expect(catalog.find("qa")?.access.environment).toBeNull();
   expect(colors.source("qa")).toBe("automatic");
@@ -310,9 +380,12 @@ test("marking a context sets its default mode and its colour", async () => {
       value: "production",
     }),
   );
-  const { mode, environment, source } = catalog.find("qa")?.access ?? UNMARKED;
-  expect([mode, environment]).toEqual(["read-only", "production"]);
-  expect(source).toEqual({ kind: "environment", environment: "production" });
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setEnvironment", context: "qa", environment: "production" },
+  ]);
+  act(() => {
+    fake.contexts(context("qa", { access: ACCESS.production }));
+  });
   expect(colors.of("qa")).toBe("red");
   expect(colors.source("qa")).toBe("environment");
 
@@ -322,10 +395,23 @@ test("marking a context sets its default mode and its colour", async () => {
 });
 
 test("a policy file that cannot be read makes every context read-only, and each says why in the file's reason", async () => {
-  const workbench = await testWorkbench(
-    undefined,
-    createMockBackend("policyFileUnreadable"),
+  const fake = createFake();
+  fake.contexts(
+    context("dev", {
+      access: {
+        mode: "read-only",
+        source: {
+          kind: "policyFile",
+          file: "/Library/Application Support/Twigo/policy.json",
+          pattern: null,
+          reason: "it is not JSON at line 3, column 1",
+        },
+        environment: null,
+        unlockedUntil: null,
+      },
+    }),
   );
+  const workbench = await testWorkbench(fake);
   const access = workbench.catalog.find("dev")?.access;
   expect(access?.mode).toBe("read-only");
   expect(access && describeAccess(access)).toBe(
@@ -335,10 +421,27 @@ test("a policy file that cannot be read makes every context read-only, and each 
 
 test("a protection file that cannot be read makes every context read-only, says why and takes no change", async () => {
   const error = vi.spyOn(notify, "error");
-  const workbench = await testWorkbench(
-    undefined,
-    createMockBackend("protectionUnreadable"),
+  const fake = createFake();
+  fake.contexts(
+    context("dev", {
+      access: {
+        mode: "read-only",
+        source: {
+          kind: "protectionUnreadable",
+          file: "/data/protection.json",
+          reason: "it is not JSON at line 1, column 2",
+        },
+        environment: null,
+        unlockedUntil: null,
+      },
+    }),
   );
+  fake.refuse(
+    "command_plan",
+    "protection.unreadable",
+    "/data/protection.json cannot be read, so Twigo keeps read-only every context the policy file sets no mode for, and changes none",
+  );
+  const workbench = await testWorkbench(fake);
   const { commands, keys, catalog } = workbench;
   await act(() => Promise.resolve());
   const access = catalog.find("dev")?.access;
@@ -360,6 +463,11 @@ test("a protection file that cannot be read makes every context read-only, says 
     }),
   );
   await act(() => commands.execute(UNLOCK_CONTEXT, keys.lookup(null)));
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setMode", context: "dev", mode: "read-write" },
+    { action: "setEnvironment", context: "dev", environment: "development" },
+    { action: "unlock", context: "prod-eu" },
+  ]);
   expect(catalog.find("dev")?.access).toEqual(access);
   expect(error).toHaveBeenCalledTimes(3);
   for (const [message] of error.mock.calls) {
@@ -369,10 +477,28 @@ test("a protection file that cannot be read makes every context read-only, says 
 
 test("a policy file's entry cannot be changed and says who set it", async () => {
   const error = vi.spyOn(notify, "error");
-  const workbench = await testWorkbench(
-    undefined,
-    createMockBackend("policyFile"),
+  const fake = createFake();
+  fake.contexts(
+    context("prod-eu", {
+      color: "red",
+      access: {
+        mode: "read-only",
+        source: {
+          kind: "policyFile",
+          file: "/Library/Application Support/Twigo/policy.json",
+          pattern: "prod-*",
+        },
+        environment: "production",
+        unlockedUntil: null,
+      },
+    }),
   );
+  fake.refuse(
+    "command_plan",
+    "policy.file-sets-mode",
+    "prod-* in /Library/Application Support/Twigo/policy.json sets this context's mode, which Twigo cannot change",
+  );
+  const workbench = await testWorkbench(fake);
   const { commands, keys, catalog } = workbench;
   await act(() => Promise.resolve());
   const source = catalog.find("prod-eu")?.access.source;
@@ -385,6 +511,10 @@ test("a policy file's entry cannot be changed and says who set it", async () => 
     }),
   );
   await act(() => commands.execute(UNLOCK_CONTEXT, keys.lookup(null)));
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setMode", context: "prod-eu", mode: "read-write" },
+    { action: "unlock", context: "prod-eu" },
+  ]);
   expect(catalog.find("prod-eu")?.access.mode).toBe("read-only");
   expect(error).toHaveBeenCalledTimes(2);
   for (const [message] of error.mock.calls) {
@@ -393,7 +523,9 @@ test("a policy file's entry cannot be changed and says who set it", async () => 
 });
 
 test("the rail's menu sets the mode and the type of the space it names", async () => {
-  const { commands, keys, catalog, quickAccess } = await testWorkbench();
+  const fake = threeSpaces();
+  fake.action(AT_ONCE);
+  const { commands, keys, quickAccess } = await testWorkbench(fake);
   await act(() => Promise.resolve());
   const pickFrom = async (command: string, id: string) => {
     const run = commands.execute(command, keys.lookup(null), "dev");
@@ -405,23 +537,19 @@ test("the rail's menu sets the mode and the type of the space it names", async (
     await act(() => run);
   };
   await pickFrom(SET_CONTEXT_MODE, "read-only");
-  expect(catalog.find("dev")?.access.mode).toBe("read-only");
   await pickFrom(SET_CONTEXT_ENVIRONMENT, "staging");
-  expect(catalog.find("dev")?.access.environment).toBe("staging");
-  expect(catalog.find("prod-eu")?.access.source).toEqual({
-    kind: "environment",
-    environment: "production",
-  });
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setMode", context: "dev", mode: "read-only" },
+    { action: "setEnvironment", context: "dev", environment: "staging" },
+  ]);
 });
 
 test("picking the guarded of an unlock in the palette leaves the unlock alone", async () => {
-  const workbench = await testWorkbench();
-  const { commands, keys, catalog, quickAccess } = workbench;
+  const fake = protecting();
+  const workbench = await testWorkbench(fake);
+  const { commands, keys, quickAccess } = workbench;
   await act(() => Promise.resolve());
-  const unlock = commands.execute(UNLOCK_CONTEXT, keys.lookup(null));
-  await confirmAsking(workbench);
-  await act(() => unlock);
-  const until = catalog.find("prod-eu")?.access.unlockedUntil;
+  unlock(fake);
   const run = commands.execute(SET_CONTEXT_MODE, keys.lookup(null));
   await act(() => Promise.resolve());
   const pick = quickAccess.session?.pick;
@@ -429,17 +557,14 @@ test("picking the guarded of an unlock in the palette leaves the unlock alone", 
     pick?.resolve(pick.items.find((item) => item.id === "guarded"));
   });
   await act(() => run);
-  const access = catalog.find("prod-eu")?.access;
-  expect(access?.unlockedUntil).toBe(until);
-  expect(access?.source).toEqual({
-    kind: "environment",
-    environment: "production",
-  });
+  expect(fake.requests("command_plan")).toEqual([]);
 });
 
 test("picking the guarded of a context nobody marked plans it, as no mode is current there", async () => {
-  const workbench = await testWorkbench("protection");
-  const { commands, keys, catalog, quickAccess, spaces } = workbench;
+  const fake = threeSpaces();
+  fake.action(AT_ONCE);
+  const workbench = await testWorkbench(fake);
+  const { commands, keys, quickAccess, spaces } = workbench;
   await act(() => spaces.open("qa"));
   const run = commands.execute(SET_CONTEXT_MODE, keys.lookup(null));
   await act(() => Promise.resolve());
@@ -449,38 +574,31 @@ test("picking the guarded of a context nobody marked plans it, as no mode is cur
     pick?.resolve(pick.items.find((item) => item.id === "guarded"));
   });
   await act(() => run);
-  expect(catalog.find("qa")?.access.source).toEqual({
-    kind: "user",
-    overrides: null,
-  });
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setMode", context: "qa", mode: "guarded" },
+  ]);
 });
 
-test("a person's None holds over a type from the kubeconfig's fixtures", async () => {
-  const { commands, keys, catalog, colors } = await testWorkbench();
+test("a person's None goes to Rust, and the context's colour follows the catalog once the type is gone", async () => {
+  const fake = threeSpaces();
+  fake.contexts(context("kind-local", { access: LOCAL }));
+  fake.action(AT_ONCE);
+  const { commands, keys, colors } = await testWorkbench(fake);
   await act(() => Promise.resolve());
+  expect(colors.source("kind-local")).toBe("environment");
   await act(() =>
     commands.execute(SET_CONTEXT_ENVIRONMENT, keys.lookup(null), {
       context: "kind-local",
       value: null,
     }),
   );
-  expect(catalog.find("kind-local")?.access.environment).toBeNull();
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setEnvironment", context: "kind-local", environment: null },
+  ]);
+  act(() => {
+    fake.contexts(context("kind-local", { access: ACCESS.unmarked }));
+  });
   expect(colors.source("kind-local")).toBe("automatic");
-});
-
-test("the relock by itself reaches the context keys", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  const workbench = await testWorkbench();
-  const { commands, keys } = workbench;
-  await act(() => Promise.resolve());
-  const unlock = commands.execute(UNLOCK_CONTEXT, keys.lookup(null));
-  await confirmAsking(workbench);
-  await act(() => unlock);
-  expect(keys.lookup(null)("context.unlocked")).toBe(true);
-  await act(() => vi.advanceTimersByTimeAsync(15 * 60 * 1000 + 10));
-  expect(keys.lookup(null)("context.unlocked")).toBe(false);
-  expect(keys.lookup(null)("context.readOnly")).toBe(true);
-  vi.useRealTimers();
 });
 
 test("an unlocked context says what it goes back to", () => {

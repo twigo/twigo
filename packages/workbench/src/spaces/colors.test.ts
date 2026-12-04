@@ -1,15 +1,21 @@
 import { act } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
-import type { Catalog, Context } from "@twigo/protocol";
-import { createMockBackend, UNMARKED } from "@twigo/protocol/testing";
+import { expect, test } from "vitest";
+import {
+  ACCESS,
+  catalog as catalogOf,
+  context,
+  createFake,
+  plan,
+} from "@twigo/protocol/testing";
+import { stored, testWorkbench, threeSpaces } from "../fake";
 import { StateStore } from "../state/store";
-import { confirmAsking, testWorkbench } from "../testing";
+import { confirmAsking } from "../testing";
 import { ContextColors } from "./colors";
 import { SET_SPACE_COLOR } from "./colorCommand";
 import { SET_CONTEXT_ENVIRONMENT } from "./modeCommands";
 
 test("a kubeconfig's colour comes first, then the one chosen in Twigo, then one from the name", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { colors } = workbench;
   expect(colors.of("prod-eu")).toBe("red");
   expect(colors.source("prod-eu")).toBe("kubeconfig");
@@ -29,7 +35,20 @@ test("a kubeconfig's colour comes first, then the one chosen in Twigo, then one 
 });
 
 test("an environment type colours a context nothing else colours, and Automatic goes back to it", async () => {
-  const workbench = await testWorkbench();
+  const fake = threeSpaces();
+  fake.action(
+    plan({ id: 1, friction: { kind: "atOnce" } }),
+    [{ state: "done", text: "Done", undoUntil: null }],
+    (request) =>
+      request.action === "setEnvironment" && request.environment !== null,
+  );
+  fake.action(
+    plan({ id: 2, friction: { kind: "confirm" } }),
+    [{ state: "done", text: "Done", undoUntil: null }],
+    (request) =>
+      request.action === "setEnvironment" && request.environment === null,
+  );
+  const workbench = await testWorkbench(fake);
   const { colors, commands, keys, quickAccess } = workbench;
   const automatic = colors.of("qa");
   await act(() =>
@@ -38,6 +57,16 @@ test("an environment type colours a context nothing else colours, and Automatic 
       value: "production",
     }),
   );
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setEnvironment", context: "qa", environment: "production" },
+  ]);
+  act(() => {
+    fake.contexts(
+      context("qa", {
+        access: { ...ACCESS.production, mode: "read-only" },
+      }),
+    );
+  });
   expect(colors.of("qa")).toBe("red");
   expect(colors.source("qa")).toBe("environment");
 
@@ -67,12 +96,15 @@ test("an environment type colours a context nothing else colours, and Automatic 
   });
   await confirmAsking(workbench);
   await act(() => unmark);
+  act(() => {
+    fake.contexts(context("qa", { access: ACCESS.unmarked }));
+  });
   expect(colors.of("qa")).toBe(automatic);
 });
 
 test("a colour from a name is the same in every window, and a chosen one is kept", async () => {
-  const backend = createMockBackend("ready");
-  const first = await testWorkbench("ready", backend);
+  const fake = threeSpaces();
+  const first = await testWorkbench(fake);
   const names = ["qa", "kind-local", "a", "b", "c", "d", "e", "f"];
   const before = names.map((name) => first.colors.of(name));
   expect(before).not.toContain("red");
@@ -80,7 +112,9 @@ test("a colour from a name is the same in every window, and a chosen one is kept
   first.colors.choose("kind-local", "purple");
   await first.state.settled();
 
-  const state = await StateStore.load(backend, () => undefined);
+  const reloaded = createFake();
+  reloaded.reply("state_load", stored(fake));
+  const state = await StateStore.load(reloaded, () => undefined);
   const again = new ContextColors(first.catalog, state);
   expect(
     names.filter((name) => name !== "kind-local").map((name) => again.of(name)),
@@ -89,7 +123,7 @@ test("a colour from a name is the same in every window, and a chosen one is kept
 });
 
 test("the colour command picks for the space the rail's menu names and leaves a kubeconfig's colour", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const { commands, quickAccess, keys, colors } = workbench;
   const run = (space: string) =>
     commands.execute(SET_SPACE_COLOR, keys.lookup(null), space);
@@ -121,29 +155,14 @@ test("the colour command picks for the space the rail's menu names and leaves a 
 });
 
 test("the colour command does nothing for a space the rail no longer shows", async () => {
-  const contexts: Context[] = ["prod-eu", "staging", "dev"].map((name) => ({
-    name,
-    color: null,
-    source: "~/.kube/config",
-    server: null,
-    namespace: null,
-    access: UNMARKED,
-    problem: null,
-  }));
-  const backend = createMockBackend("ready");
-  let send: ((next: Catalog) => void) | undefined;
-  const subscribe = backend.subscribe.bind(backend);
-  vi.spyOn(backend, "subscribe").mockImplementation((command, request, on) => {
-    if (command !== "contexts_watch") return subscribe(command, request, on);
-    send = on;
-    return Promise.resolve({ contexts, failures: [] });
-  });
-  const workbench = await testWorkbench("ready", backend);
+  const fake = threeSpaces();
+  const workbench = await testWorkbench(fake);
   act(() => {
-    send?.({
-      contexts: contexts.filter((context) => context.name !== "staging"),
-      failures: [],
-    });
+    fake
+      .stream("contexts_watch")
+      .push(
+        catalogOf(...fake.contexts().filter(({ name }) => name !== "staging")),
+      );
   });
   expect(workbench.spaces.list.map((space) => space.id)).toEqual([
     "prod-eu",

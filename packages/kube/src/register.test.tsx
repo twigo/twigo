@@ -6,9 +6,17 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend, Discovered } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
-import { mountKube, settle } from "../test/workbench";
+import {
+  context,
+  createFake,
+  objectBatch,
+  OBJECTS,
+  RESOURCES,
+  wire,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
+import { mountKube } from "../test/fake";
+import { settle } from "../test/workbench";
 import { WorkingCopies } from "./edit/copies";
 import { diffUri } from "./uri";
 
@@ -37,35 +45,24 @@ const dot = (space: string) => {
 };
 
 function held(fail?: string) {
-  const mock = createMockBackend("ready");
-  const answers = new Map<string, () => void>();
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe(command, request, onMessage) {
-      if (command !== "resources_watch" || typeof request !== "string")
-        return mock.subscribe(command, request, onMessage);
-      const send = onMessage as (next: Discovered) => void;
-      const space = request;
-      answers.set(space, () => {
-        if (space === fail)
-          send({
-            state: "failed",
-            error: {
-              code: "connect.other",
-              kind: "unavailable",
-              message: "no route",
-            },
-          });
-        else void mock.subscribe(command, request, onMessage);
-      });
-      return Promise.resolve(null as never);
-    },
-  };
+  const fake = createFake();
+  fake.contexts(context("staging"), context("dev"));
+  fake.reply("resources_watch", () => null);
   return {
-    backend,
+    fake,
     answer: async (space: string) => {
       act(() => {
-        answers.get(space)?.();
+        fake
+          .stream("resources_watch", (id) => id === space)
+          .push(
+            space === fail
+              ? { state: "failed", error: wire("connect.other", "no route") }
+              : {
+                  state: "ready",
+                  cluster: `https://${space}.example:6443`,
+                  resources: [...RESOURCES],
+                },
+          );
       });
       await settle(1);
     },
@@ -73,8 +70,8 @@ function held(fail?: string) {
 }
 
 test("the active space's tile shows its connection from discovery, a space left behind idles", async () => {
-  const { backend, answer } = held();
-  const workbench = await mountKube(backend);
+  const { fake, answer } = held();
+  const workbench = await mountKube(fake);
   expect(dot("prod-eu")).toBe("warn, pulsing");
   expect(dot("staging")).toBe("idle");
   await answer("prod-eu");
@@ -92,8 +89,8 @@ test("the active space's tile shows its connection from discovery, a space left 
 });
 
 test("a space whose discovery failed shows an error dot, active or not", async () => {
-  const { backend, answer } = held("staging");
-  const workbench = await mountKube(backend);
+  const { fake, answer } = held("staging");
+  const workbench = await mountKube(fake);
   await answer("prod-eu");
   act(() => {
     workbench.spaces.select("staging");
@@ -110,7 +107,9 @@ test("a space whose discovery failed shows an error dot, active or not", async (
 });
 
 test("an editor of another space waits for its space instead of opening in the one shown", async () => {
-  const workbench = await mountKube();
+  const fake = createFake();
+  fake.contexts(context("staging"));
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open("twigo://staging/list/v1/pods");
   });
@@ -146,9 +145,21 @@ test("the tab of a diff names a new manifest as its own tab does, and an object 
   ]);
 });
 
+function showPod(fake: FakeBackend) {
+  act(() => {
+    fake.stream("object_open").push(
+      objectBatch({
+        overview: OBJECTS.pod.overview,
+        manifest: OBJECTS.pod.manifest,
+      }),
+    );
+  });
+}
+
 test("a new manifest, and an object on its YAML tab, ask for the focus of the view they are about to get; an object on another tab asks for none", async () => {
   const focus = vi.spyOn(WorkingCopies.prototype, "focus");
-  const workbench = await mountKube();
+  const fake = createFake();
+  const workbench = await mountKube(fake);
   const manifest = "twigo://prod-eu/manifest/1";
   const object = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
   const asked = () => focus.mock.calls.map(([uri]) => uri);
@@ -161,6 +172,8 @@ test("a new manifest, and an object on its YAML tab, ask for the focus of the vi
   act(() => {
     workbench.editors.open(object);
   });
+  await settle();
+  showPod(fake);
   await settle();
   expect(asked()).toEqual([manifest]);
 
@@ -183,10 +196,13 @@ const slash = () => {
 };
 
 test("/ right after an object's editor opens opens the filter of its page", async () => {
-  const workbench = await mountKube();
+  const fake = createFake();
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(OBJECT);
   });
+  await settle();
+  showPod(fake);
   await settle();
   slash();
   await settle(2);

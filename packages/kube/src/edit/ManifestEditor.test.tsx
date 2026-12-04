@@ -6,10 +6,10 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import { context, createFake } from "@twigo/protocol/testing";
 import { parseAddress } from "@twigo/workbench";
-import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { inWorkbench } from "@twigo/workbench/testing";
 import { Discovery } from "../discovery";
 import { ManifestEditor } from "./ManifestEditor";
 import { createEdits } from "./services";
@@ -41,17 +41,9 @@ afterEach(cleanup);
 const URI = "twigo://prod-eu/manifest/1";
 
 async function typing(kinds: readonly string[]) {
-  const real = createMockBackend("ready");
-  const asked: unknown[] = [];
-  const backend: Backend = {
-    invoke: (command, request) => {
-      if (command === "schema_get") asked.push(request);
-      return real.invoke(command, request);
-    },
-    subscribe: (command, request, onMessage) =>
-      real.subscribe(command, request, onMessage),
-  };
-  const workbench = await testWorkbench("ready", backend);
+  const fake = createFake();
+  fake.reply("schema_get", "{}");
+  const workbench = await testWorkbench(fake);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   await discovery.resources("prod-eu");
@@ -67,7 +59,7 @@ async function typing(kinds: readonly string[]) {
       );
     });
   }
-  return asked;
+  return fake;
 }
 
 const prefixes = Array.from({ length: "Deployment".length }, (_, at) =>
@@ -75,7 +67,9 @@ const prefixes = Array.from({ length: "Deployment".length }, (_, at) =>
 );
 
 test("a target whose kinds are not known says there is no schema, and a shown one does not", async () => {
-  const workbench = await testWorkbench("ready");
+  const fake = createFake();
+  fake.contexts(context("dev"));
+  const workbench = await testWorkbench(fake);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   await discovery.resources("prod-eu");
@@ -97,11 +91,11 @@ test("a target whose kinds are not known says there is no schema, and a shown on
 });
 
 test("a schema is asked only of a kind the cluster serves, not of each prefix of the kind being typed", async () => {
-  const asked = await typing(prefixes);
+  const fake = await typing(prefixes);
   await vi.waitFor(() => {
     expect(screen.getByTestId("schema").textContent).not.toBe("none");
   });
-  expect(asked).toEqual([
+  expect(fake.requests("schema_get")).toEqual([
     { space: "prod-eu", group: "apps", version: "v1", kind: "Deployment" },
   ]);
 });
@@ -119,7 +113,7 @@ test("a schema's id names its space, since two clusters serve different ones for
 });
 
 test("what is typed belongs to the space the URI names, whichever space is shown", async () => {
-  const workbench = await testWorkbench("ready");
+  const workbench = await testWorkbench();
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   workbench.spaces.select("prod-eu");
@@ -136,7 +130,7 @@ test("what is typed belongs to the space the URI names, whichever space is shown
 });
 
 test("a URI that names no space is no manifest", async () => {
-  const workbench = await testWorkbench("ready");
+  const workbench = await testWorkbench();
   render(
     <ManifestEditor
       uri="twigo:///manifest/1"

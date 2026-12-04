@@ -13,11 +13,11 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use kube::api::TerminalSize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, SimplexStream, WriteHalf, simplex};
 use tokio::time::advance;
-use twigo_ipc::{ErrorCode, ErrorKind, ShellEnd, ShellEvent};
+use twigo_ipc::{ErrorCode, ErrorKind, ShellEnd, ShellEvent, ShellMessage};
 use twigo_kube::client::{Budgets, Clients, Pipe};
 
 use super::connect::{Connect, Connected};
-use super::{Frame, Join, Session, Spec};
+use super::{Join, Session, Spec};
 use crate::flow::{FRAME_MAX, GATHER};
 
 const KIB: usize = 1024;
@@ -86,7 +86,7 @@ fn connected(tty: bool) -> (Connected, Process) {
 struct Harness {
     session: Session,
     clients: Arc<Clients>,
-    frames: Arc<Mutex<Vec<Frame>>>,
+    frames: Arc<Mutex<Vec<ShellMessage>>>,
     relock: Option<oneshot::Sender<()>>,
 }
 
@@ -162,8 +162,8 @@ impl Harness {
             .unwrap()
             .iter()
             .filter_map(|frame| match frame {
-                Frame::Event(event) => Some(event.clone()),
-                Frame::Output(_) => None,
+                ShellMessage::Event(event) => Some(event.clone()),
+                ShellMessage::Output(_) => None,
             })
             .collect()
     }
@@ -174,8 +174,8 @@ impl Harness {
             .unwrap()
             .iter()
             .filter_map(|frame| match frame {
-                Frame::Output(bytes) => Some(bytes.clone()),
-                Frame::Event(_) => None,
+                ShellMessage::Output(bytes) => Some(bytes.clone()),
+                ShellMessage::Event(_) => None,
             })
             .collect()
     }
@@ -436,7 +436,7 @@ async fn all_the_output_goes_before_the_end() {
     let frames = harness.frames.lock().unwrap().clone();
     assert_eq!(
         frames.last(),
-        Some(&Frame::Event(ShellEvent::Ended {
+        Some(&ShellMessage::Event(ShellEvent::Ended {
             end: ShellEnd::Exited { code: 3 }
         }))
     );
@@ -457,7 +457,7 @@ async fn its_end_with_the_reader_stopped_drains_the_rest_without_waiting_for_ack
     let frames = harness.frames.lock().unwrap();
     assert!(matches!(
         frames.last(),
-        Some(Frame::Event(ShellEvent::Ended { .. }))
+        Some(ShellMessage::Event(ShellEvent::Ended { .. }))
     ));
 }
 
@@ -765,7 +765,7 @@ async fn over_the_budget_it_says_queued_then_connecting_once_a_place_frees() {
     let sent = Arc::clone(&events);
     second
         .open(80, 24, move |frame| {
-            if let Frame::Event(event) = frame {
+            if let ShellMessage::Event(event) = frame {
                 sent.lock().unwrap().push(event);
             }
             true
@@ -994,7 +994,7 @@ async fn a_window_gone_ends_the_session() {
     let harness = parked(true, Budgets::default(), Ok(to));
     harness
         .session
-        .open(80, 24, |frame| !matches!(frame, Frame::Event(_)))
+        .open(80, 24, |frame| !matches!(frame, ShellMessage::Event(_)))
         .unwrap();
     settle().await;
     assert_eq!(harness.held(), 0);

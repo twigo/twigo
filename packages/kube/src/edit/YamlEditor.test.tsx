@@ -1,7 +1,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { EditorShownContext } from "@twigo/workbench";
-import { testWorkbench } from "@twigo/workbench/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
 import { createEdits } from "./services";
 import YamlEditor from "./YamlEditor";
 
@@ -162,7 +162,7 @@ afterEach(() => {
 const URI = "twigo://dev/object//v1/configmaps/default/settings";
 
 async function buffers() {
-  const workbench = await testWorkbench("ready");
+  const workbench = await testWorkbench();
   return createEdits(workbench).copies;
 }
 

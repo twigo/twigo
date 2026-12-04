@@ -3,6 +3,10 @@ use std::collections::HashMap;
 use tauri::utils::config::{Csp, CspDirectiveSources};
 
 fn main() {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "joined at once by the macro's own code: a panic of the thread that makes the context ends the process with exit 101"
+    )]
     let mut context = tauri::generate_context!();
 
     // Tauri serves the isolation frame from a scheme it names anew on every build and adds it to `default-src` only, so `frame-src` must list it here.

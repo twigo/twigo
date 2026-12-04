@@ -1,0 +1,29 @@
+[package]
+name = "twigo-commands"
+description = "The command table: a handler for each command of the IPC protocol, which every transport serves"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+twigo-core.workspace = true
+twigo-ipc.workspace = true
+twigo-log.workspace = true
+twigo-panic.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+twigo-core = { workspace = true, features = ["test-util"] }
+twigo-keyboard = { workspace = true, features = ["test-util"] }
+twigo-log = { workspace = true, features = ["test-util"] }
+twigo-panic = { workspace = true, features = ["inject"] }

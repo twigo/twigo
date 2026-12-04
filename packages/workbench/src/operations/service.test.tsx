@@ -10,17 +10,26 @@ import { Trash2 } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   IpcError,
-  type Backend,
   type Blocked,
+  type CommandName,
+  type ContextAccess,
   type Environment,
   type OperationEvent,
   type Plan,
   type PlanContext,
   type PlanRequest,
 } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
+import {
+  ACCESS,
+  REPORT,
+  context,
+  unlocked,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
 import { notify, Toaster } from "@twigo/ui";
-import { inWorkbench, nameOf, testWorkbench, toastWords } from "../testing";
+import { testWorkbench, threeSpaces } from "../fake";
+import type { Workbench } from "../services";
+import { inWorkbench, nameOf, toastWords } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
 import { COUNTING_DOWN, UNDOABLE, type Outcome } from "./service";
 
@@ -64,37 +73,16 @@ function plan(friction: Plan["friction"]): Plan {
   };
 }
 
-/**
- * The mock backend whose bus answers with `planned` and runs it by telling
- * `events`, recording each bus command it is sent.
- */
-function bus(planned: Plan | IpcError, events: OperationEvent[]) {
-  const mock = createMockBackend("ready");
-  const sent: { command: string; request: unknown }[] = [];
-  let next = planned instanceof IpcError ? 0 : planned.id;
-  const backend: Backend = {
-    invoke(command, request) {
-      if (command === "command_plan" || command === "command_cancel") {
-        sent.push({ command, request });
-        if (command === "command_cancel") return Promise.resolve(null as never);
-        return planned instanceof IpcError
-          ? Promise.reject(planned)
-          : Promise.resolve({ ...planned, id: next++ } as never);
-      }
-      return mock.invoke(command, request);
-    },
-    subscribe(command, request, onMessage) {
-      if (command !== "command_execute") {
-        return mock.subscribe(command, request, onMessage);
-      }
-      sent.push({ command, request });
-      setTimeout(() => {
-        for (const event of events) onMessage(event);
-      }, 10);
-      return Promise.resolve(null as never);
-    },
-  };
-  return { backend, sent };
+function bus(planned: Plan | IpcError, events: OperationEvent[]): FakeBackend {
+  const fake = threeSpaces();
+  if (planned instanceof IpcError) {
+    fake.reply("command_plan", () => {
+      throw planned;
+    });
+  } else {
+    fake.action(planned, events);
+  }
+  return fake;
 }
 
 async function started(
@@ -103,19 +91,28 @@ async function started(
   toaster = false,
   request: PlanRequest = REQUEST,
 ) {
-  const { backend, sent } = bus(planned, events);
-  const workbench = await testWorkbench("ready", backend);
+  const fake = bus(planned, events);
+  const workbench = await testWorkbench(fake);
   if (toaster) {
     render(<Toaster />, { wrapper: inWorkbench(workbench) });
   }
   const report = vi.spyOn(workbench, "report");
   const outcome = workbench.operations.run(request, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(0));
-  return { workbench, sent, report, outcome };
+  return { workbench, fake, report, outcome };
 }
 
-const commands = (sent: { command: string }[]) =>
-  sent.map(({ command }) => command);
+const BUS: readonly CommandName[] = [
+  "command_plan",
+  "command_cancel",
+  "command_execute",
+];
+
+const sent = (fake: FakeBackend) =>
+  fake.calls.filter(({ command }) => BUS.includes(command));
+
+const commands = (fake: FakeBackend) =>
+  sent(fake).map(({ command }) => command);
 
 test("a cancel in the countdown sends nothing, and the countdown's end runs the plan", async () => {
   const cancelled = await started(plan({ kind: "countdown", seconds: 5 }), []);
@@ -127,7 +124,7 @@ test("a cancel in the countdown sends nothing, and the countdown's end runs the 
   });
   await expect(cancelled.outcome).resolves.toEqual({ state: "cancelled" });
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(commands(cancelled.sent)).toEqual(["command_plan", "command_cancel"]);
+  expect(commands(cancelled.fake)).toEqual(["command_plan", "command_cancel"]);
   expect(keys.lookup(null)(COUNTING_DOWN)).toBe(false);
 
   const done = await started(plan({ kind: "countdown", seconds: 5 }), [
@@ -135,12 +132,11 @@ test("a cancel in the countdown sends nothing, and the countdown's end runs the 
     { state: "done", text: "Deleted pod web-1", undoUntil: null },
   ]);
   await act(() => vi.advanceTimersByTimeAsync(4900));
-  expect(commands(done.sent)).toEqual(["command_plan"]);
+  expect(commands(done.fake)).toEqual(["command_plan"]);
   await act(() => vi.advanceTimersByTimeAsync(100));
-  expect(done.sent[1]).toEqual({
-    command: "command_execute",
-    request: { plan: 7, typed: null },
-  });
+  expect(done.fake.requests("command_execute")).toEqual([
+    { plan: 7, typed: null },
+  ]);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await expect(done.outcome).resolves.toEqual({ state: "done" });
   expect(done.workbench.operations.running).toEqual([]);
@@ -158,14 +154,16 @@ test("a dialog runs the plan with what was typed, and its cancel drops it", asyn
   expect(typed.workbench.operations.asking).toBeUndefined();
   await act(() => vi.advanceTimersByTimeAsync(20));
   await expect(typed.outcome).resolves.toEqual({ state: "done" });
-  expect(typed.sent[1]?.request).toEqual({ plan: 7, typed: "dev" });
+  expect(typed.fake.requests("command_execute")).toEqual([
+    { plan: 7, typed: "dev" },
+  ]);
 
   const dropped = await started(plan({ kind: "confirm" }), []);
   act(() => {
     dropped.workbench.operations.asking?.cancel();
   });
   await expect(dropped.outcome).resolves.toEqual({ state: "cancelled" });
-  expect(commands(dropped.sent)).toEqual(["command_plan", "command_cancel"]);
+  expect(commands(dropped.fake)).toEqual(["command_plan", "command_cancel"]);
 });
 
 test("a dialog's close gives the focus back to what held it, else to the active editor, and leaves a focus that moved meanwhile", async () => {
@@ -198,10 +196,7 @@ test("a dialog's close gives the focus back to what held it, else to the active 
     workbench.editors.open("twigo://prod-eu/field/a");
   });
   before.focus();
-  vi.spyOn(workbench.backend, "invoke").mockResolvedValueOnce({
-    ...plan({ kind: "confirm" }),
-    id: 9,
-  });
+  asked.fake.reply("command_plan", { ...plan({ kind: "confirm" }), id: 9 });
   const next = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(0));
   before.disabled = true;
@@ -215,10 +210,7 @@ test("a dialog's close gives the focus back to what held it, else to the active 
   );
 
   before.disabled = false;
-  vi.spyOn(workbench.backend, "invoke").mockResolvedValueOnce({
-    ...plan({ kind: "confirm" }),
-    id: 10,
-  });
+  asked.fake.reply("command_plan", { ...plan({ kind: "confirm" }), id: 10 });
   const last = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(0));
   act(() => {
@@ -239,10 +231,7 @@ test("a wait shows until the run ends, and a stop asks Rust to stop it", async (
   const [running] = waiting.workbench.operations.running;
   expect(running?.text).toBe("Waiting for namespace payments to go");
   running?.stop();
-  expect(waiting.sent[waiting.sent.length - 1]).toEqual({
-    command: "command_cancel",
-    request: 7,
-  });
+  expect(waiting.fake.requests("command_cancel")).toEqual([7]);
 });
 
 function blocked(source: Blocked["source"]): IpcError {
@@ -264,11 +253,11 @@ function blocked(source: Blocked["source"]): IpcError {
 test("a refused plan runs nothing, and a lock the person may lift offers the unlock", async () => {
   const error = vi.spyOn(notify, "error");
   const refused = blocked({ kind: "environment", environment: "production" });
-  const { sent, report, outcome } = await started(refused, []);
+  const { fake, report, outcome } = await started(refused, []);
   await expect(outcome).resolves.toEqual({
     state: "refused",
   } satisfies Outcome);
-  expect(commands(sent)).toEqual(["command_plan"]);
+  expect(commands(fake)).toEqual(["command_plan"]);
   expect(report).not.toHaveBeenCalled();
   const [message, options] = error.mock.calls[0] ?? [];
   expect(toastWords(message)).toBe(refused.message);
@@ -327,11 +316,12 @@ test("a run that ends in an internal error says it in Twigo's words and offers R
     kind: "internal" as const,
     message: "Twigo stopped this run on an internal error",
   };
-  const { workbench, outcome } = await started(
+  const { workbench, fake, outcome } = await started(
     plan({ kind: "atOnce" }),
     [{ state: "failed", error }],
     true,
   );
+  fake.reply("report_problem", REPORT);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await expect(outcome).resolves.toEqual({ state: "failed" });
   expect(said("Twigo hit an internal error")).toMatch(
@@ -350,11 +340,11 @@ test("a run that ends in an internal error says it in Twigo's words and offers R
 
 test("a second countdown of the same object replaces the first, and ⌘Z cancels only outside a text field", async () => {
   const first = await started(plan({ kind: "countdown", seconds: 5 }), []);
-  const { workbench, sent } = first;
+  const { workbench, fake } = first;
   const second = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(0));
   await expect(first.outcome).resolves.toEqual({ state: "cancelled" });
-  expect(sent.map(({ command, request }) => [command, request])).toEqual([
+  expect(sent(fake).map(({ command, request }) => [command, request])).toEqual([
     ["command_plan", REQUEST],
     ["command_plan", REQUEST],
     ["command_cancel", 7],
@@ -387,7 +377,7 @@ test("a second countdown of the same object replaces the first, and ⌘Z cancels
   expect(undo(document.body)).toBe(true);
   await expect(second).resolves.toEqual({ state: "cancelled" });
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(commands(sent)).not.toContain("command_execute");
+  expect(commands(fake)).not.toContain("command_execute");
 });
 
 test("a second dialog cancels the first's plan", async () => {
@@ -396,10 +386,7 @@ test("a second dialog cancels the first's plan", async () => {
   await act(() => vi.advanceTimersByTimeAsync(0));
   await expect(first.outcome).resolves.toEqual({ state: "cancelled" });
   expect(first.workbench.operations.asking?.plan.id).toBe(8);
-  expect(first.sent[first.sent.length - 1]).toEqual({
-    command: "command_cancel",
-    request: 7,
-  });
+  expect(first.fake.requests("command_cancel")).toEqual([7]);
   act(() => {
     first.workbench.operations.asking?.cancel();
   });
@@ -407,7 +394,7 @@ test("a second dialog cancels the first's plan", async () => {
 });
 
 test("a countdown that runs out runs its plan, though its toast's dismissal cancels", async () => {
-  const { sent, outcome } = await started(
+  const { fake, outcome } = await started(
     plan({ kind: "countdown", seconds: 5 }),
     [{ state: "done", text: "Deleted pod web-1", undoUntil: null }],
     true,
@@ -415,7 +402,7 @@ test("a countdown that runs out runs its plan, though its toast's dismissal canc
   await act(() => vi.advanceTimersByTimeAsync(5000));
   await act(() => vi.advanceTimersByTimeAsync(1000));
   await expect(outcome).resolves.toEqual({ state: "done" });
-  expect(commands(sent)).toEqual(["command_plan", "command_execute"]);
+  expect(commands(fake)).toEqual(["command_plan", "command_execute"]);
 });
 
 test("an action's undo is offered in its space while it lasts, and a later action ends it", async () => {
@@ -435,7 +422,7 @@ test("an action's undo is offered in its space while it lasts, and a later actio
   const undone = operations.undo("dev");
   await act(() => vi.advanceTimersByTimeAsync(20));
   await expect(undone).resolves.toEqual({ state: "done" });
-  expect(scaled.sent.map(({ request }) => request)).toContainEqual({
+  expect(scaled.fake.requests("command_plan")).toContainEqual({
     action: "undo",
     space: "dev",
   });
@@ -467,8 +454,7 @@ test("an action without an undo ends the one before it in its space", async () =
       undoUntil: Date.now() + 30_000,
     },
   ];
-  const { backend } = bus(plan({ kind: "atOnce" }), events);
-  const workbench = await testWorkbench("ready", backend);
+  const workbench = await testWorkbench(bus(plan({ kind: "atOnce" }), events));
   const scaled = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await scaled;
@@ -495,15 +481,13 @@ test("an undo's toast goes when it ends, and a refused run leaves it", async () 
       undoUntil: Date.now() + 30_000,
     },
   ];
-  const { backend } = bus(plan({ kind: "atOnce" }), events);
-  const workbench = await testWorkbench("ready", backend);
+  const fake = bus(plan({ kind: "atOnce" }), events);
+  const workbench = await testWorkbench(fake);
   const scaled = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await scaled;
 
-  vi.spyOn(backend, "subscribe").mockRejectedValueOnce(
-    new IpcError("action.mode-changed", "dev is guarded now"),
-  );
+  fake.refuse("command_execute", "action.mode-changed", "dev is guarded now");
   const refused = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await expect(refused).resolves.toEqual({ state: "failed" });
@@ -523,15 +507,13 @@ test("a second ⌘Z while the undo goes does nothing", async () => {
   ]);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await scaled.outcome;
-  const { operations, keys, backend } = scaled.workbench;
-  const invoke = vi
-    .spyOn(backend, "invoke")
-    .mockImplementationOnce(() => new Promise(() => undefined));
+  const { operations, keys } = scaled.workbench;
+  scaled.fake.hold("command_plan");
   void operations.undo("dev");
   await expect(operations.undo("dev")).resolves.toEqual({
     state: "cancelled",
   });
-  expect(invoke).toHaveBeenCalledOnce();
+  expect(scaled.fake.requests("command_plan")).toHaveLength(2);
   expect(keys.lookup(null)(UNDOABLE)).toEqual(["dev"]);
 });
 
@@ -562,41 +544,6 @@ test("⌘Z cancels a countdown before it undoes, and undoes in a list otherwise"
   );
 });
 
-/**
- * A backend whose plans answer in turn with ids from 1, and whose runs tell
- * what `told` gives for their plan, after `after` ms.
- */
-function scripted(
-  told: Record<number, { after: number; events: OperationEvent[] }>,
-) {
-  const mock = createMockBackend("ready");
-  let next = 0;
-  const backend: Backend = {
-    invoke(command, request) {
-      if (command === "command_plan") {
-        return Promise.resolve({
-          ...plan({ kind: "atOnce" }),
-          id: ++next,
-        } as never);
-      }
-      if (command === "command_cancel") return Promise.resolve(null as never);
-      return mock.invoke(command, request);
-    },
-    subscribe(command, request, onMessage) {
-      if (command !== "command_execute") {
-        return mock.subscribe(command, request, onMessage);
-      }
-      const { plan: id } = request as { plan: number };
-      const run = told[id];
-      setTimeout(() => {
-        for (const event of run?.events ?? []) onMessage(event);
-      }, run?.after ?? 0);
-      return Promise.resolve(null as never);
-    },
-  };
-  return backend;
-}
-
 test("the last action is the one that started last, whichever ends first", async () => {
   const offered = vi
     .spyOn(notify, "undoable")
@@ -607,17 +554,23 @@ test("the last action is the one that started last, whichever ends first", async
     text,
     undoUntil: until,
   });
-  const workbench = await testWorkbench(
-    "ready",
-    scripted({
-      1: { after: 100, events: [done("Scaled deployment web to 5")] },
-      2: { after: 10, events: [done("Cordoned node n")] },
-    }),
-  );
+  const fake = bus(plan({ kind: "atOnce" }), []);
+  const workbench = await testWorkbench(fake);
   const first = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(1));
   const second = workbench.operations.run(REQUEST, LOOK);
-  await act(() => vi.advanceTimersByTimeAsync(200));
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  act(() => {
+    fake
+      .stream("command_execute", ({ plan }) => plan === 8)
+      .push(done("Cordoned node n"));
+  });
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  act(() => {
+    fake
+      .stream("command_execute", ({ plan }) => plan === 7)
+      .push(done("Scaled deployment web to 5"));
+  });
   await Promise.all([first, second]);
   expect(offered.mock.calls.map(([props]) => props.message)).toEqual([
     "Cordoned node n",
@@ -633,9 +586,11 @@ test("an undo Rust refused leaves the undo to try again", async () => {
   ]);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await scaled.outcome;
-  const { operations, keys, backend } = scaled.workbench;
-  vi.spyOn(backend, "invoke").mockRejectedValueOnce(
-    new IpcError("action.mode-changed", "prod-eu is read-only now"),
+  const { operations, keys } = scaled.workbench;
+  scaled.fake.refuse(
+    "command_plan",
+    "action.mode-changed",
+    "prod-eu is read-only now",
   );
   await expect(operations.undo("dev")).resolves.toEqual({ state: "failed" });
   expect(keys.lookup(null)(UNDOABLE)).toEqual(["dev"]);
@@ -653,7 +608,7 @@ test("an undo's button takes something away only when its plan says so, and a ca
   render(<WorkbenchView workbench={workbench} />);
   const button = () => screen.getByRole("button", { name: /^Undo/ });
   for (const destructive of [true, false]) {
-    vi.spyOn(workbench.backend, "invoke").mockResolvedValueOnce({
+    scaled.fake.reply("command_plan", {
       ...plan({ kind: "confirm" }),
       id: destructive ? 9 : 10,
       confirm: "Undo",
@@ -678,11 +633,8 @@ test("an undo's dialog closes when the undo ends", async () => {
   ]);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await scaled.outcome;
-  const { operations, backend } = scaled.workbench;
-  vi.spyOn(backend, "invoke").mockResolvedValueOnce({
-    ...plan({ kind: "confirm" }),
-    id: 9,
-  });
+  const { operations } = scaled.workbench;
+  scaled.fake.reply("command_plan", { ...plan({ kind: "confirm" }), id: 9 });
   const undone = operations.undo("dev");
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(operations.asking?.plan.id).toBe(9);
@@ -699,22 +651,15 @@ test("an undo whose plan comes back after the undo ended asks nothing", async ()
   ]);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await scaled.outcome;
-  const { operations, backend } = scaled.workbench;
-  let answer: (planned: Plan) => void = () => undefined;
-  const invoke = vi.spyOn(backend, "invoke");
-  invoke.mockImplementationOnce(
-    () =>
-      new Promise<Plan>((resolve) => {
-        answer = resolve;
-      }),
-  );
+  const { operations } = scaled.workbench;
+  const planning = scaled.fake.hold("command_plan");
   const undone = operations.undo("dev");
   await act(() => vi.advanceTimersByTimeAsync(30_000));
-  answer({ ...plan({ kind: "confirm" }), id: 9 });
+  planning.release({ ...plan({ kind: "confirm" }), id: 9 });
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(operations.asking).toBeUndefined();
   await expect(undone).resolves.toEqual({ state: "cancelled" });
-  expect(invoke).toHaveBeenCalledWith("command_cancel", 9);
+  expect(scaled.fake.requests("command_cancel")).toContain(9);
 });
 
 test("a done run whose undo is not offered still says so", async () => {
@@ -757,8 +702,8 @@ test("a shell's session ends its run as the outcome, with no toast, and leaves t
       undoUntil: Date.now() + 30_000,
     },
   ];
-  const { backend, sent } = bus(plan({ kind: "atOnce" }), events);
-  const workbench = await testWorkbench("ready", backend);
+  const fake = bus(plan({ kind: "atOnce" }), events);
+  const workbench = await testWorkbench(fake);
   const scaled = workbench.operations.run(REQUEST, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(20));
   await scaled;
@@ -778,17 +723,17 @@ test("a shell's session ends its run as the outcome, with no toast, and leaves t
     tty: false,
     stdin: false,
   });
-  expect(commands(sent).slice(-2)).toEqual(["command_plan", "command_execute"]);
-  expect(sent[sent.length - 2]?.request).toEqual(SHELL);
+  expect(commands(fake).slice(-2)).toEqual(["command_plan", "command_execute"]);
+  expect(fake.requests("command_plan")).toEqual([REQUEST, SHELL]);
   expect(success).not.toHaveBeenCalled();
   expect(workbench.keys.lookup(null)(UNDOABLE)).toEqual(["dev"]);
 });
 
 test("a cancelled shell opens no session", async () => {
-  const { backend, sent } = bus(plan({ kind: "confirm" }), [
+  const fake = bus(plan({ kind: "confirm" }), [
     { state: "session", id: 41, tty: false, stdin: false },
   ]);
-  const workbench = await testWorkbench("ready", backend);
+  const workbench = await testWorkbench(fake);
   const cancelled = workbench.operations.run(SHELL, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(0));
   act(() => {
@@ -796,7 +741,7 @@ test("a cancelled shell opens no session", async () => {
   });
   await expect(cancelled).resolves.toEqual({ state: "cancelled" });
   await act(() => vi.advanceTimersByTimeAsync(50));
-  expect(commands(sent)).toEqual(["command_plan", "command_cancel"]);
+  expect(commands(fake)).toEqual(["command_plan", "command_cancel"]);
 });
 
 const told = (text: string) =>
@@ -885,7 +830,7 @@ test("a request that names no space, a Reveal, has its context stand for one, an
 });
 
 test("a refusal the workbench reports, as a failed command's is, leads with the tile of its context's space, and the app's own failure has none", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   render(<Toaster />, { wrapper: inWorkbench(workbench) });
   act(() => {
     workbench.report(
@@ -929,18 +874,9 @@ test("a run that ends says so led by the tile of the space it was asked for, wha
 });
 
 test("a run that Rust refuses to start fails, led by the tile of the space it was asked for", async () => {
-  const { backend } = bus(plan({ kind: "atOnce" }), []);
-  const refusing: Backend = {
-    ...backend,
-    subscribe(command, request, onMessage) {
-      return command === "command_execute"
-        ? Promise.reject(
-            new IpcError("bus.not-waiting", "no plan 7 waits to run"),
-          )
-        : backend.subscribe(command, request, onMessage);
-    },
-  };
-  const workbench = await testWorkbench("ready", refusing);
+  const fake = bus(plan({ kind: "atOnce" }), []);
+  fake.refuse("command_execute", "bus.not-waiting", "no plan 7 waits to run");
+  const workbench = await testWorkbench(fake);
   render(<Toaster />, { wrapper: inWorkbench(workbench) });
   const report = vi.spyOn(workbench, "report");
   const outcome = workbench.operations.run(REQUEST, LOOK);
@@ -957,20 +893,73 @@ const CORDON: PlanRequest = {
   unschedulable: true,
 };
 
-async function inProtection() {
-  const backend = createMockBackend("protection");
-  const planned: PlanRequest[] = [];
-  const invoke = backend.invoke.bind(backend);
-  vi.spyOn(backend, "invoke").mockImplementation((command, request) => {
-    if (command === "command_plan") planned.push(request as PlanRequest);
-    return invoke(command, request);
+function refusal(
+  context: string,
+  over: Partial<Blocked> = {},
+  message = `${context} refused the command`,
+): IpcError {
+  return new IpcError("policy.blocked", message, {
+    context,
+    mode: "guarded",
+    source: { kind: "unmarked" },
+    class: "write",
+    reason: "unmarked",
+    verb: "patch",
+    target: "nodes/qa-node-1",
+    ...over,
   });
-  const workbench = await testWorkbench("ready", backend);
-  return { workbench, planned };
+}
+
+function typed(text: string, over: Partial<Plan> = {}): Plan {
+  return { ...plan({ kind: "typed", text }), ...over };
+}
+
+const MARKED: Partial<
+  Record<Environment, { access: ContextAccess; answer: Plan | IpcError }>
+> = {
+  production: {
+    access: ACCESS.production,
+    answer: refusal("qa", {
+      mode: "read-only",
+      source: ACCESS.production.source,
+      reason: "mode",
+    }),
+  },
+  staging: { access: ACCESS.staging, answer: typed("qa", { id: 3 }) },
+};
+
+function markable(): FakeBackend {
+  const fake = threeSpaces();
+  let marked: (typeof MARKED)[Environment];
+  fake.reply("command_plan", (request) => {
+    if (request.action === "setEnvironment") {
+      marked = request.environment ? MARKED[request.environment] : undefined;
+      if (!marked) {
+        throw new Error(`no marking as ${String(request.environment)}`);
+      }
+      return { ...plan({ kind: "atOnce" }), id: 2, context: null };
+    }
+    if (!marked) throw refusal("qa");
+    if (marked.answer instanceof IpcError) throw marked.answer;
+    return marked.answer;
+  });
+  fake.reply("command_execute", (request, stream) => {
+    if (request.plan === 2 && marked) {
+      fake.contexts(context("qa", { access: marked.access }));
+    }
+    stream.push({ state: "done", text: "Done", undoUntil: null });
+    return null;
+  });
+  return fake;
+}
+
+async function inProtection(fake: FakeBackend = markable()) {
+  const workbench = await testWorkbench(fake);
+  return { workbench, fake };
 }
 
 test("a command that meets a context nobody marked asks what it is, marks it as the person answers, and plans the command again", async () => {
-  const { workbench, planned } = await inProtection();
+  const { workbench, fake } = await inProtection();
   const outcome = workbench.operations.run(CORDON, LOOK);
   await vi.waitFor(() => {
     expect(workbench.operations.marking?.context).toBe("qa");
@@ -993,6 +982,7 @@ test("a command that meets a context nobody marked asks what it is, marks it as 
     workbench.operations.asking?.confirm("qa");
   });
   await expect(outcome).resolves.toEqual({ state: "done" });
+  const planned = fake.requests("command_plan");
   expect(planned.map((request) => request.action)).toEqual([
     "cordon",
     "setEnvironment",
@@ -1006,7 +996,7 @@ test("a command that meets a context nobody marked asks what it is, marks it as 
 });
 
 async function answerQuestion(
-  workbench: Awaited<ReturnType<typeof inProtection>>["workbench"],
+  workbench: Workbench,
   environment: Environment | undefined,
 ) {
   await vi.waitFor(() => {
@@ -1059,7 +1049,12 @@ test("the question what a context is stops counting as open when its command end
 
 test("a change that lowers protection asks for the context's name, and a wrong name changes nothing", async () => {
   const error = vi.spyOn(notify, "error");
-  const { workbench } = await inProtection();
+  const fake = threeSpaces();
+  fake.action(
+    typed("prod-eu", { confirm: "Make read-write", commandLine: null }),
+    { refuse: "confirm.name-mismatch", message: "type prod-eu to confirm" },
+  );
+  const { workbench } = await inProtection(fake);
   const outcome = workbench.operations.run(
     { action: "setMode", context: "prod-eu", mode: "read-write" },
     LOOK,
@@ -1067,21 +1062,41 @@ test("a change that lowers protection asks for the context's name, and a wrong n
   await vi.waitFor(() => {
     expect(workbench.operations.asking).toBeDefined();
   });
-  expect(workbench.operations.asking?.plan).toMatchObject({
-    friction: { kind: "typed", text: "prod-eu" },
-    commandLine: null,
-  });
   act(() => {
     workbench.operations.asking?.confirm("prod-e");
   });
   await expect(outcome).resolves.toEqual({ state: "failed" });
+  expect(fake.requests("command_execute")).toEqual([
+    { plan: 7, typed: "prod-e" },
+  ]);
   expect(toastWords(error.mock.calls[0]?.[0])).toBe("type prod-eu to confirm");
   expect(workbench.catalog.find("prod-eu")?.access.mode).toBe("read-only");
 });
 
 test("the unlock a refusal offers asks in a dialog, and runs once it is confirmed", async () => {
   const error = vi.spyOn(notify, "error");
-  const { workbench } = await inProtection();
+  const fake = threeSpaces();
+  fake.reply("command_plan", (request) => {
+    if (request.action === "unlock") return plan({ kind: "confirm" });
+    throw refusal("prod-eu", {
+      mode: "read-only",
+      source: { kind: "environment", environment: "production" },
+      reason: "mode",
+      verb: "delete",
+      target: "pods/web-1 in default",
+    });
+  });
+  fake.reply("command_execute", (_request, stream) => {
+    fake.contexts(
+      context("prod-eu", {
+        color: "red",
+        access: unlocked(Date.now() + 15 * 60_000),
+      }),
+    );
+    stream.push({ state: "done", text: "Unlocked", undoUntil: null });
+    return null;
+  });
+  const { workbench } = await inProtection(fake);
   await workbench.operations.run(
     {
       action: "delete",
@@ -1099,6 +1114,10 @@ test("the unlock a refusal offers asks in a dialog, and runs once it is confirme
     });
   });
   expect(workbench.catalog.find("prod-eu")?.access.unlockedUntil).toBeNull();
+  expect(fake.requests("command_plan")[1]).toEqual({
+    action: "unlock",
+    context: "prod-eu",
+  });
   act(() => {
     workbench.operations.asking?.confirm(undefined);
   });
@@ -1109,17 +1128,33 @@ test("the unlock a refusal offers asks in a dialog, and runs once it is confirme
   });
 });
 
-test("starting over asks for protection.json typed in a dialog that names no context, and its run leaves each context to its locks", async () => {
+test("starting over asks for protection.json typed in a dialog that names no context, and says what it did", async () => {
   const success = vi.spyOn(notify, "success");
-  const workbench = await testWorkbench("protectionUnreadable");
+  const fake = threeSpaces();
+  fake.action(
+    typed("protection.json", {
+      context: null,
+      question: "Start over without the modes and types you set?",
+      confirm: "Start Over",
+      destructive: false,
+      consequences: [
+        "It moves ~/.config/twigo/protection.json, which cannot be read (expected value at line 1 column 3), to ~/.config/twigo/protection.json.unreadable, in place of any file there.",
+      ],
+      commandLine: null,
+      doing: "Starting over",
+    }),
+    [
+      {
+        state: "done",
+        text: "Started over without the modes and types you set",
+        undoUntil: null,
+      },
+    ],
+  );
+  const { workbench } = await inProtection(fake);
   render(<WorkbenchView workbench={workbench} />);
   const outcome = workbench.operations.run({ action: "startOver" }, LOOK);
   await act(() => vi.advanceTimersByTimeAsync(0));
-  expect(workbench.operations.asking?.plan).toMatchObject({
-    context: null,
-    friction: { kind: "typed", text: "protection.json" },
-    commandLine: null,
-  });
   const dialog = screen.getByRole("dialog");
   expect(dialog.textContent).toMatch(/^Start over without/);
   expect(dialog.textContent).toContain("protection.json.unreadable");
@@ -1131,14 +1166,10 @@ test("starting over asks for protection.json typed in a dialog that names no con
   expect(button).toHaveProperty("disabled", false);
   fireEvent.click(button);
   await expect(outcome).resolves.toEqual({ state: "done" });
+  expect(fake.requests("command_execute")).toEqual([
+    { plan: 7, typed: "protection.json" },
+  ]);
   expect(success.mock.calls[0]?.[0]).toBe(
     "Started over without the modes and types you set",
   );
-  expect(workbench.catalog.find("prod-eu")?.access.source).toEqual({
-    kind: "environment",
-    environment: "production",
-  });
-  expect(workbench.catalog.find("dev")?.access.source).toEqual({
-    kind: "unmarked",
-  });
 });

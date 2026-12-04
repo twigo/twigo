@@ -2,7 +2,7 @@ import type { ReactNode, RefObject } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { notify } from "@twigo/ui";
-import { testWorkbench } from "../testing";
+import { stored, testWorkbench, threeSpaces } from "../fake";
 import { WorkbenchView } from "../WorkbenchView";
 
 const dragEnds = vi.hoisted(
@@ -81,7 +81,8 @@ const drag = (split: "rows" | "columns", measured: number[]) => {
 };
 
 test("dragged part sizes are the app's: they stay as spaces switch, and come back in the next window", async () => {
-  const workbench = await testWorkbench();
+  const fake = threeSpaces();
+  const workbench = await testWorkbench(fake);
   render(<WorkbenchView workbench={workbench} />);
   expect(sizes()).toEqual([260, 340, 300]);
 
@@ -97,7 +98,9 @@ test("dragged part sizes are the app's: they stay as spaces switch, and come bac
 
   await act(() => workbench.state.settled());
   cleanup();
-  const next = await testWorkbench("ready", workbench.backend);
+  const reopened = threeSpaces();
+  reopened.reply("state_load", stored(fake));
+  const next = await testWorkbench(reopened);
   render(<WorkbenchView workbench={next} />);
   expect(sizes()).toEqual([300, 200, 300]);
 });

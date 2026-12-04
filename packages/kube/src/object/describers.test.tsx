@@ -1,10 +1,13 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import type { Overview as Document } from "@twigo/protocol";
-import { inWorkbench, testWorkbench } from "@twigo/workbench/testing";
-import OBJECTS from "../../../protocol/src/mock/objects.json";
+import { createFake } from "@twigo/protocol/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { inWorkbench } from "@twigo/workbench/testing";
+import OBJECTS from "../../../protocol/src/testing/fixtures/objects.json";
 import { Overview } from "./Overview";
 import { OverviewStates } from "./overviewStates";
+import { serving } from "../../test/cluster";
 import { NO_HEADER, PAGE } from "../../test/object";
 
 afterEach(() => {
@@ -18,7 +21,7 @@ const RECORDED = OBJECTS as unknown as Readonly<
 async function shown(name: string) {
   const overview = RECORDED[name]?.overview;
   if (!overview) throw new Error(`no recorded ${name}`);
-  const workbench = await testWorkbench("ready");
+  const workbench = await testWorkbench(serving(createFake()));
   render(
     <Overview
       {...PAGE}
@@ -124,7 +127,7 @@ test("a finding that comes or goes is announced once, and its tone has a name", 
   const crashing = RECORDED["pod-crashing"]?.overview;
   const healthy = RECORDED.pod?.overview;
   if (!crashing || !healthy) throw new Error("the pods");
-  const workbench = await testWorkbench("ready");
+  const workbench = await testWorkbench(serving(createFake()));
   const view = (overview: Document) => (
     <Overview
       {...PAGE}
@@ -153,7 +156,7 @@ test("a container's folds stay open for the kind's next object", async () => {
   const states = new OverviewStates();
   const overview = RECORDED["pod-crashing"]?.overview;
   if (!overview) throw new Error("the crashing pod");
-  const workbench = await testWorkbench("ready");
+  const workbench = await testWorkbench(serving(createFake()));
   const mounted = (kind: string) =>
     render(
       <Overview
@@ -204,7 +207,7 @@ test("a node's condition tells its last heartbeat in its tooltip", async () => {
       ),
     })),
   };
-  const workbench = await testWorkbench("ready");
+  const workbench = await testWorkbench(serving(createFake()));
   render(
     <Overview
       {...PAGE}

@@ -6,11 +6,12 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import { protect } from "@twigo/protocol/mock";
+import { context, unlocked } from "@twigo/protocol/testing";
 import { Changes } from "../changes";
 import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
 import type { SpaceConnection } from "../spaces/status";
-import { inWorkbench, testWorkbench } from "../testing";
+import { testWorkbench, threeSpaces } from "../fake";
+import { inWorkbench } from "../testing";
 import { initials } from "./spaceBadge";
 import { SpaceRail } from "./SpaceRail";
 
@@ -27,7 +28,7 @@ test.each([
 });
 
 test("a tile per space, the active one current, a click switches", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   render(<SpaceRail />, { wrapper: inWorkbench(workbench) });
   const tile = (name: string) => screen.getByRole("button", { name });
   expect(tile("prod-eu").getAttribute("aria-current")).toBe("true");
@@ -39,7 +40,7 @@ test("a tile per space, the active one current, a click switches", async () => {
 });
 
 test("a tile's dot and tooltip follow its connection, and a tile without one has neither", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const changes = new Changes();
   let staging: SpaceConnection = { tone: "warn", label: "Reconnecting" };
   workbench.spaceStatus.register({
@@ -73,7 +74,8 @@ const lockOf = (name: string) =>
     ?.dataset.lock;
 
 test("a tile carries a shut lock while its mode holds writes back, an open one while an unlock lifts that, and none otherwise, with the connection dot beside it", async () => {
-  const workbench = await testWorkbench();
+  const fake = threeSpaces();
+  const workbench = await testWorkbench(fake);
   workbench.spaceStatus.register({
     changes: new Changes(),
     status: () => ({ tone: "ok", label: "Connected" }),
@@ -85,9 +87,14 @@ test("a tile carries a shut lock while its mode holds writes back, an open one w
   const tile = screen.getByRole("button", { name: "prod-eu" });
   expect(tile.querySelector("span.rounded-full")).not.toBeNull();
 
-  await act(() =>
-    protect(workbench.backend, { action: "unlock", context: "prod-eu" }),
-  );
+  act(() => {
+    fake.contexts(
+      context("prod-eu", {
+        color: "red",
+        access: unlocked(Date.now() + 15 * 60_000),
+      }),
+    );
+  });
   expect(lockOf("prod-eu")).toBe("open");
   expect(tile.querySelector("span.rounded-full")).not.toBeNull();
   fireEvent.focus(tile);
@@ -97,7 +104,7 @@ test("a tile carries a shut lock while its mode holds writes back, an open one w
 });
 
 test("a tile of a context nobody marked has no lock and says in its tooltip that it is not marked", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   await act(() => workbench.spaces.open("qa"));
   render(<SpaceRail />, { wrapper: inWorkbench(workbench) });
   expect(lockOf("qa")).toBeUndefined();
@@ -106,7 +113,7 @@ test("a tile of a context nobody marked has no lock and says in its tooltip that
 });
 
 test("a tile's menu picks the colour of its own space, in a picker that has the focus", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   await act(() => workbench.spaces.open("qa"));
   act(() => {
     workbench.spaces.select("prod-eu");
@@ -132,7 +139,7 @@ test("a tile's menu picks the colour of its own space, in a picker that has the 
 });
 
 test("the last button opens the space picker", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   render(<SpaceRail />, { wrapper: inWorkbench(workbench) });
   fireEvent.click(screen.getByRole("button", { name: "Open a space" }));
   expect(workbench.quickAccess.session?.value).toBe("ctx ");

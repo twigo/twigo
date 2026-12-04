@@ -2262,15 +2262,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_preview_refuses_what_the_shared_cases_say() {
+    async fn a_preview_refuses_what_the_cases_say() {
         let resources: Vec<Served> = serde_json::from_str(include_str!(
-            "../../../../packages/protocol/src/mock/resources.json"
+            "../../../../packages/protocol/src/testing/fixtures/resources.json"
         ))
         .unwrap();
-        let cases: Cases = serde_json::from_str(include_str!(
-            "../../../../packages/protocol/src/apply-cases.json"
-        ))
-        .unwrap();
+        let cases: Cases =
+            serde_json::from_str(include_str!("../../tests/cases/apply-cases.json")).unwrap();
         let mut refused = Vec::new();
         for case in &cases.cases {
             let error = checked(&resources, case.opened.as_ref(), &case.edited)

@@ -446,11 +446,9 @@ struct Set {
 }
 
 #[test]
-fn a_set_stores_takes_away_and_refuses_as_the_shared_cases_say() {
-    let cases: Cases = serde_json::from_str(include_str!(
-        "../../../../packages/protocol/src/state-cases.json"
-    ))
-    .unwrap();
+fn a_set_stores_takes_away_and_refuses_as_the_cases_say() {
+    let cases: Cases =
+        serde_json::from_str(include_str!("../../tests/cases/state-cases.json")).unwrap();
     for case in cases.cases {
         let dir = tempfile::tempdir().unwrap();
         let (_, state) = store(&dir);

@@ -4,12 +4,18 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend } from "@twigo/protocol";
-import { createMockBackend } from "@twigo/protocol/testing";
-import { confirmAsking, inWorkbench, testWorkbench } from "../testing";
+import {
+  ACCESS,
+  context,
+  plan,
+  space,
+  unlocked,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
+import { testWorkbench, threeSpaces } from "../fake";
+import { confirmAsking, inWorkbench } from "../testing";
 import { TitleBar } from "./TitleBar";
 
 const unsized = globalThis.ResizeObserver;
@@ -63,7 +69,6 @@ function measure(width: number, copies: Partial<typeof COPIES> = COPIES) {
   });
 }
 
-/** The mock answers after a timer. */
 const settled = () =>
   act(
     () =>
@@ -72,8 +77,30 @@ const settled = () =>
       }),
   );
 
-async function mounted() {
-  const workbench = await testWorkbench();
+const QUARTER_HOUR = 15 * 60_000;
+
+const UNLOCKED = context("prod-eu", {
+  color: "red",
+  access: unlocked(Date.now() + QUARTER_HOUR),
+});
+
+const PRODUCTION = context("prod-eu", {
+  color: "red",
+  access: ACCESS.production,
+});
+
+function protecting(): FakeBackend {
+  const fake = threeSpaces();
+  fake.action(plan(), undefined, (request) => request.action === "unlock");
+  fake.reply("context_relock", () => {
+    fake.contexts(PRODUCTION);
+    return null;
+  });
+  return fake;
+}
+
+async function mounted(fake: FakeBackend = threeSpaces()) {
+  const workbench = await testWorkbench(fake);
   const view = render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   return { workbench, ...view };
 }
@@ -179,7 +206,8 @@ test("the search opens quick access, and the bar has no part toggles", async () 
 });
 
 test("the chip follows the context's name and opens what set its mode", async () => {
-  const { workbench } = await mounted();
+  const fake = protecting();
+  const { workbench } = await mounted(fake);
   await settled();
   const chip = screen.getByRole("button", {
     name: "Mode of prod-eu: Production · read-only",
@@ -192,8 +220,11 @@ test("the chip follows the context's name and opens what set its mode", async ()
     screen.getByRole("button", { name: /Unlock for 15 minutes/ }),
   );
   await confirmAsking(workbench);
-  await waitFor(() => {
-    expect(workbench.catalog.find("prod-eu")?.access.mode).toBe("guarded");
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "unlock", context: "prod-eu" },
+  ]);
+  act(() => {
+    fake.contexts(UNLOCKED);
   });
   expect(
     screen.getByRole("button", {
@@ -203,33 +234,37 @@ test("the chip follows the context's name and opens what set its mode", async ()
 });
 
 test("pressing what is already pressed changes nothing, so an unlock keeps its relock", async () => {
-  const { workbench } = await mounted();
-  const invoke = vi.spyOn(workbench.backend, "invoke");
+  const fake = protecting();
+  const { workbench } = await mounted(fake);
   await settled();
   fireEvent.click(screen.getByRole("button", { name: /^Mode of prod-eu/ }));
   fireEvent.click(screen.getByRole("button", { name: "Read-only" }));
   fireEvent.click(screen.getByRole("button", { name: "Production" }));
   await settled();
-  expect(invoke).not.toHaveBeenCalledWith("command_plan", expect.anything());
+  expect(fake.requests("command_plan")).toEqual([]);
 
   fireEvent.click(
     screen.getByRole("button", { name: /Unlock for 15 minutes/ }),
   );
   await confirmAsking(workbench);
-  await waitFor(() => {
-    expect(workbench.catalog.find("prod-eu")?.access.unlockedUntil).not.toBe(
-      null,
-    );
+  act(() => {
+    fake.contexts(UNLOCKED);
   });
-  const until = workbench.catalog.find("prod-eu")?.access.unlockedUntil;
   fireEvent.click(screen.getByRole("button", { name: "Guarded" }));
   await settled();
-  expect(workbench.catalog.find("prod-eu")?.access.unlockedUntil).toBe(until);
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "unlock", context: "prod-eu" },
+  ]);
   expect(screen.getByText(/You unlocked it for now/)).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
   await settled();
-  expect(workbench.catalog.find("prod-eu")?.access.mode).toBe("read-only");
+  expect(fake.requests("context_relock")).toEqual(["prod-eu"]);
+  expect(
+    screen.getByRole("button", {
+      name: "Mode of prod-eu: Production · read-only",
+    }),
+  ).toBeTruthy();
 });
 
 test("the popover takes the focus itself, so a second Enter cannot open up production", async () => {
@@ -267,28 +302,57 @@ test("a popover left open on one context does not stay open on the next", async 
 });
 
 test("a choice of the person can go back to the default", async () => {
-  const { workbench } = await mounted();
+  const fake = threeSpaces();
+  fake.action(plan());
+  const { workbench } = await mounted(fake);
   await settled();
   fireEvent.click(screen.getByRole("button", { name: /^Mode of prod-eu/ }));
   fireEvent.click(screen.getByRole("button", { name: "Guarded" }));
   await confirmAsking(workbench);
-  await waitFor(() => {
-    expect(workbench.catalog.find("prod-eu")?.access.source).toMatchObject({
-      kind: "user",
-    });
+  act(() => {
+    fake.contexts(
+      context("prod-eu", {
+        color: "red",
+        access: {
+          ...ACCESS.production,
+          mode: "guarded",
+          source: {
+            kind: "user",
+            overrides: {
+              mode: "read-only",
+              source: { kind: "environment", environment: "production" },
+            },
+          },
+        },
+      }),
+    );
   });
   fireEvent.click(screen.getByRole("button", { name: "Use the default" }));
   await confirmAsking(workbench);
-  await waitFor(() => {
-    expect(workbench.catalog.find("prod-eu")?.access.mode).toBe("read-only");
-  });
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setMode", context: "prod-eu", mode: "guarded" },
+    { action: "setMode", context: "prod-eu", mode: null },
+  ]);
 });
 
 test("under a policy file the popover names the rule and offers no way around it", async () => {
-  const workbench = await testWorkbench(
-    undefined,
-    createMockBackend("policyFile"),
+  const fake = threeSpaces();
+  fake.contexts(
+    context("prod-eu", {
+      color: "red",
+      access: {
+        mode: "read-only",
+        source: {
+          kind: "policyFile",
+          file: "/Library/Application Support/Twigo/policy.json",
+          pattern: "prod-*",
+        },
+        environment: "production",
+        unlockedUntil: null,
+      },
+    }),
   );
+  const workbench = await testWorkbench(fake);
   render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   await settled();
   fireEvent.click(screen.getByRole("button", { name: /^Mode of prod-eu/ }));
@@ -299,10 +363,30 @@ test("under a policy file the popover names the rule and offers no way around it
 });
 
 test("while the person's protection file cannot be read the popover says why and offers no change but Start Over…, which plans and runs one", async () => {
-  const workbench = await testWorkbench(
-    undefined,
-    createMockBackend("protectionUnreadable"),
+  const fake = threeSpaces();
+  fake.contexts(
+    context("prod-eu", {
+      color: "red",
+      access: {
+        mode: "read-only",
+        source: {
+          kind: "protectionUnreadable",
+          file: "/data/protection.json",
+          reason: "it is not JSON at line 1, column 2",
+        },
+        environment: null,
+        unlockedUntil: null,
+      },
+    }),
   );
+  fake.action(
+    plan({
+      question: "Start over?",
+      confirm: "Start over",
+      friction: { kind: "typed", text: "protection.json" },
+    }),
+  );
+  const workbench = await testWorkbench(fake);
   render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   await settled();
   fireEvent.click(screen.getByRole("button", { name: /^Mode of prod-eu/ }));
@@ -316,18 +400,21 @@ test("while the person's protection file cannot be read the popover says why and
 
   fireEvent.click(screen.getByRole("button", { name: "Start Over…" }));
   await confirmAsking(workbench);
-  await waitFor(() => {
-    expect(workbench.catalog.find("prod-eu")?.access.source).toEqual({
-      kind: "environment",
-      environment: "production",
-    });
+  expect(fake.requests("command_plan")).toEqual([{ action: "startOver" }]);
+  expect(fake.requests("command_execute")).toEqual([
+    { plan: 1, typed: "protection.json" },
+  ]);
+  act(() => {
+    fake.contexts(PRODUCTION);
   });
   expect(screen.getByRole("button", { name: "Read-write" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Start Over…" })).toBeNull();
 });
 
 test("a context nobody marked has a quiet chip that opens the choices of any other, where the variant shows it", async () => {
-  const { workbench } = await mounted();
+  const fake = threeSpaces();
+  fake.action(plan({ friction: { kind: "atOnce" } }));
+  const { workbench } = await mounted(fake);
   await act(() => workbench.spaces.open("qa"));
   fireEvent.click(
     screen.getByRole("button", { name: "Mode of qa: Not marked" }),
@@ -335,11 +422,20 @@ test("a context nobody marked has a quiet chip that opens the choices of any oth
   expect(screen.getByText(/Nobody has said what this context is/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Start Over…" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Staging" }));
+  await act(() => Promise.resolve());
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setEnvironment", context: "qa", environment: "staging" },
+  ]);
+  act(() => {
+    fake.contexts(context("qa", { access: ACCESS.staging }));
+  });
   await screen.findByRole("button", { name: "Mode of qa: Staging · guarded" });
 });
 
 test("no mode is the choice of a context nobody marked, so pressing the guarded it shows plans it", async () => {
-  const { workbench } = await mounted();
+  const fake = threeSpaces();
+  fake.action(plan({ friction: { kind: "atOnce" } }));
+  const { workbench } = await mounted(fake);
   await act(() => workbench.spaces.open("qa"));
   fireEvent.click(
     screen.getByRole("button", { name: "Mode of qa: Not marked" }),
@@ -350,11 +446,23 @@ test("no mode is the choice of a context nobody marked, so pressing the guarded 
       .getAttribute("aria-pressed"),
   ).toBe("false");
   fireEvent.click(screen.getByRole("button", { name: "Guarded" }));
-  await screen.findByRole("button", { name: "Mode of qa: Guarded" });
-  expect(workbench.catalog.find("qa")?.access.source).toEqual({
-    kind: "user",
-    overrides: null,
+  await act(() => Promise.resolve());
+  expect(fake.requests("command_plan")).toEqual([
+    { action: "setMode", context: "qa", mode: "guarded" },
+  ]);
+  act(() => {
+    fake.contexts(
+      context("qa", {
+        access: {
+          mode: "guarded",
+          source: { kind: "user", overrides: null },
+          environment: null,
+          unlockedUntil: null,
+        },
+      }),
+    );
   });
+  await screen.findByRole("button", { name: "Mode of qa: Guarded" });
 });
 
 test("a type other than Production has its chip", async () => {
@@ -458,21 +566,12 @@ test("a bar that has not been measured shows the search and the chip whole", asy
 });
 
 async function inLongSpace() {
-  const mock = createMockBackend("ready");
-  const backend = {
-    invoke: (command: string, request: unknown) =>
-      command === "spaces_list"
-        ? Promise.resolve([
-            {
-              id: "all",
-              name: "all",
-              contexts: ["prod-eu", "staging", "dev", "qa", "kind-local"],
-            },
-          ])
-        : (mock.invoke as (...args: unknown[]) => unknown)(command, request),
-    subscribe: mock.subscribe.bind(mock),
-  } as Backend;
-  const workbench = await testWorkbench(undefined, backend);
+  const fake = threeSpaces();
+  fake.contexts(context("kind-local"));
+  fake.reply("spaces_list", [
+    space("all", ["prod-eu", "staging", "dev", "qa", "kind-local"]),
+  ]);
+  const workbench = await testWorkbench(fake);
   render(<TitleBar />, { wrapper: inWorkbench(workbench) });
   return workbench;
 }

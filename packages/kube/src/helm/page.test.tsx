@@ -6,11 +6,16 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Backend, ReleaseBatch } from "@twigo/protocol";
-import { createMockBackend, type MockScenario } from "@twigo/protocol/testing";
-import { ENDS_MS } from "../../../protocol/src/mock/edits";
-import { injecting } from "../../test/inject";
-import { mountKube, openList, settle } from "../../test/workbench";
+import { IpcError, type ViewState } from "@twigo/protocol";
+import {
+  createFake,
+  releaseBatch,
+  type FakeBackend,
+  type Pushed,
+} from "@twigo/protocol/testing";
+import { mountKube, openList } from "../../test/fake";
+import { releaseList, releasing, REVEAL_QUESTION } from "../../test/helm";
+import { settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { DWELL_MS } from "../Details";
 import { diffUri, helmUri } from "../uri";
@@ -46,8 +51,13 @@ afterEach(() => {
 const release = (name: string, namespace = "payments") =>
   helmUri({ space: "prod-eu", namespace, name });
 
-async function open(uri: string, scenario: MockScenario = "ready") {
-  const workbench = await mountKube(createMockBackend(scenario));
+async function open(
+  uri: string,
+  options: Parameters<typeof releasing>[1] = {},
+) {
+  const fake = createFake();
+  releasing(fake, options);
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(uri);
   });
@@ -105,7 +115,13 @@ test("the release's full page leads the header's second line with the space, as 
 });
 
 test("a value revealed in the inspector is of the release it showed: another release of the same revision, and the same release shown again, read it masked", async () => {
-  await openList(createMockBackend("ready"), "twigo://prod-eu/helm-list");
+  const fake = createFake();
+  releasing(fake);
+  await openList(fake, "twigo://prod-eu/helm-list");
+  act(() => {
+    fake.stream("helm_list_subscribe").push(releaseList());
+  });
+  await settle(4);
   await inspect("epsilon", "payments");
   await revealNotes(aside());
   expect(aside().textContent).toContain("password epsilon-password-r2");
@@ -120,20 +136,18 @@ test("a value revealed in the inspector is of the release it showed: another rel
 });
 
 function core() {
-  const stream = injecting<ReleaseBatch>(
-    createMockBackend("ready"),
-    "helm_release_open",
-    "helm_release_ack",
-  );
+  const fake = createFake();
+  const batches = releasing(fake);
+  const stream = () => fake.stream("helm_release_open");
   return {
-    backend: stream.backend,
-    send: (batch: Partial<ReleaseBatch>) => {
-      const [base] = stream.seen;
+    fake,
+    send: (batch: Partial<Pushed<"helm_release_open">>) => {
+      const [base] = batches;
       if (!base) throw new Error("no release is open");
-      stream.inject({ ...base, ...batch });
+      stream().push({ ...base, ...batch });
     },
-    sent: stream.sent,
-    opened: stream.opened,
+    sent: () => stream().sent,
+    opened: () => fake.streams("helm_release_open").length,
   };
 }
 
@@ -161,8 +175,8 @@ const NOTHING_LEFT = {
 } as const;
 
 test("what was revealed does not come back when the release is uninstalled and installed again up to the same revision", async () => {
-  const { backend, send } = core();
-  const workbench = await mountKube(backend);
+  const { fake, send } = core();
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(release("epsilon"));
   });
@@ -203,48 +217,27 @@ test("the Notes section holds the notes as its text, with no field that says Not
   expect(reveal.className).toContain("size-6");
 });
 
-function withUnreadDocument(sent: unknown[] = []): Backend {
-  const mock = createMockBackend("ready");
+const withUnreadDocument = (
+  batch: Pushed<"helm_release_open">,
+): Pushed<"helm_release_open"> => {
+  const { manifest } = batch;
+  if (!manifest) return batch;
+  const body = manifest.text.replace(/\n+$/, "");
   return {
-    invoke: (command, request) => {
-      if (command === "command_plan") sent.push(request);
-      return mock.invoke(command, request);
+    ...batch,
+    manifest: {
+      ...manifest,
+      text: `${body}\n---\n# Source: demo/templates/broken.yaml\n# Twigo could not read this document (line 3, column 7).\n`,
+      unread: [
+        {
+          document: 4,
+          line: body.split("\n").length + 2,
+          source: "demo/templates/broken.yaml",
+        },
+      ],
     },
-    subscribe: ((
-      command: string,
-      request: never,
-      onMessage: (message: unknown) => void,
-    ) =>
-      mock.subscribe(
-        command as never,
-        request,
-        command === "helm_release_open"
-          ? (batch: ReleaseBatch) => {
-              const { manifest } = batch;
-              if (!manifest) {
-                onMessage(batch);
-                return;
-              }
-              const body = manifest.text.replace(/\n+$/, "");
-              onMessage({
-                ...batch,
-                manifest: {
-                  ...manifest,
-                  text: `${body}\n---\n# Source: demo/templates/broken.yaml\n# Twigo could not read this document (line 3, column 7).\n`,
-                  unread: [
-                    {
-                      document: 4,
-                      line: body.split("\n").length + 2,
-                      source: "demo/templates/broken.yaml",
-                    },
-                  ],
-                },
-              });
-            }
-          : onMessage,
-      )) as Backend["subscribe"],
   };
-}
+};
 
 test("the Values bar is the YAML view's: what is hidden at its left, and Reveal All and Hide All as toolbar buttons at its right, each only where it has something to do", async () => {
   await open(release("alpha"));
@@ -267,8 +260,9 @@ test("the Values bar is the YAML view's: what is hidden at its left, and Reveal 
 });
 
 test("the Manifest's bar counts every hidden place, an unread document too, and Reveal All asks once for the whole manifest, which is the view's text on the revealed fill until Hide All", async () => {
-  const sent: unknown[] = [];
-  const workbench = await mountKube(withUnreadDocument(sent));
+  const fake = createFake();
+  releasing(fake, { shape: withUnreadDocument });
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(release("alpha"));
   });
@@ -282,13 +276,11 @@ test("the Manifest's bar counts every hidden place, an unread document too, and 
   expect(page("alpha").textContent).toContain("4 values hidden");
   fireEvent.click(screen.getByRole("button", { name: "Reveal All" }));
   await settle(3);
-  expect(screen.getByRole("dialog").textContent).toContain(
-    "Reveal all of the manifest's Secrets of release alpha (revision 2) in payments from prod-eu?",
-  );
+  expect(screen.getByRole("dialog").textContent).toContain(REVEAL_QUESTION);
   fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
   await settle(6);
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(sent).toEqual([
+  expect(fake.requests("command_plan")).toEqual([
     {
       action: "revealHelm",
       release: expect.any(Number) as number,
@@ -354,8 +346,8 @@ test("the header's More offers Reveal All as soon as the Manifest has values hid
 });
 
 test("a revision that Twigo cannot read is a stopped page, whichever of the four codes says it: the words the list gives for its code, the icon in the error tone, and the block's own padding", async () => {
-  const { backend, send } = core();
-  const workbench = await mountKube(backend);
+  const { fake, send } = core();
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(release("alpha"));
   });
@@ -388,8 +380,8 @@ test("a revision that Twigo cannot read is a stopped page, whichever of the four
 });
 
 test("a request that failed for the shown revision is no revision that cannot be read: it says what Twigo could not fetch, its reason and code, that Twigo asks again, and Retry opens the release anew", async () => {
-  const { backend, send, opened } = core();
-  const workbench = await mountKube(backend);
+  const { fake, send, opened } = core();
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(release("alpha"));
   });
@@ -436,8 +428,19 @@ test("a request that failed for the shown revision is no revision that cannot be
   expect(page("alpha").textContent).toContain("Chart version");
 });
 
+const FORBIDDEN: ViewState = {
+  state: "forbidden",
+  verb: "list",
+  resource: "secrets",
+};
+
 test("a release in a namespace whose Secrets the person may not list says so, naming them, where one they may list shows whole", async () => {
-  const workbench = await open(release("alpha"), "rbacNamespaces");
+  const workbench = await open(release("alpha"), {
+    shape: (batch, { namespace }) =>
+      namespace === "payments"
+        ? releaseBatch({ status: FORBIDDEN, exists: false })
+        : batch,
+  });
   expect(page("alpha").textContent).toContain(
     "These credentials may not list Secrets in payments, which Helm keeps its releases in.",
   );
@@ -456,23 +459,18 @@ test("a release in a namespace whose Secrets the person may not list says so, na
 });
 
 test("a release that is still connecting shows a placeholder, neither gone nor refused", async () => {
-  await open(release("alpha"), "connecting");
+  await open(release("alpha"), {
+    shape: () =>
+      releaseBatch({ status: { state: "connecting" }, exists: false }),
+  });
   expect(page("alpha").textContent).not.toContain("This release is gone");
   expect(page("alpha").textContent).not.toContain("Access denied");
   expect(page("alpha").textContent).not.toContain("Chart version");
 });
 
 test("a release editor that Twigo stopped says so with Report… and Reopen, which opens it anew", async () => {
-  const mock = createMockBackend("objectPanicked");
-  let opened = 0;
-  const backend: Backend = {
-    invoke: (command, request) => mock.invoke(command, request),
-    subscribe: (command, request, onMessage) => {
-      if (command === "helm_release_open") opened++;
-      return mock.subscribe(command, request, onMessage);
-    },
-  };
-  const workbench = await mountKube(backend);
+  const { fake, send, opened } = core();
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(release("alpha"));
   });
@@ -480,15 +478,27 @@ test("a release editor that Twigo stopped says so with Report… and Reopen, whi
   expect(page("alpha").textContent).toContain("Chart version");
   expect(screen.queryByText("Twigo hit an internal error")).toBeNull();
 
-  await settle(ENDS_MS / 50);
+  act(() => {
+    send({
+      status: {
+        state: "error",
+        error: new IpcError("internal.panic", "a release's reader panicked"),
+      },
+      overview: null,
+      notes: null,
+      description: null,
+    });
+    fake.stream("helm_release_open").end();
+  });
+  await settle(3);
   expect(screen.getByText("Twigo hit an internal error")).toBeTruthy();
   expect(page("alpha").textContent).toContain("This view stopped.");
   expect(screen.getByRole("button", { name: "Report…" })).toBeTruthy();
 
-  const before = opened;
+  const before = opened();
   fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
   await settle(8);
-  expect(opened).toBeGreaterThan(before);
+  expect(opened()).toBeGreaterThan(before);
   expect(page("alpha").textContent).toContain("Chart version");
 });
 
@@ -575,8 +585,8 @@ test("Copy helm Command is enabled where a command prints the view, and not on t
 });
 
 test("the header's Compare with Previous compares with the revision before that Helm keeps, and is not offered where it keeps none", async () => {
-  const { backend, send } = core();
-  const workbench = await mountKube(backend);
+  const { fake, send } = core();
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(release("alpha"));
   });
@@ -596,7 +606,9 @@ test("the header's Compare with Previous compares with the revision before that 
   });
   await settle(3);
   expect(workbench.commands.enabled(command, lookup())).toBe(true);
-  const opened = vi.spyOn(workbench.editors, "open");
+  const opened = vi
+    .spyOn(workbench.editors, "open")
+    .mockImplementation(() => undefined);
   await act(() => workbench.commands.execute(command, lookup()));
   expect(opened).toHaveBeenLastCalledWith(
     diffUri({
@@ -610,8 +622,8 @@ test("the header's Compare with Previous compares with the revision before that 
 });
 
 test("History pulses the dot of a revision that waits for Helm to end, uninstalling as the list does", async () => {
-  const { backend, send } = core();
-  const workbench = await mountKube(backend);
+  const { fake, send } = core();
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(release("alpha"));
   });
@@ -642,8 +654,8 @@ test("History pulses the dot of a revision that waits for Helm to end, uninstall
   ]);
 });
 
-async function openHistory(backend: Backend) {
-  const workbench = await mountKube(backend);
+async function openHistory(fake: FakeBackend) {
+  const workbench = await mountKube(fake);
   act(() => {
     workbench.editors.open(release("alpha"));
   });
@@ -702,8 +714,8 @@ const forbidden = {
 } as const;
 
 test("History draws a line as the list draws a row: the error band where its revision failed or cannot be read, and the label's status with a mark where the request for it failed", async () => {
-  const { backend, send } = core();
-  await openHistory(backend);
+  const { fake, send } = core();
+  await openHistory(fake);
   act(() => {
     send({
       history: [
@@ -734,8 +746,8 @@ test("History draws a line as the list draws a row: the error band where its rev
 });
 
 test("the revisions marked in History stay marked when the release moves to a new revision", async () => {
-  const { backend, send } = core();
-  await openHistory(backend);
+  const { fake, send } = core();
+  await openHistory(fake);
   await mark(1);
   await mark(2);
   expect(markedRevisions()).toEqual([2, 1]);
@@ -756,8 +768,8 @@ test("the revisions marked in History stay marked when the release moves to a ne
 });
 
 test("the revisions marked in History are gone when the release is uninstalled and installed again", async () => {
-  const { backend, send } = core();
-  await openHistory(backend);
+  const { fake, send } = core();
+  await openHistory(fake);
   await mark(1);
   expect(markedRevisions()).toEqual([1]);
 
@@ -775,8 +787,8 @@ test("the revisions marked in History are gone when the release is uninstalled a
 });
 
 test("two marked revisions bring the marked bar, as the pods list's: the count, the three comparisons and Clear Marks, which Escape does too", async () => {
-  const { backend } = core();
-  const workbench = await openHistory(backend);
+  const { fake } = core();
+  const workbench = await openHistory(fake);
   const bar = () =>
     screen.queryByText("marked")?.closest('[role="toolbar"]') ?? null;
   expect(bar()).toBeNull();
@@ -823,8 +835,8 @@ test("two marked revisions bring the marked bar, as the pods list's: the count, 
 });
 
 test("a marked revision that Helm prunes is no longer marked, so two marked rows on screen offer their comparisons and one does not", async () => {
-  const { backend, send } = core();
-  await openHistory(backend);
+  const { fake, send } = core();
+  await openHistory(fake);
   await mark(1);
   await mark(2);
 
@@ -845,8 +857,8 @@ test("a marked revision that Helm prunes is no longer marked, so two marked rows
 });
 
 test("Escape clears the Overview's filter and leaves the marks History holds, which Escape clears only while History draws one", async () => {
-  const { backend, send } = core();
-  const workbench = await openHistory(backend);
+  const { fake, send } = core();
+  const workbench = await openHistory(fake);
   await mark(1);
   const grid = () => screen.getByRole("grid", { name: "Revisions" });
   const clearable = () =>
@@ -880,8 +892,8 @@ test("Escape clears the Overview's filter and leaves the marks History holds, wh
 });
 
 test("History's Compare with Previous compares with the revision before that Helm keeps, and is not offered on the oldest one it keeps", async () => {
-  const { backend, send } = core();
-  const workbench = await openHistory(backend);
+  const { fake, send } = core();
+  const workbench = await openHistory(fake);
   act(() => {
     send({
       revision: 3,
@@ -893,7 +905,9 @@ test("History's Compare with Previous compares with the revision before that Hel
   expect(await menuOf(1)).toContain("Compare with Current");
   expect(await menuOf(1)).not.toContain("Compare with Previous");
 
-  const opened = vi.spyOn(workbench.editors, "open");
+  const opened = vi
+    .spyOn(workbench.editors, "open")
+    .mockImplementation(() => undefined);
   fireEvent.contextMenu(revisionRow(3));
   await settle(2);
   fireEvent.click(
@@ -912,8 +926,8 @@ test("History's Compare with Previous compares with the revision before that Hel
 });
 
 test("a release behind another tab gets no batch after the one it holds, and the coalesced one once it shows", async () => {
-  const { backend, send, sent } = core();
-  const workbench = await mountKube(backend);
+  const { fake, send, sent } = core();
+  const workbench = await mountKube(fake);
   const uri = release("alpha");
   act(() => {
     workbench.editors.open(uri);
@@ -927,18 +941,18 @@ test("a release behind another tab gets no batch after the one it holds, and the
     send({});
   });
   await settle();
-  const held = sent.length;
+  const held = sent().length;
   act(() => {
     send({});
     send(NOTHING_LEFT);
   });
   await settle();
-  expect(sent).toHaveLength(held);
+  expect(sent()).toHaveLength(held);
 
   act(() => {
     workbench.editors.activate(uri);
   });
   await settle(3);
-  expect(sent).toHaveLength(held + 1);
+  expect(sent()).toHaveLength(held + 1);
   expect(page("alpha").textContent).toContain("This release is gone");
 });

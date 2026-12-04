@@ -193,11 +193,9 @@ mod tests {
     }
 
     #[test]
-    fn a_stamp_dates_a_print_as_the_shared_cases_say() {
-        let cases: Cases = serde_json::from_str(include_str!(
-            "../../../packages/protocol/src/printed-cases.json"
-        ))
-        .unwrap();
+    fn a_stamp_dates_a_print_as_the_cases_say() {
+        let cases: Cases =
+            serde_json::from_str(include_str!("../tests/cases/printed-cases.json")).unwrap();
         let wrong: Vec<&str> = cases
             .cases
             .iter()

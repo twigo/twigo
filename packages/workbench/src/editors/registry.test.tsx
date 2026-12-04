@@ -7,21 +7,15 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
-import {
-  click,
-  nameOf,
-  stripOf,
-  tabOf,
-  tabsIn,
-  testWorkbench,
-} from "../testing";
+import { click, nameOf, stripOf, tabOf, tabsIn } from "../testing";
+import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
 import { WorkbenchView } from "../WorkbenchView";
 
 afterEach(cleanup);
 
 async function mounted() {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   const unregister = workbench.editors.register({
     id: "test.note",
     kind: "note",
@@ -894,7 +888,7 @@ test("the editor commands work on a restored editor nothing opens", async () => 
 });
 
 test("a title an editor sets as it mounts in a restored layout reaches its tab", async () => {
-  const workbench = await testWorkbench();
+  const workbench = await testWorkbench(threeSpaces());
   let renamed = false;
   workbench.editors.register({
     id: "test.late",
