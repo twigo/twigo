@@ -85,6 +85,7 @@ async fn a_grants_file_that_cannot_be_read_holds_no_grant_and_takes_no_change() 
         let got = read(&policy, claude, "kind-dev", DEV, PODS).await;
         assert_eq!(got, Some(BlockReason::NoGrant), "{case}");
         let unreadable = |refused| matches!(refused, Err(GrantRefused::Unreadable(_)));
+        assert!(unreadable(policy.clients().map(|_| ())), "{case}");
         assert!(
             unreadable(steward.make_client("another").map(|_| ())),
             "{case}"
@@ -172,6 +173,21 @@ async fn a_grant_replaces_the_one_before_and_a_withdrawal_or_a_forgotten_client_
         read(&policy, client, "kind-dev", DEV, PODS).await,
         Some(BlockReason::NoGrant)
     );
+    let clients = policy.clients().unwrap();
+    let listed = &clients[&client];
+    assert_eq!(listed.label(), "an agent");
+    let grants: Vec<_> = listed
+        .contexts()
+        .iter()
+        .map(|(context, grant)| {
+            let shape = (grant.cluster(), grant.namespaces().clone(), grant.logs());
+            (context.as_str(), shape)
+        })
+        .collect();
+    assert_eq!(
+        grants,
+        [("kind-dev", (ClusterDigest::of(DEV), only(&["b"]), false))]
+    );
     assert_eq!(read(&policy, client, "kind-dev", DEV, in_b).await, None);
 
     steward.withdraw(client, "kind-dev").unwrap();
@@ -182,6 +198,7 @@ async fn a_grant_replaces_the_one_before_and_a_withdrawal_or_a_forgotten_client_
 
     give(only(&["b"])).unwrap();
     steward.forget_client(client).unwrap();
+    assert!(policy.clients().unwrap().is_empty());
     assert_eq!(
         read(&policy, client, "kind-dev", DEV, in_b).await,
         Some(BlockReason::NoGrant)

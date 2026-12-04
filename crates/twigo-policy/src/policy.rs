@@ -1,7 +1,7 @@
 //! Each context's mode and where it comes from (ARCHITECTURE 6.4), read
 //! anew for every request, so a change reaches clients already built.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -16,7 +16,7 @@ use twigo_ipc::{
 
 use crate::audit::{By, Entry, GrantChange, Granted};
 use crate::friction::{self, Risk, Unmet};
-use crate::grants::{self, GrantRefused, Grants, Namespaces};
+use crate::grants::{self, Client, GrantRefused, Grants, Namespaces};
 use crate::protection::{Kept, Unreadable};
 use crate::{
     Actor, Approval, Attributes, Audit, Choices, ClientId, ClusterDigest, Connection, Gate,
@@ -646,6 +646,13 @@ impl Policy {
                 .any(|approval| approval.covers(context, attributes, now))
         };
         self.decide(context, access, attributes, actor, cluster, approved)
+    }
+
+    /// Every MCP client and its grants; [`GrantRefused::Unreadable`] where
+    /// the grants' file could not be read as the app started, which holds
+    /// none.
+    pub fn clients(&self) -> Result<BTreeMap<ClientId, Client>, GrantRefused> {
+        self.grants().clients()
     }
 
     /// Notes that `client`'s grant on `context` let a request out now.

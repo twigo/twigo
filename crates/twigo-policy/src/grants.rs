@@ -103,7 +103,7 @@ struct Version {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Client {
+pub struct Client {
     /// What the person named it.
     pub(crate) label: String,
     made: Timestamp,
@@ -113,7 +113,7 @@ pub(crate) struct Client {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Grant {
+pub struct Grant {
     /// What the context's clients reached as it was given.
     pub(crate) cluster: ClusterDigest,
     pub(crate) namespaces: Namespaces,
@@ -123,7 +123,42 @@ pub(crate) struct Grant {
     used: Option<Timestamp>,
 }
 
+impl Client {
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn made(&self) -> Timestamp {
+        self.made
+    }
+
+    /// Its grants, by the name of the context each is on.
+    pub fn contexts(&self) -> &BTreeMap<String, Grant> {
+        &self.contexts
+    }
+}
+
 impl Grant {
+    /// What the context's clients reached as it was given: it holds while
+    /// they reach the same.
+    pub fn cluster(&self) -> ClusterDigest {
+        self.cluster
+    }
+
+    pub fn namespaces(&self) -> &Namespaces {
+        &self.namespaces
+    }
+
+    /// Whether it reads the pods' logs.
+    pub fn logs(&self) -> bool {
+        self.logs
+    }
+
+    /// When it last let a request through, as last written.
+    pub fn used(&self) -> Option<Timestamp> {
+        self.used
+    }
+
     /// Whether it lets an agent read or dry-run `attributes` on the cluster
     /// it names: in a namespace it reads, or what is in none where it reads
     /// all, but for discovery, the server's version and its OpenAPI, which
@@ -234,6 +269,13 @@ impl Held {
             .get(&client)
             .and_then(|made| made.contexts.get(context))
             .is_some_and(|grant| Some(grant.cluster) == cluster && grant.covers(attributes))
+    }
+
+    /// Every client and its grants; refused where the file could not be
+    /// read, which holds none.
+    pub(crate) fn clients(&self) -> Result<BTreeMap<ClientId, Client>, GrantRefused> {
+        self.writable()?;
+        Ok(self.clients.clone())
     }
 
     /// Notes that `client`'s grant on `context` let a request through at
