@@ -12,7 +12,7 @@ import {
   type AgentTarget,
 } from "./ids";
 import { AgentsPage } from "./AgentsPage";
-import { useAskEntries } from "./entries";
+import { useAskEntries, useOpenedEntries } from "./entries";
 
 function target(args: unknown): AgentTarget {
   if (typeof args === "object" && args !== null && "client" in args) {
@@ -134,5 +134,11 @@ export function registerAgents(workbench: Workbench): void {
     alignment: "right",
     priority: 200,
     useEntries: useAskEntries,
+  });
+  views.registerStatusBarItem({
+    id: "agents.opened",
+    alignment: "right",
+    priority: 190,
+    useEntries: useOpenedEntries,
   });
 }

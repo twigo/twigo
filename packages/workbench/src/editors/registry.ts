@@ -197,6 +197,12 @@ export class Editors {
     return panel && paramsOf(panel)?.uri;
   }
 
+  /** Whether the editor is its area's active one, with the area on screen. */
+  shows(uri: string): boolean {
+    const area = this.resolve(uri)?.area ?? "editor";
+    return this.onScreen(area) && this.activeIn(area) === uri;
+  }
+
   /**
    * Tells `listener` the URI of each editor that closes, and of each open
    * that waited for a space and is forgotten, unless that space's saved layout

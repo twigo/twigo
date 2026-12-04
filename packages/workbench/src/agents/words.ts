@@ -67,3 +67,7 @@ export function asksTooltip(asks: readonly Ask[]): string {
   if (only && !second) return `${text}: asked at ${when(only.at)}`;
   return `${text}: ${asks.map(askLine).join("; ")}`;
 }
+
+export function openedText(title: string): string {
+  return `An agent opened ${title}`;
+}

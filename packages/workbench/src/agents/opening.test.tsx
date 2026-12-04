@@ -1,4 +1,10 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { toIpcError } from "@twigo/protocol";
 import { createFake, space } from "@twigo/protocol/testing";
@@ -6,15 +12,18 @@ import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
 import { nameOf, tabsIn } from "../testing";
 import { WorkbenchView } from "../WorkbenchView";
+import { OPENED_LASTS_MS } from "./opens";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 async function mounted() {
   const fake = threeSpaces(createFake());
   const workbench = await testWorkbench(fake);
+  const focused: string[] = [];
   workbench.editors.register({
     id: "test.note",
     kind: "note",
@@ -25,6 +34,7 @@ async function mounted() {
       </button>
     ),
     focus: (uri) => {
+      focused.push(uri);
       document.querySelector<HTMLElement>(`[data-note="${uri}"]`)?.focus();
     },
   });
@@ -46,7 +56,7 @@ async function mounted() {
       });
     });
   };
-  return { workbench, open };
+  return { workbench, open, focused };
 }
 
 async function keysIn(workbench: Workbench, uri: string, preview = false) {
@@ -69,6 +79,8 @@ const previewOf = (uri: string) =>
 function elsewhere() {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
 }
+
+const entry = () => screen.queryByRole("button", { name: /^An agent opened / });
 
 test("while the window has the focus, an open in the active space adds a tab behind the person's and moves neither it nor the keys", async () => {
   const { workbench, open } = await mounted();
@@ -160,6 +172,7 @@ test("while another app has the focus, the open goes to its space and shows its 
   expect(workbench.spaces.active?.id).toBe("qa");
   await screen.findByText("body of twigo://qa/note/api");
   expect(document.activeElement).toBe(outside);
+  expect(entry()).toBeNull();
   outside.remove();
 });
 
@@ -192,4 +205,80 @@ test("an open of a space whose context the catalog lacks moves nothing, tells th
   for (const [error] of report.mock.calls) {
     expect(toIpcError(error).code).toBe("context.not-listed");
   }
+});
+
+test("an open while the window has the focus is a quiet entry at the status bar's right, named by its words, its tooltip where Show goes", async () => {
+  const { open } = await mounted();
+  open("dev", "twigo://dev/note/web");
+  const button = screen.getByRole("button", { name: "An agent opened web" });
+  expect(button.title).toBe("Show web");
+  expect(button.className).toContain("text-quiet");
+  const bar = screen.getByRole("contentinfo");
+  expect(bar.lastElementChild?.contains(button)).toBe(true);
+});
+
+test("Show goes there as the person's own open does, the keys included, and the entry goes", async () => {
+  const { workbench, open, focused } = await mounted();
+  await keysIn(workbench, "twigo://prod-eu/note/mine");
+  open("prod-eu", "twigo://prod-eu/note/web");
+  const button = screen.getByRole("button", { name: "An agent opened web" });
+  act(() => {
+    button.focus();
+  });
+  fireEvent.click(button);
+  expect(workbench.editors.active).toBe("twigo://prod-eu/note/web");
+  expect(focused[focused.length - 1]).toBe("twigo://prod-eu/note/web");
+  expect(document.activeElement).not.toBe(button);
+  expect(entry()).toBeNull();
+  open("dev", "twigo://dev/note/api");
+  fireEvent.click(screen.getByRole("button", { name: "An agent opened api" }));
+  expect(workbench.spaces.active?.id).toBe("dev");
+  await screen.findByText("body of twigo://dev/note/api");
+  expect(workbench.editors.active).toBe("twigo://dev/note/api");
+});
+
+test("the entry goes once the person moves to its tab, and an open of what the person has in front tells nothing", async () => {
+  const { workbench, open } = await mounted();
+  await keysIn(workbench, "twigo://prod-eu/note/mine");
+  open("prod-eu", "twigo://prod-eu/note/web");
+  expect(entry()).not.toBeNull();
+  act(() => {
+    workbench.editors.activate("twigo://prod-eu/note/web");
+  });
+  expect(entry()).toBeNull();
+  open("prod-eu", "twigo://prod-eu/note/web");
+  expect(entry()).toBeNull();
+});
+
+test("an open into the hidden panel is told of until the person shows the panel", async () => {
+  const { workbench, open } = await mounted();
+  open("prod-eu", "twigo://prod-eu/session/x");
+  expect(entry()).not.toBeNull();
+  act(() => {
+    workbench.spaces.setPart("prod-eu", "panel", { visible: true });
+  });
+  expect(entry()).toBeNull();
+});
+
+test("the newest open is the entry, and it goes ten minutes after it", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { open } = await mounted();
+  open("dev", "twigo://dev/note/web");
+  act(() => {
+    vi.advanceTimersByTime(OPENED_LASTS_MS - 1000);
+  });
+  open("staging", "twigo://staging/note/api");
+  expect(
+    screen
+      .getAllByRole("button", { name: /^An agent opened / })
+      .map((button) => button.textContent),
+  ).toEqual(["An agent opened api"]);
+  act(() => {
+    vi.advanceTimersByTime(OPENED_LASTS_MS - 1000);
+  });
+  expect(entry()).not.toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  expect(entry()).toBeNull();
 });
