@@ -494,7 +494,9 @@ impl Audit {
     /// bus logs its commands. An MCP client's reads that went out, the reads
     /// of Secrets the core masks for it among them, are its calls', which
     /// [`Audit::mcp`] names, each read many times over: by discovery, by
-    /// each page of a list, by each need of a describer.
+    /// each page of a list, by each need of a describer. An MCP client's
+    /// target has the namespace and the name its agent sent cut as its
+    /// `mcp` line cuts them.
     pub fn request(
         &self,
         context: &str,
@@ -512,16 +514,29 @@ impl Audit {
         if !logged {
             return;
         }
-        let client = match actor {
-            Actor::Mcp(client) => Some(client),
-            Actor::Ui | Actor::Terminal => None,
+        let (client, target) = match actor {
+            Actor::Mcp(client) => {
+                let sent = Attributes {
+                    namespace: attributes
+                        .namespace
+                        .as_deref()
+                        .map(|namespace| bounded::<NAMESPACE>(namespace).into_owned()),
+                    name: attributes
+                        .name
+                        .as_deref()
+                        .map(|name| bounded::<NAME>(name).into_owned()),
+                    ..attributes.clone()
+                };
+                (Some(client), sent.target())
+            }
+            Actor::Ui | Actor::Terminal => (None, attributes.target()),
         };
         self.record(&Entry::Request {
             context,
             actor: actor.name(),
             client,
             verb: &attributes.verb,
-            target: &attributes.target(),
+            target: &target,
             class: attributes.class,
             mode,
             blocked,

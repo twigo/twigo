@@ -153,6 +153,39 @@ async fn every_text_an_agent_sends_is_cut_to_its_bound_in_its_audit_line() {
 }
 
 #[tokio::test]
+async fn a_request_the_gate_stops_names_the_namespace_and_name_an_agent_sent_cut_to_their_bounds() {
+    let world = World::new().await;
+    let client = world.client("long", Namespaces::Only(["a".to_owned()].into()));
+    let agent = world.connect(&client.to_string()).await;
+    let namespace = "n".repeat(30_000);
+    let name = "p".repeat(30_000);
+
+    let read = call(
+        &agent,
+        "get",
+        json!({"context": "kind-a", "kind": "pods", "namespace": namespace, "name": name}),
+    )
+    .await;
+
+    assert_eq!(refusal(&read).0, "policy.blocked");
+    let targets: Vec<Value> = world
+        .lines("request")
+        .iter()
+        .filter(|line| line["client"] == json!(client))
+        .map(|line| line["target"].clone())
+        .collect();
+    let cut = |text: &str, most: usize| format!("{}…", &text[..most - 1]);
+    assert_eq!(
+        targets,
+        [json!(format!(
+            "pods/{} in {}",
+            cut(&name, 253),
+            cut(&namespace, 63)
+        ))]
+    );
+}
+
+#[tokio::test]
 async fn a_call_cancelled_before_it_is_polled_is_a_line_of_the_audit_log_as_any_other() {
     const PAIRS: usize = 24;
     let world = World::new().await;
