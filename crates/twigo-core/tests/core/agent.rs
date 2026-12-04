@@ -22,7 +22,7 @@ use twigo_core::testing::TestCore;
 use twigo_core::{Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, Answer, ContextsArgs, DescribeArgs, EventsArgs, EventsResult, GetArgs,
-    GrantedNamespaces, ListArgs, ListResult, Regarding, SchemaArgs, Truncated,
+    GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, Regarding, SchemaArgs, Truncated,
 };
 use twigo_ipc::{
     Ack, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery, OpenObject,
@@ -35,6 +35,10 @@ const INDEX: &[u8] = include_bytes!("../../../twigo-apply/tests/fixtures/openapi
 const APPS: &[u8] = include_bytes!("../../../twigo-apply/tests/fixtures/openapi/apis-apps-v1.json");
 const KWOK: &[u8] =
     include_bytes!("../../../twigo-apply/tests/fixtures/openapi/apis-kwok.x-k8s.io-v1alpha1.json");
+/// What every container's log holds, as the kubelet writes it with
+/// timestamps.
+const LOG: &[u8] =
+    b"2026-12-04T10:00:00.000000000Z started\n2026-12-04T10:00:01.000000000Z level=warn slow\n";
 
 struct Cluster {
     fake: Fake,
@@ -152,10 +156,16 @@ contexts:
             move |request: Request<kube::client::Body>| {
                 let fake = fake.clone();
                 async move {
-                    let document = match request.uri().path() {
+                    let path = request.uri().path();
+                    let document = match path {
                         "/openapi/v3" => INDEX,
                         "/openapi/v3/apis/apps/v1" => APPS,
                         "/openapi/v3/apis/kwok.x-k8s.io/v1alpha1" => KWOK,
+                        _ if path.ends_with("/log") => {
+                            let sent = (tokio::time::Instant::now(), request.uri().to_string());
+                            fake.state().requests.push(sent);
+                            LOG
+                        }
                         _ => return fake.answer(request).await,
                     };
                     Ok(Response::new(
@@ -406,6 +416,22 @@ fn events(object: Option<(&str, &str)>, namespace: Option<&str>, limit: Option<u
         kind: object.map(|(kind, _)| kind.to_owned()),
         namespace: namespace.map(str::to_owned),
         name: object.map(|(_, name)| name.to_owned()),
+        limit,
+    }
+}
+
+fn logs(kind: &str, name: &str, limit: Option<u32>) -> LogsArgs {
+    LogsArgs {
+        context: "kind-a".to_owned(),
+        kind: kind.to_owned(),
+        namespace: "a".to_owned(),
+        name: name.to_owned(),
+        container: None,
+        previous: false,
+        since_seconds: None,
+        since_time: None,
+        level: None,
+        filter: None,
         limit,
     }
 }
@@ -1103,6 +1129,112 @@ async fn flux_and_argo_helm_values_are_masked_in_what_an_agent_gets_and_describe
             named("describe", 2),
             named("describe", 4)
         ]
+    );
+}
+
+#[tokio::test]
+async fn logs_are_read_once_where_the_grant_reads_logs() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), false)
+        .unwrap();
+    cluster.fake.put(
+        "",
+        "pods",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "p", "namespace": "a", "uid": "p-uid", "creationTimestamp": "2026-12-04T09:00:00Z"},
+            "spec": {"containers": [{"name": "app"}]},
+            "status": {"containerStatuses": [{"name": "app", "state": {"running": {}}}]},
+        }),
+    );
+    cluster.sent();
+    let agent = core.agent(mine, 1);
+
+    let refused = agent.logs(logs("pods", "p", None)).await.unwrap_err();
+    assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
+    let sent = cluster.sent();
+    assert!(
+        sent.iter().all(|request| !request.contains("/log")),
+        "{sent:?}"
+    );
+
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), true)
+        .unwrap();
+    let read = agent.logs(logs("pod", "p", None)).await.unwrap();
+    let texts: Vec<(&str, &str, &str)> = read
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.at.as_str(),
+                entry.container.as_str(),
+                entry.text.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            ("2026-12-04T10:00:00Z", "app", "started"),
+            ("2026-12-04T10:00:01Z", "app", "level=warn slow"),
+        ]
+    );
+    assert_eq!((read.pods, read.pods_total), (vec!["p".to_owned()], 1));
+    assert_eq!(read.truncated, []);
+    let sent = cluster.sent();
+    let asked: Vec<&String> = sent
+        .iter()
+        .filter(|request| request.contains("/log"))
+        .collect();
+    assert_eq!(asked.len(), 1, "{sent:?}");
+    assert!(asked[0].contains("tailLines=100"), "{asked:?}");
+
+    let newest = agent.logs(logs("pods", "p", Some(1))).await.unwrap();
+    assert_eq!(newest.entries.len(), 1);
+    assert_eq!(newest.entries[0].text, "level=warn slow");
+    assert_eq!(newest.truncated, [LogBound::Lines, LogBound::Limit]);
+    let sent = cluster.sent();
+    assert!(
+        sent.iter()
+            .any(|request| request.contains("/log") && request.contains("tailLines=1&")),
+        "{sent:?}"
+    );
+    let most = agent.logs(logs("pods", "p", Some(1000))).await.unwrap();
+    assert_eq!(most.entries.len(), 2);
+    for wrong in [
+        logs("pods", "p", Some(0)),
+        logs("pods", "p", Some(1001)),
+        LogsArgs {
+            since_seconds: Some(60),
+            since_time: Some("2026-12-04T10:00:00Z".to_owned()),
+            ..logs("pods", "p", None)
+        },
+        LogsArgs {
+            since_time: Some("yesterday".to_owned()),
+            ..logs("pods", "p", None)
+        },
+    ] {
+        assert_eq!(
+            agent.logs(wrong).await.unwrap_err().code,
+            ErrorCode::McpInvalidArgument
+        );
+    }
+    assert_eq!(
+        agent
+            .logs(logs("configmaps", "p", None))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::LogsUnsupportedTarget
     );
 }
 

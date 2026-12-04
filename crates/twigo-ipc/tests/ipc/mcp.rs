@@ -1,7 +1,8 @@
 use schemars::{JsonSchema, schema_for};
 use twigo_ipc::mcp::{
     AccessArgs, AccessResult, ContextsArgs, ContextsResult, DescribeArgs, DescribeResult,
-    EventsArgs, EventsResult, GetArgs, GetResult, ListArgs, ListResult, SchemaArgs, SchemaResult,
+    EventsArgs, EventsResult, GetArgs, GetResult, ListArgs, ListResult, LogsArgs, LogsResult,
+    SchemaArgs, SchemaResult,
 };
 
 fn root<T: JsonSchema>() -> (String, serde_json::Value) {
@@ -22,6 +23,8 @@ fn each_tool_s_arguments_and_result_are_an_object_at_the_root() {
         root::<DescribeResult>(),
         root::<EventsArgs>(),
         root::<EventsResult>(),
+        root::<LogsArgs>(),
+        root::<LogsResult>(),
         root::<SchemaArgs>(),
         root::<SchemaResult>(),
         root::<AccessArgs>(),
@@ -36,4 +39,15 @@ fn each_tool_s_arguments_and_result_are_an_object_at_the_root() {
             );
         }
     }
+}
+
+#[test]
+fn a_read_of_logs_keeps_1_to_1000_entries() {
+    let schema = serde_json::to_value(schema_for!(LogsArgs)).unwrap();
+    let limit = &schema["properties"]["limit"];
+    assert_eq!(
+        (&limit["minimum"], &limit["maximum"]),
+        (&1.into(), &1000.into()),
+        "{limit}"
+    );
 }

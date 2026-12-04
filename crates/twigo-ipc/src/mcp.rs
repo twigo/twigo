@@ -8,9 +8,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Environment, Mode, ObjectEvent};
+use crate::{Environment, Level, LevelFilter, Mode, ObjectEvent};
 
-/// How many rows or events a read returns when its `limit` is not given.
+/// How many rows, events or log entries a read returns when its `limit` is
+/// not given.
 pub const LIMIT: u32 = 100;
 /// The most rows or events a read returns.
 pub const MOST: u32 = 500;
@@ -264,6 +265,93 @@ pub struct Regarding {
     pub kind: String,
     pub namespace: Option<String>,
     pub name: String,
+}
+
+/// The arguments of `logs`: the last lines of a pod's containers, or of
+/// the pods a workload controls, read once.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LogsArgs {
+    /// The context to read, by its name in `contexts`.
+    pub context: String,
+    /// A pod, or a Deployment, ReplicaSet, StatefulSet, DaemonSet, Job or
+    /// CronJob, whose newest ten pods are read, as `list` takes the kind.
+    pub kind: String,
+    pub namespace: String,
+    pub name: String,
+    /// The container to read in each pod, an init container too; none reads
+    /// every container of each pod, its init containers left out.
+    #[serde(default)]
+    pub container: Option<String>,
+    /// Reads each container's previous instance, as after a restart.
+    #[serde(default)]
+    pub previous: bool,
+    /// Only the lines of the last this many seconds.
+    #[serde(default)]
+    pub since_seconds: Option<u64>,
+    /// Only the lines since this time, RFC 3339; not with `sinceSeconds`.
+    #[serde(default)]
+    pub since_time: Option<String>,
+    /// Only warnings and errors, or only errors, as each line's level reads;
+    /// every line when not given.
+    #[serde(default)]
+    pub level: Option<LevelFilter>,
+    /// Only the lines that match, in the syntax of a logs tab's filter.
+    #[serde(default)]
+    pub filter: Option<String>,
+    /// How many entries to return at most, the newest: 100 when not given,
+    /// 1000 at most.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 1000))]
+    pub limit: Option<u32>,
+}
+
+/// The newest lines of the containers read, merged in time order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LogsResult {
+    pub header: Header,
+    /// Oldest first.
+    pub entries: Vec<LogEntry>,
+    /// The pods read, newest first.
+    pub pods: Vec<String>,
+    /// The pods the target has: more than `pods` only where `truncated`
+    /// says `pods`.
+    pub pods_total: u32,
+    /// What cut the entries short of what the cluster had; empty when
+    /// nothing did.
+    pub truncated: Vec<LogBound>,
+}
+
+/// One line of a container.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    /// When the runtime wrote it, RFC 3339.
+    pub at: String,
+    pub pod: String,
+    pub container: String,
+    /// As the line reads; none where it says none.
+    pub level: Option<Level>,
+    /// Its text, terminal styles dropped.
+    pub text: String,
+}
+
+/// What cut a read of logs short, and how to narrow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LogBound {
+    /// The workload has more pods than were read: name one.
+    Pods,
+    /// A container had more lines than were asked of it: narrow with a
+    /// `sinceSeconds` or `sinceTime`.
+    Lines,
+    /// A container's share of the read's 1 MiB ended before its lines did:
+    /// narrow with a time or `container`.
+    Bytes,
+    /// More entries passed than `limit` keeps, the oldest dropped: narrow
+    /// with a time, `level` or `filter`, or raise `limit`.
+    Limit,
 }
 
 /// The arguments of `schema`.

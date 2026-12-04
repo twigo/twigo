@@ -8,6 +8,7 @@ mod releases;
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::StreamExt;
 use http::{Method, Request};
@@ -25,16 +26,17 @@ use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, ContextEntry, ContextsArgs, ContextsResult,
     DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, GetArgs, GetResult, GrantEntry,
-    GrantedNamespaces, Header, LIMIT, ListArgs, ListResult, ListRow, MOST, Regarding, SchemaArgs,
-    SchemaResult, Truncated,
+    GrantedNamespaces, Header, LIMIT, ListArgs, ListResult, ListRow, LogBound, LogEntry, LogsArgs,
+    LogsResult, MOST, Regarding, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
-    Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, IpcError, Mode, Namespaces,
-    ObjectEvent, RequestClass,
+    Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, Gvr, IpcError, LevelFilter,
+    LogTarget, Mode, Namespaces, ObjectEvent, RequestClass,
 };
 use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
 use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
+use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 
 use crate::Core;
 use crate::objects;
@@ -181,6 +183,26 @@ impl Agent {
         .await
     }
 
+    /// The last lines of a pod's containers, or of a workload's pods, read
+    /// once with this client's own clients, so the grant decides whether it
+    /// reads logs at all.
+    pub async fn logs(&self, args: LogsArgs) -> Result<LogsResult, IpcError> {
+        let targets = [target(
+            Some(&args.kind),
+            Some(&args.namespace),
+            Some(&args.name),
+        )];
+        let items = |read: &LogsResult| read.entries.len();
+        self.call(
+            "logs",
+            Some(&args.context),
+            &targets,
+            items,
+            async |noted| self.logs_read(&args, noted).await,
+        )
+        .await
+    }
+
     /// A kind's JSON Schema, from the cluster's OpenAPI.
     pub async fn schema(&self, args: SchemaArgs) -> Result<SchemaResult, IpcError> {
         let targets = [target(Some(&args.kind), None, None)];
@@ -291,7 +313,7 @@ impl Agent {
 
     async fn listed(&self, args: &ListArgs, noted: &mut Noted) -> Result<ListResult, IpcError> {
         let reach = self.reach(&args.context, "list", &args.kind, noted).await?;
-        let limit = limit(args.limit)?;
+        let limit = limit(args.limit, MOST)?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
             .resource;
@@ -483,7 +505,7 @@ impl Agent {
         noted: &mut Noted,
     ) -> Result<EventsResult, IpcError> {
         let reach = self.reach(&args.context, "list", "events", noted).await?;
-        let limit = limit(args.limit)?;
+        let limit = limit(args.limit, MOST)?;
         let (scope, selector, narrow_with) = match (&args.kind, &args.name, &args.namespace) {
             (Some(kind), Some(name), namespace) => {
                 let resource = kinds::resolve(&self.core, &reach.clients, kind)
@@ -533,6 +555,69 @@ impl Agent {
                 returned: limit as u32,
                 narrow_with,
             }),
+        })
+    }
+
+    async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<LogsResult, IpcError> {
+        let reach = self.reach(&args.context, "get", "pods/log", noted).await?;
+        let limit = limit(args.limit, MAX_LIMIT as u32)?;
+        let since = match (args.since_seconds, &args.since_time) {
+            (None, None) => None,
+            (Some(seconds), None) => Some(Since::Ago(Duration::from_secs(seconds))),
+            (None, Some(time)) => {
+                Some(Since::At(time.parse().map_err(|_| {
+                    invalid(format!("sinceTime {time} is no RFC 3339 time"))
+                })?))
+            }
+            (Some(_), Some(_)) => return Err(invalid("give sinceSeconds or sinceTime, not both")),
+        };
+        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
+            .await?
+            .resource;
+        let ask = Once {
+            target: LogTarget {
+                space: args.context.clone(),
+                gvr: Gvr {
+                    group: resource.group,
+                    version: resource.version,
+                    resource: resource.resource,
+                },
+                namespace: args.namespace.clone(),
+                name: args.name.clone(),
+            },
+            container: args.container.clone(),
+            previous: args.previous,
+            since,
+            level: args.level.unwrap_or(LevelFilter::All),
+            filter: args.filter.clone(),
+            limit,
+        };
+        let read = logs::read_once(&reach.clients, ask).await?;
+        Ok(LogsResult {
+            header: reach.header,
+            entries: read
+                .entries
+                .into_iter()
+                .map(|entry| LogEntry {
+                    at: entry.at.to_string(),
+                    pod: entry.pod,
+                    container: entry.container,
+                    level: entry.level,
+                    text: entry.text,
+                })
+                .collect(),
+            pods: read.pods,
+            pods_total: count(read.pods_total),
+            truncated: read
+                .truncated
+                .into_iter()
+                .map(|bound| match bound {
+                    Bound::Pods => LogBound::Pods,
+                    Bound::Lines => LogBound::Lines,
+                    Bound::Bytes => LogBound::Bytes,
+                    Bound::Limit => LogBound::Limit,
+                })
+                .collect(),
         })
     }
 
@@ -777,11 +862,11 @@ fn invalid(message: impl Into<String>) -> IpcError {
     IpcError::new(ErrorCode::McpInvalidArgument, message)
 }
 
-/// How many a read returns at most.
-fn limit(asked: Option<u32>) -> Result<usize, IpcError> {
+/// How many a read returns at most, `most` at most.
+fn limit(asked: Option<u32>, most: u32) -> Result<usize, IpcError> {
     match asked.unwrap_or(LIMIT) {
         0 => Err(invalid("a limit is at least 1")),
-        limit if limit > MOST => Err(invalid(format!("a limit is at most {MOST}"))),
+        limit if limit > most => Err(invalid(format!("a limit is at most {most}"))),
         limit => Ok(limit as usize),
     }
 }
