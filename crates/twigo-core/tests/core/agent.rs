@@ -1391,7 +1391,7 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
             named("get", json!(2)),
             named("get", json!(0)),
             named("get", json!(1)),
-            named("describe", json!(3)),
+            named("describe", json!(2)),
             named("events", json!(0)),
             named("list", Value::Null),
         ]

@@ -61,39 +61,36 @@ pub fn for_agent(object: Value) -> Value {
     object
 }
 
-/// Masks what a view shows of `object` and an MCP client never reads, and
-/// answers how many values it masked: each annotation of a Secret replaced
-/// by its size, as `data`'s are, and its last-applied one dropped, since an
-/// annotation may hold a value in clear (OpenShift's
-/// `openshift.io/token-secret.value` holds a token); and of an object whose
-/// group is not Kubernetes's own, its last-applied annotation, which holds
-/// it again, dropped, the Helm values it holds ([`gitops::mask_values`]) and
-/// each Secret it holds ([`embedded::mask_secrets`]).
-pub fn mask_for_agent(object: &mut Value) -> usize {
+/// Masks what a view shows of `object` and an MCP client never reads: each
+/// annotation of a Secret replaced by its size, as `data`'s are, and its
+/// last-applied one dropped, since an annotation may hold a value in clear
+/// (OpenShift's `openshift.io/token-secret.value` holds a token); and of an
+/// object whose group is not Kubernetes's own, its last-applied annotation,
+/// which holds it again, dropped, the Helm values it holds
+/// ([`gitops::mask_values`]) and each Secret it holds
+/// ([`embedded::mask_secrets`]).
+pub fn mask_for_agent(object: &mut Value) {
     if secret(object) {
         drop_last_applied(object);
-        return mask_annotations(object);
+        mask_annotations(object);
+    } else if foreign(object) {
+        drop_last_applied(object);
+        gitops::mask_values(object);
+        embedded::mask_secrets(object);
     }
-    if !foreign(object) {
-        return 0;
-    }
-    drop_last_applied(object);
-    gitops::mask_values(object) + embedded::mask_secrets(object)
 }
 
-/// Each annotation of `object` replaced by its size; how many.
-fn mask_annotations(object: &mut Value) -> usize {
-    let Some(annotations) = object
+/// Each annotation of `object` replaced by its size.
+fn mask_annotations(object: &mut Value) {
+    if let Some(annotations) = object
         .get_mut("metadata")
         .and_then(|metadata| metadata.get_mut("annotations"))
         .and_then(Value::as_object_mut)
-    else {
-        return 0;
-    };
-    for value in annotations.values_mut() {
-        *value = Value::String(mask(text(value).len() as u64));
+    {
+        for value in annotations.values_mut() {
+            *value = Value::String(mask(text(value).len() as u64));
+        }
     }
-    annotations.len()
 }
 
 /// Whether `object`'s group is not Kubernetes's own but a controller's,
@@ -126,16 +123,6 @@ fn kubernetes(group: &str) -> bool {
 
 fn secret(object: &Value) -> bool {
     object["apiVersion"] == "v1" && object["kind"] == "Secret"
-}
-
-/// How many values [`for_view`] masks in `object`: each of a Secret's, and
-/// the `release` of a ConfigMap that holds a Helm release.
-pub fn masked(object: &Value) -> usize {
-    if secret(object) {
-        entries(object).count() + loose(object).count()
-    } else {
-        usize::from(holds_helm_release(object) && object["data"].get("release").is_some())
-    }
 }
 
 /// [`for_view`] of one version of an object, masking the `release` of a
@@ -590,37 +577,12 @@ mod tests {
                 },
             });
             let mut shown = object.clone();
-            assert_eq!(mask_for_agent(&mut shown), 0, "{api_version}");
+            mask_for_agent(&mut shown);
             assert_eq!(shown, object, "{api_version}");
         }
         for group in ["x-k8s.io", "notk8s.io", "k8s.io.example.com"] {
             assert!(!kubernetes(group), "{group}");
         }
-    }
-
-    #[test]
-    fn what_is_masked_is_counted() {
-        let secret = json!({
-            "apiVersion": "v1",
-            "kind": "Secret",
-            "data": { "password": "aHVudGVyMg==", "user": "YQ==" },
-            "stringData": "loose",
-        });
-        let release = json!({
-            "apiVersion": "v1",
-            "kind": "ConfigMap",
-            "metadata": { "labels": { "owner": "helm" } },
-            "data": { "release": "H4sI" },
-        });
-        let plain = json!({
-            "apiVersion": "v1",
-            "kind": "ConfigMap",
-            "data": { "release": "H4sI" },
-        });
-        assert_eq!(
-            [masked(&secret), masked(&release), masked(&plain)],
-            [3, 1, 0]
-        );
     }
 
     #[test]

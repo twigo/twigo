@@ -10,28 +10,28 @@
 
 use serde_json::Value;
 
-use super::{SECRET_FIELDS, mask_annotations, mask_secret, masked, secret};
+use super::{SECRET_FIELDS, mask_annotations, mask_secret, secret};
 
 /// Masks each Secret under `value` as [`crate::for_agent`] masks one read
 /// directly, but keeps its `stringData`, in which such a manifest is often
 /// written: its other fields dropped, each value of `data` and `stringData`
 /// and each annotation replaced by its size, and its last-applied
-/// annotation dropped; how many values it masked.
-pub(crate) fn mask_secrets(value: &mut Value) -> usize {
+/// annotation dropped.
+pub(crate) fn mask_secrets(value: &mut Value) {
     if secret(value) {
         if let Some(fields) = value.as_object_mut() {
             fields.retain(|field, _| {
                 field == "stringData" || SECRET_FIELDS.contains(&field.as_str())
             });
         }
-        let values = masked(value);
         mask_secret(value);
-        return values + mask_annotations(value);
+        mask_annotations(value);
+        return;
     }
     match value {
-        Value::Object(map) => map.values_mut().map(mask_secrets).sum(),
-        Value::Array(items) => items.iter_mut().map(mask_secrets).sum(),
-        _ => 0,
+        Value::Object(map) => map.values_mut().for_each(mask_secrets),
+        Value::Array(items) => items.iter_mut().for_each(mask_secrets),
+        _ => {}
     }
 }
 
@@ -74,7 +74,7 @@ mod tests {
             })
         };
         let mut shown = object(&secret);
-        assert_eq!(mask_for_agent(&mut shown), 6);
+        mask_for_agent(&mut shown);
         assert_eq!(shown, object(&masked));
         assert_eq!(masks(&shown), 6);
 
@@ -101,7 +101,7 @@ mod tests {
                 "text": "apiVersion: v1\nkind: Secret\n",
             },
         });
-        assert_eq!(mask_for_agent(&mut gadget), 2);
+        mask_for_agent(&mut gadget);
         assert_eq!(
             gadget["spec"],
             json!({

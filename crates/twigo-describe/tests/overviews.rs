@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use twigo_describe::{Fact, Found, Input, Printed, describe};
+use twigo_describe::{Fact, Found, Input, Printed, describe, withheld};
 use twigo_ipc::{
     Block, Condition, Container, EmbeddedList, ErrorCode, EventList, Field, Finding, Fold,
     IpcError, ObjectEvent, Overview, Section, Span, Tone, Value as Shown, Vital,
@@ -136,6 +136,7 @@ fn a_secret_shows_its_keys_and_sizes_and_no_value() {
         .map(|entry| (entry.key.as_str(), entry.bytes, entry.binary))
         .collect();
     assert_eq!(entries, [("key.der", 10, true), ("password", 13, false)]);
+    assert_eq!(withheld(secret), 2);
     let sent = serde_json::to_string(secret).unwrap();
     for value in ["test-password", "dGVzdC1wYXNzd29yZA", "MIIBCgKCAQEA"] {
         assert!(!sent.contains(value), "{value} in {sent}");
@@ -164,6 +165,7 @@ fn a_config_map_lists_text_and_binary_keys_with_their_sizes() {
             ("mode", 4, false)
         ]
     );
+    assert_eq!(withheld(&described["configmap"]), 0);
 }
 
 #[test]
@@ -181,6 +183,7 @@ fn a_config_map_that_holds_a_helm_release_offers_none_of_its_values_to_read() {
     };
     assert!(!readable);
     assert_eq!(entries.len(), 3, "its keys still show with their sizes");
+    assert_eq!(withheld(&overview), 3);
 }
 
 #[test]

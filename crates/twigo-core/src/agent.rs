@@ -609,7 +609,7 @@ impl Agent {
         let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
         let (object, columns) = read_object(&clients, &resource, &scope, &args.name).await?;
         let mut json = parsed(&object)?;
-        noted.masked = twigo_redact::masked(&json) + twigo_redact::mask_for_agent(&mut json);
+        twigo_redact::mask_for_agent(&mut json);
         let events = match &object.meta.uid {
             Some(uid) => object_events(&reach.clients, &json, uid, &scope).await,
             None => EventList::default(),
@@ -617,9 +617,12 @@ impl Agent {
         let facts = facts(&reach.clients, twigo_describe::needs(&json)).await;
         let printed = objects::printed(&columns, &object.cells);
         let overview = objects::overview(&json, &printed, &events, &facts);
+        let withheld = twigo_describe::withheld(&overview);
+        let overview = object_of(overview);
+        noted.masked = withheld + overview.values().map(twigo_redact::masks).sum::<usize>();
         let described = DescribeResult {
             header: reach.header,
-            overview: object_of(overview),
+            overview,
         };
         cap::whole(described, &[])
     }

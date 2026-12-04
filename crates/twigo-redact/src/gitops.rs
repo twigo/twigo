@@ -119,64 +119,60 @@ const KNOWN: [Known; 8] = [
 ];
 
 /// Masks the Helm values that `object`, of a group that is not Kubernetes's
-/// own, holds, every string and number as a release's values are masked;
-/// how many values it masked. A value that already reads as a mask stays as
-/// it is and is not counted again.
-pub(crate) fn mask_values(object: &mut Value) -> usize {
+/// own, holds, every string and number as a release's values are masked. A
+/// value that already reads as a mask, as one that two of the rules reach
+/// does once the first masked it, stays as it is.
+pub(crate) fn mask_values(object: &mut Value) {
     let group = group(object);
     let kind = object["kind"].as_str();
     let known = KNOWN.iter().find(|known| {
         group == Some(known.group) && kind.is_some_and(|kind| known.kinds.contains(&kind))
     });
-    let mut masked = 0;
     if let Some(known) = known {
         for path in known.at {
-            masked += at(object, path);
+            at(object, path);
         }
-        masked += helms(object, known.in_helm);
-        masked += files(object, known.files);
+        helms(object, known.in_helm);
+        files(object, known.files);
     }
     if let Some(spec) = object.get_mut("spec") {
-        masked += named(spec);
+        named(spec);
     }
-    masked
 }
 
 /// Masks each field named as [`VALUES`] are under `value` that holds an
 /// object or a text, so that a list of a selector's values stays.
-fn named(value: &mut Value) -> usize {
+fn named(value: &mut Value) {
     match value {
-        Value::Object(map) => map
-            .iter_mut()
-            .map(|(key, value)| match value {
-                Value::Object(_) | Value::String(_) if VALUES.contains(&key.as_str()) => {
-                    leaves(value)
+        Value::Object(map) => {
+            for (key, value) in map {
+                match value {
+                    Value::Object(_) | Value::String(_) if VALUES.contains(&key.as_str()) => {
+                        leaves(value);
+                    }
+                    value => named(value),
                 }
-                value => named(value),
-            })
-            .sum(),
-        Value::Array(items) => items.iter_mut().map(named).sum(),
-        _ => 0,
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(named),
+        _ => {}
     }
 }
 
 /// Masks the content of each file that holds Helm values in the list that
 /// `path` reaches from `object`.
-fn files(object: &mut Value, path: &[&str]) -> usize {
-    if path.is_empty() {
-        return 0;
-    }
+fn files(object: &mut Value, path: &[&str]) {
     let Some(Value::Array(files)) = path
         .iter()
         .try_fold(object, |value, step| value.get_mut(step))
     else {
-        return 0;
+        return;
     };
-    files
-        .iter_mut()
-        .filter(|file| file["name"].as_str().is_some_and(values_file))
-        .map(|file| at(file, &["content"]))
-        .sum()
+    for file in files {
+        if file["name"].as_str().is_some_and(values_file) {
+            at(file, &["content"]);
+        }
+    }
 }
 
 /// Whether a file a Fleet bundle carries, named by its path in the bundle,
@@ -199,52 +195,53 @@ fn values_file(name: &str) -> bool {
 }
 
 /// Masks what `path` reaches from `value`.
-fn at(value: &mut Value, path: &[&str]) -> usize {
+fn at(value: &mut Value, path: &[&str]) {
     let Some((step, rest)) = path.split_first() else {
         return leaves(value);
     };
     match (value, *step) {
-        (Value::Array(items), "*") => items.iter_mut().map(|item| at(item, rest)).sum(),
-        (Value::Object(map), name) => map.get_mut(name).map_or(0, |value| at(value, rest)),
-        _ => 0,
+        (Value::Array(items), "*") => items.iter_mut().for_each(|item| at(item, rest)),
+        (Value::Object(map), name) => {
+            if let Some(value) = map.get_mut(name) {
+                at(value, rest);
+            }
+        }
+        _ => {}
     }
 }
 
 /// Masks what each of `paths` reaches from each object named `helm` under
 /// `value`.
-fn helms(value: &mut Value, paths: &[&[&str]]) -> usize {
+fn helms(value: &mut Value, paths: &[&[&str]]) {
     if paths.is_empty() {
-        return 0;
+        return;
     }
     match value {
-        Value::Object(map) => map
-            .iter_mut()
-            .map(|(key, value)| {
+        Value::Object(map) => {
+            for (key, value) in map {
                 if key == "helm" && value.is_object() {
-                    paths.iter().map(|path| at(value, path)).sum()
+                    paths.iter().for_each(|path| at(value, path));
                 } else {
-                    helms(value, paths)
+                    helms(value, paths);
                 }
-            })
-            .sum(),
-        Value::Array(items) => items.iter_mut().map(|item| helms(item, paths)).sum(),
-        _ => 0,
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| helms(item, paths)),
+        _ => {}
     }
 }
 
 /// Each string and number under `value` replaced by its size, but a text
 /// that already reads as a mask.
-fn leaves(value: &mut Value) -> usize {
+fn leaves(value: &mut Value) {
     let bytes = match value {
-        Value::String(text) if is_mask(text) => return 0,
-        Value::String(text) => text.len(),
+        Value::String(text) if !is_mask(text) => text.len(),
         Value::Number(number) => number.to_string().len(),
-        Value::Array(items) => return items.iter_mut().map(leaves).sum(),
-        Value::Object(map) => return map.values_mut().map(leaves).sum(),
-        Value::Bool(_) | Value::Null => return 0,
+        Value::Array(items) => return items.iter_mut().for_each(leaves),
+        Value::Object(map) => return map.values_mut().for_each(leaves),
+        Value::String(_) | Value::Bool(_) | Value::Null => return,
     };
     *value = Value::String(mask(bytes as u64));
-    1
 }
 
 #[cfg(test)]
@@ -269,7 +266,7 @@ mod tests {
                 "values": { "auth": { "password": "hunter22", "port": 5432, "tls": false, "ca": null }, "hosts": ["db.local"] },
             },
         });
-        assert_eq!(mask_for_agent(&mut release), 3);
+        mask_for_agent(&mut release);
         assert_eq!(
             release,
             json!({
@@ -283,7 +280,9 @@ mod tests {
                 },
             })
         );
-        assert_eq!(mask_for_agent(&mut release.clone()), 0);
+        let mut again = release.clone();
+        mask_for_agent(&mut again);
+        assert_eq!(again, release);
     }
 
     #[test]
@@ -316,7 +315,7 @@ mod tests {
             })
         };
         let mut shown = application(&helm);
-        assert_eq!(mask_for_agent(&mut shown), 16);
+        mask_for_agent(&mut shown);
         assert_eq!(shown, application(&masked));
 
         let mut set = json!({
@@ -324,7 +323,7 @@ mod tests {
             "kind": "ApplicationSet",
             "spec": { "template": { "spec": { "source": source(&helm) } } },
         });
-        assert_eq!(mask_for_agent(&mut set), 4);
+        mask_for_agent(&mut set);
         assert_eq!(set["spec"]["template"]["spec"]["source"]["helm"], masked);
     }
 
@@ -342,7 +341,7 @@ mod tests {
                 "bootstrap": false,
             },
         });
-        assert_eq!(mask_for_agent(&mut chart), 3);
+        mask_for_agent(&mut chart);
         assert_eq!(
             chart,
             json!({
@@ -364,7 +363,7 @@ mod tests {
             "metadata": { "name": "rke2-ingress-nginx" },
             "spec": { "valuesContent": "password: hunter22\n", "failurePolicy": "abort" },
         });
-        assert_eq!(mask_for_agent(&mut config), 1);
+        mask_for_agent(&mut config);
         assert_eq!(
             config["spec"],
             json!({ "valuesContent": "<19 bytes>", "failurePolicy": "abort" })
@@ -391,7 +390,6 @@ mod tests {
                     "values": { "auth": { "password": "<8 bytes>" } },
                     "set": [{ "name": "auth.password", "value": "<8 bytes>" }, { "name": "tls", "valueFrom": { "secretKeyRef": { "name": "db", "key": "tls" } } }],
                 } }),
-                2,
             ),
             (
                 json!({
@@ -408,7 +406,6 @@ mod tests {
                     "stagedOptions": { "helm": { "chart": "db", "values": { "password": "<8 bytes>" } } },
                     "deploymentID": "s-1:abc",
                 }),
-                3,
             ),
             (
                 json!({
@@ -423,7 +420,6 @@ mod tests {
                     "helm": { "values": { "password": "<8 bytes>" } },
                     "targets": [{ "clusterName": "eu", "helm": { "templateValues": { "password": "<8 bytes>" } } }],
                 }),
-                2,
             ),
             (
                 json!({
@@ -432,7 +428,6 @@ mod tests {
                     "spec": { "name": "db", "version": 2, "info": { "status": "deployed", "notes": "Sign in with hunter22." } },
                 }),
                 json!({ "name": "db", "version": 2, "info": { "status": "deployed", "notes": "<22 bytes>" } }),
-                1,
             ),
             (
                 json!({
@@ -441,12 +436,11 @@ mod tests {
                     "spec": { "chartName": "db", "valuesTemplate": "password: hunter22\n" },
                 }),
                 json!({ "chartName": "db", "valuesTemplate": "<19 bytes>" }),
-                1,
             ),
         ];
-        for (mut object, spec, count) in cases {
-            assert_eq!(mask_for_agent(&mut object), count, "{}", object["kind"]);
-            assert_eq!(object["spec"], spec);
+        for (mut object, spec) in cases {
+            mask_for_agent(&mut object);
+            assert_eq!(object["spec"], spec, "{}", object["kind"]);
         }
     }
 
@@ -466,7 +460,7 @@ mod tests {
                 { "content": "password: hunter22\n" },
             ] },
         });
-        assert_eq!(mask_for_agent(&mut bundle), 4);
+        mask_for_agent(&mut bundle);
         assert_eq!(
             bundle["spec"]["resources"],
             json!([
@@ -486,7 +480,7 @@ mod tests {
             "content": "H4sIAAAAAAAA/w==",
             "sha256sum": "1a2b",
         });
-        assert_eq!(mask_for_agent(&mut content), 1);
+        mask_for_agent(&mut content);
         assert_eq!(
             content,
             json!({
@@ -513,7 +507,7 @@ mod tests {
             },
             "status": { "values": { "applied": "hunter22" } },
         });
-        assert_eq!(mask_for_agent(&mut widget), 2);
+        mask_for_agent(&mut widget);
         assert_eq!(
             widget,
             json!({
@@ -534,7 +528,7 @@ mod tests {
             "kind": "Cluster",
             "metadata": { "annotations": { LAST_APPLIED: "{}" } },
         });
-        assert_eq!(mask_for_agent(&mut plain), 0);
+        mask_for_agent(&mut plain);
         assert_eq!(plain["metadata"]["annotations"], json!({}));
     }
 
@@ -564,7 +558,7 @@ mod tests {
             for spec in &specs {
                 let object = json!({ "apiVersion": api_version, "kind": kind, "metadata": "none", "spec": spec });
                 let mut shown = object.clone();
-                assert_eq!(mask_for_agent(&mut shown), 0, "{kind} {spec}");
+                mask_for_agent(&mut shown);
                 assert_eq!(shown, object, "{kind} {spec}");
             }
         }
