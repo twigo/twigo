@@ -34,6 +34,7 @@ export async function withAgents(
 ) {
   threeSpaces(fake);
   fake.reply("mcp_clients", [...clients]);
+  fake.reply("mcp_ask_dismiss", null);
   const workbench = await testWorkbench(fake);
   await act(() => workbench.agents.watch());
   render(

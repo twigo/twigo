@@ -100,6 +100,9 @@ test("Not now in the menu of one ask takes the ask and the entry away", async ()
   expect(workbench.agents.asks).toEqual([]);
   expect(workbench.agents.menuOpen).toBe(false);
   expect(entry(/asks/)).toBeNull();
+  expect(fake.requests("mcp_ask_dismiss")).toEqual([
+    { client: "a1", context: "prod-eu" },
+  ]);
 });
 
 test("one client asking for two contexts says so, and two agents say how many ask", async () => {

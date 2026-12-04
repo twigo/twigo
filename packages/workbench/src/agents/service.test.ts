@@ -179,14 +179,16 @@ test("an ask goes ten minutes after the last time its client asked for its conte
   expect(agents.asks).toEqual([]);
 });
 
-test("dismissing an ask takes only it away, and the next ask of it comes back", async () => {
+test("dismissing an ask takes only it away, tells the core, and the next ask of it comes back", async () => {
   const { agents, fake } = await watching();
+  fake.reply("mcp_ask_dismiss", null);
   ask(fake, {});
   ask(fake, { client: "b2", label: "Cursor", context: "staging" });
-  act(() => {
-    agents.dismiss({ client: "a1", context: "prod-eu" });
-  });
+  await act(() => agents.dismiss({ client: "a1", context: "prod-eu" }));
   expect(agents.asks.map(({ label }) => label)).toEqual(["Cursor"]);
+  expect(fake.requests("mcp_ask_dismiss")).toEqual([
+    { client: "a1", context: "prod-eu" },
+  ]);
   ask(fake, {});
   expect(agents.asks.map(({ label }) => label)).toEqual([
     "Claude Code",

@@ -100,10 +100,10 @@ export function registerAgents(workbench: Workbench): void {
     id: DISMISS_AGENT_ASK,
     title: "Not now",
     category: "Agents",
-    run: (args) => {
+    run: async (args) => {
       const { client, context } = target(args);
       if (context === undefined) throw new Error("an ask names its context");
-      agents.dismiss({ client, context });
+      await agents.dismiss({ client, context });
     },
   });
   for (const command of [

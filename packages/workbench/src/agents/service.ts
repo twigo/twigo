@@ -225,8 +225,13 @@ export class Agents {
     this.changes.emit();
   }
 
-  dismiss(ask: Pick<Ask, "client" | "context">): void {
-    this.#drop(askKey(ask));
+  /** Not now: the ask goes from this page at once, and the core keeps it from the pages that start later. */
+  async dismiss({
+    client,
+    context,
+  }: Pick<Ask, "client" | "context">): Promise<void> {
+    this.#drop(askKey({ client, context }));
+    await this.backend.invoke("mcp_ask_dismiss", { client, context });
   }
 
   #told(event: AgentEvent): void {
