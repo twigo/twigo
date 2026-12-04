@@ -41,6 +41,19 @@ export interface Connecting {
   readonly failure: ErrorLike | undefined;
 }
 
+function sameNamespaces(a: Namespaces, b: Namespaces): boolean {
+  if (a === "all" || b === "all") return a === b;
+  return (
+    a.only.length === b.only.length &&
+    a.only.every((name, index) => name === b.only[index])
+  );
+}
+
+function sameGrant(a: McpGrant | undefined, b: McpGrant | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return a.logs === b.logs && sameNamespaces(a.namespaces, b.namespaces);
+}
+
 export const ASK_LASTS_MS = 10 * 60 * 1000;
 
 export function askKey({ client, context }: Pick<Ask, "client" | "context">) {
@@ -128,6 +141,7 @@ export class Agents {
     this.#clients = [...clients].sort((a, b) => b.made - a.made);
     this.#unreadable = unreadable;
     this.#answered();
+    this.#checkSheet();
     this.changes.emit();
   }
 
@@ -257,6 +271,19 @@ export class Agents {
     this.#asks = asks;
     if (asks.length === 0) this.#menuOpen = false;
     this.changes.emit();
+  }
+
+  /** A sheet is for the grant its client held when it opened, so it closes once the client is forgotten or the grant is another. */
+  #checkSheet(): void {
+    const sheet = this.#sheet;
+    if (sheet === undefined) return;
+    const client = this.#clients.find(({ id }) => id === sheet.client);
+    const held = client?.grants.find(
+      ({ context }) => context === sheet.context,
+    );
+    if (client === undefined || !sameGrant(sheet.current, held)) {
+      this.#sheet = undefined;
+    }
   }
 
   #answered(): void {

@@ -203,3 +203,33 @@ test("a context no space of the person's is open on is typed too", async () => {
   ).toBeTruthy();
   expect(fake.requests("namespaces_list")).toEqual([]);
 });
+
+test("the sheet goes from the screen when its client is forgotten in another window", async () => {
+  const { workbench, fake } = await withAgents([CLAUDE]);
+  open(workbench);
+  expect(sheet()).toBeTruthy();
+  fake.reply("mcp_clients", []);
+  await act(async () => {
+    fake.stream("agents_watch").push({ event: "changed" });
+    await Promise.resolve();
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(workbench.agents.sheet).toBeUndefined();
+});
+
+test("Enter in the namespace filter submits nothing and keeps what is typed", async () => {
+  const { workbench, fake } = await withAgents([CLAUDE]);
+  fake.refuse("namespaces_list", "server.forbidden", "namespaces is forbidden");
+  open(workbench);
+  const dialog = within(sheet());
+  fireEvent.click(dialog.getByRole("button", { name: "These namespaces" }));
+  const field = await dialog.findByRole("textbox", {
+    name: "Filter namespaces",
+  });
+  fireEvent.change(field, { target: { value: "payments" } });
+  const proceeded = fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+  expect(proceeded).toBe(false);
+  expect(fake.requests("command_plan")).toEqual([]);
+  expect(workbench.agents.sheet).toBeDefined();
+  expect(field).toHaveProperty("value", "payments");
+});

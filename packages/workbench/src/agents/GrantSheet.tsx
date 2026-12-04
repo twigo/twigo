@@ -11,6 +11,9 @@ import { grantLine } from "./words";
 
 type Scope = "all" | "only";
 
+/** Enter in the filter would submit the sheet, granting what is checked and dropping the name typed. */
+const KEEP_SHEET = () => undefined;
+
 type Listing =
   | { readonly state: "loading" }
   | { readonly state: "listed"; readonly names: readonly string[] }
@@ -191,6 +194,7 @@ function NamespacePicker({
         }
         value={filter}
         onChange={setFilter}
+        onEnter={KEEP_SHEET}
       />
       {listing.state === "loading" && (
         <p role="status" className="text-support">

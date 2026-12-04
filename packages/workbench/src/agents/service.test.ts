@@ -217,6 +217,58 @@ test("a grant that holds answers its ask, one that moved does not, and a client 
   expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
 });
 
+const ON_THE_SHEET = { namespaces: { only: ["a", "b"] }, logs: true };
+
+const holding = (rest: Parameters<typeof grant>[1]) =>
+  client("a1", "Claude Code", { grants: [grant("prod-eu", rest)] });
+
+async function sheetOn(clients: readonly McpClient[]) {
+  const fake = createFake();
+  fake.reply("mcp_clients", [...clients]);
+  const { agents } = await watching(fake);
+  act(() => {
+    agents.openSheet("a1", "prod-eu");
+  });
+  return { agents, fake };
+}
+
+test.each([
+  ["its client is forgotten", [CURSOR], CLAUDE],
+  ["its grant is withdrawn", [CLAUDE], holding(ON_THE_SHEET)],
+  [
+    "its namespaces narrow",
+    [holding({ ...ON_THE_SHEET, namespaces: { only: ["a"] } })],
+    holding(ON_THE_SHEET),
+  ],
+  [
+    "its namespaces become every one",
+    [holding({ ...ON_THE_SHEET, namespaces: "all" })],
+    holding(ON_THE_SHEET),
+  ],
+  [
+    "its logs go",
+    [holding({ ...ON_THE_SHEET, logs: false })],
+    holding(ON_THE_SHEET),
+  ],
+  ["a grant appears under it", [holding({})], CLAUDE],
+])("a sheet closes once %s", async (_, after, before) => {
+  const { agents, fake } = await sheetOn([before]);
+  expect(agents.sheet).toBeDefined();
+  fake.reply("mcp_clients", [...after]);
+  await changed(fake);
+  expect(agents.sheet).toBeUndefined();
+});
+
+test("a sheet stays while what it started from is what the client holds, whatever else changes", async () => {
+  const { agents, fake } = await sheetOn([holding(ON_THE_SHEET), CURSOR]);
+  fake.reply("mcp_clients", [
+    holding({ ...ON_THE_SHEET, used: 9_000, holds: "moved" }),
+    client("b2", "Cursor", { grants: [grant("prod-eu")] }),
+  ]);
+  await changed(fake);
+  expect(agents.sheet?.current).toMatchObject(ON_THE_SHEET);
+});
+
 test("connecting while a client is being made makes no second one, and a dialog closed meanwhile stays closed", async () => {
   const fake = createFake();
   const held = fake.hold("mcp_client_make");
