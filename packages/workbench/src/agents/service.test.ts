@@ -14,7 +14,7 @@ const CURSOR = client("b2", "Cursor", { made: 1_000 });
 
 async function watching(fake: FakeBackend = createFake()) {
   const report = vi.fn();
-  const agents = new Agents(fake, report);
+  const agents = new Agents(fake, { run: vi.fn() }, report);
   await act(() => agents.watch());
   return { agents, fake, report };
 }
@@ -64,7 +64,7 @@ test("an older read that answers last never replaces a newer one", async () => {
         answers.push(resolve);
       }),
   );
-  const agents = new Agents(fake, vi.fn());
+  const agents = new Agents(fake, { run: vi.fn() }, vi.fn());
   const first = act(() => agents.refresh());
   const second = act(() => agents.refresh());
   answers[1]?.([CURSOR]);
@@ -215,4 +215,22 @@ test("a grant that holds answers its ask, one that moved does not, and a client 
   fake.reply("mcp_clients", [client("a1", "Claude Code")]);
   await changed(fake);
   expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
+});
+
+test("connecting while a client is being made makes no second one, and a dialog closed meanwhile stays closed", async () => {
+  const fake = createFake();
+  const held = fake.hold("mcp_client_make");
+  const { agents } = await watching(fake);
+  act(() => {
+    agents.connect();
+  });
+  const first = agents.connectAs("Codex", "Codex");
+  await agents.connectAs("Codex", "Codex");
+  act(() => {
+    agents.closeConnect();
+  });
+  held.release({ id: "c3", snippets: [] });
+  await act(() => first);
+  expect(fake.requests("mcp_client_make")).toEqual([{ label: "Codex" }]);
+  expect(agents.connecting).toBeUndefined();
 });

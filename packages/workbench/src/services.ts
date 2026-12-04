@@ -165,7 +165,7 @@ export class Workbench {
       },
       dismissProblem,
     );
-    this.agents = new Agents(backend, (error) => {
+    this.agents = new Agents(backend, this.operations, (error) => {
       this.report(error);
     });
   }

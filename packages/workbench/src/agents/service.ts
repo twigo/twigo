@@ -1,12 +1,17 @@
+import { ShieldCheck } from "lucide-react";
 import type {
   AgentEvent,
   Backend,
   McpClient,
   McpClientMade,
+  McpGrant,
+  McpSnippet,
+  Namespaces,
 } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
 import { Changes } from "../changes";
 import type { ErrorLike } from "../errors";
+import type { Operations, Outcome } from "../operations/service";
 
 export interface Ask {
   readonly client: string;
@@ -14,6 +19,25 @@ export interface Ask {
   readonly context: string;
   /** When the core heard it, in milliseconds since the epoch. */
   readonly at: number;
+}
+
+export interface Sheet {
+  readonly client: string;
+  readonly label: string;
+  readonly context: string;
+  readonly current: McpGrant | undefined;
+}
+
+export interface Made {
+  readonly label: string;
+  readonly agent: string;
+  readonly snippets: readonly McpSnippet[];
+}
+
+export interface Connecting {
+  readonly made: Made | undefined;
+  readonly busy: boolean;
+  readonly failure: ErrorLike | undefined;
 }
 
 export const ASK_LASTS_MS = 10 * 60 * 1000;
@@ -30,9 +54,12 @@ export class Agents {
   #asks: readonly Ask[] = [];
   readonly #expiries = new Map<string, ReturnType<typeof setTimeout>>();
   #reads = 0;
+  #sheet: Sheet | undefined;
+  #connecting: Connecting | undefined;
 
   constructor(
     private readonly backend: Backend,
+    private readonly operations: Pick<Operations, "run">,
     private readonly report: (error: unknown) => void,
   ) {}
 
@@ -47,6 +74,14 @@ export class Agents {
 
   get asks(): readonly Ask[] {
     return this.#asks;
+  }
+
+  get sheet(): Sheet | undefined {
+    return this.#sheet;
+  }
+
+  get connecting(): Connecting | undefined {
+    return this.#connecting;
   }
 
   async watch(): Promise<void> {
@@ -90,6 +125,73 @@ export class Agents {
 
   async withdraw(client: string, context: string): Promise<void> {
     await this.backend.invoke("mcp_grant_withdraw", { client, context });
+  }
+
+  openSheet(client: string, context: string): void {
+    const found = this.#clients.find(({ id }) => id === client);
+    if (found === undefined) return;
+    this.#sheet = {
+      client,
+      label: found.label,
+      context,
+      current: found.grants.find((held) => held.context === context),
+    };
+    this.changes.emit();
+  }
+
+  closeSheet(): void {
+    if (this.#sheet === undefined) return;
+    this.#sheet = undefined;
+    this.changes.emit();
+  }
+
+  grant(namespaces: Namespaces, logs: boolean): Promise<Outcome> {
+    const sheet = this.#sheet;
+    if (sheet === undefined) return Promise.resolve({ state: "cancelled" });
+    this.closeSheet();
+    return this.operations.run(
+      {
+        action: "mcpGrant",
+        client: sheet.client,
+        context: sheet.context,
+        namespaces,
+        logs,
+      },
+      { icon: ShieldCheck },
+    );
+  }
+
+  connect(): void {
+    this.#connecting = { made: undefined, busy: false, failure: undefined };
+    this.changes.emit();
+  }
+
+  async connectAs(label: string, agent: string): Promise<void> {
+    const asking = this.#connecting;
+    if (asking === undefined || asking.busy) return;
+    const busy = { made: undefined, busy: true, failure: undefined };
+    this.#connecting = busy;
+    this.changes.emit();
+    let next: Connecting;
+    try {
+      const { snippets } = await this.make(label);
+      next = {
+        made: { label, agent, snippets },
+        busy: false,
+        failure: undefined,
+      };
+    } catch (error) {
+      next = { made: undefined, busy: false, failure: toIpcError(error) };
+    }
+    if (this.#connecting !== busy) return;
+    this.#connecting = next;
+    this.changes.emit();
+  }
+
+  closeConnect(): void {
+    if (this.#connecting === undefined) return;
+    this.#connecting = undefined;
+    this.changes.emit();
   }
 
   dismiss(ask: Pick<Ask, "client" | "context">): void {
