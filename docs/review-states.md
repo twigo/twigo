@@ -251,7 +251,7 @@ Undo: `for mode in ok devicecode browser failed; do w config delete-context kind
 
 ## Modes
 
-The mode of a context comes from its kubeconfig and the person's choices ([ARCHITECTURE 6.4](ARCHITECTURE.md#64-read-only-enforcement-twigo-policy)); the admin's policy file is [out of reach](#states-no-recipe-reaches).
+The mode of a context comes from its kubeconfig and the person's choices ([ARCHITECTURE 6.4](ARCHITECTURE.md#64-read-only-enforcement-twigo-policy)); the admin's policy file is read from [a seed](#the-admins-policy-file).
 A kubeconfig marks a context with a `twigo` extension, which `kubectl config` cannot write, so this helper writes it:
 
 ```sh
@@ -452,6 +452,122 @@ The shortcuts the page prints follow it (2026-12-04).
 The filter's key is `/` on `us`, `ukrainian` and `dvorak`, `⇧7` on `german` and `⇧:` on `french`.
 New Terminal's key is ``⌃⇧` `` on `us`, `french` and `dvorak`, `⌃⇧'` on `ukrainian`, and it has none on `german`.
 
+## Files the host reads at its start
+
+The core reads the admin's policy file, the person's `protection.json`, `state.json` and `audit.jsonl` once, as it starts, from the host's directory, which the host makes under a random name as it starts.
+`TWIGO_DEVHOST_SEED` names a directory whose tree the host copies into its own before the core reads it: `policy.json` at its top, and the core's files in `data/`.
+`pnpm --filter @twigo/desktop browser` passes the variable on, so a recipe stops the command and starts it again with the seed; give an absolute path.
+The seed is only read: the run writes to its copy, which the host removes as it ends.
+A seed that is missing, or holds a symbolic link or anything but files and directories, stops the command with `twigo-devhost exited with code 2 before it listened:` and a line that names the seed.
+A file the host cannot read cannot be copied, so a recipe makes an unreadable file by text that does not read, or by a directory in its place, which the core cannot read as a file (`is a directory`).
+Each recipe makes its seed under `$TWIGO_BENCH_DIR/seeds`, and its undo removes it.
+The recipes of this section were run on 2026-12-04 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, driven by Playwright 1.65.2 (`channel: "chromium"`); each time the seed was as it was after the run, and the host's directory was gone.
+
+### The admin's policy file
+
+A policy file sets the mode of the contexts its patterns match, whether `read-only` allows a port-forward, and which contexts' terminals go through the policy proxy.
+Four contexts of the cluster, which one policy file sets apart:
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/policy
+mkdir -p $seed
+cat > $seed/policy.json <<'EOF'
+{
+  "contexts": {
+    "kind-policy-ro": "read-only",
+    "kind-policy-guarded": "guarded",
+    "kind-policy-proxied": "read-write",
+    "kind-policy-direct": "read-write"
+  },
+  "readOnly": { "allowPortForward": false },
+  "terminal": { "usePolicyProxy": ["kind-policy-proxied"] }
+}
+EOF
+for c in ro guarded proxied direct; do w config set-context kind-policy-$c --cluster=$base --user=$base; done
+```
+
+Stop the command and start it again as `TWIGO_DEVHOST_SEED=$seed pnpm --filter @twigo/desktop browser`.
+Open each space.
+The chip says `Read-only`, `Guarded`, `Read-write` and `Read-write`, and `$base` stays `Not marked`.
+The chip's popover shows the mode as a word, with no choice, and says `kind-policy-ro in <the run's directory>/policy.json sets this. Twigo cannot change or unlock it.`; a person's choice cannot set a context aside from it.
+
+| Context               | A Scale of the Deployment `ticker`, as in [Modes](#modes)                                                                                                                                                                | Forward on the Pod `web`, port 8080                                                                                                                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind-policy-ro`      | a toast: `kind-policy-ro is read-only by kind-policy-ro in <the run's directory>/policy.json, so Twigo did not send patch deployments/ticker/scale in twigo-smoke` and `policy.blocked`, with no `Unlock for 15 minutes` | a toast: `web:web is not forwarded: kind-policy-ro is read-only by kind-policy-ro in <the run's directory>/policy.json, so Twigo did not send get pods/web/portforward in twigo-smoke` and `policy.blocked`, since `allowPortForward` is false |
+| `kind-policy-guarded` | `Scale deployment ticker in twigo-smoke to 2 on kind-policy-guarded?`, the `kubectl` it runs and `Type kind-policy-guarded to confirm`; `Cancel` sends nothing                                                           | the forward opens: `web:web → 8080 opened`, `Ready`, `localhost:8080 on 127.0.0.1 and ::1`                                                                                                                                                     |
+
+A write on the two read-write contexts goes through, as on any read-write context; none was sent from them.
+Without `allowPortForward: false` a read-only context forwards: `web:web → 8080 opened` and `Ready` on `kind-policy-ro`, with a policy file of the one entry `"kind-policy-ro": "read-only"`.
+The forward on `kind-policy-guarded` holds 8080 until the run stops.
+
+A terminal (``⌃` ``) of the two read-write contexts shows where the policy file's `terminal.usePolicyProxy` acts: type `echo $KUBECONFIG`.
+On `kind-policy-proxied` it is `<the run's directory>/data/proxy/process-<n>.kubeconfig`, the policy proxy's.
+On `kind-policy-direct` it is `<the run's directory>/data/terminals/<n>/kubeconfig`, then a colon and the path of the kubeconfig the host serves: the person's own.
+The proxy asks nothing of a read-write context: a `kubectl create namespace` typed in the proxied terminal created the namespace with no question (2026-12-04, then deleted).
+Undo: `for c in ro guarded proxied direct; do w config delete-context kind-policy-$c; done; rm -r $seed`.
+
+### An unreadable policy file
+
+A policy file that does not read leaves every context read-only, and every terminal and port-forward as the strictest reading says.
+Three files that do not read:
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/policy-unreadable
+mkdir -p $seed
+echo '{"contexts": {"kind-*": "readonly"}}' > $seed/policy.json
+```
+
+The same seed with `printf '{"contexts": {\n' > $seed/policy.json` is a file that ends too early, and with `rm $seed/policy.json; mkdir $seed/policy.json` a directory in its place.
+Start the command with the seed and open any space.
+The chip says `Read-only` on every context, `$base` included, and its popover has no choice and no unlock, only `<the run's directory>/policy.json cannot be read (<why>), so every context is read-only until an admin fixes it and Twigo restarts.`
+The why is `it says something the policy file does not at line 1, column 34` for the first file, `it ends too early at line 2, column 0` for the second and `is a directory` for the third; it names no word of the file.
+A forward on `web` says `web:web is not forwarded: <the context> is read-only because <the run's directory>/policy.json cannot be read, so Twigo did not send get pods/web/portforward in twigo-smoke` with `policy.blocked`, and a terminal's `$KUBECONFIG` is the proxy's.
+Undo: `rm -r $seed`.
+
+### An unreadable protection file, and Start Over…
+
+The person's modes and types are in `protection.json`, which Twigo only writes itself.
+One it cannot read keeps `read-only` every context the admin's policy file sets no mode for, and takes no change until the person starts over.
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/protection-unreadable
+mkdir -p $seed/data
+echo '{{{' > $seed/data/protection.json
+```
+
+Start the command with the seed.
+The page opens with a notification: `Twigo could not read protection.json, which holds the modes and types you set, so every context an admin's policy file sets no mode for is read-only until you start over, which moves that file aside, or restore it and restart Twigo`, `protection.unreadable`, `Start Over…`, `Reveal Log File` and `Report…`.
+The chip of `$base` says `Read-only`; its popover shows Mode and Type as words and says `<the run's directory>/data/protection.json, which holds the modes and types you set, cannot be read (it is not JSON at line 1, column 2), so every context an admin's policy file sets no mode for is read-only until you start over, which moves it aside, or restore it and restart Twigo.`, with a `Start Over…` button.
+`{"version": 2, "modes": {}, "environments": {}}` in the file gives `it is of a version this Twigo does not know`, and a directory in its place `is a directory`.
+`Start Over…` in the popover asks `Start over without the modes and types you set?`: `It moves <the run's directory>/data/protection.json, which cannot be read (…), to <the run's directory>/data/protection.json.unreadable, in place of any file there.`, `Every context you marked before asks again: one that an admin's policy file or its kubeconfig locks keeps that lock, and any other asks what it is before its first write or exec.` and `Type protection.json to confirm`, with `Cancel` and `Start Over`.
+After it a notification says `Started over without the modes and types you set` and the chip says `Not marked`.
+The run's `data` holds `protection.json.unreadable`; the seed is as it was.
+Undo: `rm -r $seed`.
+
+### A state set aside
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/state-unreadable
+mkdir -p $seed/data
+echo '{{{' > $seed/data/state.json
+```
+
+The page opens with a notification: `Twigo could not read its saved state, so it started without it: your spaces and your forwards are gone`, `state.set-aside`, `Reveal Log File` and `Report…`.
+The run's `data` holds `state.json.unreadable` beside a new `state.json`.
+Undo: `rm -r $seed`.
+
+### An audit log that cannot open
+
+A directory where the log goes makes the open fail:
+
+```sh
+seed=$TWIGO_BENCH_DIR/seeds/audit-unopenable
+mkdir -p $seed/data/audit.jsonl
+```
+
+The page opens with a notification: `The audit log could not be opened, so Twigo records none of what it sends to a cluster`, `audit.off`, `Reveal Log File` and `Report…`.
+Undo: `rm -r $seed`.
+
 ## More lists than the watch budget
 
 A context's API client keeps 24 watches at most ([checks](../.claude/rules/checks.md)), and a list that cannot get one waits.
@@ -461,12 +577,9 @@ Undo: close the tabs.
 
 ## States no recipe reaches
 
-| State                                                                                                   | Why, and what it would take                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| a mode from the admin's policy file, its unreadable file, `terminal.usePolicyProxy`, `allowPortForward` | The core reads the file once, in `Core::new`, from `policy.json` in a directory the host makes at its start under a random name, so there is no moment to put one there: a `policy.json` written into the run's directory after it starts is not read (the chip stayed `Not marked`, 2026-12-03). A host that copies a seed directory into its own before it builds the core would reach it. |
-| the person's `protection.json` unreadable, and `Start Over…`                                            | The same: the file is read once at the start, from the same directory.                                                                                                                                                                                                                                                                                                                       |
-| a state set aside, an audit log that cannot open (`problems`)                                           | The same, for `state.json` and `audit.jsonl`.                                                                                                                                                                                                                                                                                                                                                |
-| the panic's dialog                                                                                      | It is the app's native sheet, and the host has no window ([A panic](#a-panic)).                                                                                                                                                                                                                                                                                                              |
-| `relisting`                                                                                             | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list.                                                                                                                                                                                                        |
+| State              | Why, and what it would take                                                                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the panic's dialog | It is the app's native sheet, and the host has no window ([A panic](#a-panic)).                                                                                                       |
+| `relisting`        | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list. |
 
-Seen in the mock and not tried: a person who may list namespaces and read one (`1 of 12 namespaces`), several approvals at once or one withdrawn, a terminal's offer to move a tool's kubeconfig entries, a login shell whose environment times out, `sh` as the terminal's shell, a forward `reconnecting` behind a Deployment, and a Helm release's states.
+Not tried yet: a person who may list namespaces and read one (`1 of 12 namespaces`), several approvals at once or one withdrawn, a terminal's offer to move a tool's kubeconfig entries, a login shell whose environment times out, `sh` as the terminal's shell, a forward `reconnecting` behind a Deployment, and a Helm release's states.

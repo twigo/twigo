@@ -52,7 +52,7 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   A rule the webview applies itself is held to Rust's by a case file that both run, as the text dialect's `text-cases.json` is.
 - A Playwright smoke with axe drives the browser mode on kind in CI, in Chromium.
 - Design reviews and UI checkpoints run in the browser mode against kind, with kwok for 5,000 pods (the owner's choice, 2026-12-03).
-  A state a plain cluster does not show has a recipe in [review states](../review-states.md): a restricted token, a stopped control plane, a terminal's `kubectl`, an injected panic.
+  A state a plain cluster does not show has a recipe in [review states](../review-states.md): a restricted token, a stopped control plane, a terminal's `kubectl`, an injected panic, and a seed for the host's directory, which gives it the admin's policy file or a file Twigo cannot read.
 
 ## Why
 
