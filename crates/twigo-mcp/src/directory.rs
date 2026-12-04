@@ -1,11 +1,15 @@
-use std::fs;
+use std::fs::{self, DirBuilder};
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::Path;
+
+use nix::unistd::Uid;
 
 /// Why a directory is no place for the socket.
 #[derive(Debug, thiserror::Error)]
 pub enum DirectoryError {
+    #[error("could not be created: {0}")]
+    Create(io::Error),
     #[error("could not be inspected: {0}")]
     Inspect(io::Error),
     #[error("is a symbolic link")]
@@ -16,6 +20,20 @@ pub enum DirectoryError {
     Owner { owner: u32 },
     #[error("is open to its group or to others (mode {mode:o})")]
     Open { mode: u32 },
+}
+
+/// Makes `dir` where it is missing, closed to everyone but the user of this
+/// process, and holds that it is such a directory either way.
+pub fn private(dir: &Path) -> Result<(), DirectoryError> {
+    if let Some(parent) = dir.parent() {
+        fs::create_dir_all(parent).map_err(DirectoryError::Create)?;
+    }
+    match DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(DirectoryError::Create(error)),
+    }
+    verify(dir, Uid::effective().as_raw())
 }
 
 /// Holds that `dir` is a directory of `user`'s that no one else can enter,
@@ -47,7 +65,7 @@ mod tests {
     use super::*;
 
     fn me() -> u32 {
-        nix::unistd::Uid::effective().as_raw()
+        Uid::effective().as_raw()
     }
 
     fn directory(mode: u32) -> tempfile::TempDir {
@@ -110,5 +128,35 @@ mod tests {
             verify(&dir.path().join("missing"), me()),
             Err(DirectoryError::Inspect(_))
         ));
+    }
+
+    #[test]
+    fn a_missing_directory_is_made_private_with_its_parents() {
+        let home = directory(0o700);
+        let dir = home.path().join("a").join("mcp");
+        private(&dir).unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn an_existing_directory_is_checked_and_not_changed() {
+        let dir = directory(0o700);
+        private(dir.path()).unwrap();
+
+        fs::set_permissions(dir.path(), Permissions::from_mode(0o750)).unwrap();
+        assert!(matches!(
+            private(dir.path()),
+            Err(DirectoryError::Open { mode: 0o750 })
+        ));
+        assert_eq!(fs::metadata(dir.path()).unwrap().mode() & 0o777, 0o750);
+    }
+
+    #[test]
+    fn a_link_in_the_place_of_the_directory_is_refused_not_followed() {
+        let target = directory(0o700);
+        let home = directory(0o700);
+        let link = home.path().join("mcp");
+        symlink(target.path(), &link).unwrap();
+        assert!(matches!(private(&link), Err(DirectoryError::Symlink)));
     }
 }

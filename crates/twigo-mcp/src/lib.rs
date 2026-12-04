@@ -4,8 +4,18 @@
 
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-#[cfg(target_os = "linux")]
+mod client;
+#[cfg(unix)]
 mod directory;
 mod endpoint;
+#[cfg(unix)]
+mod listen;
+#[cfg(unix)]
+mod preamble;
 
+pub use client::{ClientText, InvalidClient};
+#[cfg(unix)]
+pub use directory::DirectoryError;
 pub use endpoint::{EndpointError, endpoint};
+#[cfg(unix)]
+pub use listen::{Connection, ListenError, Listener, listen};
