@@ -27,6 +27,6 @@ paths:
 - The shim's hand-over, to an app that comes up and to its own server when the app goes, rests on what `said.rs` keeps of the agent's side: its `initialize`, its `notifications/initialized` and each request by its `id` until the app's answer passes or a `notifications/cancelled` names it.
   A change to how a line's `method` and `id` are read (`Head::of`) breaks it, which `tests/mcp/away.rs` holds.
   A test whose fake app answers and then closes reads what the app heard before it closes, since one that closes first passes or fails by the scheduler's order.
-- The shim ends once the agent's input closes, passing on the app's answers for a second (`GRACE`), so a test that closes its input reads only what came within it.
+- The shim passes on the app's answers for a second (`GRACE`) once the agent's input closes, and once a line it could not write to the app found the app gone, before its own server answers what is left, so a test reads only what the app wrote within that second.
 - The shim's own server and the app answer alike what fits no tool: an unknown tool with `-32602`, and arguments that fit no schema with `mcp.invalid-argument`, which the shim's server checks before it says that Twigo is not running.
 - `World` in `tests/mcp/world.rs` and the core's agent tests serve a core over `twigo_cache::fake`, which lists the objects a test put as they were put, whole ones for a list of metadata too, so the bytes a releases list reads there are more than a real server sends.
