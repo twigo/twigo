@@ -273,6 +273,7 @@ function Ready({
   );
   const result = useMemo(() => yamlOfObject(answer.result), [answer.result]);
   const { warnings, removals, ignored, strategy } = answer;
+  const liveWords = answer.live === null ? "Not on the cluster yet" : "Live";
   return (
     <div className="flex h-full min-h-0 flex-col">
       {lock !== undefined && access && (
@@ -292,9 +293,7 @@ function Ready({
         </Banner>
       )}
       <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle px-3 py-1.5 text-xs">
-        <span className="font-medium">
-          {answer.live === null ? "Not on the cluster yet" : "Live"}
-        </span>
+        <span className="font-medium">{liveWords}</span>
         <span className="text-support">against</span>
         <span className="font-medium">the result of the dry run</span>
         <span className="text-support">on</span>
@@ -357,7 +356,12 @@ function Ready({
       )}
       <div className="min-h-0 flex-1">
         <Suspense fallback={<Skeleton className="m-3 h-4 w-1/2" />}>
-          <DiffView original={live} modified={result} />
+          <DiffView
+            original={live}
+            modified={result}
+            originalLabel={liveWords}
+            modifiedLabel="Result of the dry run"
+          />
         </Suspense>
       </div>
     </div>

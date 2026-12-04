@@ -45,8 +45,12 @@ function pod(changes: Record<string, Partial<Action>> = {}): ActionGroups {
 
 const toolbar = () => screen.getByRole("toolbar", { name: "Pod actions" });
 const buttons = () => within(toolbar()).getAllByRole("button");
-const names = () =>
-  buttons().map((button) => button.getAttribute("aria-label"));
+const names = (expected: readonly string[]) => {
+  expect(buttons()).toHaveLength(expected.length);
+  expected.forEach((name, index) => {
+    expect(buttons()[index]).toHaveAccessibleName(name);
+  });
+};
 const button = (index: number): HTMLElement => {
   const found = buttons()[index];
   if (!found) throw new Error(`no button ${String(index)}`);
@@ -55,7 +59,7 @@ const button = (index: number): HTMLElement => {
 
 test("the pinned actions keep their order, then More, always last, holds the rest in their groups with Delete last behind a separator", () => {
   render(<ActionRow label="Pod actions" actions={pod()} />);
-  expect(names()).toEqual(["Logs", "Shell", "Forward", "More"]);
+  names(["Logs", "Shell", "Forward", "More"]);
   expect(buttons()[0]?.querySelector("kbd")?.textContent).toBe("L");
 
   fireEvent.pointerDown(
@@ -86,7 +90,7 @@ test("a pinned action that cannot run keeps its place, says why in its tooltip a
       })}
     />,
   );
-  expect(names()).toEqual(["Logs", "Shell", "Forward", "More"]);
+  names(["Logs", "Shell", "Forward", "More"]);
   const shell = within(toolbar()).getByRole("button", { name: "Shell" });
   expect(shell.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(shell);
@@ -150,9 +154,9 @@ const forms = () =>
     .map((button) =>
       button.querySelector("kbd")
         ? "keys"
-        : button.textContent === button.getAttribute("aria-label")
-          ? "label"
-          : "icon",
+        : button.textContent === ""
+          ? "icon"
+          : "label",
     );
 
 test("as the row narrows the keys go first, then the labels from the last pinned back, and a stage comes back only with 16 px to spare", () => {
@@ -190,6 +194,31 @@ test("an icon alone says its label and keys in its tooltip", () => {
   expect(screen.getByRole("tooltip").textContent).toBe("ForwardF");
 });
 
+test("a button is named by its label whatever it shows beside it: its keys are a shortcut that aria-keyshortcuts says, and an icon alone is an image of the label", () => {
+  render(
+    <ActionRow
+      label="Pod actions"
+      actions={pod({ Logs: { shortcut: "Control+L" } })}
+    />,
+  );
+  const needs = [300, 250, 220, 190, 160];
+  layOut(320, needs);
+  expect(button(0)).toHaveAccessibleName("Logs");
+  expect(button(0).hasAttribute("aria-label")).toBe(false);
+  expect(button(0).querySelector("kbd")?.getAttribute("aria-hidden")).toBe(
+    "true",
+  );
+  expect(button(0).getAttribute("aria-keyshortcuts")).toBe("Control+L");
+
+  layOut(150, needs);
+  expect(button(0)).toHaveAccessibleName("Logs");
+  expect(button(0).hasAttribute("aria-label")).toBe(false);
+  expect(button(0).textContent).toBe("");
+  expect(
+    button(0).querySelector("[role=img]")?.getAttribute("aria-label"),
+  ).toBe("Logs");
+});
+
 test("the row is one tab stop, and the arrows, Home and End move along it, past a disabled action too", () => {
   render(
     <ActionRow
@@ -197,30 +226,27 @@ test("the row is one tab stop, and the arrows, Home and End move along it, past 
       actions={pod({ Shell: { disabled: true, reason: "No container runs" } })}
     />,
   );
-  const stops = () =>
-    buttons()
-      .filter((button) => button.tabIndex === 0)
-      .map((button) => button.getAttribute("aria-label"));
-  const focused = () => document.activeElement?.getAttribute("aria-label");
+  const stops = () => buttons().filter((button) => button.tabIndex === 0);
   const press = (key: string) => {
     fireEvent.keyDown(document.activeElement ?? toolbar(), { key });
   };
-  expect(stops()).toEqual(["Logs"]);
+  const [logs, shell, , more] = buttons();
+  expect(stops()).toEqual([logs]);
   act(() => {
-    buttons()[0]?.focus();
+    logs?.focus();
   });
   press("ArrowRight");
-  expect(focused()).toBe("Shell");
-  expect(stops()).toEqual(["Shell"]);
+  expect(document.activeElement).toBe(shell);
+  expect(stops()).toEqual([shell]);
   press("End");
-  expect(focused()).toBe("More");
+  expect(document.activeElement).toBe(more);
   press("ArrowRight");
-  expect(focused()).toBe("Logs");
+  expect(document.activeElement).toBe(logs);
   press("ArrowLeft");
-  expect(focused()).toBe("More");
+  expect(document.activeElement).toBe(more);
   press("Home");
-  expect(focused()).toBe("Logs");
-  expect(stops()).toEqual(["Logs"]);
+  expect(document.activeElement).toBe(logs);
+  expect(stops()).toEqual([logs]);
 });
 
 test("a pinned action's tooltip stays shut while it has nothing to tell, and opens only once it has, never switching between controlled and uncontrolled", () => {
@@ -257,7 +283,7 @@ test("a pinned action's tooltip stays shut while it has nothing to tell, and ope
 
 test("the full row holds every action inline with its label and keys, in its groups, Delete last behind its own spacer, with no More", () => {
   render(<FullActionRow label="Pod actions" actions={pod()} />);
-  expect(names()).toEqual(["Logs", "Shell", "Attach", "Forward", "Delete"]);
+  names(["Logs", "Shell", "Attach", "Forward", "Delete"]);
   expect(buttons()[0]?.querySelector("kbd")?.textContent).toBe("L");
   expect(buttons()[3]?.querySelector("kbd")?.textContent).toBe("F");
   expect(buttons()[4]?.className).toContain("text-error");

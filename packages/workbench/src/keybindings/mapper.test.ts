@@ -50,6 +50,28 @@ test("labels on Linux spell the modifiers out", () => {
   expect(mapped("us", "meta+escape", "linux")?.label).toBe("Super+Esc");
 });
 
+test.each([
+  ["us", "mod+k", "mac", "Meta+K"],
+  ["us", "mod+k", "linux", "Control+K"],
+  ["us", "ctrl+alt+shift+meta+j", "linux", "Control+Alt+Shift+Meta+J"],
+  ["us", "mod+backspace", "mac", "Meta+Backspace"],
+  ["us", "alt+space", "linux", "Alt+Space"],
+  ["us", "mod+f5", "mac", "Meta+F5"],
+  ["german", "mod+z", "mac", "Meta+Z"],
+  ["german", "mod+/", "mac", "Shift+Meta+7"],
+  ["us", "mod+numpad_add", "mac", undefined],
+])(
+  "%s: %s on %s says %s to aria-keyshortcuts",
+  (layout, keys, platform, aria) => {
+    const layoutData = LAYOUTS[layout];
+    if (!layoutData) throw new Error(`no layout ${layout}`);
+    const mapper = new KeyboardMapper(layoutData, platform as Platform);
+    const [chord] = parseKeys(keys, platform as Platform);
+    const press = mapper.press(chord);
+    expect(press && mapper.shortcut(press)).toBe(aria);
+  },
+);
+
 test("a character no key types, not even on the US layout, has no press", () => {
   expect(mapped("us", "mod+é")).toBeUndefined();
 });

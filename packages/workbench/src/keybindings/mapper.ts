@@ -170,7 +170,7 @@ export class KeyboardMapper {
     };
   }
 
-  /** What is printed on the keys: `⌘⇧K` on macOS, `Ctrl+Shift+K` elsewhere. */
+  /** What is printed on the keys: `⇧⌘K` on macOS, `Ctrl+Shift+K` elsewhere. */
   label(press: Press): string {
     const key = this.#labels.get(press.code) ?? this.#namedLabel(press.code);
     if (this.platform === "mac") {
@@ -188,6 +188,24 @@ export class KeyboardMapper {
       press.alt && "Alt",
       press.meta && (this.platform === "win" ? "Win" : "Super"),
       key,
+    ]
+      .filter(Boolean)
+      .join("+");
+  }
+
+  /**
+   * The press in the syntax of `aria-keyshortcuts` (WAI-ARIA 1.2): `Shift+Meta+K`.
+   * None for a numpad key, which has no key value of its own.
+   */
+  shortcut(press: Press): string | undefined {
+    if (press.code.startsWith("Numpad")) return undefined;
+    const key = this.#labels.get(press.code) ?? press.code;
+    return [
+      press.ctrl && "Control",
+      press.alt && "Alt",
+      press.shift && "Shift",
+      press.meta && "Meta",
+      key === "+" ? "Plus" : key,
     ]
       .filter(Boolean)
       .join("+");

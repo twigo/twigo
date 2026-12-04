@@ -19,6 +19,10 @@ paths:
   A flow that writes or opens a shell sets the context's type itself (`setType` in `smoke/app.ts`), since the host keeps it for the run and an unmarked context asks what it is first, so each flow passes alone: add `--grep "<its name>"`.
   A page that logs an error, or reloads without the flow's `reload` asking for it, fails its flow; what the app breaks and the flows pass over is listed in `smoke/app.ts`, each entry with its reason.
 - How kubectl reads YAML, which the manifest editor's parser is held to: `node record.mjs` in `packages/kube/test/k8s-yaml` has Go read each text of its `cases.json` and each value of `values.ts` as our writer writes it, with the sigs.k8s.io/yaml and go.yaml.in/yaml/v2 versions Kubernetes pins, rewrites `read.json` and `written.json` beside it and prints what changed; add a case to `cases.json`, run it again, and refresh what the parser refuses with `pnpm --filter @twigo/kube exec vitest run src/edit/object.test.ts --update`.
+- The tests run in a random order, each package's `vitest.config.ts` has `sequence.shuffle`, and a run prints its seed under its banner: `Running tests with seed "1796330230896"`.
+  Run a failed one again with `pnpm --filter @twigo/<package> exec vitest run --sequence.seed=<seed>`, and add the file to run only it.
+  The order follows from the seed and the number of tests in each file and suite, so a seed brings back its order only on the tree that printed it.
+  The fix of a test that fails in some orders is what it shares with the others, never its seed.
 
 ## Gotchas
 
@@ -28,6 +32,10 @@ paths:
   A stream or a watch the webview opens is `fake.stream(command)`: the test pushes its messages, which the fake numbers, and reads its acks.
   A plan and its run are `fake.action`.
   The helpers over it are `testWorkbench` of `@twigo/workbench/fake`, `openReport` of `packages/workbench/src/report/fake.tsx`, and `mountKube`, `openList`, `setupEdit`, `setupManifest` and `fakeShells` of `packages/kube/test/fake.tsx`.
+- Sonner keeps its toasts in a state of its own, and a `Toaster` that mounts shows the ones still there.
+  The setup of `ui`, `workbench` and `kube` dismisses them after every test with `dismissToasts` of `@twigo/ui/testing`, and `checkToastsDismissed()` in a test file of the package holds that: a test sees only its own toasts, and none cleans up for the next.
+  A package whose tests mount a `Toaster` does the same.
+- The page's time (`useNow` and `useNowAs`, `packages/kube/src/useNow.ts`) is read once and held until a microtask or a tick lets it go: a test that moves the fake clock with no tick to follow, by `setSystemTime` or by an advance with no timer running or short of the next tick, awaits `Promise.resolve()` before the next render reads it, or that render sees the held time.
 - `packages/kube/test/k8s-yaml/read.json` and `written.json` are recorded by `node record.mjs` beside them, and `refused.json` by the test that reads them: never edit them by hand.
 - Tailwind scans `packages/` through `@source "../../../packages"` in `apps/desktop/src/index.css`.
   A glob such as `packages/*/src` there generated no utilities from the packages (Tailwind 4.3.3, 2026-10-31).

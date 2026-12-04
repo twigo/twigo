@@ -189,7 +189,7 @@ test("a row draws what its provider says: icon or tile, matches, description, st
       id: "space",
       label: "prod-eu",
       tile: { name: "prod-eu", color: "red" },
-      keybinding: "⌘1",
+      keybinding: { label: "⌘1", shortcut: "Meta+1" },
       group: "Open spaces",
     },
   ]);
@@ -564,6 +564,31 @@ test("the footer says Close while the rows of the opening come, and Select, not 
   );
 });
 
+test("a row's keys are a shortcut that aria-keyshortcuts says, and no part of its name", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const { registered } = provider("!", [
+    {
+      id: "space",
+      label: "prod-eu",
+      keybinding: { label: "⌘1", shortcut: "Meta+1" },
+    },
+    {
+      id: "chord",
+      label: "Keyboard Shortcuts",
+      keybinding: { label: "⌘K ⌘S", shortcut: undefined },
+    },
+  ]);
+  workbench.quickAccess.register(registered);
+  await opened(workbench, "!");
+
+  const space = rowOf("prod-eu");
+  expect(space.textContent).toBe("prod-eu⌘1");
+  expect(space.getAttribute("aria-keyshortcuts")).toBe("Meta+1");
+  expect(rowOf("Keyboard Shortcuts").hasAttribute("aria-keyshortcuts")).toBe(
+    false,
+  );
+});
+
 test("the input is a combobox on the list and names the row under the cursor, and none where no row is", async () => {
   const workbench = await testWorkbench(threeSpaces());
   workbench.quickAccess.register(ticking().registered);
@@ -584,6 +609,157 @@ test("the input is a combobox on the list and names the row under the cursor, an
   const group = screen.getByRole("group", { name: "Selected" });
   expect(group.contains(rowOf("payments"))).toBe(true);
   expect(group.contains(rowOf("auth"))).toBe(false);
+});
+
+test("the lines that are not rows sit beside the list, so that the list holds only groups of options", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const { registered } = ticking();
+  workbench.quickAccess.register(registered);
+  render(<QuickAccessWidget />, { wrapper: inWorkbench(workbench) });
+  await act(async () => {
+    void workbench.quickAccess.pick("Compare with…", () => ({
+      items: [{ id: "a", label: "alpha" }],
+      notice: "Only your namespaces",
+    }));
+    await Promise.resolve();
+  });
+  const list = screen.getByRole("listbox");
+  expect(list.contains(screen.getByText("Only your namespaces"))).toBe(false);
+  expect(
+    [...list.children].every((child) => child.getAttribute("role") === "group"),
+  ).toBe(true);
+
+  await act(async () => {
+    workbench.quickAccess.show("!");
+    await Promise.resolve();
+  });
+  const several = screen.getByRole("listbox");
+  expect(several.getAttribute("aria-multiselectable")).toBe("true");
+  expect(
+    [...several.children].every(
+      (child) => child.getAttribute("role") === "group",
+    ),
+  ).toBe(true);
+  expect(several.contains(screen.getAllByRole("status")[0] ?? null)).toBe(
+    false,
+  );
+});
+
+test("with no row to choose there is no list, and the combobox controls nothing and is not expanded, while it is asked for a value, with no result and after an error until rows come", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  workbench.quickAccess.register(ticking().registered);
+  workbench.quickAccess.register(provider("~", []).registered);
+  workbench.quickAccess.register(
+    provider("^", [], { items: () => Promise.reject(new Error("refused")) })
+      .registered,
+  );
+  render(<QuickAccessWidget />, { wrapper: inWorkbench(workbench) });
+  await act(async () => {
+    void workbench.quickAccess.input({
+      placeholder: "",
+      prompt: "Scale deployment web, now at 3",
+      acceptLabel: "Scale",
+      value: "3",
+      validate: () => undefined,
+    });
+    await Promise.resolve();
+  });
+  const idle = () => {
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(input().getAttribute("aria-expanded")).toBe("false");
+    expect(input().hasAttribute("aria-controls")).toBe(false);
+    expect(input().hasAttribute("aria-activedescendant")).toBe(false);
+  };
+  idle();
+  expect(screen.getByText("Scale deployment web, now at 3")).toBeTruthy();
+
+  await act(async () => {
+    workbench.quickAccess.show("~");
+    await Promise.resolve();
+  });
+  idle();
+  expect(screen.getByText("No results")).toBeTruthy();
+
+  await act(async () => {
+    workbench.quickAccess.show("^");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  idle();
+  expect(screen.queryByText("No results")).toBeNull();
+  expect(screen.getByText(/refused/)).toBeTruthy();
+
+  act(() => {
+    workbench.quickAccess.show("!");
+  });
+  idle();
+  await act(async () => {
+    await Promise.resolve();
+  });
+  const list = screen.getByRole("listbox");
+  expect(input().getAttribute("aria-expanded")).toBe("true");
+  expect(input().getAttribute("aria-controls")).toBe(list.id);
+});
+
+test("the combobox keeps through the load of each value typed what the last answer left, the list empty and busy until the rows come", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const { items, answer } = slow();
+  const { registered } = ticking(undefined, { items });
+  workbench.quickAccess.register(registered);
+  render(<QuickAccessWidget />, { wrapper: inWorkbench(workbench) });
+  act(() => {
+    workbench.quickAccess.show("!");
+  });
+  const loading = () => {
+    const list = screen.getByRole("listbox");
+    expect(input().getAttribute("aria-expanded")).toBe("true");
+    expect(input().getAttribute("aria-controls")).toBe(list.id);
+    expect(input().hasAttribute("aria-activedescendant")).toBe(false);
+    expect(list.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryAllByRole("option")).toEqual([]);
+  };
+  const loaded = () => {
+    const list = screen.getByRole("listbox");
+    expect(input().getAttribute("aria-expanded")).toBe("true");
+    expect(input().getAttribute("aria-controls")).toBe(list.id);
+    expect(list.hasAttribute("aria-busy")).toBe(false);
+  };
+  loading();
+  await answer("", NAMESPACES);
+  loaded();
+  expect(screen.getAllByRole("option").length).toBeGreaterThan(0);
+
+  fireEvent.change(input(), { target: { value: "!pay" } });
+  loading();
+  await answer(
+    "pay",
+    NAMESPACES.filter((item) => item.id === "payments"),
+  );
+  loaded();
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+
+  fireEvent.change(input(), { target: { value: "!payx" } });
+  loading();
+  await answer("payx", []);
+  const collapsed = () => {
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(input().getAttribute("aria-expanded")).toBe("false");
+    expect(input().hasAttribute("aria-controls")).toBe(false);
+  };
+  collapsed();
+
+  fireEvent.change(input(), { target: { value: "!payxy" } });
+  collapsed();
+  await answer("payxy", []);
+  collapsed();
+
+  fireEvent.change(input(), { target: { value: "!pa" } });
+  collapsed();
+  await answer(
+    "pa",
+    NAMESPACES.filter((item) => item.id === "payments"),
+  );
+  loaded();
 });
 
 test("a listbox that takes several rows says which are selected and never where the cursor is, as the APG's multi-select listbox does", async () => {

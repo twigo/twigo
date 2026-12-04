@@ -32,7 +32,7 @@ export function menuActions(
       group.flatMap((item) => {
         const command = commands.get(item.command);
         if (!command) return [];
-        const binding = keybindings.primary(item.command);
+        const keys = keybindings.keysOf(item.command);
         const enabled = commands.enabled(item.command, lookup);
         const lock = enabled && command.sends ? modeLock(lookup) : undefined;
         const reason = enabled ? lock : commands.reason(item.command, lookup);
@@ -41,7 +41,7 @@ export function menuActions(
             id: item.command,
             label: command.title,
             ...(command.icon && { icon: command.icon }),
-            ...(binding && { keys: keybindings.label(binding.presses) }),
+            ...(keys && { keys: keys.label, shortcut: keys.shortcut }),
             ...(command.danger && { danger: true }),
             ...(item.pinned && { pinned: true }),
             disabled: !enabled,

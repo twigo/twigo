@@ -4,6 +4,7 @@ import type { TextRange, Tone } from "@twigo/ui";
 import { Changes } from "../changes";
 import type { ContextKeys } from "../contextkey/service";
 import type { Lookup } from "../contextkey/when";
+import type { Keys } from "../keybindings/service";
 
 /**
  * A row of quick access as data (ARCHITECTURE 4.5): the widget draws every
@@ -40,8 +41,8 @@ export interface QuickPickItem {
   };
   /** What sort of thing the row is, quieter at its end: `Pod`, `Deployment`. */
   readonly kind?: string;
-  /** A keybinding label, shown at the end. */
-  readonly keybinding?: string;
+  /** A keybinding, its keys shown at the end; the row says them in `aria-keyshortcuts`, not in its name. */
+  readonly keybinding?: Keys;
   /** Items group under headings in the order they come. */
   readonly group?: string;
   /** The row says something and cannot be chosen: Enter and a click on it do nothing. */

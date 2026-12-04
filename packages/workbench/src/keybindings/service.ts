@@ -15,6 +15,12 @@ import {
   validate,
 } from "./resolver";
 
+/** A binding's keys for a control: `⇧⌘P` as the keycap prints them, `Shift+Meta+P` for `aria-keyshortcuts`, which has none for a chord of several presses. */
+export interface Keys {
+  readonly label: string;
+  readonly shortcut: string | undefined;
+}
+
 /**
  * Dispatches key presses to commands (ARCHITECTURE 5.2). Rules come in by
  * source; the resolver is rebuilt when a source or the layout changes.
@@ -108,6 +114,17 @@ export class Keybindings {
 
   label(presses: readonly Press[]): string {
     return presses.map((press) => this.#mapper.label(press)).join(" ");
+  }
+
+  /** What a control shows of a command's binding: its keys as the platform writes them, and as `aria-keyshortcuts` says them, which cannot say a chord of several presses. */
+  keysOf(command: string): Keys | undefined {
+    const binding = this.primary(command);
+    if (!binding) return undefined;
+    const [press, ...rest] = binding.presses;
+    return {
+      label: this.label(binding.presses),
+      shortcut: rest.length === 0 ? this.#mapper.shortcut(press) : undefined,
+    };
   }
 
   #resolution(event: KeyboardEvent) {

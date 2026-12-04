@@ -83,6 +83,13 @@ test("the command line breaks only between its words, and reads as it was writte
   for (const word of words) expect(word.className).toContain("inline-block");
 });
 
+test("Cancel is named by its word, and its key is a shortcut that aria-keyshortcuts says", () => {
+  dialog();
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(cancel.textContent).toBe("Cancelesc");
+  expect(cancel.getAttribute("aria-keyshortcuts")).toBe("Escape");
+});
+
 test("Escape cancels", () => {
   const { onCancel } = dialog("payments");
   fireEvent.keyDown(document.activeElement ?? document.body, {

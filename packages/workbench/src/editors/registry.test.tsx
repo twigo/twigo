@@ -324,9 +324,6 @@ test("closing a tab by its X or a middle click gives the focus to the editor tha
 
   const x = screen.getByRole("button", { name: "Close c" });
   act(() => {
-    x.focus();
-  });
-  act(() => {
     fireEvent.click(x);
   });
   expect(editors.active).toBe("twigo://prod-eu/field/b");
@@ -443,6 +440,24 @@ test("pressing a tab's X does not activate its tab before the click closes it", 
   expect(document.activeElement).toBe(
     screen.getByLabelText("twigo://prod-eu/field/c"),
   );
+  fireEvent.click(x);
+  expect(
+    document.querySelector('[data-tab-panel-id="twigo://prod-eu/field/a"]'),
+  ).toBeNull();
+});
+
+test("a tab's X is no focusable element, not even by script, which a control inside a tab may not be, and it closes the tab", async () => {
+  const { workbench, editors } = await mounted();
+  withFields(workbench);
+  act(() => {
+    editors.open("twigo://prod-eu/field/a");
+  });
+  const x = screen.getByRole("button", { name: "Close a" });
+  expect(x.hasAttribute("tabindex")).toBe(false);
+  act(() => {
+    x.focus();
+  });
+  expect(document.activeElement).not.toBe(x);
   fireEvent.click(x);
   expect(
     document.querySelector('[data-tab-panel-id="twigo://prod-eu/field/a"]'),

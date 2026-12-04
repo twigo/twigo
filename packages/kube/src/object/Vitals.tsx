@@ -137,8 +137,10 @@ function Frame({
         className="flex min-w-0 items-baseline gap-1 text-body font-semibold whitespace-nowrap text-content"
       >
         {children}
+        {meter && (
+          <div className="absolute inset-x-0 bottom-1 h-0.5">{meter}</div>
+        )}
       </dd>
-      <div className="mt-auto h-0.5">{meter}</div>
       {copies}
     </div>
   );

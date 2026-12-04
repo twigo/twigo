@@ -96,6 +96,7 @@ function Changes({
   );
   const after = useMemo(() => yamlOfObject(result), [result]);
   const secret = kindOf(result)?.kind === "Secret";
+  const liveWords = live === null ? "Not on the cluster yet" : "Live";
   return (
     <div className="grid gap-2">
       {warnings.length > 0 && (
@@ -108,9 +109,7 @@ function Changes({
         </Callout>
       )}
       <p>
-        <span className="font-medium">
-          {live === null ? "Not on the cluster yet" : "Live"}
-        </span>{" "}
+        <span className="font-medium">{liveWords}</span>{" "}
         <span className="text-support">against</span>{" "}
         <span className="font-medium">the result of a dry run</span>
       </p>
@@ -127,6 +126,8 @@ function Changes({
             maxHeight={DIFF_HEIGHT}
             original={before}
             modified={after}
+            originalLabel={liveWords}
+            modifiedLabel="Result of a dry run"
           />
         </Suspense>
       </div>

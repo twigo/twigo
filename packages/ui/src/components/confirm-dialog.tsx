@@ -251,10 +251,13 @@ export function ConfirmDialog({
               size="sm"
               variant="outline"
               disabled={busy}
+              aria-keyshortcuts="Escape"
               onClick={onCancel}
             >
               {declines}
-              <Kbd className="rounded-xs">esc</Kbd>
+              <Kbd aria-hidden className="rounded-xs">
+                esc
+              </Kbd>
             </Button>
             {choices.map(({ label, icon: Icon, destructive }, index) => (
               <Button

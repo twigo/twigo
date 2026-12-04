@@ -12,6 +12,7 @@ import { toIpcError } from "@twigo/protocol";
 import { notify, type ToastAction } from "@twigo/ui";
 import { Changes } from "../changes";
 import type { ContextKeys } from "../contextkey/service";
+import type { Keys } from "../keybindings/service";
 import { notifyError } from "../notifyError";
 import { spaceMark } from "../parts/spaceMark";
 import type { Spaces } from "../spaces/store";
@@ -124,12 +125,12 @@ export class Operations {
   /** The run of each space that started last, as Rust counts its last action. */
   readonly #latest = new Map<string, PlanId>();
 
-  /** `cancelKeys` and `undoKeys` label the keys that cancel a countdown and undo, if any do. */
+  /** `cancelKeys` and `undoKeys` give the keys that cancel a countdown and undo, if any do. */
   constructor(
     private readonly backend: Backend,
     private readonly keys: ContextKeys,
-    private readonly cancelKeys: () => string | undefined,
-    private readonly undoKeys: () => string | undefined,
+    private readonly cancelKeys: () => Keys | undefined,
+    private readonly undoKeys: () => Keys | undefined,
     private readonly report: (error: unknown) => void,
     private readonly spaces: Pick<Spaces, "get" | "ofContext">,
   ) {}
@@ -395,7 +396,7 @@ export class Operations {
         seconds,
         action: {
           label: "Cancel",
-          ...(keys !== undefined && { keys }),
+          ...(keys && { keys: keys.label, shortcut: keys.shortcut }),
           run: cancel,
         },
       });
@@ -550,7 +551,7 @@ export class Operations {
       seconds: Math.max(1, Math.round((until - Date.now()) / 1000)),
       action: {
         label: "Undo",
-        ...(keys !== undefined && { keys }),
+        ...(keys && { keys: keys.label, shortcut: keys.shortcut }),
         run: () => {
           this.undo(space).catch(this.report);
         },

@@ -1,7 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { cn } from "../lib/cn";
 import { Button } from "./button";
-import { Kbd } from "./kbd";
 
 const TEXT = {
   muted: "text-support",
@@ -21,7 +20,6 @@ export function EmptyState({
   title,
   action,
   secondary,
-  kbd,
   role,
   className,
   children,
@@ -34,7 +32,6 @@ export function EmptyState({
   action?: { label: string; onClick: () => void; icon?: LucideIcon };
   /** Beside `action` and after it, such as a button to report the problem. */
   secondary?: React.ReactNode;
-  kbd?: string;
   role?: "status";
   className?: string;
   children?: React.ReactNode;
@@ -90,7 +87,6 @@ export function EmptyState({
           {secondary}
         </div>
       )}
-      {kbd && <Kbd className="mt-1">{kbd}</Kbd>}
     </div>
   );
 }

@@ -32,8 +32,24 @@ import { isQuiet, statusTone } from "./status";
 import { ReleaseStates } from "./states";
 
 vi.mock("../edit/DiffView", () => ({
-  default: ({ original, modified }: { original: string; modified: string }) => (
-    <div data-testid="diff" data-original={original} data-modified={modified} />
+  default: ({
+    original,
+    modified,
+    originalLabel,
+    modifiedLabel,
+  }: {
+    original: string;
+    modified: string;
+    originalLabel: string;
+    modifiedLabel: string;
+  }) => (
+    <div
+      data-testid="diff"
+      data-original={original}
+      data-modified={modified}
+      data-original-label={originalLabel}
+      data-modified-label={modifiedLabel}
+    />
   ),
 }));
 
@@ -336,6 +352,7 @@ async function compared() {
   const sides = {
     left: diff.dataset.original ?? "",
     right: diff.dataset.modified ?? "",
+    names: [diff.dataset.originalLabel, diff.dataset.modifiedLabel],
     said: document.body.textContent,
   };
   cleanup();
@@ -349,6 +366,13 @@ test("a comparison says that a value that changed reads before in the older revi
   );
   expect(shown.left).toContain("password: <16 bytes, before>");
   expect(shown.right).toContain("password: <16 bytes, after>");
+});
+
+test("a comparison names its sides by the revision and the part they hold", async () => {
+  expect((await compared()).names).toEqual([
+    "alpha r1 values",
+    "alpha r2 values",
+  ]);
 });
 
 test("a comparison of two revisions asks the core once, however often the editor area draws again", async () => {

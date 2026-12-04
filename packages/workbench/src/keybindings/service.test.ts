@@ -85,6 +85,19 @@ test("an unbound key passes through", () => {
   expect(event.defaultPrevented).toBe(false);
 });
 
+test("a command's keys for a control are those of its binding as printed and as aria-keyshortcuts says them, from the same binding, and none while it has no binding", () => {
+  const { keybindings } = setup();
+  expect(keybindings.keysOf("palette")).toEqual({
+    label: "⇧⌘P",
+    shortcut: "Shift+Meta+P",
+  });
+  expect(keybindings.keysOf("keybindings")).toEqual({
+    label: "⌘K ⌘S",
+    shortcut: undefined,
+  });
+  expect(keybindings.keysOf("unbound")).toBeUndefined();
+});
+
 test("a chord waits, shows as pending, then runs", async () => {
   const { keybindings, ran } = setup();
   const changes = vi.fn();

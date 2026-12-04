@@ -55,12 +55,12 @@ export function commandsProvider(workbench: Workbench): QuickAccessProvider {
         .filter((command) => menus.shows("commandPalette", command.id, lookup))
         .filter((command) => commands.enabled(command.id, lookup))
         .map((command) => {
-          const binding = keybindings.primary(command.id);
+          const keybinding = keybindings.keysOf(command.id);
           return {
             id: command.id,
             label: `${command.category}: ${command.title}`,
             ...(command.icon && { icon: command.icon }),
-            ...(binding && { keybinding: keybindings.label(binding.presses) }),
+            ...(keybinding && { keybinding }),
           };
         })
         .sort(
@@ -95,13 +95,13 @@ export function helpProvider(workbench: Workbench): QuickAccessProvider {
           group: "Prefixes",
         }));
       const bound = commands.all().flatMap((command) => {
-        const binding = keybindings.primary(command.id);
-        return binding
+        const keybinding = keybindings.keysOf(command.id);
+        return keybinding
           ? [
               {
                 id: `command:${command.id}`,
                 label: `${command.category}: ${command.title}`,
-                keybinding: keybindings.label(binding.presses),
+                keybinding,
                 group: "Keybindings",
               },
             ]
@@ -143,7 +143,7 @@ export function spacesProvider(workbench: Workbench): QuickAccessProvider {
             : undefined;
         const server = context && hostOf(context.server);
         const connection = spaceStatus.get(space.id);
-        const binding = keybindings.primary(
+        const keybinding = keybindings.keysOf(
           `workbench.action.selectSpace${String(index + 1)}`,
         );
         return {
@@ -163,7 +163,7 @@ export function spacesProvider(workbench: Workbench): QuickAccessProvider {
                   : connection.label,
             },
           }),
-          ...(binding && { keybinding: keybindings.label(binding.presses) }),
+          ...(keybinding && { keybinding }),
           group: "Open spaces",
         };
       });

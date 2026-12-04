@@ -349,7 +349,7 @@ test("a restart within the hour stops warning when the hour passes, with no even
   expect(container.textContent).toContain("60m ago");
 });
 
-test("the age of a restart reads as the server prints it and grows with the clock", () => {
+test("the age of a restart reads as the server prints it and grows with the clock", async () => {
   const ago = (container: HTMLElement) =>
     container.querySelectorAll("span")[1]?.textContent;
   const restart = (printed: string) =>
@@ -362,11 +362,13 @@ test("the age of a restart reads as the server prints it and grows with the cloc
   advance(60_000);
   expect(ago(minutes)).toBe("6m ago");
   cleanup();
+  await Promise.resolve();
   vi.setSystemTime(Date.parse(RECEIVED));
   const seconds = restart("13s");
   advance(5_000);
   expect(ago(seconds)).toBe("18s ago");
   cleanup();
+  await Promise.resolve();
   vi.setSystemTime(Date.parse(RECEIVED));
   const days = restart("2d1h");
   advance(60 * 60_000);
@@ -413,7 +415,7 @@ test("a row printed again with the age that follows from the first print shows t
   expect(ago(container)).toBeUndefined();
 });
 
-test("a time since something else that the server printed grows too, whether a known column or a date a custom resource prints", () => {
+test("a time since something else that the server printed grows too, whether a known column or a date a custom resource prints", async () => {
   const CRONJOBS: Gvr = { group: "batch", version: "v1", resource: "cronjobs" };
   const EVENTS: Gvr = { group: "", version: "v1", resource: "events" };
   const WIDGETS: Gvr = {
@@ -437,6 +439,7 @@ test("a time since something else that the server printed grows too, whether a k
     advance(60_000);
     expect([name, container.textContent]).toEqual([name, later]);
     cleanup();
+    await Promise.resolve();
   }
   for (const [gvr, name, kind, none] of [
     [CRONJOBS, "Last Schedule", "string", "<none>"],
@@ -451,10 +454,11 @@ test("a time since something else that the server printed grows too, whether a k
     advance(60_000);
     expect([name, container.textContent]).toEqual([name, none]);
     cleanup();
+    await Promise.resolve();
   }
 });
 
-test("a cell ticks where the core says its column prints a duration, in any resource, and is drawn as printed where it does not, whatever its name", () => {
+test("a cell ticks where the core says its column prints a duration, in any resource, and is drawn as printed where it does not, whatever its name", async () => {
   const cases: [Gvr, string, boolean, string, string][] = [
     [
       { group: "events.k8s.io", version: "v1", resource: "events" },
@@ -493,10 +497,11 @@ test("a cell ticks where the core says its column prints a duration, in any reso
       later,
     ]);
     cleanup();
+    await Promise.resolve();
   }
 });
 
-test("a stamp that cannot be read leaves the text as the server printed it, in the plain step", () => {
+test("a stamp that cannot be read leaves the text as the server printed it, in the plain step", async () => {
   const unusable = [
     "not a time",
     "",
@@ -531,10 +536,11 @@ test("a stamp that cannot be read leaves the text as the server printed it, in t
       "1m",
     ]);
     cleanup();
+    await Promise.resolve();
   }
 });
 
-test("what raises a row's alarm does not depend on the time, so the one alarm of a row stays where it is as an hour passes", () => {
+test("what raises a row's alarm does not depend on the time, so the one alarm of a row stays where it is as an hour passes", async () => {
   const states = () => {
     const { alarmed, toned } = podRow("1/1", "Running", "1 (46m ago)");
     const failing = podRow("1/1", "CrashLoopBackOff", "1 (46m ago)");
@@ -544,12 +550,13 @@ test("what raises a row's alarm does not depend on the time, so the one alarm of
   const before = states();
   expect(before.toned.Restarts).toBe(true);
   advance(60 * 60_000);
+  await Promise.resolve();
   const after = states();
   expect(after.alarmed).toBe(before.alarmed);
   expect(after.failing).toEqual(before.failing);
 });
 
-test("an Age draws again only as its text or its role changes", () => {
+test("an Age draws again only as its text or its role changes", async () => {
   const ticked = (ago: number) => {
     vi.setSystemTime(Date.parse(RECEIVED));
     let commits = 0;
@@ -595,12 +602,14 @@ test("an Age draws again only as its text or its role changes", () => {
     role: "text-support",
   });
   cleanup();
+  await Promise.resolve();
   expect(ticked(2 * 60_000 + 5_000)).toEqual({
     commits: 1,
     text: "2m10s",
     role: "text-content",
   });
   cleanup();
+  await Promise.resolve();
   expect(ticked(9 * 60_000 + 57_000)).toEqual({
     commits: 1,
     text: "10m",

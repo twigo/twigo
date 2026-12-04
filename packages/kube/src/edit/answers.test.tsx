@@ -3,14 +3,28 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { ApplyPreviewed } from "@twigo/protocol";
 import { context, createFake } from "@twigo/protocol/testing";
 import { inWorkbench } from "@twigo/workbench/testing";
-import { ANSWERS, POLICY_LOCK } from "../../test/edits";
+import { ANSWERS, POLICY_LOCK, ready } from "../../test/edits";
 import { setupEdit } from "../../test/fake";
 import { AnswerView, PreviewPage } from "./answers";
 import { placementOf } from "./placement";
 
 vi.mock("./DiffView", () => ({
-  default: ({ original, modified }: { original: string; modified: string }) => (
-    <pre data-testid="diff">
+  default: ({
+    original,
+    modified,
+    originalLabel,
+    modifiedLabel,
+  }: {
+    original: string;
+    modified: string;
+    originalLabel: string;
+    modifiedLabel: string;
+  }) => (
+    <pre
+      data-testid="diff"
+      data-original-label={originalLabel}
+      data-modified-label={modifiedLabel}
+    >
       {original}
       {"\n---\n"}
       {modified}
@@ -102,6 +116,19 @@ test("a ready answer shows the diff, the warnings, the removals as their own ste
   expect(screen.getByText(/Left out of what is sent:/)).toBeTruthy();
   expect(screen.queryByText(/One merge patch/)).toBeNull();
   expect(buttons()).toEqual(["Apply"]);
+});
+
+test("a ready answer names the two sides of its diff, and says when the object is not on the cluster yet", async () => {
+  await shown(ready());
+  const diff = await screen.findByTestId("diff");
+  expect(diff.dataset.originalLabel).toBe("Live");
+  expect(diff.dataset.modifiedLabel).toBe("Result of the dry run");
+  cleanup();
+
+  await shown(ready({ live: null }));
+  expect((await screen.findByTestId("diff")).dataset.originalLabel).toBe(
+    "Not on the cluster yet",
+  );
 });
 
 test("an edit that goes as one merge patch says so and why", async () => {

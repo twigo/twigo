@@ -143,14 +143,8 @@ export class Workbench {
     this.operations = new Operations(
       backend,
       this.keys,
-      () => {
-        const binding = this.keybindings.primary(CANCEL_COUNTDOWN);
-        return binding && this.keybindings.label(binding.presses);
-      },
-      () => {
-        const binding = this.keybindings.primary(UNDO);
-        return binding && this.keybindings.label(binding.presses);
-      },
+      () => this.keybindings.keysOf(CANCEL_COUNTDOWN),
+      () => this.keybindings.keysOf(UNDO),
       (error) => {
         this.report(error);
       },

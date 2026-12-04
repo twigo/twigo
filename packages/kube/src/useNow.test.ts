@@ -95,3 +95,29 @@ test("a read of the time draws again only when its result changes, on the timer 
   expect(minute.result.current).toBe(1);
   expect(renders).toBe(before + 1);
 });
+
+test("React's two reads of a snapshot agree, though the clock crossed a second between them", () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.setSystemTime(999);
+  const { result } = renderHook(() =>
+    useNowAs((now) => {
+      vi.setSystemTime(Date.now() + 1);
+      return Math.floor(now / 1000);
+    }),
+  );
+  expect(result.current).toBe(0);
+  expect(error).not.toHaveBeenCalled();
+});
+
+test("a read in a later task sees the clock, whether a timer runs or not", async () => {
+  renderHook(() => useNowAs((now) => now));
+  advance(1400);
+  await Promise.resolve();
+  expect(renderHook(() => useNowAs((now) => now)).result.current).toBe(1400);
+
+  cleanup();
+  advance(5000);
+  await Promise.resolve();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(renderHook(() => useNowAs((now) => now)).result.current).toBe(6400);
+});

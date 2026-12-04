@@ -43,6 +43,8 @@ export interface Action {
   readonly icon?: LucideIcon;
   /** The keys that run it, as the platform writes them: `⌘⌫`. */
   readonly keys?: string;
+  /** The same keys in `aria-keyshortcuts`' syntax: `Meta+Backspace`. */
+  readonly shortcut?: string;
   readonly danger?: boolean;
   readonly disabled?: boolean;
   /** Why it cannot run, or, when locked, what the context's mode will answer. */
@@ -70,7 +72,8 @@ function lockTone(action: Action): string | undefined {
 /**
  * A menu item's icon, label and keys, and under the label why it cannot run
  * or what its lock will answer. An item that says why stays opaque, so that
- * the reason reads, and fades only its own parts.
+ * the reason reads, and fades only its own parts. The keys are a shortcut,
+ * not part of the item's name: the item says them in `aria-keyshortcuts`.
  */
 function ItemBody({ action }: { action: Action }) {
   const Icon = action.icon;
@@ -100,6 +103,7 @@ function ItemBody({ action }: { action: Action }) {
       </span>
       {action.keys && (
         <span
+          aria-hidden
           className={cn("pl-4 text-2xs text-support", faded && "opacity-50")}
         >
           {action.keys}
@@ -207,6 +211,7 @@ export function ActionContextMenu({
               <ContextMenuItem
                 key={action.id}
                 disabled={action.disabled}
+                aria-keyshortcuts={action.shortcut}
                 variant={action.danger ? "destructive" : "default"}
                 className={cn(action.reason !== undefined && SAYS_WHY)}
                 onSelect={() => {
@@ -231,6 +236,7 @@ export function ActionContextMenu({
 export function ActionDropdown({
   actions,
   label,
+  choice,
   title,
   align = "end",
   keepOpen = false,
@@ -238,8 +244,10 @@ export function ActionDropdown({
   children,
 }: {
   actions: ActionGroups;
-  /** The trigger's accessible name. */
+  /** What the trigger sets: its accessible name, which `choice` follows. */
   label: string;
+  /** What the trigger shows of the choice, word for word: a person who says what they see says its name. */
+  choice?: string | undefined;
   /** A heading inside the menu. */
   title?: string;
   align?: "start" | "end";
@@ -262,7 +270,11 @@ export function ActionDropdown({
         onOpen?.();
       }}
     >
-      <DropdownMenuTrigger ref={trigger} aria-label={label} asChild>
+      <DropdownMenuTrigger
+        ref={trigger}
+        aria-label={choice === undefined ? label : `${label}: ${choice}`}
+        asChild
+      >
         {children}
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -282,6 +294,7 @@ export function ActionDropdown({
               <DropdownMenuItem
                 key={action.id}
                 disabled={action.disabled}
+                aria-keyshortcuts={action.shortcut}
                 variant={action.danger ? "destructive" : "default"}
                 className={cn(action.reason !== undefined && SAYS_WHY)}
                 onSelect={(event) => {
@@ -345,15 +358,27 @@ const BUTTON =
 /** How much of its action a button on a bar shows: all, all but the keys, or the icon alone. */
 type Form = "full" | "label" | "icon";
 
-/** A button's icon, its label unless the icon alone shows, its keys while they fit, and a lock where the mode will refuse it. */
+/**
+ * A button's icon, its label unless the icon alone shows, its keys while they
+ * fit, and a lock where the mode will refuse it. The button takes its name
+ * from this: the label, or the icon as an image of it, never the keys.
+ */
 function ButtonFace({ action, form }: { action: Action; form: Form }) {
   const Icon = action.icon;
+  const pictured = form === "icon" && Icon !== undefined;
   return (
     <>
-      {Icon && <Icon aria-hidden />}
-      {(form !== "icon" || !Icon) && action.label}
+      {Icon &&
+        (pictured ? (
+          <Icon role="img" aria-label={action.label} />
+        ) : (
+          <Icon aria-hidden />
+        ))}
+      {!pictured && action.label}
       {form === "full" && action.keys && (
-        <Kbd className="rounded-xs">{action.keys}</Kbd>
+        <Kbd aria-hidden className="rounded-xs">
+          {action.keys}
+        </Kbd>
       )}
       {action.locked && <Lock aria-hidden />}
     </>
@@ -427,6 +452,7 @@ export function ActionBar({
           {group.map((action) => {
             const props = {
               disabled: action.disabled,
+              "aria-keyshortcuts": action.shortcut,
               onClick: action.run,
               className: cn(
                 !outlined && BUTTON,
@@ -571,8 +597,8 @@ function RowButton({
     <ButtonTooltip action={action} told={hides || action.reason !== undefined}>
       <button
         type="button"
-        aria-label={action.label}
         aria-disabled={action.disabled === true || undefined}
+        aria-keyshortcuts={action.shortcut}
         {...roving}
         onClick={() => {
           if (!action.disabled) action.run();

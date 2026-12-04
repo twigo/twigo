@@ -56,7 +56,7 @@ test("> lists enabled commands with their keys and filters them", async () => {
   );
   expect(toggle).toMatchObject({
     label: "View: Toggle Primary Side Bar",
-    keybinding: "⌘B",
+    keybinding: { label: "⌘B", shortcut: "Meta+B" },
   });
   expect(
     found.some((item) => item.id === "workbench.action.closeActiveEditor"),
@@ -121,7 +121,7 @@ test("ctx lists the open spaces, then the other contexts by the file that define
   expect(found[0]).toMatchObject({
     tile: { name: "prod-eu", color: "red" },
     description: "4f2a9c1e7b.gr7.eu-west-1.eks.amazonaws.com",
-    keybinding: "⌘1",
+    keybinding: { label: "⌘1", shortcut: "Meta+1" },
   });
   expect(found[3]).toMatchObject({
     tile: { name: "qa", color: workbench.colors.of("qa") },
@@ -249,7 +249,7 @@ test("? lists the prefixes and the bound commands", async () => {
     found.find((item) => item.label === "Go: Show All Commands"),
   ).toMatchObject({
     group: "Keybindings",
-    keybinding: "⇧⌘P",
+    keybinding: { label: "⇧⌘P", shortcut: "Shift+Meta+P" },
   });
 });
 

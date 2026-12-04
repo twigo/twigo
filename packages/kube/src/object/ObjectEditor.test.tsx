@@ -18,7 +18,11 @@ import type { Workbench } from "@twigo/workbench";
 import { opened, serving } from "../../test/cluster";
 import { mountKube } from "../../test/fake";
 import { ROLLOUT_STUCK } from "../../test/object";
-import { narrowHeaderCopies, settle } from "../../test/workbench";
+import {
+  expectButtons,
+  narrowHeaderCopies,
+  settle,
+} from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 
 vi.mock("../edit/YamlEditor", () => ({ default: () => <div /> }));
@@ -60,10 +64,11 @@ const containerCards = () =>
   document.querySelector('[data-section="core.containers"] .relative.grid');
 const row = (kind: string) =>
   screen.getByRole("toolbar", { name: `${kind} actions` });
-const verbs = (kind: string) =>
-  within(row(kind))
-    .getAllByRole("button")
-    .map((button) => button.getAttribute("aria-label"));
+const expectVerbs = (kind: string, names: readonly string[]) => {
+  expectButtons(row(kind), names);
+};
+const offers = (kind: string, name: string) =>
+  within(row(kind)).queryByRole("button", { name }) !== null;
 const sectionButton = (id: string): HTMLElement => {
   const found = document.querySelector<HTMLElement>(
     `[data-section="${id}"] button[aria-expanded]`,
@@ -78,30 +83,30 @@ describe("from 900 px of the editor's own width", () => {
   test("the editor draws the inspector's layout under 900 px, the full page from 900, and goes back only under 884", async () => {
     await openEditor(DEPLOYMENT);
     const editor = page("Deployment");
-    expect(verbs("Deployment")).toEqual(INSPECTOR_VERBS);
+    expectVerbs("Deployment", INSPECTOR_VERBS);
 
     layout.resize(editor, 900);
-    expect(verbs("Deployment")).toEqual(FULL_VERBS);
+    expectVerbs("Deployment", FULL_VERBS);
 
     layout.resize(editor, 884);
-    expect(verbs("Deployment")).toEqual(FULL_VERBS);
+    expectVerbs("Deployment", FULL_VERBS);
     layout.resize(editor, 883);
-    expect(verbs("Deployment")).toEqual(INSPECTOR_VERBS);
+    expectVerbs("Deployment", INSPECTOR_VERBS);
     layout.resize(editor, 899);
-    expect(verbs("Deployment")).toEqual(INSPECTOR_VERBS);
+    expectVerbs("Deployment", INSPECTOR_VERBS);
     layout.resize(editor, 900);
-    expect(verbs("Deployment")).toEqual(FULL_VERBS);
+    expectVerbs("Deployment", FULL_VERBS);
   });
 
   test("a tab that is hidden keeps the stage it held, and shows it again where it was", async () => {
     await openEditor(DEPLOYMENT);
     const editor = page("Deployment");
     layout.resize(editor, 900);
-    expect(verbs("Deployment")).toEqual(FULL_VERBS);
+    expectVerbs("Deployment", FULL_VERBS);
     layout.resize(editor, 0);
-    expect(verbs("Deployment")).toEqual(FULL_VERBS);
+    expectVerbs("Deployment", FULL_VERBS);
     layout.resize(editor, 890);
-    expect(verbs("Deployment")).toEqual(FULL_VERBS);
+    expectVerbs("Deployment", FULL_VERBS);
   });
 
   test("the editor cuts a pod's name as the list does, its generated part from the object's header", async () => {
@@ -482,28 +487,28 @@ describe("one header on every view", () => {
       "twigo://prod-eu/object//v1/nodes/node-1",
       "node",
     );
-    expect(verbs("Node")).toContain("Cordon");
+    expect(offers("Node", "Cordon")).toBe(true);
     nodes.change((overview) =>
       printing(overview, { Status: "Ready,SchedulingDisabled" }),
     );
     for (const name of ["Overview", "YAML", "Events", "Related"]) {
       fireEvent.click(view(name));
       await settle(3);
-      expect(verbs("Node"), name).toContain("Uncordon");
-      expect(verbs("Node"), name).not.toContain("Cordon");
+      expect(offers("Node", "Uncordon"), name).toBe(true);
+      expect(offers("Node", "Cordon"), name).toBe(false);
     }
     cleanup();
     const jobs = await changing(
       "twigo://prod-eu/object/batch/v1/cronjobs/payments/nightly",
       "cronjob",
     );
-    expect(verbs("CronJob")).toContain("Suspend");
+    expect(offers("CronJob", "Suspend")).toBe(true);
     jobs.change((overview) => printing(overview, { Suspend: "True" }));
     for (const name of ["Overview", "YAML", "Events", "Related"]) {
       fireEvent.click(view(name));
       await settle(3);
-      expect(verbs("CronJob"), name).toContain("Resume");
-      expect(verbs("CronJob"), name).not.toContain("Suspend");
+      expect(offers("CronJob", "Resume"), name).toBe(true);
+      expect(offers("CronJob", "Suspend"), name).toBe(false);
     }
   });
 

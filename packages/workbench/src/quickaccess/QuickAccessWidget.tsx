@@ -4,6 +4,7 @@ import {
   HighlightedLabel,
   Kbd,
   QuickInput,
+  QuickInputBody,
   QuickInputEmpty,
   QuickInputField,
   QuickInputGroup,
@@ -230,6 +231,11 @@ function Open({ session }: { session: Session }) {
   const alone = many && !checks.touched && active?.checked !== undefined;
   const action = active !== undefined && active.checked === undefined;
   const loading = result.state === "loading";
+  // While a value's rows load the list stays as the last answer left it, empty and busy, so that typing neither collapses the combobox nor expands it.
+  const listed = loading
+    ? loaded === undefined ||
+      (loaded.result.state === "ready" && loaded.result.items.length > 0)
+    : items.length > 0;
   // Nothing left to take: no row under the cursor and no tick made.
   // The rows of a filter typed may put one under the cursor once they load, those of an empty filter never do.
   const closes =
@@ -315,7 +321,7 @@ function Open({ session }: { session: Session }) {
       >
         <QuickInputField
           ref={field}
-          controls={`${ids}-list`}
+          controls={listed ? `${ids}-list` : undefined}
           active={active && rowIds.get(active)}
           aria-label="Quick access"
           // An input starts with all its value selected, as VS Code's.
@@ -332,7 +338,7 @@ function Open({ session }: { session: Session }) {
             ask?.placeholder ?? pick?.placeholder ?? provider?.placeholder
           }
         />
-        <QuickInputList id={`${ids}-list`} multiselectable={many}>
+        <QuickInputBody>
           {many && (
             <p role="status" className="sr-only">
               {checks.touched ? `${words(count)} selected` : ""}
@@ -353,32 +359,41 @@ function Open({ session }: { session: Session }) {
             result.state === "ready" &&
             items.length === 0 && <QuickInputEmpty>No results</QuickInputEmpty>
           )}
-          {groups.map(({ group, items: rows }) => (
-            <QuickInputGroup key={group ?? ""} heading={group}>
-              {rows.map((item) => (
-                <Row
-                  key={item.id}
-                  id={rowIds.get(item)}
-                  item={item}
-                  cursor={item === active}
-                  on={on(item)}
-                  many={many}
-                  tiled={tiled}
-                  onPoint={() => {
-                    setCursor({ value, id: item.id });
-                  }}
-                  onSelect={() => {
-                    if (on(item) !== undefined && checks.touched) toggle(item);
-                    else accept(item, { side: false });
-                  }}
-                  onToggle={() => {
-                    toggle(item);
-                  }}
-                />
+          {listed && (
+            <QuickInputList
+              id={`${ids}-list`}
+              multiselectable={many}
+              aria-busy={loading || undefined}
+            >
+              {groups.map(({ group, items: rows }) => (
+                <QuickInputGroup key={group ?? ""} heading={group}>
+                  {rows.map((item) => (
+                    <Row
+                      key={item.id}
+                      id={rowIds.get(item)}
+                      item={item}
+                      cursor={item === active}
+                      on={on(item)}
+                      many={many}
+                      tiled={tiled}
+                      onPoint={() => {
+                        setCursor({ value, id: item.id });
+                      }}
+                      onSelect={() => {
+                        if (on(item) !== undefined && checks.touched)
+                          toggle(item);
+                        else accept(item, { side: false });
+                      }}
+                      onToggle={() => {
+                        toggle(item);
+                      }}
+                    />
+                  ))}
+                </QuickInputGroup>
               ))}
-            </QuickInputGroup>
-          ))}
-        </QuickInputList>
+            </QuickInputList>
+          )}
+        </QuickInputBody>
         <Footer
           provider={provider}
           moves={!ask}
@@ -460,6 +475,7 @@ function Row({
       id={id}
       cursor={cursor}
       aria-disabled={item.disabled}
+      aria-keyshortcuts={item.keybinding?.shortcut}
       aria-selected={many ? on : cursor}
       onPointerMove={onPoint}
       onClick={(event) => {
@@ -530,7 +546,7 @@ function Row({
             {item.kind}
           </span>
         )}
-        {item.keybinding && <Kbd>{item.keybinding}</Kbd>}
+        {item.keybinding && <Kbd aria-hidden>{item.keybinding.label}</Kbd>}
       </span>
     </QuickInputOption>
   );

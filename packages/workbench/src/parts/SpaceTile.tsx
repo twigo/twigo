@@ -11,11 +11,14 @@ import { initials } from "./spaceBadge";
 export function SpaceTile({
   space,
   size,
+  label,
   className,
   children,
 }: {
   space: Space;
   size?: "sm" | "md";
+  /** The name the tile stands for, where nothing beside it says it. */
+  label?: string;
   className?: string;
   /** Drawn over the tile, such as the rail's connection dot. */
   children?: ReactNode;
@@ -26,6 +29,7 @@ export function SpaceTile({
     <Tile
       letters={initials(space.name)}
       color={colors.ofSpace(space)}
+      {...(label !== undefined && { label })}
       {...(size && { size })}
       className={className}
     >

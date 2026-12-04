@@ -33,7 +33,12 @@ import {
   viewing,
 } from "../test/cluster";
 import { openList } from "../test/fake";
-import { hoverIcons, narrowHeaderCopies, settle } from "../test/workbench";
+import {
+  expectButtons,
+  hoverIcons,
+  narrowHeaderCopies,
+  settle,
+} from "../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { ROLLOUT_STUCK } from "../test/object";
 
@@ -361,11 +366,7 @@ describe("in a wide editor", () => {
     fireEvent.click(rows()[0] ?? document.body);
     await settle(1);
     const row = within(shown()).getByRole("toolbar", { name: "Pod actions" });
-    expect(
-      within(row)
-        .getAllByRole("button")
-        .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["Logs", "Shell", "Forward", "More"]);
+    expectButtons(row, ["Logs", "Shell", "Forward", "More"]);
   });
 
   test("a pod whose Overview lists no running container draws Shell and Attach disabled, saying so, where a running pod's are enabled", async () => {

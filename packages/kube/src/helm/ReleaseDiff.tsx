@@ -95,6 +95,8 @@ export function ReleaseDiff({
             <DiffView
               original={texts.from}
               modified={texts.to}
+              originalLabel={`${release.name} r${String(from)} ${part}`}
+              modifiedLabel={`${release.name} r${String(to)} ${part}`}
               collapseUnchanged
             />
           </Suspense>

@@ -6,7 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./styles.css": "./src/styles/index.css",
-    "./testing": "./test/resize.ts"
+    "./testing": "./test/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

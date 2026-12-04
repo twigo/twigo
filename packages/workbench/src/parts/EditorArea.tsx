@@ -503,10 +503,10 @@ function TabBody({ api, params: raw }: IDockviewPanelHeaderProps) {
       {/* Not a <button>: an accessibility press on a role=tab element clicks
           the native control inside it, which would close the tab instead of
           selecting it:
-          https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/accessibility/AccessibilityNodeObject.cpp#L1603-L1678 */}
+          https://github.com/WebKit/WebKit/blob/WebKit-7625.2.8.11.9/Source/WebCore/accessibility/AccessibilityNodeObject.cpp#L1603-L1678
+          No tabindex either, not even -1: axe fails a focusable control inside a tab. */}
       <div
         role="button"
-        tabIndex={-1}
         aria-label={`Close ${api.title ?? ""}`}
         data-dirty={dirty}
         onPointerDown={(event) => {

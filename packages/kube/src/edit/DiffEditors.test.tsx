@@ -13,8 +13,22 @@ import { setupEdit } from "../../test/fake";
 import { createEdits, editLookup } from "./services";
 
 vi.mock("./DiffView", () => ({
-  default: ({ original, modified }: { original: string; modified: string }) => (
-    <pre data-testid="diff">
+  default: ({
+    original,
+    modified,
+    originalLabel,
+    modifiedLabel,
+  }: {
+    original: string;
+    modified: string;
+    originalLabel: string;
+    modifiedLabel: string;
+  }) => (
+    <pre
+      data-testid="diff"
+      data-original-label={originalLabel}
+      data-modified-label={modifiedLabel}
+    >
       {original}
       {"\n---\n"}
       {modified}
@@ -198,6 +212,36 @@ test("the diff against the server offers Reload and Keep mine, and no Compare, w
   expect(
     screen.getAllByRole("button").map((button) => button.textContent.trim()),
   ).toEqual(["Reload", "Keep mine"]);
+});
+
+test("the diffs of the editor area name their sides by what they hold", async () => {
+  const fake = createFake();
+  serving(fake, { settings: JSON.stringify(base) });
+  const { workbench, edits, discovery, uri } = await setupEdit(fake, "dev");
+  render(
+    <DiffEditor
+      uri={diffUri({ kind: "server", editor: uri })}
+      edits={edits}
+      discovery={discovery}
+    />,
+    { wrapper: inWorkbench(workbench) },
+  );
+  const server = await screen.findByTestId("diff");
+  expect(server.dataset.originalLabel).toBe("As you opened it");
+  expect(server.dataset.modifiedLabel).toBe("On the server now");
+  cleanup();
+
+  await shown(
+    diffUri({
+      kind: "objects",
+      space: "prod-eu",
+      left: POD,
+      right: POD.replace("r2bkk", "x"),
+    }),
+  );
+  const objects = await screen.findByTestId("diff");
+  expect(objects.dataset.originalLabel).toBe("auth/auth-api-1a4uyl1-r2bkk");
+  expect(objects.dataset.modifiedLabel).toBe("auth/auth-api-1a4uyl1-x");
 });
 
 test("comparing objects says when one cannot be read, and that a Secret's values are hidden", async () => {

@@ -121,8 +121,8 @@ export interface CountdownToastProps {
   until: number;
   /** How long it counts in all, which its bar shows. */
   seconds: number;
-  /** Its one button: Cancel of a send, Undo of what ran. */
-  action: { label: string; keys?: string; run: () => void };
+  /** Its one button: Cancel of a send, Undo of what ran, with the keys that do the same, which `shortcut` says in `aria-keyshortcuts`' syntax. */
+  action: { label: string; keys?: string; shortcut?: string; run: () => void };
 }
 
 /**
@@ -170,11 +170,16 @@ export function CountdownToast({
       </span>
       <button
         type="button"
+        aria-keyshortcuts={action.shortcut}
         onClick={action.run}
         className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 font-medium text-content shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:bg-accent focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
       >
         {action.label}
-        {action.keys && <Kbd className="rounded-[3px]">{action.keys}</Kbd>}
+        {action.keys && (
+          <Kbd aria-hidden className="rounded-[3px]">
+            {action.keys}
+          </Kbd>
+        )}
       </button>
       <span
         aria-hidden

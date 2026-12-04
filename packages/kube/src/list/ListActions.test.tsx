@@ -107,7 +107,9 @@ test("the actions give up one thing at a time as the strip narrows: the key hint
     seen.push(stageOf(actions()));
   }
   expect(seen).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4]);
-  expect(screen.getByRole("button", { name: "Rows by health" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Rows by health: All 5,000" }),
+  ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Filter rows" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Group rows" })).toBeTruthy();
 });
@@ -162,14 +164,16 @@ test("the health filter that became a choice names the one it is on and picks an
   laidOut();
   await openList();
   withRoom(200);
-  const trigger = screen.getByRole("button", { name: "Rows by health" });
-  expect(trigger.textContent).toMatch(/^All\s*5,000$/);
+  const trigger = screen.getByRole("button", {
+    name: "Rows by health: All 5,000",
+  });
+  expect(trigger.textContent).toBe("All 5,000");
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
   fireEvent.click(screen.getByRole("menuitem", { name: /^Failing / }));
   await settle();
   expect(
-    screen.getByRole("button", { name: "Rows by health" }).textContent,
-  ).toMatch(/^Failing\s*\d/);
+    screen.getByRole("button", { name: /^Rows by health: Failing \d/ }),
+  ).toBeTruthy();
 });
 
 test("details docked beside the list take their width from the room, and the actions end at the list's edge", async () => {
@@ -229,7 +233,7 @@ test("the room the details take is read as they dock, without waiting for the li
 test("the least a list keeps beside docked details follows the health choice its last stage names", async () => {
   laidOut((row) =>
     row
-      .querySelector('button[aria-label="Rows by health"]')
+      .querySelector('button[aria-label^="Rows by health"]')
       ?.textContent.startsWith("Failing") === true
       ? 50
       : 0,
@@ -498,7 +502,7 @@ test("a popover stays open, and the filter an icon, while the focus is on its tr
 
 test("the list in the strip is its own: a list with narrower actions does not inherit the stage of the one before it", async () => {
   laidOut((row) =>
-    row.querySelector('[aria-label="Rows by health"]') ? 0 : 240,
+    row.querySelector('[aria-label^="Rows by health"]') ? 0 : 240,
   );
   const workbench = await openList();
   withRoom(500);
@@ -575,14 +579,19 @@ const noChip = () =>
   screen.queryByRole("button", { name: /^Namespaces?: / }) === null;
 const chipRoot = () => chip().parentElement;
 
-test("a narrowed scope shows as a chip with the name, and several namespaces as the first and how many more, the whole list in its label", async () => {
+test("a narrowed scope shows as a chip with the name, and several namespaces as the first and how many more, the whole list in its tooltip", async () => {
   await scopedList(["payments"]);
   expect(chip("Namespace: payments").textContent).toBe("payments");
 
   cleanup();
   await scopedList(["payments", "auth", "default"]);
-  expect(chip("Namespaces: payments, auth, default").textContent).toMatch(
-    /^payments\s*\+2$/,
+  const several = chip("Namespaces: payments +2");
+  expect(several.textContent).toMatch(/^payments\s*\+2$/);
+  act(() => {
+    several.focus();
+  });
+  expect(screen.getByRole("tooltip").textContent).toBe(
+    "Namespaces: payments, auth, default",
   );
 });
 
@@ -715,7 +724,7 @@ test("the chip is the last to give way: the stages go first, then it is cut, dow
   ]);
 });
 
-test("several namespaces fold to the glyph and how many more follow before the glyph alone, the names in the label, a click on it still opening the picker, and the close mark gone", async () => {
+test("several namespaces fold to the glyph and how many more follow before the glyph alone, the names in the tooltip, a click on it still opening the picker, and the close mark gone", async () => {
   const workbench = await scopedList(["payments", "auth", "default"]);
   expect(seen([478, 477, 428, 427, 388, 387, 100])).toEqual([
     [4, "whole"],
@@ -729,7 +738,7 @@ test("several namespaces fold to the glyph and how many more follow before the g
   expect(screen.queryByRole("button", { name: "Show all namespaces" })).toBe(
     null,
   );
-  fireEvent.click(chip("Namespaces: payments, auth, default"));
+  fireEvent.click(chip("Namespaces: payments +2"));
   expect(workbench.quickAccess.session?.value).toBe("ns ");
 });
 

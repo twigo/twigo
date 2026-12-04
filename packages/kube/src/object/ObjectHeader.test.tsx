@@ -198,6 +198,15 @@ test("the kind word leaves before the name is cut in the middle, its icon keepin
   expect(header.named().title).toBe(`Pod ${POD}`);
 });
 
+test("a link shows its kind and its name apart, in the words of its name", () => {
+  const header = drawn();
+  header.where(WHERE, 500);
+  const owner = screen.getByRole("button", { name: `Deployment ${OWNER}` });
+  expect(owner.textContent).toBe(`Deployment ${OWNER}`);
+  header.where(WHERE, 320);
+  expect(owner.textContent).toBe(OWNER);
+});
+
 test("the second line has every part whole while they fit, then the node, the owner's name, the owner's kind word, the node and the namespace give way in turn", () => {
   const header = drawn();
   const owner = () =>

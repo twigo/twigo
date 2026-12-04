@@ -104,11 +104,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const dismiss of document.querySelectorAll<HTMLElement>(
-    '[data-sonner-toast] button[aria-label="Dismiss"]',
-  )) {
-    dismiss.click();
-  }
   cleanup();
   vi.restoreAllMocks();
   vi.clearAllTimers();
