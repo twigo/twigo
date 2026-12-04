@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { cpSync, globSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, globSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -7,10 +7,16 @@ import { basename, dirname, join } from "node:path";
  * The run's own directory, mode 0700 and outside the repository, so that
  * nothing Vite serves reaches it: the traces record the page's URL, and its
  * fragment holds the token. `TWIGO_SMOKE_DIR` names it where something must
- * find it, as CI does to upload it; else it is made here. The config makes it,
- * and the workers, which load the config again, find it in their environment.
+ * find it, as CI does to upload it; else the name is made here, from random
+ * bytes. `makeHome` makes the directory, which the config calls once it has
+ * checked what the run needs, so that a refused start leaves nothing. The
+ * config names it, and the workers, which load the config again, find it in
+ * their environment.
  */
-process.env.TWIGO_SMOKE_DIR ??= mkdtempSync(join(tmpdir(), "twigo-smoke-"));
+process.env.TWIGO_SMOKE_DIR ??= join(
+  tmpdir(),
+  `twigo-smoke-${randomBytes(8).toString("hex")}`,
+);
 export const RUN = process.env.TWIGO_SMOKE_DIR;
 
 /** Where Playwright keeps the traces; it empties it as a run starts. */
@@ -34,6 +40,7 @@ export const TOKEN =
   process.env.TWIGO_DEVHOST_TOKEN ?? randomBytes(32).toString("hex");
 process.env.TWIGO_DEVHOST_TOKEN = TOKEN;
 
+/** Makes the run's directory, with the host's HOME and TMPDIR in it. */
 export function makeHome() {
   mkdirSync(TMP, { recursive: true, mode: 0o700 });
 }
