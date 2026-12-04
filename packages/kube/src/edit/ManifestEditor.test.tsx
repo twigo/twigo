@@ -121,7 +121,7 @@ test("what is typed belongs to the space the URI names, whichever space is shown
   render(<ManifestEditor uri={staging} edits={edits} discovery={discovery} />, {
     wrapper: inWorkbench(workbench),
   });
-  fireEvent.click(screen.getByRole("button", { name: "type" }));
+  fireEvent.click(await screen.findByRole("button", { name: "type" }));
   expect(edits.copies.get(staging)).toMatchObject({
     space: "staging",
     text: "kind: ConfigMap\n",
