@@ -8,17 +8,28 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use http::Request;
+use bytes::Bytes;
+use http::{Request, Response, StatusCode};
+use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 use twigo_cache::fake::{Fake, Group};
 use twigo_core::testing::TestCore;
 use twigo_core::{Started, Windows};
-use twigo_ipc::mcp::{ContextsArgs, GetArgs, GrantedNamespaces, ListArgs, ListResult};
-use twigo_ipc::{BlockReason, ErrorCode, IpcError, Namespaces};
+use twigo_ipc::mcp::{
+    AccessArgs, AccessCheck, Answer, ContextsArgs, DescribeArgs, EventsArgs, EventsResult, GetArgs,
+    GrantedNamespaces, ListArgs, ListResult, Regarding, SchemaArgs, Truncated,
+};
+use twigo_ipc::{
+    Ack, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery, OpenObject,
+};
 use twigo_kube::client::Pipe;
 use twigo_policy::{ClusterDigest, Steward};
 
 const WAIT: Duration = Duration::from_secs(5);
+const INDEX: &[u8] = include_bytes!("../../../twigo-apply/tests/fixtures/openapi/index.json");
+const APPS: &[u8] = include_bytes!("../../../twigo-apply/tests/fixtures/openapi/apis-apps-v1.json");
+const KWOK: &[u8] =
+    include_bytes!("../../../twigo-apply/tests/fixtures/openapi/apis-kwok.x-k8s.io-v1alpha1.json");
 
 struct Cluster {
     fake: Fake,
@@ -30,9 +41,10 @@ impl Cluster {
         let fake = Fake::default();
         {
             let mut state = fake.state();
-            for (group, resources) in [
+            for (group, version, resources) in [
                 (
                     "",
+                    "v1",
                     vec![
                         ("pods", "Pod", true),
                         ("nodes", "Node", false),
@@ -40,13 +52,25 @@ impl Cluster {
                         ("namespaces", "Namespace", false),
                     ],
                 ),
-                ("apps", vec![("deployments", "Deployment", true)]),
-                ("events.k8s.io", vec![("events", "Event", true)]),
+                (
+                    "apps",
+                    "v1",
+                    vec![
+                        ("deployments", "Deployment", true),
+                        ("replicasets", "ReplicaSet", true),
+                    ],
+                ),
+                ("events.k8s.io", "v1", vec![("events", "Event", true)]),
+                (
+                    "kwok.x-k8s.io",
+                    "v1alpha1",
+                    vec![("stages", "Stage", false)],
+                ),
             ] {
                 state.served.insert(
                     group.to_owned(),
                     Group {
-                        version: "v1".to_owned(),
+                        version: version.to_owned(),
                         stale: false,
                         resources: resources
                             .into_iter()
@@ -111,7 +135,17 @@ contexts:
         let pipe = Pipe::new(tower::service_fn(
             move |request: Request<kube::client::Body>| {
                 let fake = fake.clone();
-                async move { fake.answer(request).await }
+                async move {
+                    let document = match request.uri().path() {
+                        "/openapi/v3" => INDEX,
+                        "/openapi/v3/apis/apps/v1" => APPS,
+                        "/openapi/v3/apis/kwok.x-k8s.io/v1alpha1" => KWOK,
+                        _ => return fake.answer(request).await,
+                    };
+                    Ok(Response::new(
+                        Full::new(Bytes::from_static(document)).boxed_unsync(),
+                    ))
+                }
             },
         ));
         let (core, windows) = TestCore::new(data)
@@ -133,6 +167,74 @@ contexts:
 
     fn pod(&self, namespace: &str, name: &str) {
         self.fake.add("pods", Some(namespace), name);
+    }
+
+    fn deployment(&self) {
+        let template = json!({
+            "metadata": {"labels": {"app": "web"}},
+            "spec": {"containers": [{"name": "app", "image": "app:1"}]},
+        });
+        self.fake.put(
+            "apps",
+            "deployments",
+            Some("a"),
+            json!({
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {
+                    "name": "web",
+                    "namespace": "a",
+                    "uid": "web-uid",
+                    "creationTimestamp": "2026-12-01T10:00:00Z",
+                },
+                "spec": {"replicas": 2, "selector": {"matchLabels": {"app": "web"}}, "template": template},
+                "status": {"replicas": 2, "updatedReplicas": 2, "readyReplicas": 1, "availableReplicas": 1},
+            }),
+        );
+        self.fake.put(
+            "apps",
+            "replicasets",
+            Some("a"),
+            json!({
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "metadata": {
+                    "name": "web-1",
+                    "namespace": "a",
+                    "uid": "web-1-uid",
+                    "annotations": {"deployment.kubernetes.io/revision": "1"},
+                    "ownerReferences": [{
+                        "apiVersion": "apps/v1",
+                        "kind": "Deployment",
+                        "name": "web",
+                        "uid": "web-uid",
+                        "controller": true,
+                    }],
+                },
+                "spec": {"replicas": 2, "selector": {"matchLabels": {"app": "web"}}, "template": template},
+                "status": {"replicas": 2, "readyReplicas": 1},
+            }),
+        );
+    }
+
+    fn event(&self, namespace: &str, regarding: (&str, &str), reason: &str, minute: u32) {
+        let (kind, name) = regarding;
+        self.fake.put(
+            "events.k8s.io",
+            "events",
+            Some(namespace),
+            json!({
+                "apiVersion": "events.k8s.io/v1",
+                "kind": "Event",
+                "metadata": {"name": format!("{name}.{minute}"), "namespace": namespace},
+                "regarding": {"kind": kind, "namespace": namespace, "name": name, "uid": format!("{name}-uid")},
+                "reason": reason,
+                "note": format!("{reason} {name}"),
+                "type": "Normal",
+                "reportingController": "test",
+                "eventTime": format!("2026-12-01T10:{minute:02}:00.000000Z"),
+            }),
+        );
     }
 }
 
@@ -176,6 +278,55 @@ fn get(kind: &str, namespace: Option<&str>, name: &str, fields: &[&str]) -> GetA
         name: name.to_owned(),
         fields: fields.iter().map(|&f| f.to_owned()).collect(),
     }
+}
+
+fn describe(kind: &str, namespace: Option<&str>, name: &str) -> DescribeArgs {
+    DescribeArgs {
+        context: "kind-a".to_owned(),
+        kind: kind.to_owned(),
+        namespace: namespace.map(str::to_owned),
+        name: name.to_owned(),
+    }
+}
+
+fn events(object: Option<(&str, &str)>, namespace: Option<&str>, limit: Option<u32>) -> EventsArgs {
+    EventsArgs {
+        context: "kind-a".to_owned(),
+        kind: object.map(|(kind, _)| kind.to_owned()),
+        namespace: namespace.map(str::to_owned),
+        name: object.map(|(_, name)| name.to_owned()),
+        limit,
+    }
+}
+
+fn schema(kind: &str) -> SchemaArgs {
+    SchemaArgs {
+        context: "kind-a".to_owned(),
+        kind: kind.to_owned(),
+    }
+}
+
+fn access(checks: &[(&str, &str, Option<&str>, Option<&str>)]) -> AccessArgs {
+    AccessArgs {
+        context: "kind-a".to_owned(),
+        checks: checks
+            .iter()
+            .map(|&(verb, kind, namespace, name)| AccessCheck {
+                verb: verb.to_owned(),
+                kind: kind.to_owned(),
+                subresource: None,
+                namespace: namespace.map(str::to_owned),
+                name: name.map(str::to_owned),
+            })
+            .collect(),
+    }
+}
+
+fn reasons(read: &EventsResult) -> Vec<&str> {
+    read.events
+        .iter()
+        .map(|event| event.event.reason.as_str())
+        .collect()
 }
 
 fn names(listed: &ListResult) -> Vec<(Option<&str>, &str)> {
@@ -255,6 +406,22 @@ async fn a_client_the_grants_do_not_hold_is_refused_by_every_read() {
             .await
             .map(drop)
             .unwrap_err(),
+        agent
+            .describe(describe("pods", Some("a"), "p"))
+            .await
+            .map(drop)
+            .unwrap_err(),
+        agent
+            .events(events(None, Some("a"), None))
+            .await
+            .map(drop)
+            .unwrap_err(),
+        agent.schema(schema("pods")).await.map(drop).unwrap_err(),
+        agent
+            .access(access(&[("get", "pods", Some("a"), None)]))
+            .await
+            .map(drop)
+            .unwrap_err(),
     ];
     for refused in refusals {
         assert_eq!(refused.code, ErrorCode::McpNotConnected);
@@ -327,6 +494,22 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
             .get(get("nodes", None, "n", &[]))
             .await
             .map(drop),
+        core.agent(mine)
+            .describe(describe("pods", Some("b"), "q"))
+            .await
+            .map(drop),
+        core.agent(mine)
+            .describe(describe("nodes", None, "n"))
+            .await
+            .map(drop),
+        core.agent(mine)
+            .events(events(Some(("pods", "q")), Some("b"), None))
+            .await
+            .map(drop),
+        core.agent(mine)
+            .events(events(None, Some("b"), None))
+            .await
+            .map(drop),
     ];
     for refused in outside {
         assert_eq!(
@@ -341,38 +524,59 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
         "only discovery went out: {sent:?}"
     );
 
-    let elsewhere = [
-        core.agent(stranger)
-            .list(list("kind-a", "pods", &["a"]))
-            .await
-            .map(drop),
+    let mut elsewhere = vec![
         core.agent(mine)
             .list(list("kind-b", "pods", &["a"]))
             .await
             .map(drop),
-        core.agent(moved)
-            .list(list("kind-a", "pods", &["a"]))
-            .await
-            .map(drop),
-        core.agent(stranger)
-            .get(get("pods", Some("a"), "p", &[]))
-            .await
-            .map(drop),
-        core.agent(moved)
-            .get(get("pods", Some("a"), "p", &[]))
-            .await
-            .map(drop),
     ];
-    for refused in elsewhere {
-        let refused = refused.unwrap_err();
-        assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
-        let blocked = refused.blocked.unwrap();
-        assert_eq!(
-            (blocked.context.as_str(), blocked.target.as_str()),
-            (blocked.context.as_str(), "pods"),
-            "refused as asked, before the gate saw a request"
-        );
+    for client in [stranger, moved] {
+        let agent = core.agent(client);
+        elsewhere.extend([
+            agent.list(list("kind-a", "pods", &["a"])).await.map(drop),
+            agent.get(get("pods", Some("a"), "p", &[])).await.map(drop),
+            agent
+                .describe(describe("pods", Some("a"), "p"))
+                .await
+                .map(drop),
+            agent
+                .events(events(Some(("pods", "p")), Some("a"), None))
+                .await
+                .map(drop),
+            agent.schema(schema("pods")).await.map(drop),
+            agent
+                .access(access(&[("get", "pods", Some("a"), None)]))
+                .await
+                .map(drop),
+        ]);
     }
+    let targets: Vec<String> = elsewhere
+        .into_iter()
+        .map(|refused| {
+            let refused = refused.unwrap_err();
+            assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
+            refused.blocked.unwrap().target
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            "pods",
+            "pods",
+            "pods",
+            "pods",
+            "events",
+            "pods",
+            "selfsubjectaccessreviews",
+            "pods",
+            "pods",
+            "pods",
+            "events",
+            "pods",
+            "selfsubjectaccessreviews",
+        ],
+        "refused as asked, before the gate saw a request"
+    );
     assert!(
         cluster.sent().is_empty(),
         "refused before anything went out"
@@ -611,4 +815,241 @@ async fn a_context_that_needs_a_person_to_sign_in_answers_at_once() {
     }
     assert_eq!(cluster.runs(), 0, "no plugin ran");
     assert!(cluster.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_describe_says_what_the_object_page_says() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.deployment();
+    cluster.event("a", ("Deployment", "web"), "ScalingReplicaSet", 1);
+    cluster.event("a", ("Pod", "other"), "Pulled", 2);
+
+    let described = core
+        .agent(mine)
+        .describe(describe("deployment", Some("a"), "web"))
+        .await
+        .unwrap();
+    let said = Value::Object(described.overview);
+    let text = said.to_string();
+    assert!(
+        text.contains("web-1") && text.contains("ScalingReplicaSet") && !text.contains("Pulled"),
+        "{text}"
+    );
+
+    let space = core.space_open("kind-a").await.unwrap();
+    let window = windows.open("main");
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let object = ObjectQuery {
+        space: space.id,
+        gvr: Gvr {
+            group: "apps".to_owned(),
+            version: "v1".to_owned(),
+            resource: "deployments".to_owned(),
+        },
+        namespaced: true,
+        namespace: Some("a".to_owned()),
+        name: "web".to_owned(),
+    };
+    let parts = ObjectParts {
+        overview: true,
+        ..Default::default()
+    };
+    let id = core
+        .object_open(&window, OpenObject { object, parts }, move |batch| {
+            sender.send(batch).is_ok()
+        })
+        .await
+        .unwrap();
+    let mut shown = Value::Null;
+    let _ = tokio::time::timeout(WAIT, async {
+        while let Some(batch) = batches.recv().await {
+            window.object_ack(Ack { id, seq: batch.seq }).unwrap();
+            if let Some(overview) = batch.overview {
+                shown = serde_json::to_value(overview).unwrap();
+                if shown == said {
+                    break;
+                }
+            }
+        }
+    })
+    .await;
+    assert_eq!(shown, said);
+}
+
+#[tokio::test]
+async fn events_come_newest_first_from_where_the_grant_reads() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), false)
+        .unwrap();
+    cluster.deployment();
+    cluster.event("a", ("Deployment", "web"), "ScalingReplicaSet", 1);
+    cluster.event("a", ("Deployment", "web"), "Scaled", 5);
+    cluster.event("a", ("Pod", "other"), "Pulled", 3);
+    cluster.event("b", ("Pod", "q"), "Pulled", 4);
+    let agent = core.agent(mine);
+
+    let web = agent
+        .events(events(Some(("deployment", "web")), Some("a"), None))
+        .await
+        .unwrap();
+    assert_eq!(reasons(&web), ["Scaled", "ScalingReplicaSet"]);
+    assert_eq!(
+        web.events[0].regarding,
+        Regarding {
+            kind: "Deployment".to_owned(),
+            namespace: Some("a".to_owned()),
+            name: "web".to_owned(),
+        }
+    );
+    assert_eq!(web.truncated, None);
+    let namespace = agent
+        .events(events(None, Some("a"), Some(2)))
+        .await
+        .unwrap();
+    assert_eq!(reasons(&namespace), ["Scaled", "Pulled"]);
+    assert_eq!(
+        namespace.truncated,
+        Some(Truncated {
+            returned: 2,
+            narrow_with: vec!["kind".to_owned(), "name".to_owned()],
+        })
+    );
+    cluster.sent();
+
+    let refused = agent
+        .events(events(None, Some("b"), None))
+        .await
+        .unwrap_err();
+    assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
+    for unclear in [
+        events(Some(("pods", "other")), None, None),
+        events(None, None, None),
+        EventsArgs {
+            name: None,
+            ..events(Some(("pods", "other")), Some("a"), None)
+        },
+    ] {
+        let refused = agent.events(unclear).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+    }
+    let sent = cluster.sent();
+    assert!(
+        sent.iter().all(|request| !request.contains("/events")),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_schema_comes_from_the_cluster_s_openapi() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let agent = core.agent(mine);
+
+    let deployments = agent.schema(schema("Deployment")).await.unwrap();
+    assert_eq!(
+        (deployments.kind.as_str(), deployments.api_version.as_str()),
+        ("deployments.apps", "apps/v1")
+    );
+    assert_eq!(
+        deployments.schema["properties"]["kind"]["enum"],
+        json!(["Deployment"])
+    );
+    let stages = agent.schema(schema("stage")).await.unwrap();
+    assert_eq!(
+        (stages.kind.as_str(), stages.api_version.as_str()),
+        ("stages.kwok.x-k8s.io", "kwok.x-k8s.io/v1alpha1")
+    );
+    assert_eq!(
+        stages.schema["properties"]["kind"]["enum"],
+        json!(["Stage"])
+    );
+}
+
+#[tokio::test]
+async fn access_is_asked_only_where_the_grant_reads_and_never_allowed_unanswered() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a", "c"]), false)
+        .unwrap();
+    cluster.fake.allow(Some("a"), "list", "pods");
+    cluster.fake.allow(Some("c"), "get", "pods");
+    cluster
+        .fake
+        .state()
+        .reviews_fail
+        .insert(Some("c".to_owned()), StatusCode::SERVICE_UNAVAILABLE);
+    let agent = core.agent(mine);
+    cluster.sent();
+
+    let answered = agent
+        .access(access(&[
+            ("list", "pods", Some("a"), None),
+            ("delete", "pods", Some("a"), None),
+            ("get", "pods", Some("c"), None),
+            ("get", "namespaces", None, Some("a")),
+        ]))
+        .await
+        .unwrap();
+    let answers: Vec<Answer> = answered.checks.iter().map(|check| check.answer).collect();
+    assert_eq!(
+        answers,
+        [
+            Answer::Allowed,
+            Answer::Denied,
+            Answer::Unknown,
+            Answer::Denied
+        ]
+    );
+    assert_eq!(answered.checks[3].check.name.as_deref(), Some("a"));
+    let reviews = cluster
+        .sent()
+        .into_iter()
+        .filter(|request| request.contains("selfsubjectaccessreviews"))
+        .count();
+    assert_eq!(reviews, 4);
+
+    for outside in [
+        access(&[
+            ("get", "pods", Some("a"), None),
+            ("get", "pods", Some("b"), None),
+        ]),
+        access(&[("list", "pods", None, None)]),
+        access(&[("list", "nodes", None, None)]),
+        access(&[("get", "namespaces", None, Some("b"))]),
+    ] {
+        let refused = agent.access(outside).await.unwrap_err();
+        assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
+    }
+    let sent = cluster.sent();
+    assert!(
+        sent.iter()
+            .all(|request| !request.contains("selfsubjectaccessreviews")),
+        "{sent:?}"
+    );
 }

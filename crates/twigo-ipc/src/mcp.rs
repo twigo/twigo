@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Environment, Mode};
+use crate::{Environment, Mode, ObjectEvent};
 
 /// How many rows or events a read returns when its `limit` is not given.
 pub const LIMIT: u32 = 100;
@@ -179,4 +179,163 @@ pub struct GetResult {
     /// left out, a Helm release's values masked as `<N bytes>`, cut to
     /// `fields` when given.
     pub object: Map<String, Value>,
+}
+
+/// The arguments of `describe`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DescribeArgs {
+    /// The context to read, by its name in `contexts`.
+    pub context: String,
+    /// The kind, as `list` takes it.
+    pub kind: String,
+    /// The object's namespace; none for a kind that lives in no namespace.
+    #[serde(default)]
+    pub namespace: Option<String>,
+    pub name: String,
+}
+
+/// What Twigo's object page says of an object.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DescribeResult {
+    pub header: Header,
+    /// The object's overview, as `kubectl describe` would say it: its
+    /// header, its findings (what is wrong and why), its sections of fields,
+    /// conditions and containers, and its events.
+    pub overview: Map<String, Value>,
+}
+
+/// The arguments of `events`: a kind, a namespace and a name for one
+/// object's events, or a namespace alone for all of the namespace's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EventsArgs {
+    /// The context to read, by its name in `contexts`.
+    pub context: String,
+    /// The object's kind, as `list` takes it; none for a namespace's events.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The namespace; none only for an object that lives in no namespace.
+    #[serde(default)]
+    pub namespace: Option<String>,
+    /// The object's name, given with `kind`.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// How many events to return at most, the newest: 100 when not given,
+    /// 500 at most.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 500))]
+    pub limit: Option<u32>,
+}
+
+/// Events, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsResult {
+    pub header: Header,
+    pub events: Vec<Event>,
+    /// Set when there were more events than the limit: the older were left
+    /// out.
+    pub truncated: Option<Truncated>,
+}
+
+/// One event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    /// The object it is about.
+    pub regarding: Regarding,
+    #[serde(flatten)]
+    pub event: ObjectEvent,
+}
+
+/// An object an event is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Regarding {
+    pub kind: String,
+    pub namespace: Option<String>,
+    pub name: String,
+}
+
+/// The arguments of `schema`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SchemaArgs {
+    /// The context to read, by its name in `contexts`.
+    pub context: String,
+    /// The kind, as `list` takes it.
+    pub kind: String,
+}
+
+/// A kind's schema, from the cluster's OpenAPI.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaResult {
+    pub header: Header,
+    /// The kind as the cluster serves it: `deployments.apps`.
+    pub kind: String,
+    /// The `apiVersion` the schema is of.
+    pub api_version: String,
+    /// The kind's JSON Schema, its fields' descriptions included.
+    pub schema: Map<String, Value>,
+}
+
+/// The arguments of `access`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccessArgs {
+    /// The context to ask about, by its name in `contexts`.
+    pub context: String,
+    /// What to ask whether the person's credential may do, as
+    /// `kubectl auth can-i` asks it.
+    pub checks: Vec<AccessCheck>,
+}
+
+/// One thing RBAC may allow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccessCheck {
+    /// As RBAC names it: `get`, `list`, `watch`, `create`, `update`,
+    /// `patch`, `delete`.
+    pub verb: String,
+    /// The kind, as `list` takes it.
+    pub kind: String,
+    /// A subresource, such as `log`, `exec` or `scale`.
+    #[serde(default)]
+    pub subresource: Option<String>,
+    /// The namespace; none asks about every namespace, or a kind that lives
+    /// in none.
+    #[serde(default)]
+    pub namespace: Option<String>,
+    /// One object by name, for rules that name the objects they allow.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// What RBAC answered for each check, in their order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessResult {
+    pub header: Header,
+    pub checks: Vec<AccessAnswer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessAnswer {
+    /// The check, as asked.
+    pub check: AccessCheck,
+    pub answer: Answer,
+}
+
+/// What the cluster said of one check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Answer {
+    Allowed,
+    Denied,
+    /// The cluster did not answer, so nothing is known.
+    Unknown,
 }

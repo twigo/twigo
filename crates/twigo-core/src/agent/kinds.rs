@@ -13,24 +13,35 @@ use crate::Core;
 /// How many candidates an unknown name's error lists at most.
 const CANDIDATES: usize = 10;
 
-/// The resource `name` names among what the context serves: its plural,
-/// singular, kind or a short name, any case, with `.group` to pick a group.
+/// A kind the context serves.
+pub(super) struct Served {
+    pub resource: twigo_kinds::Resource,
+    /// As its objects name it: `Deployment`.
+    pub kind: String,
+}
+
+/// The kind `name` names among what the context serves.
 pub(super) async fn resolve(
     core: &Core,
     clients: &Clients,
     name: &str,
-) -> Result<twigo_kinds::Resource, IpcError> {
-    let served = served(core, clients).await?;
-    let found = find(&served, name)?;
-    Ok(twigo_kinds::Resource::new(
-        found.gvr.clone(),
-        found.namespaced,
-    ))
+) -> Result<Served, IpcError> {
+    pick(&served(core, clients).await?, name)
+}
+
+/// The kind `name` names in `served`: its plural, singular, kind or a short
+/// name, any case, with `.group` to pick a group.
+pub(super) fn pick(served: &[Resource], name: &str) -> Result<Served, IpcError> {
+    let found = find(served, name)?;
+    Ok(Served {
+        resource: twigo_kinds::Resource::new(found.gvr.clone(), found.namespaced),
+        kind: found.kind.clone(),
+    })
 }
 
 /// What the context serves, read as these clients with the ETags of the
 /// discovery Twigo keeps of its cluster.
-async fn served(core: &Core, clients: &Clients) -> Result<Vec<Resource>, IpcError> {
+pub(super) async fn served(core: &Core, clients: &Clients) -> Result<Vec<Resource>, IpcError> {
     let cache = Arc::clone(&core.discovery);
     let cluster = clients.cluster().clone();
     let kept = twigo_panic::blocking(move || cache.load(&cluster))

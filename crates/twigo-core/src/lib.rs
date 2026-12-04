@@ -629,25 +629,26 @@ impl Core {
             .clients(&context)
             .await
             .map_err(|e| IpcError::from(&e))?;
-        let document = openapi::load(&clients.api, &self.openapi, &query.group, &query.version)
+        self.schema_with(&clients, query.group, query.version, query.kind)
+            .await
+    }
+
+    /// The JSON Schema of a kind, read with `clients`, as [`Core::schema`]
+    /// makes it.
+    async fn schema_with(
+        &self,
+        clients: &Clients,
+        group: String,
+        version: String,
+        kind: String,
+    ) -> Result<String, IpcError> {
+        let document = openapi::load(&clients.api, &self.openapi, &group, &version)
             .await
             .map_err(|e| IpcError::from(&e))?;
-        let (group, version, kind) = (
-            query.group.clone(),
-            query.version.clone(),
-            query.kind.clone(),
-        );
+        let no_kind = format!("the cluster's OpenAPI for {group}/{version} has no kind {kind}");
         let schema =
             twigo_panic::blocking(move || document.json_schema(&group, &version, &kind)).await;
-        schema.ok_or_else(|| {
-            IpcError::new(
-                ErrorCode::OpenapiNoKind,
-                format!(
-                    "the cluster's OpenAPI for {}/{} has no kind {}",
-                    query.group, query.version, query.kind
-                ),
-            )
-        })
+        schema.ok_or_else(|| IpcError::new(ErrorCode::OpenapiNoKind, no_kind))
     }
 
     /// The context of a space: M1 serves one-context spaces (ARCHITECTURE 4.2).

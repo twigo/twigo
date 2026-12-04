@@ -828,7 +828,7 @@ fn events_of(
     )
 }
 
-fn events_selector(object: &Value, uid: &str) -> String {
+pub(crate) fn events_selector(object: &Value, uid: &str) -> String {
     if object["apiVersion"] == "v1" && object["kind"] == "Node" {
         format!(
             "regarding.kind=Node,regarding.name={}",
@@ -950,7 +950,7 @@ fn found(needs: &mut [Held]) -> bool {
 
 /// Objects in the order the describers' fixtures record them, by namespace
 /// and name, rather than the store's, which a relist reshuffles.
-fn by_name(mut objects: Vec<Value>) -> Vec<Value> {
+pub(crate) fn by_name(mut objects: Vec<Value>) -> Vec<Value> {
     objects.sort_by(|a, b| {
         let key = |object: &Value| {
             (

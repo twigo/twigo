@@ -8,23 +8,38 @@ mod kinds;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use futures::StreamExt;
 use http::Request;
 use jiff::Timestamp;
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{Map, Value};
+use twigo_cache::decode::Decode;
+use twigo_cache::hub::{allows, authorized_in};
 use twigo_cache::meta::Meta;
+use twigo_cache::object::{Object, ObjectDecoder};
 use twigo_cache::once;
-use twigo_cache::request::{Collection, Format, Selectors};
-use twigo_cache::table::{Cell, TableDecoder};
+use twigo_cache::request::{Collection, Format, Selectors, field_value};
+use twigo_cache::table::{Cell, Column, TableDecoder};
+use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
-    ContextEntry, ContextsArgs, ContextsResult, GetArgs, GetResult, GrantEntry, GrantedNamespaces,
-    Header, LIMIT, ListArgs, ListResult, ListRow, MOST, Truncated,
+    AccessAnswer, AccessArgs, AccessResult, Answer, ContextEntry, ContextsArgs, ContextsResult,
+    DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, GetArgs, GetResult, GrantEntry,
+    GrantedNamespaces, Header, LIMIT, ListArgs, ListResult, ListRow, MOST, Regarding, SchemaArgs,
+    SchemaResult, Truncated,
 };
-use twigo_ipc::{BlockReason, Blocked, ErrorCode, IpcError, Namespaces, RequestClass};
-use twigo_kinds::Scope;
+use twigo_ipc::{
+    Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, IpcError, Namespaces,
+    ObjectEvent, RequestClass,
+};
+use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
 use twigo_policy::{ClientId, Grant};
 
 use crate::Core;
+use crate::objects;
+
+/// The reviews of an `access` call that are under way at once.
+const REVIEWS: usize = 8;
 
 /// One MCP client's reads.
 pub struct Agent {
@@ -67,7 +82,7 @@ impl Core {
 
 /// What a call on `context` answers, which tells the agent to have the
 /// person sign in where its clients would wait for them to.
-fn answer<T>(context: &str, answered: Result<T, IpcError>) -> Result<T, IpcError> {
+fn signing_in<T>(context: &str, answered: Result<T, IpcError>) -> Result<T, IpcError> {
     answered.map_err(|error| match error.code {
         ErrorCode::CredentialsUntrusted | ErrorCode::CredentialsSignInNeeded => {
             IpcError::new(error.code, format!("sign in to {context} in Twigo"))
@@ -107,19 +122,45 @@ impl Agent {
 
     /// The rows of a kind as the server's printer gives them, read once.
     pub async fn list(&self, args: ListArgs) -> Result<ListResult, IpcError> {
-        answer(&args.context, self.listed(&args).await)
+        signing_in(&args.context, self.listed(&args).await)
     }
 
     /// One object as the API server returns it, masked as the object page
     /// shows it, cut to the fields asked for.
     pub async fn get(&self, args: GetArgs) -> Result<GetResult, IpcError> {
-        answer(&args.context, self.got(&args).await)
+        signing_in(&args.context, self.got(&args).await)
+    }
+
+    /// What Twigo's object page says of one object, read once: what its
+    /// describer needs and its events with this client's clients, and no
+    /// container's last log line.
+    pub async fn describe(&self, args: DescribeArgs) -> Result<DescribeResult, IpcError> {
+        signing_in(&args.context, self.described(&args).await)
+    }
+
+    /// One object's events, or a namespace's, newest first.
+    pub async fn events(&self, args: EventsArgs) -> Result<EventsResult, IpcError> {
+        signing_in(&args.context, self.events_read(&args).await)
+    }
+
+    /// A kind's JSON Schema, from the cluster's OpenAPI.
+    pub async fn schema(&self, args: SchemaArgs) -> Result<SchemaResult, IpcError> {
+        signing_in(&args.context, self.schema_read(&args).await)
+    }
+
+    /// Whether RBAC lets the person's credential do each check, as
+    /// SelfSubjectAccessReviews of this client's own; what the grant does
+    /// not read is refused before any is sent.
+    pub async fn access(&self, args: AccessArgs) -> Result<AccessResult, IpcError> {
+        signing_in(&args.context, self.reviewed(&args).await)
     }
 
     async fn listed(&self, args: &ListArgs) -> Result<ListResult, IpcError> {
         let reach = self.reach(&args.context, "list", &args.kind).await?;
         let limit = limit(args.limit)?;
-        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind).await?;
+        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
+            .await?
+            .resource;
         let scopes = scopes(&resource, &args.namespaces, reach.grant.namespaces())?;
         let selectors = Selectors {
             field: args.field_selector.clone(),
@@ -182,8 +223,13 @@ impl Agent {
     async fn got(&self, args: &GetArgs) -> Result<GetResult, IpcError> {
         let reach = self.reach(&args.context, "get", &args.kind).await?;
         let fields = fields::parse(&args.fields)?;
-        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind).await?;
-        let path = object_path(&resource, args.namespace.as_deref(), &args.name)?;
+        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
+            .await?
+            .resource;
+        scope(&resource, args.namespace.as_deref())?;
+        let path = resource
+            .object_path(args.namespace.as_deref(), &args.name)
+            .map_err(|error| invalid(error.message))?;
         let request = Request::get(path)
             .body(Vec::new())
             .expect("a path that parsed builds a request");
@@ -203,6 +249,163 @@ impl Agent {
         Ok(GetResult {
             header: reach.header,
             object,
+        })
+    }
+
+    async fn described(&self, args: &DescribeArgs) -> Result<DescribeResult, IpcError> {
+        let reach = self.reach(&args.context, "get", &args.kind).await?;
+        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
+            .await?
+            .resource;
+        let scope = scope(&resource, args.namespace.as_deref())?;
+        let (object, columns) = read_object(&reach.clients, &resource, &scope, &args.name).await?;
+        let json = parsed(&object)?;
+        let events = match &object.meta.uid {
+            Some(uid) => object_events(&reach.clients, &json, uid, &scope).await,
+            None => EventList::default(),
+        };
+        let facts = facts(&reach.clients, twigo_describe::needs(&json)).await;
+        let printed = objects::printed(&columns, &object.cells);
+        let overview = objects::overview(&json, &printed, &events, &facts);
+        Ok(DescribeResult {
+            header: reach.header,
+            overview: object_of(overview),
+        })
+    }
+
+    async fn events_read(&self, args: &EventsArgs) -> Result<EventsResult, IpcError> {
+        let reach = self.reach(&args.context, "list", "events").await?;
+        let limit = limit(args.limit)?;
+        let (scope, selector, narrow_with) = match (&args.kind, &args.name, &args.namespace) {
+            (Some(kind), Some(name), namespace) => {
+                let resource = kinds::resolve(&self.core, &reach.clients, kind)
+                    .await?
+                    .resource;
+                let scope = scope(&resource, namespace.as_deref())?;
+                let (object, _) = read_object(&reach.clients, &resource, &scope, name).await?;
+                let uid = object.meta.uid.as_deref().ok_or_else(|| {
+                    IpcError::new(
+                        ErrorCode::AnswerUndecodable,
+                        "the server answered an object with no uid",
+                    )
+                })?;
+                let selector = objects::events_selector(&parsed(&object)?, uid);
+                (scope, Some(selector), Vec::new())
+            }
+            (None, None, Some(namespace)) => (
+                Scope::Namespace(namespace.clone()),
+                None,
+                vec!["kind".to_owned(), "name".to_owned()],
+            ),
+            _ => {
+                return Err(invalid(
+                    "give one object's kind, name and namespace, or a namespace alone",
+                ));
+            }
+        };
+        let read = read_all(&reach.clients, &EVENTS.resource().path(&scope), selector).await?;
+        let mut events: Vec<Event> = read
+            .iter()
+            .map(|event| Event {
+                regarding: regarding(event),
+                event: twigo_describe::event(event),
+            })
+            .collect();
+        events.sort_by_cached_key(|event| twigo_describe::newness(&event.event));
+        let cut = events.len() > limit;
+        events.truncate(limit);
+        Ok(EventsResult {
+            header: reach.header,
+            events,
+            truncated: cut.then_some(Truncated {
+                returned: limit as u32,
+                narrow_with,
+            }),
+        })
+    }
+
+    async fn schema_read(&self, args: &SchemaArgs) -> Result<SchemaResult, IpcError> {
+        let reach = self.reach(&args.context, "get", &args.kind).await?;
+        let served = kinds::resolve(&self.core, &reach.clients, &args.kind).await?;
+        let resource = &served.resource;
+        let schema = self
+            .core
+            .schema_with(
+                &reach.clients,
+                resource.group.clone(),
+                resource.version.clone(),
+                served.kind.clone(),
+            )
+            .await?;
+        let schema: Map<String, Value> =
+            serde_json::from_str(&schema).expect("a JSON Schema the core made is an object");
+        Ok(SchemaResult {
+            header: reach.header,
+            kind: resource.name(),
+            api_version: if resource.group.is_empty() {
+                resource.version.clone()
+            } else {
+                format!("{}/{}", resource.group, resource.version)
+            },
+            schema,
+        })
+    }
+
+    async fn reviewed(&self, args: &AccessArgs) -> Result<AccessResult, IpcError> {
+        let reach = self
+            .reach(&args.context, "create", "selfsubjectaccessreviews")
+            .await?;
+        let served = kinds::served(&self.core, &reach.clients).await?;
+        let mut asked = Vec::with_capacity(args.checks.len());
+        for check in &args.checks {
+            let resource = kinds::pick(&served, &check.kind)?.resource;
+            if !resource.namespaced && check.namespace.is_some() {
+                return Err(lives_in_none(&resource));
+            }
+            let access = Access {
+                verb: check.verb.clone(),
+                group: resource.group.clone(),
+                resource: resource.resource.clone(),
+                subresource: check.subresource.clone(),
+                name: check.name.clone(),
+            };
+            let namespace = authorized_in(check.namespace.as_deref(), &access).map(str::to_owned);
+            if !reach.grant.namespaces().read(namespace.as_deref()) {
+                let target = match &namespace {
+                    Some(namespace) => format!("{} {} in {namespace}", check.verb, resource.name()),
+                    None => format!("{} {}", check.verb, resource.name()),
+                };
+                let access = self.core.policy.access(&args.context);
+                return Err(no_grant(
+                    &args.context,
+                    &access,
+                    "create",
+                    &format!("selfsubjectaccessreviews of {target}"),
+                ));
+            }
+            asked.push((namespace, access));
+        }
+        let clients = &reach.clients;
+        let answers: Vec<Answer> = futures::stream::iter(&asked)
+            .map(|(namespace, access)| async move {
+                match allows(clients, namespace.as_deref(), access).await {
+                    Ok(true) => Answer::Allowed,
+                    Ok(false) => Answer::Denied,
+                    Err(_) => Answer::Unknown,
+                }
+            })
+            .buffered(REVIEWS)
+            .collect()
+            .await;
+        Ok(AccessResult {
+            header: reach.header,
+            checks: args
+                .checks
+                .iter()
+                .cloned()
+                .zip(answers)
+                .map(|(check, answer)| AccessAnswer { check, answer })
+                .collect(),
         })
     }
 
@@ -229,15 +432,7 @@ impl Agent {
         let access = self.core.policy.access(context);
         let no_grant = || {
             self.core.notice_no_grant(self.client, context);
-            IpcError::from(Blocked {
-                context: context.to_owned(),
-                mode: access.mode,
-                source: access.source.clone(),
-                class: RequestClass::Read,
-                reason: BlockReason::NoGrant,
-                verb: verb.to_owned(),
-                target: target.to_owned(),
-            })
+            no_grant(context, &access, verb, target)
         };
         let Some(grant) = client.contexts().get(context).cloned() else {
             return Err(no_grant());
@@ -258,6 +453,20 @@ impl Agent {
             grant,
         })
     }
+}
+
+/// The policy's refusal of what no grant of this client's on `context`
+/// reads, before it is sent.
+fn no_grant(context: &str, access: &ContextAccess, verb: &str, target: &str) -> IpcError {
+    IpcError::from(Blocked {
+        context: context.to_owned(),
+        mode: access.mode,
+        source: access.source.clone(),
+        class: RequestClass::Read,
+        reason: BlockReason::NoGrant,
+        verb: verb.to_owned(),
+        target: target.to_owned(),
+    })
 }
 
 fn granted(grant: &Grant) -> GrantEntry {
@@ -295,10 +504,7 @@ fn scopes(
 ) -> Result<Vec<Scope>, IpcError> {
     if !resource.namespaced {
         if !asked.is_empty() {
-            return Err(invalid(format!(
-                "{} live in no namespace: give none",
-                resource.name()
-            )));
+            return Err(lives_in_none(resource));
         }
         return Ok(vec![Scope::Cluster]);
     }
@@ -314,25 +520,145 @@ fn scopes(
     })
 }
 
-/// The path of one object, its namespace given exactly where its kind
+/// Where one object lives: its namespace, given exactly where its kind
 /// lives in one.
-fn object_path(
-    resource: &twigo_kinds::Resource,
-    namespace: Option<&str>,
-    name: &str,
-) -> Result<String, IpcError> {
+fn scope(resource: &twigo_kinds::Resource, namespace: Option<&str>) -> Result<Scope, IpcError> {
     match (resource.namespaced, namespace) {
+        (true, Some(namespace)) => Ok(Scope::Namespace(namespace.to_owned())),
+        (false, None) => Ok(Scope::Cluster),
         (true, None) => Err(invalid(format!(
             "{} live in namespaces: give one",
             resource.name()
         ))),
-        (false, Some(_)) => Err(invalid(format!(
-            "{} live in no namespace: give none",
-            resource.name()
-        ))),
-        _ => resource
-            .object_path(namespace, name)
-            .map_err(|error| invalid(error.message)),
+        (false, Some(_)) => Err(lives_in_none(resource)),
+    }
+}
+
+fn lives_in_none(resource: &twigo_kinds::Resource) -> IpcError {
+    invalid(format!(
+        "{} live in no namespace: give none",
+        resource.name()
+    ))
+}
+
+/// One object, with the columns of the cells the server printed for it,
+/// read as a list of its name, as kubectl's describe reads it.
+async fn read_object(
+    clients: &Clients,
+    resource: &twigo_kinds::Resource,
+    scope: &Scope,
+    name: &str,
+) -> Result<(Object, Arc<[Column]>), IpcError> {
+    let path = resource.path(scope);
+    let selectors = Selectors {
+        field: Some(format!("metadata.name={}", field_value(name))),
+        label: None,
+    };
+    let collection = Collection {
+        path: &path,
+        format: Format::Object,
+        selectors: &selectors,
+    };
+    let mut decoder = ObjectDecoder::new();
+    let read = once::paged(clients, &collection, &mut decoder, 1).await?;
+    let object = read.items.into_iter().next().ok_or_else(|| {
+        IpcError::new(
+            ErrorCode::ServerNotFound,
+            format!("{} {name} not found", resource.name()),
+        )
+    })?;
+    let columns = decoder.columns().cloned().unwrap_or_else(|| Arc::from([]));
+    Ok((object, columns))
+}
+
+/// Every object of the collection at `path`, read once.
+async fn read_all(
+    clients: &Clients,
+    path: &str,
+    field: Option<String>,
+) -> Result<Vec<Value>, IpcError> {
+    let selectors = Selectors { field, label: None };
+    let collection = Collection {
+        path,
+        format: Format::Object,
+        selectors: &selectors,
+    };
+    let read = once::paged(clients, &collection, &mut ObjectDecoder::new(), usize::MAX).await?;
+    Ok(read
+        .items
+        .iter()
+        .filter_map(|object| serde_json::from_str(object.json.get()).ok())
+        .collect())
+}
+
+fn parsed(object: &Object) -> Result<Value, IpcError> {
+    serde_json::from_str(object.json.get()).map_err(|_| {
+        IpcError::new(
+            ErrorCode::AnswerUndecodable,
+            "the server answered an object that is no JSON",
+        )
+    })
+}
+
+/// The object's events as the object page lists them.
+async fn object_events(clients: &Clients, object: &Value, uid: &str, scope: &Scope) -> EventList {
+    let path = EVENTS.resource().path(scope);
+    let selector = objects::events_selector(object, uid);
+    match read_all(clients, &path, Some(selector)).await {
+        Ok(read) => {
+            let mut events: Vec<ObjectEvent> = read.iter().map(twigo_describe::event).collect();
+            twigo_describe::newest_first(&mut events);
+            EventList {
+                events,
+                listed: true,
+                unavailable: None,
+            }
+        }
+        Err(error) => EventList {
+            events: Vec::new(),
+            listed: false,
+            unavailable: Some(error),
+        },
+    }
+}
+
+/// What each need of a describer finds, as the object page reads it.
+async fn facts(clients: &Clients, needs: Vec<Need>) -> Vec<Fact> {
+    let mut facts = Vec::with_capacity(needs.len());
+    for need in needs {
+        let scope = need
+            .namespace
+            .clone()
+            .map_or(Scope::Cluster, Scope::Namespace);
+        let path = need.resource.path(&scope);
+        let found = match read_all(clients, &path, need.field_selector.clone()).await {
+            Ok(objects) => Found::Listed {
+                objects: objects::by_name(objects),
+            },
+            Err(error) => Found::Unavailable {
+                message: error.message,
+            },
+        };
+        facts.push(Fact { need, found });
+    }
+    facts
+}
+
+fn regarding(event: &Value) -> Regarding {
+    let regarding = &event["regarding"];
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    Regarding {
+        kind: text(&regarding["kind"]).unwrap_or_default(),
+        namespace: text(&regarding["namespace"]),
+        name: text(&regarding["name"]).unwrap_or_default(),
+    }
+}
+
+/// A result's part as the JSON object it serializes as.
+fn object_of(value: impl Serialize) -> Map<String, Value> {
+    match serde_json::to_value(value) {
+        Ok(Value::Object(object)) => object,
+        _ => unreachable!("a struct serializes as an object"),
     }
 }
 
