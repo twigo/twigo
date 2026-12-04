@@ -7,7 +7,7 @@ paths:
 
 ## Commands
 
-- Its tests: `cargo test -p twigo-devhost --tests`; the fatal path's test runs a duty that keeps panicking, so it needs the feature: `cargo test -p twigo-devhost --features inject --test devhost binary::`.
+- Its tests: `cargo test -p twigo-devhost --tests`; the fatal path's test runs a duty that keeps panicking, so it needs the feature: `cargo test -p twigo-devhost --features inject --test devhost binary::`; CI runs the crate's tests and its clippy with the feature too.
 - The host as it ships, without the dev-dependencies' `test-util`: `cargo check -p twigo-devhost --bin twigo-devhost`.
 - Running it: `TWIGO_KUBECONFIG=<kind kubeconfig> TWIGO_DEVHOST_TOKEN=$(openssl rand -hex 32) TWIGO_DEVHOST_ORIGIN=http://127.0.0.1:1431 cargo run -p twigo-devhost -- --layout us`.
   It prints `twigo-devhost listening on ws://127.0.0.1:<port>` and nothing else on stdout; stop it by its pid with SIGINT, SIGTERM or SIGHUP, which writes the state and removes its directory.
