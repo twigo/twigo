@@ -18,18 +18,19 @@ use futures::future::BoxFuture;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
-    Affected, ContextAccess, ErrorCode, Execute, Friction, IpcError, OperationEvent, Plan,
-    PlanContext, PlanId, PreviewId, SubscriptionId,
+    Affected, ContextAccess, ErrorCode, Execute, Friction, IpcError, Namespaces, OperationEvent,
+    Plan, PlanContext, PlanId, PreviewId, SubscriptionId,
 };
 use twigo_kube::client::Clients;
 use twigo_policy::friction::{self, Risk, covers};
 use twigo_policy::{
-    Actor, Attributes, Connection, NotMade, PlannedChange, Policy, StartOver, Steward,
+    Actor, Attributes, ClientId, ClusterDigest, Connection, NotMade, PlannedChange, Policy,
+    StartOver, Steward,
 };
 
 use crate::actions::undo::{Revert, Undos};
 use crate::actions::{self, Prepared};
-use crate::{Window, errors};
+use crate::{Window, errors, grants};
 
 mod cx;
 
@@ -123,6 +124,18 @@ pub(crate) enum Run {
         change: Box<PlannedChange>,
         done: String,
     },
+    /// Gives an MCP client the grant it planned, at once, while the context
+    /// stands on the connection it was planned on, and says `done`.
+    Grants { grant: Box<Granted>, done: String },
+}
+
+/// A grant as its plan shows it, on the cluster the context's clients
+/// reached as it was planned.
+pub(crate) struct Granted {
+    pub client: ClientId,
+    pub cluster: ClusterDigest,
+    pub namespaces: Namespaces,
+    pub logs: bool,
 }
 
 /// How a run ended.
@@ -370,7 +383,9 @@ impl Bus {
                 let access = self.policy.access(&on.context);
                 let friction = match &on.run {
                     Run::Protects { change, .. } => change.friction().clone(),
-                    Run::Sends(_) => friction::friction(&on.risk, &on.context, &access),
+                    Run::Sends(_) | Run::Grants { .. } => {
+                        friction::friction(&on.risk, &on.context, &access)
+                    }
                 };
                 let context = PlanContext {
                     name: on.context.clone(),
@@ -578,6 +593,21 @@ impl Bus {
             Run::Sends(run) => run,
             Run::Protects { change, done } => {
                 self.protect(&change, typed)?;
+                done_at_once(send, done);
+                return Ok(());
+            }
+            Run::Grants { grant, done } => {
+                friction::met(&planned_friction, since, typed)
+                    .map_err(|unmet| errors::unmet(&unmet))?;
+                self.steward
+                    .give(
+                        grant.client,
+                        &context,
+                        grant.cluster,
+                        grant.namespaces,
+                        grant.logs,
+                    )
+                    .map_err(|error| grants::refused(&error))?;
                 done_at_once(send, done);
                 return Ok(());
             }

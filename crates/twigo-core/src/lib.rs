@@ -535,6 +535,12 @@ impl Core {
             PlanRequest::Unlock { context } => {
                 actions::protection(self, context, Change::Unlock).await?
             }
+            PlanRequest::McpGrant {
+                client,
+                context,
+                namespaces,
+                logs,
+            } => actions::grant(self, &mut cx, &client, context, namespaces, logs).await?,
             PlanRequest::StartOver => actions::start_over(self)?,
         };
         self.bus.keep(cx, planned)

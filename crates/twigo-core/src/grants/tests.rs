@@ -1,13 +1,16 @@
 use std::path::Path;
 use std::time::Duration;
 
-use twigo_ipc::{BlockReason, ErrorCode, ErrorKind, GrantHolds, IpcError, Namespaces};
+use twigo_ipc::{
+    BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds, IpcError,
+    Namespaces, PlanRequest,
+};
 use twigo_kube::client::Actor;
 use twigo_log::problems;
 
 use super::*;
-use crate::Started;
 use crate::testing::TestCore;
+use crate::{Started, Window};
 
 const TWO: &str = "
 clusters:
@@ -166,4 +169,103 @@ async fn a_grants_file_that_cannot_be_read_is_a_problem_and_answers_its_code() {
         std::fs::read_to_string(dir.path().join("grants.json")).unwrap(),
         "{ not json"
     );
+}
+
+fn only(namespaces: &[&str]) -> Namespaces {
+    Namespaces::Only(namespaces.iter().map(|name| (*name).to_owned()).collect())
+}
+
+fn grant(id: &str, context: &str, namespaces: Namespaces, logs: bool) -> PlanRequest {
+    PlanRequest::McpGrant {
+        client: id.to_owned(),
+        context: context.to_owned(),
+        namespaces,
+        logs,
+    }
+}
+
+async fn run(core: &Core, window: &Window, request: PlanRequest) -> Result<(), IpcError> {
+    let plan = core.command_plan(window, request).await?;
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    core.command_execute(window, execute, |_| true).await
+}
+
+#[tokio::test]
+async fn a_grant_gives_what_its_plan_said_and_only_on_the_cluster_it_was_planned_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let marked = TWO.replace(
+        "{ cluster: a, user: u }",
+        "{ cluster: a, user: u, extensions: [{ name: twigo, extension: { environment: production } }] }",
+    );
+    let (core, windows) = TestCore::new(dir.path()).kubeconfig(&marked).start();
+    let window = windows.open("main");
+    core.catalog.contexts().await;
+    let id = core.mcp_client_make("an agent").unwrap();
+    let client = client_id(&id).unwrap();
+
+    let request = grant(&id, "kind-a", only(&["b", "a"]), false);
+    let plan = core.command_plan(&window, request.clone()).await.unwrap();
+    assert_eq!(plan.friction, Friction::Confirm);
+    let context = plan.context.unwrap();
+    assert_eq!(context.environment, Some(Environment::Production));
+    assert_eq!(
+        plan.consequences,
+        [
+            "an agent reads kind-a: the namespaces a and b, without logs; it never changes anything, and never reads a Secret's values."
+        ]
+    );
+    assert_eq!(plan.command_line, None);
+    assert!(plan.affected.is_empty());
+    assert!(no_grant(&read(&core, client, "kind-a").await));
+
+    run(&core, &window, request).await.unwrap();
+    let listed = core.mcp_clients().await.unwrap();
+    let given = McpGrant {
+        context: "kind-a".to_owned(),
+        namespaces: only(&["a", "b"]),
+        logs: false,
+        used: None,
+        holds: GrantHolds::Holds,
+    };
+    assert_eq!(listed[0].grants, [given]);
+    assert_eq!(
+        read(&core, client, "kind-a").await.kind,
+        ErrorKind::Unavailable
+    );
+
+    let plan = core
+        .command_plan(&window, grant(&id, "kind-b", Namespaces::All, true))
+        .await
+        .unwrap();
+    edit(
+        &core,
+        dir.path(),
+        &marked.replace("http://127.0.0.2:1", "http://127.0.0.4:1"),
+    )
+    .await;
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    let refused = core.command_execute(&window, execute, |_| true).await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::ActionClusterChanged);
+    assert_eq!(core.mcp_clients().await.unwrap()[0].grants.len(), 1);
+
+    let unknown = grant(
+        "0123456789abcdef0123456789abcdef",
+        "kind-a",
+        Namespaces::All,
+        false,
+    );
+    let refused = core.command_plan(&window, unknown).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::GrantsNoClient);
+    let unlisted = grant(&id, "kind-gone", Namespaces::All, false);
+    let refused = core.command_plan(&window, unlisted).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::ContextNotListed);
+    let none = grant(&id, "kind-a", only(&[]), false);
+    let refused = core.command_plan(&window, none).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InternalRequest);
 }

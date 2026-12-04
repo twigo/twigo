@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Environment, Gvr, HelmPart, IpcError, Mode, ObjectRef, PreviewId, ShellKind, ShellTarget,
-    SubscriptionId,
+    Environment, Gvr, HelmPart, IpcError, Mode, Namespaces, ObjectRef, PreviewId, ShellKind,
+    ShellTarget, SubscriptionId,
 };
 
 /// An object of a space, by its resource as discovery names it.
@@ -104,6 +104,15 @@ pub enum PlanRequest {
     /// Lets a `read-only` context through as `guarded` for 15 minutes.
     /// Refused under the admin's policy file.
     Unlock { context: String },
+    /// Lets an MCP client read a context: `namespaces`, and their pods' logs
+    /// where `logs` says, on the cluster the context reaches as it is
+    /// planned, in place of what it read there.
+    McpGrant {
+        client: String,
+        context: String,
+        namespaces: Namespaces,
+        logs: bool,
+    },
     /// Moves the person's protection file that cannot be read aside, where
     /// it is still there, and starts with no mode or type they set, so
     /// every context is what its locks say, or unmarked. Refused while the
