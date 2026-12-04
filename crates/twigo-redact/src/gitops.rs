@@ -1,17 +1,21 @@
 //! The Helm values that a GitOps controller's object holds, as an MCP
-//! client reads them: a Flux `HelmRelease`'s `spec.values`, and an Argo CD
+//! client reads them: a Flux `HelmRelease`'s `spec.values`, an Argo CD
 //! `Application`'s or `ApplicationSet`'s `helm` of each source, its status's
-//! copies included. The person's own editor shows them as stored.
+//! copies included, and the `spec.valuesContent` and `spec.set` of the
+//! `HelmChart` of k3s's and RKE2's helm-controller and the
+//! `spec.valuesContent` of its `HelmChartConfig`
+//! ([types.go](https://github.com/k3s-io/helm-controller/blob/v0.16.5/pkg/apis/helm.cattle.io/v1/types.go#L21-L65)).
+//! The person's own editor shows them as stored.
 
 use serde_json::{Map, Value};
 
 use super::{drop_last_applied, mask};
 
-/// Masks the Helm values `object` holds, where it is a Flux `HelmRelease`
-/// or an Argo CD `Application` or `ApplicationSet`, every string and number
-/// as a release's values are masked, and drops its last-applied
-/// annotation, which holds them again; how many values it masked. Any
-/// other object stays as it is.
+/// Masks the Helm values `object` holds, where it is a Flux `HelmRelease`,
+/// an Argo CD `Application` or `ApplicationSet`, or a helm-controller
+/// `HelmChart` or `HelmChartConfig`, every string and number as a release's
+/// values are masked, and drops its last-applied annotation, which holds
+/// them again; how many values it masked. Any other object stays as it is.
 pub(crate) fn mask_values(object: &mut Value) -> usize {
     let group = object["apiVersion"]
         .as_str()
@@ -22,9 +26,25 @@ pub(crate) fn mask_values(object: &mut Value) -> usize {
             .get_mut("spec")
             .map_or(0, |spec| leaves(&mut spec["values"])),
         (Some("argoproj.io"), Some("Application" | "ApplicationSet")) => sources(object),
+        (Some("helm.cattle.io"), Some("HelmChart")) => spec(object, &["valuesContent", "set"]),
+        (Some("helm.cattle.io"), Some("HelmChartConfig")) => spec(object, &["valuesContent"]),
         _ => return 0,
     };
     drop_last_applied(object);
+    masked
+}
+
+/// Masks each of `fields` of `object`'s `spec` that it holds.
+fn spec(object: &mut Value, fields: &[&str]) -> usize {
+    let Some(spec) = object.get_mut("spec") else {
+        return 0;
+    };
+    let mut masked = 0;
+    for field in fields {
+        if let Some(values) = spec.get_mut(*field) {
+            masked += leaves(values);
+        }
+    }
     masked
 }
 
@@ -156,9 +176,53 @@ mod tests {
     }
 
     #[test]
+    fn a_helm_chart_s_and_its_config_s_values_are_masked() {
+        let mut chart = json!({
+            "apiVersion": "helm.cattle.io/v1",
+            "kind": "HelmChart",
+            "metadata": { "name": "db", "annotations": { LAST_APPLIED: "{\"spec\":{\"set\":{\"password\":\"hunter22\"}}}" } },
+            "spec": {
+                "chart": "postgresql",
+                "repo": "https://charts.example.com",
+                "valuesContent": "password: hunter22\n",
+                "set": { "password": "hunter22", "replicas": 2 },
+                "bootstrap": false,
+            },
+        });
+        assert_eq!(mask_values(&mut chart), 3);
+        assert_eq!(
+            chart,
+            json!({
+                "apiVersion": "helm.cattle.io/v1",
+                "kind": "HelmChart",
+                "metadata": { "name": "db", "annotations": {} },
+                "spec": {
+                    "chart": "postgresql",
+                    "repo": "https://charts.example.com",
+                    "valuesContent": "<19 bytes>",
+                    "set": { "password": "<8 bytes>", "replicas": "<1 bytes>" },
+                    "bootstrap": false,
+                },
+            })
+        );
+        let mut config = json!({
+            "apiVersion": "helm.cattle.io/v1",
+            "kind": "HelmChartConfig",
+            "metadata": { "name": "rke2-ingress-nginx" },
+            "spec": { "valuesContent": "password: hunter22\n", "failurePolicy": "abort" },
+        });
+        assert_eq!(mask_values(&mut config), 1);
+        assert_eq!(
+            config["spec"],
+            json!({ "valuesContent": "<19 bytes>", "failurePolicy": "abort" })
+        );
+    }
+
+    #[test]
     fn values_of_any_other_object_stay_as_they_are() {
         for (api_version, kind) in [
             ("example.com/v1", "HelmRelease"),
+            ("example.com/v1", "HelmChart"),
             ("argoproj.io/v1alpha1", "AppProject"),
             ("v1", "ConfigMap"),
         ] {
@@ -166,7 +230,7 @@ mod tests {
                 "apiVersion": api_version,
                 "kind": kind,
                 "metadata": { "annotations": { LAST_APPLIED: "{}" } },
-                "spec": { "values": { "mode": "fast" }, "source": { "helm": { "values": "mode: fast" } } },
+                "spec": { "values": { "mode": "fast" }, "valuesContent": "mode: fast", "source": { "helm": { "values": "mode: fast" } } },
             });
             let mut shown = object.clone();
             assert_eq!(mask_values(&mut shown), 0);

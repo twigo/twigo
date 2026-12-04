@@ -90,6 +90,14 @@ impl Cluster {
                     vec![("applications", "Application", true)],
                 ),
                 (
+                    "helm.cattle.io",
+                    "v1",
+                    vec![
+                        ("helmcharts", "HelmChart", true),
+                        ("helmchartconfigs", "HelmChartConfig", true),
+                    ],
+                ),
+                (
                     "kwok.x-k8s.io",
                     "v1alpha1",
                     vec![("stages", "Stage", false)],
@@ -323,10 +331,10 @@ fn release(namespace: &str, name: &str, version: u32, status: &str) -> Value {
     })
 }
 
-/// A Flux `HelmRelease` and an Argo CD `Application` of `namespace`,
-/// each holding `value` in its Helm values and its last-applied
-/// annotation.
-fn gitops(namespace: &str, value: &str) -> [(&'static str, &'static str, Value); 2] {
+/// A Flux `HelmRelease`, an Argo CD `Application`, and a helm-controller
+/// `HelmChart` and `HelmChartConfig` of `namespace`, each holding `value`
+/// in its Helm values and its last-applied annotation.
+fn gitops(namespace: &str, value: &str) -> [(&'static str, &'static str, Value); 4] {
     let applied = |values: Value| json!({"spec": {"values": values}}).to_string();
     let flux = json!({
         "apiVersion": "helm.toolkit.fluxcd.io/v2",
@@ -365,9 +373,37 @@ fn gitops(namespace: &str, value: &str) -> [(&'static str, &'static str, Value);
         },
         "status": {"sync": {"comparedTo": {"source": {"helm": {"valuesObject": {"password": value}}}}}},
     });
+    let chart = json!({
+        "apiVersion": "helm.cattle.io/v1",
+        "kind": "HelmChart",
+        "metadata": {
+            "name": "db",
+            "namespace": namespace,
+            "uid": "db-chart-uid",
+            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+        },
+        "spec": {
+            "chart": "db",
+            "valuesContent": format!("password: {value}\n"),
+            "set": {"auth.password": value, "replicas": 2},
+        },
+    });
+    let config = json!({
+        "apiVersion": "helm.cattle.io/v1",
+        "kind": "HelmChartConfig",
+        "metadata": {
+            "name": "db",
+            "namespace": namespace,
+            "uid": "db-config-uid",
+            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+        },
+        "spec": {"valuesContent": format!("password: {value}\n")},
+    });
     [
         ("helm.toolkit.fluxcd.io", "helmreleases", flux),
         ("argoproj.io", "applications", argo),
+        ("helm.cattle.io", "helmcharts", chart),
+        ("helm.cattle.io", "helmchartconfigs", config),
     ]
 }
 
@@ -1141,7 +1177,7 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
 }
 
 #[tokio::test]
-async fn flux_and_argo_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
+async fn gitops_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
@@ -1181,17 +1217,37 @@ async fn flux_and_argo_helm_values_are_masked_in_what_an_agent_gets_and_describe
         argo.object["status"]["sync"]["comparedTo"]["source"]["helm"]["valuesObject"],
         json!({"password": "<8 bytes>"})
     );
-    let described = [
-        agent
-            .describe(describe("helmreleases", Some("a"), "db"))
-            .await
-            .unwrap(),
-        agent
-            .describe(describe("applications", Some("a"), "db"))
-            .await
-            .unwrap(),
-    ];
-    let text = serde_json::to_string(&(&flux, &argo, &described)).unwrap();
+    let chart = agent
+        .get(get("helmcharts", Some("a"), "db", &[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        chart.object["spec"],
+        json!({"chart": "db", "valuesContent": "<19 bytes>", "set": {"auth.password": "<8 bytes>", "replicas": "<1 bytes>"}})
+    );
+    let config = agent
+        .get(get("helmchartconfigs", Some("a"), "db", &[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        config.object["spec"],
+        json!({"valuesContent": "<19 bytes>"})
+    );
+    let mut described = Vec::new();
+    for kind in [
+        "helmreleases",
+        "applications",
+        "helmcharts",
+        "helmchartconfigs",
+    ] {
+        described.push(
+            agent
+                .describe(describe(kind, Some("a"), "db"))
+                .await
+                .unwrap(),
+        );
+    }
+    let text = serde_json::to_string(&(&flux, &argo, &chart, &config, &described)).unwrap();
     assert!(!text.contains("hunter22"), "{text}");
     assert!(
         serde_json::to_string(&described[0])
@@ -1218,8 +1274,12 @@ async fn flux_and_argo_helm_values_are_masked_in_what_an_agent_gets_and_describe
         [
             named("get", 2),
             named("get", 4),
+            named("get", 3),
+            named("get", 1),
             named("describe", 2),
-            named("describe", 4)
+            named("describe", 4),
+            named("describe", 3),
+            named("describe", 1),
         ]
     );
 }
@@ -1415,6 +1475,8 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
         ("releases.helm.sh", "web"),
         ("helmreleases", "db"),
         ("applications", "db"),
+        ("helmcharts", "db"),
+        ("helmchartconfigs", "db"),
     ] {
         let list = agent.list(list("kind-a", kind, &[])).await;
         let get = agent.get(get(kind, Some("a"), name, &[])).await;
