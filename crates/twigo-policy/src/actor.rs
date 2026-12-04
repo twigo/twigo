@@ -71,11 +71,14 @@ impl Actor {
     }
 
     /// What the mode does with the class, on a context nobody marked where
-    /// `unmarked`: reads, dry runs and reads of Secrets always pass, as both
-    /// actors read Secrets in any mode. A write or an exec passes only where
-    /// `approved` says the person allowed it: the UI's in every mode once a
-    /// plan they confirmed lists it, and then as the mode lets it; a
-    /// terminal's in `guarded` by an approval its request asked for.
+    /// `unmarked`. An MCP client only reads, and never a Secret's values, in
+    /// every mode: its reads and dry runs pass only where `granted` says a
+    /// grant of the person's covers them, and nothing approves the rest
+    /// (D15). For the others reads, dry runs and reads of Secrets always
+    /// pass, as both read Secrets in any mode, and a write or an exec passes
+    /// only where `approved` says the person allowed it: the UI's in every
+    /// mode once a plan they confirmed lists it, and then as the mode lets it;
+    /// a terminal's in `guarded` by an approval its request asked for.
     pub(crate) fn decide(
         self,
         class: RequestClass,
@@ -83,20 +86,22 @@ impl Actor {
         unmarked: bool,
         allow_port_forward: bool,
         approved: impl Fn() -> bool,
+        granted: impl Fn(ClientId) -> bool,
     ) -> Result<(), BlockReason> {
         use RequestClass::{DryRun, Exec, Forward, Read, SecretRead, Write};
-        match (class, mode) {
-            (Read | DryRun | SecretRead, _) => Ok(()),
-            (Write | Exec, _) if self == Actor::Ui && !approved() => Err(BlockReason::Unplanned),
-            (Write | Exec, _) if unmarked => Err(BlockReason::Unmarked),
-            (_, Mode::ReadWrite) | (Forward, Mode::Guarded) => Ok(()),
-            (Forward, Mode::ReadOnly) if allow_port_forward => Ok(()),
-            (Write | Exec, Mode::Guarded) => match self {
-                Actor::Ui => Ok(()),
-                Actor::Terminal | Actor::Mcp(_) if approved() => Ok(()),
-                Actor::Terminal | Actor::Mcp(_) => Err(BlockReason::NoApproval),
-            },
-            (_, Mode::ReadOnly) => Err(BlockReason::Mode),
+        match (self, class, mode) {
+            (Actor::Mcp(client), Read | DryRun, _) if granted(client) => Ok(()),
+            (Actor::Mcp(_), Read | DryRun, _) => Err(BlockReason::NoGrant),
+            (Actor::Mcp(_), Write | Exec | Forward | SecretRead, _) => Err(BlockReason::Agent),
+            (_, Read | DryRun | SecretRead, _) => Ok(()),
+            (Actor::Ui, Write | Exec, _) if !approved() => Err(BlockReason::Unplanned),
+            (_, Write | Exec, _) if unmarked => Err(BlockReason::Unmarked),
+            (_, _, Mode::ReadWrite) | (_, Forward, Mode::Guarded) => Ok(()),
+            (_, Forward, Mode::ReadOnly) if allow_port_forward => Ok(()),
+            (Actor::Ui, Write | Exec, Mode::Guarded) => Ok(()),
+            (Actor::Terminal, Write | Exec, Mode::Guarded) if approved() => Ok(()),
+            (Actor::Terminal, Write | Exec, Mode::Guarded) => Err(BlockReason::NoApproval),
+            (_, _, Mode::ReadOnly) => Err(BlockReason::Mode),
         }
     }
 }

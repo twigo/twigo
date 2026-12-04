@@ -667,6 +667,7 @@ impl Policy {
             access.source == ModeSource::Unmarked,
             self.file.allow_port_forward(),
             approved,
+            |_| false,
         );
         decided.map(|()| access.mode).map_err(|reason| {
             Box::new(Blocked {

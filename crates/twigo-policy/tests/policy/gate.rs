@@ -12,8 +12,8 @@ use jiff::{SignedDuration, Timestamp};
 use tower::{ServiceBuilder, ServiceExt};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
 use twigo_policy::{
-    Actor, Approval, Attributes, Audit, Connection, Gate, Metadata, Policy, PolicyFile, Protection,
-    Server, Steward,
+    Actor, Approval, Attributes, Audit, ClientId, Connection, Gate, Metadata, Policy, PolicyFile,
+    Protection, Server, Steward,
 };
 
 const PODS: &str = "/api/v1/namespaces/a/pods";
@@ -1220,6 +1220,97 @@ fn a_request_is_read_as_the_api_server_reads_it() {
         read(Method::GET, "/apis/apps/v1"),
         ("get".to_owned(), None, None, None, None)
     );
+}
+
+const CLIENT: &str = "0123456789abcdef0123456789abcdef";
+
+fn client() -> ClientId {
+    CLIENT.parse().unwrap()
+}
+
+#[tokio::test]
+async fn an_mcp_client_with_no_grant_sends_nothing_in_any_mode_whatever_approves_it() {
+    for row in table() {
+        let reason = match row.class {
+            RequestClass::Read | RequestClass::DryRun => BlockReason::NoGrant,
+            _ => BlockReason::Agent,
+        };
+        for column in COLUMNS {
+            let policy = column.policy();
+            let steward = Steward::of(&policy);
+            let mcp = policy.gate("c", Actor::Mcp(client()));
+            if let (Some(server), Some((group, version))) =
+                (row.served, Attributes::dry_run_group(&request(&row)))
+            {
+                mcp.keep(&group, &version, server);
+            }
+            let attributes = mcp.attributes(&request(&row));
+            assert_eq!(attributes.class, row.class, "{} in {column:?}", row.what);
+            let lasting = steward.lasting("c", false, false, Timestamp::now());
+            for (gate, approval, named) in [
+                (mcp.clone(), None, "alone"),
+                (
+                    steward.planned(&mcp, std::slice::from_ref(&attributes)),
+                    None,
+                    "in a plan that lists it",
+                ),
+                (
+                    mcp.clone(),
+                    Some(steward.once("c", &attributes)),
+                    "with its approval",
+                ),
+                (mcp.clone(), lasting, "with a lasting approval"),
+            ] {
+                let mut sent = request(&row);
+                if let Some(approval) = approval {
+                    sent.extensions_mut().insert(approval);
+                }
+                let got = through(&gate, sent).await;
+                let what = format!("{} {named} in {column:?}", row.what);
+                assert_eq!(got, (Block, 0, Some(reason)), "{what}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped_but_a_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let (policy, _) = Policy::new(
+        PolicyFile::default(),
+        |_| Some(Metadata::default()),
+        Protection::default(),
+        Audit::open(&path),
+    );
+    policy.set_mode("c", Some(Mode::ReadWrite)).unwrap();
+    let mcp = policy.gate("c", Actor::Mcp(client()));
+    for (method, uri) in [
+        (Method::GET, PODS),
+        (Method::POST, "/api/v1/namespaces/a/configmaps?dryRun=All"),
+        (Method::POST, "/api/v1/namespaces/a/configmaps"),
+    ] {
+        let sent = Request::builder().method(method).uri(uri).body(()).unwrap();
+        assert_eq!(through(&mcp, sent).await.0, Block, "{uri}");
+    }
+
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
+            line.as_object_mut().unwrap().remove("at");
+            line
+        })
+        .collect();
+    let line = |class: &str, blocked: &str| {
+        serde_json::json!({
+            "event": "request", "context": "c", "actor": "mcp", "client": CLIENT,
+            "verb": "create", "target": "configmaps in a", "class": class,
+            "mode": "read-write", "blocked": blocked,
+        })
+    };
+    assert_eq!(lines, [line("dryRun", "noGrant"), line("write", "agent")]);
 }
 
 /// The approvals a terminal's request may carry through the policy proxy,

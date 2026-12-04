@@ -165,6 +165,11 @@ pub enum BlockReason {
     /// A write or an exec of the UI that no plan a person confirmed lists:
     /// the UI sends one only as a command's plan runs.
     Unplanned,
+    /// A write, an exec, a forward or a read of a Secret's values by an
+    /// agent, which only reads through Twigo, and never those (D15).
+    Agent,
+    /// A read or a dry run of an agent that no grant of the person's covers.
+    NoGrant,
 }
 
 /// A request the gate stopped before it left the process.
@@ -206,6 +211,11 @@ impl fmt::Display for Blocked {
                 f,
                 "Twigo sends a write or an exec to {context} only from a command's plan, and none listed this"
             )?,
+            BlockReason::Agent => write!(
+                f,
+                "an agent only reads {context} through Twigo, and never a Secret's values"
+            )?,
+            BlockReason::NoGrant => write!(f, "no grant on {context} lets this agent read it")?,
         }
         write!(f, ", so Twigo did not send {verb} {target}")
     }
