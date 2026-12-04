@@ -34,13 +34,13 @@ Decided 2026-12-03 (ARCHITECTURE 2.3, 4.9).
   - Reads stop at 4 MiB a message, above the API server's 3 MiB body.
   - What the host writes waits in a queue of 64 MiB at most, and an overflow closes the connection rather than drop a frame.
   - A frame the host cannot read closes the connection with 1008.
-    The page shows the host's reason and says to reload the page; after any other close it says to start the command again.
+    The page shows the host's reason and says to reload the page; after any other close it says to reload the page and, if the host has stopped, to start the command again.
 - `pnpm --filter @twigo/desktop browser` runs Vite in its `browser` mode.
   Its plugin starts the host and hands the page the host's address through `virtual:twigo-host`, and the host stops with Vite, or by itself when its stdin, a pipe the plugin holds, closes, as it does when Vite is killed.
   The page is served on `http://127.0.0.1:1431` alone, and that is the one origin the host accepts.
   The token goes in the fragment of the page's URL, which the plugin prints and a browser never sends to a server, so nothing Vite serves holds it.
   A page opened without it says so and how to get the URL.
-  A page whose token the host refuses, a link copied before the command restarted, says that the host refused it and to open the URL the command prints.
+  A page whose socket never opens, as the host refuses its token or address or is not running, says that it could not connect and to open the URL the command prints, or to start the command if it is not running.
   Vite's server sends `Content-Security-Policy: frame-ancestors 'none'` on every response it serves, as the app's CSP does, so no site frames the page.
   A page in a browser outside that mode, or a production build, refuses to start.
 - Component tests script `createFake` of `@twigo/protocol/testing`.

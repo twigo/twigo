@@ -55,32 +55,33 @@ test("a page opened without a token says so and how to get the URL, and does not
   expect(shown()).toContain("pnpm --filter @twigo/desktop browser");
 });
 
-test("a host that closed a page on purpose gives its reason and says to reload the page", async () => {
+test("a host that refused a message of the page gives its reason and says to reload the page", async () => {
   createWorkbench.mockResolvedValue({ platform: "linux" });
   await import("./main");
   await showing("the workbench");
 
-  close({ code: 1008, reason: "the page fell behind", opened: true });
+  close({ code: 1008, reason: "a frame is not a command", opened: true });
 
-  await showing("the page fell behind");
+  await showing("a frame is not a command");
   expect(shown()).toContain("Reload the page");
-  expect(shown()).not.toContain("Start it again");
+  expect(shown()).not.toContain("start it again");
 });
 
-test("a host that went away says to start the command again and open the URL it prints", async () => {
+test("a close the page cannot classify says to reload the page and, if the host has stopped, to start the command again", async () => {
   createWorkbench.mockResolvedValue({ platform: "linux" });
   await import("./main");
   await showing("the workbench");
 
   close({ code: 1006, reason: "", opened: true });
 
-  await showing("Start it again with");
+  await showing(
+    "Reload the page, and if the host has stopped, start it again with",
+  );
   expect(shown()).toContain("pnpm --filter @twigo/desktop browser");
   expect(shown()).toContain("open the URL it prints");
-  expect(shown()).not.toContain("Reload the page");
 });
 
-test("a host that refused the page's token says so and to open the URL the command prints, and its failed calls do not replace that", async () => {
+test("a socket that never opened says what the page saw and to open the URL the command prints, and its failed calls do not replace that", async () => {
   let fail: (error: IpcError) => void = () => undefined;
   createWorkbench.mockReturnValue(
     new Promise((_, reject: (error: IpcError) => void) => {
@@ -93,15 +94,18 @@ test("a host that refused the page's token says so and to open the URL the comma
   });
 
   close({ code: 1006, reason: "", opened: false });
-  await showing("The development host refused this page");
+  await showing("The page could not connect to the development host");
   fail(new IpcError("internal.ipc", "The development host is not reachable."));
   await loaded;
   await new Promise((resolve) => setTimeout(resolve, 50));
 
-  expect(shown()).toContain("The development host refused this page");
+  expect(shown()).toContain(
+    "The page could not connect to the development host",
+  );
   expect(shown()).toContain("Open the URL the command prints");
   expect(shown()).not.toContain("not reachable");
   expect(shown()).not.toContain("Reload the page");
+  expect(shown()).not.toContain("copied");
 });
 
 test("a close while the page starts keeps its screen and does not give way to the failure of the calls it cancelled", async () => {

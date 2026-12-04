@@ -30,7 +30,11 @@ document.documentElement.dataset.platform = platformOf(navigator.userAgent);
 const HOW_TO_START =
   "TWIGO_KUBECONFIG=<a kind kubeconfig> pnpm --filter @twigo/desktop browser";
 
-/** The code the host closes a page with on purpose (WebSocket "policy violation"): a page that fell behind, a message it refuses. */
+/**
+ * The code the host closes a page with when it refuses a message the page sent (WebSocket "policy violation"),
+ * after which the host runs on. A page that fell behind is closed with it too, but the close frame waits
+ * behind the bytes the page is not reading, so the page may see 1006, which says no more than a host that stopped.
+ */
 const HOST_REFUSED = 1008;
 
 const hosted =
@@ -38,11 +42,11 @@ const hosted =
 
 function hostClosed({ code, reason, opened }: SocketClose) {
   if (!opened)
-    return `The development host refused this page, or is not running: a link copied before the command restarted carries a token that the new run does not accept. Open the URL the command prints, or start it with ${HOW_TO_START}.`;
+    return `The page could not connect to the development host, which refused it or is not running. Open the URL the command prints, exactly as it prints it, or start the command with ${HOW_TO_START} if it is not running.`;
   const why = reason === "" ? "" : `: ${reason}`;
   return code === HOST_REFUSED
     ? `The development host closed this page${why}. Reload the page.`
-    : `The development host closed${why}. Start it again with ${HOW_TO_START} and open the URL it prints.`;
+    : `The development host closed${why}. Reload the page, and if the host has stopped, start it again with ${HOW_TO_START} and open the URL it prints.`;
 }
 
 async function hostedBackend(

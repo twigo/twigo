@@ -53,8 +53,8 @@ The commands that follow run in another shell, which starts with `. $TWIGO_BENCH
   The trust file lives in the run's directory, which the host removes at its end.
 - **Vite does not reload the page** when an editor or a terminal first opens: with `apps/desktop/node_modules/.vite` removed, the page loaded once through a Deployment's YAML editor and a terminal, and Vite logged no `optimized dependencies changed` (2026-12-04).
 - **A page without the host's token** says `Twigo could not start`, `This page was opened without the development host's token, which the URL carries after its #`, and `internal.ipc`.
-  A page with a wrong token, or one opened at `http://localhost:1431` while the host takes the origin `http://127.0.0.1:1431` (its `Origin` is not the page's, `gate.rs`), says `The development host refused this page, or is not running: …` and `window.gone`; the console logs a handshake that failed with `403`.
-  A page the host ends, by SIGTERM to its process, says `The development host closed. Start it again with … and open the URL it prints.` and `window.gone` (2026-12-04, Chromium).
+  A page with a wrong token, or one opened at `http://localhost:1431` while the host takes the origin `http://127.0.0.1:1431` (its `Origin` is not the page's, `gate.rs`), says `The page could not connect to the development host, which refused it or is not running. …` and `window.gone`; the console logs a handshake that failed with `403`.
+  A page the host ends, by SIGTERM to its process, says `The development host closed. Reload the page, and if the host has stopped, start it again with … and open the URL it prints.` and `window.gone` (2026-12-04, Chromium).
 - **Both themes** are the OS's setting in Chrome and `colorScheme` in Playwright.
 - **Undo** is the last line of a recipe.
   The cluster is left as the base once it has run.
@@ -458,8 +458,7 @@ Cargo builds the host with the feature before it starts.
 Every list ends on `Twigo hit an internal error`, `This view stopped.`, `internal.panic`, `Reopen` and `Report…`; the home's counts say the same, and the status bar says `Error`.
 Other item names (`pod shell`, `forward`, `log stream`, `hub upstream`, `plan run`) were not run.
 A duty that panics (`TWIGO_PANIC="unlock expiry"`) ends in the fatal path, which the app shows as a sheet on its window: the host has none, so it prints `twigo-devhost cannot go on: unlock expiry cannot go on` and exits with 1 within 2 s of its start, while Vite goes on serving.
-The page says `Twigo could not start`, `The development host refused this page, or is not running: …` and `window.gone`, and the console logs a WebSocket that was refused (2026-12-04, Chromium).
-The text there blames a link copied before a restart, which is not what happened: the host is gone.
+The page says `Twigo could not start`, `The page could not connect to the development host, which refused it or is not running. …` and `window.gone`, and the console logs a WebSocket that was refused (2026-12-04, Chromium).
 The dialog itself is not reached.
 
 ## A keyboard layout

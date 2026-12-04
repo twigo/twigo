@@ -303,8 +303,8 @@ The wire is text frames of JSON, but for a terminal's output:
 - a frame the host cannot read, a binary one, one over 4 MiB, one that is not UTF-8 or not a command, or one whose id is not above the last, closes the connection with 1008 and why.
 
 The socket backend passes a close's code and reason to the page, and whether the socket had opened.
-A socket that never opened is a host that refused the page's token, as one does for a link copied before the command restarted, or one that is not running, and the page says so and to open the URL the command prints.
-After a 1008 the page shows the host's reason and says to reload it, since the host still runs; after any other close it says to start the command again and open the URL it prints, and a close while the page starts keeps that screen.
+A socket that never opened is a host that refused the page, for a token or an address that is not the run's, or one that is not running, which a browser cannot tell apart, so the page says that it could not connect and to open the URL the command prints, or to start the command if it is not running.
+After a 1008, which the host sends for a message it refuses, the page shows the host's reason and says to reload it, since the host still runs; after any other close it says to reload the page and, if the host has stopped, to start the command again and open the URL it prints, since the close frame of a page that fell behind waits behind the bytes the page is not reading, and the page may see 1006 for it; a close while the page starts keeps that screen.
 
 Commands run in the order they came on a thread of the connection's own, outside tokio's runtime as the app's run on the main thread, so a handler that answers now and calls `tokio::spawn` panics in the browser mode as it does in the app; the answers of those that answer later are awaited on tasks of their own, and a command that panics as it answers now takes the fatal path, as in the app.
 One writer per connection drains a queue of 64 MiB, which every sink pushes to without waiting.
