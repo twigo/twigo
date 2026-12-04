@@ -483,6 +483,7 @@ A seed that is missing, or holds a symbolic link or anything but files and direc
 The seed must not change while the host copies it: an entry is checked by the type its directory listed, so a link put in its place after that is followed.
 A file the host cannot read cannot be copied, so a recipe makes an unreadable file by text that does not read, or by a directory in its place, which the core cannot read as a file (`is a directory`).
 Each recipe makes its seed under `$TWIGO_BENCH_DIR/seeds`, and its undo removes it.
+The command runs in the shell that holds only `env.sh`, which has no `seed`, so a recipe's start line names the seed's path in full.
 The recipes of this section were run on 2026-12-04 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, driven by Playwright 1.65.2 (`channel: "chromium"`); each time the seed was as it was after the run, and the host's directory was gone.
 
 ### The admin's policy file
@@ -508,7 +509,7 @@ EOF
 for c in ro guarded proxied direct; do w config set-context kind-policy-$c --cluster=$base --user=$base; done
 ```
 
-Stop the command and start it again as `TWIGO_DEVHOST_SEED=$seed pnpm --filter @twigo/desktop browser`.
+Stop the command and start it again as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/policy pnpm --filter @twigo/desktop browser`.
 Open each space.
 The chip says `Read-only`, `Guarded`, `Read-write` and `Read-write`, and `$base` stays `Not marked`.
 The chip's popover shows the mode as a word, with no choice, and says `kind-policy-ro in <the run's directory>/policy.json sets this. Twigo cannot change or unlock it.`; a person's choice cannot set a context aside from it.
@@ -540,7 +541,7 @@ echo '{"contexts": {"kind-*": "readonly"}}' > $seed/policy.json
 ```
 
 The same seed with `printf '{"contexts": {\n' > $seed/policy.json` is a file that ends too early, and with `rm $seed/policy.json; mkdir $seed/policy.json` a directory in its place.
-Start the command with the seed and open any space.
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/policy-unreadable pnpm --filter @twigo/desktop browser` and open any space.
 The chip says `Read-only` on every context, `$base` included, and its popover has no choice and no unlock, only `<the run's directory>/policy.json cannot be read (<why>), so every context is read-only until an admin fixes it and Twigo restarts.`
 The why is `it says something the policy file does not at line 1, column 34` for the first file, `it ends too early at line 2, column 0` for the second and `is a directory` for the third; it names no word of the file.
 A forward on `web` says `web:web is not forwarded: <the context> is read-only because <the run's directory>/policy.json cannot be read, so Twigo did not send get pods/web/portforward in twigo-smoke` with `policy.blocked`, and a terminal's `$KUBECONFIG` is the proxy's.
@@ -557,7 +558,7 @@ mkdir -p $seed/data
 echo '{{{' > $seed/data/protection.json
 ```
 
-Start the command with the seed.
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/protection-unreadable pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `Twigo could not read protection.json, which holds the modes and types you set, so every context an admin's policy file sets no mode for is read-only until you start over, which moves that file aside, or restore it and restart Twigo`, `protection.unreadable`, `Start Over…`, `Reveal Log File` and `Report…`.
 The chip of `$base` says `Read-only`; its popover shows Mode and Type as words and says `<the run's directory>/data/protection.json, which holds the modes and types you set, cannot be read (it is not JSON at line 1, column 2), so every context an admin's policy file sets no mode for is read-only until you start over, which moves it aside, or restore it and restart Twigo.`, with a `Start Over…` button.
 `{"version": 2, "modes": {}, "environments": {}}` in the file gives `it is of a version this Twigo does not know`, and a directory in its place `is a directory`.
@@ -574,6 +575,7 @@ mkdir -p $seed/data
 echo '{{{' > $seed/data/state.json
 ```
 
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/state-unreadable pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `Twigo could not read its saved state, so it started without it: your spaces and your forwards are gone`, `state.set-aside`, `Reveal Log File` and `Report…`.
 The run's `data` holds `state.json.unreadable` beside a new `state.json`.
 Undo: `rm -r $seed`.
@@ -587,6 +589,7 @@ seed=$TWIGO_BENCH_DIR/seeds/audit-unopenable
 mkdir -p $seed/data/audit.jsonl
 ```
 
+Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/audit-unopenable pnpm --filter @twigo/desktop browser`.
 The page opens with a notification: `The audit log could not be opened, so Twigo records none of what it sends to a cluster`, `audit.off`, `Reveal Log File` and `Report…`.
 Undo: `rm -r $seed`.
 
