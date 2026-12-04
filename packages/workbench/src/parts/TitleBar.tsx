@@ -240,13 +240,7 @@ const searchLabel = (space: Space | undefined) =>
 function useSearchKeys() {
   const { keybindings } = useWorkbench();
   useChanges(keybindings.changes);
-  const binding = keybindings.primary("workbench.action.quickOpen");
-  return (
-    binding && {
-      label: keybindings.label(binding.presses),
-      shortcut: keybindings.shortcut(binding.presses),
-    }
-  );
+  return keybindings.keysOf("workbench.action.quickOpen");
 }
 
 function SearchFace({
