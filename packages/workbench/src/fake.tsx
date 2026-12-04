@@ -9,6 +9,7 @@ import {
   wire,
   type FakeBackend,
 } from "@twigo/protocol/testing";
+import type { AgentVariants } from "./agents/variants";
 import { registerCore } from "./core";
 import type { Platform } from "./keybindings/chord";
 import { Workbench } from "./services";
@@ -67,6 +68,7 @@ export function stored(fake: FakeBackend): StateSnapshot {
 export async function testWorkbench(
   fake: FakeBackend = createFake(),
   platform: Platform = "mac",
+  agentVariants?: AgentVariants,
 ): Promise<Workbench> {
   const state = await StateStore.load(fake, () => undefined);
   const workbench = new Workbench(
@@ -75,6 +77,7 @@ export async function testWorkbench(
     { id: "us", keys: {} },
     state,
     createFrames(),
+    agentVariants,
   );
   registerCore(workbench);
   await act(() =>

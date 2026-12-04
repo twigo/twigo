@@ -21,7 +21,7 @@ The owner plans to share links to what Twigo shows, and a link has to be recogni
 - **A list without `ns` follows the scope of the space it opens in.**
   So a list's or a Helm list's rest with no `ns` is not the same view in another space, the one shareable kind whose rest's meaning depends on the space.
   A shared link will carry the sender's scope in `ns`, which the table's Shared column marks.
-- **An address of no space has an empty authority**, and its first segment is a fixed list the workbench owns: the app's pages `settings`, `keybindings` and `extension` (`twigo:///extension/<id>`; none is built), and `share`.
+- **An address of no space has an empty authority**, and its first segment is a fixed list the workbench owns: the app's pages `agents`, `settings`, `keybindings` and `extension` (`twigo:///extension/<id>`; only `agents` is built), and `share`.
   No kind is named `share` or as a page, and `twigo:///<kind>/…` of any other kind does not parse.
 - **A shared link is `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>`.**
   Its rest is a space-bound kind's `<kind>/<rest>`, a list's with the sender's scope written into `ns`, with the kind's own query first; the cluster is the API server where a space stood, and the context is a hint.

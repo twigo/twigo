@@ -5,6 +5,7 @@ import { testWorkbench, threeSpaces } from "../fake";
 import { ConfirmHost } from "../operations/ConfirmHost";
 import { inWorkbench } from "../testing";
 import { AgentsHost } from "./AgentsHost";
+import type { AgentVariants } from "./variants";
 
 export function grant(
   context: string,
@@ -31,11 +32,12 @@ export function client(
 export async function withAgents(
   clients: readonly McpClient[],
   fake: FakeBackend = createFake(),
+  variants?: AgentVariants,
 ) {
   threeSpaces(fake);
   fake.reply("mcp_clients", [...clients]);
-  const workbench = await testWorkbench(fake);
-  await act(() => workbench.agents.refresh());
+  const workbench = await testWorkbench(fake, "mac", variants);
+  await act(() => workbench.agents.watch());
   render(
     <>
       <AgentsHost />

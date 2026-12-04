@@ -1147,7 +1147,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
 | `manifest/<n>`                                                                                               | New manifest of a space, numbered within it; its first Apply asks for the target context, fills the one namespace it shows and, once applied, opens the object it made | no             |
 
 - **Addresses of no space.**
-  An address of no space has an empty authority, and its first segment is one of the workbench's own: the app's pages, `twigo:///settings`, `twigo:///keybindings` and `twigo:///extension/<id>`, which are later (the settings UI, the keybindings UI and extension details; no editor opens them yet), and `share`.
+  An address of no space has an empty authority, and its first segment is one of the workbench's own: the app's pages, `twigo:///agents`, which lists the MCP clients and their grants, and `twigo:///settings`, `twigo:///keybindings` and `twigo:///extension/<id>`, which are later (the settings UI, the keybindings UI and extension details; no editor opens them yet), and `share`.
   No kind is named `share`.
 - **A rest never depends on the space.**
   A diff's editors are full addresses of their own, so the space is in the authority and nowhere else, and a kind's `<kind>/<rest>` is what it is wherever the address is read.

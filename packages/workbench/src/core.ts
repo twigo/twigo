@@ -17,6 +17,7 @@ import {
   SHOW_SHELL_ENVIRONMENT,
 } from "./parts/shellEnvironmentIds";
 import { useCredentialEntries } from "./parts/credentials/credentialEntries";
+import { registerAgents } from "./agents/register";
 import { registerListCommands } from "./lists/commands";
 import { registerSpaceColor } from "./spaces/colorCommand";
 import { registerContextModes } from "./spaces/modeCommands";
@@ -346,6 +347,7 @@ export function registerCore(workbench: Workbench): void {
   registerContextModes(workbench);
   registerQuickInputCommands(workbench, rules);
   registerReportCommands(workbench);
+  registerAgents(workbench);
   keybindings.register("core", rules);
 
   const menubar: readonly [MenuId, string, readonly string[]][] = [

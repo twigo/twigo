@@ -12,7 +12,12 @@
  */
 
 /** The pages of the app itself, which are bound to no space. */
-export const PAGES = ["settings", "keybindings", "extension"] as const;
+export const PAGES = [
+  "settings",
+  "keybindings",
+  "extension",
+  "agents",
+] as const;
 
 export type Page = (typeof PAGES)[number];
 
@@ -72,6 +77,13 @@ export function formatAddress({ space, kind, rest, shared }: Address): string {
   const search = query.toString();
   const authority = space === undefined ? "" : encodeURIComponent(space);
   return `${PREFIX}${authority}/${path}${search ? `?${search}` : ""}`;
+}
+
+export function pageAddress(kind: Page): string {
+  return formatAddress({
+    kind,
+    rest: { path: [], query: new URLSearchParams() },
+  });
 }
 
 export function parseAddress(text: string): Address | undefined {

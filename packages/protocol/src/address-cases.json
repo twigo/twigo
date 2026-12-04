@@ -262,6 +262,13 @@
       "fields": null
     },
     {
+      "name": "the agents page is bound to no space",
+      "address": "twigo:///agents",
+      "space": null,
+      "kind": "agents",
+      "fields": null
+    },
+    {
       "name": "an extension's page names the extension in its rest",
       "address": "twigo:///extension/acme.tools",
       "space": null,

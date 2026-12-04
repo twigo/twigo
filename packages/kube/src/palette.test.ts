@@ -115,6 +115,9 @@ test("every registered command appears in the palette", async () => {
         id !== "k8s.logs.open" &&
         id !== "k8s.shell.open" &&
         id !== "workbench.action.startOverProtection" &&
+        id !== "workbench.action.grantAgent" &&
+        id !== "workbench.action.withdrawAgentGrant" &&
+        id !== "workbench.action.forgetAgent" &&
         (!/^helm\.revisions?\./.test(id) ||
           id === "helm.revisions.clearMarks") &&
         (!id.startsWith("k8s.forward.") || id === "k8s.forward.stopAll"),

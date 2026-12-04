@@ -1,4 +1,4 @@
-import type { Namespaces } from "@twigo/protocol";
+import type { GrantHolds, Namespaces } from "@twigo/protocol";
 
 function namespacesWords(namespaces: Namespaces): string {
   if (namespaces === "all") return "every namespace";
@@ -15,5 +15,31 @@ export function grantLine(
   namespaces: Namespaces,
   logs: boolean,
 ): string {
-  return `${label} reads ${context}: ${namespacesWords(namespaces)}, ${logs ? "with the pods' logs" : "without logs"}; it never changes anything, and never reads a Secret's values.`;
+  return `${label} reads ${context}: ${scopeLine(namespaces, logs)}; it never changes anything, and never reads a Secret's values.`;
+}
+
+export function when(ms: number): string {
+  return new Date(ms).toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function scopeLine(namespaces: Namespaces, logs: boolean): string {
+  return `${namespacesWords(namespaces)}, ${logs ? "with the pods' logs" : "without logs"}`;
+}
+
+export function grantState(holds: GrantHolds): string | undefined {
+  if (holds === "moved") return "The context moved";
+  return holds === "gone" ? "The context is gone" : undefined;
+}
+
+export function unreadableLine(problem: string): string {
+  return `${problem.replace(/[.\s]+$/, "")}. Every change is refused until Twigo starts again with a file it can read.`;
+}
+
+export function namespacesCell(namespaces: Namespaces): string {
+  return namespaces === "all" ? "Every namespace" : namespaces.only.join(", ");
 }
