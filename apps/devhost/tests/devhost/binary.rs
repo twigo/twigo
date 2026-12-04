@@ -62,14 +62,6 @@ impl Running {
         Self(command.spawn().unwrap())
     }
 
-    fn with_agents_home(dir: &Path, home: &Path) -> Self {
-        let mut command = Self::command(dir);
-        command
-            .env("HOME", home)
-            .env("XDG_RUNTIME_DIR", home.join("run"));
-        Self(command.spawn().unwrap())
-    }
-
     fn command(dir: &Path) -> Command {
         for made in ["home", "home/.kube", "tmp"] {
             std::fs::create_dir(dir.join(made)).unwrap();
@@ -84,7 +76,6 @@ impl Running {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", dir.join("home"))
             .env("TMPDIR", dir.join("tmp"))
-            .env("XDG_RUNTIME_DIR", dir.join("run"))
             .env("TWIGO_KUBECONFIG", dir.join("kubeconfig"))
             .env("TWIGO_DEVHOST_TOKEN", TOKEN)
             .env("TWIGO_DEVHOST_ORIGIN", ORIGIN)
@@ -297,12 +288,11 @@ impl Drop for Shim {
 }
 
 impl Shim {
-    fn start(words: &[String], home: &Path) -> Self {
+    fn start(words: &[String], socket: &Path) -> Self {
         let child = Command::new(&words[0])
             .args(&words[1..])
             .env_clear()
-            .env("HOME", home)
-            .env("XDG_RUNTIME_DIR", home.join("run"))
+            .env("TWIGO_DEVHOST_MCP", socket)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -331,18 +321,15 @@ impl Shim {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_snippet_it_gives_for_claude_code_runs_a_shim_that_reaches_the_host() {
     let dir = tempfile::tempdir().unwrap();
-    let home = tempfile::Builder::new()
+    let agents = tempfile::Builder::new()
         .prefix("tw")
         .tempdir_in("/tmp")
         .unwrap();
-    let mut host = Running::with_agents_home(dir.path(), home.path());
+    let socket = agents.path().join("run").join("mcp.sock");
+    let mut host = Running::serving_mcp(dir.path(), &socket);
     let (address, _stdout) = host.listening().await;
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !walkdir::WalkDir::new(home.path())
-        .into_iter()
-        .filter_map(Result::ok)
-        .any(|entry| entry.file_name() == "mcp.sock")
-    {
+    while !socket.exists() {
         assert!(
             Instant::now() < deadline,
             "the socket is served within 20 s"
@@ -367,9 +354,8 @@ async fn a_snippet_it_gives_for_claude_code_runs_a_shim_that_reaches_the_host() 
         std::fs::canonicalize(BINARY).unwrap().to_str().unwrap()
     );
 
-    let home = home.path().to_owned();
     let (initialized, called) = tokio::task::spawn_blocking(move || {
-        let mut shim = Shim::start(&words[launch..], &home);
+        let mut shim = Shim::start(&words[launch..], &socket);
         let initialized = shim.ask(
             &[
                 r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
