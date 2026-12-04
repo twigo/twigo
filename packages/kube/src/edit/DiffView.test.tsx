@@ -8,6 +8,14 @@ interface FakeDiff {
   restored: unknown;
 }
 
+interface FakeViewModel {
+  compares: {
+    original: { getValue(): string };
+    modified: { getValue(): string };
+  };
+  dispose(): void;
+}
+
 interface Options {
   hideUnchangedRegions?: { enabled?: boolean };
   originalAriaLabel?: string;
@@ -21,6 +29,8 @@ const fake = vi.hoisted(() => ({
   content: 0,
   listeners: new Set<() => void>(),
   disposed: [] as string[],
+  viewModels: [] as FakeViewModel[],
+  given: [] as unknown[],
 }));
 
 vi.mock("./monaco", () => ({
@@ -37,10 +47,15 @@ vi.mock("./monaco", () => ({
       const view = {
         disposed: false,
         restored: undefined as unknown,
-        createViewModel: () => ({
-          dispose: () => fake.disposed.push("view model"),
-        }),
-        setModel: () => undefined,
+        createViewModel: (compares: FakeViewModel["compares"]) => {
+          const viewModel = {
+            compares,
+            dispose: () => fake.disposed.push("view model"),
+          };
+          fake.viewModels.push(viewModel);
+          return viewModel;
+        },
+        setModel: (model: unknown) => fake.given.push(model),
         saveViewState: () => "where it was",
         restoreViewState(state: unknown) {
           this.restored = state;
@@ -72,6 +87,8 @@ afterEach(() => {
   fake.listeners.clear();
   fake.content = 0;
   fake.disposed.length = 0;
+  fake.viewModels.length = 0;
+  fake.given.length = 0;
 });
 
 const SIDES = { originalLabel: "Before", modifiedLabel: "After" };
@@ -90,6 +107,16 @@ test("a diff not on screen has no view, and shown again it is where it was", () 
   view.rerender(shown(true));
   expect(fake.views).toHaveLength(2);
   expect(fake.views[1]?.restored).toBe("where it was");
+});
+
+test("a diff's editor is given the view model made for its texts, not the texts", () => {
+  render(<DiffView {...SIDES} original="a: 1" modified="a: 2" />);
+  const [viewModel] = fake.viewModels;
+  expect(fake.viewModels).toHaveLength(1);
+  expect(fake.given).toHaveLength(1);
+  expect(fake.given[0]).toBe(viewModel);
+  expect(viewModel?.compares.original.getValue()).toBe("a: 1");
+  expect(viewModel?.compares.modified.getValue()).toBe("a: 2");
 });
 
 test("a diff's view model goes with its editor, before the texts it compares", () => {
