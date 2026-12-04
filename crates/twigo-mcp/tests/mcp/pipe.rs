@@ -6,7 +6,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 use tokio::time::Instant;
-use twigo_mcp::{ClientText, ShimError, listen, run};
+use twigo_mcp::{ClientText, listen, run};
 
 pub(crate) fn socket() -> (TempDir, PathBuf) {
     let home = tempfile::Builder::new().prefix("tw").tempdir().unwrap();
@@ -38,8 +38,8 @@ async fn the_app_gets_the_client_and_bytes_go_both_ways_unchanged() {
     let mut listener = listen(&path).await.unwrap();
     let (mut agent_out, shim_in) = duplex(4096);
     let (shim_out, mut agent_in) = duplex(4096);
-    let request = bytes(1, 300_000);
-    let answer = bytes(7, 300_000);
+    let request = [bytes(1, 300_000), b"\n".to_vec()].concat();
+    let answer = [bytes(7, 300_000), b"\n".to_vec()].concat();
 
     let shim = run(&path, &client, shim_in, shim_out);
     let agent_writes = async {
@@ -62,9 +62,9 @@ async fn the_app_gets_the_client_and_bytes_go_both_ways_unchanged() {
         };
         let writes = async {
             write.write_all(&answer).await.unwrap();
-            write.shutdown().await.unwrap();
         };
         let (got, ()) = tokio::join!(reads, writes);
+        write.shutdown().await.unwrap();
         got
     };
 
@@ -138,19 +138,31 @@ async fn the_shim_stops_a_second_after_its_input_closed_on_an_app_that_stays_sil
     );
 }
 
-#[tokio::test]
-async fn an_app_that_closes_first_ends_the_shim_with_an_error() {
+#[tokio::test(start_paused = true)]
+async fn an_app_that_stays_silent_after_the_input_closed_is_not_answered_for() {
     let (_home, path) = socket();
     let client = known();
     let mut listener = listen(&path).await.unwrap();
-    let (_agent_out, shim_in) = duplex(4096);
-    let (shim_out, _agent_in) = duplex(4096);
+    let (mut agent_out, shim_in) = duplex(4096);
+    let (shim_out, mut agent_in) = duplex(4096);
 
     let shim = run(&path, &client, shim_in, shim_out);
+    let agent = async {
+        agent_out
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\"}\n")
+            .await
+            .unwrap();
+        agent_out.shutdown().await.unwrap();
+    };
     let app = async {
-        drop(listener.accept().await.unwrap());
+        let connection = listener.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        drop(connection);
     };
 
-    let (shim, ()) = bounded(async { tokio::join!(shim, app) }).await;
-    assert!(matches!(shim, Err(ShimError::Closed)));
+    let (shim, (), ()) = bounded(async { tokio::join!(shim, agent, app) }).await;
+    shim.unwrap();
+    let mut got = Vec::new();
+    agent_in.read_to_end(&mut got).await.unwrap();
+    assert_eq!(got, b"");
 }

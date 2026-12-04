@@ -3,14 +3,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use nix::unistd::Uid;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, copy};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::runtime::Builder;
 use tokio::time::timeout;
 
 use crate::away::{self, Handover};
 use crate::client::ClientText;
 use crate::preamble;
+use crate::said::Said;
 
 /// How long the shim waits for the app to answer what was in flight once the
 /// agent's input has closed.
@@ -23,8 +25,8 @@ pub enum ShimError {
     Connect(io::Error),
     #[error("the MCP socket is served by another user's process")]
     Foreign,
-    #[error("Twigo closed the connection")]
-    Closed,
+    #[error("the server that answers while Twigo is not running ended")]
+    Away,
     #[error("the connection to Twigo failed: {0}")]
     Io(io::Error),
 }
@@ -47,9 +49,11 @@ pub fn pipe_stdio(path: &Path, client: &ClientText) -> Result<(), ShimError> {
 
 /// Pipes `input` to the app's MCP socket at `path`, and the app's bytes to
 /// `output`, until `input` ends and the app has answered what was in flight,
-/// or one second after. While no app serves the socket it answers the
-/// agent's requests itself, and takes the first of them that finds the app
-/// served to it, which hears the client's handshake again first.
+/// or one second after. Both go by lines, as MCP's stdio does. While no app
+/// serves the socket it answers the agent's requests itself, and takes the
+/// first of them that finds the app served to it, which hears the client's
+/// handshake again first. An app that closes first leaves the agent with the
+/// shim's own answers, among them to each request the app had not answered.
 pub async fn run(
     path: &Path,
     client: &ClientText,
@@ -67,63 +71,180 @@ async fn pipe(
     mut output: impl AsyncWrite + Unpin,
 ) -> Result<(), ShimError> {
     let mut input = BufReader::new(input);
-    let handover = match reach(path, user).await? {
-        Some(stream) => Handover::of(stream),
-        None => match away::answer(path, user, &mut input, &mut output).await? {
-            Some(handover) => handover,
-            None => return Ok(()),
-        },
-    };
-    join(client, handover, input, output).await
+    let mut line = Vec::new();
+    let mut said = Said::default();
+    let mut found = reach(path, user).await?;
+    loop {
+        let handover = match found.take() {
+            Some(stream) => Handover::of(stream),
+            None => {
+                match away::answer(path, user, &mut said, &mut input, &mut line, &mut output)
+                    .await?
+                {
+                    Some(handover) => handover,
+                    None => return Ok(()),
+                }
+            }
+        };
+        match join(
+            client,
+            handover,
+            &mut said,
+            &mut input,
+            &mut line,
+            &mut output,
+        )
+        .await?
+        {
+            Ended::Input => return Ok(()),
+            Ended::App => {}
+        }
+    }
 }
 
-/// Names `client` to the app, tells it what it missed, then copies `input` to
-/// the app and the app's bytes to `output`.
+/// What ended a stay with an app.
+enum Ended {
+    /// The agent closed its input and the app answered or fell silent.
+    Input,
+    /// The app closed first, or with requests unanswered.
+    App,
+}
+
+/// Why an exchange with the app stops short: the app went, or the shim failed.
+enum Stop {
+    Gone,
+    Failed(ShimError),
+}
+
+impl From<io::Error> for Stop {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::NotConnected
+            | io::ErrorKind::UnexpectedEof => Self::Gone,
+            _ => Self::Failed(ShimError::Io(error)),
+        }
+    }
+}
+
+impl From<ShimError> for Stop {
+    fn from(error: ShimError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// Names `client` to the app, tells it what it missed, then passes the
+/// agent's lines to the app and the app's to the agent, until either side
+/// ends.
 async fn join(
     client: &ClientText,
     handover: Handover,
-    mut input: impl AsyncRead + Unpin,
-    mut output: impl AsyncWrite + Unpin,
-) -> Result<(), ShimError> {
+    said: &mut Said,
+    input: &mut BufReader<impl AsyncRead + Unpin>,
+    line: &mut Vec<u8>,
+    output: &mut (impl AsyncWrite + Unpin),
+) -> Result<Ended, ShimError> {
+    match exchange(client, handover, said, input, line, output).await {
+        Ok(ended) => Ok(ended),
+        Err(Stop::Gone) => Ok(Ended::App),
+        Err(Stop::Failed(error)) => Err(error),
+    }
+}
+
+async fn exchange(
+    client: &ClientText,
+    handover: Handover,
+    said: &mut Said,
+    input: &mut BufReader<impl AsyncRead + Unpin>,
+    line: &mut Vec<u8>,
+    output: &mut (impl AsyncWrite + Unpin),
+) -> Result<Ended, Stop> {
     let (from_app, mut to_app) = handover.stream.into_split();
     let mut from_app = BufReader::new(from_app);
-    to_app
-        .write_all(preamble::line(client).as_bytes())
-        .await
-        .map_err(sent)?;
-    if let Some(initialize) = &handover.initialize {
-        to_app.write_all(initialize).await.map_err(sent)?;
-        let answered = from_app
-            .read_until(b'\n', &mut Vec::new())
-            .await
-            .map_err(ShimError::Io)?;
-        if answered == 0 {
-            return Err(ShimError::Closed);
-        }
-        if let Some(initialized) = &handover.initialized {
-            to_app.write_all(initialized).await.map_err(sent)?;
-        }
-    }
-    to_app.write_all(&handover.request).await.map_err(sent)?;
-    let up = async {
-        copy(&mut input, &mut to_app).await?;
-        to_app.shutdown().await
-    };
-    let down = copy(&mut from_app, &mut output);
-    tokio::pin!(up, down);
-    tokio::select! {
-        ended = &mut down => {
-            ended.map_err(ShimError::Io)?;
-            Err(ShimError::Closed)
-        }
-        sent_all = &mut up => {
-            sent_all.map_err(sent)?;
-            match timeout(GRACE, down).await {
-                Ok(answered) => answered.map(drop).map_err(ShimError::Io),
-                Err(_) => Ok(()),
+    let greeted = greet(client, said, &mut to_app, &mut from_app).await;
+    said.sent(&handover.request);
+    greeted?;
+    to_app.write_all(&handover.request).await?;
+    let mut answer = Vec::new();
+    loop {
+        tokio::select! {
+            read = input.read_until(b'\n', &mut *line) => {
+                if read.map_err(ShimError::Io)? == 0 || !line.ends_with(b"\n") {
+                    break;
+                }
+                said.sent(line);
+                to_app.write_all(line).await?;
+                line.clear();
+            }
+            read = from_app.read_until(b'\n', &mut answer) => {
+                if !forward(read?, &mut answer, said, output).await? {
+                    return Ok(Ended::App);
+                }
             }
         }
     }
+    to_app.shutdown().await?;
+    let drained = async {
+        loop {
+            let read = from_app.read_until(b'\n', &mut answer).await?;
+            if !forward(read, &mut answer, said, output).await? {
+                return Ok::<_, Stop>(());
+            }
+        }
+    };
+    match timeout(GRACE, drained).await {
+        Ok(drained) => drained?,
+        Err(_) => return Ok(Ended::Input),
+    }
+    Ok(if said.is_settled() {
+        Ended::Input
+    } else {
+        Ended::App
+    })
+}
+
+/// Names the client to the app and says again what the app missed of the
+/// handshake, whose answer the agent has.
+async fn greet(
+    client: &ClientText,
+    said: &mut Said,
+    to_app: &mut OwnedWriteHalf,
+    from_app: &mut BufReader<OwnedReadHalf>,
+) -> Result<(), Stop> {
+    to_app.write_all(preamble::line(client).as_bytes()).await?;
+    if let Some(initialize) = &mut said.initialize {
+        initialize.answered = true;
+        to_app.write_all(initialize.line()).await?;
+        if from_app.read_until(b'\n', &mut Vec::new()).await? == 0 {
+            return Err(Stop::Gone);
+        }
+        if let Some(initialized) = &said.initialized {
+            to_app.write_all(initialized).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Passes the app's line to the agent once it is whole; whether the app is
+/// still there. A line that the app's end cut short is dropped, as the next
+/// line of the shim's own would run into it.
+async fn forward(
+    read: usize,
+    answer: &mut Vec<u8>,
+    said: &mut Said,
+    output: &mut (impl AsyncWrite + Unpin),
+) -> Result<bool, Stop> {
+    if read == 0 {
+        return Ok(false);
+    }
+    if answer.ends_with(b"\n") {
+        said.answered(answer);
+        output.write_all(answer).await.map_err(ShimError::Io)?;
+        output.flush().await.map_err(ShimError::Io)?;
+        answer.clear();
+    }
+    Ok(true)
 }
 
 /// The stream of the app that serves the socket at `path`, which must be a
@@ -146,14 +267,6 @@ pub(crate) async fn reach(path: &Path, user: u32) -> Result<Option<UnixStream>, 
         return Err(ShimError::Foreign);
     }
     Ok(Some(stream))
-}
-
-/// A write to the app that fails because the app has closed its end.
-fn sent(error: io::Error) -> ShimError {
-    match error.kind() {
-        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset => ShimError::Closed,
-        _ => ShimError::Io(error),
-    }
 }
 
 #[cfg(test)]

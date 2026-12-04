@@ -4,9 +4,12 @@ use std::time::Duration;
 use rmcp::model::ProtocolVersion;
 use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, duplex, split};
+use tokio::io::{
+    AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf, duplex, split,
+};
+use tokio::task::JoinHandle;
 use twigo_ipc::Namespaces;
-use twigo_mcp::{ClientText, listen, run};
+use twigo_mcp::{ClientText, ShimError, listen, run};
 
 use crate::pipe::{bounded, socket};
 use crate::world::{Agent, World, call, data, refusal};
@@ -173,4 +176,220 @@ async fn an_agent_that_closes_its_input_without_an_app_ends_the_shim_quietly_aft
     write.shutdown().await.unwrap();
     assert_eq!(line(&mut read).await["id"], 1);
     bounded(shim).await.unwrap().unwrap();
+}
+
+async fn app(world: &World, path: &Path) -> JoinHandle<()> {
+    let mut listener = listen(path).await.unwrap();
+    let server = world.server.clone();
+    tokio::spawn(async move {
+        let connection = listener.accept().await.unwrap();
+        server
+            .serve(connection.client.as_str(), connection.stream)
+            .await;
+    })
+}
+
+#[tokio::test]
+async fn an_app_that_closes_mid_session_leaves_the_shim_answering_and_the_one_that_returns_takes_the_next_call()
+ {
+    let world = World::new().await;
+    let client = world.client("mine", Namespaces::All).to_string();
+    for discovering in [false, true] {
+        let (_home, path) = socket();
+        let first = app(&world, &path).await;
+        let agent = bounded(attach(&path, &client, discovering)).await;
+        let contexts = data(&call(&agent, "contexts", json!({})).await);
+        assert_eq!(contexts["contexts"][0]["grant"]["namespaces"], "all");
+
+        first.abort();
+        let _ = first.await;
+        for _ in 0..2 {
+            let told = call(&agent, "contexts", json!({})).await;
+            assert_eq!(
+                refusal(&told),
+                ("mcp.not-running".to_owned(), NOT_RUNNING.to_owned()),
+                "{discovering}"
+            );
+        }
+
+        let _second = app(&world, &path).await;
+        let contexts = data(&call(&agent, "contexts", json!({})).await);
+        assert_eq!(
+            contexts["contexts"][0]["grant"]["namespaces"], "all",
+            "{discovering}"
+        );
+    }
+}
+
+const PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
+const LATER_PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\"}\n";
+const LATER_CALL: &str = "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"contexts\",\"arguments\":{}}}\n";
+
+struct Shim {
+    read: BufReader<ReadHalf<DuplexStream>>,
+    write: WriteHalf<DuplexStream>,
+    ended: JoinHandle<Result<(), ShimError>>,
+}
+
+fn shim(path: &Path) -> Shim {
+    let client: ClientText = "k3j9x".parse().unwrap();
+    let (agent_end, shim_end) = duplex(1 << 16);
+    let (input, output) = split(shim_end);
+    let path = path.to_owned();
+    let (read, write) = split(agent_end);
+    Shim {
+        read: BufReader::new(read),
+        write,
+        ended: tokio::spawn(async move { run(&path, &client, input, output).await }),
+    }
+}
+
+async fn heard(app: &mut (impl AsyncBufReadExt + Unpin), lines: usize) -> Vec<String> {
+    let mut heard = Vec::new();
+    for _ in 0..lines {
+        let mut next = String::new();
+        bounded(app.read_line(&mut next)).await.unwrap();
+        heard.push(next);
+    }
+    heard
+}
+
+fn answer(id: u32, marker: &str) -> String {
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"marker\":\"{marker}\"}}}}\n")
+}
+
+#[tokio::test]
+async fn a_request_in_flight_when_the_app_closes_is_answered_once_and_the_app_that_returns_hears_the_handshake_again()
+ {
+    let (_home, path) = socket();
+    let mut listener = listen(&path).await.unwrap();
+    let mut agent = shim(&path);
+    let connection = listener.accept().await.unwrap();
+    let (from_agent, mut to_agent) = split(connection.stream);
+    let mut from_agent = BufReader::new(from_agent);
+
+    agent.write.write_all(INITIALIZE.as_bytes()).await.unwrap();
+    assert_eq!(heard(&mut from_agent, 1).await, [INITIALIZE]);
+    to_agent
+        .write_all(answer(1, "app").as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(line(&mut agent.read).await["result"]["marker"], "app");
+    agent.write.write_all(INITIALIZED.as_bytes()).await.unwrap();
+    agent.write.write_all(PING.as_bytes()).await.unwrap();
+    assert_eq!(heard(&mut from_agent, 2).await, [INITIALIZED, PING]);
+    to_agent
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n")
+        .await
+        .unwrap();
+    assert_eq!(line(&mut agent.read).await["id"], 2);
+
+    agent.write.write_all(CALL.as_bytes()).await.unwrap();
+    assert_eq!(heard(&mut from_agent, 1).await, [CALL]);
+    drop((from_agent, to_agent, listener));
+
+    let told = line(&mut agent.read).await;
+    assert_eq!(told["id"], 3);
+    assert_eq!(told["result"]["isError"], true);
+    assert!(
+        told["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("mcp.not-running"),
+        "{told}"
+    );
+    agent.write.write_all(LATER_PING.as_bytes()).await.unwrap();
+    assert_eq!(
+        line(&mut agent.read).await,
+        json!({"jsonrpc": "2.0", "id": 5, "result": {}})
+    );
+
+    let mut listener = listen(&path).await.unwrap();
+    let app = async {
+        let connection = listener.accept().await.unwrap();
+        assert_eq!(connection.client.as_str(), "k3j9x");
+        let (from_agent, mut to_agent) = split(connection.stream);
+        let mut from_agent = BufReader::new(from_agent);
+        let mut heard_again = heard(&mut from_agent, 1).await;
+        to_agent
+            .write_all(answer(1, "replayed").as_bytes())
+            .await
+            .unwrap();
+        heard_again.extend(heard(&mut from_agent, 2).await);
+        to_agent
+            .write_all(answer(6, "answered").as_bytes())
+            .await
+            .unwrap();
+        heard_again
+    };
+    let agent_side = async {
+        agent.write.write_all(LATER_CALL.as_bytes()).await.unwrap();
+        let said = line(&mut agent.read).await;
+        agent.write.shutdown().await.unwrap();
+        said
+    };
+    let (heard_again, said) = bounded(async { tokio::join!(app, agent_side) }).await;
+    assert_eq!(heard_again, [INITIALIZE, INITIALIZED, LATER_CALL]);
+    assert_eq!(said["id"], 6);
+    assert_eq!(said["result"]["marker"], "answered");
+    bounded(agent.ended).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn an_app_that_closes_after_the_input_did_still_leaves_each_request_an_answer() {
+    let (_home, path) = socket();
+    for (sent, answered, first, expected) in [
+        (vec![INITIALIZE], 0, 1, "twigo"),
+        (vec![INITIALIZE, INITIALIZED, CALL], 1, 3, "mcp.not-running"),
+    ] {
+        let mut listener = listen(&path).await.unwrap();
+        let mut agent = shim(&path);
+        let connection = listener.accept().await.unwrap();
+        let (from_agent, mut to_agent) = split(connection.stream);
+        let mut from_agent = BufReader::new(from_agent);
+        for line in &sent {
+            agent.write.write_all(line.as_bytes()).await.unwrap();
+        }
+        agent.write.shutdown().await.unwrap();
+        assert_eq!(heard(&mut from_agent, sent.len()).await, sent);
+        if answered == 1 {
+            to_agent
+                .write_all(answer(1, "app").as_bytes())
+                .await
+                .unwrap();
+        }
+        drop((from_agent, to_agent, listener));
+
+        if answered == 1 {
+            assert_eq!(line(&mut agent.read).await["result"]["marker"], "app");
+        }
+        let told = line(&mut agent.read).await;
+        assert_eq!(told["id"], first);
+        assert!(told.to_string().contains(expected), "{told}");
+        bounded(agent.ended).await.unwrap().unwrap();
+        std::fs::remove_file(&path).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_app_that_closes_while_it_hears_the_handshake_again_leaves_the_call_that_found_it_an_answer()
+ {
+    let (_home, path) = socket();
+    let mut agent = shim(&path);
+    agent.write.write_all(INITIALIZE.as_bytes()).await.unwrap();
+    assert_eq!(line(&mut agent.read).await["id"], 1);
+    agent.write.write_all(INITIALIZED.as_bytes()).await.unwrap();
+
+    let mut listener = listen(&path).await.unwrap();
+    agent.write.write_all(CALL.as_bytes()).await.unwrap();
+    let connection = bounded(listener.accept()).await.unwrap();
+    let mut from_agent = BufReader::new(connection.stream);
+    assert_eq!(heard(&mut from_agent, 1).await, [INITIALIZE]);
+    drop((from_agent, listener));
+
+    let told = line(&mut agent.read).await;
+    assert_eq!(told["id"], 3);
+    assert!(told.to_string().contains("mcp.not-running"), "{told}");
+    agent.write.shutdown().await.unwrap();
+    bounded(agent.ended).await.unwrap().unwrap();
 }
