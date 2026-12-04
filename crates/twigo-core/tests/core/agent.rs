@@ -710,7 +710,7 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
 }
 
 #[tokio::test]
-async fn a_get_keeps_the_identity_of_what_it_cuts_and_a_secret_is_never_read() {
+async fn a_get_keeps_the_identity_of_what_it_cuts() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
@@ -734,12 +734,6 @@ async fn a_get_keeps_the_identity_of_what_it_cuts_and_a_secret_is_never_read() {
             },
             "spec": {"replicas": 2, "paused": false},
         }),
-    );
-    cluster.fake.put(
-        "",
-        "secrets",
-        Some("a"),
-        json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s", "namespace": "a"}, "data": {"k": "dg=="}}),
     );
     let agent = core.agent(mine, 1);
 
@@ -767,11 +761,6 @@ async fn a_get_keeps_the_identity_of_what_it_cuts_and_a_secret_is_never_read() {
     assert!(whole.object["metadata"].get("managedFields").is_none());
     cluster.sent();
 
-    let secret = agent
-        .get(get("secrets", Some("a"), "s", &[]))
-        .await
-        .unwrap_err();
-    assert_eq!(refused_by_policy(&secret), BlockReason::Agent);
     let unparsed = agent
         .get(get("pods", Some("a"), "p", &["spec"]))
         .await
@@ -779,9 +768,151 @@ async fn a_get_keeps_the_identity_of_what_it_cuts_and_a_secret_is_never_read() {
     assert_eq!(unparsed.code, ErrorCode::McpInvalidArgument);
     let sent = cluster.sent();
     assert!(
-        sent.iter()
-            .all(|request| !request.contains("secrets") && !request.contains("pods")),
+        sent.iter().all(|request| !request.contains("pods")),
         "{sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), false)
+        .unwrap();
+    let secret = |namespace: &str| {
+        json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {
+                "name": "s",
+                "namespace": namespace,
+                "uid": "s-uid",
+                "labels": {"app": "web"},
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration": "{\"stringData\":{\"password\":\"hunter22\"}}",
+                },
+                "managedFields": [{"manager": "kubectl"}],
+            },
+            "type": "Opaque",
+            "data": {"password": "aHVudGVyMjI=", "user": "YWRtaW4="},
+            "stringData": {"token": "hunter22"},
+        })
+    };
+    cluster.fake.put("", "secrets", Some("a"), secret("a"));
+    cluster.fake.put("", "secrets", Some("b"), secret("b"));
+    cluster.event("a", ("Secret", "s"), "Rotated", 1);
+    cluster.sent();
+    let agent = core.agent(mine, 1);
+    let shown = json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": "s", "namespace": "a", "uid": "s-uid", "resourceVersion": "1",
+            "labels": {"app": "web"}, "annotations": {},
+        },
+        "type": "Opaque",
+        "data": {"password": "<8 bytes>", "user": "<5 bytes>"},
+    });
+
+    let listed = agent.list(list("kind-a", "secrets", &[])).await.unwrap();
+    assert_eq!(names(&listed), [(Some("a"), "s")]);
+    assert_eq!(
+        listed.rows[0].object.clone().map(Value::Object),
+        Some(shown.clone())
+    );
+    let got = agent.get(get("secret", Some("a"), "s", &[])).await.unwrap();
+    assert_eq!(Value::Object(got.object.clone()), shown);
+    let described = agent
+        .describe(describe("secrets", Some("a"), "s"))
+        .await
+        .unwrap();
+    let said = Value::Object(described.overview).to_string();
+    assert!(
+        said.contains("password") && said.contains("Rotated"),
+        "{said}"
+    );
+    let rotated = agent
+        .events(events(Some(("secrets", "s")), Some("a"), None))
+        .await
+        .unwrap();
+    assert_eq!(reasons(&rotated), ["Rotated"]);
+    let answers = [
+        serde_json::to_string(&listed).unwrap(),
+        serde_json::to_string(&got).unwrap(),
+        said,
+        serde_json::to_string(&rotated).unwrap(),
+    ];
+    for answer in answers {
+        for value in [
+            "hunter22",
+            "aHVudGVyMjI",
+            "YWRtaW4",
+            "admin",
+            "token",
+            "managedFields",
+        ] {
+            assert!(!answer.contains(value), "{value}: {answer}");
+        }
+    }
+    cluster.sent();
+
+    let refusals = [
+        agent
+            .list(list("kind-a", "secrets", &["b"]))
+            .await
+            .map(drop),
+        agent
+            .get(get("secrets", Some("b"), "s", &[]))
+            .await
+            .map(drop),
+        agent
+            .describe(describe("secrets", Some("b"), "s"))
+            .await
+            .map(drop),
+        agent
+            .events(events(Some(("secrets", "s")), Some("b"), None))
+            .await
+            .map(drop),
+    ];
+    for refused in refusals {
+        assert_eq!(
+            refused_by_policy(&refused.unwrap_err()),
+            BlockReason::NoGrant
+        );
+    }
+    let sent = cluster.sent();
+    assert!(
+        sent.iter().all(|request| !request.contains("secrets")),
+        "{sent:?}"
+    );
+
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let masked: Vec<(String, Value)> = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .map(|line| {
+            (
+                line["tool"].as_str().unwrap().to_owned(),
+                line["masked"].clone(),
+            )
+        })
+        .collect();
+    let named = |tool: &str, masked| (tool.to_owned(), masked);
+    assert_eq!(
+        masked[..5],
+        [
+            named("list", json!(3)),
+            named("get", json!(3)),
+            named("describe", json!(3)),
+            named("events", json!(0)),
+            named("list", Value::Null),
+        ]
     );
 }
 

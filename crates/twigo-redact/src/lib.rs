@@ -34,6 +34,34 @@ pub fn for_view(object: Value) -> Value {
     for_view_as(object, release)
 }
 
+/// What an MCP client reads of a Secret: nothing that holds a value.
+const SECRET_FIELDS: [&str; 6] = [
+    "apiVersion",
+    "kind",
+    "metadata",
+    "type",
+    "immutable",
+    "data",
+];
+
+/// The object as an MCP client reads it (ARCHITECTURE 6.6): as [`for_view`]
+/// shows it, and a Secret only with its metadata, its type, whether it is
+/// immutable and each key of `data` with its value's size, so never its
+/// `stringData`.
+pub fn for_agent(object: Value) -> Value {
+    let mut object = for_view(object);
+    if secret(&object)
+        && let Some(fields) = object.as_object_mut()
+    {
+        fields.retain(|field, _| SECRET_FIELDS.contains(&field.as_str()));
+    }
+    object
+}
+
+fn secret(object: &Value) -> bool {
+    object["apiVersion"] == "v1" && object["kind"] == "Secret"
+}
+
 /// How many values [`for_view`] masks in `object`: each of a Secret's, and
 /// the `release` of a ConfigMap that holds a Helm release.
 pub fn masked(object: &Value) -> usize {
@@ -418,6 +446,45 @@ mod tests {
             json!({ "team": "payments" })
         );
         assert!(shown["metadata"].get("managedFields").is_none());
+    }
+
+    #[test]
+    fn an_agent_reads_a_secret_s_metadata_type_and_sizes_and_nothing_else() {
+        let shown = for_agent(json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {
+                "name": "db",
+                "annotations": {
+                    LAST_APPLIED: "{\"data\":{\"password\":\"aHVudGVyMg==\"}}",
+                    "team": "payments",
+                },
+                "managedFields": [{ "manager": "kubectl" }],
+            },
+            "type": "Opaque",
+            "immutable": true,
+            "data": { "password": "aHVudGVyMg==" },
+            "stringData": { "token": "hunter2" },
+            "extra": { "copy": "hunter2" },
+        }));
+        assert_eq!(
+            shown,
+            json!({
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": { "name": "db", "annotations": { "team": "payments" } },
+                "type": "Opaque",
+                "immutable": true,
+                "data": { "password": "<7 bytes>" },
+            })
+        );
+        let config = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": { "name": "settings" },
+            "data": { "mode": "fast" },
+        });
+        assert_eq!(for_agent(config.clone()), config);
     }
 
     #[test]

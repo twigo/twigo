@@ -139,6 +139,11 @@ pub struct ListRow {
     /// The printer's cells, in the order of `columns`: text, a number, a
     /// boolean or null.
     pub cells: Vec<Value>,
+    /// A Secret as `get` shows it, which its cells do not: its metadata, its
+    /// type and each key with its value's size, never a value. None for
+    /// any other kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object: Option<Map<String, Value>>,
 }
 
 /// What a read the limit cut returned, and how to narrow it.
@@ -177,7 +182,9 @@ pub struct GetResult {
     pub header: Header,
     /// The object, `metadata.managedFields` left out and the release a
     /// ConfigMap of Helm's holds masked as `<N bytes>`, cut to `fields` when
-    /// given.
+    /// given. A Secret has only its metadata, without the last-applied
+    /// annotation, its type and each key of `data` with its value's size as
+    /// `<N bytes>`: never a value.
     pub object: Map<String, Value>,
 }
 

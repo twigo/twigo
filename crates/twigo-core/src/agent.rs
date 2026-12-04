@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use http::Request;
+use http::{Method, Request};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -33,7 +33,7 @@ use twigo_ipc::{
 };
 use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
-use twigo_policy::{ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
+use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
 
 use crate::Core;
 use crate::objects;
@@ -63,6 +63,10 @@ struct Reach {
     header: Header,
     clients: Clients,
     grant: Grant,
+    /// The UI's clients of the context, which reach the cluster the agent's
+    /// do: [`Agent::clients_for`] hands them out only for a read the grant
+    /// covers.
+    ui: Arc<Clients>,
 }
 
 impl Core {
@@ -74,18 +78,6 @@ impl Core {
             client,
             session,
         }
-    }
-
-    /// The MCP client's clients of `context`, over the context's
-    /// connections: refused at once where a person would first have to
-    /// trust its credential plugin, as a request of theirs is refused where
-    /// the plugin would have to ask the person to sign in.
-    async fn agent_clients(&self, context: &str, client: ClientId) -> Result<Clients, IpcError> {
-        let clients = self
-            .clients(context)
-            .await
-            .map_err(|error| IpcError::from(&error))?;
-        Ok(clients.actor(Actor::Mcp(client)))
     }
 }
 
@@ -307,43 +299,51 @@ impl Agent {
             field: args.field_selector.clone(),
             label: args.label_selector.clone(),
         };
-        let mut decoder = TableDecoder::new(&resource.name());
-        let mut rows = Vec::new();
-        let mut cut = false;
-        for (index, scope) in scopes.iter().enumerate() {
-            let path = resource.path(scope);
-            let collection = Collection {
-                path: &path,
-                format: Format::Table,
-                selectors: &selectors,
-            };
-            let left = limit - rows.len();
-            let read = once::paged(&reach.clients, &collection, &mut decoder, left).await?;
-            rows.extend(read.items);
-            if rows.len() == limit && (read.cut || index + 1 < scopes.len()) {
-                cut = true;
-                break;
+        let listing = Listing {
+            reach: &reach,
+            resource: &resource,
+            scopes: &scopes,
+            selectors: &selectors,
+            limit,
+        };
+        let (columns, rows, cut) = if secrets(&resource) {
+            let mut decoder = ObjectDecoder::new();
+            let (objects, cut) = self.items(&listing, Format::Object, &mut decoder).await?;
+            let mut rows = Vec::with_capacity(objects.len());
+            for object in objects {
+                let json = parsed(&object)?;
+                noted.masked += twigo_redact::masked(&json);
+                let shown = object_of(twigo_redact::for_agent(json));
+                rows.push((object.meta, object.cells, Some(shown)));
             }
-        }
-        let columns = twigo_cache::decode::Decode::columns(&decoder)
-            .map(|columns| columns.to_vec())
-            .unwrap_or_default();
+            (decoder.columns().cloned(), rows, cut)
+        } else {
+            let mut decoder = TableDecoder::new(&resource.name());
+            let (rows, cut) = self.items(&listing, Format::Table, &mut decoder).await?;
+            let rows = rows
+                .into_iter()
+                .map(|row| (row.meta, row.cells, None))
+                .collect();
+            (Decode::columns(&decoder).cloned(), rows, cut)
+        };
+        let columns = columns.unwrap_or_else(|| Arc::from([]));
         let shown: Vec<usize> = (0..columns.len())
             .filter(|&index| &*columns[index].format != "name")
             .collect();
         let rows = rows
             .into_iter()
-            .map(|row| ListRow {
-                namespace: row.meta.namespace.as_deref().map(str::to_owned),
-                name: row.meta.name.to_string(),
+            .map(|(meta, cells, object)| ListRow {
+                namespace: meta.namespace.as_deref().map(str::to_owned),
+                name: meta.name.to_string(),
                 cells: shown
                     .iter()
                     .map(|&index| {
-                        row.cells
+                        cells
                             .get(index)
-                            .map_or(Value::Null, |cell| value(cell, &row.meta))
+                            .map_or(Value::Null, |cell| value(cell, &meta))
                     })
                     .collect(),
+                object,
             })
             .collect();
         Ok(ListResult {
@@ -361,6 +361,33 @@ impl Agent {
         })
     }
 
+    /// The first `listing.limit` items of its scopes, one after another, read
+    /// in `format`; and whether items were left unread.
+    async fn items<D: Decode>(
+        &self,
+        listing: &Listing<'_>,
+        format: Format,
+        decoder: &mut D,
+    ) -> Result<(Vec<D::Item>, bool), IpcError> {
+        let mut items = Vec::new();
+        for (index, scope) in listing.scopes.iter().enumerate() {
+            let path = listing.resource.path(scope);
+            let clients = self.clients_for(listing.reach, listing.resource, &path)?;
+            let collection = Collection {
+                path: &path,
+                format,
+                selectors: listing.selectors,
+            };
+            let left = listing.limit - items.len();
+            let paged = once::paged(clients, &collection, decoder, left).await?;
+            items.extend(paged.items);
+            if items.len() == listing.limit && (paged.cut || index + 1 < listing.scopes.len()) {
+                return Ok((items, true));
+            }
+        }
+        Ok((items, false))
+    }
+
     async fn got(&self, args: &GetArgs, noted: &mut Noted) -> Result<GetResult, IpcError> {
         let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
         let fields = fields::parse(&args.fields)?;
@@ -371,17 +398,17 @@ impl Agent {
         let path = resource
             .object_path(args.namespace.as_deref(), &args.name)
             .map_err(|error| invalid(error.message))?;
+        let clients = self.clients_for(&reach, &resource, &path)?;
         let request = Request::get(path)
             .body(Vec::new())
             .expect("a path that parsed builds a request");
-        let object: Value = reach
-            .clients
+        let object: Value = clients
             .api
             .request(request)
             .await
             .map_err(|error| twigo_kube::errors::request(&error))?;
         noted.masked = twigo_redact::masked(&object);
-        let object = twigo_redact::for_view(object);
+        let object = twigo_redact::for_agent(object);
         let Value::Object(object) = fields::cut(object, &fields) else {
             return Err(IpcError::new(
                 ErrorCode::AnswerUndecodable,
@@ -404,7 +431,8 @@ impl Agent {
             .await?
             .resource;
         let scope = scope(&resource, args.namespace.as_deref())?;
-        let (object, columns) = read_object(&reach.clients, &resource, &scope, &args.name).await?;
+        let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
+        let (object, columns) = read_object(clients, &resource, &scope, &args.name).await?;
         let json = parsed(&object)?;
         noted.masked = twigo_redact::masked(&json);
         let events = match &object.meta.uid {
@@ -433,7 +461,8 @@ impl Agent {
                     .await?
                     .resource;
                 let scope = scope(&resource, namespace.as_deref())?;
-                let (object, _) = read_object(&reach.clients, &resource, &scope, name).await?;
+                let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
+                let (object, _) = read_object(clients, &resource, &scope, name).await?;
                 let uid = object.meta.uid.as_deref().ok_or_else(|| {
                     IpcError::new(
                         ErrorCode::AnswerUndecodable,
@@ -605,7 +634,12 @@ impl Agent {
         let Some(grant) = client.contexts().get(context).cloned() else {
             return Err(no_grant());
         };
-        let clients = self.core.agent_clients(context, self.client).await?;
+        let ui = self
+            .core
+            .clients(context)
+            .await
+            .map_err(|error| IpcError::from(&error))?;
+        let clients = ui.actor(Actor::Mcp(self.client));
         let cluster = clients.cluster().digest();
         noted.cluster = Some(cluster);
         if grant.cluster() != cluster {
@@ -620,8 +654,45 @@ impl Agent {
             },
             clients,
             grant,
+            ui,
         })
     }
+
+    /// The clients that read `path` of `resource` for this client: its own,
+    /// else, for a Secret, which they may never read, the UI's, once the
+    /// grant covers the read, as the core masks what it answers.
+    fn clients_for<'r>(
+        &self,
+        reach: &'r Reach,
+        resource: &twigo_kinds::Resource,
+        path: &str,
+    ) -> Result<&'r Clients, IpcError> {
+        if !secrets(resource) {
+            return Ok(&reach.clients);
+        }
+        let read = Attributes::request(Method::GET, path);
+        let cluster = reach.ui.cluster().digest();
+        self.core
+            .policy
+            .authorize_for(self.client, &reach.header.context, cluster, &read)
+            .map_err(|blocked| IpcError::from(*blocked))?;
+        Ok(&reach.ui)
+    }
+}
+
+/// What a list reads: a kind, in each of its scopes, up to a limit.
+struct Listing<'a> {
+    reach: &'a Reach,
+    resource: &'a twigo_kinds::Resource,
+    scopes: &'a [Scope],
+    selectors: &'a Selectors,
+    limit: usize,
+}
+
+/// Whether `resource` is the core's Secrets, whose values an agent never
+/// reads.
+fn secrets(resource: &twigo_kinds::Resource) -> bool {
+    resource.group.is_empty() && resource.resource == "secrets"
 }
 
 fn target<'a>(
