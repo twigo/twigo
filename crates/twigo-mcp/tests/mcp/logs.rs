@@ -126,4 +126,13 @@ async fn a_call_the_agent_cancels_stops_reading_the_cluster() {
 
     asked.abort();
     until("the read was dropped", || world.stall.dropped() == 1).await;
+    until("the call's audit line", || {
+        !world.audited(reader).is_empty()
+    })
+    .await;
+    let lines = world.audited(reader);
+    assert_eq!(
+        (lines.len(), &lines[0]["tool"], &lines[0]["outcome"]),
+        (1, &json!("logs"), &json!("cancelled"))
+    );
 }

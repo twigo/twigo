@@ -70,6 +70,34 @@ struct Noted {
     masked: usize,
 }
 
+/// A call's audit line, written as the call ends, whatever ends it: one
+/// whose future is dropped first, as when its agent cancels the request,
+/// keeps the outcome it starts with.
+struct Line<'a> {
+    agent: &'a Agent,
+    tool: &'a str,
+    context: Option<&'a str>,
+    targets: &'a [McpTarget<'a>],
+    noted: Noted,
+    outcome: McpOutcome,
+}
+
+impl Drop for Line<'_> {
+    fn drop(&mut self) {
+        self.agent.core.policy.audit().mcp(&McpCall {
+            client: self.agent.client,
+            label: self.noted.label.as_deref(),
+            session: self.agent.session,
+            tool: self.tool,
+            context: self.context,
+            cluster: self.noted.cluster,
+            mode: self.noted.mode,
+            targets: self.targets,
+            outcome: self.outcome,
+        });
+    }
+}
+
 /// A context an agent reads, with its clients and its grant there.
 struct Reach {
     header: Header,
@@ -282,7 +310,8 @@ impl Agent {
 
     /// Runs a call and records its audit line, with the `items` it answers:
     /// the context named in what it answers where it would wait for the
-    /// person to sign in, and `internal.panic` where it panicked.
+    /// person to sign in, `internal.panic` where it panicked, and a line that
+    /// says it was cancelled where its future is dropped before it ends.
     async fn call<T>(
         &self,
         tool: &str,
@@ -291,18 +320,25 @@ impl Agent {
         items: impl FnOnce(&T) -> usize,
         run: impl AsyncFnOnce(&mut Noted) -> Result<T, IpcError>,
     ) -> Result<T, IpcError> {
-        let mut noted = Noted::default();
-        let answered = contain("agent call", run(&mut noted))
+        let mut line = Line {
+            agent: self,
+            tool,
+            context,
+            targets,
+            noted: Noted::default(),
+            outcome: McpOutcome::Cancelled,
+        };
+        let answered = contain("agent call", run(&mut line.noted))
             .await
             .unwrap_or_else(|_| Err(IpcError::panicked("this call")));
         let answered = match context {
             Some(context) => signing_in(context, answered),
             None => answered,
         };
-        let outcome = match &answered {
+        line.outcome = match &answered {
             Ok(result) => McpOutcome::Answered {
                 items: count(items(result)),
-                masked: count(noted.masked),
+                masked: count(line.noted.masked),
             },
             Err(IpcError {
                 blocked: Some(blocked),
@@ -312,17 +348,6 @@ impl Agent {
             },
             Err(error) => McpOutcome::Failed { code: error.code },
         };
-        self.core.policy.audit().mcp(&McpCall {
-            client: self.client,
-            label: noted.label.as_deref(),
-            session: self.session,
-            tool,
-            context,
-            cluster: noted.cluster,
-            mode: noted.mode,
-            targets,
-            outcome,
-        });
         answered
     }
 

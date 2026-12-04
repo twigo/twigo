@@ -339,6 +339,8 @@ pub enum McpOutcome {
     Failed {
         code: ErrorCode,
     },
+    /// Its agent left before it ended, as when it cancels the request.
+    Cancelled,
 }
 
 /// A terminal's request that the policy proxy asked the person about, as an

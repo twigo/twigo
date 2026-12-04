@@ -2550,6 +2550,47 @@ async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
 }
 
 #[tokio::test]
+async fn a_call_dropped_before_it_ends_is_audited_as_cancelled() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.fake.state().discovery_hangs = true;
+    let agent = core.agent(mine, 5);
+
+    let cut = tokio::time::timeout(
+        Duration::from_millis(200),
+        agent.list(list("kind-a", "pods", &[])),
+    )
+    .await;
+    assert!(cut.is_err(), "the call waits on discovery");
+
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let lines: Vec<Value> = audit
+        .lines()
+        .map(|line| {
+            let mut line: Value = serde_json::from_str(line).unwrap();
+            line.as_object_mut().unwrap().remove("at");
+            line
+        })
+        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .collect();
+    assert_eq!(
+        lines,
+        [json!({
+            "event": "mcp", "client": mine, "label": "mine", "session": 5, "tool": "list",
+            "context": "kind-a", "cluster": digest, "mode": core.policy().access("kind-a").mode,
+            "targets": [{"kind": "pods"}], "outcome": "cancelled",
+        })]
+    );
+}
+
+#[tokio::test]
 async fn a_call_that_panics_answers_an_internal_panic_and_is_audited() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
