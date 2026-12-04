@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -367,7 +368,11 @@ pub async fn call(agent: &Agent, tool: &'static str, arguments: Value) -> CallTo
         .unwrap()
 }
 
-pub async fn invalid(agent: &Agent, tool: &'static str, arguments: Value) -> ServiceError {
+pub async fn invalid(
+    agent: &Agent,
+    tool: impl Into<Cow<'static, str>>,
+    arguments: Value,
+) -> ServiceError {
     let Value::Object(arguments) = arguments else {
         panic!("arguments are an object");
     };

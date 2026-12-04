@@ -74,6 +74,24 @@ async fn each_call_the_server_refuses_before_the_core_is_a_line_of_the_audit_log
 }
 
 #[tokio::test]
+async fn an_unknown_tool_s_name_is_cut_to_64_characters_in_its_audit_line() {
+    let world = World::new().await;
+    let client = world.client("long", Namespaces::All);
+    let agent = world.connect(&client.to_string()).await;
+    let whole = "é".repeat(64);
+
+    invalid(&agent, whole.clone(), json!({})).await;
+    invalid(&agent, "é".repeat(100), json!({})).await;
+
+    let tools: Vec<Value> = world
+        .audited(client)
+        .iter()
+        .map(|line| line["tool"].clone())
+        .collect();
+    assert_eq!(tools, [json!(whole), json!(format!("{}…", "é".repeat(63)))]);
+}
+
+#[tokio::test]
 async fn a_call_cancelled_before_it_is_polled_is_a_line_of_the_audit_log_as_any_other() {
     const PAIRS: usize = 24;
     let world = World::new().await;
