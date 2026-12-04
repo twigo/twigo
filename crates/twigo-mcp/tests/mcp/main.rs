@@ -1,6 +1,7 @@
 #![cfg(unix)]
 #![allow(clippy::disallowed_methods)]
 
+mod away;
 mod logs;
 mod pipe;
 mod socket;

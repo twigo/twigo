@@ -239,6 +239,7 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (McpInvalidArgument, "mcp.invalid-argument", InvalidInput),
     (McpTooLarge, "mcp.too-large", InvalidInput),
     (McpRateLimited, "mcp.rate-limited", Unavailable),
+    (McpNotRunning, "mcp.not-running", Unavailable),
     (KindUnknown, "kind.unknown", NotFound),
     (KindAmbiguous, "kind.ambiguous", InvalidInput),
 ];

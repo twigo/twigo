@@ -379,6 +379,8 @@ error_codes! {
     McpTooLarge = "mcp.too-large", InvalidInput;
     /// An MCP client made more calls than Twigo answers in the time.
     McpRateLimited = "mcp.rate-limited", Unavailable;
+    /// A call that reached `twigo mcp` while no Twigo served the socket.
+    McpNotRunning = "mcp.not-running", Unavailable;
     /// A kind's name that nothing the context serves answers to.
     KindUnknown = "kind.unknown", NotFound;
     /// A kind's name that more than one group serves, none of them the core.

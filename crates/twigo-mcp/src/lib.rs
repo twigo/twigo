@@ -1,11 +1,14 @@
 //! The transport of Twigo's MCP server (ARCHITECTURE 6.6): an agent starts
 //! `twigo mcp`, a mode of the app's own binary, which pipes the agent's stdio
-//! to a socket of the running app, where the server lives.
+//! to a socket of the running app, where the server lives, and answers on its
+//! own until there is one.
 
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 #[cfg(unix)]
 mod answer;
+#[cfg(unix)]
+mod away;
 mod client;
 #[cfg(unix)]
 mod directory;

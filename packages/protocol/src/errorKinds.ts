@@ -158,6 +158,7 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "mcp.invalid-argument": "invalidInput",
   "mcp.too-large": "invalidInput",
   "mcp.rate-limited": "unavailable",
+  "mcp.not-running": "unavailable",
   "kind.unknown": "notFound",
   "kind.ambiguous": "invalidInput",
 };

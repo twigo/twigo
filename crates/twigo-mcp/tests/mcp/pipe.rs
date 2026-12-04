@@ -154,14 +154,3 @@ async fn an_app_that_closes_first_ends_the_shim_with_an_error() {
     let (shim, ()) = bounded(async { tokio::join!(shim, app) }).await;
     assert!(matches!(shim, Err(ShimError::Closed)));
 }
-
-#[tokio::test]
-async fn without_an_app_the_shim_says_so() {
-    let (_home, path) = socket();
-    let client = known();
-    let (_agent_out, shim_in) = duplex(4096);
-    let (shim_out, _agent_in) = duplex(4096);
-
-    let shim = run(&path, &client, shim_in, shim_out).await;
-    assert!(matches!(shim, Err(ShimError::NotRunning)));
-}
