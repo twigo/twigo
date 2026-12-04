@@ -38,6 +38,7 @@ use twigo_ipc::{
 };
 use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
+use twigo_panic::contain;
 use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 
@@ -265,7 +266,7 @@ impl Agent {
 
     /// Runs a call and records its audit line, with the `items` it answers:
     /// the context named in what it answers where it would wait for the
-    /// person to sign in.
+    /// person to sign in, and `internal.panic` where it panicked.
     async fn call<T>(
         &self,
         tool: &str,
@@ -275,7 +276,9 @@ impl Agent {
         run: impl AsyncFnOnce(&mut Noted) -> Result<T, IpcError>,
     ) -> Result<T, IpcError> {
         let mut noted = Noted::default();
-        let answered = run(&mut noted).await;
+        let answered = contain("agent call", run(&mut noted))
+            .await
+            .unwrap_or_else(|_| Err(IpcError::panicked("this call")));
         let answered = match context {
             Some(context) => signing_in(context, answered),
             None => answered,

@@ -2393,3 +2393,39 @@ async fn the_audit_log_has_a_line_for_each_call_and_each_refused_request_and_no_
         ]
     );
 }
+
+#[tokio::test]
+async fn a_call_that_panics_answers_an_internal_panic_and_is_audited() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.pod("a", "p");
+    let agent = core.agent(mine, 3);
+
+    twigo_panic::inject::arm("agent call", 1);
+    let panicked = agent.list(list("kind-a", "pods", &[])).await.unwrap_err();
+    assert_eq!(panicked.code, ErrorCode::InternalPanic);
+    let listed = agent.list(list("kind-a", "pods", &[])).await.unwrap();
+    assert_eq!(names(&listed), [(Some("a"), "p")]);
+
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let outcomes: Vec<Value> = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .map(|line| json!([line["tool"], line["context"], line["outcome"], line["code"]]))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            json!(["list", "kind-a", "failed", "internal.panic"]),
+            json!(["list", "kind-a", "answered", null]),
+        ]
+    );
+}

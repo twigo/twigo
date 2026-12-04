@@ -22,9 +22,7 @@ pub(crate) fn mask_values(object: &mut Value) -> usize {
         .and_then(|version| version.split_once('/'))
         .map(|(group, _)| group);
     let masked = match (group, object["kind"].as_str()) {
-        (Some("helm.toolkit.fluxcd.io"), Some("HelmRelease")) => object
-            .get_mut("spec")
-            .map_or(0, |spec| leaves(&mut spec["values"])),
+        (Some("helm.toolkit.fluxcd.io"), Some("HelmRelease")) => spec(object, &["values"]),
         (Some("argoproj.io"), Some("Application" | "ApplicationSet")) => sources(object),
         (Some("helm.cattle.io"), Some("HelmChart")) => spec(object, &["valuesContent", "set"]),
         (Some("helm.cattle.io"), Some("HelmChartConfig")) => spec(object, &["valuesContent"]),
@@ -216,6 +214,32 @@ mod tests {
             config["spec"],
             json!({ "valuesContent": "<19 bytes>", "failurePolicy": "abort" })
         );
+    }
+
+    #[test]
+    fn an_object_of_any_shape_is_masked_without_a_panic_and_gains_no_field() {
+        let kinds = [
+            ("helm.toolkit.fluxcd.io/v2", "HelmRelease"),
+            ("argoproj.io/v1alpha1", "Application"),
+            ("helm.cattle.io/v1", "HelmChart"),
+            ("helm.cattle.io/v1", "HelmChartConfig"),
+        ];
+        let specs = [
+            json!("values"),
+            json!(["values"]),
+            json!(7),
+            Value::Null,
+            json!({}),
+            json!({ "source": { "helm": { "parameters": ["values", 7, null] } } }),
+        ];
+        for (api_version, kind) in kinds {
+            for spec in &specs {
+                let object = json!({ "apiVersion": api_version, "kind": kind, "metadata": "none", "spec": spec });
+                let mut shown = object.clone();
+                assert_eq!(mask_values(&mut shown), 0, "{kind} {spec}");
+                assert_eq!(shown, object, "{kind} {spec}");
+            }
+        }
     }
 
     #[test]
