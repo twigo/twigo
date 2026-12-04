@@ -1279,7 +1279,7 @@ async fn an_mcp_client_with_no_grant_sends_nothing_in_any_mode_whatever_approves
 }
 
 #[tokio::test]
-async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped_but_a_read() {
+async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("audit.jsonl");
     let (policy, _) = Policy::new(
@@ -1290,14 +1290,31 @@ async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped_but_a
         Audit::open(&path),
     );
     policy.set_mode("c", Some(Mode::ReadWrite)).unwrap();
-    let mcp = policy.gate("c", Actor::Mcp(client()));
-    for (method, uri) in [
-        (Method::GET, PODS),
-        (Method::POST, "/api/v1/namespaces/a/configmaps?dryRun=All"),
-        (Method::POST, "/api/v1/namespaces/a/configmaps"),
+    let cluster = ClusterDigest::of("https://127.0.0.1:6443 trusting a CA");
+    let steward = Steward::of(&policy);
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(
+            mine,
+            "c",
+            cluster,
+            Namespaces::Only(["b".to_owned()].into()),
+            false,
+        )
+        .unwrap();
+    let mcp = policy.gate("c", Actor::Mcp(mine)).reaching(cluster);
+    for (method, uri, answer) in [
+        (Method::GET, "/api/v1/namespaces/b/pods", Pass),
+        (Method::GET, PODS, Block),
+        (
+            Method::POST,
+            "/api/v1/namespaces/a/configmaps?dryRun=All",
+            Block,
+        ),
+        (Method::POST, "/api/v1/namespaces/a/configmaps", Block),
     ] {
         let sent = Request::builder().method(method).uri(uri).body(()).unwrap();
-        assert_eq!(through(&mcp, sent).await.0, Block, "{uri}");
+        assert_eq!(through(&mcp, sent).await.0, answer, "{uri}");
     }
 
     let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
@@ -1308,15 +1325,23 @@ async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped_but_a
             line.as_object_mut().unwrap().remove("at");
             line
         })
+        .filter(|line| line["event"] == "request")
         .collect();
-    let line = |class: &str, blocked: &str| {
+    let line = |verb: &str, target: &str, class: &str, blocked: &str| {
         serde_json::json!({
-            "event": "request", "context": "c", "actor": "mcp", "client": CLIENT,
-            "verb": "create", "target": "configmaps in a", "class": class,
+            "event": "request", "context": "c", "actor": "mcp", "client": mine,
+            "verb": verb, "target": target, "class": class,
             "mode": "read-write", "blocked": blocked,
         })
     };
-    assert_eq!(lines, [line("dryRun", "noGrant"), line("write", "agent")]);
+    assert_eq!(
+        lines,
+        [
+            line("list", "pods in a", "read", "noGrant"),
+            line("create", "configmaps in a", "dryRun", "noGrant"),
+            line("create", "configmaps in a", "write", "agent"),
+        ]
+    );
 }
 
 /// The grants on `c` that an MCP client's rows are read under, in the order

@@ -23,7 +23,7 @@ mod served;
 pub use actor::{Actor, ClientId};
 pub use approval::Approval;
 pub use attributes::Attributes;
-pub use audit::{Asked, Audit, Confirmed};
+pub use audit::{Asked, Audit, Confirmed, McpCall, McpOutcome, McpTarget};
 pub use cluster::ClusterDigest;
 pub use connection::Connection;
 pub use file::PolicyFile;

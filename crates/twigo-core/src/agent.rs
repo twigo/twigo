@@ -28,12 +28,12 @@ use twigo_ipc::mcp::{
     SchemaResult, Truncated,
 };
 use twigo_ipc::{
-    Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, IpcError, Namespaces,
+    Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, IpcError, Mode, Namespaces,
     ObjectEvent, RequestClass,
 };
 use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
-use twigo_policy::{ClientId, Grant};
+use twigo_policy::{ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
 
 use crate::Core;
 use crate::objects;
@@ -41,10 +41,21 @@ use crate::objects;
 /// The reviews of an `access` call that are under way at once.
 const REVIEWS: usize = 8;
 
-/// One MCP client's reads.
+/// One MCP client's reads, in one session of its agent's: each call is a
+/// line of the audit log.
 pub struct Agent {
     core: Arc<Core>,
     client: ClientId,
+    session: u64,
+}
+
+/// What a call's audit line says that the call learns as it runs.
+#[derive(Default)]
+struct Noted {
+    label: Option<String>,
+    mode: Option<Mode>,
+    cluster: Option<ClusterDigest>,
+    masked: usize,
 }
 
 /// A context an agent reads, with its clients and its grant there.
@@ -55,11 +66,13 @@ struct Reach {
 }
 
 impl Core {
-    /// The reads of the MCP client `client`.
-    pub fn agent(self: &Arc<Self>, client: ClientId) -> Agent {
+    /// The reads of the MCP client `client` in its agent's session
+    /// `session`.
+    pub fn agent(self: &Arc<Self>, client: ClientId, session: u64) -> Agent {
         Agent {
             core: Arc::clone(self),
             client,
+            session,
         }
     }
 
@@ -96,7 +109,174 @@ impl Agent {
     /// Nothing connects to answer: a context's cluster is there once Twigo
     /// built its clients.
     pub async fn contexts(&self, _args: ContextsArgs) -> Result<ContextsResult, IpcError> {
-        let client = self.connected()?;
+        let items = |read: &ContextsResult| read.contexts.len();
+        self.call("contexts", None, &[], items, async |noted| {
+            self.listed_contexts(noted).await
+        })
+        .await
+    }
+
+    /// The rows of a kind as the server's printer gives them, read once.
+    pub async fn list(&self, args: ListArgs) -> Result<ListResult, IpcError> {
+        let targets: Vec<McpTarget<'_>> = if args.namespaces.is_empty() {
+            vec![target(Some(&args.kind), None, None)]
+        } else {
+            args.namespaces
+                .iter()
+                .map(|namespace| target(Some(&args.kind), Some(namespace), None))
+                .collect()
+        };
+        let items = |read: &ListResult| read.rows.len();
+        self.call(
+            "list",
+            Some(&args.context),
+            &targets,
+            items,
+            async |noted| self.listed(&args, noted).await,
+        )
+        .await
+    }
+
+    /// One object as the API server returns it, masked as the object page
+    /// shows it, cut to the fields asked for.
+    pub async fn get(&self, args: GetArgs) -> Result<GetResult, IpcError> {
+        let targets = [target(
+            Some(&args.kind),
+            args.namespace.as_deref(),
+            Some(&args.name),
+        )];
+        self.call(
+            "get",
+            Some(&args.context),
+            &targets,
+            |_| 1,
+            async |noted| self.got(&args, noted).await,
+        )
+        .await
+    }
+
+    /// What Twigo's object page says of one object, read once: what its
+    /// describer needs and its events with this client's clients, and no
+    /// container's last log line.
+    pub async fn describe(&self, args: DescribeArgs) -> Result<DescribeResult, IpcError> {
+        let targets = [target(
+            Some(&args.kind),
+            args.namespace.as_deref(),
+            Some(&args.name),
+        )];
+        self.call(
+            "describe",
+            Some(&args.context),
+            &targets,
+            |_| 1,
+            async |noted| self.described(&args, noted).await,
+        )
+        .await
+    }
+
+    /// One object's events, or a namespace's, newest first.
+    pub async fn events(&self, args: EventsArgs) -> Result<EventsResult, IpcError> {
+        let targets = [target(
+            args.kind.as_deref(),
+            args.namespace.as_deref(),
+            args.name.as_deref(),
+        )];
+        let items = |read: &EventsResult| read.events.len();
+        self.call(
+            "events",
+            Some(&args.context),
+            &targets,
+            items,
+            async |noted| self.events_read(&args, noted).await,
+        )
+        .await
+    }
+
+    /// A kind's JSON Schema, from the cluster's OpenAPI.
+    pub async fn schema(&self, args: SchemaArgs) -> Result<SchemaResult, IpcError> {
+        let targets = [target(Some(&args.kind), None, None)];
+        self.call(
+            "schema",
+            Some(&args.context),
+            &targets,
+            |_| 1,
+            async |noted| self.schema_read(&args, noted).await,
+        )
+        .await
+    }
+
+    /// Whether RBAC lets the person's credential do each check, as
+    /// SelfSubjectAccessReviews of this client's own; what the grant does
+    /// not read is refused before any is sent.
+    pub async fn access(&self, args: AccessArgs) -> Result<AccessResult, IpcError> {
+        let targets: Vec<McpTarget<'_>> = args
+            .checks
+            .iter()
+            .map(|check| {
+                target(
+                    Some(&check.kind),
+                    check.namespace.as_deref(),
+                    check.name.as_deref(),
+                )
+            })
+            .collect();
+        let items = |read: &AccessResult| read.checks.len();
+        self.call(
+            "access",
+            Some(&args.context),
+            &targets,
+            items,
+            async |noted| self.reviewed(&args, noted).await,
+        )
+        .await
+    }
+
+    /// Runs a call and records its audit line, with the `items` it answers:
+    /// the context named in what it answers where it would wait for the
+    /// person to sign in.
+    async fn call<T>(
+        &self,
+        tool: &str,
+        context: Option<&str>,
+        targets: &[McpTarget<'_>],
+        items: impl FnOnce(&T) -> usize,
+        run: impl AsyncFnOnce(&mut Noted) -> Result<T, IpcError>,
+    ) -> Result<T, IpcError> {
+        let mut noted = Noted::default();
+        let answered = run(&mut noted).await;
+        let answered = match context {
+            Some(context) => signing_in(context, answered),
+            None => answered,
+        };
+        let outcome = match &answered {
+            Ok(result) => McpOutcome::Answered {
+                items: count(items(result)),
+                masked: count(noted.masked),
+            },
+            Err(IpcError {
+                blocked: Some(blocked),
+                ..
+            }) => McpOutcome::Refused {
+                reason: blocked.reason,
+            },
+            Err(error) => McpOutcome::Failed { code: error.code },
+        };
+        self.core.policy.audit().mcp(&McpCall {
+            client: self.client,
+            label: noted.label.as_deref(),
+            session: self.session,
+            tool,
+            context,
+            cluster: noted.cluster,
+            mode: noted.mode,
+            targets,
+            outcome,
+        });
+        answered
+    }
+
+    async fn listed_contexts(&self, noted: &mut Noted) -> Result<ContextsResult, IpcError> {
+        let client = self.connected(noted)?;
         let catalog = self.core.catalog.contexts().await;
         let env = self.core.proxy_env.borrow().clone();
         let mut seen = HashSet::new();
@@ -120,43 +300,8 @@ impl Agent {
         Ok(ContextsResult { contexts })
     }
 
-    /// The rows of a kind as the server's printer gives them, read once.
-    pub async fn list(&self, args: ListArgs) -> Result<ListResult, IpcError> {
-        signing_in(&args.context, self.listed(&args).await)
-    }
-
-    /// One object as the API server returns it, masked as the object page
-    /// shows it, cut to the fields asked for.
-    pub async fn get(&self, args: GetArgs) -> Result<GetResult, IpcError> {
-        signing_in(&args.context, self.got(&args).await)
-    }
-
-    /// What Twigo's object page says of one object, read once: what its
-    /// describer needs and its events with this client's clients, and no
-    /// container's last log line.
-    pub async fn describe(&self, args: DescribeArgs) -> Result<DescribeResult, IpcError> {
-        signing_in(&args.context, self.described(&args).await)
-    }
-
-    /// One object's events, or a namespace's, newest first.
-    pub async fn events(&self, args: EventsArgs) -> Result<EventsResult, IpcError> {
-        signing_in(&args.context, self.events_read(&args).await)
-    }
-
-    /// A kind's JSON Schema, from the cluster's OpenAPI.
-    pub async fn schema(&self, args: SchemaArgs) -> Result<SchemaResult, IpcError> {
-        signing_in(&args.context, self.schema_read(&args).await)
-    }
-
-    /// Whether RBAC lets the person's credential do each check, as
-    /// SelfSubjectAccessReviews of this client's own; what the grant does
-    /// not read is refused before any is sent.
-    pub async fn access(&self, args: AccessArgs) -> Result<AccessResult, IpcError> {
-        signing_in(&args.context, self.reviewed(&args).await)
-    }
-
-    async fn listed(&self, args: &ListArgs) -> Result<ListResult, IpcError> {
-        let reach = self.reach(&args.context, "list", &args.kind).await?;
+    async fn listed(&self, args: &ListArgs, noted: &mut Noted) -> Result<ListResult, IpcError> {
+        let reach = self.reach(&args.context, "list", &args.kind, noted).await?;
         let limit = limit(args.limit)?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
@@ -220,8 +365,8 @@ impl Agent {
         })
     }
 
-    async fn got(&self, args: &GetArgs) -> Result<GetResult, IpcError> {
-        let reach = self.reach(&args.context, "get", &args.kind).await?;
+    async fn got(&self, args: &GetArgs, noted: &mut Noted) -> Result<GetResult, IpcError> {
+        let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
         let fields = fields::parse(&args.fields)?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
@@ -239,6 +384,7 @@ impl Agent {
             .request(request)
             .await
             .map_err(|error| twigo_kube::errors::request(&error))?;
+        noted.masked = twigo_redact::masked(&object);
         let object = twigo_redact::for_view(object);
         let Value::Object(object) = fields::cut(object, &fields) else {
             return Err(IpcError::new(
@@ -252,14 +398,19 @@ impl Agent {
         })
     }
 
-    async fn described(&self, args: &DescribeArgs) -> Result<DescribeResult, IpcError> {
-        let reach = self.reach(&args.context, "get", &args.kind).await?;
+    async fn described(
+        &self,
+        args: &DescribeArgs,
+        noted: &mut Noted,
+    ) -> Result<DescribeResult, IpcError> {
+        let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
             .resource;
         let scope = scope(&resource, args.namespace.as_deref())?;
         let (object, columns) = read_object(&reach.clients, &resource, &scope, &args.name).await?;
         let json = parsed(&object)?;
+        noted.masked = twigo_redact::masked(&json);
         let events = match &object.meta.uid {
             Some(uid) => object_events(&reach.clients, &json, uid, &scope).await,
             None => EventList::default(),
@@ -273,8 +424,12 @@ impl Agent {
         })
     }
 
-    async fn events_read(&self, args: &EventsArgs) -> Result<EventsResult, IpcError> {
-        let reach = self.reach(&args.context, "list", "events").await?;
+    async fn events_read(
+        &self,
+        args: &EventsArgs,
+        noted: &mut Noted,
+    ) -> Result<EventsResult, IpcError> {
+        let reach = self.reach(&args.context, "list", "events", noted).await?;
         let limit = limit(args.limit)?;
         let (scope, selector, narrow_with) = match (&args.kind, &args.name, &args.namespace) {
             (Some(kind), Some(name), namespace) => {
@@ -324,8 +479,12 @@ impl Agent {
         })
     }
 
-    async fn schema_read(&self, args: &SchemaArgs) -> Result<SchemaResult, IpcError> {
-        let reach = self.reach(&args.context, "get", &args.kind).await?;
+    async fn schema_read(
+        &self,
+        args: &SchemaArgs,
+        noted: &mut Noted,
+    ) -> Result<SchemaResult, IpcError> {
+        let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
         let served = kinds::resolve(&self.core, &reach.clients, &args.kind).await?;
         let resource = &served.resource;
         let schema = self
@@ -351,9 +510,13 @@ impl Agent {
         })
     }
 
-    async fn reviewed(&self, args: &AccessArgs) -> Result<AccessResult, IpcError> {
+    async fn reviewed(
+        &self,
+        args: &AccessArgs,
+        noted: &mut Noted,
+    ) -> Result<AccessResult, IpcError> {
         let reach = self
-            .reach(&args.context, "create", "selfsubjectaccessreviews")
+            .reach(&args.context, "create", "selfsubjectaccessreviews", noted)
             .await?;
         let served = kinds::served(&self.core, &reach.clients).await?;
         let mut asked = Vec::with_capacity(args.checks.len());
@@ -386,9 +549,9 @@ impl Agent {
             asked.push((namespace, access));
         }
         let clients = &reach.clients;
-        let answers: Vec<Answer> = futures::stream::iter(&asked)
+        let answers: Vec<Answer> = futures::stream::iter(asked)
             .map(|(namespace, access)| async move {
-                match allows(clients, namespace.as_deref(), access).await {
+                match allows(clients, namespace.as_deref(), &access).await {
                     Ok(true) => Answer::Allowed,
                     Ok(false) => Answer::Denied,
                     Err(_) => Answer::Unknown,
@@ -411,25 +574,34 @@ impl Agent {
 
     /// This client as the grants' file holds it, else the refusal every
     /// call of a client the person did not connect gets.
-    fn connected(&self) -> Result<twigo_policy::Client, IpcError> {
+    fn connected(&self, noted: &mut Noted) -> Result<twigo_policy::Client, IpcError> {
         let clients = self.core.policy.clients().ok();
-        clients
+        let client = clients
             .and_then(|mut clients| clients.remove(&self.client))
             .ok_or_else(|| {
                 IpcError::new(
                     ErrorCode::McpNotConnected,
                     "this agent is not connected to Twigo; connect it in Twigo's settings",
                 )
-            })
+            })?;
+        noted.label = Some(client.label().to_owned());
+        Ok(client)
     }
 
     /// `context` with this client's grant on it and its clients, which
     /// reach the cluster the grant was given on; else the policy's refusal,
     /// sent before anything else, naming what the call would `verb` of
     /// `target`.
-    async fn reach(&self, context: &str, verb: &str, target: &str) -> Result<Reach, IpcError> {
-        let client = self.connected()?;
+    async fn reach(
+        &self,
+        context: &str,
+        verb: &str,
+        target: &str,
+        noted: &mut Noted,
+    ) -> Result<Reach, IpcError> {
+        let client = self.connected(noted)?;
         let access = self.core.policy.access(context);
+        noted.mode = Some(access.mode);
         let no_grant = || {
             self.core.notice_no_grant(self.client, context);
             no_grant(context, &access, verb, target)
@@ -439,6 +611,7 @@ impl Agent {
         };
         let clients = self.core.agent_clients(context, self.client).await?;
         let cluster = clients.cluster().digest();
+        noted.cluster = Some(cluster);
         if grant.cluster() != cluster {
             return Err(no_grant());
         }
@@ -453,6 +626,22 @@ impl Agent {
             grant,
         })
     }
+}
+
+fn target<'a>(
+    kind: Option<&'a str>,
+    namespace: Option<&'a str>,
+    name: Option<&'a str>,
+) -> McpTarget<'a> {
+    McpTarget {
+        kind,
+        namespace,
+        name,
+    }
+}
+
+fn count(items: usize) -> u32 {
+    u32::try_from(items).unwrap_or(u32::MAX)
 }
 
 /// The policy's refusal of what no grant of this client's on `context`

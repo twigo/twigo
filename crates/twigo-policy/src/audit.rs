@@ -1,9 +1,11 @@
 //! The audit log (ARCHITECTURE 6.4): a JSONL file in the app-data directory,
 //! mode 0600, of the requests the gate sent or stopped, or the policy proxy
-//! stopped itself, every class but a read of an actor other than the UI and
-//! the UI's writes, of every command a person confirmed and how it ended,
-//! and of every answer to a process's ask but a type that marks its context.
-//! It names what was asked and where, never a value or a token. Past
+//! stopped itself, every class but a read of an actor other than the UI, an
+//! MCP client's reads that were stopped, and the UI's writes, of every
+//! command a person confirmed and how it ended, of every answer to a
+//! process's ask but a type that marks its context, and of every call of an
+//! MCP client's and how it ended. It names what was asked and where, never
+//! a value or a token. Past
 //! `LIMITS.size` it moves to `audit.1.jsonl`, the older ones up by one, and
 //! `LIMITS.kept` of them stay.
 //!
@@ -148,6 +150,8 @@ pub(crate) enum Entry<'a> {
         aside: Option<&'a str>,
         friction: &'a Friction,
     },
+    /// A call of an MCP client's.
+    Mcp(&'a McpCall<'a>),
     /// A change of what an MCP client reads: the person made or forgot it,
     /// or gave or withdrew one of its grants.
     Grant {
@@ -267,6 +271,69 @@ impl From<&Refused> for Why<'_> {
     }
 }
 
+/// A call of an MCP client's, as an `mcp` line names it: what it asked of
+/// what and where, never a filter, a selector, a field or anything it
+/// answered.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpCall<'a> {
+    pub client: ClientId,
+    /// What the person named the client; none for a client the grants'
+    /// file does not hold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<&'a str>,
+    /// The agent's connection to Twigo's MCP server, which its calls share.
+    pub session: u64,
+    pub tool: &'a str,
+    /// None for a call on no context.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<&'a str>,
+    /// The cluster the context reached; none where the call reached none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cluster: Option<ClusterDigest>,
+    /// The context's mode as the call read it; none where it read none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
+    /// What the call names, in the order it names them.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub targets: &'a [McpTarget<'a>],
+    #[serde(flatten)]
+    pub outcome: McpOutcome,
+}
+
+/// A kind, a namespace or an object an MCP client's call names.
+#[derive(Debug, Serialize)]
+pub struct McpTarget<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<&'a str>,
+}
+
+/// How an MCP client's call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "outcome",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum McpOutcome {
+    /// With how many things, and how many values in them were masked.
+    Answered {
+        items: u32,
+        masked: u32,
+    },
+    /// The policy refused it, or a request it sent.
+    Refused {
+        reason: BlockReason,
+    },
+    Failed {
+        code: ErrorCode,
+    },
+}
+
 /// A terminal's request that the policy proxy asked the person about, as an
 /// `approval` line names it.
 pub struct Asked<'a> {
@@ -351,8 +418,11 @@ impl Audit {
 
     /// A request the gate let out or stopped, or the policy proxy stopped on
     /// the policy's word before it met the gate: of an actor other than the
-    /// UI every class but a read, and of the UI its writes, as the command bus
-    /// logs its commands.
+    /// UI every class but a read, of an MCP client its reads that were
+    /// stopped, and of the UI its writes, as the command bus logs its
+    /// commands. An MCP client's reads that went out are its calls', which
+    /// [`Audit::mcp`] names, each read many times over: by discovery, by
+    /// each page of a list, by each need of a describer.
     pub fn request(
         &self,
         context: &str,
@@ -362,6 +432,7 @@ impl Audit {
         blocked: Option<BlockReason>,
     ) {
         let logged = match (actor, attributes.class) {
+            (Actor::Mcp(_), RequestClass::Read) => blocked.is_some(),
             (_, RequestClass::Read) => false,
             (Actor::Ui, class) => class == RequestClass::Write,
             (Actor::Terminal | Actor::Mcp(_), _) => true,
@@ -383,6 +454,11 @@ impl Audit {
             mode,
             blocked,
         });
+    }
+
+    /// A call of an MCP client's and how it ended.
+    pub fn mcp(&self, call: &McpCall<'_>) {
+        self.record(&Entry::Mcp(call));
     }
 
     /// The gate refused a command of a person's before it sent anything.

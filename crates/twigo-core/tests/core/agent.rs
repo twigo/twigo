@@ -49,6 +49,7 @@ impl Cluster {
                         ("pods", "Pod", true),
                         ("nodes", "Node", false),
                         ("secrets", "Secret", true),
+                        ("configmaps", "ConfigMap", true),
                         ("namespaces", "Namespace", false),
                     ],
                 ),
@@ -241,7 +242,11 @@ contexts:
 async fn digest(core: &Started, steward: &Steward) -> ClusterDigest {
     core.cluster_version("kind-a").await.unwrap();
     let probe = steward.make_client("probe").unwrap();
-    let listed = core.agent(probe).contexts(ContextsArgs {}).await.unwrap();
+    let listed = core
+        .agent(probe, 1)
+        .contexts(ContextsArgs {})
+        .await
+        .unwrap();
     steward.forget_client(probe).unwrap();
     let kind_a = listed.contexts.iter().find(|c| c.name == "kind-a");
     kind_a
@@ -354,7 +359,7 @@ async fn contexts_list_this_client_s_grants_and_connect_nowhere() {
         .give(mine, "kind-a", digest, only(&["a"]), true)
         .unwrap();
 
-    let listed = core.agent(mine).contexts(ContextsArgs {}).await.unwrap();
+    let listed = core.agent(mine, 1).contexts(ContextsArgs {}).await.unwrap();
     assert!(cluster.sent().is_empty(), "nothing connects to answer");
     let names: Vec<&str> = listed.contexts.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["kind-a", "kind-b", "kind-p"]);
@@ -369,7 +374,7 @@ async fn contexts_list_this_client_s_grants_and_connect_nowhere() {
     assert!(listed.contexts[1..].iter().all(|c| c.grant.is_none()));
 
     core.cluster_version("kind-a").await.unwrap();
-    let listed = core.agent(mine).contexts(ContextsArgs {}).await.unwrap();
+    let listed = core.agent(mine, 1).contexts(ContextsArgs {}).await.unwrap();
     assert!(
         listed.contexts[0].cluster.is_some(),
         "once its clients are built"
@@ -393,7 +398,7 @@ async fn a_client_the_grants_do_not_hold_is_refused_by_every_read() {
     steward.forget_client(forgotten).unwrap();
     cluster.sent();
 
-    let agent = core.agent(forgotten);
+    let agent = core.agent(forgotten, 1);
     let refusals = [
         agent.contexts(ContextsArgs {}).await.map(drop).unwrap_err(),
         agent
@@ -461,7 +466,7 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     cluster.sent();
 
     let listed = core
-        .agent(mine)
+        .agent(mine, 1)
         .list(list("kind-a", "pods", &["a"]))
         .await
         .unwrap();
@@ -470,7 +475,7 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     assert_eq!(listed.header.cluster, digest.to_string());
     assert_eq!(listed.kind, "pods");
     let got = core
-        .agent(mine)
+        .agent(mine, 1)
         .get(get("Pod", Some("a"), "p", &[]))
         .await
         .unwrap();
@@ -478,35 +483,35 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     cluster.sent();
 
     let outside = [
-        core.agent(mine)
+        core.agent(mine, 1)
             .list(list("kind-a", "pods", &["b"]))
             .await
             .map(drop),
-        core.agent(mine)
+        core.agent(mine, 1)
             .list(list("kind-a", "nodes", &[]))
             .await
             .map(drop),
-        core.agent(mine)
+        core.agent(mine, 1)
             .get(get("pods", Some("b"), "q", &[]))
             .await
             .map(drop),
-        core.agent(mine)
+        core.agent(mine, 1)
             .get(get("nodes", None, "n", &[]))
             .await
             .map(drop),
-        core.agent(mine)
+        core.agent(mine, 1)
             .describe(describe("pods", Some("b"), "q"))
             .await
             .map(drop),
-        core.agent(mine)
+        core.agent(mine, 1)
             .describe(describe("nodes", None, "n"))
             .await
             .map(drop),
-        core.agent(mine)
+        core.agent(mine, 1)
             .events(events(Some(("pods", "q")), Some("b"), None))
             .await
             .map(drop),
-        core.agent(mine)
+        core.agent(mine, 1)
             .events(events(None, Some("b"), None))
             .await
             .map(drop),
@@ -525,13 +530,13 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     );
 
     let mut elsewhere = vec![
-        core.agent(mine)
+        core.agent(mine, 1)
             .list(list("kind-b", "pods", &["a"]))
             .await
             .map(drop),
     ];
     for client in [stranger, moved] {
-        let agent = core.agent(client);
+        let agent = core.agent(client, 1);
         elsewhere.extend([
             agent.list(list("kind-a", "pods", &["a"])).await.map(drop),
             agent.get(get("pods", Some("a"), "p", &[])).await.map(drop),
@@ -606,7 +611,7 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
     cluster.sent();
 
     let listed = core
-        .agent(some)
+        .agent(some, 1)
         .list(list("kind-a", "pods", &[]))
         .await
         .unwrap();
@@ -638,7 +643,7 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
     );
 
     let cut = core
-        .agent(some)
+        .agent(some, 1)
         .list(ListArgs {
             limit: Some(4),
             ..list("kind-a", "pods", &[])
@@ -666,13 +671,13 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
     );
 
     let whole = core
-        .agent(all)
+        .agent(all, 1)
         .list(list("kind-a", "pods", &[]))
         .await
         .unwrap();
     assert_eq!(whole.rows.len(), 7);
     let cut = core
-        .agent(all)
+        .agent(all, 1)
         .list(ListArgs {
             limit: Some(2),
             ..list("kind-a", "pods", &[])
@@ -694,7 +699,7 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
     assert!(lists[1].contains("limit=2"), "{lists:?}");
 
     let refused = core
-        .agent(all)
+        .agent(all, 1)
         .list(ListArgs {
             limit: Some(501),
             ..list("kind-a", "pods", &[])
@@ -736,7 +741,7 @@ async fn a_get_keeps_the_identity_of_what_it_cuts_and_a_secret_is_never_read() {
         Some("a"),
         json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s", "namespace": "a"}, "data": {"k": "dg=="}}),
     );
-    let agent = core.agent(mine);
+    let agent = core.agent(mine, 1);
 
     let cut = agent
         .get(get("deployment", Some("a"), "web", &["$.spec.replicas"]))
@@ -793,10 +798,11 @@ async fn a_context_that_needs_a_person_to_sign_in_answers_at_once() {
         .unwrap();
     cluster.sent();
 
-    let untrusted = tokio::time::timeout(WAIT, core.agent(mine).list(list("kind-p", "pods", &[])))
-        .await
-        .expect("answered at once")
-        .unwrap_err();
+    let untrusted =
+        tokio::time::timeout(WAIT, core.agent(mine, 1).list(list("kind-p", "pods", &[])))
+            .await
+            .expect("answered at once")
+            .unwrap_err();
     assert_eq!(untrusted.code, ErrorCode::CredentialsUntrusted);
     assert_eq!(untrusted.message, "sign in to kind-p in Twigo");
 
@@ -806,7 +812,7 @@ async fn a_context_that_needs_a_person_to_sign_in_answers_at_once() {
     for focused in [false, true] {
         windows.focus("main", focused);
         let unsigned =
-            tokio::time::timeout(WAIT, core.agent(mine).list(list("kind-p", "pods", &[])))
+            tokio::time::timeout(WAIT, core.agent(mine, 1).list(list("kind-p", "pods", &[])))
                 .await
                 .expect("answered at once")
                 .unwrap_err();
@@ -833,7 +839,7 @@ async fn a_describe_says_what_the_object_page_says() {
     cluster.event("a", ("Pod", "other"), "Pulled", 2);
 
     let described = core
-        .agent(mine)
+        .agent(mine, 1)
         .describe(describe("deployment", Some("a"), "web"))
         .await
         .unwrap();
@@ -900,7 +906,7 @@ async fn events_come_newest_first_from_where_the_grant_reads() {
     cluster.event("a", ("Deployment", "web"), "Scaled", 5);
     cluster.event("a", ("Pod", "other"), "Pulled", 3);
     cluster.event("b", ("Pod", "q"), "Pulled", 4);
-    let agent = core.agent(mine);
+    let agent = core.agent(mine, 1);
 
     let web = agent
         .events(events(Some(("deployment", "web")), Some("a"), None))
@@ -964,7 +970,7 @@ async fn a_schema_comes_from_the_cluster_s_openapi() {
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
         .unwrap();
-    let agent = core.agent(mine);
+    let agent = core.agent(mine, 1);
 
     let deployments = agent.schema(schema("Deployment")).await.unwrap();
     assert_eq!(
@@ -1004,7 +1010,7 @@ async fn access_is_asked_only_where_the_grant_reads_and_never_allowed_unanswered
         .state()
         .reviews_fail
         .insert(Some("c".to_owned()), StatusCode::SERVICE_UNAVAILABLE);
-    let agent = core.agent(mine);
+    let agent = core.agent(mine, 1);
     cluster.sent();
 
     let answered = agent
@@ -1051,5 +1057,134 @@ async fn access_is_asked_only_where_the_grant_reads_and_never_allowed_unanswered
         sent.iter()
             .all(|request| !request.contains("selfsubjectaccessreviews")),
         "{sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_audit_log_has_a_line_for_each_call_and_each_refused_request_and_no_filter() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), false)
+        .unwrap();
+    cluster.pod("a", "p");
+    cluster.fake.put(
+        "",
+        "configmaps",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": "sh.helm.release.v1.web.v1", "namespace": "a", "labels": {"owner": "helm"}},
+            "data": {"release": "H4sIAAAA"},
+        }),
+    );
+    let agent = core.agent(mine, 7);
+
+    agent
+        .list(ListArgs {
+            label_selector: Some("app=the-label".to_owned()),
+            field_selector: Some("metadata.name=p".to_owned()),
+            ..list("kind-a", "pods", &["a"])
+        })
+        .await
+        .unwrap();
+    agent
+        .get(get("pods", Some("a"), "p", &["$.spec.theField"]))
+        .await
+        .unwrap();
+    agent
+        .get(get(
+            "configmaps",
+            Some("a"),
+            "sh.helm.release.v1.web.v1",
+            &[],
+        ))
+        .await
+        .unwrap();
+    agent
+        .list(list("kind-a", "pods", &["b"]))
+        .await
+        .unwrap_err();
+    agent.list(list("kind-b", "pods", &[])).await.unwrap_err();
+    agent
+        .get(get("pods", Some("a"), "gone", &[]))
+        .await
+        .unwrap_err();
+    agent.contexts(ContextsArgs {}).await.unwrap();
+
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    for withheld in ["the-label", "metadata.name=p", "theField", "H4sIAAAA"] {
+        assert!(!audit.contains(withheld), "{withheld}: {audit}");
+    }
+    let lines: Vec<Value> = audit
+        .lines()
+        .map(|line| {
+            let mut line: Value = serde_json::from_str(line).unwrap();
+            line.as_object_mut().unwrap().remove("at");
+            line
+        })
+        .filter(|line| line["client"] == json!(mine))
+        .filter(|line| line["event"] == "mcp" || line["event"] == "request")
+        .collect();
+    let mode = json!(core.policy().access("kind-a").mode);
+    let on = |tool: &str, targets: Value, outcome: Value| {
+        let mut line = json!({
+            "event": "mcp", "client": mine, "label": "mine", "session": 7, "tool": tool,
+            "context": "kind-a", "cluster": digest, "mode": mode, "targets": targets,
+        });
+        line.as_object_mut()
+            .unwrap()
+            .extend(outcome.as_object().unwrap().clone());
+        line
+    };
+    let pod = json!([{"kind": "pods", "namespace": "a", "name": "p"}]);
+    assert_eq!(
+        lines,
+        [
+            on(
+                "list",
+                json!([{"kind": "pods", "namespace": "a"}]),
+                json!({"outcome": "answered", "items": 0, "masked": 0}),
+            ),
+            on(
+                "get",
+                pod.clone(),
+                json!({"outcome": "answered", "items": 1, "masked": 0}),
+            ),
+            on(
+                "get",
+                json!([{"kind": "configmaps", "namespace": "a", "name": "sh.helm.release.v1.web.v1"}]),
+                json!({"outcome": "answered", "items": 1, "masked": 1}),
+            ),
+            json!({
+                "event": "request", "context": "kind-a", "actor": "mcp", "client": mine,
+                "verb": "list", "target": "pods in b", "class": "read", "mode": mode,
+                "blocked": "noGrant",
+            }),
+            on(
+                "list",
+                json!([{"kind": "pods", "namespace": "b"}]),
+                json!({"outcome": "refused", "reason": "noGrant"}),
+            ),
+            json!({
+                "event": "mcp", "client": mine, "label": "mine", "session": 7, "tool": "list",
+                "context": "kind-b", "mode": json!(core.policy().access("kind-b").mode),
+                "targets": [{"kind": "pods"}], "outcome": "refused", "reason": "noGrant",
+            }),
+            on(
+                "get",
+                json!([{"kind": "pods", "namespace": "a", "name": "gone"}]),
+                json!({"outcome": "failed", "code": "server.not-found"}),
+            ),
+            json!({
+                "event": "mcp", "client": mine, "label": "mine", "session": 7,
+                "tool": "contexts", "outcome": "answered", "items": 3, "masked": 0,
+            }),
+        ]
     );
 }

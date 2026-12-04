@@ -34,6 +34,16 @@ pub fn for_view(object: Value) -> Value {
     for_view_as(object, release)
 }
 
+/// How many values [`for_view`] masks in `object`: each of a Secret's, and
+/// the `release` of a ConfigMap that holds a Helm release.
+pub fn masked(object: &Value) -> usize {
+    if object["apiVersion"] == "v1" && object["kind"] == "Secret" {
+        entries(object).count() + loose(object).count()
+    } else {
+        usize::from(holds_helm_release(object) && object["data"].get("release").is_some())
+    }
+}
+
 /// [`for_view`] of one version of an object, masking the `release` of a
 /// ConfigMap where `release` says that a version of it holds a Helm
 /// release, as each side of an edit's diff does, so that an edit that
@@ -408,6 +418,31 @@ mod tests {
             json!({ "team": "payments" })
         );
         assert!(shown["metadata"].get("managedFields").is_none());
+    }
+
+    #[test]
+    fn what_is_masked_is_counted() {
+        let secret = json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "data": { "password": "aHVudGVyMg==", "user": "YQ==" },
+            "stringData": "loose",
+        });
+        let release = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": { "labels": { "owner": "helm" } },
+            "data": { "release": "H4sI" },
+        });
+        let plain = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "data": { "release": "H4sI" },
+        });
+        assert_eq!(
+            [masked(&secret), masked(&release), masked(&plain)],
+            [3, 1, 0]
+        );
     }
 
     #[test]
