@@ -1,0 +1,218 @@
+import { act } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import type { McpClient } from "@twigo/protocol";
+import { createFake, type FakeBackend } from "@twigo/protocol/testing";
+import { Agents, ASK_LASTS_MS } from "./service";
+import { client, grant } from "./fake";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const CLAUDE = client("a1", "Claude Code", { made: 2_000 });
+const CURSOR = client("b2", "Cursor", { made: 1_000 });
+
+async function watching(fake: FakeBackend = createFake()) {
+  const report = vi.fn();
+  const agents = new Agents(fake, report);
+  await act(() => agents.watch());
+  return { agents, fake, report };
+}
+
+function ask(
+  fake: FakeBackend,
+  over: Partial<{ client: string; label: string; context: string; at: number }>,
+) {
+  act(() => {
+    fake.stream("agents_watch").push({
+      event: "asked",
+      client: "a1",
+      label: "Claude Code",
+      context: "prod-eu",
+      at: 5_000,
+      ...over,
+    });
+  });
+}
+
+function changed(fake: FakeBackend) {
+  return act(async () => {
+    fake.stream("agents_watch").push({ event: "changed" });
+    await Promise.resolve();
+  });
+}
+
+test("watching opens the follower and lists the clients, the newest first", async () => {
+  const fake = createFake();
+  fake.reply("mcp_clients", [CURSOR, CLAUDE]);
+  const { agents } = await watching(fake);
+  expect(fake.requests("agents_watch")).toEqual([null]);
+  expect(agents.clients.map(({ label }) => label)).toEqual([
+    "Claude Code",
+    "Cursor",
+  ]);
+  expect(agents.unreadable).toBeUndefined();
+});
+
+test("an older read that answers last never replaces a newer one", async () => {
+  const fake = createFake();
+  const answers: ((clients: McpClient[]) => void)[] = [];
+  fake.reply(
+    "mcp_clients",
+    () =>
+      new Promise<McpClient[]>((resolve) => {
+        answers.push(resolve);
+      }),
+  );
+  const agents = new Agents(fake, vi.fn());
+  const first = act(() => agents.refresh());
+  const second = act(() => agents.refresh());
+  answers[1]?.([CURSOR]);
+  await second;
+  answers[0]?.([CLAUDE, CURSOR]);
+  await first;
+  expect(agents.clients).toEqual([CURSOR]);
+});
+
+test("a changed event reads the clients again", async () => {
+  const fake = createFake();
+  fake.reply("mcp_clients", []);
+  const { agents } = await watching(fake);
+  fake.reply("mcp_clients", [CLAUDE]);
+  await changed(fake);
+  expect(agents.clients).toEqual([CLAUDE]);
+});
+
+test("grants the core cannot read leave no clients, say why, and report nothing", async () => {
+  const fake = createFake();
+  fake.refuse(
+    "mcp_clients",
+    "grants.unreadable",
+    "grants.json cannot be read, so Twigo changes no grant until it starts again with one it can read",
+  );
+  const { agents, report } = await watching(fake);
+  expect(agents.clients).toEqual([]);
+  expect(agents.unreadable?.code).toBe("grants.unreadable");
+  expect(agents.unreadable?.message).toContain("changes no grant");
+  expect(report).not.toHaveBeenCalled();
+});
+
+test("a failure to read the clients that is not an unreadable file is reported and leaves the list", async () => {
+  const fake = createFake();
+  fake.reply("mcp_clients", [CLAUDE]);
+  const { agents, report } = await watching(fake);
+  fake.refuse("mcp_clients", "internal.ipc", "the core did not answer");
+  await changed(fake);
+  expect(report).toHaveBeenCalledOnce();
+  expect(agents.clients).toEqual([CLAUDE]);
+  expect(agents.unreadable).toBeUndefined();
+});
+
+test("make sends the label and answers what the core made; forget and withdraw send the ids", async () => {
+  const fake = createFake();
+  const made = {
+    id: "c3",
+    snippets: [
+      { agent: "Codex", place: { kind: "terminal" as const }, text: "codex" },
+    ],
+  };
+  fake.reply("mcp_client_make", made);
+  fake.reply("mcp_client_forget", null);
+  fake.reply("mcp_grant_withdraw", null);
+  const { agents } = await watching(fake);
+  await expect(agents.make("Codex")).resolves.toEqual(made);
+  await agents.forget("a1");
+  await agents.withdraw("a1", "prod-eu");
+  expect(fake.requests("mcp_client_make")).toEqual([{ label: "Codex" }]);
+  expect(fake.requests("mcp_client_forget")).toEqual(["a1"]);
+  expect(fake.requests("mcp_grant_withdraw")).toEqual([
+    { client: "a1", context: "prod-eu" },
+  ]);
+});
+
+test("a refused withdrawal rejects with the core's error", async () => {
+  const fake = createFake();
+  fake.refuse(
+    "mcp_grant_withdraw",
+    "grants.unsaved",
+    "Twigo could not save it",
+  );
+  const { agents } = await watching(fake);
+  await expect(agents.withdraw("a1", "prod-eu")).rejects.toMatchObject({
+    code: "grants.unsaved",
+  });
+});
+
+test("asks come newest first, and a client asks once for a context", async () => {
+  const { agents, fake } = await watching();
+  ask(fake, { context: "prod-eu", at: 1 });
+  ask(fake, { client: "b2", label: "Cursor", context: "staging", at: 2 });
+  ask(fake, { context: "prod-eu", at: 3 });
+  expect(
+    agents.asks.map(({ label, context, at }) => [label, context, at]),
+  ).toEqual([
+    ["Claude Code", "prod-eu", 3],
+    ["Cursor", "staging", 2],
+  ]);
+});
+
+test("an ask goes ten minutes after the last time its client asked for its context", async () => {
+  vi.useFakeTimers();
+  const { agents, fake } = await watching();
+  ask(fake, {});
+  ask(fake, { client: "b2", label: "Cursor", context: "staging" });
+  act(() => {
+    vi.advanceTimersByTime(ASK_LASTS_MS - 1000);
+  });
+  ask(fake, {});
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  expect(agents.asks.map(({ label }) => label)).toEqual(["Claude Code"]);
+  act(() => {
+    vi.advanceTimersByTime(ASK_LASTS_MS - 2000);
+  });
+  expect(agents.asks).toHaveLength(1);
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  expect(agents.asks).toEqual([]);
+});
+
+test("dismissing an ask takes only it away, and the next ask of it comes back", async () => {
+  const { agents, fake } = await watching();
+  ask(fake, {});
+  ask(fake, { client: "b2", label: "Cursor", context: "staging" });
+  act(() => {
+    agents.dismiss({ client: "a1", context: "prod-eu" });
+  });
+  expect(agents.asks.map(({ label }) => label)).toEqual(["Cursor"]);
+  ask(fake, {});
+  expect(agents.asks.map(({ label }) => label)).toEqual([
+    "Claude Code",
+    "Cursor",
+  ]);
+});
+
+test("a grant that holds answers its ask, one that moved does not, and a client that is gone takes its asks along", async () => {
+  const fake = createFake();
+  fake.reply("mcp_clients", [CLAUDE, CURSOR]);
+  const { agents } = await watching(fake);
+  ask(fake, {});
+  ask(fake, { context: "staging" });
+  ask(fake, { client: "b2", label: "Cursor", context: "dev" });
+  fake.reply("mcp_clients", [
+    client("a1", "Claude Code", {
+      grants: [
+        grant("prod-eu", { holds: "holds" }),
+        grant("staging", { holds: "moved" }),
+      ],
+    }),
+    CURSOR,
+  ]);
+  await changed(fake);
+  expect(agents.asks.map(({ context }) => context)).toEqual(["dev", "staging"]);
+  fake.reply("mcp_clients", [client("a1", "Claude Code")]);
+  await changed(fake);
+  expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
+});

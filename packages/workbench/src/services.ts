@@ -1,6 +1,7 @@
 import type { Backend, Frames, KeyboardLayout } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
 import { notify, type ActionGroups } from "@twigo/ui";
+import { Agents } from "./agents/service";
 import { Approvals } from "./approvals/service";
 import { menuActions } from "./commands/actions";
 import { Menus, type MenuId } from "./commands/menus";
@@ -95,6 +96,7 @@ export class Workbench {
   readonly approvals: Approvals;
   readonly problemReport: ProblemReport;
   readonly problems: Problems;
+  readonly agents: Agents;
 
   constructor(
     readonly backend: Backend,
@@ -163,6 +165,9 @@ export class Workbench {
       },
       dismissProblem,
     );
+    this.agents = new Agents(backend, (error) => {
+      this.report(error);
+    });
   }
 
   /** A menu's commands as actions to draw, run against `lookup` with `args`, such as the space a tile's menu is about. */
@@ -234,6 +239,9 @@ export async function createWorkbench(
   });
   // Rust denies every ask while no window follows them.
   workbench.approvals.watch().catch((error: unknown) => {
+    workbench.report(error);
+  });
+  workbench.agents.watch().catch((error: unknown) => {
     workbench.report(error);
   });
   return workbench;
