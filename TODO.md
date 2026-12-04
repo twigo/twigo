@@ -3,7 +3,7 @@
 Findings that belong to no step yet.
 
 - What the smoke passes over (`apps/desktop/smoke/app.ts`, `KNOWN_VIOLATIONS` and `KNOWN_ERRORS`), each entry to go with its fix, in a pass of its own after the development transport:
-  - `nested-interactive`: a dockview tab holds its close button, and `aria-input-field-name`: both sides of Monaco's diff editor have no name; both are the libraries' markup, so their entries may stay with that reason;
+  - `aria-input-field-name`: both sides of Monaco's diff editor have no name; it is the library's markup, so its entry may stay with that reason;
   - Monaco's diff editor throws an uncaught `no diff result available` as the apply preview opens; it was gone once with React's StrictMode taken out, the cause is not found.
 - The namespace picker: Enter after a click on an option opens it again and leaves a backdrop that takes the clicks (seen once in the smoke's browser, not investigated).
 - Proxies (`twigo_kube::client::proxy`):
