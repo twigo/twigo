@@ -17,8 +17,9 @@ A native app built with Rust and Tauri, with no account and no telemetry.
 
 Twigo is in early development and has no release yet, so you build it from source.
 Reading clusters works today: lists of every kind, custom resources included; overviews that put problems first; logs of a whole workload; sign-in through exec plugins and OIDC.
+Working on them does too: edits applied through a dry-run diff; delete, scale, restart and drain with confirmations sized to the risk; a shell in a pod, a terminal pinned to its context, port-forwards, and Helm releases, read-only.
 AI agents such as Claude Code, Codex and Cursor read through Twigo's MCP server only the contexts and namespaces you grant them, never a Secret's values, and change nothing.
-Editing with a dry-run diff, exec, port-forward and Helm come next.
+Next come drafts of a change that an agent proposes and you apply, a settings UI, a keybindings editor, and signed releases that update themselves.
 The first beta ships for macOS and Linux, and Windows follows right after.
 It supports Kubernetes 1.33 and later.
 

@@ -78,7 +78,7 @@ Findings that belong to no step yet.
 - A countdown's toast behind three newer ones is hidden by sonner (`visibleToasts`) and takes no focus, so only ⌘Z cancels it until they go: keep a waiting countdown in front.
 - The policy proxy and its broker (`twigo_core::proxy`, `twigo_core::approvals`, ARCHITECTURE 6.4):
   - No token is pre-approved yet: a process started by a confirmed command, as Helm's release actions will be (7.2), should get one for exactly what the person confirmed.
-  - Agents have neither the scope "this process" nor the Rule of Two (6.6) yet; both come with them in M3.
+  - Agent sessions have neither the scope "this process" nor the Rule of Two (6.6) yet; both come with the agent panel over ACP (7.2).
   - The approval dialog's diff of a create shows a removed empty line 1 and an added empty last line, as `RequestDetail` (`packages/kube/src/approvals/RequestDetail.tsx`) diffs `""` against the dry run's YAML.
 - The bench:
   - `no rows sorted by Restarts descending` stopped one driver run in about forty on 2026-11-07, in a build with the clock of ages off; not investigated.
