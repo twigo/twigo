@@ -177,3 +177,22 @@ test("Close ends the dialog, and a second connect starts from the name again", a
   });
   expect(dialog().getByRole("textbox", { name: "Name" })).toBeTruthy();
 });
+
+test("Escape while the client is being made leaves the dialog, which then shows its command", async () => {
+  const { workbench, fake } = await withAgents([]);
+  const held = fake.hold("mcp_client_make");
+  act(() => {
+    workbench.agents.connect();
+  });
+  fireEvent.click(dialog().getByRole("button", { name: "Connect" }));
+  fireEvent.keyDown(screen.getByRole("dialog"), {
+    key: "Escape",
+    code: "Escape",
+  });
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  held.release(MADE);
+  await screen.findByRole("tablist");
+  expect(
+    dialog().getByRole("tabpanel", { name: "Claude Code" }).textContent,
+  ).toContain("twigo mcp --client c3");
+});

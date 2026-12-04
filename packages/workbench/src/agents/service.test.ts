@@ -269,7 +269,7 @@ test("a sheet stays while what it started from is what the client holds, whateve
   expect(agents.sheet?.current).toMatchObject(ON_THE_SHEET);
 });
 
-test("connecting while a client is being made makes no second one, and a dialog closed meanwhile stays closed", async () => {
+test("while a client is being made no second one is made, the dialog neither closes nor starts again, and the answer shows its command", async () => {
   const fake = createFake();
   const held = fake.hold("mcp_client_make");
   const { agents } = await watching(fake);
@@ -280,9 +280,18 @@ test("connecting while a client is being made makes no second one, and a dialog 
   await agents.connectAs("Codex", "Codex");
   act(() => {
     agents.closeConnect();
+    agents.connect();
   });
+  expect(agents.connecting).toMatchObject({ busy: true });
   held.release({ id: "c3", snippets: [] });
   await act(() => first);
   expect(fake.requests("mcp_client_make")).toEqual([{ label: "Codex" }]);
+  expect(agents.connecting).toMatchObject({
+    busy: false,
+    made: { label: "Codex", agent: "Codex" },
+  });
+  act(() => {
+    agents.closeConnect();
+  });
   expect(agents.connecting).toBeUndefined();
 });

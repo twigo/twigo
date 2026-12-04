@@ -37,6 +37,7 @@ export interface Made {
 
 export interface Connecting {
   readonly made: Made | undefined;
+  /** A client is being made: the dialog stays until the answer comes, which holds the only copy of the agent's command. */
   readonly busy: boolean;
   readonly failure: ErrorLike | undefined;
 }
@@ -192,6 +193,7 @@ export class Agents {
   }
 
   connect(): void {
+    if (this.#connecting?.busy) return;
     this.#connecting = { made: undefined, busy: false, failure: undefined };
     this.changes.emit();
   }
@@ -213,13 +215,12 @@ export class Agents {
     } catch (error) {
       next = { made: undefined, busy: false, failure: toIpcError(error) };
     }
-    if (this.#connecting !== busy) return;
     this.#connecting = next;
     this.changes.emit();
   }
 
   closeConnect(): void {
-    if (this.#connecting === undefined) return;
+    if (this.#connecting === undefined || this.#connecting.busy) return;
     this.#connecting = undefined;
     this.changes.emit();
   }
