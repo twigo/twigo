@@ -1197,6 +1197,19 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
     );
     let got = agent.get(get("secret", Some("a"), "s", &[])).await.unwrap();
     assert_eq!(Value::Object(got.object.clone()), shown);
+    let labels = agent
+        .get(get("secret", Some("a"), "s", &["$.metadata.labels"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        labels.object["metadata"],
+        json!({"name": "s", "namespace": "a", "labels": {"app": "web"}})
+    );
+    let password = agent
+        .get(get("secret", Some("a"), "s", &["$.data.password"]))
+        .await
+        .unwrap();
+    assert_eq!(password.object["data"], json!({"password": "<8 bytes>"}));
     let described = agent
         .describe(describe("secrets", Some("a"), "s"))
         .await
@@ -1279,10 +1292,12 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
         .collect();
     let named = |tool: &str, masked| (tool.to_owned(), masked);
     assert_eq!(
-        masked[..5],
+        masked[..7],
         [
-            named("list", json!(3)),
-            named("get", json!(3)),
+            named("list", json!(2)),
+            named("get", json!(2)),
+            named("get", json!(0)),
+            named("get", json!(1)),
             named("describe", json!(3)),
             named("events", json!(0)),
             named("list", Value::Null),
@@ -1894,18 +1909,19 @@ async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
     );
 
     let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let got_line = audit
+    let got_lines: Vec<Value> = audit
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .find(|line| line["tool"] == "get" && line["client"] == json!(mine))
-        .unwrap();
+        .filter(|line| line["tool"] == "get" && line["client"] == json!(mine))
+        .collect();
     assert_eq!(
-        (&got_line["targets"], &got_line["masked"]),
+        (&got_lines[0]["targets"], &got_lines[0]["masked"]),
         (
             &json!([{"kind": "releases.helm.sh", "namespace": "a", "name": "web"}]),
             &json!(3)
         )
     );
+    assert_eq!(got_lines[1]["masked"], json!(0), "cut to its status");
 }
 
 #[tokio::test]

@@ -139,15 +139,15 @@ impl Agent {
     /// its notes scrubbed of its Secrets' values and its own, its values
     /// with every string and number masked, and of its manifest only what
     /// it makes, each by its kind, namespace and name, and only where the
-    /// grant reads, as a chart may render any value into any object; and how
-    /// many values it masked. `served` says where each object lives.
+    /// grant reads, as a chart may render any value into any object.
+    /// `served` says where each object lives.
     pub(super) async fn release(
         &self,
         reach: &Reach,
         served: &[Resource],
         namespace: &str,
         name: &str,
-    ) -> Result<(Value, usize), IpcError> {
+    ) -> Result<Value, IpcError> {
         if !name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -200,7 +200,7 @@ impl Agent {
             "values": values,
             "objects": objects,
         });
-        Ok((object, masks(&values)))
+        Ok(object)
     }
 
     /// Each Secret Helm keeps a revision in, in `scope`, of the release
@@ -293,14 +293,4 @@ fn cells(revision: Option<u32>, summary: Result<&Summary, &IpcError>) -> Vec<Val
         json!(summary.app_version()),
         json!(summary.last_deployed().map(|at| at.to_string())),
     ]
-}
-
-/// How many masks `values` holds.
-fn masks(values: &Value) -> usize {
-    match values {
-        Value::String(text) => usize::from(twigo_redact::is_mask(text)),
-        Value::Array(items) => items.iter().map(masks).sum(),
-        Value::Object(map) => map.values().map(masks).sum(),
-        _ => 0,
-    }
 }

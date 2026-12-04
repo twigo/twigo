@@ -45,21 +45,19 @@ const SECRET_FIELDS: [&str; 6] = [
     "data",
 ];
 
-/// The object as an MCP client reads it (ARCHITECTURE 6.6), and how many
-/// values it masked: as [`for_view`] shows it, a Secret only with its
-/// metadata, its type, whether it is immutable and each key of `data` with
-/// its value's size, so never its `stringData`, and what
-/// [`mask_for_agent`] masks.
-pub fn for_agent(object: Value) -> (Value, usize) {
-    let masked = masked(&object);
+/// The object as an MCP client reads it (ARCHITECTURE 6.6): as
+/// [`for_view`] shows it, a Secret only with its metadata, its type,
+/// whether it is immutable and each key of `data` with its value's size, so
+/// never its `stringData`, and what [`mask_for_agent`] masks.
+pub fn for_agent(object: Value) -> Value {
     let mut object = for_view(object);
     if secret(&object)
         && let Some(fields) = object.as_object_mut()
     {
         fields.retain(|field, _| SECRET_FIELDS.contains(&field.as_str()));
     }
-    let values = mask_for_agent(&mut object);
-    (object, masked + values)
+    mask_for_agent(&mut object);
+    object
 }
 
 /// Masks what a view shows of `object` and an MCP client never reads, and
@@ -342,6 +340,17 @@ pub fn is_mask(text: &str) -> bool {
         .is_some_and(|size| !size.is_empty() && size.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
+/// How many masks `value` holds at any depth, as an answer to an MCP client
+/// counts them once it is cut: each text that reads as one.
+pub fn masks(value: &Value) -> usize {
+    match value {
+        Value::String(text) => usize::from(is_mask(text)),
+        Value::Array(items) => items.iter().map(masks).sum(),
+        Value::Object(map) => map.values().map(masks).sum(),
+        Value::Bool(_) | Value::Null | Value::Number(_) => 0,
+    }
+}
+
 /// A Secret's value of `key` (ARCHITECTURE 3.6): its text, or its base64 when
 /// it is not UTF-8, and whether it is; refused for any other kind.
 pub fn secret_value(object: &Value, key: &str) -> Result<(String, bool), IpcError> {
@@ -478,7 +487,7 @@ mod tests {
 
     #[test]
     fn an_agent_reads_a_secret_s_metadata_type_and_sizes_and_nothing_else() {
-        let (shown, masked) = for_agent(json!({
+        let shown = for_agent(json!({
             "apiVersion": "v1",
             "kind": "Secret",
             "metadata": {
@@ -510,14 +519,15 @@ mod tests {
                 "data": { "password": "<7 bytes>" },
             })
         );
-        assert_eq!(masked, 4);
+        assert_eq!(masks(&shown), 3);
         let config = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
             "metadata": { "name": "settings" },
-            "data": { "mode": "fast" },
+            "data": { "mode": "fast", "note": "<7 byte>" },
         });
-        assert_eq!(for_agent(config.clone()), (config, 0));
+        assert_eq!(for_agent(config.clone()), config);
+        assert_eq!(masks(&config), 0);
     }
 
     #[test]

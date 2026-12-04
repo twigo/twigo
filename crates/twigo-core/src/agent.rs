@@ -448,8 +448,8 @@ impl Agent {
             let (objects, cut) = self.items(&listing, Format::Object, &mut decoder).await?;
             let mut rows = Vec::with_capacity(objects.len());
             for object in objects {
-                let (shown, masked) = twigo_redact::for_agent(parsed(&object)?);
-                masks.push(masked);
+                let shown = twigo_redact::for_agent(parsed(&object)?);
+                masks.push(twigo_redact::masks(&shown));
                 let shown = object_of(shown);
                 rows.push((object.meta, object.cells, Some(shown)));
             }
@@ -545,11 +545,8 @@ impl Agent {
         let resource = kinds::pick(&served, &args.kind)?.resource;
         let object = match scope(&resource, args.namespace.as_deref())? {
             Scope::Namespace(namespace) if releases::are(&resource) => {
-                let (object, masked) = self
-                    .release(&reach, &served, &namespace, &args.name)
-                    .await?;
-                noted.masked = masked;
-                object
+                self.release(&reach, &served, &namespace, &args.name)
+                    .await?
             }
             _ => {
                 let path = resource
@@ -564,9 +561,7 @@ impl Agent {
                     .request(request)
                     .await
                     .map_err(|error| twigo_kube::errors::request(&error))?;
-                let (object, masked) = twigo_redact::for_agent(object);
-                noted.masked = masked;
-                object
+                twigo_redact::for_agent(object)
             }
         };
         let Value::Object(object) = fields::cut(object, &fields) else {
@@ -575,6 +570,7 @@ impl Agent {
                 "the server answered with no object",
             ));
         };
+        noted.masked = object.values().map(twigo_redact::masks).sum();
         let got = GetResult {
             header: reach.header,
             object,
