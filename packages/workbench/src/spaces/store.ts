@@ -224,13 +224,18 @@ export class Spaces {
   }
 
   show(space: Space): void {
+    this.add(space);
+    this.select(space.id);
+  }
+
+  /** A space the core opened joins the rail; the active one stays. */
+  add(space: Space): void {
     // Another open of the same context may have added the space meanwhile.
     const all = this.#all ?? [];
-    if (!all.some((candidate) => candidate.id === space.id)) {
-      this.#all = [...all, space];
-      this.keys.set("space.count", this.list.length);
-    }
-    this.select(space.id);
+    if (all.some((candidate) => candidate.id === space.id)) return;
+    this.#all = [...all, space];
+    this.keys.set("space.count", this.list.length);
+    this.changes.emit();
   }
 
   state(id: string): SpaceState {

@@ -1,6 +1,7 @@
 import type { Backend, Frames, KeyboardLayout } from "@twigo/protocol";
-import { IpcError, toIpcError } from "@twigo/protocol";
+import { toIpcError } from "@twigo/protocol";
 import { notify, type ActionGroups } from "@twigo/ui";
+import { AgentOpens } from "./agents/opens";
 import { Agents } from "./agents/service";
 import { Approvals } from "./approvals/service";
 import { menuActions } from "./commands/actions";
@@ -96,6 +97,7 @@ export class Workbench {
   readonly approvals: Approvals;
   readonly problemReport: ProblemReport;
   readonly problems: Problems;
+  readonly agentOpens: AgentOpens;
   readonly agents: Agents;
 
   constructor(
@@ -165,27 +167,16 @@ export class Workbench {
       },
       dismissProblem,
     );
+    this.agentOpens = new AgentOpens(this.spaces, this.editors, (error) => {
+      this.report(error);
+    });
     this.agents = new Agents(
       backend,
       this.operations,
       (error) => {
         this.report(error);
       },
-      (space, address) => {
-        const lacking = this.spaces.lacking(space);
-        if (lacking !== undefined) {
-          this.report(
-            new IpcError(
-              "context.not-listed",
-              `no source lists the context ${JSON.stringify(lacking)}`,
-            ),
-          );
-          return false;
-        }
-        this.spaces.show(space);
-        this.editors.open(address, { preserveFocus: true });
-        return true;
-      },
+      (space, address) => this.agentOpens.open(space, address),
     );
   }
 

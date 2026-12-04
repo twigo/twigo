@@ -133,6 +133,11 @@ export class Editors {
     string,
     { readonly space: string; readonly area: Area }
   >();
+  /** Tabs {@link add} keeps until their space shows or its group holds a tab. */
+  readonly #adding = new Map<
+    string,
+    { readonly space: string; readonly area: Area }
+  >();
   /** Titles editors set before their dock was attached, which a restored layout's panels do. */
   readonly #titles = new Map<string, string>();
   #closing: Closed[] = [];
@@ -212,8 +217,9 @@ export class Editors {
    * since the person went elsewhere, and reported as closed to whoever kept
    * something for it, unless that space's saved layout holds the editor, which
    * is then still open there. What was closed for the space closes in it,
-   * however many other spaces came first. The area on screen takes the focus
-   * that fell to the page, which the other, inert, would refuse.
+   * and what {@link add} kept for it is added, however many other spaces came
+   * first. The area on screen takes the focus that fell to the page, which the
+   * other, inert, would refuse.
    */
   attach(api: DockviewApi, area: Area, space: string): () => void {
     this.#apis.set(area, api);
@@ -247,6 +253,7 @@ export class Editors {
     };
     if (area === "panel") document.addEventListener("focusin", focusin);
     if (area === "editor") this.#setActive(api.activePanel);
+    this.#placeAdded(api, area, space);
     if (area === this.#front) this.keepFocus(area);
     for (const [uri, later] of [...this.#leaving]) {
       if (later.area !== area || later.space !== space) continue;
@@ -309,13 +316,8 @@ export class Editors {
       previewed && !side
         ? group?.panels.find((panel) => paramsOf(panel)?.preview)
         : undefined;
-    const params: EditorParams = { uri, preview: previewed };
     const panel = api.addPanel({
-      id: uri,
-      component: EDITOR_COMPONENT,
-      tabComponent: EDITOR_TAB,
-      title: provider.title(new URL(uri)),
-      params,
+      ...panelOf(uri, provider, previewed),
       ...(group && {
         position: side
           ? { referenceGroup: group, direction: "right" }
@@ -326,7 +328,37 @@ export class Editors {
       }),
     });
     replaced?.api.close();
+    const shown = this.#spaces.get(area);
+    if (shown !== undefined) this.#placeAdded(api, area, shown);
     this.#focusOpened(area, panel, preserveFocus);
+  }
+
+  /**
+   * Adds an editor as a tab that is not active, in the active group of its
+   * area in its space, and moves nothing on screen and not the focus, as an
+   * agent's open does while the person works (ARCHITECTURE 4.3). Where that
+   * group is on screen and holds no tab, as under a space's home, or the
+   * space is not shown, the tab waits until the group holds one or the space
+   * shows, and is its area's active editor then if the area has no other. An
+   * editor already open stays as it is.
+   */
+  add(uri: string): void {
+    const provider = this.resolve(uri);
+    if (!provider) throw new Error(`no editor opens ${uri}`);
+    const space = parseAddress(uri)?.space;
+    if (space === undefined) throw new Error(`${uri} is of no space`);
+    if (this.#find(uri)) return;
+    const area = provider.area ?? "editor";
+    const api =
+      this.#spaces.get(area) === space ? this.#apis.get(area) : undefined;
+    if (
+      api &&
+      (!this.onScreen(area) || (api.activeGroup?.panels.length ?? 0) > 0)
+    ) {
+      this.#place(api, uri, provider);
+    } else {
+      this.#adding.set(uri, { space, area });
+    }
   }
 
   /**
@@ -597,6 +629,25 @@ export class Editors {
     this.resolve(panel.id)?.focus?.(panel.id);
   }
 
+  /** A tab that is not active in the area's active group, or the area's active editor where it has none. */
+  #place(api: DockviewApi, uri: string, provider: EditorProvider): void {
+    const group = api.activeGroup;
+    api.addPanel({
+      ...panelOf(uri, provider, false),
+      ...(group && { position: { referenceGroup: group }, inactive: true }),
+    });
+  }
+
+  /** Places what {@link add} kept for `space` in `area`, now that it shows. */
+  #placeAdded(api: DockviewApi, area: Area, space: string): void {
+    for (const [uri, later] of [...this.#adding]) {
+      if (later.area !== area || later.space !== space) continue;
+      this.#adding.delete(uri);
+      const provider = this.resolve(uri);
+      if (provider && !api.getPanel(uri)) this.#place(api, uri, provider);
+    }
+  }
+
   #groupHolds(element: Element | null): boolean {
     for (const api of this.#apis.values()) {
       if (api.groups.some((group) => group.element === element)) return true;
@@ -669,6 +720,17 @@ export class Editors {
     );
     this.changes.emit();
   }
+}
+
+function panelOf(uri: string, provider: EditorProvider, preview: boolean) {
+  const params: EditorParams = { uri, preview };
+  return {
+    id: uri,
+    component: EDITOR_COMPONENT,
+    tabComponent: EDITOR_TAB,
+    title: provider.title(new URL(uri)),
+    params,
+  };
 }
 
 /** Whether a saved layout holds a panel; it is read back unchecked, so it is checked. */
