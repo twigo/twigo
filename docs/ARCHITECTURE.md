@@ -339,7 +339,7 @@ twigo/
 │  ├─ twigo-panic/            the supervisor of the app-wide duties, the helper that ends an item, the join that raises a panic again, the seam that arms a panic by name
 │  ├─ twigo-ipc/              protocol types (serde) + TS codegen (ts-rs); the command list; a channel's frame, JSON or a terminal's bytes; the MCP tools' arguments and results with their JSON Schemas
 │  ├─ twigo-commands/         the command table: a handler per command over twigo-core, which every transport serves
-│  ├─ twigo-mcp/              the MCP server on rmcp, its socket's place and listener, the `twigo mcp` shim, the tools' list and answers, the agents' snippets (6.6)
+│  ├─ twigo-mcp/              the MCP server on rmcp, its socket's place and listener, the `twigo mcp` shim, the tools' list and answers, the binary and snippets an agent's launch names (6.6)
 │  ├─ twigo-keyboard/         active keyboard layout and its changes, from TIS, xkbcommon and ToUnicodeEx
 │  ├─ twigo-netmon/           wake from sleep and network changes, from IOKit, SystemConfiguration, logind and rtnetlink
 │  └─ twigo-helm/             Helm releases read from their Secrets: decoded, described with `twigo-describe`'s section builders, their secret-grade parts masked; CLI bridge later
@@ -3087,27 +3087,30 @@ Drafts of a change that an agent makes and the person applies come next, with th
 - An agent's configuration starts `<binary> mcp --client <id>`, the binary by its absolute path and the id Twigo made for the client (below).
   `main()` takes the mode before Tauri's builder, right after `--dump-env` and the generated context, which names the identifier the socket's place goes by: it starts no log, panic hook, single-instance lock, login shell, core or window, and writes nothing to stdout but MCP's lines.
   It passes the agent's lines to the app and the app's lines back, as MCP's stdio frames them, and exits with 0 once the agent closes its input and the app has answered what was in flight, or a second after, with 1 and a line on stderr on an error, and with 2 for other arguments.
-- The socket is the user's own: on macOS `mcp/mcp.sock` in the app's data directory, `~/Library/Application Support/<identifier>/mcp/mcp.sock`, and on Linux `<identifier>/mcp.sock` in `$XDG_RUNTIME_DIR`, else in `/run/user/<uid>` where that directory is the user's own and closed to others, else in the data directory as on macOS, with a warning (`twigo_mcp::endpoint`).
+- The socket is the user's own: on macOS `mcp/mcp.sock` in the app's data directory, `~/Library/Application Support/<identifier>/mcp/mcp.sock`, and on Linux `<identifier>/mcp.sock` in `/run/user/<uid>` where that directory is the user's own and closed to others, else `<identifier>/mcp/mcp.sock` in `$HOME/.local/share`, the home of the user's passwd entry where `HOME` is unset or empty, with a warning (`twigo_mcp::endpoint`).
+  Neither end reads `XDG_RUNTIME_DIR` or `XDG_DATA_HOME`: MCP's TypeScript SDK and Codex start a server with a few variables of their own environment, `HOME` among them and neither of those ([TypeScript SDK 1.32.2](https://github.com/modelcontextprotocol/typescript-sdk/blob/1.32.2/src/client/stdio.ts#L53-L70), [Codex rust-v0.174.0](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/rmcp-client/src/utils.rs#L163-L175)), so the place rests on the user's id and `HOME` alone, which the app and the shim both have.
   A path longer than a socket's address holds, 103 bytes on macOS and 107 on Linux, is refused: the app then serves no MCP and logs why, and the shim says why and exits with 1.
   Debug and bench builds take the path from `TWIGO_MCP_SOCKET`, as they take the kubeconfig from `TWIGO_KUBECONFIG`, the app and the shim alike.
 - The app serves the socket only in a directory that is no link, is the user's own and is closed to everyone else, which it makes with mode 0700 where it is missing; the socket is 0600, and on Linux sticky too, which the [XDG base directory specification](https://specifications.freedesktop.org/basedir-spec/0.8/) names as a way to keep the runtime directory's clean-up off a file.
   A socket left by a Twigo that ended, whose connect is refused, is removed; one that another Twigo serves leaves this one without MCP; a path that holds anything but a socket is left alone.
 - Both ends check the other's user from the connection's credentials: the app drops a connection of another user's process, and the shim ends where the socket's server runs as another user.
   The peer's process id goes only to the log, as another process may take it over.
-- The shim's first line names its client, `{"client":"<id>"}`, which the app reads within 2 s and 128 bytes, and no byte past it, so what follows is the agent's.
+- The shim's first line names its client and its session, `{"client":"<id>","session":<n>}`, both required, which the app reads within 2 s and 128 bytes, and no byte past it, so what follows is the agent's.
+  A session is one `twigo mcp` process: as it starts the shim draws its number at random below 2^53, so that a JavaScript reader of the audit log holds it exactly, and names it on every connection it makes, so a process's calls are one session across Twigo's restarts.
 - On Windows `twigo mcp` says that MCP is not available on Windows yet and exits with 1, and the app serves no socket.
 
 **While Twigo is not running.**
 
-- The shim tries the socket as it starts, and again at each request of the agent's while it finds none, and meanwhile answers on its own, with rmcp over an in-memory pipe and the server information and tools the app gives: the handshake, `tools/list` and `ping` as the app does, and every call as an error, `mcp.not-running`, `Twigo is not running; open Twigo and call again`.
+- The shim tries the socket as it starts, and again at each request of the agent's while it finds none, and meanwhile answers on its own, with rmcp over an in-memory pipe and the server information and tools the app gives: the handshake, `tools/list` and `ping` as the app does, and every call as an error, `mcp.not-running`, `Twigo is not running; open Twigo and call again`, once its arguments fit the tool's schema, as the app checks them (below).
   Nothing starts Twigo for it.
 - The first request that finds the app goes to it after the preamble and, where the agent shook hands, its `initialize`, whose answer the agent has had and the shim drops, and its `notifications/initialized`.
-- An app that closes mid-session, as at a quit, leaves the shim answering on its own: its server hears the agent's `initialize` again, its answer dropped, and answers each request the app left unanswered, so each request gets one answer, and the next request that finds an app goes to it as above.
+- An app that closes mid-session, as at a quit, leaves the shim answering on its own: its server hears the agent's `initialize` again, its answer dropped, and answers each request the app left unanswered but those the agent cancelled (`notifications/cancelled`), which the shim forgets, so each request the agent waits for gets one answer, and the next request that finds an app goes to it as above.
   A line that the app's end cut short never reaches the agent.
+- The shim ends when the agent closes its input, with an app or without: it passes on what the app answers within a second and answers nothing more itself.
 
 **The server.**
 
-- Each connection is one rmcp service and one session, numbered from 1 in the app's run, which every call's audit line names.
+- Each connection is one rmcp service, in the session its preamble names, which every call's audit line names.
   rmcp serves both eras of the protocol on it: the handshake of the revisions 2024-11-05 to 2025-11-25, and the per-request metadata of 2026-07-28 ([`KNOWN_VERSIONS`](https://github.com/modelcontextprotocol/rust-sdk/blob/rmcp-v3.12.1/crates/rmcp/src/model.rs#L204-L210) at rmcp 3.12.1).
   A connection whose client is no id Twigo makes is served too, and each of its calls answers `mcp.not-connected`.
 - The tools are one list for every connection and for the shim's own server, in a fixed order, each annotated read-only, not destructive, idempotent and closed to the world outside (`readOnlyHint`, `destructiveHint: false`, `idempotentHint`, `openWorldHint: false`); the server offers no prompts and no resources.
@@ -3164,6 +3167,9 @@ Every result but those of `contexts` and `open_in_twigo` starts with a `header`:
 **Clients and grants.**
 
 - Connect an Agent…, in the palette and on the agents page, asks which agent and a name for it, makes a client and shows that agent's snippet with Copy: the command to run once for Claude Code, Codex and Gemini CLI, and the JSON to merge into `~/.cursor/mcp.json` for Cursor, into `~/.copilot/mcp-config.json` for VS Code with Copilot and the Copilot CLI, and into `~/.config/zed/settings.json` for Zed, each naming the binary by its absolute path (`twigo_mcp::snippets`).
+  That path must still be there each time the agent starts, long after Twigo quit (`twigo_mcp::launch_binary`).
+  In an AppImage, whose binary runs in the mount `$APPDIR` names, the snippets name the AppImage's own file, `$APPIMAGE` ([runtime.c](https://github.com/AppImage/type2-runtime/blob/fedfad51/src/runtime/runtime.c#L1833-L1835)).
+  On macOS a Twigo run from under `/Volumes`, where `hdiutil` mounts a disk image unless told otherwise, or through App Translocation, a mount at `<temp dir>/AppTranslocation/<uuid>/d/<app>` ([SecTranslocate.h](https://github.com/apple-oss-distributions/Security/blob/Security-61901.120.67/OSX/libsecurity_translocate/lib/SecTranslocate.h#L82)) that macOS unmounts and removes again ([SecTranslocate.cpp](https://github.com/apple-oss-distributions/Security/blob/Security-61901.120.67/OSX/libsecurity_translocate/lib/SecTranslocate.cpp#L129-L135)), makes no client and answers `mcp.binary-moves`, which says to move Twigo to the Applications folder first.
   The snippets follow each agent's documentation and source as read on 2026-12-04; a test runs the launch command of Claude Code's against the development host, and no test runs an agent.
 - A client is an id of 128 random bits, 32 hexadecimal digits, which its launch command carries and a grant is given to; the name the agent gives itself in the protocol decides nothing.
   Any program that runs as the person can present the id, so a grant holds against nothing that runs as them, which the dialog says.
