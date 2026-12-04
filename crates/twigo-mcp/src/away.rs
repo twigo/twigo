@@ -17,7 +17,7 @@ use tokio::net::UnixStream;
 use tokio::time::timeout;
 use twigo_ipc::ErrorCode;
 
-use crate::answer::failed;
+use crate::answer::{failed, invalid};
 use crate::said::{Head, Said};
 use crate::shim::{GRACE, ShimError, reach};
 use crate::tools;
@@ -43,9 +43,13 @@ impl ServerHandler for Away {
 
     async fn call_tool(
         &self,
-        _request: CallToolRequestParams,
+        request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let entry = tools::named(&request.name)?;
+        if let Err(reason) = entry.check(&request.arguments.unwrap_or_default()) {
+            return Ok(invalid(&reason).into());
+        }
         Ok(failed(
             ErrorCode::McpNotRunning,
             "Twigo is not running; open Twigo and call again",

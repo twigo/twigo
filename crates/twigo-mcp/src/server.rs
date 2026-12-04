@@ -19,7 +19,7 @@ use twigo_log::Repeats;
 use twigo_panic::{Supervisor, contain, reports};
 use twigo_policy::ClientId;
 
-use crate::answer::{answered, failed, refused};
+use crate::answer::{answered, failed, invalid, refused};
 use crate::limit::Limits;
 use crate::listen::listen;
 use crate::tools::{self, Failure};
@@ -152,12 +152,7 @@ impl ServerHandler for Handler {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let Some(entry) = tools::find(&request.name) else {
-            return Err(McpError::invalid_params(
-                format!("unknown tool {}", request.name),
-                None,
-            ));
-        };
+        let entry = tools::named(&request.name)?;
         let Some((client, agent)) = &self.agent else {
             return Ok(refused(&IpcError::mcp_not_connected()).into());
         };
@@ -171,7 +166,7 @@ impl ServerHandler for Handler {
         let arguments = request.arguments.unwrap_or_default();
         match contain("mcp call", entry.call(agent, &arguments)).await {
             Ok(Ok(value)) => Ok(answered(entry, &arguments, value).into()),
-            Ok(Err(Failure::Arguments(message))) => Err(McpError::invalid_params(message, None)),
+            Ok(Err(Failure::Arguments(message))) => Ok(invalid(&message).into()),
             Ok(Err(Failure::Core(error))) => Ok(refused(&error).into()),
             Err(_) => Ok(refused(&IpcError::panicked("this call")).into()),
         }

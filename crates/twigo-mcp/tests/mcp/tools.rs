@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use twigo_ipc::Namespaces;
 use twigo_panic::inject;
 
-use crate::world::{Agent, World, call, data, refusal, text};
+use crate::world::{Agent, World, call, data, invalid, refusal, text};
 
 const CAP: usize = 40_000;
 const NOT_CONNECTED: &str = "this agent is not connected to Twigo; connect it in Twigo's settings";
@@ -48,14 +48,6 @@ fn fields_of<'a>(schema: &'a Value, name: &str) -> &'a Value {
         .iter()
         .find(|field| field["name"] == name)
         .unwrap_or_else(|| panic!("no field {name}"))
-}
-
-async fn invalid(agent: &Agent, tool: &'static str, arguments: Value) -> ServiceError {
-    let Value::Object(arguments) = arguments else {
-        panic!("arguments are an object");
-    };
-    let params = rmcp::model::CallToolRequestParams::new(tool).with_arguments(arguments);
-    agent.call_tool(params).await.unwrap_err()
 }
 
 #[tokio::test]
@@ -407,24 +399,28 @@ async fn open_in_twigo_opens_only_what_the_grant_covers_and_asks_for_what_a_view
 }
 
 #[tokio::test]
-async fn an_unknown_tool_and_arguments_that_fit_no_schema_are_protocol_errors() {
+async fn an_unknown_tool_is_a_protocol_error_and_arguments_that_fit_no_schema_are_a_tool_error() {
     let world = World::new().await;
     let client = world.client("mine", Namespaces::All);
     let agent = world.connect(&client.to_string()).await;
 
-    for (tool, arguments) in [
-        ("delete", json!({})),
-        ("list", json!({"kind": "pods"})),
-        ("contexts", json!({"context": "kind-a"})),
+    let ServiceError::McpError(error) = invalid(&agent, "delete", json!({})).await else {
+        panic!("a protocol error");
+    };
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+
+    for (tool, arguments, named) in [
+        ("list", json!({"kind": "pods"}), "context"),
+        ("contexts", json!({"context": "kind-a"}), "context"),
         (
             "list",
             json!({"context": "kind-a", "kind": "pods", "limit": "ten"}),
+            "ten",
         ),
     ] {
-        let ServiceError::McpError(error) = invalid(&agent, tool, arguments).await else {
-            panic!("{tool}: a protocol error");
-        };
-        assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{tool}");
+        let (code, reason) = refusal(&call(&agent, tool, arguments).await);
+        assert_eq!(code, "mcp.invalid-argument", "{tool}");
+        assert!(reason.contains(named), "{tool}: {reason}");
     }
 }
 

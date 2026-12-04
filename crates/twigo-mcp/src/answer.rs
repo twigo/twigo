@@ -15,6 +15,12 @@ pub(crate) fn failed(code: ErrorCode, message: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(text)])
 }
 
+/// A call whose arguments fit no schema of the tool, which the agent can
+/// correct by the reason.
+pub(crate) fn invalid(reason: &str) -> CallToolResult {
+    failed(ErrorCode::McpInvalidArgument, reason)
+}
+
 pub(crate) fn refused(error: &IpcError) -> CallToolResult {
     failed(error.code, &said(error))
 }

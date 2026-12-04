@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use rmcp::model::ProtocolVersion;
-use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
+use rmcp::model::{ErrorCode, ProtocolVersion};
+use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceError, ServiceExt};
 use serde_json::{Value, json};
 use tokio::io::{
     AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf, duplex, split,
@@ -12,7 +12,7 @@ use twigo_ipc::Namespaces;
 use twigo_mcp::{ClientText, ShimError, listen, run};
 
 use crate::pipe::{bounded, socket};
-use crate::world::{Agent, World, call, data, refusal};
+use crate::world::{Agent, World, call, data, invalid, refusal};
 
 const NOT_RUNNING: &str = "Twigo is not running; open Twigo and call again";
 
@@ -60,6 +60,34 @@ async fn without_an_app_the_handshake_the_list_and_every_call_are_answered_in_bo
                 refusal(&refused),
                 ("mcp.not-running".to_owned(), NOT_RUNNING.to_owned())
             );
+        }
+    }
+}
+
+#[tokio::test]
+async fn without_an_app_an_unknown_tool_and_bad_arguments_are_answered_as_the_app_answers_them() {
+    let world = World::new().await;
+    let client = world.client("mine", Namespaces::All);
+    let (_home, path) = socket();
+    let served = world.connect(&client.to_string()).await;
+
+    for discovering in [false, true] {
+        let agent = bounded(attach(&path, &client.to_string(), discovering)).await;
+        let unknown = invalid(&agent, "delete", json!({})).await;
+        let ServiceError::McpError(error) = unknown else {
+            panic!("a protocol error");
+        };
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{discovering}");
+
+        for (tool, arguments) in [
+            ("list", json!({"kind": "pods"})),
+            ("contexts", json!({"context": "kind-a"})),
+        ] {
+            let told = call(&agent, tool, arguments.clone()).await;
+            let (code, reason) = refusal(&told);
+            assert_eq!(code, "mcp.invalid-argument", "{tool} {discovering}");
+            let (served_code, served_reason) = refusal(&call(&served, tool, arguments).await);
+            assert_eq!((code, reason), (served_code, served_reason), "{tool}");
         }
     }
 }

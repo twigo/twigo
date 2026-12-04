@@ -5,7 +5,7 @@ use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ProtocolVersion};
 use rmcp::service::RunningService;
-use rmcp::{ClientLifecycleMode, ClientServiceExt, RoleClient, ServiceExt};
+use rmcp::{ClientLifecycleMode, ClientServiceExt, RoleClient, ServiceError, ServiceExt};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{DuplexStream, duplex};
@@ -289,6 +289,16 @@ pub async fn call(agent: &Agent, tool: &'static str, arguments: Value) -> CallTo
         .call_tool(CallToolRequestParams::new(tool).with_arguments(arguments))
         .await
         .unwrap()
+}
+
+pub async fn invalid(agent: &Agent, tool: &'static str, arguments: Value) -> ServiceError {
+    let Value::Object(arguments) = arguments else {
+        panic!("arguments are an object");
+    };
+    agent
+        .call_tool(CallToolRequestParams::new(tool).with_arguments(arguments))
+        .await
+        .unwrap_err()
 }
 
 pub fn text(result: &CallToolResult) -> &str {

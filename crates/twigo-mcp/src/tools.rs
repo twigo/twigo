@@ -6,6 +6,7 @@
 use std::sync::{Arc, LazyLock};
 
 use futures::future::BoxFuture;
+use rmcp::ErrorData as McpError;
 use rmcp::model::{
     Implementation, JsonObject, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
@@ -60,10 +61,16 @@ type Call = Box<
 pub(crate) struct Entry {
     pub(crate) tool: Tool,
     pub(crate) shape: Shape,
+    check: fn(&JsonObject) -> Result<(), String>,
     call: Call,
 }
 
 impl Entry {
+    /// Holds that `arguments` fit the tool's input, or says how they do not.
+    pub(crate) fn check(&self, arguments: &JsonObject) -> Result<(), String> {
+        (self.check)(arguments)
+    }
+
     /// Reads `arguments` as the tool's input and runs it as `agent`.
     pub(crate) fn call<'a>(
         &self,
@@ -211,8 +218,14 @@ pub(crate) fn config() -> ServerConfig {
         )
 }
 
-pub(crate) fn find(name: &str) -> Option<&'static Entry> {
-    all().iter().find(|entry| entry.tool.name == name)
+/// The tool a call names, or the protocol error of a name nobody serves: both
+/// specifications that Twigo speaks make an unknown tool a protocol error,
+/// `-32602`, and an input that fits no schema a tool execution error.
+pub(crate) fn named(name: &str) -> Result<&'static Entry, McpError> {
+    all()
+        .iter()
+        .find(|entry| entry.tool.name == name)
+        .ok_or_else(|| McpError::invalid_params(format!("unknown tool {name}"), None))
 }
 
 pub(crate) fn listed() -> Vec<Tool> {
@@ -270,13 +283,17 @@ where
     Entry {
         tool,
         shape,
+        check: |arguments| read::<A>(arguments).map(drop),
         call: Box::new(move |agent, arguments| {
             Box::pin(async move {
-                let args = A::deserialize(arguments)
-                    .map_err(|error| Failure::Arguments(error.to_string()))?;
+                let args = read::<A>(arguments).map_err(Failure::Arguments)?;
                 let result = call(agent, args).await.map_err(Failure::Core)?;
                 Ok(serde_json::to_value(result).expect("a result serializes as JSON"))
             })
         }),
     }
+}
+
+fn read<A: DeserializeOwned>(arguments: &JsonObject) -> Result<A, String> {
+    A::deserialize(arguments).map_err(|error| error.to_string())
 }
