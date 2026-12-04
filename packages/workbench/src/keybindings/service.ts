@@ -116,23 +116,15 @@ export class Keybindings {
     return presses.map((press) => this.#mapper.label(press)).join(" ");
   }
 
-  /** The keys of a binding as `aria-keyshortcuts` says them, which cannot say a chord of several presses. */
-  shortcut(presses: readonly Press[]): string | undefined {
-    const [press, ...rest] = presses;
-    return press && rest.length === 0
-      ? this.#mapper.shortcut(press)
-      : undefined;
-  }
-
-  /** What a control shows of a command's binding: its keys as the platform writes them, and as `aria-keyshortcuts` says them. */
+  /** What a control shows of a command's binding: its keys as the platform writes them, and as `aria-keyshortcuts` says them, which cannot say a chord of several presses. */
   keysOf(command: string): Keys | undefined {
     const binding = this.primary(command);
-    return (
-      binding && {
-        label: this.label(binding.presses),
-        shortcut: this.shortcut(binding.presses),
-      }
-    );
+    if (!binding) return undefined;
+    const [press, ...rest] = binding.presses;
+    return {
+      label: this.label(binding.presses),
+      shortcut: rest.length === 0 ? this.#mapper.shortcut(press) : undefined,
+    };
   }
 
   #resolution(event: KeyboardEvent) {
