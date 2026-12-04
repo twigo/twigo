@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex};
 
 use kube::Config;
 use kube::config::{KubeConfigOptions, KubeconfigError};
-use twigo_kube::client::{self, Clients, Gate, Options, ProxyEnv, ProxyError, proxy_for};
+use twigo_kube::client::{self, Clients, Cluster, Gate, Options, ProxyEnv, ProxyError, proxy_for};
 use twigo_kube::credentials::Provider;
 use twigo_kube::kubeconfig::{self, Fingerprint};
+use twigo_policy::ClusterDigest;
 
 #[derive(Default)]
 pub struct Connections {
@@ -299,12 +300,19 @@ impl Connections {
 
 /// What the context's clients are built from, read from its kubeconfig
 /// entries without connecting or running a plugin.
-pub(crate) async fn config(context: &kubeconfig::Context) -> Result<Config, KubeconfigError> {
+async fn config(context: &kubeconfig::Context) -> Result<Config, KubeconfigError> {
     let options = KubeConfigOptions {
         context: Some(context.name.clone()),
         ..KubeConfigOptions::default()
     };
     Config::from_custom_kubeconfig(context.entries.kubeconfig(), &options).await
+}
+
+/// The cluster the context's clients reach, as [`config`] reads it; none
+/// where its entries cannot be read.
+pub(crate) async fn reached(context: &kubeconfig::Context) -> Option<ClusterDigest> {
+    let config = config(context).await.ok()?;
+    Some(Cluster::of(&config).digest())
 }
 
 #[cfg(test)]

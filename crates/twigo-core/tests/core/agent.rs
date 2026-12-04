@@ -673,13 +673,17 @@ async fn contexts_list_this_client_s_grants_and_connect_nowhere() {
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
     let mine = steward.make_client("mine").unwrap();
-    let digest = ClusterDigest::of("anywhere");
+    let elsewhere = ClusterDigest::of("anywhere");
     steward
-        .give(mine, "kind-a", digest, only(&["a"]), true)
+        .give(mine, "kind-a", elsewhere, only(&["a"]), true)
+        .unwrap();
+    steward
+        .give(mine, "kind-p", elsewhere, Namespaces::All, false)
         .unwrap();
 
     let listed = core.agent(mine, 1).contexts(ContextsArgs {}).await.unwrap();
     assert!(cluster.sent().is_empty(), "nothing connects to answer");
+    assert_eq!(cluster.runs(), 0, "no plugin runs to answer");
     let names: Vec<&str> = listed.contexts.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["kind-a", "kind-b", "kind-p"]);
     let kind_a = &listed.contexts[0];
@@ -689,18 +693,35 @@ async fn contexts_list_this_client_s_grants_and_connect_nowhere() {
         GrantedNamespaces::Only(vec!["a".to_owned()])
     );
     assert!(grant.logs);
+    assert!(grant.moved, "given on another cluster");
     assert_eq!(kind_a.cluster, None, "no clients built yet");
-    assert!(listed.contexts[1..].iter().all(|c| c.grant.is_none()));
+    assert!(listed.contexts[1].grant.is_none());
 
     core.cluster_version("kind-a").await.unwrap();
     let listed = core.agent(mine, 1).contexts(ContextsArgs {}).await.unwrap();
-    assert!(
-        listed.contexts[0].cluster.is_some(),
-        "once its clients are built"
-    );
+    let reached = listed.contexts[0]
+        .cluster
+        .clone()
+        .expect("once its clients are built");
     assert_eq!(listed.contexts[1].cluster, None);
     let text = serde_json::to_string(&listed).unwrap();
     assert!(!text.contains("fake.invalid"), "no server: {text}");
+    steward
+        .give(
+            mine,
+            "kind-b",
+            reached.parse().unwrap(),
+            Namespaces::All,
+            false,
+        )
+        .unwrap();
+    let listed = core.agent(mine, 1).contexts(ContextsArgs {}).await.unwrap();
+    let moved: Vec<Option<bool>> = listed
+        .contexts
+        .iter()
+        .map(|c| c.grant.as_ref().map(|grant| grant.moved))
+        .collect();
+    assert_eq!(moved, [Some(true), Some(false), Some(true)]);
 }
 
 #[tokio::test]

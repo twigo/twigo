@@ -43,9 +43,9 @@ use twigo_panic::contain;
 use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 
-use crate::Core;
 use crate::objects;
 use crate::opening::{Filters, Target};
+use crate::{Core, connections};
 
 /// The reviews of an `access` call that are under way at once.
 const REVIEWS: usize = 8;
@@ -376,23 +376,30 @@ impl Agent {
         let catalog = self.core.catalog.contexts().await;
         let env = self.core.proxy_env.borrow().clone();
         let mut seen = HashSet::new();
-        let contexts = catalog
-            .iter()
-            .filter(|context| seen.insert(context.name.as_str()))
-            .map(|context| {
-                let access = self.core.policy.access(&context.name);
-                let built = env
-                    .as_ref()
-                    .and_then(|env| self.core.connections.current(context, env));
-                ContextEntry {
-                    name: context.name.clone(),
-                    environment: access.environment,
-                    mode: access.mode,
-                    cluster: built.map(|clients| clients.cluster().digest().to_string()),
-                    grant: client.contexts().get(&context.name).map(granted),
+        let mut contexts = Vec::new();
+        for context in catalog.iter() {
+            if !seen.insert(context.name.as_str()) {
+                continue;
+            }
+            let access = self.core.policy.access(&context.name);
+            let built = env
+                .as_ref()
+                .and_then(|env| self.core.connections.current(context, env));
+            let grant = match client.contexts().get(&context.name) {
+                Some(grant) => {
+                    let reached = connections::reached(context).await;
+                    Some(granted(grant, reached != Some(grant.cluster())))
                 }
-            })
-            .collect();
+                None => None,
+            };
+            contexts.push(ContextEntry {
+                name: context.name.clone(),
+                environment: access.environment,
+                mode: access.mode,
+                cluster: built.map(|clients| clients.cluster().digest().to_string()),
+                grant,
+            });
+        }
         let listed = ContextsResult {
             contexts,
             truncated: None,
@@ -1029,7 +1036,7 @@ fn no_grant(
     })
 }
 
-fn granted(grant: &Grant) -> GrantEntry {
+fn granted(grant: &Grant, moved: bool) -> GrantEntry {
     GrantEntry {
         namespaces: match grant.namespaces() {
             Namespaces::All => GrantedNamespaces::All,
@@ -1038,6 +1045,7 @@ fn granted(grant: &Grant) -> GrantEntry {
             }
         },
         logs: grant.logs(),
+        moved,
     }
 }
 

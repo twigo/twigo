@@ -77,6 +77,10 @@ pub struct GrantEntry {
     pub namespaces: GrantedNamespaces,
     /// Whether it reads the pods' logs.
     pub logs: bool,
+    /// Whether the context names another cluster now than the one the grant
+    /// was given on, so every other tool answers that this agent has no
+    /// grant there until the person grants it again.
+    pub moved: bool,
 }
 
 /// The namespaces a grant reads.

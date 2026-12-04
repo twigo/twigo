@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use twigo_ipc::{
     DismissMcpAsk, ErrorCode, GrantHolds, IpcError, McpClient, McpGrant, WithdrawMcpGrant,
 };
-use twigo_kube::client::Cluster;
 use twigo_policy::{ClientId, ClusterDigest, GrantRefused};
 
 use crate::{Core, connections};
@@ -32,10 +31,7 @@ impl Core {
                     None => GrantHolds::Gone,
                     Some(found) => {
                         if !reached.contains_key(context) {
-                            let cluster = connections::config(found)
-                                .await
-                                .ok()
-                                .map(|config| Cluster::of(&config).digest());
+                            let cluster = connections::reached(found).await;
                             reached.insert(context.clone(), cluster);
                         }
                         if reached[context] == Some(grant.cluster()) {
