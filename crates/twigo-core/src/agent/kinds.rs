@@ -21,16 +21,13 @@ pub(super) struct Served {
     pub kind: String,
 }
 
-/// The kind `name` names among what the context serves and the Helm
-/// releases, which Twigo serves itself.
+/// The kind `name` names among what the context serves.
 pub(super) async fn resolve(
     core: &Core,
     clients: &Clients,
     name: &str,
 ) -> Result<Served, IpcError> {
-    let mut served = served(core, clients).await?;
-    served.push(releases::served());
-    pick(&served, name)
+    pick(&served(core, clients).await?, name)
 }
 
 /// The kind `name` names in `served`: its plural, singular, kind or a short
@@ -44,7 +41,8 @@ pub(super) fn pick(served: &[Resource], name: &str) -> Result<Served, IpcError> 
 }
 
 /// What the context serves, read as these clients with the ETags of the
-/// discovery Twigo keeps of its cluster.
+/// discovery Twigo keeps of its cluster, and the Helm releases, which Twigo
+/// serves itself.
 pub(super) async fn served(core: &Core, clients: &Clients) -> Result<Vec<Resource>, IpcError> {
     let cache = Arc::clone(&core.discovery);
     let cluster = clients.cluster().clone();
@@ -60,7 +58,9 @@ pub(super) async fn served(core: &Core, clients: &Clients) -> Result<Vec<Resourc
     let discovery = refreshed
         .or(kept)
         .expect("only discovery asked with its ETags answers that it holds");
-    Ok(discovery.resources())
+    let mut served = discovery.resources();
+    served.push(releases::served());
+    Ok(served)
 }
 
 /// As kubectl's priority mapper picks among the groups that serve a name,

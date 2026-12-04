@@ -1,8 +1,8 @@
-//! Helm releases as a kind an MCP client lists and gets,
-//! `releases.helm.sh` as the window names them: read from the Secrets Helm
-//! keeps them in with the client's own clients, which let each read of them
-//! through once the grant covers it, and answered masked as the release's
-//! editor masks them.
+//! Helm releases as a kind an MCP client lists, gets and asks `access`
+//! about, `releases.helm.sh` as the window names them: read from the
+//! Secrets Helm keeps them in with the client's own clients, which let each
+//! read of them through once the grant covers it, and answered masked as the
+//! release's editor masks them.
 
 use std::collections::BTreeMap;
 
@@ -12,8 +12,8 @@ use twigo_cache::meta::MetaDecoder;
 use twigo_cache::once;
 use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_helm::{Stored, Summary};
-use twigo_ipc::mcp::ListRow;
-use twigo_ipc::{ErrorCode, IpcError, Resource};
+use twigo_ipc::mcp::{AccessCheck, ListRow};
+use twigo_ipc::{Access, ErrorCode, IpcError, Resource};
 use twigo_kinds::{SECRETS, Scope};
 
 use super::{Agent, Reach, invalid};
@@ -56,6 +56,32 @@ pub(super) fn refused(tool: &str) -> IpcError {
     invalid(format!(
         "{tool} reads no Helm release: list and get read them"
     ))
+}
+
+/// What `check` of the releases asks of RBAC: the `list` and `get` of
+/// Secrets in its namespace, by which the core reads releases.
+pub(super) fn needs(check: &AccessCheck) -> Result<Vec<Access>, IpcError> {
+    if !matches!(check.verb.as_str(), "get" | "list") {
+        return Err(invalid(
+            "an agent only gets and lists Helm releases: ask access about get or list",
+        ));
+    }
+    if check.name.is_some() || check.subresource.is_some() {
+        return Err(invalid(
+            "reading a Helm release lists and gets the Secrets of its namespace, which access \
+             asks about with no name or subresource",
+        ));
+    }
+    let secrets = SECRETS.resource();
+    Ok(["list", "get"]
+        .map(|verb| Access {
+            verb: verb.to_owned(),
+            group: secrets.group.clone(),
+            resource: secrets.resource.clone(),
+            subresource: None,
+            name: None,
+        })
+        .into())
 }
 
 /// The newest revision of a release: its Secret's name and the revision

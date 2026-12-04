@@ -735,14 +735,19 @@ impl Agent {
             if !resource.namespaced && check.namespace.is_some() {
                 return Err(lives_in_none(&resource));
             }
-            let access = Access {
-                verb: check.verb.clone(),
-                group: resource.group.clone(),
-                resource: resource.resource.clone(),
-                subresource: check.subresource.clone(),
-                name: check.name.clone(),
+            let accesses = if releases::are(&resource) {
+                releases::needs(check)?
+            } else {
+                vec![Access {
+                    verb: check.verb.clone(),
+                    group: resource.group.clone(),
+                    resource: resource.resource.clone(),
+                    subresource: check.subresource.clone(),
+                    name: check.name.clone(),
+                }]
             };
-            let namespace = authorized_in(check.namespace.as_deref(), &access).map(str::to_owned);
+            let namespace =
+                authorized_in(check.namespace.as_deref(), &accesses[0]).map(str::to_owned);
             if !reach.grant.namespaces().read(namespace.as_deref()) {
                 let target = match &namespace {
                     Some(namespace) => format!("{} {} in {namespace}", check.verb, resource.name()),
@@ -757,16 +762,20 @@ impl Agent {
                     &format!("selfsubjectaccessreviews of {target}"),
                 ));
             }
-            asked.push((namespace, access));
+            asked.push((namespace, accesses));
         }
         let clients = &reach.clients;
         let answers: Vec<Answer> = futures::stream::iter(asked)
-            .map(|(namespace, access)| async move {
-                match allows(clients, namespace.as_deref(), &access).await {
-                    Ok(true) => Answer::Allowed,
-                    Ok(false) => Answer::Denied,
-                    Err(_) => Answer::Unknown,
+            .map(|(namespace, accesses)| async move {
+                let mut answer = Answer::Allowed;
+                for access in &accesses {
+                    match allows(clients, namespace.as_deref(), access).await {
+                        Ok(true) => {}
+                        Ok(false) => return Answer::Denied,
+                        Err(_) => answer = Answer::Unknown,
+                    }
                 }
+                answer
             })
             .buffered(REVIEWS)
             .collect()

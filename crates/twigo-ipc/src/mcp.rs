@@ -441,7 +441,10 @@ pub struct AccessCheck {
     /// As RBAC names it: `get`, `list`, `watch`, `create`, `update`,
     /// `patch`, `delete`.
     pub verb: String,
-    /// The kind, as `list` takes it.
+    /// The kind, as `list` takes it. For `releases.helm.sh`, asked with
+    /// `get` or `list` and no name, the answer is whether the person may
+    /// list and get the Secrets of the namespace, which reading Helm releases
+    /// needs.
     pub kind: String,
     /// A subresource, such as `log`, `exec` or `scale`.
     #[serde(default)]

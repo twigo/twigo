@@ -2122,6 +2122,75 @@ async fn access_is_asked_only_where_the_grant_reads_and_never_allowed_unanswered
 }
 
 #[tokio::test]
+async fn a_check_of_helm_releases_asks_about_the_secrets_they_are_read_from() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a", "c", "d"]), false)
+        .unwrap();
+    cluster.fake.allow(Some("a"), "list", "secrets");
+    cluster.fake.allow(Some("a"), "get", "secrets");
+    cluster.fake.allow(Some("c"), "list", "secrets");
+    cluster.fake.allow(Some("d"), "list", "secrets");
+    cluster
+        .fake
+        .state()
+        .reviews_fail
+        .insert(Some("d".to_owned()), StatusCode::SERVICE_UNAVAILABLE);
+    let agent = core.agent(mine, 1);
+    cluster.sent();
+
+    let answered = agent
+        .access(access(&[
+            ("get", "releases", Some("a"), None),
+            ("list", "releases.helm.sh", Some("a"), None),
+            ("list", "release", Some("c"), None),
+            ("get", "releases", Some("d"), None),
+        ]))
+        .await
+        .unwrap();
+    let answers: Vec<Answer> = answered.checks.iter().map(|check| check.answer).collect();
+    assert_eq!(
+        answers,
+        [
+            Answer::Allowed,
+            Answer::Allowed,
+            Answer::Denied,
+            Answer::Unknown
+        ]
+    );
+    let reviews = cluster
+        .sent()
+        .into_iter()
+        .filter(|request| request.contains("selfsubjectaccessreviews"))
+        .count();
+    assert_eq!(reviews, 8);
+
+    let refused = agent
+        .access(access(&[("list", "releases", Some("b"), None)]))
+        .await
+        .unwrap_err();
+    assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
+    for invalid in [
+        access(&[("watch", "releases", Some("a"), None)]),
+        access(&[("get", "releases", Some("a"), Some("web"))]),
+    ] {
+        let refused = agent.access(invalid).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+    }
+    let sent = cluster.sent();
+    assert!(
+        sent.iter()
+            .all(|request| !request.contains("selfsubjectaccessreviews")),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
 async fn the_audit_log_has_a_line_for_each_call_and_each_refused_request_and_no_filter() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
