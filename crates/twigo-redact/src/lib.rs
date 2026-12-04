@@ -14,6 +14,7 @@ use base64::engine::general_purpose::PAD;
 use serde_json::Value;
 use twigo_ipc::{ErrorCode, IpcError};
 
+mod embedded;
 mod gitops;
 mod held;
 pub mod manifest;
@@ -64,13 +65,24 @@ pub fn for_agent(object: Value) -> Value {
 /// answers how many values it masked: each annotation of a Secret replaced
 /// by its size, as `data`'s are, and its last-applied one dropped, since an
 /// annotation may hold a value in clear (OpenShift's
-/// `openshift.io/token-secret.value` holds a token); and the Helm values a
-/// controller's object holds ([`gitops::mask_values`]).
+/// `openshift.io/token-secret.value` holds a token); and of an object whose
+/// group is not Kubernetes's own, its last-applied annotation, which holds
+/// it again, dropped, the Helm values it holds ([`gitops::mask_values`]) and
+/// each Secret it holds ([`embedded::mask_secrets`]).
 pub fn mask_for_agent(object: &mut Value) -> usize {
-    if !secret(object) {
-        return gitops::mask_values(object);
+    if secret(object) {
+        drop_last_applied(object);
+        return mask_annotations(object);
+    }
+    if !foreign(object) {
+        return 0;
     }
     drop_last_applied(object);
+    gitops::mask_values(object) + embedded::mask_secrets(object)
+}
+
+/// Each annotation of `object` replaced by its size; how many.
+fn mask_annotations(object: &mut Value) -> usize {
     let Some(annotations) = object
         .get_mut("metadata")
         .and_then(|metadata| metadata.get_mut("annotations"))
@@ -82,6 +94,34 @@ pub fn mask_for_agent(object: &mut Value) -> usize {
         *value = Value::String(mask(text(value).len() as u64));
     }
     annotations.len()
+}
+
+/// Whether `object`'s group is not Kubernetes's own but a controller's,
+/// whose fields Twigo cannot know.
+fn foreign(object: &Value) -> bool {
+    !group(object).is_some_and(kubernetes)
+}
+
+/// The group of `object`'s `apiVersion`, the core group's empty.
+fn group(object: &Value) -> Option<&str> {
+    object["apiVersion"]
+        .as_str()
+        .map(|version| version.split_once('/').map_or("", |(group, _)| group))
+}
+
+/// Whether `group` is Kubernetes's own: the core group, one with no dot,
+/// which no CustomResourceDefinition may take
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go#L358-L364)),
+/// or `k8s.io`, `kubernetes.io` or a domain under them, which Kubernetes
+/// keeps for the APIs it reviews
+/// ([helpers.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apihelpers/helpers.go#L31-L41)).
+fn kubernetes(group: &str) -> bool {
+    !group.contains('.')
+        || ["k8s.io", "kubernetes.io"].iter().any(|domain| {
+            group
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+        })
 }
 
 fn secret(object: &Value) -> bool {
@@ -528,6 +568,34 @@ mod tests {
         });
         assert_eq!(for_agent(config.clone()), config);
         assert_eq!(masks(&config), 0);
+    }
+
+    #[test]
+    fn values_of_kubernetes_s_own_groups_stay_as_they_are() {
+        for (api_version, kind) in [
+            ("v1", "ConfigMap"),
+            ("apps/v1", "Deployment"),
+            ("apiextensions.k8s.io/v1", "CustomResourceDefinition"),
+            ("gateway.networking.k8s.io/v1", "HTTPRoute"),
+            ("example.kubernetes.io/v1", "Widget"),
+        ] {
+            let object = json!({
+                "apiVersion": api_version,
+                "kind": kind,
+                "metadata": { "annotations": { LAST_APPLIED: "{}" } },
+                "spec": {
+                    "values": { "mode": "fast" },
+                    "valuesContent": "mode: fast",
+                    "manifest": { "apiVersion": "v1", "kind": "Secret", "stringData": { "password": "hunter22" } },
+                },
+            });
+            let mut shown = object.clone();
+            assert_eq!(mask_for_agent(&mut shown), 0, "{api_version}");
+            assert_eq!(shown, object, "{api_version}");
+        }
+        for group in ["x-k8s.io", "notk8s.io", "k8s.io.example.com"] {
+            assert!(!kubernetes(group), "{group}");
+        }
     }
 
     #[test]

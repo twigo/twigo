@@ -428,6 +428,55 @@ contexts:
             self.fake.put(group, resource, namespace, object);
         }
     }
+
+    /// Serves a Crossplane provider-kubernetes `Object`, which lives in no
+    /// namespace, whose manifest is a Secret, and an unknown controller's
+    /// `Gadget` in `a` that holds one deeper, each Secret holding `value`.
+    fn embedded(&self, value: &str) {
+        for (group, version, resource, kind, namespaced) in [
+            (
+                "kubernetes.crossplane.io",
+                "v1alpha2",
+                "objects",
+                "Object",
+                false,
+            ),
+            ("example.net", "v1", "gadgets", "Gadget", true),
+        ] {
+            self.fake.state().served.insert(
+                group.to_owned(),
+                Group {
+                    version: version.to_owned(),
+                    stale: false,
+                    resources: vec![(resource.to_owned(), kind.to_owned(), namespaced)],
+                    verbs: vec!["get", "list", "watch"],
+                },
+            );
+        }
+        let secret = json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {"name": "db", "namespace": "a", "annotations": {"note": value}},
+            "data": {"password": STANDARD.encode(value)},
+            "stringData": {"token": value},
+        });
+        let object = json!({
+            "apiVersion": "kubernetes.crossplane.io/v1alpha2",
+            "kind": "Object",
+            "metadata": {"name": "db", "uid": "db-object-uid"},
+            "spec": {"forProvider": {"manifest": secret}},
+            "status": {"atProvider": {"manifest": secret}},
+        });
+        let gadget = json!({
+            "apiVersion": "example.net/v1",
+            "kind": "Gadget",
+            "metadata": {"name": "db", "namespace": "a", "uid": "db-gadget-uid"},
+            "spec": {"parts": [{"name": "db", "template": secret}]},
+        });
+        self.fake
+            .put("kubernetes.crossplane.io", "objects", None, object);
+        self.fake.put("example.net", "gadgets", Some("a"), gadget);
+    }
 }
 
 /// A Secret Helm keeps `release`'s revision in: its JSON gzipped, in
@@ -1661,6 +1710,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
         .fake
         .put("", "secrets", Some("a"), release_secret(&release, None));
     cluster.gitops(CANARY);
+    cluster.embedded(CANARY);
     let agent = core.agent(mine, 1);
 
     let mut answers = vec![serde_json::to_string(&agent.contexts(ContextsArgs {}).await).unwrap()];
@@ -1676,6 +1726,8 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
         ("releases.helm.crossplane.io", None, "db"),
         ("bundledeployments", Some("a"), "db"),
         ("widgets", Some("a"), "db"),
+        ("objects.kubernetes.crossplane.io", None, "db"),
+        ("gadgets", Some("a"), "db"),
     ] {
         let list = agent.list(list("kind-a", kind, &[])).await;
         let get = agent.get(get(kind, namespace, name, &[])).await;

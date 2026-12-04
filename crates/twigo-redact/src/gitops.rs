@@ -10,13 +10,12 @@
 //! ([types.go](https://github.com/crossplane-contrib/provider-helm/blob/v0.21.0/apis/release/v1beta1/types.go#L61-L74))
 //! and the `helm.values` of a Rancher Fleet `Bundle` or `BundleDeployment`
 //! ([bundledeployment_types.go](https://github.com/rancher/fleet/blob/v0.13.0/pkg/apis/fleet.cattle.io/v1alpha1/bundledeployment_types.go#L224-L236)).
-//! [`KNOWN`] names what known controllers keep elsewhere. The object's
-//! last-applied annotation, which holds them again, is dropped. The
-//! person's own editor shows them as stored.
+//! [`KNOWN`] names what known controllers keep elsewhere. The person's own
+//! editor shows them as stored.
 
 use serde_json::Value;
 
-use super::{drop_last_applied, is_mask, mask};
+use super::{group, is_mask, mask};
 
 /// The names of the fields that hold Helm values in any controller's `spec`.
 const VALUES: [&str; 2] = ["values", "valuesContent"];
@@ -88,17 +87,12 @@ const KNOWN: [Known; 6] = [
     },
 ];
 
-/// Masks the Helm values `object` holds where its group is not Kubernetes's
-/// own, every string and number as a release's values are masked, and
-/// drops its last-applied annotation; how many values it masked. A value
-/// that already reads as a mask stays as it is and is not counted again.
+/// Masks the Helm values that `object`, of a group that is not Kubernetes's
+/// own, holds, every string and number as a release's values are masked;
+/// how many values it masked. A value that already reads as a mask stays as
+/// it is and is not counted again.
 pub(crate) fn mask_values(object: &mut Value) -> usize {
-    let group = object["apiVersion"]
-        .as_str()
-        .map(|version| version.split_once('/').map_or("", |(group, _)| group));
-    if group.is_some_and(kubernetes) {
-        return 0;
-    }
+    let group = group(object);
     let kind = object["kind"].as_str();
     let known = KNOWN.iter().find(|known| {
         group == Some(known.group) && kind.is_some_and(|kind| known.kinds.contains(&kind))
@@ -113,23 +107,7 @@ pub(crate) fn mask_values(object: &mut Value) -> usize {
     if let Some(spec) = object.get_mut("spec") {
         masked += named(spec);
     }
-    drop_last_applied(object);
     masked
-}
-
-/// Whether `group` is Kubernetes's own: the core group, one with no dot,
-/// which no CustomResourceDefinition may take
-/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go#L358-L364)),
-/// or `k8s.io`, `kubernetes.io` or a domain under them, which Kubernetes
-/// keeps for the APIs it reviews
-/// ([helpers.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apihelpers/helpers.go#L31-L41)).
-fn kubernetes(group: &str) -> bool {
-    !group.contains('.')
-        || ["k8s.io", "kubernetes.io"].iter().any(|domain| {
-            group
-                .strip_suffix(domain)
-                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-        })
 }
 
 /// Masks each field named as [`VALUES`] are under `value` that holds an
@@ -204,7 +182,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::LAST_APPLIED;
+    use crate::{LAST_APPLIED, mask_for_agent};
 
     #[test]
     fn a_flux_helm_release_s_values_are_masked_and_its_last_applied_dropped() {
@@ -221,7 +199,7 @@ mod tests {
                 "values": { "auth": { "password": "hunter22", "port": 5432, "tls": false, "ca": null }, "hosts": ["db.local"] },
             },
         });
-        assert_eq!(mask_values(&mut release), 3);
+        assert_eq!(mask_for_agent(&mut release), 3);
         assert_eq!(
             release,
             json!({
@@ -235,7 +213,7 @@ mod tests {
                 },
             })
         );
-        assert_eq!(mask_values(&mut release.clone()), 0);
+        assert_eq!(mask_for_agent(&mut release.clone()), 0);
     }
 
     #[test]
@@ -268,7 +246,7 @@ mod tests {
             })
         };
         let mut shown = application(&helm);
-        assert_eq!(mask_values(&mut shown), 16);
+        assert_eq!(mask_for_agent(&mut shown), 16);
         assert_eq!(shown, application(&masked));
 
         let mut set = json!({
@@ -276,7 +254,7 @@ mod tests {
             "kind": "ApplicationSet",
             "spec": { "template": { "spec": { "source": source(&helm) } } },
         });
-        assert_eq!(mask_values(&mut set), 4);
+        assert_eq!(mask_for_agent(&mut set), 4);
         assert_eq!(set["spec"]["template"]["spec"]["source"]["helm"], masked);
     }
 
@@ -294,7 +272,7 @@ mod tests {
                 "bootstrap": false,
             },
         });
-        assert_eq!(mask_values(&mut chart), 3);
+        assert_eq!(mask_for_agent(&mut chart), 3);
         assert_eq!(
             chart,
             json!({
@@ -316,7 +294,7 @@ mod tests {
             "metadata": { "name": "rke2-ingress-nginx" },
             "spec": { "valuesContent": "password: hunter22\n", "failurePolicy": "abort" },
         });
-        assert_eq!(mask_values(&mut config), 1);
+        assert_eq!(mask_for_agent(&mut config), 1);
         assert_eq!(
             config["spec"],
             json!({ "valuesContent": "<19 bytes>", "failurePolicy": "abort" })
@@ -397,7 +375,7 @@ mod tests {
             ),
         ];
         for (mut object, spec, count) in cases {
-            assert_eq!(mask_values(&mut object), count, "{}", object["kind"]);
+            assert_eq!(mask_for_agent(&mut object), count, "{}", object["kind"]);
             assert_eq!(object["spec"], spec);
         }
     }
@@ -416,7 +394,7 @@ mod tests {
             },
             "status": { "values": { "applied": "hunter22" } },
         });
-        assert_eq!(mask_values(&mut widget), 2);
+        assert_eq!(mask_for_agent(&mut widget), 2);
         assert_eq!(
             widget,
             json!({
@@ -437,7 +415,7 @@ mod tests {
             "kind": "Cluster",
             "metadata": { "annotations": { LAST_APPLIED: "{}" } },
         });
-        assert_eq!(mask_values(&mut plain), 0);
+        assert_eq!(mask_for_agent(&mut plain), 0);
         assert_eq!(plain["metadata"]["annotations"], json!({}));
     }
 
@@ -467,33 +445,9 @@ mod tests {
             for spec in &specs {
                 let object = json!({ "apiVersion": api_version, "kind": kind, "metadata": "none", "spec": spec });
                 let mut shown = object.clone();
-                assert_eq!(mask_values(&mut shown), 0, "{kind} {spec}");
+                assert_eq!(mask_for_agent(&mut shown), 0, "{kind} {spec}");
                 assert_eq!(shown, object, "{kind} {spec}");
             }
-        }
-    }
-
-    #[test]
-    fn values_of_kubernetes_s_own_groups_stay_as_they_are() {
-        for (api_version, kind) in [
-            ("v1", "ConfigMap"),
-            ("apps/v1", "Deployment"),
-            ("apiextensions.k8s.io/v1", "CustomResourceDefinition"),
-            ("gateway.networking.k8s.io/v1", "HTTPRoute"),
-            ("example.kubernetes.io/v1", "Widget"),
-        ] {
-            let object = json!({
-                "apiVersion": api_version,
-                "kind": kind,
-                "metadata": { "annotations": { LAST_APPLIED: "{}" } },
-                "spec": { "values": { "mode": "fast" }, "valuesContent": "mode: fast" },
-            });
-            let mut shown = object.clone();
-            assert_eq!(mask_values(&mut shown), 0, "{api_version}");
-            assert_eq!(shown, object, "{api_version}");
-        }
-        for group in ["x-k8s.io", "notk8s.io", "k8s.io.example.com"] {
-            assert!(!kubernetes(group), "{group}");
         }
     }
 }
