@@ -63,7 +63,7 @@ export function askKey({ client, context }: Pick<Ask, "client" | "context">) {
 
 export class Agents {
   readonly changes = new Changes();
-  /** Moves each time an agent has opened something in the window, so that its host can bring the window forward. */
+  /** Moves each time an agent has opened something in the window, so that its host can tell the person. */
   readonly opened = new Changes();
   #clients: readonly McpClient[] = [];
   #unreadable: ErrorLike | undefined;
