@@ -150,13 +150,9 @@ impl Grant {
     pub fn covers(&self, attributes: &Attributes) -> bool {
         let reads_logs = attributes.subresource.as_deref() == Some("log");
         let scoped = match (&attributes.namespace, &attributes.resource) {
-            (Some(namespace), _) => match &self.namespaces {
-                Namespaces::All => true,
-                Namespaces::Only(namespaces) => namespaces.contains(namespace),
-            },
             (None, Some(_)) if reviews_own_access(&attributes.path) => true,
-            (None, Some(_)) => self.namespaces == Namespaces::All,
             (None, None) => describes_the_api(&attributes.path),
+            (namespace, _) => self.namespaces.read(namespace.as_deref()),
         };
         scoped && (self.logs || !reads_logs)
     }

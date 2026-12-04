@@ -18,6 +18,18 @@ pub enum Namespaces {
     Only(BTreeSet<String>),
 }
 
+impl Namespaces {
+    /// Whether a grant on these reads what is in `namespace`, or with none
+    /// what is in no namespace or in every one.
+    pub fn read(&self, namespace: Option<&str>) -> bool {
+        match (self, namespace) {
+            (Namespaces::All, _) => true,
+            (Namespaces::Only(namespaces), Some(namespace)) => namespaces.contains(namespace),
+            (Namespaces::Only(_), None) => false,
+        }
+    }
+}
+
 /// An MCP client the person connected, as `mcp_clients` lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct McpClient {
