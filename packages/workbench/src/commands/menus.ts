@@ -34,6 +34,7 @@ export type MenuId =
   | "agents/page"
   | "agents/client"
   | "agents/grant"
+  | "agents/ask"
   | "statusBar"
   | "explorer/kind"
   | "menubar/file"

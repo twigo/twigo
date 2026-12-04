@@ -55,6 +55,7 @@ export class Agents {
   #asks: readonly Ask[] = [];
   readonly #expiries = new Map<string, ReturnType<typeof setTimeout>>();
   #reads = 0;
+  #menuOpen = false;
   #sheet: Sheet | undefined;
   #connecting: Connecting | undefined;
 
@@ -76,6 +77,17 @@ export class Agents {
 
   get asks(): readonly Ask[] {
     return this.#asks;
+  }
+
+  /** Whether the menu of several asks is open, which it cannot be with fewer. */
+  get menuOpen(): boolean {
+    return this.#menuOpen;
+  }
+
+  setMenuOpen(open: boolean): void {
+    if (this.#menuOpen === open || (open && this.#asks.length < 2)) return;
+    this.#menuOpen = open;
+    this.changes.emit();
   }
 
   get sheet(): Sheet | undefined {
@@ -230,6 +242,7 @@ export class Agents {
     const asks = this.#asks.filter((ask) => askKey(ask) !== key);
     if (asks.length === this.#asks.length) return;
     this.#asks = asks;
+    if (asks.length < 2) this.#menuOpen = false;
     this.changes.emit();
   }
 

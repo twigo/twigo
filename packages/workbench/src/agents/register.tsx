@@ -4,6 +4,7 @@ import type { QuickPickItem } from "../quickaccess/registry";
 import type { Workbench } from "../services";
 import {
   CONNECT_AGENT,
+  DISMISS_AGENT_ASK,
   FORGET_AGENT,
   GRANT_AGENT,
   OPEN_AGENTS,
@@ -11,7 +12,9 @@ import {
   type AgentTarget,
 } from "./ids";
 import { AgentsPage } from "./AgentsPage";
+import { useAskEntries } from "./entries";
 import { pickAgents } from "./pick";
+import { presentAsks } from "./toasts";
 
 function target(args: unknown): AgentTarget {
   if (typeof args === "object" && args !== null && "client" in args) {
@@ -33,7 +36,7 @@ function contexts(workbench: Workbench): readonly QuickPickItem[] {
 }
 
 export function registerAgents(workbench: Workbench): void {
-  const { commands, menus, editors, agents, quickAccess } = workbench;
+  const { commands, menus, editors, agents, quickAccess, views } = workbench;
   const page = agents.variants.place === "page";
   if (page) {
     editors.register({
@@ -99,7 +102,22 @@ export function registerAgents(workbench: Workbench): void {
       await agents.forget(target(args).client);
     },
   });
-  for (const command of [GRANT_AGENT, WITHDRAW_AGENT_GRANT, FORGET_AGENT]) {
+  commands.register({
+    id: DISMISS_AGENT_ASK,
+    title: "Not now",
+    category: "Agents",
+    run: (args) => {
+      const { client, context } = target(args);
+      if (context === undefined) throw new Error("an ask names its context");
+      agents.dismiss({ client, context });
+    },
+  });
+  for (const command of [
+    GRANT_AGENT,
+    WITHDRAW_AGENT_GRANT,
+    FORGET_AGENT,
+    DISMISS_AGENT_ASK,
+  ]) {
     menus.append("commandPalette", { command, when: "false" });
   }
   menus.append("agents/page", { command: CONNECT_AGENT, group: "navigation" });
@@ -111,4 +129,19 @@ export function registerAgents(workbench: Workbench): void {
     group: "1_grant",
     order: 1,
   });
+  menus.append("agents/ask", { command: GRANT_AGENT, group: "1_ask" });
+  menus.append("agents/ask", {
+    command: DISMISS_AGENT_ASK,
+    group: "1_ask",
+    order: 1,
+  });
+  if (agents.variants.notice === "toast") presentAsks(workbench);
+  else {
+    views.registerStatusBarItem({
+      id: "agents.asks",
+      alignment: "right",
+      priority: 200,
+      useEntries: useAskEntries,
+    });
+  }
 }

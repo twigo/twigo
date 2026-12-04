@@ -1,4 +1,5 @@
 import type { GrantHolds, Namespaces } from "@twigo/protocol";
+import type { Ask } from "./service";
 
 function namespacesWords(namespaces: Namespaces): string {
   if (namespaces === "all") return "every namespace";
@@ -42,4 +43,20 @@ export function unreadableLine(problem: string): string {
 
 export function namespacesCell(namespaces: Namespaces): string {
   return namespaces === "all" ? "Every namespace" : namespaces.only.join(", ");
+}
+
+export function asksText(
+  asks: readonly Pick<Ask, "client" | "label" | "context">[],
+): string {
+  const [newest] = asks;
+  if (newest === undefined) return "";
+  const clients = new Set(asks.map(({ client }) => client)).size;
+  if (asks.length === 1) return `${newest.label} asks for ${newest.context}`;
+  return clients === 1
+    ? `${newest.label} asks for ${String(asks.length)} contexts`
+    : `${String(clients)} agents ask`;
+}
+
+export function askLine({ label, context, at }: Ask): string {
+  return `${label} asked for ${context} at ${when(at)}`;
 }
