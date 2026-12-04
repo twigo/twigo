@@ -79,7 +79,7 @@ The window, chosen with the owner on live variants of it:
 - While `grants.json` cannot be read, no agent reads through Twigo ([decision](kept-files.md)).
 - A session is one `twigo mcp` process, whose number each of its connections names, so a `twigo mcp` that reconnects after Twigo restarts goes on in its session.
 - Every call is one audit line as it ends: one the agent cancels says `cancelled`, and one the MCP server refuses before the core, over the rate limit, with arguments that fit no schema or of a client that is no id, says `failed` with its code and names no context; only a call of an unknown tool, which the protocol refuses, leaves none.
-- The core keeps an agent's ask ten minutes, so a page that starts within them shows it; a Not now in one page leaves it in the other pages open then.
+- The core keeps an agent's ask ten minutes from when it heard it, so a page that starts within them shows it for the rest of them; a Not now on one page puts it away on every page.
 - A grant on a namespace trusts the agent with what the namespace's objects hold, but for what Twigo masks: a value written into a ConfigMap or a container's `env`, a field of any name of a kind Twigo knows nothing of, and text that a controller writes in a status or a description, such as Helm's error text, which can quote a value, reach the agent as they stand.
 - Windows has no MCP until a socket of its own is built for it.
 - A test runs the launch command of Claude Code's snippet against the development host; no test runs an agent.
