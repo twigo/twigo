@@ -239,7 +239,7 @@ export class Agents {
     this.changes.emit();
   }
 
-  /** Not now: the ask goes from this page at once, and the core keeps it from the pages that start later. */
+  /** Not now: the ask goes from this page at once, and the core puts it away on every other page and keeps it from the pages that start later. */
   async dismiss({
     client,
     context,
@@ -249,9 +249,27 @@ export class Agents {
   }
 
   #told(event: AgentEvent): void {
-    if (event.event === "asked") this.#asked(event);
-    else if (event.event === "changed") void this.refresh();
-    else this.#opened(event);
+    switch (event.event) {
+      case "asked":
+        this.#asked(event);
+        break;
+      case "changed":
+        void this.refresh();
+        break;
+      case "dismissed":
+        this.#dismissed(event);
+        break;
+      case "open":
+        this.#opened(event);
+        break;
+    }
+  }
+
+  /** Not now on any page puts the ask away on every page. */
+  #dismissed(ask: Extract<AgentEvent, { event: "dismissed" }>): void {
+    const key = askKey(ask);
+    this.#weighing = this.#weighing.filter((other) => askKey(other) !== key);
+    this.#drop(key);
   }
 
   #opened({ space, address }: Extract<AgentEvent, { event: "open" }>): void {
@@ -288,15 +306,17 @@ export class Agents {
     for (const ask of weighing) this.#keep(ask);
   }
 
+  /** An ask lasts ten minutes from when the core heard it, however late the page hears it. */
   #keep(ask: Ask): void {
-    if (this.#holds(ask.client, ask.context)) return;
+    const lasts = ask.at + ASK_LASTS_MS - Date.now();
+    if (lasts <= 0 || this.#holds(ask.client, ask.context)) return;
     const key = askKey(ask);
     clearTimeout(this.#expiries.get(key));
     this.#expiries.set(
       key,
       setTimeout(() => {
         this.#drop(key);
-      }, ASK_LASTS_MS),
+      }, lasts),
     );
     this.#asks = [ask, ...this.#asks.filter((other) => askKey(other) !== key)];
     this.changes.emit();

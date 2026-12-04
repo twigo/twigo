@@ -413,6 +413,14 @@ async fn an_ask_waits_ten_minutes_for_the_pages_that_follow_later_until_the_pers
         context: "kind-b".to_owned(),
     };
     core.mcp_ask_dismiss(not_now).unwrap();
+    assert_eq!(
+        heard(&mut on_main),
+        [AgentEvent::Dismissed {
+            client: id.clone(),
+            context: "kind-b".to_owned(),
+        }],
+        "every page puts it away"
+    );
     let side = windows.open("side");
     assert_eq!(
         asks(&heard(&mut follow(&core, &side))),

@@ -87,8 +87,8 @@ impl Core {
         withdrawn.map_err(|error| refused(&error))
     }
 
-    /// The person's Not now to an MCP client's ask for a context: no page
-    /// that follows later hears it.
+    /// The person's Not now to an MCP client's ask for a context: every page
+    /// puts it away, and no page that follows later hears it.
     pub fn mcp_ask_dismiss(&self, request: DismissMcpAsk) -> Result<(), IpcError> {
         let client = client_id(&request.client)?;
         self.agents.dismissed(client, &request.context);

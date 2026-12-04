@@ -1,8 +1,8 @@
 //! What the pages hear of the agents connected to Twigo (ARCHITECTURE 6.4):
 //! an agent that asked to read a context it has no grant on, which a page
-//! offers to grant, each change of the clients and their grants, their
-//! last uses among them, so that a page's list of them reads them again,
-//! and what an agent opens in Twigo's window.
+//! offers to grant, the person's Not now to it, each change of the clients
+//! and their grants, their last uses among them, so that a page's list of
+//! them reads them again, and what an agent opens in Twigo's window.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -144,13 +144,18 @@ impl Agents {
         self.state().asks.remove(&(client, context.to_owned()));
     }
 
-    /// The person's Not now to the ask of `client` for `context`: no page
-    /// that follows later hears it, and the client's next ask is heard once
-    /// its quiet minute ends.
+    /// The person's Not now to the ask of `client` for `context`: every page
+    /// hears it, no page that follows later hears the ask, and the client's
+    /// next ask is heard once its quiet minute ends.
     pub(crate) fn dismissed(&self, client: ClientId, context: &str) {
-        if let Some(ask) = self.state().asks.get_mut(&(client, context.to_owned())) {
+        let mut state = self.state();
+        if let Some(ask) = state.asks.get_mut(&(client, context.to_owned())) {
             ask.waits = false;
         }
+        state.followers.tell_all(&AgentEvent::Dismissed {
+            client: client.to_string(),
+            context: context.to_owned(),
+        });
     }
 
     /// Forgets every ask of `client`, which the person forgot.

@@ -38,7 +38,7 @@ function ask(
       client: "a1",
       label: "Claude Code",
       context: "prod-eu",
-      at: Date.UTC(2026, 11, 4, 14, 32),
+      at: Date.now(),
       ...over,
     });
   });
@@ -53,10 +53,11 @@ const PROD_EU = /^Claude Code asks for prod-eu/;
 test("an ask is an entry at the status bar's right in the quiet role, its tooltip says when, and no ask is none", async () => {
   const { fake } = await shown();
   expect(entry(/asks/)).toBeNull();
-  ask(fake, {});
+  const at = Date.now() - 60_000;
+  ask(fake, { at });
   const button = screen.getByRole("button", { name: PROD_EU });
   expect(button.title).toBe(
-    `Claude Code asks for prod-eu: asked at ${when(Date.UTC(2026, 11, 4, 14, 32))}`,
+    `Claude Code asks for prod-eu: asked at ${when(at)}`,
   );
   expect(button.className).toContain("text-quiet");
   const bar = screen.getByRole("contentinfo");
@@ -122,7 +123,7 @@ test("one client asking for two contexts says so, and two agents say how many as
 test("with several asks the click opens a menu of them, each to grant or not now", async () => {
   const { fake, workbench } = await shown();
   ask(fake, {});
-  ask(fake, { ...CURSOR_ASK, at: Date.UTC(2026, 11, 4, 14, 40) });
+  ask(fake, { ...CURSOR_ASK, at: Date.now() - 60_000 });
   const trigger = screen.getByRole("button", { name: /^2 agents ask:/ });
   expect(trigger.title).toContain("Claude Code asked for prod-eu at");
   expect(trigger.title).toContain("Cursor asked for dev at");

@@ -29,7 +29,7 @@ function ask(
       client: "a1",
       label: "Claude Code",
       context: "prod-eu",
-      at: 5_000,
+      at: Date.now(),
       ...over,
     });
   });
@@ -145,11 +145,12 @@ test("a refused withdrawal rejects with the core's error", async () => {
 
 test("asks come newest first, and a client asks once for a context", async () => {
   const { agents, fake } = await watching();
-  ask(fake, { context: "prod-eu", at: 1 });
-  ask(fake, { client: "b2", label: "Cursor", context: "staging", at: 2 });
-  ask(fake, { context: "prod-eu", at: 3 });
+  const now = Date.now();
+  ask(fake, { context: "prod-eu", at: now + 1 });
+  ask(fake, { client: "b2", label: "Cursor", context: "staging", at: now + 2 });
+  ask(fake, { context: "prod-eu", at: now + 3 });
   expect(
-    agents.asks.map(({ label, context, at }) => [label, context, at]),
+    agents.asks.map(({ label, context, at }) => [label, context, at - now]),
   ).toEqual([
     ["Claude Code", "prod-eu", 3],
     ["Cursor", "staging", 2],
@@ -177,6 +178,48 @@ test("an ask goes ten minutes after the last time its client asked for its conte
     vi.advanceTimersByTime(1000);
   });
   expect(agents.asks).toEqual([]);
+});
+
+test("an ask lasts ten minutes from when the core heard it, however late the page hears it", async () => {
+  vi.useFakeTimers();
+  const { agents, fake } = await watching();
+  ask(fake, { at: Date.now() - ASK_LASTS_MS });
+  ask(fake, { context: "staging", at: Date.now() - (ASK_LASTS_MS - 1000) });
+  expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
+  act(() => {
+    vi.advanceTimersByTime(1000);
+  });
+  expect(agents.asks).toEqual([]);
+});
+
+test("Not now on another page puts the ask away here too, even one still weighed", async () => {
+  const fake = createFake();
+  fake.reply("mcp_clients", [CLAUDE, CURSOR]);
+  const { agents } = await watching(fake);
+  ask(fake, {});
+  ask(fake, { client: "b2", label: "Cursor", context: "staging" });
+  const read = fake.hold("mcp_clients");
+  act(() => {
+    fake.stream("agents_watch").push({ event: "changed" });
+  });
+  ask(fake, { context: "dev" });
+  act(() => {
+    fake.stream("agents_watch").push({
+      event: "dismissed",
+      client: "a1",
+      context: "prod-eu",
+    });
+    fake.stream("agents_watch").push({
+      event: "dismissed",
+      client: "a1",
+      context: "dev",
+    });
+  });
+  await act(async () => {
+    read.release([CLAUDE, CURSOR]);
+    await Promise.resolve();
+  });
+  expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
 });
 
 test("dismissing an ask takes only it away, tells the core, and the next ask of it comes back", async () => {

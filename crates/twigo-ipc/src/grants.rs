@@ -134,6 +134,9 @@ pub enum AgentEvent {
     /// that call's ask, or a call's requests wrote a grant's last use, so
     /// what `mcp_clients` answers may have changed.
     Changed,
+    /// The person answered the ask of the client `client` for `context` with
+    /// Not now on a page, so every page puts it away.
+    Dismissed { client: String, context: String },
     /// An agent opened `address`, an editor of `space`, the space of the
     /// context it read, which Twigo found or opened: told to the page that
     /// had the focus last, else to one other page.
