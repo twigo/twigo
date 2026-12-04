@@ -30,13 +30,24 @@ struct Known {
     /// From each object named `helm` at any depth, its status's copies
     /// included.
     in_helm: &'static [&'static [&'static str]],
+    /// From the object's root, a list of files, each with its `name` and
+    /// its `content`, which is masked where [`values_file`] says that the
+    /// file holds Helm values; empty where the kind has none.
+    files: &'static [&'static str],
 }
 
 /// An Argo CD source's `helm` holds `values`, `valuesObject` and each
 /// parameter's `value`, which the status copies; a helm-controller
 /// `HelmChart` its `spec.set`; a Crossplane `Release` each `value` of
 /// `spec.forProvider.set`; a Fleet `helm` its `templateValues`
-/// (bundledeployment_types.go above); a Rancher `App`, which Rancher makes
+/// (bundledeployment_types.go above), and a Fleet `Bundle` the files read
+/// from its path in `spec.resources`, each by its `name` with its
+/// `content`
+/// ([bundle_types.go](https://github.com/rancher/fleet/blob/v0.13.0/pkg/apis/fleet.cattle.io/v1alpha1/bundle_types.go#L110-L162)),
+/// while a `Content`, which Fleet's agents deploy from, holds all of them
+/// in its `content`, as gzipped JSON
+/// ([store.go](https://github.com/rancher/fleet/blob/v0.13.0/internal/manifest/store.go#L42-L64)),
+/// and is masked whole; a Rancher `App`, which Rancher makes
 /// of each Helm release, the release's notes as Helm rendered them
 /// ([helm3.go](https://github.com/rancher/rancher/blob/v2.10.0/pkg/catalogv2/helm/helm3.go#L49-L54)),
 /// which may print any value and are masked whole, as the App holds no
@@ -44,7 +55,7 @@ struct Known {
 /// and a Cluster API add-on provider's `HelmChartProxy` its
 /// `spec.valuesTemplate`
 /// ([helmchartproxy_types.go](https://github.com/kubernetes-sigs/cluster-api-addon-provider-helm/blob/v0.6.6/api/v1alpha1/helmchartproxy_types.go#L74-L77)).
-const KNOWN: [Known; 6] = [
+const KNOWN: [Known; 8] = [
     Known {
         group: "argoproj.io",
         kinds: &["Application", "ApplicationSet"],
@@ -54,36 +65,56 @@ const KNOWN: [Known; 6] = [
             &["valuesObject"],
             &["parameters", "*", "value"],
         ],
+        files: &[],
     },
     Known {
         group: "helm.cattle.io",
         kinds: &["HelmChart"],
         at: &[&["spec", "set"]],
         in_helm: &[],
+        files: &[],
     },
     Known {
         group: "helm.crossplane.io",
         kinds: &["Release"],
         at: &[&["spec", "forProvider", "set", "*", "value"]],
         in_helm: &[],
+        files: &[],
     },
     Known {
         group: "fleet.cattle.io",
-        kinds: &["Bundle", "BundleDeployment"],
+        kinds: &["Bundle"],
         at: &[],
         in_helm: &[&["templateValues"]],
+        files: &["spec", "resources"],
+    },
+    Known {
+        group: "fleet.cattle.io",
+        kinds: &["BundleDeployment"],
+        at: &[],
+        in_helm: &[&["templateValues"]],
+        files: &[],
+    },
+    Known {
+        group: "fleet.cattle.io",
+        kinds: &["Content"],
+        at: &[&["content"]],
+        in_helm: &[],
+        files: &[],
     },
     Known {
         group: "catalog.cattle.io",
         kinds: &["App"],
         at: &[&["spec", "info", "notes"]],
         in_helm: &[],
+        files: &[],
     },
     Known {
         group: "addons.cluster.x-k8s.io",
         kinds: &["HelmChartProxy"],
         at: &[&["spec", "valuesTemplate"]],
         in_helm: &[],
+        files: &[],
     },
 ];
 
@@ -103,6 +134,7 @@ pub(crate) fn mask_values(object: &mut Value) -> usize {
             masked += at(object, path);
         }
         masked += helms(object, known.in_helm);
+        masked += files(object, known.files);
     }
     if let Some(spec) = object.get_mut("spec") {
         masked += named(spec);
@@ -126,6 +158,44 @@ fn named(value: &mut Value) -> usize {
         Value::Array(items) => items.iter_mut().map(named).sum(),
         _ => 0,
     }
+}
+
+/// Masks the content of each file that holds Helm values in the list that
+/// `path` reaches from `object`.
+fn files(object: &mut Value, path: &[&str]) -> usize {
+    if path.is_empty() {
+        return 0;
+    }
+    let Some(Value::Array(files)) = path
+        .iter()
+        .try_fold(object, |value, step| value.get_mut(step))
+    else {
+        return 0;
+    };
+    files
+        .iter_mut()
+        .filter(|file| file["name"].as_str().is_some_and(values_file))
+        .map(|file| at(file, &["content"]))
+        .sum()
+}
+
+/// Whether a file a Fleet bundle carries, named by its path in the bundle,
+/// holds Helm values: a `values.yaml`, which Helm reads as the values of the
+/// chart whose directory holds it
+/// ([load.go](https://github.com/helm/helm/blob/v3.18.4/pkg/chart/loader/load.go#L105-L109)),
+/// a subchart's under `charts/` among them
+/// ([load.go](https://github.com/helm/helm/blob/v3.18.4/pkg/chart/loader/load.go#L146-L153)),
+/// once Fleet makes the files under the chart's directory the chart's
+/// ([helm.go](https://github.com/rancher/fleet/blob/v0.13.0/internal/helmdeployer/render/helm.go#L58-L71)),
+/// and a `fleet.yaml` or `fleet.yml`, which holds `helm.values`
+/// ([fleetyaml.go](https://github.com/rancher/fleet/blob/v0.13.0/internal/fleetyaml/fleetyaml.go#L11-L41)).
+/// Fleet leaves only the bundle's own `fleet.yaml` and the files its
+/// `helm.valuesFiles` names out of its files, having read their values
+/// into `helm.values`
+/// ([resources.go](https://github.com/rancher/fleet/blob/v0.13.0/internal/bundlereader/resources.go#L93-L113)).
+fn values_file(name: &str) -> bool {
+    let file = name.rsplit('/').next().unwrap_or(name);
+    matches!(file, "values.yaml" | "fleet.yaml" | "fleet.yml")
 }
 
 /// Masks what `path` reaches from `value`.
@@ -378,6 +448,55 @@ mod tests {
             assert_eq!(mask_for_agent(&mut object), count, "{}", object["kind"]);
             assert_eq!(object["spec"], spec);
         }
+    }
+
+    #[test]
+    fn the_values_files_a_fleet_bundle_carries_are_masked_and_its_content_whole() {
+        let file = |name: &str, content: &str| json!({ "name": name, "content": content });
+        let mut bundle = json!({
+            "apiVersion": "fleet.cattle.io/v1alpha1",
+            "kind": "Bundle",
+            "spec": { "resources": [
+                file("chart/Chart.yaml", "name: db\n"),
+                file("chart/values.yaml", "password: hunter22\n"),
+                file("chart/charts/cache/values.yaml", "password: hunter22\n"),
+                { "name": ".chart/1a2b/db/values.yaml", "content": "H4sIAAAA", "encoding": "base64+gz" },
+                file("chart/templates/values.yaml.tpl", "{{ .Values.password }}\n"),
+                file("eu/fleet.yml", "helm:\n  values:\n    password: hunter22\n"),
+                { "content": "password: hunter22\n" },
+            ] },
+        });
+        assert_eq!(mask_for_agent(&mut bundle), 4);
+        assert_eq!(
+            bundle["spec"]["resources"],
+            json!([
+                file("chart/Chart.yaml", "name: db\n"),
+                file("chart/values.yaml", "<19 bytes>"),
+                file("chart/charts/cache/values.yaml", "<19 bytes>"),
+                { "name": ".chart/1a2b/db/values.yaml", "content": "<8 bytes>", "encoding": "base64+gz" },
+                file("chart/templates/values.yaml.tpl", "{{ .Values.password }}\n"),
+                file("eu/fleet.yml", "<39 bytes>"),
+                { "content": "password: hunter22\n" },
+            ])
+        );
+        let mut content = json!({
+            "apiVersion": "fleet.cattle.io/v1alpha1",
+            "kind": "Content",
+            "metadata": { "name": "s-1a2b" },
+            "content": "H4sIAAAAAAAA/w==",
+            "sha256sum": "1a2b",
+        });
+        assert_eq!(mask_for_agent(&mut content), 1);
+        assert_eq!(
+            content,
+            json!({
+                "apiVersion": "fleet.cattle.io/v1alpha1",
+                "kind": "Content",
+                "metadata": { "name": "s-1a2b" },
+                "content": "<16 bytes>",
+                "sha256sum": "1a2b",
+            })
+        );
     }
 
     #[test]

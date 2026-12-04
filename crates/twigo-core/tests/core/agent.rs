@@ -281,33 +281,38 @@ contexts:
 
     /// Serves a Flux `HelmRelease`, an Argo CD `Application`, a
     /// helm-controller `HelmChart` and `HelmChartConfig`, a Fleet
-    /// `BundleDeployment` and an unknown controller's `Widget` in `a`, and
-    /// a Crossplane `Release`, which lives in no namespace, each holding
-    /// `value` in its Helm values and its last-applied annotation.
+    /// `BundleDeployment` and `Bundle` and an unknown controller's `Widget`
+    /// in `a`, and a Crossplane `Release`, which lives in no namespace, each
+    /// holding `value` in its Helm values, the `Bundle` in its chart's
+    /// values file, and in its last-applied annotation.
     fn gitops(&self, value: &str) {
-        for (group, version, resource, kind, namespaced) in [
+        for (group, version, resources) in [
             (
                 "helm.crossplane.io",
                 "v1beta1",
-                "releases",
-                "Release",
-                false,
+                &[("releases", "Release", false)][..],
             ),
             (
                 "fleet.cattle.io",
                 "v1alpha1",
-                "bundledeployments",
-                "BundleDeployment",
-                true,
+                &[
+                    ("bundledeployments", "BundleDeployment", true),
+                    ("bundles", "Bundle", true),
+                ],
             ),
-            ("example.com", "v1", "widgets", "Widget", true),
+            ("example.com", "v1", &[("widgets", "Widget", true)]),
         ] {
             self.fake.state().served.insert(
                 group.to_owned(),
                 Group {
                     version: version.to_owned(),
                     stale: false,
-                    resources: vec![(resource.to_owned(), kind.to_owned(), namespaced)],
+                    resources: resources
+                        .iter()
+                        .map(|&(resource, kind, namespaced)| {
+                            (resource.to_owned(), kind.to_owned(), namespaced)
+                        })
+                        .collect(),
                     verbs: vec!["get", "list", "watch"],
                 },
             );
@@ -405,6 +410,23 @@ contexts:
                 "stagedOptions": {"helm": {"chart": "db", "values": {"password": value}}},
             },
         });
+        let bundle = json!({
+            "apiVersion": "fleet.cattle.io/v1alpha1",
+            "kind": "Bundle",
+            "metadata": {
+                "name": "db",
+                "namespace": "a",
+                "uid": "db-bundle-uid",
+                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+            },
+            "spec": {
+                "helm": {"chart": "chart"},
+                "resources": [
+                    {"name": "chart/Chart.yaml", "content": "apiVersion: v2\nname: db\nversion: 1.0.0\n"},
+                    {"name": "chart/values.yaml", "content": format!("password: {value}\n")},
+                ],
+            },
+        });
         let widget = json!({
             "apiVersion": "example.com/v1",
             "kind": "Widget",
@@ -423,6 +445,7 @@ contexts:
             ("helm.cattle.io", "helmchartconfigs", Some("a"), config),
             ("helm.crossplane.io", "releases", None, crossplane),
             ("fleet.cattle.io", "bundledeployments", Some("a"), fleet),
+            ("fleet.cattle.io", "bundles", Some("a"), bundle),
             ("example.com", "widgets", Some("a"), widget),
         ] {
             self.fake.put(group, resource, namespace, object);
@@ -1725,6 +1748,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
         ("helmchartconfigs", Some("a"), "db"),
         ("releases.helm.crossplane.io", None, "db"),
         ("bundledeployments", Some("a"), "db"),
+        ("bundles", Some("a"), "db"),
         ("widgets", Some("a"), "db"),
         ("objects.kubernetes.crossplane.io", None, "db"),
         ("gadgets", Some("a"), "db"),
