@@ -2,32 +2,20 @@ import { Bot } from "lucide-react";
 import { useChanges, useWorkbench } from "../react";
 import type { StatusEntry } from "../views/registry";
 import { AskMenu } from "./AskMenu";
-import { askLine, asksText } from "./words";
+import { asksText, asksTooltip } from "./words";
 
 export function useAskEntries(): readonly StatusEntry[] {
-  const workbench = useWorkbench();
-  const { agents } = workbench;
+  const { agents } = useWorkbench();
   useChanges(agents.changes);
   const { asks, menuOpen } = agents;
-  const [newest] = asks;
-  if (newest === undefined) return [];
-  const text = asksText(asks);
-  const base = { id: "asks", text, icon: Bot, quiet: true };
-  if (asks.length === 1) {
-    return [
-      {
-        ...base,
-        tooltip: askLine(newest),
-        run: () => {
-          agents.openSheet(newest.client, newest.context);
-        },
-      },
-    ];
-  }
+  if (asks.length === 0) return [];
   return [
     {
-      ...base,
-      tooltip: `${text}: ${asks.map(askLine).join("; ")}`,
+      id: "asks",
+      text: asksText(asks),
+      icon: Bot,
+      quiet: true,
+      tooltip: asksTooltip(asks),
       popover: {
         open: menuOpen,
         onOpenChange: (open) => {

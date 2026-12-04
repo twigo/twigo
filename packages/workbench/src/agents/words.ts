@@ -57,6 +57,13 @@ export function asksText(
     : `${String(clients)} agents ask`;
 }
 
-export function askLine({ label, context, at }: Ask): string {
+function askLine({ label, context, at }: Ask): string {
   return `${label} asked for ${context} at ${when(at)}`;
+}
+
+export function asksTooltip(asks: readonly Ask[]): string {
+  const [only, second] = asks;
+  const text = asksText(asks);
+  if (only && !second) return `${text}: asked at ${when(only.at)}`;
+  return `${text}: ${asks.map(askLine).join("; ")}`;
 }

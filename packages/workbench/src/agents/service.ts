@@ -81,13 +81,13 @@ export class Agents {
     return this.#asks;
   }
 
-  /** Whether the menu of several asks is open, which it cannot be with fewer. */
+  /** Whether the menu of the asks is open; it closes with the last of them. */
   get menuOpen(): boolean {
     return this.#menuOpen;
   }
 
   setMenuOpen(open: boolean): void {
-    if (this.#menuOpen === open || (open && this.#asks.length < 2)) return;
+    if (this.#menuOpen === open) return;
     this.#menuOpen = open;
     this.changes.emit();
   }
@@ -255,7 +255,7 @@ export class Agents {
     const asks = this.#asks.filter((ask) => askKey(ask) !== key);
     if (asks.length === this.#asks.length) return;
     this.#asks = asks;
-    if (asks.length < 2) this.#menuOpen = false;
+    if (asks.length === 0) this.#menuOpen = false;
     this.changes.emit();
   }
 
