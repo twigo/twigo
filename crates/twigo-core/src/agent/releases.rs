@@ -1,8 +1,8 @@
 //! Helm releases as a kind an MCP client lists and gets,
 //! `releases.helm.sh` as the window names them: read from the Secrets Helm
-//! keeps them in with the UI's clients, as the client's own read no Secret,
-//! each request once the grant covers it, and answered masked as the
-//! release's editor masks them.
+//! keeps them in with the client's own clients, which let each read of them
+//! through once the grant covers it, and answered masked as the release's
+//! editor masks them.
 
 use std::collections::BTreeMap;
 
@@ -195,7 +195,7 @@ impl Agent {
             format: Format::Metadata,
             selectors: &selectors,
         };
-        let read = once::paged(clients, &collection, &mut MetaDecoder, usize::MAX).await?;
+        let read = once::paged(&clients, &collection, &mut MetaDecoder, usize::MAX).await?;
         Ok(read
             .items
             .into_iter()
@@ -228,7 +228,7 @@ impl Agent {
         let secrets = SECRETS.resource();
         let path = secrets.object_path(Some(namespace), secret)?;
         let clients = self.clients_for(reach, &secrets, &path)?;
-        match fetch::decoded_with(clients, namespace, secret, decode).await {
+        match fetch::decoded_with(&clients, namespace, secret, decode).await {
             Ok(read) => Ok(Ok(read)),
             Err(Failed::Read(error)) => Ok(Err(error)),
             Err(Failed::Request(error, _)) => Err(error),

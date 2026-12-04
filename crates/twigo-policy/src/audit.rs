@@ -418,9 +418,10 @@ impl Audit {
 
     /// A request the gate let out or stopped, or the policy proxy stopped on
     /// the policy's word before it met the gate: of an actor other than the
-    /// UI every class but a read, of an MCP client its reads that were
-    /// stopped, and of the UI its writes, as the command bus logs its
-    /// commands. An MCP client's reads that went out are its calls', which
+    /// UI every class but a read, of an MCP client its reads and reads of
+    /// Secrets that were stopped, and of the UI its writes, as the command
+    /// bus logs its commands. An MCP client's reads that went out, the reads
+    /// of Secrets the core masks for it among them, are its calls', which
     /// [`Audit::mcp`] names, each read many times over: by discovery, by
     /// each page of a list, by each need of a describer.
     pub fn request(
@@ -432,7 +433,7 @@ impl Audit {
         blocked: Option<BlockReason>,
     ) {
         let logged = match (actor, attributes.class) {
-            (Actor::Mcp(_), RequestClass::Read) => blocked.is_some(),
+            (Actor::Mcp(_), RequestClass::Read | RequestClass::SecretRead) => blocked.is_some(),
             (_, RequestClass::Read) => false,
             (Actor::Ui, class) => class == RequestClass::Write,
             (Actor::Terminal | Actor::Mcp(_), _) => true,

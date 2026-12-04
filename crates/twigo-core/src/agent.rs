@@ -7,6 +7,7 @@ mod kinds;
 mod releases;
 mod schema;
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,10 +69,6 @@ struct Reach {
     header: Header,
     clients: Clients,
     grant: Grant,
-    /// The UI's clients of the context, which reach the cluster the agent's
-    /// do: [`Agent::clients_for`] hands them out only for a read the grant
-    /// covers.
-    ui: Arc<Clients>,
 }
 
 impl Core {
@@ -443,7 +440,7 @@ impl Agent {
                 selectors: listing.selectors,
             };
             let left = listing.limit - items.len();
-            let paged = once::paged(clients, &collection, decoder, left).await?;
+            let paged = once::paged(&clients, &collection, decoder, left).await?;
             items.extend(paged.items);
             if items.len() == listing.limit && (paged.cut || index + 1 < listing.scopes.len()) {
                 return Ok((items, true));
@@ -508,7 +505,7 @@ impl Agent {
         }
         let scope = scope(&resource, args.namespace.as_deref())?;
         let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
-        let (object, columns) = read_object(clients, &resource, &scope, &args.name).await?;
+        let (object, columns) = read_object(&clients, &resource, &scope, &args.name).await?;
         let mut json = parsed(&object)?;
         noted.masked = twigo_redact::masked(&json) + twigo_redact::gitops::mask_values(&mut json);
         let events = match &object.meta.uid {
@@ -541,7 +538,7 @@ impl Agent {
                 }
                 let scope = scope(&resource, namespace.as_deref())?;
                 let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
-                let (object, _) = read_object(clients, &resource, &scope, name).await?;
+                let (object, _) = read_object(&clients, &resource, &scope, name).await?;
                 let uid = object.meta.uid.as_deref().ok_or_else(|| {
                     IpcError::new(
                         ErrorCode::AnswerUndecodable,
@@ -800,12 +797,12 @@ impl Agent {
         let Some(grant) = client.contexts().get(context).cloned() else {
             return Err(no_grant());
         };
-        let ui = self
+        let clients = self
             .core
             .clients(context)
             .await
-            .map_err(|error| IpcError::from(&error))?;
-        let clients = ui.actor(Actor::Mcp(self.client));
+            .map_err(|error| IpcError::from(&error))?
+            .actor(Actor::Mcp(self.client));
         let cluster = clients.cluster().digest();
         noted.cluster = Some(cluster);
         if grant.cluster() != cluster {
@@ -820,29 +817,37 @@ impl Agent {
             },
             clients,
             grant,
-            ui,
         })
     }
 
     /// The clients that read `path` of `resource` for this client: its own,
-    /// else, for a Secret, which they may never read, the UI's, once the
-    /// grant covers the read, as the core masks what it answers.
+    /// which never wait for a person, and for a Secret, whose values they may
+    /// never read, its own that let that read through, once the grant covers
+    /// it, as the core masks what it answers.
     fn clients_for<'r>(
         &self,
         reach: &'r Reach,
         resource: &twigo_kinds::Resource,
         path: &str,
-    ) -> Result<&'r Clients, IpcError> {
+    ) -> Result<Cow<'r, Clients>, IpcError> {
         if !secrets(resource) {
-            return Ok(&reach.clients);
+            return Ok(Cow::Borrowed(&reach.clients));
         }
         let read = Attributes::request(Method::GET, path);
-        let cluster = reach.ui.cluster().digest();
-        self.core
-            .policy
-            .authorize_for(self.client, &reach.header.context, cluster, &read)
-            .map_err(|blocked| IpcError::from(*blocked))?;
-        Ok(&reach.ui)
+        if !reach.grant.covers(&read) {
+            let context = &reach.header.context;
+            let access = self.core.policy.access(context);
+            let target = read.target();
+            return Err(no_grant(
+                context,
+                &access,
+                RequestClass::Read,
+                &read.verb,
+                &target,
+            ));
+        }
+        let steward = self.core.bus.steward();
+        Ok(Cow::Owned(reach.clients.masked(steward, &read)))
     }
 }
 

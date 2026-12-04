@@ -1,6 +1,6 @@
 //! One revision of a release, fetched with one `GET` of its Secret through
-//! the UI's clients and decoded on the blocking pool, where a panic marks
-//! that revision alone. The Secret's bytes go once it is decoded. A request
+//! the UI's clients, or an agent's for what it reads, and decoded on the
+//! blocking pool, where a panic marks that revision alone. The Secret's bytes go once it is decoded. A request
 //! that fails, or whose answer Twigo cannot read, says nothing of the
 //! revision, so it is asked again.
 

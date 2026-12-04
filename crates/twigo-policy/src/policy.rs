@@ -12,7 +12,6 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
     Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource, Namespaces,
-    RequestClass,
 };
 
 use crate::audit::{By, Entry, GrantChange, Granted};
@@ -576,34 +575,6 @@ impl Policy {
             .map(|_| ())
     }
 
-    /// Whether the MCP client `client`'s grant on `context`, of clients that
-    /// reach `cluster`, covers a read the core makes for it with the UI's
-    /// clients, refused as the client's own read would be. A read of
-    /// Secrets counts as any other read, as the core builds what the client
-    /// sees of them, which its own clients may never read; anything else
-    /// is decided as the client's own request.
-    pub fn authorize_for(
-        &self,
-        client: ClientId,
-        context: &str,
-        cluster: ClusterDigest,
-        attributes: &Attributes,
-    ) -> Result<(), Box<Blocked>> {
-        let reads = matches!(attributes.verb.as_str(), "get" | "list" | "watch");
-        let class = match attributes.class {
-            RequestClass::SecretRead if reads => RequestClass::Read,
-            class => class,
-        };
-        let read = Attributes {
-            class,
-            ..attributes.clone()
-        };
-        let access = self.access(context);
-        let actor = Actor::Mcp(client);
-        self.decide(context, access, &read, actor, Some(cluster), || false)
-            .map(|_| ())
-    }
-
     /// What stops `actor` from sending `attributes` on `context` whatever any
     /// approval or plan says: a mode that refuses its class, or a context
     /// nobody marked. A request that only waits for an approval or a plan is
@@ -1058,6 +1029,14 @@ impl Steward {
             .map(|write| Approval::once(context, write))
             .collect();
         gate.approving(approvals)
+    }
+
+    /// `gate`, an MCP client's, for the clients the core makes `read` of
+    /// Secrets with for the client, whose values the core masks before the
+    /// client sees them: it lets that `get` or `list` through as a read the
+    /// client's grant covers, and no other read of Secrets.
+    pub fn masked(&self, gate: &Gate, read: &Attributes) -> Gate {
+        gate.approving(vec![Approval::masked(gate.context(), read)])
     }
 
     /// The lasting approval a person may give from `from` on to a terminal's

@@ -1721,9 +1721,10 @@ async fn an_mcp_client_reads_only_what_its_grant_on_the_context_and_its_cluster_
     }
 }
 
-/// A read the core makes for an MCP client with the UI's clients, and what
-/// each of [`grants`] lets through in every mode; a refusal's reason.
-fn core_reads_table() -> Vec<(&'static str, Method, &'static str, [Answer; 3], BlockReason)> {
+/// A read the core makes for an MCP client with its clients for a read of
+/// Secrets it masks, and what each of [`grants`] lets through in every mode;
+/// a refusal's reason.
+fn masked_reads_table() -> Vec<(&'static str, Method, &'static str, [Answer; 3], BlockReason)> {
     let get = Method::GET;
     vec![
         (
@@ -1786,14 +1787,24 @@ fn core_reads_table() -> Vec<(&'static str, Method, &'static str, [Answer; 3], B
     ]
 }
 
-#[test]
-fn a_grant_covers_the_core_s_reads_for_an_mcp_client_as_reads_of_its_cluster() {
+#[tokio::test]
+async fn the_core_s_masked_reads_of_secrets_pass_as_reads_an_mcp_client_s_grant_covers() {
     let cluster = ClusterDigest::of("https://127.0.0.1:6443 trusting a CA");
     let moved = ClusterDigest::of("https://127.0.0.1:6443 trusting another CA");
-    for (what, method, uri, answers, refused) in core_reads_table() {
-        let attributes =
-            Attributes::of(&Request::builder().method(method).uri(uri).body(()).unwrap());
+    for (what, method, uri, answers, refused) in masked_reads_table() {
+        let request = || {
+            let request = Request::builder().method(method.clone()).uri(uri);
+            request.body(()).unwrap()
+        };
+        let path = uri.split('?').next().unwrap();
+        let read = Attributes::request(method.clone(), path);
+        let class = Attributes::of(&request()).class;
         for ((grant, namespaces, logs), answer) in grants().into_iter().zip(answers) {
+            let wanted = (
+                answer,
+                usize::from(answer == Pass),
+                (answer == Block).then_some(refused),
+            );
             for column in COLUMNS {
                 let policy = column.policy();
                 let steward = Steward::of(&policy);
@@ -1802,23 +1813,33 @@ fn a_grant_covers_the_core_s_reads_for_an_mcp_client_as_reads_of_its_cluster() {
                 steward
                     .give(mine, "c", cluster, namespaces.clone(), logs)
                     .unwrap();
+                let gate = policy.gate("c", Actor::Mcp(mine)).reaching(cluster);
                 let what = format!("{what} under {grant} in {column:?}");
-                let reason = |client, context, cluster| {
-                    policy
-                        .authorize_for(client, context, cluster, &attributes)
-                        .err()
-                        .map(|blocked| blocked.reason)
-                };
-                let wanted = (answer == Block).then_some(refused);
-                assert_eq!(reason(mine, "c", cluster), wanted, "{what}");
-                for (client, context, cluster, named) in [
-                    (stranger, "c", cluster, "for another client"),
-                    (mine, "d", cluster, "on another context"),
-                    (mine, "c", moved, "on a moved cluster"),
+                let masked = steward.masked(&gate, &read);
+                assert_eq!(through(&masked, request()).await, wanted, "{what}");
+
+                for (gate, named) in [
+                    (
+                        steward.masked(&gate.of(Actor::Mcp(stranger)), &read),
+                        "for another client",
+                    ),
+                    (
+                        steward
+                            .masked(&policy.gate("d", Actor::Mcp(mine)).reaching(cluster), &read),
+                        "on another context",
+                    ),
+                    (masked.reaching(moved), "on a moved cluster"),
                 ] {
-                    let got = reason(client, context, cluster);
-                    assert_eq!(got, Some(refused), "{what} {named}");
+                    let got = through(&gate, request()).await;
+                    assert_eq!(got, (Block, 0, Some(refused)), "{what} {named}");
                 }
+                let other = Attributes::request(Method::GET, "/api/v1/namespaces/a/secrets/other");
+                let unmasked = match class {
+                    RequestClass::Read => wanted,
+                    _ => (Block, 0, Some(BlockReason::Agent)),
+                };
+                let got = through(&steward.masked(&gate, &other), request()).await;
+                assert_eq!(got, unmasked, "{what} masked for another Secret");
             }
         }
     }

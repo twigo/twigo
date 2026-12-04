@@ -79,6 +79,7 @@ fn connection_window(budgets: &Budgets) -> u32 {
 /// An actor's clients of a context (ARCHITECTURE 6.4): its gate, its
 /// User-Agent and its share of the budget over the context's shared
 /// connections and stream counter.
+#[derive(Clone)]
 pub struct Clients {
     /// The actor's requests, watches and followed logs, on one HTTP/2
     /// connection when the server negotiates it.
@@ -414,6 +415,13 @@ impl Clients {
     /// writes it lists, `writes`, and no other ([`Steward::planned`]).
     pub fn planned(&self, steward: &Steward, writes: &[Attributes]) -> Self {
         self.gated(steward.planned(&self.gate, writes))
+    }
+
+    /// These clients, an MCP client's, for a read of Secrets the core makes
+    /// for it and masks, which let through that `read` and no other read of
+    /// Secrets ([`Steward::masked`]).
+    pub fn masked(&self, steward: &Steward, read: &Attributes) -> Self {
+        self.gated(steward.masked(&self.gate, read))
     }
 
     fn gated(&self, gate: Gate) -> Self {

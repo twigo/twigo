@@ -1103,10 +1103,14 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
     );
 
     let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let masked: Vec<(String, Value)> = audit
+    let lines: Vec<Value> = audit
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .filter(|line| line["client"] == json!(mine))
+        .collect();
+    let masked: Vec<(String, Value)> = lines
+        .iter()
+        .filter(|line| line["event"] == "mcp")
         .map(|line| {
             (
                 line["tool"].as_str().unwrap().to_owned(),
@@ -1125,6 +1129,11 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
             named("list", Value::Null),
         ]
     );
+    let requests: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["event"] == "request")
+        .collect();
+    assert!(requests.is_empty(), "{requests:?}");
 }
 
 #[tokio::test]
@@ -1704,6 +1713,72 @@ async fn a_context_that_needs_a_person_to_sign_in_answers_at_once() {
     }
     assert_eq!(cluster.runs(), 0, "no plugin ran");
     assert!(cluster.sent().is_empty());
+}
+
+#[tokio::test]
+async fn reads_of_secrets_and_helm_releases_answer_at_once_where_a_credential_needs_a_sign_in() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-p", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.fake.add("secrets", Some("a"), "s");
+    let web = release("a", "web", 1, "deployed");
+    cluster
+        .fake
+        .put("", "secrets", Some("a"), release_secret(&web, None));
+    let review = core.review().await;
+    core.trust_plugins(vec![review.plugins[0].plugin.digest.clone()])
+        .unwrap();
+    let agent = core.agent(mine, 1);
+    let on_p = |kind: &str, name: &str| GetArgs {
+        context: "kind-p".to_owned(),
+        ..get(kind, Some("a"), name, &[])
+    };
+    let secrets = "/api/v1/namespaces/a/secrets";
+    let revision = "/api/v1/namespaces/a/secrets/sh.helm.release.v1.web.v1";
+
+    for (read, refused) in [
+        ("the Secrets", secrets),
+        ("a Secret", "/api/v1/namespaces/a/secrets/s"),
+        ("the releases", revision),
+        ("a release", secrets),
+    ] {
+        for focused in [false, true] {
+            windows.focus("main", true);
+            core.cluster_version("kind-p").await.unwrap();
+            windows.focus("main", focused);
+            cluster.fake.state().unauthorized = [refused.to_owned()].into();
+            let runs = cluster.runs();
+            let call = async {
+                match read {
+                    "the Secrets" => agent
+                        .list(list("kind-p", "secrets", &["a"]))
+                        .await
+                        .map(drop),
+                    "a Secret" => agent.get(on_p("secrets", "s")).await.map(drop),
+                    "the releases" => agent
+                        .list(list("kind-p", "releases", &["a"]))
+                        .await
+                        .map(drop),
+                    _ => agent.get(on_p("releases", "web")).await.map(drop),
+                }
+            };
+            let what = format!("{read} with the focus {focused}");
+            let answered = tokio::time::timeout(WAIT, call).await;
+            let unsigned = answered
+                .unwrap_or_else(|_| panic!("{what} waited"))
+                .unwrap_err();
+            assert_eq!(unsigned.code, ErrorCode::CredentialsSignInNeeded, "{what}");
+            assert_eq!(unsigned.message, "sign in to kind-p in Twigo", "{what}");
+            assert_eq!(cluster.runs(), runs, "no plugin ran for {what}");
+            cluster.fake.state().unauthorized.clear();
+        }
+    }
 }
 
 #[tokio::test]

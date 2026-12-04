@@ -85,12 +85,14 @@ impl Actor {
     /// What the mode does with the class, on a context nobody marked where
     /// `unmarked`. An MCP client only reads, and never a Secret's values, in
     /// every mode: its reads and dry runs pass only where `granted` says a
-    /// grant of the person's covers them, and nothing approves the rest
-    /// (D15). For the others reads, dry runs and reads of Secrets always
-    /// pass, as both read Secrets in any mode, and a write or an exec passes
-    /// only where `approved` says the person allowed it: the UI's in every
-    /// mode once a plan they confirmed lists it, and then as the mode lets it;
-    /// a terminal's in `guarded` by an approval its request asked for.
+    /// grant of the person's covers them, a read of Secrets too where
+    /// `approved` says the core masks what it answers, and nothing approves
+    /// the rest (D15). For the others reads, dry runs and reads of Secrets
+    /// always pass, as both read Secrets in any mode, and a write or an exec
+    /// passes only where `approved` says the person allowed it: the UI's in
+    /// every mode once a plan they confirmed lists it, and then as the mode
+    /// lets it; a terminal's in `guarded` by an approval its request asked
+    /// for.
     pub(crate) fn decide(
         self,
         class: RequestClass,
@@ -101,6 +103,10 @@ impl Actor {
         granted: impl Fn(ClientId) -> bool,
     ) -> Result<(), BlockReason> {
         use RequestClass::{DryRun, Exec, Forward, Read, SecretRead, Write};
+        let class = match (self, class) {
+            (Actor::Mcp(_), SecretRead) if approved() => Read,
+            _ => class,
+        };
         match (self, class, mode) {
             (Actor::Mcp(client), Read | DryRun, _) if granted(client) => Ok(()),
             (Actor::Mcp(_), Read | DryRun, _) => Err(BlockReason::NoGrant),
