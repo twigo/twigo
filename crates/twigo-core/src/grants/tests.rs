@@ -1,18 +1,19 @@
 use std::path::Path;
 use std::time::Duration;
 
+use serde_json::json;
 use tokio::sync::mpsc;
+use twigo_ipc::mcp::{Health, OpenArgs, OpenResult, OpenView};
 use twigo_ipc::{
-    AgentEvent, BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds, Gvr,
+    AgentEvent, BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds,
     IpcError, Namespaces, PlanRequest,
 };
 use twigo_kube::client::Actor;
 use twigo_log::problems;
 
 use super::*;
-use crate::opening::{Filters, OpenArgs, Opened, Target};
-use crate::testing::TestCore;
-use crate::{Started, Window};
+use crate::testing::{Script, TestCore};
+use crate::{Started, Window, Windows};
 
 const TWO: &str = "
 clusters:
@@ -349,16 +350,68 @@ async fn a_page_hears_an_agents_ask_once_a_minute_for_a_context_and_each_change_
     assert_eq!(heard(&mut events), [AgentEvent::Changed]);
 }
 
-fn pod(namespace: &str) -> Target {
-    Target::Object {
-        gvr: Gvr {
-            group: String::new(),
-            version: "v1".to_owned(),
-            resource: "pods".to_owned(),
-        },
-        namespace: Some(namespace.to_owned()),
-        name: "p".to_owned(),
+/// A cluster that serves pods, with their short name, and deployments in
+/// two groups, and answers nothing else.
+fn serving(dir: &Path) -> (Started, Windows) {
+    let resource = |resource: &str, kind: &str, short: &[&str]| {
+        json!({
+            "resource": resource,
+            "responseKind": {"group": "", "version": "", "kind": kind},
+            "scope": "Namespaced",
+            "singularResource": kind.to_lowercase(),
+            "shortNames": short,
+            "verbs": ["get", "list", "watch"],
+        })
+    };
+    let group = |name: &str, resources: Vec<serde_json::Value>| {
+        json!({
+            "metadata": {"name": name},
+            "versions": [{"version": "v1", "resources": resources, "freshness": "Current"}],
+        })
+    };
+    let list = |items: Vec<serde_json::Value>| {
+        json!({"kind": "APIGroupDiscoveryList", "apiVersion": "apidiscovery.k8s.io/v2", "items": items})
+            .to_string()
+    };
+    let core = list(vec![group("", vec![resource("pods", "Pod", &["po"])])]);
+    let groups = list(vec![
+        group(
+            "apps",
+            vec![resource("deployments", "Deployment", &["deploy"])],
+        ),
+        group(
+            "example.com",
+            vec![resource("deployments", "Deployment", &[])],
+        ),
+    ]);
+    let script = Script::new(move |line, _| match line {
+        "GET /api" => (200, core.clone()),
+        "GET /apis" => (200, groups.clone()),
+        _ => (404, String::new()),
+    });
+    TestCore::new(dir)
+        .kubeconfig(TWO)
+        .serving(script.pipe())
+        .start()
+}
+
+fn opening(view: OpenView, kind: &str, namespace: Option<&str>, name: Option<&str>) -> OpenArgs {
+    OpenArgs {
+        context: "kind-a".to_owned(),
+        view,
+        kind: kind.to_owned(),
+        namespace: namespace.map(str::to_owned),
+        name: name.map(str::to_owned),
+        revision: None,
+        namespaces: Default::default(),
+        text: None,
+        label_selector: None,
+        health: None,
     }
+}
+
+fn pod(namespace: &str) -> OpenArgs {
+    opening(OpenView::Object, "pods", Some(namespace), Some("p"))
 }
 
 fn opened(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<(String, String)> {
@@ -371,16 +424,7 @@ fn opened(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<(String, Stri
         .collect()
 }
 
-async fn open(
-    core: &Started,
-    client: ClientId,
-    context: &str,
-    target: Target,
-) -> Result<Opened, IpcError> {
-    let args = OpenArgs {
-        context: context.to_owned(),
-        target,
-    };
+async fn open(core: &Started, client: ClientId, args: OpenArgs) -> Result<OpenResult, IpcError> {
     core.agent(client, 1).open(args).await
 }
 
@@ -393,7 +437,7 @@ fn follow(core: &Core, window: &Window) -> mpsc::UnboundedReceiver<AgentEvent> {
 #[tokio::test]
 async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus_last() {
     let dir = tempfile::tempdir().unwrap();
-    let (core, windows) = TestCore::new(dir.path()).kubeconfig(TWO).start();
+    let (core, windows) = serving(dir.path());
     core.catalog.contexts().await;
     let id = core.mcp_client_make("an agent").unwrap();
     let client = client_id(&id).unwrap();
@@ -406,9 +450,9 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
     .await;
     let address = "twigo://kind-a/object//v1/pods/a/p".to_owned();
 
-    let none = open(&core, client, "kind-a", pod("a")).await.unwrap();
-    assert_eq!(none, Opened::NoWindow);
-    assert_eq!(none.to_string(), "no Twigo window is open");
+    let none = open(&core, client, pod("a")).await.unwrap();
+    assert!(!none.opened);
+    assert_eq!(none.message, "no Twigo window is open");
 
     let main = windows.open("main");
     let side = windows.open("side");
@@ -420,8 +464,9 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         windows.focus(label, false);
         windows.focus(other, false);
         windows.focus(label, true);
-        let answer = open(&core, client, "kind-a", pod("a")).await.unwrap();
-        assert_eq!(answer.to_string(), "opened");
+        let answer = open(&core, client, pod("a")).await.unwrap();
+        assert!(answer.opened);
+        assert_eq!(answer.message, "opened");
         let (to, not) = if label == "side" {
             (&mut on_side, &mut on_main)
         } else {
@@ -431,41 +476,30 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         assert!(heard(not).is_empty());
     }
     windows.end("main");
-    let answer = open(&core, client, "kind-a", pod("a")).await.unwrap();
-    assert_eq!(answer, Opened::Opened);
+    let answer = open(&core, client, pod("a")).await.unwrap();
+    assert!(answer.opened);
     assert_eq!(opened(&mut on_side), [("kind-a".to_owned(), address)]);
 
-    let outside = open(&core, client, "kind-a", pod("b")).await.unwrap_err();
+    let outside = open(&core, client, pod("b")).await.unwrap_err();
     let read_outside = read(&core, client, "kind-a", "/api/v1/namespaces/b/pods/p").await;
     assert!(no_grant(&outside));
     assert_eq!(outside.blocked, read_outside.blocked);
-    let logs = Target::Logs {
-        gvr: Gvr {
-            group: String::new(),
-            version: "v1".to_owned(),
-            resource: "pods".to_owned(),
-        },
-        namespace: "a".to_owned(),
-        name: "p".to_owned(),
-    };
-    let refused = open(&core, client, "kind-a", logs).await.unwrap_err();
+    let logs = opening(OpenView::Logs, "pods", Some("a"), Some("p"));
+    let refused = open(&core, client, logs).await.unwrap_err();
     let read_logs = read(&core, client, "kind-a", "/api/v1/namespaces/a/pods/p/log").await;
     assert_eq!(refused.blocked, read_logs.blocked);
-    let list = Target::List {
-        gvr: Gvr {
-            group: "apps".to_owned(),
-            version: "v1".to_owned(),
-            resource: "deployments".to_owned(),
-        },
-        filters: Filters::default(),
-    };
-    let refused = open(&core, client, "kind-a", list).await.unwrap_err();
+    let list = opening(OpenView::List, "deployments.apps", None, None);
+    let refused = open(&core, client, list).await.unwrap_err();
     assert!(no_grant(&refused));
     assert!(heard(&mut on_side).is_empty());
 
-    let elsewhere = open(&core, client, "kind-b", pod("a")).await.unwrap_err();
-    let read_elsewhere = read(&core, client, "kind-b", "/api/v1/namespaces/a/pods/p").await;
-    assert_eq!(elsewhere.blocked, read_elsewhere.blocked);
+    let elsewhere = OpenArgs {
+        context: "kind-b".to_owned(),
+        ..pod("a")
+    };
+    let elsewhere = open(&core, client, elsewhere).await.unwrap_err();
+    assert!(no_grant(&elsewhere));
+    assert_eq!(elsewhere.blocked.unwrap().context, "kind-b");
     assert!(
         matches!(&heard(&mut on_side)[..], [AgentEvent::Asked { context, .. }] if context == "kind-b")
     );
@@ -476,7 +510,115 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         &TWO.replace("http://127.0.0.1:1", "http://127.0.0.3:1"),
     )
     .await;
-    let moved = open(&core, client, "kind-a", pod("a")).await.unwrap_err();
+    let moved = open(&core, client, pod("a")).await.unwrap_err();
     assert!(no_grant(&moved));
     assert!(opened(&mut on_side).is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_opens_a_kind_by_any_name_kubectl_takes_it_by_and_nothing_by_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = serving(dir.path());
+    core.catalog.contexts().await;
+    let id = core.mcp_client_make("an agent").unwrap();
+    let client = client_id(&id).unwrap();
+    let cluster = cluster(&core, "kind-a").await;
+    let steward = core.bus.steward();
+    steward
+        .give(client, "kind-a", cluster, Namespaces::All, true)
+        .unwrap();
+    let main = windows.open("main");
+    windows.focus("main", true);
+    let mut events = follow(&core, &main);
+
+    let release = OpenArgs {
+        revision: Some(2),
+        ..opening(OpenView::Object, "release", Some("a"), Some("web"))
+    };
+    let filtered = |kind: &str| OpenArgs {
+        namespaces: ["b", "a"].map(str::to_owned).into(),
+        text: Some("web".to_owned()),
+        label_selector: Some("app=web".to_owned()),
+        health: Some(Health::Warn),
+        ..opening(OpenView::List, kind, None, None)
+    };
+    for (args, address) in [
+        (
+            opening(OpenView::Object, "po", Some("a"), Some("p")),
+            "object//v1/pods/a/p",
+        ),
+        (
+            opening(OpenView::List, "deploy", None, None),
+            "list/apps/v1/deployments",
+        ),
+        (
+            opening(OpenView::List, "deployments.example.com", None, None),
+            "list/example.com/v1/deployments",
+        ),
+        (release, "helm/a/web?revision=2"),
+        (
+            opening(OpenView::List, "releases.helm.sh", None, None),
+            "helm-list",
+        ),
+        (
+            filtered("pods"),
+            "list/v1/pods?ns=a%2Cb&q=web&l=app%3Dweb&h=warn",
+        ),
+        (
+            filtered("releases"),
+            "helm-list?ns=a%2Cb&q=web&l=app%3Dweb&h=warn",
+        ),
+        (
+            opening(OpenView::Logs, "deploy", Some("a"), Some("web")),
+            "logs/apps/v1/deployments/a/web",
+        ),
+    ] {
+        let what = format!("{:?} {}", args.view, args.kind);
+        assert!(open(&core, client, args).await.unwrap().opened, "{what}");
+        let address = format!("twigo://kind-a/{address}");
+        assert_eq!(
+            opened(&mut events),
+            [("kind-a".to_owned(), address)],
+            "{what}"
+        );
+    }
+
+    for (args, code) in [
+        (
+            opening(OpenView::List, "widgets", None, None),
+            ErrorCode::KindUnknown,
+        ),
+        (
+            opening(OpenView::List, "deployments", None, None),
+            ErrorCode::KindAmbiguous,
+        ),
+        (
+            opening(OpenView::Object, "pods", Some("a"), None),
+            ErrorCode::McpInvalidArgument,
+        ),
+        (
+            opening(OpenView::Object, "pods", None, Some("p")),
+            ErrorCode::McpInvalidArgument,
+        ),
+        (
+            opening(OpenView::Logs, "pods", None, Some("p")),
+            ErrorCode::McpInvalidArgument,
+        ),
+        (
+            opening(OpenView::Object, "releases", None, Some("web")),
+            ErrorCode::McpInvalidArgument,
+        ),
+        (
+            opening(OpenView::Logs, "releases", Some("a"), Some("web")),
+            ErrorCode::McpInvalidArgument,
+        ),
+    ] {
+        let what = format!(
+            "{:?} {} {:?} {:?}",
+            args.view, args.kind, args.namespace, args.name
+        );
+        let refused = open(&core, client, args).await.unwrap_err();
+        assert_eq!(refused.code, code, "{what}");
+    }
+    assert!(heard(&mut events).is_empty());
 }

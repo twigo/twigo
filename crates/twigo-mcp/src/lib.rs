@@ -18,8 +18,6 @@ mod limit;
 #[cfg(unix)]
 mod listen;
 #[cfg(unix)]
-mod open;
-#[cfg(unix)]
 mod preamble;
 #[cfg(unix)]
 mod said;

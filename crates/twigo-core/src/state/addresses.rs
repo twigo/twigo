@@ -3,9 +3,10 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::Value;
 use twigo_ipc::Gvr;
+use twigo_ipc::mcp::Health;
 
 use super::{compared, list_scope, object_of};
-use crate::opening::{Filters, Health, Target};
+use crate::opening::{Filters, Target};
 
 #[derive(Deserialize)]
 struct Cases {

@@ -271,7 +271,7 @@ async fn every_tool_answers_as_data_and_as_the_same_text() {
         &call(
             &agent,
             "open_in_twigo",
-            json!({"context": "kind-a", "view": "object", "version": "v1", "resource": "pods", "namespace": "a", "name": "p"}),
+            json!({"context": "kind-a", "view": "object", "kind": "pods", "namespace": "a", "name": "p"}),
         )
         .await,
     );
@@ -366,7 +366,7 @@ async fn an_agent_the_grants_do_not_hold_is_told_so_by_every_tool_and_so_is_one_
             ),
             (
                 "open_in_twigo",
-                json!({"context": "kind-a", "view": "helm-list"}),
+                json!({"context": "kind-a", "view": "list", "kind": "releases"}),
             ),
         ] {
             let told = call(agent, tool, arguments).await;
@@ -387,8 +387,8 @@ async fn open_in_twigo_opens_only_what_the_grant_covers_and_asks_for_what_a_view
     let agent = world.connect(&client.to_string()).await;
     let object = |namespace: &str| {
         json!({
-            "context": "kind-a", "view": "object", "version": "v1", "resource": "pods",
-            "namespace": namespace, "name": "p"
+            "context": "kind-a", "view": "object", "kind": "pods", "namespace": namespace,
+            "name": "p"
         })
     };
 
@@ -400,7 +400,7 @@ async fn open_in_twigo_opens_only_what_the_grant_covers_and_asks_for_what_a_view
     let nameless = call(
         &agent,
         "open_in_twigo",
-        json!({"context": "kind-a", "view": "logs", "version": "v1", "resource": "pods", "namespace": "a"}),
+        json!({"context": "kind-a", "view": "logs", "kind": "pods", "namespace": "a"}),
     )
     .await;
     assert_eq!(refusal(&nameless).0, "mcp.invalid-argument");

@@ -4,6 +4,8 @@
 //! Every result's root is an object, never an enum, as MCP clients read an
 //! output schema's root only as one.
 
+use std::collections::BTreeSet;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -477,4 +479,67 @@ pub enum Answer {
     Denied,
     /// The cluster did not answer, so nothing is known.
     Unknown,
+}
+
+/// The arguments of `open_in_twigo`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenArgs {
+    /// The context, by its name in `contexts`.
+    pub context: String,
+    pub view: OpenView,
+    /// The kind, as `list` takes it; `releases.helm.sh` opens a Helm release,
+    /// or the releases' table.
+    pub kind: String,
+    /// The object's namespace; none for a kind that lives in no namespace.
+    #[serde(default)]
+    pub namespace: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// A Helm release's revision; its latest when not given.
+    #[serde(default)]
+    pub revision: Option<u32>,
+    /// A table's namespaces; every namespace when not given.
+    #[serde(default)]
+    pub namespaces: BTreeSet<String>,
+    /// A table's rows that hold this text.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// A table's rows that a label selector keeps, as kubectl's `-l`.
+    #[serde(default)]
+    pub label_selector: Option<String>,
+    /// A table's rows that are healthy, that warn or that fail.
+    #[serde(default)]
+    pub health: Option<Health>,
+}
+
+/// What Twigo's window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenView {
+    /// One object: `name`, and `namespace` for a kind that lives in one.
+    Object,
+    /// A kind's table, with the filters `namespaces`, `text`, `labelSelector`
+    /// and `health`.
+    List,
+    /// The logs of a pod, or of a workload's pods: `namespace` and `name`.
+    Logs,
+}
+
+/// Which rows of a table are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Health {
+    Ok,
+    Warn,
+    Error,
+}
+
+/// What became of what the agent asked to open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct OpenResult {
+    /// Whether a page of Twigo's window opened it.
+    pub opened: bool,
+    /// What happened, in words.
+    pub message: String,
 }

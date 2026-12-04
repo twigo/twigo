@@ -2,7 +2,7 @@ use schemars::{JsonSchema, schema_for};
 use twigo_ipc::mcp::{
     AccessArgs, AccessResult, ContextsArgs, ContextsResult, DescribeArgs, DescribeResult,
     EventsArgs, EventsResult, GetArgs, GetResult, ListArgs, ListResult, LogsArgs, LogsResult,
-    SchemaArgs, SchemaResult,
+    OpenArgs, OpenResult, SchemaArgs, SchemaResult,
 };
 
 fn root<T: JsonSchema>() -> (String, serde_json::Value) {
@@ -29,6 +29,8 @@ fn each_tool_s_arguments_and_result_are_an_object_at_the_root() {
         root::<SchemaResult>(),
         root::<AccessArgs>(),
         root::<AccessResult>(),
+        root::<OpenArgs>(),
+        root::<OpenResult>(),
     ];
     for (name, schema) in roots {
         assert_eq!(schema["type"], "object", "{name}");

@@ -18,10 +18,9 @@ use twigo_ipc::IpcError;
 use twigo_ipc::mcp::{
     AccessArgs, AccessResult, ContextsArgs, ContextsResult, DescribeArgs, DescribeResult,
     EventsArgs, EventsResult, GetArgs, GetResult, ListArgs, ListResult, LogsArgs, LogsResult,
-    SchemaArgs, SchemaResult,
+    OpenArgs, OpenResult, SchemaArgs, SchemaResult,
 };
 
-use crate::open::{OpenInTwigoArgs, OpenedResult};
 use crate::slim;
 
 pub(crate) enum Failure {
@@ -182,19 +181,16 @@ pub(crate) fn all() -> &'static [Entry] {
                 },
                 |agent, args| Box::pin(agent.access(args)),
             ),
-            entry::<OpenInTwigoArgs, OpenedResult>(
+            entry::<OpenArgs, OpenResult>(
                 "open_in_twigo",
                 "Opens something in Twigo's window for the person, in the context's space: one \
-                 object, a kind's table with its filters, the logs of a pod or workload, one Helm \
-                 release or the Helm releases' table, as `view` says. It opens only what this \
-                 agent may read, and tells whether a Twigo window was open to show it.",
+                 object, a kind's table with its filters, or the logs of a pod or workload, as \
+                 `view` says, the kind as `list` takes it; `releases.helm.sh` opens one Helm \
+                 release or the releases' table. It opens only what this agent may read, and \
+                 tells whether a Twigo window was open to show it.",
                 true,
                 Shape::One { narrow_with: &[] },
-                |agent, args| {
-                    Box::pin(
-                        async move { agent.open(args.into_open()?).await.map(OpenedResult::from) },
-                    )
-                },
+                |agent, args| Box::pin(agent.open(args)),
             ),
         ]
     });

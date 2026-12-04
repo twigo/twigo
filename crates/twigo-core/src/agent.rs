@@ -29,7 +29,8 @@ use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, ContextEntry, ContextsArgs, ContextsResult,
     DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, GetArgs, GetResult, GrantEntry,
     GrantedNamespaces, Header, LIMIT, ListArgs, ListResult, ListRow, LogBound, LogEntry, LogsArgs,
-    LogsResult, MOST, Regarding, SchemaArgs, SchemaResult, Truncated,
+    LogsResult, MOST, OpenArgs, OpenResult, OpenView, Regarding, SchemaArgs, SchemaResult,
+    Truncated,
 };
 use twigo_ipc::{
     Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, Gvr, IpcError, LevelFilter,
@@ -42,7 +43,7 @@ use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 
 use crate::Core;
 use crate::objects;
-use crate::opening::{OpenArgs, Opened};
+use crate::opening::{Filters, Target};
 
 /// The reviews of an `access` call that are under way at once.
 const REVIEWS: usize = 8;
@@ -202,14 +203,17 @@ impl Agent {
         .await
     }
 
-    /// Opens `args.target` in Twigo's window, in the context's space:
-    /// refused as this client's read would be where its grant does not cover
-    /// what the editor reads, so an agent learns by it nothing it may not
-    /// read.
-    pub async fn open(&self, args: OpenArgs) -> Result<Opened, IpcError> {
-        let (kind, namespace, name) = args.target.named();
-        let targets = [target(Some(&kind), namespace, name)];
-        let items = |opened: &Opened| usize::from(*opened == Opened::Opened);
+    /// Opens what `args` names in Twigo's window, in the context's space, its
+    /// kind as `list` takes it: refused as this client's read would be where
+    /// its grant does not cover what the editor reads, so an agent learns by
+    /// it nothing it may not read.
+    pub async fn open(&self, args: OpenArgs) -> Result<OpenResult, IpcError> {
+        let targets = [target(
+            Some(&args.kind),
+            args.namespace.as_deref(),
+            args.name.as_deref(),
+        )];
+        let items = |opened: &OpenResult| usize::from(opened.opened);
         self.call(
             "open",
             Some(&args.context),
@@ -581,12 +585,17 @@ impl Agent {
         })
     }
 
-    async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<Opened, IpcError> {
-        let reads = args.target.reads()?;
-        let first = &reads[0];
-        let reach = self
-            .reach(&args.context, &first.verb, &first.target(), noted)
-            .await?;
+    async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<OpenResult, IpcError> {
+        let verb = match args.view {
+            OpenView::List => "list",
+            OpenView::Object | OpenView::Logs => "get",
+        };
+        let reach = self.reach(&args.context, verb, &args.kind, noted).await?;
+        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
+            .await?
+            .resource;
+        let target = opening(args, &resource)?;
+        let reads = target.reads()?;
         if let Some(outside) = reads.iter().find(|read| !reach.grant.covers(read)) {
             let access = self.core.policy.access(&args.context);
             return Err(no_grant(
@@ -597,7 +606,16 @@ impl Agent {
                 &outside.target(),
             ));
         }
-        self.core.show(&args.context, &args.target).await
+        let opened = self.core.show(&args.context, &target).await?;
+        let message = if opened {
+            "opened"
+        } else {
+            "no Twigo window is open"
+        };
+        Ok(OpenResult {
+            opened,
+            message: message.to_owned(),
+        })
     }
 
     async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<LogsResult, IpcError> {
@@ -965,6 +983,53 @@ fn scope(resource: &twigo_kinds::Resource, namespace: Option<&str>) -> Result<Sc
         ))),
         (false, Some(_)) => Err(lives_in_none(resource)),
     }
+}
+
+/// What `args` opens of `resource`: a Helm release's views where it is the
+/// releases, else the view `args.view` names.
+fn opening(args: &OpenArgs, resource: &twigo_kinds::Resource) -> Result<Target, IpcError> {
+    let gvr = || Gvr {
+        group: resource.group.clone(),
+        version: resource.version.clone(),
+        resource: resource.resource.clone(),
+    };
+    let needed = |value: &Option<String>, name: &str| {
+        value
+            .clone()
+            .ok_or_else(|| invalid(format!("this view needs `{name}`")))
+    };
+    let filters = || Filters {
+        namespaces: args.namespaces.clone(),
+        text: args.text.clone(),
+        labels: args.label_selector.clone(),
+        health: args.health,
+    };
+    Ok(match (args.view, releases::are(resource)) {
+        (OpenView::Object, false) => Target::Object {
+            gvr: gvr(),
+            namespace: match scope(resource, args.namespace.as_deref())? {
+                Scope::Namespace(namespace) => Some(namespace),
+                Scope::Cluster => None,
+            },
+            name: needed(&args.name, "name")?,
+        },
+        (OpenView::List, false) => Target::List {
+            gvr: gvr(),
+            filters: filters(),
+        },
+        (OpenView::Logs, false) => Target::Logs {
+            gvr: gvr(),
+            namespace: needed(&args.namespace, "namespace")?,
+            name: needed(&args.name, "name")?,
+        },
+        (OpenView::Object, true) => Target::Helm {
+            namespace: needed(&args.namespace, "namespace")?,
+            name: needed(&args.name, "name")?,
+            revision: args.revision,
+        },
+        (OpenView::List, true) => Target::HelmList(filters()),
+        (OpenView::Logs, true) => return Err(invalid("a Helm release has no logs")),
+    })
 }
 
 fn lives_in_none(resource: &twigo_kinds::Resource) -> IpcError {

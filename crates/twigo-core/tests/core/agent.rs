@@ -24,13 +24,12 @@ use tracing_subscriber::filter::dynamic_filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use twigo_cache::fake::{Fake, Group};
-use twigo_core::opening::{OpenArgs, Target};
 use twigo_core::testing::TestCore;
 use twigo_core::{Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, Answer, ContextsArgs, DescribeArgs, EventsArgs, EventsResult, GetArgs,
-    GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, Regarding, SchemaArgs,
-    SchemaResult, Truncated,
+    GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, OpenArgs, OpenView, Regarding,
+    SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -496,15 +495,15 @@ fn logs(kind: &str, name: &str, limit: Option<u32>) -> LogsArgs {
 fn open_pod() -> OpenArgs {
     OpenArgs {
         context: "kind-a".to_owned(),
-        target: Target::Object {
-            gvr: Gvr {
-                group: String::new(),
-                version: "v1".to_owned(),
-                resource: "pods".to_owned(),
-            },
-            namespace: Some("a".to_owned()),
-            name: "p".to_owned(),
-        },
+        view: OpenView::Object,
+        kind: "pods".to_owned(),
+        namespace: Some("a".to_owned()),
+        name: Some("p".to_owned()),
+        revision: None,
+        namespaces: Default::default(),
+        text: None,
+        label_selector: None,
+        health: None,
     }
 }
 

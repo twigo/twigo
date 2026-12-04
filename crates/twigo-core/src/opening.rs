@@ -5,10 +5,10 @@
 //! cover.
 
 use std::collections::BTreeSet;
-use std::fmt;
 
 use http::Method;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use twigo_ipc::mcp::Health;
 use twigo_ipc::{Gvr, IpcError};
 use twigo_kinds::{Resource, Scope, segment};
 use twigo_policy::Attributes;
@@ -28,14 +28,6 @@ const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'\'')
     .remove(b'(')
     .remove(b')');
-
-/// What an agent asks Twigo's window to open.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenArgs {
-    /// The context, by its kubeconfig name.
-    pub context: String,
-    pub target: Target,
-}
 
 /// What an agent opens in Twigo's window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,46 +68,17 @@ pub struct Filters {
     pub health: Option<Health>,
 }
 
-/// The rows of a table a health filter keeps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Health {
-    Ok,
-    Warn,
-    Error,
-}
-
-/// What became of what an agent opened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Opened {
-    /// A page of Twigo's window opens it.
-    Opened,
-    /// No page of Twigo's window heard it.
-    NoWindow,
-}
-
-impl fmt::Display for Opened {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Opened::Opened => "opened",
-            Opened::NoWindow => "no Twigo window is open",
-        })
-    }
-}
-
 impl Core {
     /// Shows `target` of `context` in Twigo's window, in the context's space,
     /// which it opens if the person has none: in the page that had the focus
-    /// last, else in one other page. [`crate::Agent::open`] checks first that
-    /// the agent's grant covers what the editor reads.
-    pub(crate) async fn show(&self, context: &str, target: &Target) -> Result<Opened, IpcError> {
+    /// last, else in one other page; whether a page heard it.
+    /// [`crate::Agent::open`] checks first that the agent's grant covers what
+    /// the editor reads.
+    pub(crate) async fn show(&self, context: &str, target: &Target) -> Result<bool, IpcError> {
         let space = self.space_open(context).await?;
         let address = target.address(&space.id);
         let focused = self.pages.focused();
-        Ok(if self.agents.open(focused.as_ref(), space, address) {
-            Opened::Opened
-        } else {
-            Opened::NoWindow
-        })
+        Ok(self.agents.open(focused.as_ref(), space, address))
     }
 }
 
@@ -179,29 +142,6 @@ impl Target {
             address.push_str(&search.finish());
         }
         address
-    }
-
-    /// Its kind as the cluster serves it, its namespace and its name, as an
-    /// audit line names what a call read.
-    pub(crate) fn named(&self) -> (String, Option<&str>, Option<&str>) {
-        let (gvr, namespace, name) = match self {
-            Target::Object {
-                gvr,
-                namespace,
-                name,
-            } => (gvr.clone(), namespace.as_deref(), Some(name.as_str())),
-            Target::List { gvr, .. } => (gvr.clone(), None, None),
-            Target::Logs {
-                gvr,
-                namespace,
-                name,
-            } => (gvr.clone(), Some(namespace.as_str()), Some(name.as_str())),
-            Target::Helm {
-                namespace, name, ..
-            } => (releases(), Some(namespace.as_str()), Some(name.as_str())),
-            Target::HelmList(_) => (releases(), None, None),
-        };
-        (Resource::new(gvr, true).name(), namespace, name)
     }
 
     /// What its editor reads, each as the request an agent's read would
