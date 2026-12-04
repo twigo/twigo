@@ -6292,6 +6292,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "open",
+ "rmcp",
  "serde",
  "serde_json",
  "subtle",
@@ -6306,6 +6307,7 @@ dependencies = [
  "twigo-ipc",
  "twigo-keyboard",
  "twigo-log",
+ "twigo-mcp",
  "twigo-netmon",
  "twigo-panic",
  "walkdir",

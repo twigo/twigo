@@ -50,8 +50,12 @@ struct App {
     table: Table,
 }
 
-/// The task of the core's duties, which the exit ends before the sessions.
-struct Duties(JoinHandle<()>);
+/// The tasks of the core's duties and of the MCP socket, if it is served,
+/// which the exit ends before the sessions.
+struct Duties {
+    core: JoinHandle<()>,
+    mcp: Option<JoinHandle<()>>,
+}
 
 fn explicit_kubeconfig() -> Option<PathBuf> {
     #[cfg(any(debug_assertions, feature = "bench"))]
@@ -59,6 +63,26 @@ fn explicit_kubeconfig() -> Option<PathBuf> {
         return Some(file.into());
     }
     None
+}
+
+/// Starts the MCP server on its socket. Where the socket has no place, or
+/// cannot be served, the app goes on without it.
+#[cfg(unix)]
+fn serve_mcp(identifier: &str, core: &Arc<Core>) -> Option<JoinHandle<()>> {
+    let path = match twigo_mcp::endpoint(identifier, explicit_mcp_socket()) {
+        Ok(path) => path,
+        Err(error) => {
+            tracing::warn!(%error, "no MCP server: its socket has no place");
+            return None;
+        }
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the duty of the MCP socket: `Server::run` supervises it, a panic starts it again and past the limit the log says no agent connects; the exit aborts it"
+    )]
+    Some(tauri::async_runtime::spawn(
+        twigo_mcp::Server::new(Arc::clone(core)).run(path),
+    ))
 }
 
 #[cfg(unix)]
@@ -174,14 +198,21 @@ fn main() {
                 // at once finds the window to ask in.
                 main_window::build(app)?;
                 #[expect(clippy::disallowed_methods, reason = "the supervisor's own task: `Core::start` contains its first step and `Supervisor::run` takes the fatal path on its own panic; the exit aborts it")]
-                app.manage(Duties(tauri::async_runtime::spawn(core.start(
+                let duties = tauri::async_runtime::spawn(core.start(
                     explicit_kubeconfig(),
                     Some(twigo_netmon::Watch::start),
                     {
                         let fatal = fatal.clone();
                         move |why| fatal.run(&why.to_string())
                     },
-                ))));
+                ));
+                app.manage(Duties {
+                    core: duties,
+                    #[cfg(unix)]
+                    mcp: serve_mcp(&app.config().identifier, &core),
+                    #[cfg(not(unix))]
+                    mcp: None,
+                });
                 Ok(())
             }
         })
@@ -216,7 +247,11 @@ fn main() {
         // sends every change at once and this writes them.
         RunEvent::Exit => {
             fatal.ending();
-            app.state::<Duties>().0.abort();
+            let duties = app.state::<Duties>();
+            duties.core.abort();
+            if let Some(mcp) = &duties.mcp {
+                mcp.abort();
+            }
             let state = app.state::<App>();
             // On its own, so that a poisoned lock here leaves the flush to
             // run, for the restart a fatal path asked for too.

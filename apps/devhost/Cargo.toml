@@ -32,11 +32,13 @@ twigo-env.workspace = true
 twigo-ipc.workspace = true
 twigo-keyboard.workspace = true
 twigo-log.workspace = true
+twigo-mcp.workspace = true
 twigo-netmon.workspace = true
 twigo-panic.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]
+rmcp = { workspace = true, features = ["client"] }
 twigo-core = { workspace = true, features = ["test-util"] }
 twigo-keyboard = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }

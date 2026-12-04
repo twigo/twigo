@@ -56,6 +56,12 @@ impl Running {
         Self(command.spawn().unwrap())
     }
 
+    fn serving_mcp(dir: &Path, socket: &Path) -> Self {
+        let mut command = Self::command(dir);
+        command.env("TWIGO_DEVHOST_MCP", socket);
+        Self(command.spawn().unwrap())
+    }
+
     fn command(dir: &Path) -> Command {
         for made in ["home", "home/.kube", "tmp"] {
             std::fs::create_dir(dir.join(made)).unwrap();
@@ -234,6 +240,72 @@ fn a_duty_that_keeps_panicking_ends_the_host_with_a_failure_that_says_why() {
         "{stderr}"
     );
     assert!(directories(dir.path()).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_serves_mcp_on_the_socket_it_is_given_and_answers_a_client_it_does_not_know_as_not_connected()
+ {
+    use rmcp::ServiceExt;
+    use rmcp::model::{CallToolRequestParams, ContentBlock};
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agents").join("mcp.sock");
+    let mut host = Running::serving_mcp(dir.path(), &socket);
+    host.listening().await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !socket.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the socket is served within 20 s"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let client = "00000000000000000000000000000001".parse().unwrap();
+    let (agent, shim) = tokio::io::duplex(1 << 16);
+    let (input, output) = tokio::io::split(shim);
+    tokio::spawn(async move { twigo_mcp::run(&socket, &client, input, output).await });
+    let agent = ().serve(agent).await.unwrap();
+    let told = agent
+        .call_tool(CallToolRequestParams::new("contexts"))
+        .await
+        .unwrap();
+    assert_eq!(told.is_error, Some(true));
+    let [ContentBlock::Text(said)] = &told.content[..] else {
+        panic!("one text block");
+    };
+    let said: Value = serde_json::from_str(&said.text).unwrap();
+    assert_eq!(said["code"], "mcp.not-connected");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_goes_on_without_mcp_where_its_socket_cannot_be_served_and_logs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("mcp.sock");
+    let mut host = Running::serving_mcp(dir.path(), &socket);
+    let (address, _stdout) = host.listening().await;
+
+    let mut page = Page::open(address.port()).await;
+    assert_eq!(
+        page.answer(1, "state_load", Value::Null).await,
+        json!({"id": 1, "ok": {"app": {}, "spaces": {}}})
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let said = loop {
+        let log = directories(dir.path())
+            .into_iter()
+            .find_map(|made| {
+                std::fs::read_to_string(dir.path().join("tmp").join(made).join("logs/twigo.log"))
+                    .ok()
+            })
+            .unwrap_or_default();
+        if log.contains("no MCP server") {
+            break log;
+        }
+        assert!(Instant::now() < deadline, "the log says it within 20 s");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(!socket.exists(), "{said}");
 }
 
 fn seed(dir: &Path, files: &[(&str, &str)]) -> PathBuf {

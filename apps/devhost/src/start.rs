@@ -45,12 +45,16 @@ const ORIGIN: &str = "TWIGO_DEVHOST_ORIGIN";
 /// A directory whose tree the host copies into its own before the core reads
 /// the files there.
 pub(crate) const SEED: &str = "TWIGO_DEVHOST_SEED";
+/// The path of the MCP socket the host serves, as the app serves its own;
+/// without it the host serves no MCP.
+const MCP: &str = "TWIGO_DEVHOST_MCP";
 
 /// How the host starts. Without `Debug`, which would print the token.
 pub struct Config {
     pub kubeconfig: PathBuf,
     pub layout: KeyboardLayout,
     pub seed: Option<PathBuf>,
+    pub mcp: Option<PathBuf>,
     token: String,
     origin: String,
 }
@@ -66,6 +70,7 @@ impl Config {
         let read = |name: &str| var(name).filter(|value| !value.is_empty());
         let (kubeconfig, token, origin) = (read(KUBECONFIG), read(TOKEN), read(ORIGIN));
         let seed = read(SEED).map(PathBuf::from);
+        let mcp = read(MCP).map(PathBuf::from);
         let missing: Vec<&str> = [
             (KUBECONFIG, kubeconfig.is_none()),
             (TOKEN, token.is_none()),
@@ -94,6 +99,7 @@ impl Config {
             kubeconfig: kubeconfig.into(),
             layout,
             seed,
+            mcp,
             token,
             origin,
         })
@@ -176,6 +182,20 @@ mod tests {
         assert_eq!(
             read(&[], &vars).unwrap().seed,
             Some(PathBuf::from("/tmp/seed"))
+        );
+    }
+
+    #[test]
+    fn it_serves_an_mcp_socket_only_when_the_variable_is_set_and_not_empty() {
+        assert_eq!(read(&[], &all()).unwrap().mcp, None);
+        let mut vars = all();
+        vars.push((MCP, ""));
+        assert_eq!(read(&[], &vars).unwrap().mcp, None);
+        vars.pop();
+        vars.push((MCP, "/tmp/mcp.sock"));
+        assert_eq!(
+            read(&[], &vars).unwrap().mcp,
+            Some(PathBuf::from("/tmp/mcp.sock"))
         );
     }
 

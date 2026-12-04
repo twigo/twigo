@@ -1,8 +1,9 @@
 use futures::future::join_all;
 use rmcp::ServiceError;
-use rmcp::model::ErrorCode;
+use rmcp::model::{ErrorCode, ProtocolVersion};
 use serde_json::{Value, json};
 use twigo_ipc::Namespaces;
+use twigo_panic::inject;
 
 use crate::world::{Agent, World, call, data, refusal, text};
 
@@ -537,4 +538,98 @@ async fn calls_over_the_limit_are_refused_across_the_connections_of_one_client_a
         assert!(message.contains("wait"), "{message}");
     }
     data(&call(&third, "contexts", json!({})).await);
+}
+
+#[tokio::test]
+async fn both_protocol_eras_are_served() {
+    let world = World::new().await;
+    let client = world.client("mine", Namespaces::All);
+
+    let legacy = world.connect(&client.to_string()).await;
+    let info = legacy.peer_info().expect("the server's answer");
+    assert_eq!(info.server_info.as_ref().unwrap().name, "twigo");
+    assert_ne!(info.protocol_version, ProtocolVersion::V_2026_07_28);
+    assert_eq!(legacy.list_all_tools().await.unwrap().len(), 9);
+    data(&call(&legacy, "contexts", json!({})).await);
+
+    let current = world.connect_discovering(&client.to_string()).await;
+    let info = current.peer_info().expect("the server's discovery");
+    assert_eq!(info.server_info.as_ref().unwrap().name, "twigo");
+    assert_eq!(info.protocol_version, ProtocolVersion::V_2026_07_28);
+    assert_eq!(current.list_all_tools().await.unwrap().len(), 9);
+    data(&call(&current, "contexts", json!({})).await);
+}
+
+#[tokio::test]
+async fn a_call_that_panics_ends_as_an_error_and_a_connection_that_panics_takes_no_other() {
+    let world = World::new().await;
+    let client = world.client("mine", Namespaces::All);
+    let agent = world.connect(&client.to_string()).await;
+
+    inject::arm("mcp call", 1);
+    let panicked = call(&agent, "contexts", json!({})).await;
+    assert_eq!(refusal(&panicked).0, "internal.panic");
+    data(&call(&agent, "contexts", json!({})).await);
+
+    inject::arm("mcp connection", 1);
+    assert!(world.try_connect(&client.to_string()).await.is_none());
+    assert_eq!(inject::armed("mcp connection"), 0, "it panicked");
+    data(&call(&agent, "contexts", json!({})).await);
+    let again = world.connect(&client.to_string()).await;
+    data(&call(&again, "contexts", json!({})).await);
+}
+
+#[tokio::test]
+async fn rmcp_leaves_what_a_call_carries_out_of_the_log_whatever_the_filter_says() {
+    let world = World::new().await;
+    world.fake.put(
+        "",
+        "pods",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "p", "namespace": "a", "annotations": {"note": "plantedresult"}},
+        }),
+    );
+    let client = world.client("mine", Namespaces::All);
+    let captured = twigo_log::capture_at("trace");
+    let agent = world.connect(&client.to_string()).await;
+
+    let got = data(
+        &call(
+            &agent,
+            "get",
+            json!({
+                "context": "kind-a", "kind": "pods", "namespace": "a", "name": "p",
+                "fields": ["$.metadata.annotations.note", "$.metadata.plantedargument"],
+            }),
+        )
+        .await,
+    );
+    assert_eq!(
+        got["object"]["metadata"]["annotations"]["note"],
+        "plantedresult"
+    );
+
+    let lines = captured.lines();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["fields"]["message"] == "an MCP connection opened"),
+        "the log was captured"
+    );
+    for line in &lines {
+        let written = line.to_string();
+        assert!(!written.contains("plantedresult"), "{written}");
+        assert!(!written.contains("plantedargument"), "{written}");
+    }
+    assert!(
+        lines
+            .iter()
+            .filter(|line| line["target"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("rmcp")))
+            .all(|line| line["level"] != "DEBUG" && line["level"] != "TRACE")
+    );
 }

@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
-use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ProtocolVersion};
 use rmcp::service::RunningService;
-use rmcp::{RoleClient, ServiceExt};
+use rmcp::{ClientLifecycleMode, ClientServiceExt, RoleClient, ServiceExt};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{DuplexStream, duplex};
@@ -239,6 +239,21 @@ impl World {
 
     pub async fn connect(&self, client: &str) -> Agent {
         ().serve(self.wire(client)).await.unwrap()
+    }
+
+    pub async fn try_connect(&self, client: &str) -> Option<Agent> {
+        ().serve(self.wire(client)).await.ok()
+    }
+
+    pub async fn connect_discovering(&self, client: &str) -> Agent {
+        ().serve_with_lifecycle(
+            self.wire(client),
+            ClientLifecycleMode::Discover {
+                preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            },
+        )
+        .await
+        .unwrap()
     }
 }
 

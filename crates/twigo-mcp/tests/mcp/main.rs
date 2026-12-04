@@ -3,5 +3,6 @@
 
 mod logs;
 mod pipe;
+mod socket;
 mod tools;
 mod world;

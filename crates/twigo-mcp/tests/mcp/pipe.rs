@@ -8,7 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 use tokio::time::Instant;
 use twigo_mcp::{ClientText, ShimError, listen, run};
 
-fn socket() -> (TempDir, PathBuf) {
+pub(crate) fn socket() -> (TempDir, PathBuf) {
     let home = tempfile::Builder::new().prefix("tw").tempdir().unwrap();
     fs::set_permissions(home.path(), Permissions::from_mode(0o700)).unwrap();
     let path = home.path().join("mcp.sock");
@@ -19,7 +19,7 @@ fn known() -> ClientText {
     "k3j9x".parse().unwrap()
 }
 
-async fn bounded<T>(work: impl Future<Output = T>) -> T {
+pub(crate) async fn bounded<T>(work: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(60), work)
         .await
         .unwrap()

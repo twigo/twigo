@@ -1,8 +1,10 @@
 //! The MCP server: each connection of an agent is an rmcp service over its
 //! stream, whose calls read through the core's `Agent` of that client.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use rmcp::ErrorData as McpError;
 use rmcp::ServerHandler;
@@ -13,12 +15,16 @@ use rmcp::service::{RequestContext, RoleServer};
 use tokio::io::{AsyncRead, AsyncWrite};
 use twigo_core::{Agent, Core};
 use twigo_ipc::{ErrorCode, IpcError};
-use twigo_panic::contain;
+use twigo_log::Repeats;
+use twigo_panic::{Supervisor, contain, reports};
 use twigo_policy::ClientId;
 
 use crate::answer::{answered, failed, refused};
 use crate::limit::Limits;
+use crate::listen::listen;
 use crate::tools::{self, Failure};
+
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
 /// Serves the agents of the person's that connect: what the connections of
 /// one process share.
@@ -35,6 +41,58 @@ impl Server {
             limits: Limits::default(),
             sessions: AtomicU64::new(0),
         })
+    }
+
+    /// Serves the socket at `path` for the life of the process, as a duty of
+    /// its own supervisor: a panic of its loop starts it again, and past the
+    /// limit the log says that no agent connects. Where the socket cannot be
+    /// served it logs once and returns, and nothing else fails.
+    pub async fn run(self: Arc<Self>, path: PathBuf) {
+        let (_reporter, reports) = reports();
+        let mut duties = Supervisor::new(reports, |fatal| {
+            tracing::error!(
+                duty = fatal.duty,
+                "the MCP socket cannot be served any more, so no agent connects"
+            );
+        });
+        duties.task("mcp socket", move || Arc::clone(&self).accept(path.clone()));
+        duties.run().await;
+    }
+
+    async fn accept(self: Arc<Self>, path: PathBuf) {
+        let mut listener = match listen(&path).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "no MCP server: its socket cannot be served");
+                return;
+            }
+        };
+        let mut failures = Repeats::default();
+        loop {
+            match listener.accept().await {
+                Ok(connection) => {
+                    if let Some(followed) = failures.ended() {
+                        tracing::info!(followed, "the MCP socket accepts connections again");
+                    }
+                    let server = Arc::clone(&self);
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "an item, one agent's connection: `serve` contains its panic and the stream's end is the item's end, which the agent sees"
+                    )]
+                    tokio::spawn(async move {
+                        server
+                            .serve(connection.client.as_str(), connection.stream)
+                            .await;
+                    });
+                }
+                Err(error) => {
+                    if failures.failed() {
+                        tracing::warn!(%error, "the MCP socket could not accept a connection");
+                    }
+                    tokio::time::sleep(ACCEPT_PAUSE).await;
+                }
+            }
+        }
     }
 
     /// Serves one connection of the client `client` over `stream` until the

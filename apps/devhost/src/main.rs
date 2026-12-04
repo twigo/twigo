@@ -160,6 +160,14 @@ async fn run(config: Config, data: &Path, stop: CancellationToken) -> ExitCode {
             }
         },
     ));
+    #[cfg(unix)]
+    let agents = config.mcp.clone().map(|path| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the duty of the MCP socket: `Server::run` supervises it, a panic starts it again and past the limit the log says no agent connects; the exit aborts it"
+        )]
+        tokio::spawn(twigo_mcp::Server::new(Arc::clone(&core)).run(path))
+    });
     let serving = twigo_panic::contain(
         "development host",
         serve(listener, config.gate(port), windows, table, move |why| {
@@ -178,6 +186,10 @@ async fn run(config: Config, data: &Path, stop: CancellationToken) -> ExitCode {
         }
     };
     duties.abort();
+    #[cfg(unix)]
+    if let Some(agents) = agents {
+        agents.abort();
+    }
     if catch_unwind(AssertUnwindSafe(|| core.shutdown())).is_err() {
         tracing::error!("could not end the sessions on exit, which panicked");
     }

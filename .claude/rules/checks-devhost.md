@@ -19,6 +19,9 @@ paths:
   A seed must not change while the host copies it: an entry is checked by the type its directory listed, so a link put in its place after that is followed.
   A signal or the close of its stdin while the host copies the seed stops the copy between two entries, and the host ends with no ready line and its directory removed.
 
+- MCP on the host: `TWIGO_DEVHOST_MCP=<socket path>` makes the host serve MCP there as the app does at its own endpoint, and without it the host serves none.
+  The socket's directory must be one only the user can enter (mode 0700, made when it is missing), so a path in a directory others can enter is refused, and the host logs a warning and goes on without MCP.
+
 ## Gotchas
 
 - `cargo test` builds the binary with the dev-dependencies' features, `twigo-core`'s `test-util` among them, so only `cargo check --bin` above shows that the binary calls none of it.
