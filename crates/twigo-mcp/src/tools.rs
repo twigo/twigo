@@ -161,8 +161,9 @@ pub(crate) fn all() -> &'static [Entry] {
                  description and its own `fields`, each with its type, description, whether it is \
                  `required` and whether it is `nested`. Without `path` it is the kind's root; walk \
                  down a kind by `path`, the field names from the root joined by dots, as \
-                 `spec.template.spec.containers`. Use it to learn what a field of an object means. \
-                 It does not take `releases.helm.sh`.",
+                 `spec.template.spec.containers`, where a field of an array's items or of a map's \
+                 values follows the array's or the map's own name. Use it to learn what a field \
+                 of an object means. It does not take `releases.helm.sh`.",
                 true,
                 Shape::One {
                     narrow_with: &["path"],

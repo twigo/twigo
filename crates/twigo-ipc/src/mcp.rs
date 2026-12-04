@@ -374,8 +374,8 @@ pub struct SchemaArgs {
     /// The kind, as `list` takes it.
     pub kind: String,
     /// The field to read, by its names from the kind's root joined by dots,
-    /// an array's items read past it: `spec.template.spec.containers`; none
-    /// for the root. Each answer lists one node's own fields, so a longer
+    /// an array's items and a map's values read past it:
+    /// `spec.template.spec.containers`; none for the root. Each answer lists one node's own fields, so a longer
     /// path reads a field that holds fields of its own.
     #[serde(default)]
     pub path: Option<String>,
@@ -419,7 +419,8 @@ pub struct SchemaField {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub required: bool,
-    /// Whether it holds fields of its own, which `path` read to it lists.
+    /// Whether it holds fields of its own, or its items or a map's values
+    /// do, which `path` read to it lists.
     pub nested: bool,
 }
 

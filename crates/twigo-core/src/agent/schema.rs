@@ -27,8 +27,8 @@ struct Shape<'a> {
 
 /// The node at `path` of the JSON Schema `root`, which holds the definitions
 /// it reaches under `definitions`: the root where `path` is none, else the
-/// field its names reach from the root, joined by dots, an array's items
-/// read past it.
+/// field its names reach from the root, joined by dots, an array's items and
+/// a map's values read past it.
 pub(super) fn node(root: &Map<String, Value>, path: Option<&str>) -> Result<Node, IpcError> {
     let none = Map::new();
     let walk = Walk {
@@ -120,10 +120,6 @@ impl<'a> Walk<'a> {
                 fields: Some(schema),
             },
             Some("object") => inner("additionalProperties", "map of")
-                .map(|map| Shape {
-                    fields: None,
-                    ..map
-                })
                 .unwrap_or_else(|| typed("object".to_owned())),
             Some(kind) => typed(match text(schema, "format") {
                 Some(format) => format!("{kind} ({format})"),
@@ -202,6 +198,7 @@ fn short(definition: &str) -> String {
 #[cfg(test)]
 mod tests {
     use twigo_apply::openapi::Document;
+    use twigo_ipc::ErrorCode;
 
     use super::*;
 
@@ -264,5 +261,42 @@ mod tests {
             }
         }
         assert!(nodes > 1_000, "{nodes}");
+    }
+
+    #[test]
+    fn a_path_reads_past_a_map_s_values_as_past_an_array_s_items() {
+        let document = Document::parse(KWOK).unwrap();
+        let schema = document
+            .json_schema("kwok.x-k8s.io", "v1alpha1", "ResourceUsage")
+            .unwrap();
+        let root: Map<String, Value> = serde_json::from_str(&schema).unwrap();
+        let field = |path: &str, name: &str| {
+            let node = node(&root, Some(path)).unwrap();
+            let field = node.fields.into_iter().find(|field| field.name == name);
+            let field = field.unwrap();
+            (field.r#type, field.nested)
+        };
+
+        assert_eq!(
+            field("spec.usages", "usage"),
+            ("map of object".to_owned(), true)
+        );
+        let values = node(&root, Some("spec.usages.usage")).unwrap();
+        assert_eq!(values.kind, "map of object");
+        let names: Vec<&str> = values
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect();
+        assert_eq!(names, ["expression", "value"]);
+        let expression = node(&root, Some("spec.usages.usage.expression")).unwrap();
+        assert_eq!(expression.kind, "string");
+
+        assert_eq!(
+            field("metadata", "labels"),
+            ("map of string".to_owned(), false)
+        );
+        let label = node(&root, Some("metadata.labels.app")).err().unwrap();
+        assert_eq!(label.code, ErrorCode::McpInvalidArgument);
     }
 }
