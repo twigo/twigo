@@ -6279,6 +6279,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "twigo-mcp"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "libc",
+ "nix",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "twigo-netmon"
 version = "0.1.0"
 dependencies = [
