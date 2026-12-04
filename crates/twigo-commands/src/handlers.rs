@@ -1,6 +1,7 @@
 //! The handler of every command. A watch binds its sink to a follower of
 //! the core's; the rest call the core, its page or the host.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use twigo_core::Window;
@@ -785,19 +786,25 @@ impl Handler for McpClientMake {
     }
 }
 
-/// The running binary's absolute path, which an agent's launch command
-/// runs, read before a client is made so that none is made without it.
+/// The path an agent's launch command runs, read before a client is made so
+/// that none is made without it.
 fn binary() -> Result<String, IpcError> {
-    std::env::current_exe()
+    let unknown = || {
+        IpcError::new(
+            ErrorCode::McpBinaryUnknown,
+            "Twigo could not read where its own binary is, which an agent runs, so it made no client",
+        )
+    };
+    let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
-        .ok()
-        .and_then(|path| path.into_os_string().into_string().ok())
-        .ok_or_else(|| {
-            IpcError::new(
-                ErrorCode::McpBinaryUnknown,
-                "Twigo could not read where its own binary is, which an agent runs, so it made no client",
-            )
-        })
+        .map_err(|_| unknown())?;
+    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let appdir = std::env::var_os("APPDIR").and_then(|dir| std::fs::canonicalize(dir).ok());
+    twigo_mcp::launch_binary(&exe, appimage.as_deref(), appdir.as_deref())
+        .map_err(|moves| IpcError::new(ErrorCode::McpBinaryMoves, moves.to_string()))?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| unknown())
 }
 
 impl Handler for McpClientForget {

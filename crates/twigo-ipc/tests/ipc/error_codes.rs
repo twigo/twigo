@@ -93,6 +93,7 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (GrantsUnsaved, "grants.unsaved", Internal),
     (GrantsNoClient, "grants.no-client", NotFound),
     (McpBinaryUnknown, "mcp.binary-unknown", Internal),
+    (McpBinaryMoves, "mcp.binary-moves", Unavailable),
     (AnswerUndecodable, "answer.undecodable", Internal),
     (
         DiscoveryNotAggregated,

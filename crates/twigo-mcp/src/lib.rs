@@ -9,6 +9,7 @@
 mod answer;
 #[cfg(unix)]
 mod away;
+mod binary;
 mod client;
 #[cfg(unix)]
 mod directory;
@@ -31,6 +32,7 @@ mod snippets;
 #[cfg(unix)]
 mod tools;
 
+pub use binary::{BinaryMoves, launch_binary};
 pub use client::{ClientText, InvalidClient, MODE, client_argument};
 #[cfg(unix)]
 pub use directory::DirectoryError;

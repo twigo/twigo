@@ -52,6 +52,7 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "grants.unsaved": "internal",
   "grants.no-client": "notFound",
   "mcp.binary-unknown": "internal",
+  "mcp.binary-moves": "unavailable",
   "answer.undecodable": "internal",
   "discovery.not-aggregated": "unavailable",
   "openapi.no-kind": "notFound",

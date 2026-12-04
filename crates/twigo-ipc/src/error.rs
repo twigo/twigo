@@ -231,6 +231,10 @@ error_codes! {
     /// Twigo cannot name its own binary, which an agent's launch command
     /// runs, so it made no client.
     McpBinaryUnknown = "mcp.binary-unknown", Internal;
+    /// Twigo runs from a place that is gone once it quits, a disk image or
+    /// the copy macOS runs a downloaded app from, so an agent's launch
+    /// command could not start it, and no client was made.
+    McpBinaryMoves = "mcp.binary-moves", Unavailable;
 
     // What the server or the cluster answered that Twigo cannot use.
     AnswerUndecodable = "answer.undecodable", Internal;
