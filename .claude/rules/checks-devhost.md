@@ -15,7 +15,8 @@ paths:
   A SIGKILL of the host itself leaves its directory in `$TMPDIR`, `twigo-devhost-*`: remove it by hand.
 - A run that starts from files: `TWIGO_DEVHOST_SEED=<absolute path>` names a directory whose tree the host copies into its own before the core reads it, `policy.json` at its top for the admin's policy file and `data/` for the core's files (`state.json`, `protection.json`, `audit.jsonl`), and `pnpm --filter @twigo/desktop browser` passes the variable on.
   The seed is only read: the host writes to its copy and removes it as it ends.
-  A seed that is missing or holds anything but files and directories, or a file the host cannot read, ends the start with exit 2 and a line on stderr that names it.
+  A seed that is missing or holds a symbolic link or anything but files and directories, or a file the host cannot read, ends the start with exit 2 and a line on stderr that names it; the seed itself may be a link to a directory.
+  A seed must not change while the host copies it: an entry is checked by the type its directory listed, so a link put in its place after that is followed.
 
 ## Gotchas
 

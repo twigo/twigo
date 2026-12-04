@@ -263,48 +263,57 @@ const POLICY: &str = r#"{"contexts": {"kind-*": "read-only", "kwok-*": "guarded"
 const STATE: &str = r#"{"version": 1, "app": {"seeded": "yes"}, "spaces": []}"#;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn it_starts_from_a_seed_so_that_the_core_reads_its_policy_and_state() {
+async fn it_starts_from_a_seed_or_a_link_to_one_so_that_the_core_reads_its_policy_and_state() {
     let dir = tempfile::tempdir().unwrap();
     let seed = seed(
         dir.path(),
         &[("policy.json", POLICY), ("data/state.json", STATE)],
     );
-    let mut host = Running::seeded(dir.path(), &seed);
-    let (address, _) = host.listening().await;
-    let mut page = Page::open(address.port()).await;
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&seed, &link).unwrap();
+    for named in [&seed, &link] {
+        let work = tempfile::tempdir().unwrap();
+        let mut host = Running::seeded(work.path(), named);
+        let (address, _) = host.listening().await;
+        let mut page = Page::open(address.port()).await;
 
-    assert_eq!(
-        page.answer(1, "state_load", Value::Null).await,
-        json!({"id": 1, "ok": {"app": {"seeded": "\"yes\""}, "spaces": {}}})
-    );
-    page.send(2, "contexts_watch", Value::Null).await;
-    let answer = loop {
-        let frame = page.json().await;
-        if frame["id"] == 2 {
-            break frame;
-        }
-    };
-    let modes: Vec<(&str, &str, &str)> = answer["ok"]["contexts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|context| {
-            let access = &context["access"];
-            let source = &access["source"];
-            (
-                context["name"].as_str().unwrap(),
-                access["mode"].as_str().unwrap(),
-                source["pattern"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        modes,
-        [
-            ("kind-a", "read-only", "kind-*"),
-            ("kwok-b", "guarded", "kwok-*")
-        ]
-    );
+        assert_eq!(
+            page.answer(1, "state_load", Value::Null).await,
+            json!({"id": 1, "ok": {"app": {"seeded": "\"yes\""}, "spaces": {}}}),
+            "{}",
+            named.display()
+        );
+        page.send(2, "contexts_watch", Value::Null).await;
+        let answer = loop {
+            let frame = page.json().await;
+            if frame["id"] == 2 {
+                break frame;
+            }
+        };
+        let modes: Vec<(&str, &str, &str)> = answer["ok"]["contexts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|context| {
+                let access = &context["access"];
+                let source = &access["source"];
+                (
+                    context["name"].as_str().unwrap(),
+                    access["mode"].as_str().unwrap(),
+                    source["pattern"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            modes,
+            [
+                ("kind-a", "read-only", "kind-*"),
+                ("kwok-b", "guarded", "kwok-*")
+            ],
+            "{}",
+            named.display()
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

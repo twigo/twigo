@@ -479,7 +479,8 @@ The core reads the admin's policy file, the person's `protection.json`, `state.j
 `TWIGO_DEVHOST_SEED` names a directory whose tree the host copies into its own before the core reads it: `policy.json` at its top, and the core's files in `data/`.
 `pnpm --filter @twigo/desktop browser` passes the variable on, so a recipe stops the command and starts it again with the seed; give an absolute path.
 The seed is only read: the run writes to its copy, which the host removes as it ends.
-A seed that is missing, or holds a symbolic link or anything but files and directories, stops the command with `twigo-devhost exited with code 2 before it listened:` and a line that names the seed.
+A seed that is missing, or holds a symbolic link or anything but files and directories, stops the command with `twigo-devhost exited with code 2 before it listened:` and a line that names the seed; a link to the seed's directory is taken as the directory.
+The seed must not change while the host copies it: an entry is checked by the type its directory listed, so a link put in its place after that is followed.
 A file the host cannot read cannot be copied, so a recipe makes an unreadable file by text that does not read, or by a directory in its place, which the core cannot read as a file (`is a directory`).
 Each recipe makes its seed under `$TWIGO_BENCH_DIR/seeds`, and its undo removes it.
 The recipes of this section were run on 2026-12-04 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, driven by Playwright 1.65.2 (`channel: "chromium"`); each time the seed was as it was after the run, and the host's directory was gone.

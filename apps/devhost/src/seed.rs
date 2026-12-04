@@ -8,25 +8,24 @@ use walkdir::WalkDir;
 use crate::start::SEED;
 
 /// Copies the tree of `seed`, files and directories, into `into`, and says
-/// what stops it: a seed that is not there, a symbolic link or any other
-/// entry that is neither file nor directory, or a file that cannot be read.
-/// The seed itself is only read.
+/// what stops it: a seed that is not there, a symbolic link inside it or any
+/// other entry that is neither file nor directory, or a file that cannot be
+/// read. The seed itself may be a link to a directory, which is taken as the
+/// directory. The seed is only read, and must not change while it is copied:
+/// an entry is checked by the type its directory listed, so a link put in its
+/// place after that is followed.
 pub fn plant(seed: &Path, into: &Path) -> Result<(), String> {
     let shown = seed.display();
-    match std::fs::metadata(seed) {
-        Ok(found) if found.is_dir() => {}
-        Ok(_) => return Err(format!("{SEED} names {shown}, which is not a directory")),
-        Err(error) => {
-            return Err(format!(
-                "{SEED} names {shown}, which cannot be read: {error}"
-            ));
-        }
+    let root = std::fs::canonicalize(seed)
+        .map_err(|error| format!("{SEED} names {shown}, which cannot be read: {error}"))?;
+    if !root.is_dir() {
+        return Err(format!("{SEED} names {shown}, which is not a directory"));
     }
-    for entry in WalkDir::new(seed) {
+    for entry in WalkDir::new(&root) {
         let entry = entry.map_err(|error| format!("{SEED} cannot be read: {error}"))?;
         let from = entry.path();
         let relative = from
-            .strip_prefix(seed)
+            .strip_prefix(&root)
             .expect("the walk's paths start with its root");
         let to = into.join(relative);
         let kind = entry.file_type();
