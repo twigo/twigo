@@ -211,7 +211,12 @@ function ServerDiff({
       </Banner>
       <div className="min-h-0 flex-1">
         <Suspense fallback={<Skeleton className="m-3 h-4 w-1/2" />}>
-          <DiffView original={original} modified={modified} />
+          <DiffView
+            original={original}
+            modified={modified}
+            originalLabel="As you opened it"
+            modifiedLabel="On the server now"
+          />
         </Suspense>
       </div>
     </div>
@@ -233,12 +238,15 @@ function ObjectsDiff({
 }) {
   const original = useManifest(discovery, space, left);
   const modified = useManifest(discovery, space, right);
-  const names = [left, right].map((uri) => {
+  const nameOf = (uri: string) => {
     const object = parseObjectUri(uri);
     return object
       ? `${object.namespace === undefined ? "" : `${object.namespace}/`}${object.name}`
       : uri;
-  });
+  };
+  const leftName = nameOf(left);
+  const rightName = nameOf(right);
+  const names = [leftName, rightName];
   const texts = useMemo(
     () =>
       original.manifest === undefined || modified.manifest === undefined
@@ -285,7 +293,12 @@ function ObjectsDiff({
       <div className="min-h-0 flex-1">
         {texts ? (
           <Suspense fallback={<Skeleton className="m-3 h-4 w-1/2" />}>
-            <DiffView original={texts.original} modified={texts.modified} />
+            <DiffView
+              original={texts.original}
+              modified={texts.modified}
+              originalLabel={leftName}
+              modifiedLabel={rightName}
+            />
           </Suspense>
         ) : missing.length > 0 ? (
           <EmptyState

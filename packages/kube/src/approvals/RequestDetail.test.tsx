@@ -14,6 +14,8 @@ const shown = vi.hoisted(() => ({
   views: [] as {
     original: string;
     modified: string;
+    originalLabel: string;
+    modifiedLabel: string;
     collapseUnchanged?: boolean;
     maxHeight?: number;
   }[],
@@ -23,6 +25,8 @@ vi.mock("../edit/DiffView", () => ({
   default: (props: {
     original: string;
     modified: string;
+    originalLabel: string;
+    modifiedLabel: string;
     collapseUnchanged?: boolean;
     maxHeight?: number;
   }) => {
@@ -56,6 +60,8 @@ test("a diff sets the live object's YAML against the dry run's, with what the se
   expect(shown.views[shown.views.length - 1]).toEqual({
     original: "kind: ConfigMap\ndata:\n  mode: fast\n",
     modified: "kind: ConfigMap\ndata:\n  mode: slow\n",
+    originalLabel: "Live",
+    modifiedLabel: "Result of a dry run",
     collapseUnchanged: true,
     maxHeight: 300,
   });
@@ -77,6 +83,9 @@ test("a create has no live object, and no warning means no callout", async () =>
     expect(screen.getByTestId("diff")).toBeTruthy();
   });
   expect(shown.views[shown.views.length - 1]?.original).toBe("");
+  expect(shown.views[shown.views.length - 1]?.originalLabel).toBe(
+    "Not on the cluster yet",
+  );
   expect(screen.getByText("Not on the cluster yet")).toBeTruthy();
   expect(screen.queryByText("Live")).toBeNull();
   expect(screen.queryByText("The server warns")).toBeNull();

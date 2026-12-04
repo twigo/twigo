@@ -5,11 +5,16 @@ import { editor, textOptions } from "./monaco";
 export default function DiffView({
   original,
   modified,
+  originalLabel,
+  modifiedLabel,
   collapseUnchanged = false,
   maxHeight,
 }: {
   readonly original: string;
   readonly modified: string;
+  /** What each side holds, which names its editor for assistive technology. */
+  readonly originalLabel: string;
+  readonly modifiedLabel: string;
   readonly collapseUnchanged?: boolean;
   /** Takes the height of its content up to this many pixels, instead of filling its parent. */
   readonly maxHeight?: number;
@@ -45,6 +50,8 @@ export default function DiffView({
       lineNumbersMinChars: 3,
       renderOverviewRuler: false,
       hideUnchangedRegions: { enabled: collapseUnchanged },
+      originalAriaLabel: originalLabel,
+      modifiedAriaLabel: modifiedLabel,
     });
     // Monaco 0.58.0 never disposes a view model that `setModel` makes, so
     // its diff would go on computing after the models: this one is ours, and
@@ -78,7 +85,7 @@ export default function DiffView({
       diff.current = undefined;
       models.current = undefined;
     };
-  }, [shown, collapseUnchanged, maxHeight]);
+  }, [shown, collapseUnchanged, maxHeight, originalLabel, modifiedLabel]);
   useEffect(() => {
     const pair = models.current;
     const view = diff.current;

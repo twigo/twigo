@@ -8,9 +8,15 @@ interface FakeDiff {
   restored: unknown;
 }
 
+interface Options {
+  hideUnchangedRegions?: { enabled?: boolean };
+  originalAriaLabel?: string;
+  modifiedAriaLabel?: string;
+}
+
 const fake = vi.hoisted(() => ({
   views: [] as FakeDiff[],
-  options: [] as { hideUnchangedRegions?: { enabled?: boolean } }[],
+  options: [] as Options[],
   hosts: [] as HTMLElement[],
   content: 0,
   listeners: new Set<() => void>(),
@@ -25,10 +31,7 @@ vi.mock("./monaco", () => ({
       setValue: () => undefined,
       dispose: () => fake.disposed.push(`model ${value}`),
     }),
-    createDiffEditor: (
-      host: HTMLElement,
-      options: { hideUnchangedRegions?: { enabled?: boolean } },
-    ) => {
+    createDiffEditor: (host: HTMLElement, options: Options) => {
       fake.options.push(options);
       fake.hosts.push(host);
       const view = {
@@ -71,9 +74,11 @@ afterEach(() => {
   fake.disposed.length = 0;
 });
 
+const SIDES = { originalLabel: "Before", modifiedLabel: "After" };
+
 const shown = (on: boolean) => (
   <EditorShownContext.Provider value={on}>
-    <DiffView original="a: 1" modified="a: 2" />
+    <DiffView {...SIDES} original="a: 1" modified="a: 2" />
   </EditorShownContext.Provider>
 );
 
@@ -88,7 +93,7 @@ test("a diff not on screen has no view, and shown again it is where it was", () 
 });
 
 test("a diff's view model goes with its editor, before the texts it compares", () => {
-  render(<DiffView original="a: 1" modified="a: 2" />).unmount();
+  render(<DiffView {...SIDES} original="a: 1" modified="a: 2" />).unmount();
   expect(fake.disposed).toEqual([
     "editor",
     "view model",
@@ -97,9 +102,32 @@ test("a diff's view model goes with its editor, before the texts it compares", (
   ]);
 });
 
+test("a diff names its sides by what its caller says they hold, and anew when that changes", () => {
+  const view = render(<DiffView {...SIDES} original="a: 1" modified="a: 2" />);
+  view.rerender(
+    <DiffView
+      original="a: 1"
+      modified="a: 2"
+      originalLabel="Not on the cluster yet"
+      modifiedLabel="After"
+    />,
+  );
+  expect(
+    fake.options.map(({ originalAriaLabel, modifiedAriaLabel }) => [
+      originalAriaLabel,
+      modifiedAriaLabel,
+    ]),
+  ).toEqual([
+    ["Before", "After"],
+    ["Not on the cluster yet", "After"],
+  ]);
+});
+
 test("a diff folds the lines that did not change only when asked to", () => {
-  render(<DiffView original="a: 1" modified="a: 2" />);
-  render(<DiffView collapseUnchanged original="a: 1" modified="a: 2" />);
+  render(<DiffView {...SIDES} original="a: 1" modified="a: 2" />);
+  render(
+    <DiffView {...SIDES} collapseUnchanged original="a: 1" modified="a: 2" />,
+  );
   expect(fake.options.map((options) => options.hideUnchangedRegions)).toEqual([
     { enabled: false },
     { enabled: true },
@@ -109,7 +137,7 @@ test("a diff folds the lines that did not change only when asked to", () => {
 test("a diff given a height takes its content's, up to that, and follows the content", () => {
   fake.content = 120;
   const { container, rerender } = render(
-    <DiffView maxHeight={300} original="a: 1" modified="a: 2" />,
+    <DiffView {...SIDES} maxHeight={300} original="a: 1" modified="a: 2" />,
   );
   const host = container.firstElementChild as HTMLElement;
   expect(host.style.height).toBe("120px");
@@ -122,7 +150,7 @@ test("a diff given a height takes its content's, up to that, and follows the con
   for (const listener of fake.listeners) listener();
   expect(host.style.height).toBe("54px");
 
-  rerender(<DiffView original="a: 1" modified="a: 2" />);
+  rerender(<DiffView {...SIDES} original="a: 1" modified="a: 2" />);
   expect(fake.listeners.size).toBe(0);
   expect(host.className).toContain("h-full");
   expect(host.style.height).toBe("");
@@ -130,7 +158,9 @@ test("a diff given a height takes its content's, up to that, and follows the con
 
 test("a diff given no height fills its parent and listens to nothing", () => {
   fake.content = 120;
-  const { container } = render(<DiffView original="a: 1" modified="a: 2" />);
+  const { container } = render(
+    <DiffView {...SIDES} original="a: 1" modified="a: 2" />,
+  );
   const host = container.firstElementChild as HTMLElement;
   expect(host.style.height).toBe("");
   expect(host.className).toContain("h-full");
