@@ -104,9 +104,9 @@ impl Listener {
         })
     }
 
-    /// The next connection of this user's that sent a preamble. Others are
-    /// dropped with a line in the log, while this waits for the one it
-    /// returns, so a slow client holds no one up.
+    /// The next connection of this user's that sent its preamble. One that
+    /// fails either check is dropped with a line in the log, and one that is
+    /// slow to send its preamble holds no other up.
     pub async fn accept(&mut self) -> io::Result<Connection> {
         loop {
             tokio::select! {
@@ -205,6 +205,13 @@ mod tests {
         home
     }
 
+    async fn next(listener: &mut Listener) -> Connection {
+        timeout(Duration::from_secs(30), listener.accept())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
     async fn bound(path: &Path) -> Listener {
         Listener::bind(path, user()).await.unwrap()
     }
@@ -219,16 +226,22 @@ mod tests {
         peer.write_all(b"{\"client\":\"k3j9x\"}\n{\"jsonrpc\":\"2.0\"}\n")
             .await
             .unwrap();
-        let mut connection = listener.accept().await.unwrap();
+        let mut connection = next(&mut listener).await;
 
         assert_eq!(connection.client.as_str(), "k3j9x");
         assert_eq!(connection.pid, Some(std::process::id() as i32));
         let mut rest = [0; 18];
-        connection.stream.read_exact(&mut rest).await.unwrap();
+        timeout(
+            Duration::from_secs(30),
+            connection.stream.read_exact(&mut rest),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(&rest, b"{\"jsonrpc\":\"2.0\"}\n");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_connection_that_sends_nothing_holds_no_one_up() {
         let home = home();
         let path = home.path().join("mcp.sock");
@@ -238,7 +251,9 @@ mod tests {
         let mut peer = UnixStream::connect(&path).await.unwrap();
         peer.write_all(b"{\"client\":\"a\"}\n").await.unwrap();
 
-        assert_eq!(listener.accept().await.unwrap().client.as_str(), "a");
+        let started = tokio::time::Instant::now();
+        assert_eq!(next(&mut listener).await.client.as_str(), "a");
+        assert!(started.elapsed() < PREAMBLE_TIMEOUT);
     }
 
     #[tokio::test(start_paused = true)]
@@ -250,7 +265,8 @@ mod tests {
         let mut silent = UnixStream::connect(&path).await.unwrap();
         let waiting = timeout(PREAMBLE_TIMEOUT * 2, listener.accept()).await;
         assert!(waiting.is_err());
-        assert!(is_closed(&mut silent).await);
+        let closed = timeout(PREAMBLE_TIMEOUT * 2, is_closed(&mut silent)).await;
+        assert!(closed.unwrap());
     }
 
     #[tokio::test]
@@ -266,8 +282,9 @@ mod tests {
         let mut good = UnixStream::connect(&path).await.unwrap();
         good.write_all(b"{\"client\":\"b\"}\n").await.unwrap();
 
-        assert_eq!(listener.accept().await.unwrap().client.as_str(), "b");
-        assert!(is_closed(&mut bad).await);
+        assert_eq!(next(&mut listener).await.client.as_str(), "b");
+        let closed = timeout(PREAMBLE_TIMEOUT, is_closed(&mut bad)).await;
+        assert!(closed.unwrap());
     }
 
     #[tokio::test(start_paused = true)]
@@ -281,7 +298,8 @@ mod tests {
 
         let waiting = timeout(Duration::from_secs(1), listener.accept()).await;
         assert!(waiting.is_err());
-        assert!(is_closed(&mut peer).await);
+        let closed = timeout(PREAMBLE_TIMEOUT, is_closed(&mut peer)).await;
+        assert!(closed.unwrap());
     }
 
     #[tokio::test]
@@ -289,7 +307,12 @@ mod tests {
         let home = home();
         let path = home.path().join("mcp.sock");
         let _listener = bound(&path).await;
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, SOCKET_MODE);
+        let expected = if cfg!(target_os = "linux") {
+            0o1600
+        } else {
+            0o600
+        };
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, expected);
     }
 
     #[tokio::test]
@@ -303,7 +326,7 @@ mod tests {
 
         let mut peer = UnixStream::connect(&path).await.unwrap();
         peer.write_all(b"{\"client\":\"a\"}\n").await.unwrap();
-        assert_eq!(first.accept().await.unwrap().client.as_str(), "a");
+        assert_eq!(next(&mut first).await.client.as_str(), "a");
     }
 
     #[tokio::test]
@@ -316,7 +339,7 @@ mod tests {
         let mut listener = bound(&path).await;
         let mut peer = UnixStream::connect(&path).await.unwrap();
         peer.write_all(b"{\"client\":\"a\"}\n").await.unwrap();
-        assert_eq!(listener.accept().await.unwrap().client.as_str(), "a");
+        assert_eq!(next(&mut listener).await.client.as_str(), "a");
     }
 
     #[tokio::test]
