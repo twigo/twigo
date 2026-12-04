@@ -120,6 +120,28 @@ describe("a pod's strip", () => {
     expect(cell("Memory").title).toBe("1023Mi of 1Mi request, 102300%");
   });
 
+  test("each cell is one div of a term and its definition, the meter inside the definition, so that the list holds only what a list may", () => {
+    sized(140, 100, 60);
+    strip(
+      [text("Ready", "1/1")],
+      usage({ cpu: measure({ used: 25_000_000, limit: 100_000_000 }) }),
+    );
+    const list = screen.getByLabelText("Vitals");
+    const cells = [...list.children];
+    expect(cells).toHaveLength(3);
+    for (const each of cells) {
+      expect(each.tagName).toBe("DIV");
+      expect(
+        [...each.children]
+          .filter((part) => !part.hasAttribute("aria-hidden"))
+          .map((part) => part.tagName),
+      ).toEqual(["DT", "DD"]);
+    }
+    expect(screen.getByRole("meter", { name: "CPU" }).closest("dd")).toBe(
+      cell("CPU"),
+    );
+  });
+
   test("a measure held against nothing is its figure alone, and has no meter", () => {
     strip([], usage({ cpu: measure({ used: 25_000_000 }) }));
     expect(cell("CPU").textContent).toBe("25m");

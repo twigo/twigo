@@ -19,8 +19,6 @@ const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
  * @todo: remove an entry once the app has fixed what it names.
  */
 const KNOWN_VIOLATIONS: [rule: string, html: RegExp, target?: RegExp][] = [
-  // The vitals' dl holds a div in a div where a dt and a dd belong.
-  ["definition-list", / aria-label="Vitals" /],
   // A tab holds its close button.
   ["nested-interactive", /^<div class="dv-tab /],
   // Both sides of a diff editor have no name.
