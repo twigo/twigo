@@ -239,7 +239,8 @@ describe("as the page narrows", () => {
   const layout = withScreenSize(1000);
   const cards = () => {
     const wrapper =
-      screen.getAllByRole("table")[0]?.parentElement?.parentElement;
+      screen.getAllByRole("table")[0]?.parentElement?.parentElement
+        ?.parentElement;
     if (!wrapper) throw new Error("the cards' wrapper");
     return wrapper;
   };

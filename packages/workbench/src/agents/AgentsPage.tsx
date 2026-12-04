@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Bot } from "lucide-react";
 import type { McpClient, McpGrant } from "@twigo/protocol";
 import {
@@ -8,6 +8,7 @@ import {
   EmptyState,
   FullActionRow,
   StatusDot,
+  Table,
   useWidth,
 } from "@twigo/ui";
 import { useChanges, useWorkbench } from "../react";
@@ -104,7 +105,7 @@ function ClientCard({
   );
 }
 
-const ROW = "grid grid-cols-[var(--columns)] gap-x-3";
+const WRAPS = "whitespace-normal break-words";
 
 function GrantsTable({
   client,
@@ -117,9 +118,13 @@ function GrantsTable({
   const lookup = workbench.keys.lookup(null);
   const { id, label, grants } = client;
   const cells: Record<GrantColumn, (grant: McpGrant) => ReactNode> = {
-    Context: (grant) => <span className="text-strong">{grant.context}</span>,
+    Context: (grant) => (
+      <span className={cn("text-strong", WRAPS)}>{grant.context}</span>
+    ),
     Namespaces: (grant) => (
-      <span className="text-content">{namespacesCell(grant.namespaces)}</span>
+      <span className={cn("text-content", WRAPS)}>
+        {namespacesCell(grant.namespaces)}
+      </span>
     ),
     Logs: (grant) => (
       <span className="text-content">{grant.logs ? "Yes" : "No"}</span>
@@ -141,49 +146,14 @@ function GrantsTable({
     ),
   };
   return (
-    <div
-      role="table"
-      aria-label={`${label}'s grants`}
-      style={{ "--columns": template(columns) } as CSSProperties}
-    >
-      <div
-        role="row"
-        className={cn(ROW, "h-6 items-center text-xs text-support")}
-      >
-        {columns.map(({ name }) => (
-          <div
-            key={name}
-            role="columnheader"
-            className="font-semibold whitespace-nowrap"
-          >
-            {name}
-          </div>
-        ))}
-      </div>
-      {grants.map((grant) => (
-        <div
-          key={grant.context}
-          role="row"
-          className={cn(
-            ROW,
-            "items-baseline border-t border-border-subtle py-1",
-          )}
-        >
-          {columns.map(({ name, grows }) => (
-            <div
-              key={name}
-              role="cell"
-              className={cn(
-                "min-w-0",
-                grows ? "break-words" : "whitespace-nowrap",
-              )}
-            >
-              {cells[name](grant)}
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
+    <Table
+      label={`${label}'s grants`}
+      columns={columns.map(({ name }) => name)}
+      template={template(columns)}
+      rows={grants.map((grant) =>
+        columns.map(({ name }) => cells[name](grant)),
+      )}
+    />
   );
 }
 

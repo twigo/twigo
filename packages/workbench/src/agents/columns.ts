@@ -8,7 +8,7 @@ export interface Column {
   readonly grows?: boolean;
 }
 
-/** Between two columns, in px, as `gap-x-3` draws it. */
+/** Between two columns, in px, as the `pr-3` of a table's cells draws it. */
 const GAP = 12;
 
 const COLUMNS: readonly Column[] = [
@@ -54,11 +54,12 @@ export function columnsIn(room: number): readonly Column[] {
   return shown;
 }
 
-/** `grid-template-columns` for a row of `columns`: the same for every row of every card, so a column stands at one x in all of them. */
+/** `grid-template-columns` for a table of `columns`: the same for every card, so a column stands at one x in all of them. Each column but the last holds the gap its cell leaves on its right. */
 export function template(columns: readonly Column[]): string {
   return columns
-    .map(({ width, grows }) =>
-      grows ? `minmax(${String(width)}px, 1fr)` : `${String(width)}px`,
-    )
+    .map(({ width, grows }, index) => {
+      const track = width + (index < columns.length - 1 ? GAP : 0);
+      return grows ? `minmax(${String(track)}px, 1fr)` : `${String(track)}px`;
+    })
     .join(" ");
 }
