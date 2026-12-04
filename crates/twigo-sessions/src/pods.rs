@@ -2,7 +2,8 @@
 //! a workload controls by their controller reference, a Deployment's through
 //! its ReplicaSets and a CronJob's through its Jobs, read through the hub as
 //! whole objects. Logs follow them for their containers' states, and
-//! port-forwards for the pods that can be reached.
+//! port-forwards for the pods that can be reached. A read that holds no hub
+//! (`logs::once`) lists the objects itself and derives the same pods.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;

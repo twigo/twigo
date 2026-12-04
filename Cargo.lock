@@ -6393,6 +6393,7 @@ dependencies = [
  "twigo-kube",
  "twigo-log",
  "twigo-panic",
+ "twigo-policy",
 ]
 
 [[package]]
