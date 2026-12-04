@@ -1,7 +1,6 @@
 //! The MCP server: each connection of an agent is an rmcp service over its
 //! stream, whose calls read through the core's `Agent` of that client.
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,10 +26,6 @@ use crate::listen::listen;
 use crate::tools::{self, Failure};
 
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
-
-/// The most characters of an unknown tool's name that its audit line keeps,
-/// as an agent may name a tool with any text.
-const UNKNOWN_NAME: usize = 64;
 
 /// Serves the agents of the person's that connect: what the connections of
 /// one process share.
@@ -167,11 +162,8 @@ impl ServerHandler for Handler {
         let arguments = request.arguments.unwrap_or_default();
         let context_name = arguments.get("context").and_then(Value::as_str);
         let entry = tools::named(&request.name).inspect_err(|_| {
-            self.agent.refused(
-                &bounded(&request.name),
-                context_name,
-                ErrorCode::McpInvalidArgument,
-            );
+            self.agent
+                .refused(&request.name, context_name, ErrorCode::McpInvalidArgument);
         })?;
         let Some(client) = self.client else {
             self.agent
@@ -208,13 +200,4 @@ impl ServerHandler for Handler {
             Err(_) => Ok(refused(&IpcError::panicked("this call")).into()),
         }
     }
-}
-
-/// `name` where it holds at most [`UNKNOWN_NAME`] characters, else its first
-/// ones and `…`, as many as that.
-fn bounded(name: &str) -> Cow<'_, str> {
-    if name.chars().nth(UNKNOWN_NAME).is_none() {
-        return Cow::Borrowed(name);
-    }
-    Cow::Owned(name.chars().take(UNKNOWN_NAME - 1).chain(['…']).collect())
 }

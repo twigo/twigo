@@ -74,21 +74,82 @@ async fn each_call_the_server_refuses_before_the_core_is_a_line_of_the_audit_log
 }
 
 #[tokio::test]
-async fn an_unknown_tool_s_name_is_cut_to_64_characters_in_its_audit_line() {
+async fn every_text_an_agent_sends_is_cut_to_its_bound_in_its_audit_line() {
     let world = World::new().await;
     let client = world.client("long", Namespaces::All);
     let agent = world.connect(&client.to_string()).await;
-    let whole = "é".repeat(64);
+    let big = "é".repeat(1 << 19);
+    let cut = |most: usize| json!(format!("{}…", "é".repeat(most - 1)));
+    let object = json!({"context": big, "kind": big, "namespace": big, "name": big});
+    let with = |more: Value| {
+        let mut arguments = object.clone();
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        arguments
+    };
 
-    invalid(&agent, whole.clone(), json!({})).await;
-    invalid(&agent, "é".repeat(100), json!({})).await;
+    for (tool, arguments) in [
+        (
+            "list",
+            json!({"context": big, "kind": big, "namespaces": [big], "labelSelector": big, "fieldSelector": big}),
+        ),
+        ("get", with(json!({"fields": [big]}))),
+        ("describe", object.clone()),
+        ("events", object.clone()),
+        (
+            "logs",
+            with(json!({"container": big, "sinceTime": big, "filter": big})),
+        ),
+        ("schema", json!({"context": big, "kind": big, "path": big})),
+        (
+            "access",
+            json!({"context": big, "checks": [{"verb": big, "kind": big, "subresource": big, "namespace": big, "name": big}]}),
+        ),
+        (
+            "open_in_twigo",
+            with(json!({"view": "object", "namespaces": [big], "text": big, "labelSelector": big})),
+        ),
+    ] {
+        let answered = call(&agent, tool, arguments).await;
+        assert_eq!(refusal(&answered).0, "context.not-listed", "{tool}");
+    }
+    invalid(&agent, big.clone(), json!({"context": big})).await;
+    invalid(&agent, "é".repeat(64), json!({})).await;
+    let wrong = call(&agent, "list", json!({"context": big, "kind": 1})).await;
+    assert_eq!(refusal(&wrong).0, "mcp.invalid-argument");
 
-    let tools: Vec<Value> = world
-        .audited(client)
+    let lines = world.audited(client);
+    for line in &lines {
+        let written = line.to_string();
+        assert!(written.len() < 3 << 10, "{} bytes", written.len());
+    }
+    let object = json!([{"kind": cut(253), "namespace": cut(63), "name": cut(253)}]);
+    let named: Vec<Value> = lines
         .iter()
-        .map(|line| line["tool"].clone())
+        .map(|line| json!([line["tool"], line["context"], line["targets"]]))
         .collect();
-    assert_eq!(tools, [json!(whole), json!(format!("{}…", "é".repeat(63)))]);
+    assert_eq!(
+        named,
+        [
+            json!(["list", cut(253), [{"kind": cut(253), "namespace": cut(63)}]]),
+            json!(["get", cut(253), object]),
+            json!(["describe", cut(253), object]),
+            json!(["events", cut(253), object]),
+            json!(["logs", cut(253), object]),
+            json!(["schema", cut(253), [{"kind": cut(253)}]]),
+            json!([
+                "access",
+                cut(253),
+                [{"verb": cut(64), "kind": cut(253), "subresource": cut(64), "namespace": cut(63), "name": cut(253)}],
+            ]),
+            json!(["open_in_twigo", cut(253), object]),
+            json!([cut(64), cut(253), null]),
+            json!(["é".repeat(64), null, null]),
+            json!(["list", cut(253), null]),
+        ]
+    );
 }
 
 #[tokio::test]

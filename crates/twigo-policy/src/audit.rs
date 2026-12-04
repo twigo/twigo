@@ -16,10 +16,11 @@
 //! that the policy refused before anything was sent, and each MCP client
 //! the person made or forgot and each grant they gave it or withdrew.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use twigo_ipc::{
     BlockReason, Blocked, ContextAccess, ErrorCode, Friction, IpcError, Mode, ModeSource,
     Namespaces, RequestClass,
@@ -273,7 +274,8 @@ impl From<&Refused> for Why<'_> {
 
 /// A call of an MCP client's, as an `mcp` line names it: what it asked of
 /// what and where, never a filter, a selector, a field or anything it
-/// answered.
+/// answered. Each text its agent sent is cut to its bound, as an agent may
+/// send any text.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpCall<'a> {
@@ -286,9 +288,13 @@ pub struct McpCall<'a> {
     pub label: Option<&'a str>,
     /// The agent's connection to Twigo's MCP server, which its calls share.
     pub session: u64,
+    #[serde(serialize_with = "cut::<WORD, _>")]
     pub tool: &'a str,
     /// None for a call on no context.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<NAME, _>"
+    )]
     pub context: Option<&'a str>,
     /// The cluster the context reached; none where the call reached none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -307,16 +313,72 @@ pub struct McpCall<'a> {
 /// its `access` check asks of it.
 #[derive(Debug, Serialize)]
 pub struct McpTarget<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<WORD, _>"
+    )]
     pub verb: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<NAME, _>"
+    )]
     pub kind: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<WORD, _>"
+    )]
     pub subresource: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<NAMESPACE, _>"
+    )]
     pub namespace: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<NAME, _>"
+    )]
     pub name: Option<&'a str>,
+}
+
+/// The most characters an `mcp` line keeps of a word an agent sends: a
+/// tool's name, a verb or a subresource.
+const WORD: usize = 64;
+
+/// The most characters an `mcp` line keeps of a name an agent sends: an
+/// object's, as Kubernetes bounds most names, a DNS subdomain
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/util/validation/validation.go#L190-L191)),
+/// a kind's, whose plural and group a custom resource's definition joins in
+/// such a name
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go#L78-L81)),
+/// and a context's, which nothing bounds.
+const NAME: usize = 253;
+
+/// The most characters an `mcp` line keeps of a namespace an agent sends,
+/// as Kubernetes bounds a namespace's name, a DNS label
+/// ([generic.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/api/validation/generic.go#L66-L69)).
+const NAMESPACE: usize = 63;
+
+/// `text` where it holds at most `MOST` characters, else its first ones and
+/// `…`, as many as that.
+fn bounded<const MOST: usize>(text: &str) -> Cow<'_, str> {
+    if text.chars().nth(MOST).is_none() {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.chars().take(MOST - 1).chain(['…']).collect())
+}
+
+fn cut<const MOST: usize, S: Serializer>(text: &&str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&bounded::<MOST>(text))
+}
+
+fn cut_some<const MOST: usize, S: Serializer>(
+    text: &Option<&str>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match text {
+        Some(text) => serializer.serialize_some(&*bounded::<MOST>(text)),
+        None => serializer.serialize_none(),
+    }
 }
 
 /// How an MCP client's call ended.
