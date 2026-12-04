@@ -61,6 +61,29 @@ test("a trigger that shows its choice is named by what it sets, then the choice,
   expect(screen.getByRole("button", { name: "Rows by health" })).toBeTruthy();
 });
 
+test.each([
+  ["context menu", openContextMenu],
+  ["dropdown", openDropdown],
+])(
+  "an item of a %s is named by its label, and its keys are a shortcut that aria-keyshortcuts says",
+  (_, open) => {
+    open([
+      [
+        action("Delete", { keys: "⌘⌫", shortcut: "Meta+Backspace" }),
+        action("Rename"),
+      ],
+    ]);
+    const item = screen.getByRole("menuitem", { name: "Delete" });
+    expect(item.textContent).toBe("Delete⌘⌫");
+    expect(item.getAttribute("aria-keyshortcuts")).toBe("Meta+Backspace");
+    expect(
+      screen
+        .getByRole("menuitem", { name: "Rename" })
+        .hasAttribute("aria-keyshortcuts"),
+    ).toBe(false);
+  },
+);
+
 test("a bar's button is named by its label, and its keys are a shortcut that aria-keyshortcuts says", () => {
   render(
     <ActionBar

@@ -189,7 +189,7 @@ test("a row draws what its provider says: icon or tile, matches, description, st
       id: "space",
       label: "prod-eu",
       tile: { name: "prod-eu", color: "red" },
-      keybinding: "⌘1",
+      keybinding: { label: "⌘1", shortcut: "Meta+1" },
       group: "Open spaces",
     },
   ]);
@@ -561,6 +561,31 @@ test("the footer says Close while the rows of the opening come, and Select, not 
     "pay",
     expect.anything(),
     { side: false },
+  );
+});
+
+test("a row's keys are a shortcut that aria-keyshortcuts says, and no part of its name", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const { registered } = provider("!", [
+    {
+      id: "space",
+      label: "prod-eu",
+      keybinding: { label: "⌘1", shortcut: "Meta+1" },
+    },
+    {
+      id: "chord",
+      label: "Keyboard Shortcuts",
+      keybinding: { label: "⌘K ⌘S", shortcut: undefined },
+    },
+  ]);
+  workbench.quickAccess.register(registered);
+  await opened(workbench, "!");
+
+  const space = rowOf("prod-eu");
+  expect(space.textContent).toBe("prod-eu⌘1");
+  expect(space.getAttribute("aria-keyshortcuts")).toBe("Meta+1");
+  expect(rowOf("Keyboard Shortcuts").hasAttribute("aria-keyshortcuts")).toBe(
+    false,
   );
 });
 

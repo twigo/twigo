@@ -95,6 +95,22 @@ test("a countdown says the seconds left and its Cancel runs", () => {
   vi.useRealTimers();
 });
 
+test("a countdown's button is named by its label, and its keys are a shortcut that aria-keyshortcuts says", () => {
+  render(
+    <CountdownToast
+      icon={Trash2}
+      message="Deleting pod web-1"
+      detail={() => "dev · sends in 5 s"}
+      until={Date.now() + 5000}
+      seconds={5}
+      action={{ label: "Cancel", keys: "⌘Z", shortcut: "Meta+Z", run: vi.fn() }}
+    />,
+  );
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(cancel.textContent).toBe("Cancel⌘Z");
+  expect(cancel.getAttribute("aria-keyshortcuts")).toBe("Meta+Z");
+});
+
 test("a countdown's toast cannot be swiped away, and dismissing it cancels it", async () => {
   vi.useFakeTimers();
   render(<Toaster />);

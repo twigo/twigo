@@ -466,6 +466,7 @@ function Row({
       id={id}
       cursor={cursor}
       aria-disabled={item.disabled}
+      aria-keyshortcuts={item.keybinding?.shortcut}
       aria-selected={many ? on : cursor}
       onPointerMove={onPoint}
       onClick={(event) => {
@@ -536,7 +537,7 @@ function Row({
             {item.kind}
           </span>
         )}
-        {item.keybinding && <Kbd>{item.keybinding}</Kbd>}
+        {item.keybinding && <Kbd aria-hidden>{item.keybinding.label}</Kbd>}
       </span>
     </QuickInputOption>
   );

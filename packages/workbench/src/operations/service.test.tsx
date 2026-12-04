@@ -430,6 +430,40 @@ test("an action's undo is offered in its space while it lasts, and a later actio
   await expect(operations.undo("dev")).resolves.toEqual({ state: "cancelled" });
 });
 
+test("the button of a countdown's toast and of an undo's says the keys of its binding, as the keycap prints them and as aria-keyshortcuts says them", async () => {
+  const countdown = vi
+    .spyOn(notify, "countdown")
+    .mockReturnValue({ dismiss: vi.fn() });
+  const undoable = vi
+    .spyOn(notify, "undoable")
+    .mockReturnValue({ dismiss: vi.fn() });
+  const counting = await started(plan({ kind: "countdown", seconds: 5 }), []);
+  expect(countdown.mock.calls[0]?.[0].action).toMatchObject({
+    label: "Cancel",
+    keys: "⌘Z",
+    shortcut: "Meta+Z",
+  });
+  act(() => {
+    counting.workbench.operations.cancelCountdown();
+  });
+  await counting.outcome;
+
+  const done = await started(plan({ kind: "atOnce" }), [
+    {
+      state: "done",
+      text: "Deleted pod web-1",
+      undoUntil: Date.now() + 30_000,
+    },
+  ]);
+  await act(() => vi.advanceTimersByTimeAsync(20));
+  await done.outcome;
+  expect(undoable.mock.calls[0]?.[0].action).toMatchObject({
+    label: "Undo",
+    keys: "⌘Z",
+    shortcut: "Meta+Z",
+  });
+});
+
 test("an undo nobody takes lasts its 30 s", async () => {
   vi.spyOn(notify, "undoable").mockReturnValue({ dismiss: vi.fn() });
   const until = Date.now() + 30_000;

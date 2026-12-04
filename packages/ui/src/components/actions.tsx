@@ -72,7 +72,8 @@ function lockTone(action: Action): string | undefined {
 /**
  * A menu item's icon, label and keys, and under the label why it cannot run
  * or what its lock will answer. An item that says why stays opaque, so that
- * the reason reads, and fades only its own parts.
+ * the reason reads, and fades only its own parts. The keys are a shortcut,
+ * not part of the item's name: the item says them in `aria-keyshortcuts`.
  */
 function ItemBody({ action }: { action: Action }) {
   const Icon = action.icon;
@@ -102,6 +103,7 @@ function ItemBody({ action }: { action: Action }) {
       </span>
       {action.keys && (
         <span
+          aria-hidden
           className={cn("pl-4 text-2xs text-support", faded && "opacity-50")}
         >
           {action.keys}
@@ -209,6 +211,7 @@ export function ActionContextMenu({
               <ContextMenuItem
                 key={action.id}
                 disabled={action.disabled}
+                aria-keyshortcuts={action.shortcut}
                 variant={action.danger ? "destructive" : "default"}
                 className={cn(action.reason !== undefined && SAYS_WHY)}
                 onSelect={() => {
@@ -291,6 +294,7 @@ export function ActionDropdown({
               <DropdownMenuItem
                 key={action.id}
                 disabled={action.disabled}
+                aria-keyshortcuts={action.shortcut}
                 variant={action.danger ? "destructive" : "default"}
                 className={cn(action.reason !== undefined && SAYS_WHY)}
                 onSelect={(event) => {

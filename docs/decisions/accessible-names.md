@@ -5,7 +5,8 @@ Decided 2026-12-04, in the smoke findings pass after P14.
 ## Decision
 
 - A control that shows its name as text takes its name from that text, with no `aria-label` on it.
-  A keycap it shows beside the name is a shortcut, not part of the name: it is `aria-hidden` (`Kbd`), and the control says the key in `aria-keyshortcuts`, in ARIA's syntax (`Meta+K`), where the code knows it as a single press (`Keybindings.shortcut`, `Action.shortcut`).
+  A keycap it shows beside the name is a shortcut, not part of the name: it is `aria-hidden` (`Kbd`), and the control says the key in `aria-keyshortcuts`, in ARIA's syntax (`Meta+K`), where the code knows it as a single press, taken from the same binding that prints the keycap (`Keybindings.keysOf`, `Action.shortcut`).
+  A keycap that sits in no control's name is text a screen reader reads: a hint's keys before its words (`KeyHints`, the footer of quick access's keys), the key that focuses a field (`SearchField`) and the keys in a tooltip.
 - A control that shows a picture of its name, an icon alone or a space's initials in the rail, shows it as `role="img"` named by what it stands for, and the control takes its name from that content.
 - A menu that shows its choice is named by what it sets, then what it shows: `Rows by health: Failing 3`.
   `ActionDropdown` builds that from its `label` and its `choice`, which is the text the trigger draws.
