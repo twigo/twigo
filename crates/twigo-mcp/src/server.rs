@@ -158,7 +158,10 @@ impl ServerHandler for Handler {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let entry = tools::named(&request.name)?;
+        let entry = tools::named(&request.name).inspect_err(|_| {
+            self.agent
+                .refused(&request.name, ErrorCode::McpInvalidArgument);
+        })?;
         let Some(client) = self.client else {
             self.agent
                 .refused(&request.name, ErrorCode::McpNotConnected);
@@ -174,11 +177,14 @@ impl ServerHandler for Handler {
         }
         let arguments = request.arguments.unwrap_or_default();
         let called = contain("mcp call", entry.call(&self.agent, &arguments));
+        // The call is polled first, so a cancel that arrived before it began
+        // still finds its audit line, which the dropped call writes.
         let called = tokio::select! {
+            biased;
+            called = called => called,
             () = context.ct.cancelled() => {
                 return Err(McpError::internal_error("the agent cancelled this call", None));
             }
-            called = called => called,
         };
         match called {
             Ok(Ok(value)) => Ok(CallToolResult::structured(value).into()),

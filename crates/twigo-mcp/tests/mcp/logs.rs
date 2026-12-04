@@ -1,10 +1,8 @@
-use std::time::Duration;
-
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 use twigo_ipc::Namespaces;
 
-use crate::world::{World, call, data, refusal, text};
+use crate::world::{World, call, data, refusal, text, until};
 
 const CAP: usize = 40_000;
 const CASES: &str = include_str!("../../../twigo-sessions/tests/cases/log-cases.json");
@@ -95,14 +93,6 @@ async fn logs_are_read_once_where_the_grant_reads_logs_and_the_cap_drops_the_old
         .map(|entry| entry["at"].as_str().unwrap())
         .collect();
     assert!(times.is_sorted());
-}
-
-async fn until(what: &str, done: impl Fn() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !done() {
-        assert!(tokio::time::Instant::now() < deadline, "{what}");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
 }
 
 #[tokio::test]
