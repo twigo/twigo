@@ -1,7 +1,13 @@
 //! Who is asking (ARCHITECTURE 6.4), which the layer knows from the clients
 //! the request came through.
 
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
+
+use crate::hex::{self, NotHex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Actor {
@@ -10,14 +16,57 @@ pub enum Actor {
     Ui,
     /// A terminal, reading Secrets as the user's own shell does.
     Terminal,
+    /// An agent that `twigo mcp --client <id>` connects for the client of
+    /// that id.
+    Mcp(ClientId),
+}
+
+/// An MCP client as Twigo made it for a person, whose launch command
+/// carries its text: 32 lowercase hexadecimal digits of 128 random bits.
+/// Any process of the person's that presents it is that client.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ClientId([u8; 16]);
+
+impl fmt::Display for ClientId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&hex::encode(&self.0))
+    }
+}
+
+impl fmt::Debug for ClientId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ClientId({self})")
+    }
+}
+
+impl FromStr for ClientId {
+    type Err = NotHex;
+
+    fn from_str(text: &str) -> Result<Self, NotHex> {
+        hex::decode(text).map(Self)
+    }
+}
+
+impl Serialize for ClientId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ClientId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
 }
 
 impl Actor {
-    /// As the audit log names it.
+    /// As the audit log and the User-Agent name it.
     pub fn name(self) -> &'static str {
         match self {
             Actor::Ui => "ui",
             Actor::Terminal => "terminal",
+            Actor::Mcp(_) => "mcp",
         }
     }
 
@@ -44,10 +93,32 @@ impl Actor {
             (Forward, Mode::ReadOnly) if allow_port_forward => Ok(()),
             (Write | Exec, Mode::Guarded) => match self {
                 Actor::Ui => Ok(()),
-                Actor::Terminal if approved() => Ok(()),
-                Actor::Terminal => Err(BlockReason::NoApproval),
+                Actor::Terminal | Actor::Mcp(_) if approved() => Ok(()),
+                Actor::Terminal | Actor::Mcp(_) => Err(BlockReason::NoApproval),
             },
             (_, Mode::ReadOnly) => Err(BlockReason::Mode),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_s_id_reads_back_from_its_text_and_from_no_other() {
+        let text = "0123456789abcdef0011223344556677";
+        let id: ClientId = text.parse().unwrap();
+        assert_eq!(id.to_string(), text);
+        for other in [
+            "0123456789ABCDEF0011223344556677",
+            "0123456789abcdef001122334455667",
+            "0123456789abcdef00112233445566778",
+            "0123456789abcdef001122334455667g",
+            "+123456789abcdef0011223344556677",
+            "",
+        ] {
+            assert!(other.parse::<ClientId>().is_err(), "{other}");
         }
     }
 }

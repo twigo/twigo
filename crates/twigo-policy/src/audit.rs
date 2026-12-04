@@ -23,7 +23,7 @@ use twigo_ipc::{
 };
 use twigo_log::{Failure, Limits, Rotating, problems};
 
-use crate::{Actor, Attributes, Change, Refused};
+use crate::{Actor, Attributes, Change, ClientId, Refused};
 
 /// The size past which the log moves aside, and how many logs that moved
 /// aside stay.
@@ -52,6 +52,9 @@ pub(crate) enum Entry<'a> {
     Request {
         context: &'a str,
         actor: &'a str,
+        /// The MCP client whose agent asked, none for another actor.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        client: Option<ClientId>,
         verb: &'a str,
         target: &'a str,
         class: RequestClass,
@@ -313,14 +316,19 @@ impl Audit {
         let logged = match (actor, attributes.class) {
             (_, RequestClass::Read) => false,
             (Actor::Ui, class) => class == RequestClass::Write,
-            _ => true,
+            (Actor::Terminal | Actor::Mcp(_), _) => true,
         };
         if !logged {
             return;
         }
+        let client = match actor {
+            Actor::Mcp(client) => Some(client),
+            Actor::Ui | Actor::Terminal => None,
+        };
         self.record(&Entry::Request {
             context,
             actor: actor.name(),
+            client,
             verb: &attributes.verb,
             target: &attributes.target(),
             class: attributes.class,

@@ -337,7 +337,7 @@ fn unasked(policy: &Policy, actor: Actor, risk: &Risk) -> bool {
     };
     let refused = match actor {
         Actor::Ui => policy.blocked("kind-a", &attributes, actor).is_some(),
-        Actor::Terminal => policy.authorize("kind-a", &attributes, actor).is_err(),
+        Actor::Terminal | Actor::Mcp(_) => policy.authorize("kind-a", &attributes, actor).is_err(),
     };
     if refused {
         return false;

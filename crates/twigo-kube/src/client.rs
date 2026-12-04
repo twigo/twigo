@@ -239,7 +239,7 @@ where
 fn party(actor: Actor) -> Party {
     match actor {
         Actor::Ui => Party::Ui,
-        _ => Party::Other,
+        Actor::Terminal | Actor::Mcp(_) => Party::Other,
     }
 }
 

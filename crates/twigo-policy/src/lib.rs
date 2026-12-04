@@ -12,18 +12,20 @@ mod connection;
 mod file;
 pub mod friction;
 mod gate;
+mod hex;
 mod policy;
 mod private;
 mod protection;
 mod served;
 
-pub use actor::Actor;
+pub use actor::{Actor, ClientId};
 pub use approval::Approval;
 pub use attributes::Attributes;
 pub use audit::{Asked, Audit, Confirmed};
 pub use connection::Connection;
 pub use file::PolicyFile;
 pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked};
+pub use hex::NotHex;
 pub use policy::{
     Beneath, Change, Ended, LASTING, Metadata, NotMade, Outlived, PlannedChange, Policy, Refused,
     StartOver, Steward, TypeLock, UNLOCK,
