@@ -76,10 +76,6 @@ impl Core {
         }
     }
 
-    /// Where the person is told that `client` asked for `context`, on which
-    /// it has no grant: nothing tells them yet.
-    fn notice_no_grant(&self, _client: ClientId, _context: &str) {}
-
     /// The MCP client's clients of `context`, over the context's
     /// connections: refused at once where a person would first have to
     /// trust its credential plugin, as a request of theirs is refused where
@@ -603,7 +599,7 @@ impl Agent {
         let access = self.core.policy.access(context);
         noted.mode = Some(access.mode);
         let no_grant = || {
-            self.core.notice_no_grant(self.client, context);
+            self.core.agent_asked(self.client, context);
             no_grant(context, &access, verb, target)
         };
         let Some(grant) = client.contexts().get(context).cloned() else {
