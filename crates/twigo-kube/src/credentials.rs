@@ -27,9 +27,15 @@ pub enum Provider {
 }
 
 impl Provider {
-    pub(crate) async fn credential(&self) -> Result<std::sync::Arc<Credential>, tower::BoxError> {
+    /// Its credential, for a request that may wait for a person to sign in
+    /// where `waits` says so ([`Source::credential_now`]).
+    pub(crate) async fn credential(
+        &self,
+        waits: bool,
+    ) -> Result<std::sync::Arc<Credential>, tower::BoxError> {
         Ok(match self {
-            Provider::Exec(source) => source.credential().await?,
+            Provider::Exec(source) if waits => source.credential().await?,
+            Provider::Exec(source) => source.credential_now().await?,
             Provider::Oidc(oidc) => oidc.credential().await?,
         })
     }

@@ -355,6 +355,34 @@ async fn a_request_the_gate_stops_runs_no_plugin() {
 }
 
 #[tokio::test]
+async fn an_agent_s_request_never_waits_for_a_sign_in() {
+    let server = Server::start().await;
+    let plugin = Plugin::new();
+    plugin.prints(serde_json::json!({"token": "t"}));
+    server.accept_token("t");
+    let policy = twigo_policy::Policy::open();
+    let steward = twigo_policy::Steward::of(&policy);
+    let clients = gated_clients(&server, plugin.exec(), policy.gate("c", Actor::Ui));
+    let client = steward.make_client("agent").unwrap();
+    let all = twigo_ipc::Namespaces::All;
+    let digest = clients.cluster().digest();
+    steward.give(client, "c", digest, all, false).unwrap();
+    let agent = clients.actor(Actor::Mcp(client));
+    let unsigned = tokio::time::timeout(std::time::Duration::from_secs(1), get(&agent))
+        .await
+        .expect("the request does not wait")
+        .unwrap_err();
+    assert_eq!(
+        twigo_kube::errors::request(&unsigned).code,
+        twigo_ipc::ErrorCode::CredentialsSignInNeeded
+    );
+    assert_eq!(plugin.runs(), 0);
+    assert_eq!(get(&clients).await.unwrap(), "ok");
+    assert_eq!(get(&agent).await.unwrap(), "ok");
+    assert_eq!(plugin.runs(), 1);
+}
+
+#[tokio::test]
 async fn a_rejected_token_gets_one_new_run_and_one_retry() {
     let server = Server::start().await;
     let plugin = Plugin::new();

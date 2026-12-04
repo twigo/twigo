@@ -27,6 +27,7 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "credentials.oidc-config": "invalidInput",
   "credentials.oidc-refresh": "unauthorized",
   "credentials.unusable": "unauthorized",
+  "credentials.sign-in-needed": "unauthorized",
   "kubeconfig.unreadable": "invalidInput",
   "kubeconfig.unparsable": "invalidInput",
   "kubeconfig.unmergeable": "invalidInput",

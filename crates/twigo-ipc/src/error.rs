@@ -169,6 +169,9 @@ error_codes! {
     CredentialsOidcConfig = "credentials.oidc-config", InvalidInput;
     CredentialsOidcRefresh = "credentials.oidc-refresh", Unauthorized;
     CredentialsUnusable = "credentials.unusable", Unauthorized;
+    /// The context's plugin keeps no credential and may ask the person to
+    /// sign in, which an agent's request never waits for.
+    CredentialsSignInNeeded = "credentials.sign-in-needed", Unauthorized;
 
     // The kubeconfig files.
     KubeconfigUnreadable = "kubeconfig.unreadable", InvalidInput;

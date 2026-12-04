@@ -170,6 +170,10 @@ pub enum CredentialError {
     /// person to sign in again.
     #[error("sign in again: {0}")]
     SignInFailed(RunError),
+    /// The plugin keeps no credential and may ask the person to sign in,
+    /// which a request that never waits for a person does not start.
+    #[error("sign in first: an agent's request never waits for the person to sign in")]
+    SignInNeeded,
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -275,6 +279,24 @@ impl Source {
                     }
                 }
             }
+        }
+    }
+
+    /// [`Source::credential`] for a request that never waits for a person:
+    /// of a plugin that may ask them to sign in only the credential it keeps,
+    /// else [`CredentialError::SignInNeeded`] at once, with no run started
+    /// and the status as it was.
+    pub async fn credential_now(self: &Arc<Self>) -> Result<Arc<Credential>, CredentialError> {
+        if !self.signs_in() {
+            return self.credential().await;
+        }
+        let state = self.state();
+        let kept = state
+            .kept_until
+            .is_none_or(|until| Timestamp::now() < until);
+        match state.credential.as_ref().filter(|_| kept) {
+            Some(credential) => Ok(Arc::clone(credential)),
+            None => Err(CredentialError::SignInNeeded),
         }
     }
 

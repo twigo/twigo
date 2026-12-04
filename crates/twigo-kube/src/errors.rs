@@ -26,8 +26,11 @@ pub fn request(error: &kube::Error) -> IpcError {
         kube::Error::Api(status) => return Said::from(&**status).refused(),
         kube::Error::Auth(_) => (ErrorCode::CredentialsUnusable, error.to_string()),
         kube::Error::Service(inner) if let Some(error) = find::<CredentialError>(&**inner) => {
-            let (CredentialError::Run(run) | CredentialError::SignInFailed(run)) = error;
-            (plugin_code(run), error.to_string())
+            let code = match error {
+                CredentialError::Run(run) | CredentialError::SignInFailed(run) => plugin_code(run),
+                CredentialError::SignInNeeded => ErrorCode::CredentialsSignInNeeded,
+            };
+            (code, error.to_string())
         }
         kube::Error::Service(inner) if find::<OidcError>(&**inner).is_some() => {
             (ErrorCode::CredentialsOidcRefresh, error.to_string())

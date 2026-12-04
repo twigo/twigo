@@ -23,15 +23,21 @@ use crate::credentials::{Credential, Provider};
 pub struct AuthLayer {
     provider: Provider,
     identity: Arc<Identity>,
+    /// Whether a request may wait for the person to sign in.
+    waits: bool,
 }
 
 impl AuthLayer {
-    pub fn new(provider: Provider, identity: Arc<Identity>) -> Self {
-        Self { provider, identity }
+    pub fn new(provider: Provider, identity: Arc<Identity>, waits: bool) -> Self {
+        Self {
+            provider,
+            identity,
+            waits,
+        }
     }
 
     async fn authorize<B>(&self, request: &mut Request<B>) -> Result<Arc<Credential>, BoxError> {
-        let credential = self.provider.credential().await?;
+        let credential = self.provider.credential(self.waits).await?;
         if let Some(token) = &credential.token {
             let mut value = HeaderValue::try_from(format!("Bearer {}", token.expose_secret()))?;
             value.set_sensitive(true);

@@ -218,11 +218,10 @@ where
             .layer(gate.layer())
             .layer(config.base_uri_layer())
             .option_layer(self.auth.as_ref())
-            .option_layer(
-                self.provider
-                    .as_ref()
-                    .map(|provider| AuthLayer::new(provider.clone(), Arc::clone(&self.identity))),
-            )
+            .option_layer(self.provider.as_ref().map(|provider| {
+                let identity = Arc::clone(&self.identity);
+                AuthLayer::new(provider.clone(), identity, waits(gate.actor()))
+            }))
             .layer(self.headers.clone())
             .layer(UserAgentLayer::of(gate.actor()));
         let api = outer
@@ -245,6 +244,15 @@ fn party(actor: Actor) -> Party {
     match actor {
         Actor::Ui => Party::Ui,
         Actor::Terminal | Actor::Mcp(_) => Party::Other,
+    }
+}
+
+/// Whether the actor's requests may wait for the person to sign in: an
+/// agent's never do, so a call of its never waits for a person.
+fn waits(actor: Actor) -> bool {
+    match actor {
+        Actor::Ui | Actor::Terminal => true,
+        Actor::Mcp(_) => false,
     }
 }
 
