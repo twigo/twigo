@@ -144,8 +144,9 @@ impl Grant {
 
     /// Whether it lets an agent read or dry-run `attributes` on the cluster
     /// it names: in a namespace it reads, or what is in none where it reads
-    /// all, but for discovery, the server's version and its OpenAPI, which
-    /// every grant reads; a pod's logs only where it says so.
+    /// all, but for discovery, the server's version, its OpenAPI and the
+    /// reviews of the person's own access, which every grant reads; a pod's
+    /// logs only where it says so.
     pub fn covers(&self, attributes: &Attributes) -> bool {
         let reads_logs = attributes.subresource.as_deref() == Some("log");
         let scoped = match (&attributes.namespace, &attributes.resource) {
@@ -153,11 +154,28 @@ impl Grant {
                 Namespaces::All => true,
                 Namespaces::Only(namespaces) => namespaces.contains(namespace),
             },
+            (None, Some(_)) if reviews_own_access(&attributes.path) => true,
             (None, Some(_)) => self.namespaces == Namespaces::All,
             (None, None) => describes_the_api(&attributes.path),
         };
         scoped && (self.logs || !reads_logs)
     }
+}
+
+/// Whether `path` asks what the credential the request carries may do,
+/// which creates nothing and tells of nobody else.
+fn reviews_own_access(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    matches!(
+        parts.as_slice(),
+        [
+            "",
+            "apis",
+            "authorization.k8s.io",
+            _,
+            "selfsubjectaccessreviews" | "selfsubjectrulesreviews"
+        ]
+    )
 }
 
 /// Whether `path` reads what every grant on a context lets an agent read:
