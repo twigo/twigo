@@ -136,7 +136,7 @@ where
                             request: std::mem::take(line),
                         }));
                     }
-                    said.heard(&head, line);
+                    said.heard(&head, line, true);
                     to_server.write_all(line).await.map_err(ShimError::Io)?;
                     line.clear();
                 }

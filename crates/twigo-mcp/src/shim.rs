@@ -235,13 +235,12 @@ async fn within_grace(passing: impl Future<Output = Result<(), Stop>>) -> Result
 /// agent has.
 async fn greet(
     hello: &str,
-    said: &mut Said,
+    said: &Said,
     to_app: &mut OwnedWriteHalf,
     from_app: &mut BufReader<OwnedReadHalf>,
 ) -> Result<(), Stop> {
     to_app.write_all(hello.as_bytes()).await?;
-    if let Some(initialize) = &mut said.initialize {
-        initialize.answered = true;
+    if let Some(initialize) = &said.initialize {
         to_app.write_all(initialize.line()).await?;
         if from_app.read_until(b'\n', &mut Vec::new()).await? == 0 {
             return Err(Stop::Gone);
@@ -357,6 +356,47 @@ mod tests {
             reach(&path, user()).await,
             Err(ShimError::Connect(_))
         ));
+    }
+
+    const INITIALIZE: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n";
+    const PING: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
+
+    #[tokio::test]
+    async fn an_app_gone_before_the_preamble_leaves_the_agent_one_answer_to_its_initialize() {
+        let home = home();
+        let path = home.path().join("mcp.sock");
+        let mut said = Said::default();
+        let mut line = Vec::new();
+        let mut output = Vec::new();
+
+        let mut input = BufReader::new(INITIALIZE);
+        let handover = away::answer(&path, user(), &mut said, &mut input, &mut line, &mut output)
+            .await
+            .unwrap();
+        assert!(handover.is_none());
+
+        let (stream, peer) = UnixStream::pair().unwrap();
+        drop(peer);
+        let gone = Handover {
+            stream,
+            request: PING.to_vec(),
+        };
+        let mut input = BufReader::new(&b""[..]);
+        let ended = join("{}\n", gone, &mut said, &mut input, &mut line, &mut output)
+            .await
+            .unwrap();
+        assert!(matches!(ended, Ended::App));
+
+        away::answer(&path, user(), &mut said, &mut input, &mut line, &mut output)
+            .await
+            .unwrap();
+        let answered: Vec<serde_json::Value> = output
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_slice(line).unwrap())
+            .collect();
+        let ids: Vec<_> = answered.iter().map(|answer| answer["id"].clone()).collect();
+        assert_eq!(ids, [1, 2]);
     }
 
     #[tokio::test]

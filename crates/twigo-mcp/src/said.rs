@@ -59,8 +59,9 @@ impl Initialize {
 
 impl Said {
     /// Keeps the handshake of the agent's line, which a later server hears
-    /// again; whether it was one.
-    pub(crate) fn heard(&mut self, head: &Head, line: &[u8]) -> bool {
+    /// again; whether it was one. `answered` says that the agent has its
+    /// answer to an `initialize`, as the shim's own server gives it.
+    pub(crate) fn heard(&mut self, head: &Head, line: &[u8], answered: bool) -> bool {
         match (head.method.as_deref(), &head.id) {
             (Some("initialize"), Some(id)) => {
                 self.initialize = Some(Initialize {
@@ -68,7 +69,7 @@ impl Said {
                         id: id.clone(),
                         line: line.to_vec(),
                     },
-                    answered: false,
+                    answered,
                 });
                 true
             }
@@ -85,7 +86,7 @@ impl Said {
     /// cancels it.
     pub(crate) fn sent(&mut self, line: &[u8]) {
         let head = Head::of(line);
-        if self.heard(&head, line) {
+        if self.heard(&head, line, false) {
             return;
         }
         match (head.method.as_deref(), head.id) {
