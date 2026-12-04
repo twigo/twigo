@@ -64,7 +64,7 @@ use twigo_kube::kubeconfig;
 use twigo_kube::openapi;
 use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
-use twigo_policy::{Audit, Change, Policy, Protection};
+use twigo_policy::{Audit, Change, Grants, Policy, Protection};
 use twigo_sessions::logs::Session;
 
 use actions::undo::Undos;
@@ -209,6 +209,7 @@ impl Core {
             PolicyFile::read(policy_file),
             catalog.metadata(),
             Protection::read(&data.join("protection.json")),
+            Grants::read(&data.join("grants.json")),
             Audit::open(&data.join("audit.jsonl")),
         );
         let steward = Arc::new(steward);

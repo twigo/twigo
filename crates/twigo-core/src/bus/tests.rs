@@ -14,7 +14,7 @@ use twigo_kube::client::{Clients, Options};
 use twigo_log::problems;
 use twigo_policy::friction::Risk;
 use twigo_policy::{
-    Actor, Attributes, Audit, Connection, Metadata, Policy, PolicyFile, Protection,
+    Actor, Attributes, Audit, Connection, Grants, Metadata, Policy, PolicyFile, Protection,
 };
 
 use super::{
@@ -161,6 +161,7 @@ impl Kit {
                 move |context| (context == "kind-a").then(|| *listed.lock().unwrap())
             },
             Protection::read(&dir.path().join("protection.json")),
+            Grants::default(),
             Audit::open(&dir.path().join("audit.jsonl")),
         );
         policy

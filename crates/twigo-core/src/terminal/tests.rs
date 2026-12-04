@@ -10,7 +10,7 @@ use twigo_ipc::{
     KubeconfigOfferAnswer, KubeconfigOfferEvent, Mode, NewTerminal, OpenShell, ProxyWhy, ShellAck,
     ShellEnd, ShellEvent, ShellInput, ShellMessage, ShellResize, SubscriptionId, TerminalKind,
 };
-use twigo_policy::{Audit, Choices, Connection, Metadata, Policy, PolicyFile, Protection};
+use twigo_policy::{Audit, Choices, Connection, Grants, Metadata, Policy, PolicyFile, Protection};
 
 use super::kind;
 use crate::testing::TestCore;
@@ -286,6 +286,7 @@ fn a_terminal_goes_through_the_proxy_where_the_policy_file_or_the_mode_says() {
             })
         },
         local,
+        Grants::default(),
         Audit::off(),
     );
     let proxied = |why| TerminalKind::Proxy { why };

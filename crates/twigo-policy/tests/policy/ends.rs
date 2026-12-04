@@ -7,7 +7,8 @@ use std::task::{Context, Poll, Waker};
 use tokio::sync::watch;
 use twigo_ipc::{Environment, Mode};
 use twigo_policy::{
-    Actor, Attributes, Audit, Choices, Connection, Ended, Metadata, Policy, PolicyFile, Protection,
+    Actor, Attributes, Audit, Choices, Connection, Ended, Grants, Metadata, Policy, PolicyFile,
+    Protection,
 };
 
 const BUILT_FOR: Connection = Connection::new(1);
@@ -47,6 +48,7 @@ impl Catalog {
                 PolicyFile::default(),
                 move |context| listed.lock().unwrap().get(context).copied(),
                 local,
+                Grants::default(),
                 Audit::off(),
             )
             .0

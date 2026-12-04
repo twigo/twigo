@@ -12,8 +12,8 @@ use jiff::{SignedDuration, Timestamp};
 use tower::{ServiceBuilder, ServiceExt};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
 use twigo_policy::{
-    Actor, Approval, Attributes, Audit, ClientId, Connection, Gate, Metadata, Policy, PolicyFile,
-    Protection, Server, Steward,
+    Actor, Approval, Attributes, Audit, ClientId, Connection, Gate, Grants, Metadata, Policy,
+    PolicyFile, Protection, Server, Steward,
 };
 
 const PODS: &str = "/api/v1/namespaces/a/pods";
@@ -25,7 +25,7 @@ const TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1";
 const METADATA: &str = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Answer {
+pub(crate) enum Answer {
     Pass,
     Block,
 }
@@ -916,6 +916,7 @@ fn unmarked() -> std::sync::Arc<Policy> {
         PolicyFile::default(),
         |_| Some(Metadata::default()),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     )
     .0
@@ -934,7 +935,10 @@ fn every_row_has_its_class_and_each_mode_its_answer() {
     }
 }
 
-async fn through(gate: &Gate, request: Request<()>) -> (Answer, usize, Option<BlockReason>) {
+pub(crate) async fn through(
+    gate: &Gate,
+    request: Request<()>,
+) -> (Answer, usize, Option<BlockReason>) {
     let reached = Arc::new(Mutex::new(0));
     let server = {
         let reached = Arc::clone(&reached);
@@ -1031,6 +1035,7 @@ fn a_read_only_context_lets_a_port_forward_through_unless_the_file_says_no() {
         PolicyFile::read(&file),
         |_| Some(Metadata::default()),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     let forward = Attributes::action("create", "pods", Some("portforward"), Some("a"), Some("p"));
@@ -1281,6 +1286,7 @@ async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped_but_a
         PolicyFile::default(),
         |_| Some(Metadata::default()),
         Protection::default(),
+        Grants::default(),
         Audit::open(&path),
     );
     policy.set_mode("c", Some(Mode::ReadWrite)).unwrap();

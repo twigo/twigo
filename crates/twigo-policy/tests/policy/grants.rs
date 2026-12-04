@@ -1,0 +1,341 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use http::Request;
+use twigo_ipc::{BlockReason, Mode};
+use twigo_policy::{
+    Actor, Audit, ClientId, ClusterDigest, GrantRefused, Grants, Metadata, Namespaces, Policy,
+    PolicyFile, Protection, Steward,
+};
+
+use super::gate::{Answer, through};
+
+const KEPT: &str = include_str!("../kept/grants.json");
+const CLAUDE: &str = "0123456789abcdef0123456789abcdef";
+const DEV: &str = "https://127.0.0.1:6443 trusting 00112233445566778899aabbccddeeff";
+const PODS: &str = "/api/v1/namespaces/a/pods";
+
+fn opened(path: &Path, audit: Audit) -> Arc<Policy> {
+    let (policy, _) = Policy::new(
+        PolicyFile::default(),
+        |_| Some(Metadata::default()),
+        Protection::default(),
+        Grants::read(path),
+        audit,
+    );
+    policy.set_mode("kind-dev", Some(Mode::ReadWrite)).unwrap();
+    policy
+}
+
+fn only(namespaces: &[&str]) -> Namespaces {
+    Namespaces::Only(
+        namespaces
+            .iter()
+            .map(|namespace| (*namespace).to_owned())
+            .collect(),
+    )
+}
+
+/// What the gate of `client`'s clients of `context`, which reach `cluster`,
+/// does with a GET of `uri`.
+async fn read(
+    policy: &Arc<Policy>,
+    client: ClientId,
+    context: &str,
+    cluster: &str,
+    uri: &str,
+) -> Option<BlockReason> {
+    let gate = policy
+        .gate(context, Actor::Mcp(client))
+        .reaching(ClusterDigest::of(cluster));
+    let (answer, reached, reason) = through(&gate, Request::get(uri).body(()).unwrap()).await;
+    assert_eq!(reached, usize::from(answer == Answer::Pass), "{uri}");
+    reason
+}
+
+#[tokio::test]
+async fn a_grants_file_that_cannot_be_read_holds_no_grant_and_takes_no_change() {
+    let claude: ClientId = CLAUDE.parse().unwrap();
+    let cases: [(&str, Option<String>); 5] = [
+        ("an I/O error", None),
+        ("not JSON", Some(KEPT.replacen('}', "", 1))),
+        (
+            "an unknown key",
+            Some(KEPT.replacen(r#""version": 1,"#, r#""version": 1, "other": {},"#, 1)),
+        ),
+        (
+            "a bad value",
+            Some(KEPT.replacen(r#""logs": false"#, r#""logs": "no""#, 1)),
+        ),
+        (
+            "an unknown version",
+            Some(KEPT.replacen(r#""version": 1"#, r#""version": 2"#, 1)),
+        ),
+    ];
+    for (case, text) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grants.json");
+        match &text {
+            Some(text) => std::fs::write(&path, text).unwrap(),
+            None => std::fs::create_dir(&path).unwrap(),
+        }
+        let policy = opened(&path, Audit::off());
+        let steward = Steward::of(&policy);
+
+        let got = read(&policy, claude, "kind-dev", DEV, PODS).await;
+        assert_eq!(got, Some(BlockReason::NoGrant), "{case}");
+        let unreadable = |refused| matches!(refused, Err(GrantRefused::Unreadable(_)));
+        assert!(
+            unreadable(steward.make_client("another").map(|_| ())),
+            "{case}"
+        );
+        let given = steward.give(
+            claude,
+            "kind-dev",
+            ClusterDigest::of(DEV),
+            Namespaces::All,
+            true,
+        );
+        assert!(unreadable(given), "{case}");
+        assert_eq!(
+            read(&policy, claude, "kind-dev", DEV, PODS).await,
+            Some(BlockReason::NoGrant),
+            "{case}"
+        );
+        steward.withdraw(claude, "kind-dev").unwrap();
+        steward.forget_client(claude).unwrap();
+
+        match text {
+            Some(text) => assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{case}"),
+            None => assert!(path.is_dir(), "{case}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_kept_grants_hold_after_a_start_and_a_missing_file_is_written_by_the_first_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("kept.json");
+    std::fs::write(&kept, KEPT).unwrap();
+    let policy = opened(&kept, Audit::off());
+    let claude: ClientId = CLAUDE.parse().unwrap();
+    assert_eq!(read(&policy, claude, "kind-dev", DEV, PODS).await, None);
+
+    let path = dir.path().join("nested").join("grants.json");
+    let policy = opened(&path, Audit::off());
+    assert!(!path.exists());
+    let client = Steward::of(&policy).make_client("an agent").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    Steward::of(&policy)
+        .give(
+            client,
+            "kind-dev",
+            ClusterDigest::of(DEV),
+            only(&["a"]),
+            false,
+        )
+        .unwrap();
+
+    let reopened = opened(&path, Audit::off());
+    assert_eq!(read(&reopened, client, "kind-dev", DEV, PODS).await, None);
+    let elsewhere = "/api/v1/namespaces/b/pods";
+    let got = read(&reopened, client, "kind-dev", DEV, elsewhere).await;
+    assert_eq!(got, Some(BlockReason::NoGrant));
+}
+
+#[tokio::test]
+async fn a_grant_replaces_the_one_before_and_a_withdrawal_or_a_forgotten_client_ends_it_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grants.json");
+    let policy = opened(&path, Audit::off());
+    let steward = Steward::of(&policy);
+    let client = steward.make_client("an agent").unwrap();
+    let in_b = "/api/v1/namespaces/b/pods";
+    let give = |namespaces| {
+        steward.give(
+            client,
+            "kind-dev",
+            ClusterDigest::of(DEV),
+            namespaces,
+            false,
+        )
+    };
+
+    give(only(&["a"])).unwrap();
+    give(only(&["b"])).unwrap();
+    assert_eq!(
+        read(&policy, client, "kind-dev", DEV, PODS).await,
+        Some(BlockReason::NoGrant)
+    );
+    assert_eq!(read(&policy, client, "kind-dev", DEV, in_b).await, None);
+
+    steward.withdraw(client, "kind-dev").unwrap();
+    assert_eq!(
+        read(&policy, client, "kind-dev", DEV, in_b).await,
+        Some(BlockReason::NoGrant)
+    );
+
+    give(only(&["b"])).unwrap();
+    steward.forget_client(client).unwrap();
+    assert_eq!(
+        read(&policy, client, "kind-dev", DEV, in_b).await,
+        Some(BlockReason::NoGrant)
+    );
+    assert_eq!(give(Namespaces::All), Err(GrantRefused::NoClient(client)));
+    let reopened = opened(&path, Audit::off());
+    assert_eq!(
+        read(&reopened, client, "kind-dev", DEV, in_b).await,
+        Some(BlockReason::NoGrant)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_grant_that_cannot_be_saved_is_refused_and_a_withdrawal_that_cannot_holds_anyway() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("kept");
+    std::fs::create_dir(&kept).unwrap();
+    let path = kept.join("grants.json");
+    let policy = opened(&path, Audit::off());
+    let steward = Steward::of(&policy);
+    let client = steward.make_client("an agent").unwrap();
+    let cluster = ClusterDigest::of(DEV);
+    steward
+        .give(client, "kind-dev", cluster, Namespaces::All, false)
+        .unwrap();
+    let saved = std::fs::read(&path).unwrap();
+
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let made = steward.make_client("another");
+    let given = steward.give(client, "kind-stage", cluster, Namespaces::All, false);
+    let withdrawn = steward.withdraw(client, "kind-dev");
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    for refused in [made.map(|_| ()), given, withdrawn] {
+        assert!(
+            matches!(refused, Err(GrantRefused::Unsaved(..))),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    for context in ["kind-dev", "kind-stage"] {
+        let got = read(&policy, client, context, DEV, PODS).await;
+        assert_eq!(got, Some(BlockReason::NoGrant), "{context}");
+    }
+    let reopened = opened(&path, Audit::off());
+    assert_eq!(read(&reopened, client, "kind-dev", DEV, PODS).await, None);
+
+    steward
+        .give(client, "kind-stage", cluster, Namespaces::All, false)
+        .unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let clients = file["clients"].as_object().unwrap();
+    assert_eq!(clients.keys().collect::<Vec<_>>(), [&client.to_string()]);
+    let contexts = clients[&client.to_string()]["contexts"]
+        .as_object()
+        .unwrap();
+    assert_eq!(contexts.keys().collect::<Vec<_>>(), ["kind-stage"]);
+}
+
+#[tokio::test]
+async fn the_gate_writes_a_grant_s_use_once_it_lets_a_read_out_and_not_again_within_a_minute() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grants.json");
+    let policy = opened(&path, Audit::off());
+    let steward = Steward::of(&policy);
+    let client = steward.make_client("an agent").unwrap();
+    steward
+        .give(
+            client,
+            "kind-dev",
+            ClusterDigest::of(DEV),
+            only(&["a"]),
+            false,
+        )
+        .unwrap();
+    let used = || {
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file["clients"][client.to_string()]["contexts"]["kind-dev"]["used"].clone()
+    };
+
+    let refused = read(
+        &policy,
+        client,
+        "kind-dev",
+        DEV,
+        "/api/v1/namespaces/b/pods",
+    )
+    .await;
+    assert_eq!(refused, Some(BlockReason::NoGrant));
+    assert_eq!(used(), serde_json::Value::Null);
+    assert_eq!(read(&policy, client, "kind-dev", DEV, PODS).await, None);
+    let first = used();
+    assert!(first.is_string(), "{first}");
+    let written = std::fs::read(&path).unwrap();
+    assert_eq!(read(&policy, client, "kind-dev", DEV, PODS).await, None);
+    assert_eq!(std::fs::read(&path).unwrap(), written);
+}
+
+#[test]
+fn the_audit_log_records_each_client_made_or_forgotten_and_each_grant_given_or_withdrawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let policy = opened(&dir.path().join("grants.json"), Audit::open(&path));
+    let steward = Steward::of(&policy);
+    let client = steward.make_client("Claude Code").unwrap();
+    let cluster = ClusterDigest::of(DEV);
+    steward
+        .give(client, "kind-dev", cluster, only(&["a", "b"]), true)
+        .unwrap();
+    steward
+        .give(client, "kind-stage", cluster, Namespaces::All, false)
+        .unwrap();
+    steward.withdraw(client, "kind-dev").unwrap();
+    steward.withdraw(client, "kind-dev").unwrap();
+    steward.forget_client(client).unwrap();
+
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert!(line["at"].is_string(), "{line}");
+            line.as_object_mut().unwrap().remove("at");
+            line
+        })
+        .collect();
+    let (id, digest) = (client.to_string(), cluster.to_string());
+    let dev = serde_json::json!({
+        "context": "kind-dev", "cluster": digest, "namespaces": {"only": ["a", "b"]}, "logs": true,
+    });
+    let stage = serde_json::json!({
+        "context": "kind-stage", "cluster": digest, "namespaces": "all", "logs": false,
+    });
+    let line = |change: &str, grant: &serde_json::Value| {
+        let mut line = serde_json::json!({
+            "event": "grant", "client": id, "label": "Claude Code", "change": change,
+        });
+        line.as_object_mut()
+            .unwrap()
+            .extend(grant.as_object().unwrap().clone());
+        line
+    };
+    assert_eq!(
+        lines,
+        [
+            line("clientMade", &serde_json::json!({})),
+            line("given", &dev),
+            line("given", &stage),
+            line("withdrawn", &dev),
+            line("clientForgotten", &serde_json::json!({"grants": [stage]})),
+        ]
+    );
+}

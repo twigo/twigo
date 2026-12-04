@@ -1,0 +1,473 @@
+//! What the person granted each MCP client (ARCHITECTURE 6.4, D15), in
+//! `grants.json` in the app-data directory, beside `protection.json`. Only
+//! Rust writes it, atomically and for the person alone, and only the
+//! [`Steward`](crate::Steward) changes it: it makes a client, gives or
+//! withdraws a grant, or forgets a client. A grant's last use is written at
+//! most once a minute.
+//!
+//! A grant is a client's on one context: the cluster its clients reached as
+//! it was given, the namespaces it reads, all or a list, and whether it reads
+//! their pods' logs. The file reads closed, as the app starts: one that
+//! cannot be read holds no grant and is never written, so every new client
+//! and grant is refused until Twigo starts with a file it can read, and a
+//! newer build's file outlives a downgrade.
+//!
+//! ```json
+//! {
+//!   "version": 1,
+//!   "clients": {
+//!     "0123456789abcdef0123456789abcdef": {
+//!       "label": "Claude Code",
+//!       "made": "2026-12-04T09:00:00Z",
+//!       "contexts": {
+//!         "prod-eu": {
+//!           "cluster": "<64 hexadecimal digits>",
+//!           "namespaces": { "only": ["shop"] },
+//!           "logs": true,
+//!           "used": "2026-12-04T09:30:00Z"
+//!         }
+//!       }
+//!     }
+//!   }
+//! }
+//! ```
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+use twigo_log::Repeats;
+
+use crate::file::unparsed;
+use crate::{Attributes, ClientId, ClusterDigest};
+
+/// Bumped when the file's shape changes.
+const VERSION: u32 = 1;
+
+/// How often a grant's last use is written at most, so that a busy agent
+/// does not rewrite the file for each request.
+const USE: SignedDuration = SignedDuration::from_mins(1);
+
+/// The namespaces a grant reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Namespaces {
+    /// Every namespace, and what is in none.
+    All,
+    Only(BTreeSet<String>),
+}
+
+impl Namespaces {
+    fn include(&self, namespace: &str) -> bool {
+        match self {
+            Namespaces::All => true,
+            Namespaces::Only(namespaces) => namespaces.contains(namespace),
+        }
+    }
+}
+
+/// Why the steward made no client and changed no grant, or, for a
+/// withdrawal, why the file still names what it withdrew.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GrantRefused {
+    #[error(
+        "{0} cannot be read, so Twigo changes no grant until it starts again with one it can read"
+    )]
+    Unreadable(String),
+    #[error("Twigo could not save {0} ({1})")]
+    Unsaved(String, io::ErrorKind),
+    #[error("Twigo made no MCP client {0}")]
+    NoClient(ClientId),
+}
+
+type Clients = BTreeMap<ClientId, Client>;
+
+/// A key nothing reads would be a grant that does not hold as written, so
+/// an unknown one makes the file unreadable, as a value that does not read
+/// does.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    version: u32,
+    clients: Clients,
+}
+
+/// The version alone, read first, so that a file of another version says
+/// so rather than where its keys do not read.
+#[derive(Deserialize)]
+struct Version {
+    version: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Client {
+    /// What the person named it.
+    pub(crate) label: String,
+    made: Timestamp,
+    /// By the name of the context each is on.
+    pub(crate) contexts: BTreeMap<String, Grant>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Grant {
+    /// What the context's clients reached as it was given.
+    pub(crate) cluster: ClusterDigest,
+    pub(crate) namespaces: Namespaces,
+    /// Whether it reads the pods' logs.
+    pub(crate) logs: bool,
+    /// When it last let a request through, as last written.
+    used: Option<Timestamp>,
+}
+
+impl Grant {
+    /// Whether it lets an agent read or dry-run `attributes` on the cluster
+    /// it names: in a namespace it reads, or what is in none where it reads
+    /// all, but for discovery, the server's version and its OpenAPI, which
+    /// every grant reads; a pod's logs only where it says so.
+    fn covers(&self, attributes: &Attributes) -> bool {
+        let reads_logs = attributes.subresource.as_deref() == Some("log");
+        let scoped = match (&attributes.namespace, &attributes.resource) {
+            (Some(namespace), _) => self.namespaces.include(namespace),
+            (None, Some(_)) => self.namespaces == Namespaces::All,
+            (None, None) => describes_the_api(&attributes.path),
+        };
+        scoped && (self.logs || !reads_logs)
+    }
+}
+
+/// Whether `path` reads what every grant on a context lets an agent read:
+/// discovery, the server's version and its OpenAPI documents.
+fn describes_the_api(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    matches!(
+        parts.as_slice(),
+        ["", "api" | "apis"]
+            | ["", "api" | "apis", _]
+            | ["", "apis", _, _]
+            | ["", "version"]
+            | ["", "openapi", "v2"]
+            | ["", "openapi", "v3", ..]
+    )
+}
+
+/// The grants' file as the app read it as it started, which the policy
+/// holds.
+pub struct Grants {
+    /// None for a policy that keeps them nowhere.
+    path: Option<PathBuf>,
+    /// None for a file that could not be read.
+    read: Option<Clients>,
+}
+
+impl Grants {
+    /// Reads the file at `path`: a missing one holds no grant.
+    pub fn read(path: &Path) -> Self {
+        let read = match std::fs::read(path) {
+            Ok(bytes) => parse(&bytes),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Clients::new()),
+            Err(error) => Err(error.kind().to_string()),
+        };
+        let read = read
+            .inspect_err(|reason| {
+                tracing::error!(path = %path.display(), %reason, "could not read the MCP clients' grants, so no agent reads through Twigo and no grant changes until it starts again");
+            })
+            .ok();
+        Self {
+            path: Some(path.to_owned()),
+            read,
+        }
+    }
+
+    /// Keeps no grant anywhere: the tools' and tests' that own their
+    /// clusters.
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) fn nowhere() -> Self {
+        Self {
+            path: None,
+            read: Some(Clients::new()),
+        }
+    }
+
+    pub(crate) fn open(self) -> Held {
+        Held {
+            path: self.path,
+            unreadable: self.read.is_none(),
+            clients: self.read.unwrap_or_default(),
+            stamps: Repeats::default(),
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl Default for Grants {
+    fn default() -> Self {
+        Self::nowhere()
+    }
+}
+
+/// The grants a policy holds, and where it keeps them.
+pub(crate) struct Held {
+    path: Option<PathBuf>,
+    /// The file could not be read as the app started: it holds no grant,
+    /// and nothing writes over it.
+    unreadable: bool,
+    clients: Clients,
+    /// The writes of a grant's last use that failed.
+    stamps: Repeats,
+}
+
+impl Held {
+    /// Whether `client`'s grant on `context` covers `attributes`, of
+    /// clients that reach `cluster`, none where that is not known.
+    pub(crate) fn covers(
+        &self,
+        client: ClientId,
+        context: &str,
+        cluster: Option<ClusterDigest>,
+        attributes: &Attributes,
+    ) -> bool {
+        self.clients
+            .get(&client)
+            .and_then(|made| made.contexts.get(context))
+            .is_some_and(|grant| Some(grant.cluster) == cluster && grant.covers(attributes))
+    }
+
+    /// Notes that `client`'s grant on `context` let a request through at
+    /// `now`, and writes it where the use last written is [`USE`] old.
+    pub(crate) fn used(&mut self, client: ClientId, context: &str, now: Timestamp) {
+        let grant = self
+            .clients
+            .get_mut(&client)
+            .and_then(|made| made.contexts.get_mut(context));
+        let Some(grant) = grant else {
+            return;
+        };
+        if grant
+            .used
+            .is_some_and(|used| now.duration_since(used) < USE)
+        {
+            return;
+        }
+        grant.used = Some(now);
+        match self.write(&self.clients) {
+            Ok(()) => {
+                if let Some(count) = self.stamps.ended() {
+                    tracing::warn!(count, "more writes of a grant's last use failed");
+                }
+            }
+            Err(error) if self.stamps.failed() => {
+                let path = self.file();
+                tracing::warn!(%path, %error, "could not write a grant's last use");
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// Makes a client the person named `label`, at `made`, once the file
+    /// holds it.
+    pub(crate) fn make(&mut self, label: &str, made: Timestamp) -> Result<ClientId, GrantRefused> {
+        let client = ClientId::mint();
+        let mut next = self.clients.clone();
+        let contexts = BTreeMap::new();
+        let label = label.to_owned();
+        next.insert(
+            client,
+            Client {
+                label,
+                made,
+                contexts,
+            },
+        );
+        self.save(&next)?;
+        self.clients = next;
+        Ok(client)
+    }
+
+    /// Gives `client` a grant on `context`, in place of one it had there,
+    /// once the file holds it; says the client's label and the grant.
+    pub(crate) fn give(
+        &mut self,
+        client: ClientId,
+        context: &str,
+        cluster: ClusterDigest,
+        namespaces: Namespaces,
+        logs: bool,
+    ) -> Result<(String, Grant), GrantRefused> {
+        self.writable()?;
+        let mut next = self.clients.clone();
+        let made = next
+            .get_mut(&client)
+            .ok_or(GrantRefused::NoClient(client))?;
+        let grant = Grant {
+            cluster,
+            namespaces,
+            logs,
+            used: None,
+        };
+        made.contexts.insert(context.to_owned(), grant.clone());
+        let label = made.label.clone();
+        self.save(&next)?;
+        self.clients = next;
+        Ok((label, grant))
+    }
+
+    /// Withdraws `client`'s grant on `context` at once, before any save;
+    /// says the client's label and the grant, none where it had none.
+    pub(crate) fn withdraw(&mut self, client: ClientId, context: &str) -> Option<(String, Grant)> {
+        let made = self.clients.get_mut(&client)?;
+        let grant = made.contexts.remove(context)?;
+        Some((made.label.clone(), grant))
+    }
+
+    /// Forgets `client` at once, its grants with it, before any save; says
+    /// what it was, none where there was no such client.
+    pub(crate) fn forget(&mut self, client: ClientId) -> Option<Client> {
+        self.clients.remove(&client)
+    }
+
+    /// Writes what it holds, as a withdrawal or a client forgotten left it.
+    pub(crate) fn save_held(&self) -> Result<(), GrantRefused> {
+        self.save(&self.clients)
+    }
+
+    /// Writes `clients`, which the policy holds only once the file holds
+    /// them; never over a file that could not be read.
+    fn save(&self, clients: &Clients) -> Result<(), GrantRefused> {
+        self.writable()?;
+        self.write(clients).map_err(|error| {
+            let path = self.file();
+            tracing::error!(%path, %error, "could not save the MCP clients' grants");
+            GrantRefused::Unsaved(path, error.kind())
+        })
+    }
+
+    fn writable(&self) -> Result<(), GrantRefused> {
+        match self.unreadable {
+            true => Err(GrantRefused::Unreadable(self.file())),
+            false => Ok(()),
+        }
+    }
+
+    fn write(&self, clients: &Clients) -> io::Result<()> {
+        match &self.path {
+            Some(path) => crate::private::keep(path, &json(clients)),
+            None => Ok(()),
+        }
+    }
+
+    fn file(&self) -> String {
+        self.path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default()
+    }
+}
+
+fn parse(bytes: &[u8]) -> Result<Clients, String> {
+    let unread = |error: serde_json::Error| unparsed(&error, "Twigo's grants file");
+    let Version { version } = serde_json::from_slice(bytes).map_err(unread)?;
+    if version != VERSION {
+        return Err("it is of a version this Twigo does not know".to_owned());
+    }
+    let File { clients, .. } = serde_json::from_slice(bytes).map_err(unread)?;
+    Ok(clients)
+}
+
+fn json(clients: &Clients) -> Vec<u8> {
+    serde_json::to_vec_pretty(&File {
+        version: VERSION,
+        clients: clients.clone(),
+    })
+    .expect("maps of strings, digests and times serialize to JSON")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEPT: &str = include_str!("../tests/kept/grants.json");
+
+    #[test]
+    fn the_kept_grants_read_to_their_clients_and_write_back_to_their_bytes() {
+        let clients = parse(KEPT.as_bytes()).unwrap();
+        let time = |text: &str| text.parse::<Timestamp>().unwrap();
+        let claude: ClientId = "0123456789abcdef0123456789abcdef".parse().unwrap();
+        let cursor: ClientId = "fedcba9876543210fedcba9876543210".parse().unwrap();
+        assert_eq!(
+            clients.keys().copied().collect::<Vec<_>>(),
+            [claude, cursor]
+        );
+
+        let made = &clients[&claude];
+        assert_eq!(made.label, "Claude Code");
+        assert_eq!(made.made, time("2026-12-04T09:00:00Z"));
+        let dev = Grant {
+            cluster: ClusterDigest::of(
+                "https://127.0.0.1:6443 trusting 00112233445566778899aabbccddeeff",
+            ),
+            namespaces: Namespaces::All,
+            logs: true,
+            used: Some(time("2026-12-04T09:30:00Z")),
+        };
+        let stage = Grant {
+            cluster: ClusterDigest::of(
+                "https://stage.example:443 as api.stage.example trusting the system's roots",
+            ),
+            namespaces: Namespaces::Only(["shop", "web"].map(str::to_owned).into()),
+            logs: false,
+            used: None,
+        };
+        let contexts = BTreeMap::from([
+            ("kind-dev".to_owned(), dev),
+            ("kind-stage".to_owned(), stage),
+        ]);
+        assert_eq!(made.contexts, contexts);
+        let made = &clients[&cursor];
+        assert_eq!(
+            (made.label.as_str(), made.made, made.contexts.len()),
+            ("Cursor", time("2026-12-04T10:00:00Z"), 0)
+        );
+
+        assert_eq!(String::from_utf8(json(&clients)).unwrap(), KEPT);
+    }
+
+    #[test]
+    fn a_grant_s_use_is_written_at_most_once_a_minute() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grants.json");
+        let mut held = Grants::read(&path).open();
+        let start: Timestamp = "2026-12-04T09:00:00Z".parse().unwrap();
+        let client = held.make("an agent", start).unwrap();
+        held.give(
+            client,
+            "kind-a",
+            ClusterDigest::of("a"),
+            Namespaces::All,
+            false,
+        )
+        .unwrap();
+        let written = || {
+            let clients = parse(&std::fs::read(&path).unwrap()).unwrap();
+            clients[&client].contexts["kind-a"].used
+        };
+        let after = |seconds| {
+            start
+                .checked_add(SignedDuration::from_secs(seconds))
+                .unwrap()
+        };
+
+        assert_eq!(written(), None);
+        held.used(client, "kind-a", start);
+        assert_eq!(written(), Some(start));
+        held.used(client, "kind-a", after(59));
+        assert_eq!(written(), Some(start));
+        held.used(client, "kind-a", after(60));
+        assert_eq!(written(), Some(after(60)));
+        held.used(client, "kind-b", after(200));
+        assert_eq!(written(), Some(after(60)));
+    }
+}

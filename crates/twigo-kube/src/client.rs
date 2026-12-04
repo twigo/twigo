@@ -32,7 +32,7 @@ use secrecy::ExposeSecret;
 use tokio::sync::watch;
 use tower::ServiceBuilder;
 use tower::timeout::TimeoutLayer;
-use twigo_policy::{Attributes, Steward};
+use twigo_policy::{Attributes, ClusterDigest, Steward};
 
 pub use connections::Connections;
 pub use counter::{Budgets, Class, OverBudget, Party, Permit, Proxied, Slots, Usage, Waiting};
@@ -149,6 +149,11 @@ impl Cluster {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// What an MCP client's grant names it by.
+    pub fn digest(&self) -> ClusterDigest {
+        ClusterDigest::of(&self.0)
     }
 
     /// The URL it starts with, which is how a log names a cluster: what
@@ -364,12 +369,14 @@ impl Clients {
             counter: counter.clone(),
             connections: connections.clone(),
         };
+        let cluster = Cluster::of(&config);
+        let gate = gate.reaching(cluster.digest());
         let (api, sessions) = shared.clients(&gate);
         Ok(Clients {
             api,
             sessions,
             build: Build::next(),
-            cluster: Cluster::of(&config),
+            cluster,
             counter,
             connections,
             gate,
@@ -442,12 +449,13 @@ impl Clients {
         self.gate.connection()
     }
 
-    /// The same clients, said to reach `cluster`: for the tests of what
-    /// tells clusters apart.
+    /// The same clients, said to reach `cluster`, their gate too: for the
+    /// tests of what tells clusters apart.
     #[cfg(feature = "test-util")]
-    pub fn reaching(mut self, cluster: &str) -> Self {
-        self.cluster = Cluster::named(cluster);
-        self
+    pub fn reaching(&self, cluster: &str) -> Self {
+        let cluster = Cluster::named(cluster);
+        let clients = self.gated(self.gate.reaching(cluster.digest()));
+        Self { cluster, ..clients }
     }
 
     pub fn usage(&self) -> watch::Receiver<Usage> {

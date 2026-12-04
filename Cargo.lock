@@ -6333,6 +6333,7 @@ dependencies = [
  "jiff",
  "libc",
  "percent-encoding",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

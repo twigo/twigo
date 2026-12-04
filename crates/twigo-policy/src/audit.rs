@@ -10,8 +10,9 @@
 //! It also records each change of a context's protection, a command's, the
 //! type an unmarked ask's answer gave, or the catalog's, each unlock's end,
 //! each start over from the person's protection file that could not be read,
-//! each credential plugin a person trusted, and each command of a person's
-//! that the policy refused before anything was sent.
+//! each credential plugin a person trusted, each command of a person's
+//! that the policy refused before anything was sent, and each MCP client
+//! the person made or forgot and each grant they gave it or withdrew.
 
 use std::path::Path;
 
@@ -23,7 +24,8 @@ use twigo_ipc::{
 };
 use twigo_log::{Failure, Limits, Rotating, problems};
 
-use crate::{Actor, Attributes, Change, ClientId, Refused};
+use crate::grants::Grant;
+use crate::{Actor, Attributes, Change, ClientId, ClusterDigest, Namespaces, Refused};
 
 /// The size past which the log moves aside, and how many logs that moved
 /// aside stay.
@@ -146,6 +148,52 @@ pub(crate) enum Entry<'a> {
         aside: Option<&'a str>,
         friction: &'a Friction,
     },
+    /// A change of what an MCP client reads: the person made or forgot it,
+    /// or gave or withdrew one of its grants.
+    Grant {
+        client: ClientId,
+        /// What the person named it.
+        label: &'a str,
+        #[serde(flatten)]
+        change: GrantChange<'a>,
+    },
+}
+
+/// What changed of an MCP client's grants.
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "change",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum GrantChange<'a> {
+    ClientMade,
+    Given(Granted<'a>),
+    Withdrawn(Granted<'a>),
+    /// With the grants that went with it.
+    ClientForgotten {
+        grants: Vec<Granted<'a>>,
+    },
+}
+
+/// A grant as the audit log names it.
+#[derive(Debug, Serialize)]
+pub(crate) struct Granted<'a> {
+    context: &'a str,
+    cluster: ClusterDigest,
+    namespaces: &'a Namespaces,
+    logs: bool,
+}
+
+impl<'a> Granted<'a> {
+    pub(crate) fn of(context: &'a str, grant: &'a Grant) -> Self {
+        Self {
+            context,
+            cluster: grant.cluster,
+            namespaces: &grant.namespaces,
+            logs: grant.logs,
+        }
+    }
 }
 
 /// The context a refused command acts on, with the mode and source the

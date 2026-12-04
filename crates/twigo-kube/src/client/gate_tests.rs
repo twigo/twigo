@@ -11,7 +11,7 @@ use http_body_util::Full;
 use jiff::SignedDuration;
 use tokio::sync::Notify;
 use twigo_ipc::{BlockReason, ErrorCode, ErrorKind, Mode, ModeSource, RequestClass};
-use twigo_policy::{Audit, Metadata, Policy, PolicyFile, Protection};
+use twigo_policy::{Audit, Grants, Metadata, Policy, PolicyFile, Protection};
 
 use super::*;
 use crate::errors;
@@ -70,6 +70,7 @@ fn audited(mode: Mode, audit: Audit) -> Arc<Policy> {
         PolicyFile::default(),
         |_| Some(Metadata::default()),
         Protection::default(),
+        Grants::default(),
         audit,
     );
     policy.set_mode("c", Some(mode)).unwrap();

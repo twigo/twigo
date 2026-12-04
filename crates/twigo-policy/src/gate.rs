@@ -11,7 +11,7 @@ use std::task::{Context, Poll};
 use http::Request;
 use tower::{BoxError, Layer, Service};
 
-use crate::{Actor, Approval, Attributes, Connection, Policy, Server};
+use crate::{Actor, Approval, Attributes, ClusterDigest, Connection, Policy, Server};
 
 /// An actor's way through the policy on one context.
 #[derive(Clone)]
@@ -22,6 +22,9 @@ pub struct Gate {
     /// What the context's connection was when the gate was made: its clients
     /// reach that, whatever the name means later.
     connection: Option<Connection>,
+    /// The cluster its clients reach, which an MCP client's grant must
+    /// name: none until the clients built with it say.
+    cluster: Option<ClusterDigest>,
     /// What it lets through for every request of its clients, beside the
     /// approval a request carries: the writes of the plan they run, which
     /// the person confirmed ([`Steward::planned`](crate::Steward::planned)).
@@ -37,6 +40,7 @@ impl Gate {
     ) -> Self {
         Self {
             connection,
+            cluster: None,
             policy,
             context: context.into(),
             actor,
@@ -61,6 +65,14 @@ impl Gate {
     pub fn unrestricted() -> Self {
         let gate = Policy::open().gate("", Actor::Ui);
         gate.approving(vec![Approval::every("")])
+    }
+
+    /// The same gate, for clients that reach `cluster`.
+    pub fn reaching(&self, cluster: ClusterDigest) -> Self {
+        Self {
+            cluster: Some(cluster),
+            ..self.clone()
+        }
     }
 
     /// The same context's gate for another actor, with no approval.
@@ -111,12 +123,14 @@ impl Gate {
 
     /// Whether the request may go on with the approval it carries and the
     /// gate's; `sending` where it goes out next, where the audit log notes
-    /// what it lets through.
+    /// what it lets through, and the grant that let an MCP client's read
+    /// through notes its use.
     fn check(&self, read: &Read, sending: bool) -> Result<(), BoxError> {
         let attributes = &read.attributes;
         let decided = self.policy.authorize_built(
             &self.context,
             self.connection,
+            self.cluster,
             attributes,
             self.actor,
             read.approval.iter().chain(self.approvals.iter()),
@@ -126,6 +140,9 @@ impl Gate {
             Ok(mode) => {
                 if sending {
                     audit.request(&self.context, self.actor, attributes, mode, None);
+                    if let Actor::Mcp(client) = self.actor {
+                        self.policy.used(client, &self.context);
+                    }
                 }
                 Ok(())
             }

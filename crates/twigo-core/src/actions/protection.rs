@@ -311,7 +311,7 @@ mod tests {
     use twigo_ipc::Lock;
     use twigo_policy::friction::friction;
     use twigo_policy::{
-        Audit, Beneath, Choices, Metadata, Policy, PolicyFile, Protection, TypeLock,
+        Audit, Beneath, Choices, Grants, Metadata, Policy, PolicyFile, Protection, TypeLock,
     };
 
     use super::*;
@@ -470,6 +470,7 @@ mod tests {
                 PolicyFile::default(),
                 move |_| Some(metadata),
                 Protection::default(),
+                Grants::default(),
                 Audit::off(),
             );
             policy.plan("kind-a", change).unwrap()
@@ -529,6 +530,7 @@ mod tests {
                     modes: [("kind-a".to_owned(), mode)].into(),
                     ..Choices::default()
                 }),
+                Grants::default(),
                 Audit::off(),
             );
             let planned = policy.plan("kind-a", Change::Mode { mode: None });
@@ -609,6 +611,7 @@ mod tests {
                     file.clone(),
                     move |_| Some(metadata),
                     Protection::holding(choices),
+                    Grants::default(),
                     Audit::off(),
                 );
                 if unlock && policy.unlock("kind-a").is_err() {

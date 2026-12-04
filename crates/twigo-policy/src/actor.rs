@@ -4,6 +4,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
 
@@ -26,6 +27,17 @@ pub enum Actor {
 /// Any process of the person's that presents it is that client.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClientId([u8; 16]);
+
+impl ClientId {
+    /// A new id, of 128 bits from the OS's random source.
+    pub(crate) fn mint() -> Self {
+        let mut bytes = [0; 16];
+        SystemRandom::new()
+            .fill(&mut bytes)
+            .expect("the OS's random source");
+        Self(bytes)
+    }
+}
 
 impl fmt::Display for ClientId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
