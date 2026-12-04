@@ -28,6 +28,9 @@ paths:
   A stream or a watch the webview opens is `fake.stream(command)`: the test pushes its messages, which the fake numbers, and reads its acks.
   A plan and its run are `fake.action`.
   The helpers over it are `testWorkbench` of `@twigo/workbench/fake`, `openReport` of `packages/workbench/src/report/fake.tsx`, and `mountKube`, `openList`, `setupEdit`, `setupManifest` and `fakeShells` of `packages/kube/test/fake.tsx`.
+- Sonner keeps its toasts in a state of its own, and a `Toaster` that mounts shows the ones still there.
+  The setup of `ui`, `workbench` and `kube` dismisses them after every test with `dismissToasts` of `@twigo/ui/testing`, and `checkToastsDismissed()` in a test file of the package holds that: a test sees only its own toasts, and none cleans up for the next.
+  A package whose tests mount a `Toaster` does the same.
 - `packages/kube/test/k8s-yaml/read.json` and `written.json` are recorded by `node record.mjs` beside them, and `refused.json` by the test that reads them: never edit them by hand.
 - Tailwind scans `packages/` through `@source "../../../packages"` in `apps/desktop/src/index.css`.
   A glob such as `packages/*/src` there generated no utilities from the packages (Tailwind 4.3.3, 2026-10-31).

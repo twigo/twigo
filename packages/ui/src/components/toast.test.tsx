@@ -164,9 +164,6 @@ test("a toast shown under a key goes when that key is dismissed, and only that o
     expect(screen.queryByText("One")).toBeNull();
   });
   expect(screen.getByText("Two")).toBeTruthy();
-  act(() => {
-    notify.dismiss("b");
-  });
 });
 
 test("a choice's toast stays until its owner dismisses it, takes one answer, and shows new words under the same key", async () => {
@@ -293,10 +290,6 @@ test("the toaster keeps the stack that a hover spreads whole: above the clearanc
   await act(() => vi.advanceTimersByTimeAsync(1000));
   expect(spreadTop(98)).toBe(50);
   expect(bottomEdge()).toBe(612);
-  act(() => {
-    toast.dismiss();
-  });
-  await act(() => vi.advanceTimersByTimeAsync(1000));
   vi.useRealTimers();
 });
 
@@ -311,10 +304,6 @@ test("only the toasts that show are spread, three of them", async () => {
     await settled();
   }
   expect(spreadTop(3 * 98 + 2 * 6)).toBe(44);
-  act(() => {
-    toast.dismiss();
-  });
-  await act(() => vi.advanceTimersByTimeAsync(1000));
   vi.useRealTimers();
 });
 
@@ -331,10 +320,6 @@ test("a stack taller than the window under the title bar keeps the front toast a
   const stack = 3 * 250 + 2 * 6;
   expect(bottomEdge()).toBe(32);
   expect(spreadTop(stack)).toBeLessThan(0);
-  act(() => {
-    toast.dismiss();
-  });
-  await act(() => vi.advanceTimersByTimeAsync(1000));
   vi.useRealTimers();
 });
 
@@ -384,11 +369,7 @@ async function stackOfTwo() {
     toastAt,
     open: () => fireEvent.mouseEnter(list),
     close: () => fireEvent.mouseLeave(list),
-    finish: async () => {
-      act(() => {
-        toast.dismiss();
-      });
-      await act(() => vi.advanceTimersByTimeAsync(1000));
+    finish: () => {
       vi.useRealTimers();
     },
   };
@@ -429,7 +410,7 @@ test("while the stack is closed a toast behind the front one is clipped to its b
   close();
   expect(shows(card(behind))).toBe(true);
   expect(content.map(shows)).toEqual(content.map(() => false));
-  await finish();
+  finish();
 });
 
 test("while the stack is closed only the front toast's buttons can take focus, and a hover gives the others theirs", async () => {
@@ -445,7 +426,7 @@ test("while the stack is closed only the front toast's buttons can take focus, a
   expect(focusable(toastAt(false)).map((b) => b.textContent)).toEqual(["Move"]);
   close();
   expect(focusable(toastAt(false))).toEqual([]);
-  await finish();
+  finish();
 });
 
 test("a toast past the three that show takes no focus, with the stack closed or open", async () => {
@@ -485,10 +466,6 @@ test("a toast past the three that show takes no focus, with the stack closed or 
   expect(getComputedStyle(hidden).visibility).toBe("hidden");
   expect(getComputedStyle(move).visibility).toBe("hidden");
   fireEvent.mouseLeave(list);
-  act(() => {
-    toast.dismiss();
-  });
-  await act(() => vi.advanceTimersByTimeAsync(1000));
   vi.useRealTimers();
 });
 
@@ -505,10 +482,6 @@ test("a window of 600 px or less places the toasts as the wider ones", async () 
   expect(style("--offset-bottom")).not.toBe("");
   expect(style("--mobile-offset-bottom")).toBe(style("--offset-bottom"));
   expect(style("--mobile-offset-right")).toBe(style("--offset-right"));
-  act(() => {
-    toast.dismiss();
-  });
-  await act(() => vi.advanceTimersByTimeAsync(1000));
   vi.useRealTimers();
 });
 
@@ -526,10 +499,6 @@ test("a window of 600 px or less keeps the list at the toaster's own width, at t
   expect(list?.style.left).toBe("auto");
   expect(list?.style.getPropertyValue("--offset-right")).toBe("12px");
   expect(shown?.style.width).toBe("var(--width)");
-  act(() => {
-    toast.dismiss();
-  });
-  await act(() => vi.advanceTimersByTimeAsync(1000));
   vi.useRealTimers();
 });
 

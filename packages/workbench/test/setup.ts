@@ -1,6 +1,9 @@
-import { ResizeObserver } from "@twigo/ui/testing";
+import { dismissToasts, ResizeObserver } from "@twigo/ui/testing";
+import { afterEach } from "vitest";
 
 globalThis.ResizeObserver = ResizeObserver;
+
+afterEach(dismissToasts);
 
 Element.prototype.scrollIntoView = () => undefined;
 

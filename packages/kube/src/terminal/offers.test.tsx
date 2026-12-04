@@ -34,11 +34,7 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
 });
 
-/** Sonner keeps its toasts between tests, so each test takes down the offers it left. */
-const withdrawals: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-  for (const withdraw of withdrawals.splice(0)) await act(withdraw);
+afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.clearAllTimers();
@@ -233,10 +229,6 @@ test.each([
     await later(50);
     const button = toastButton(label);
     expect(live()[0]).toContain("shown-a");
-    withdrawals.push(async () => {
-      core.send({ event: "withdrawn", id: 1 });
-      await settle(4);
-    });
 
     act(() => {
       core.send({
@@ -340,9 +332,6 @@ async function told(fake: FakeBackend, event: KubeconfigOfferEvent) {
 
 async function offered(fake: FakeBackend, made: KubeconfigOffer) {
   await told(fake, { event: "offered", offer: made });
-  withdrawals.push(async () => {
-    await told(fake, { event: "withdrawn", id: made.id });
-  });
 }
 
 const live = () =>
