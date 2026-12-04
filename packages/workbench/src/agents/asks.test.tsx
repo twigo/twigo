@@ -7,13 +7,11 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { createFake, type FakeBackend } from "@twigo/protocol/testing";
-import { notify, Toaster } from "@twigo/ui";
+import type { FakeBackend } from "@twigo/protocol/testing";
 import { StatusBar } from "../parts/StatusBar";
 import { inWorkbench } from "../testing";
 import { client, grant, withAgents } from "./fake";
 import { ASK_LASTS_MS } from "./service";
-import type { AgentVariants } from "./variants";
 import { when } from "./words";
 
 afterEach(() => {
@@ -21,21 +19,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const STATUS: AgentVariants = { place: "page", notice: "status" };
-const TOAST: AgentVariants = { place: "page", notice: "toast" };
-
 const CLAUDE = client("a1", "Claude Code");
 const CURSOR = client("b2", "Cursor");
 
-async function shown(variants: AgentVariants) {
-  const mounted = await withAgents([CLAUDE, CURSOR], createFake(), variants);
-  render(
-    <>
-      <StatusBar />
-      <Toaster />
-    </>,
-    { wrapper: inWorkbench(mounted.workbench) },
-  );
+async function shown() {
+  const mounted = await withAgents([CLAUDE, CURSOR]);
+  render(<StatusBar />, { wrapper: inWorkbench(mounted.workbench) });
   return mounted;
 }
 
@@ -57,16 +46,10 @@ function ask(
 
 const CURSOR_ASK = { client: "b2", label: "Cursor", context: "dev" };
 
-function toastOf(text: HTMLElement) {
-  const body = text.closest<HTMLElement>("[role=status]");
-  if (!body) throw new Error("the text is in no toast");
-  return within(body);
-}
-
 const entry = (name: string | RegExp) => screen.queryByRole("button", { name });
 
 test("an ask is an entry at the status bar's right in the quiet role, its tooltip says when, and no ask is none", async () => {
-  const { fake } = await shown(STATUS);
+  const { fake } = await shown();
   expect(entry(/asks/)).toBeNull();
   ask(fake, {});
   const button = screen.getByRole("button", {
@@ -81,7 +64,7 @@ test("an ask is an entry at the status bar's right in the quiet role, its toolti
 });
 
 test("a click on the entry of one ask opens the sheet for it", async () => {
-  const { fake, workbench } = await shown(STATUS);
+  const { fake, workbench } = await shown();
   ask(fake, {});
   fireEvent.click(
     screen.getByRole("button", { name: "Claude Code asks for prod-eu" }),
@@ -94,7 +77,7 @@ test("a click on the entry of one ask opens the sheet for it", async () => {
 });
 
 test("one client asking for two contexts says so, and two agents say how many ask", async () => {
-  const { fake } = await shown(STATUS);
+  const { fake } = await shown();
   ask(fake, {});
   ask(fake, { context: "staging" });
   const several = screen.getByRole("button", {
@@ -108,7 +91,7 @@ test("one client asking for two contexts says so, and two agents say how many as
 });
 
 test("with several asks the click opens a menu of them, each to grant or not now", async () => {
-  const { fake, workbench } = await shown(STATUS);
+  const { fake, workbench } = await shown();
   ask(fake, {});
   ask(fake, { ...CURSOR_ASK, at: Date.UTC(2026, 11, 4, 14, 40) });
   const trigger = screen.getByRole("button", { name: /^2 agents ask:/ });
@@ -136,7 +119,7 @@ test("with several asks the click opens a menu of them, each to grant or not now
 });
 
 test("Not now in the menu takes that ask away and leaves the other as the entry", async () => {
-  const { fake, workbench } = await shown(STATUS);
+  const { fake, workbench } = await shown();
   ask(fake, {});
   ask(fake, CURSOR_ASK);
   fireEvent.click(screen.getByRole("button", { name: /^2 agents ask:/ }));
@@ -157,7 +140,7 @@ test("Not now in the menu takes that ask away and leaves the other as the entry"
 });
 
 test("the entry stays until the ask is granted, and goes then", async () => {
-  const { fake, workbench } = await shown(STATUS);
+  const { fake, workbench } = await shown();
   ask(fake, {});
   expect(entry("Claude Code asks for prod-eu")).not.toBeNull();
   fake.reply("mcp_clients", [
@@ -174,7 +157,7 @@ test("the entry stays until the ask is granted, and goes then", async () => {
 
 test("the entry goes ten minutes after the last ask, and a repeat starts the ten minutes again", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  const { fake } = await shown(STATUS);
+  const { fake } = await shown();
   ask(fake, {});
   act(() => {
     vi.advanceTimersByTime(ASK_LASTS_MS - 1000);
@@ -188,61 +171,4 @@ test("the entry goes ten minutes after the last ask, and a repeat starts the ten
     vi.advanceTimersByTime(1000);
   });
   expect(entry(/asks/)).toBeNull();
-});
-
-test("the toast variant has no entry, and the ask is a toast with Grant… and Not now", async () => {
-  const { fake, workbench } = await shown(TOAST);
-  ask(fake, {});
-  expect(entry(/asks for/)).toBeNull();
-  const toast = await screen.findByText("Claude Code asks to read prod-eu");
-  fireEvent.click(toastOf(toast).getByRole("button", { name: "Grant…" }));
-  expect(workbench.agents.sheet).toMatchObject({
-    client: "a1",
-    context: "prod-eu",
-  });
-  expect(workbench.agents.asks).toHaveLength(1);
-});
-
-test("a repeat of an ask whose toast shows raises no toast, and each other ask raises its own", async () => {
-  const { fake } = await shown(TOAST);
-  const raise = vi.spyOn(notify, "choice");
-  ask(fake, {});
-  await screen.findByText("Claude Code asks to read prod-eu");
-  ask(fake, { at: Date.UTC(2026, 11, 4, 14, 33) });
-  expect(raise).toHaveBeenCalledTimes(1);
-  ask(fake, CURSOR_ASK);
-  await screen.findByText("Cursor asks to read dev");
-  expect(raise).toHaveBeenCalledTimes(2);
-  expect(screen.getAllByRole("status")).toHaveLength(2);
-});
-
-test("Not now takes the toast and the ask away, and a granted ask takes its toast", async () => {
-  const { fake, workbench } = await shown(TOAST);
-  ask(fake, {});
-  ask(fake, CURSOR_ASK);
-  const toast = await screen.findByText("Cursor asks to read dev");
-  fireEvent.click(toastOf(toast).getByRole("button", { name: "Not now" }));
-  await vi.waitFor(() => {
-    expect(screen.queryByText("Cursor asks to read dev")).toBeNull();
-  });
-  expect(workbench.agents.asks.map(({ label }) => label)).toEqual([
-    "Claude Code",
-  ]);
-  fake.reply("mcp_clients", [
-    client("a1", "Claude Code", { grants: [grant("prod-eu")] }),
-    CURSOR,
-  ]);
-  await act(async () => {
-    fake.stream("agents_watch").push({ event: "changed" });
-    await Promise.resolve();
-  });
-  await vi.waitFor(() => {
-    expect(screen.queryByText("Claude Code asks to read prod-eu")).toBeNull();
-  });
-});
-
-test("the status variant shows no toast", async () => {
-  const { fake } = await shown(STATUS);
-  ask(fake, {});
-  expect(screen.queryByText("Claude Code asks to read prod-eu")).toBeNull();
 });

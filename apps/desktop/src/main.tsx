@@ -10,13 +10,7 @@ import {
   type Backend,
 } from "@twigo/protocol";
 import type { SocketClose } from "@twigo/protocol/socket";
-import {
-  AGENT_VARIANTS_KEY,
-  agentVariants,
-  createWorkbench,
-  platformOf,
-  WorkbenchView,
-} from "@twigo/workbench";
+import { createWorkbench, platformOf, WorkbenchView } from "@twigo/workbench";
 import { StartupFailure } from "./App";
 import { logWebviewErrors } from "./diagnostics";
 import { installAgentFocus } from "./focus";
@@ -72,9 +66,6 @@ async function start(backend: Backend) {
     backend,
     platformOf(navigator.userAgent),
     animationFrames,
-    import.meta.env.DEV
-      ? agentVariants(localStorage.getItem(AGENT_VARIANTS_KEY))
-      : undefined,
   );
   registerKube(workbench);
   await installZoom(workbench);

@@ -2,7 +2,6 @@ import type { Backend, Frames, KeyboardLayout } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
 import { notify, type ActionGroups } from "@twigo/ui";
 import { Agents } from "./agents/service";
-import type { AgentVariants } from "./agents/variants";
 import { Approvals } from "./approvals/service";
 import { menuActions } from "./commands/actions";
 import { Menus, type MenuId } from "./commands/menus";
@@ -105,7 +104,6 @@ export class Workbench {
     layout: KeyboardLayout,
     readonly state: StateStore,
     readonly frames: Frames,
-    agentVariants?: AgentVariants,
   ) {
     this.keys.set("platform", platform);
     this.keybindings = new Keybindings(
@@ -177,7 +175,6 @@ export class Workbench {
         this.spaces.show(space);
         this.editors.open(address);
       },
-      agentVariants,
     );
   }
 
@@ -214,7 +211,6 @@ export async function createWorkbench(
   backend: Backend,
   platform: Platform,
   frames: Frames,
-  agentVariants?: AgentVariants,
 ): Promise<Workbench> {
   const target: { workbench?: Workbench } = {};
   const state = await StateStore.load(backend, (error) => {
@@ -232,7 +228,6 @@ export async function createWorkbench(
     newest(await layout.start()),
     state,
     frames,
-    agentVariants,
   );
   target.workbench = workbench;
   registerCore(workbench);

@@ -12,7 +12,6 @@ import { inWorkbench } from "../testing";
 import { AgentsPage } from "./AgentsPage";
 import { client, grant, withAgents } from "./fake";
 import { OPEN_AGENTS } from "./ids";
-import type { AgentVariants } from "./variants";
 import { when } from "./words";
 
 afterEach(cleanup);
@@ -34,9 +33,8 @@ const CURSOR = client("b2", "Cursor", { made: Date.UTC(2026, 10, 20, 8, 0) });
 async function shown(
   clients = [CLAUDE, CURSOR],
   fake: FakeBackend = createFake(),
-  variants?: AgentVariants,
 ) {
-  const mounted = await withAgents(clients, fake, variants);
+  const mounted = await withAgents(clients, fake);
   render(<AgentsPage />, { wrapper: inWorkbench(mounted.workbench) });
   return mounted;
 }

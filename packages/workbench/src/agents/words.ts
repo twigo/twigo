@@ -28,7 +28,7 @@ export function when(ms: number): string {
   });
 }
 
-export function scopeLine(namespaces: Namespaces, logs: boolean): string {
+function scopeLine(namespaces: Namespaces, logs: boolean): string {
   return `${namespacesWords(namespaces)}, ${logs ? "with the pods' logs" : "without logs"}`;
 }
 

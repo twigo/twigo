@@ -13,7 +13,6 @@ import { toIpcError } from "@twigo/protocol";
 import { Changes } from "../changes";
 import type { ErrorLike } from "../errors";
 import type { Operations, Outcome } from "../operations/service";
-import { DEFAULT_AGENT_VARIANTS, type AgentVariants } from "./variants";
 
 export interface Ask {
   readonly client: string;
@@ -67,7 +66,6 @@ export class Agents {
     private readonly operations: Pick<Operations, "run">,
     private readonly report: (error: unknown) => void,
     private readonly show: (space: Space, address: string) => void,
-    readonly variants: AgentVariants = DEFAULT_AGENT_VARIANTS,
   ) {}
 
   get clients(): readonly McpClient[] {

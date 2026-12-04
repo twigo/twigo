@@ -1,8 +1,3 @@
-export {
-  AGENT_VARIANTS_KEY,
-  agentVariants,
-  type AgentVariants,
-} from "./agents/variants";
 export type { Command, CommandDescriptor } from "./commands/registry";
 export type { MenuId, MenuItem } from "./commands/menus";
 export {

@@ -13,8 +13,6 @@ import {
 } from "./ids";
 import { AgentsPage } from "./AgentsPage";
 import { useAskEntries } from "./entries";
-import { pickAgents } from "./pick";
-import { presentAsks } from "./toasts";
 
 function target(args: unknown): AgentTarget {
   if (typeof args === "object" && args !== null && "client" in args) {
@@ -37,24 +35,20 @@ function contexts(workbench: Workbench): readonly QuickPickItem[] {
 
 export function registerAgents(workbench: Workbench): void {
   const { commands, menus, editors, agents, quickAccess, views } = workbench;
-  const page = agents.variants.place === "page";
-  if (page) {
-    editors.register({
-      id: "workbench.agents",
-      kind: "agents",
-      title: () => "Agents",
-      icon: ({ className }) => <Bot className={className} />,
-      component: () => <AgentsPage />,
-    });
-  }
+  editors.register({
+    id: "workbench.agents",
+    kind: "agents",
+    title: () => "Agents",
+    icon: ({ className }) => <Bot className={className} />,
+    component: () => <AgentsPage />,
+  });
   commands.register({
     id: OPEN_AGENTS,
-    title: page ? "Agents" : "Agents…",
+    title: "Agents",
     category: "Agents",
     icon: Bot,
-    run: async () => {
-      if (page) editors.open(pageAddress("agents"));
-      else await pickAgents(workbench);
+    run: () => {
+      editors.open(pageAddress("agents"));
     },
   });
   commands.register({
@@ -64,7 +58,7 @@ export function registerAgents(workbench: Workbench): void {
     icon: Plug,
     run: () => {
       agents.connect();
-      if (page) editors.open(pageAddress("agents"));
+      editors.open(pageAddress("agents"));
     },
   });
   commands.register({
@@ -135,13 +129,10 @@ export function registerAgents(workbench: Workbench): void {
     group: "1_ask",
     order: 1,
   });
-  if (agents.variants.notice === "toast") presentAsks(workbench);
-  else {
-    views.registerStatusBarItem({
-      id: "agents.asks",
-      alignment: "right",
-      priority: 200,
-      useEntries: useAskEntries,
-    });
-  }
+  views.registerStatusBarItem({
+    id: "agents.asks",
+    alignment: "right",
+    priority: 200,
+    useEntries: useAskEntries,
+  });
 }
