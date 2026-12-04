@@ -13,12 +13,12 @@ use twigo_ipc::command::{
     HelmListSubscribe, HelmReleaseAck, HelmReleaseClose, HelmReleaseOpen, HelmReleaseSetView,
     KeyboardLayoutWatch, KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck, ListQueryOnce,
     ListSetView, ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet, LogReveal, LogsAck,
-    LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, McpClientForget,
-    McpClientMake, McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck, ObjectClose,
-    ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue, ReportProblem,
-    ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge, ShellClose, ShellContainersGet,
-    ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput, ShellSetSize,
-    SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen,
+    LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss,
+    McpClientForget, McpClientMake, McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck,
+    ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue,
+    ReportProblem, ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge, ShellClose,
+    ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput,
+    ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen,
 };
 use twigo_ipc::{
     DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
@@ -825,5 +825,18 @@ impl Handler for McpGrantWithdraw {
         _: Sink<Self::Message>,
     ) -> Answer<Self::Response> {
         Answer::Now(cx.core.mcp_grant_withdraw(request))
+    }
+}
+
+impl Handler for McpAskDismiss {
+    type Page = ();
+
+    fn run(
+        cx: &Cx<'_>,
+        (): (),
+        request: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        Answer::Now(cx.core.mcp_ask_dismiss(request))
     }
 }

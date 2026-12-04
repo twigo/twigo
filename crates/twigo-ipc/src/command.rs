@@ -10,16 +10,16 @@ use ts_rs::TS;
 use crate::{
     AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
     ApplyRequest, ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions,
-    ContextAuth, DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, FirstRows,
-    Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues,
-    IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
-    ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientMade, Message, NewTerminal, NoChannel,
-    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
-    Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport,
-    SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
-    SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage,
-    ShellPod, ShellResize, Space, StartForward, StateEntry, StateSnapshot, SubscriptionId,
-    TerminalSession, WithdrawMcpGrant,
+    ContextAuth, DiagnosticsEntry, Discovered, DismissMcpAsk, DownloadLogs, ExecReview, Execute,
+    FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget,
+    GetValues, IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch,
+    ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientMade, Message, NewTerminal,
+    NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell,
+    OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report,
+    ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow,
+    SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment,
+    ShellInput, ShellMessage, ShellPod, ShellResize, Space, StartForward, StateEntry,
+    StateSnapshot, SubscriptionId, TerminalSession, WithdrawMcpGrant,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -137,6 +137,7 @@ macro_rules! commands {
             $crate::command::McpClientMake,
             $crate::command::McpClientForget,
             $crate::command::McpGrantWithdraw,
+            $crate::command::McpAskDismiss,
             $crate::command::AgentsWatch,
         }
     };
@@ -954,10 +955,23 @@ impl Command for McpGrantWithdraw {
     type Message = NoChannel;
 }
 
+/// The person's Not now to an agent's ask: no page that starts following
+/// later hears it, and the client's next ask for the context is heard once
+/// its quiet minute ends.
+pub struct McpAskDismiss;
+
+impl Command for McpAskDismiss {
+    const NAME: &'static str = "mcp_ask_dismiss";
+    type Request = DismissMcpAsk;
+    type Response = ();
+    type Message = NoChannel;
+}
+
 /// Follows what this page hears of the agents: each ask of a context an
 /// agent has no grant on, once a minute at most for one client and context,
-/// each change of the clients and their grants, and what an agent opens in
-/// Twigo's window. A later follower of the same page replaces an earlier one.
+/// those still waiting for the person when it starts, each change of the
+/// clients and their grants, and what an agent opens in Twigo's window. A
+/// later follower of the same page replaces an earlier one.
 pub struct AgentsWatch;
 
 impl Command for AgentsWatch {

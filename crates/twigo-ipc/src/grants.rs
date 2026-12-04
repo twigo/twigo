@@ -105,6 +105,13 @@ pub struct WithdrawMcpGrant {
     pub context: String,
 }
 
+/// The person's Not now to the ask of the MCP client `client` for `context`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DismissMcpAsk {
+    pub client: String,
+    pub context: String,
+}
+
 /// What a page hears of the agents connected to Twigo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(

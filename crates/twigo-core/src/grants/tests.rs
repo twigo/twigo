@@ -5,8 +5,8 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use twigo_ipc::mcp::{ContextsArgs, Health, OpenArgs, OpenResult, OpenView};
 use twigo_ipc::{
-    AgentEvent, BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds,
-    IpcError, Namespaces, PlanRequest,
+    AgentEvent, BlockReason, DismissMcpAsk, Environment, ErrorCode, ErrorKind, Execute, Friction,
+    GrantHolds, IpcError, Namespaces, PlanRequest,
 };
 use twigo_kube::client::Actor;
 use twigo_log::problems;
@@ -359,6 +359,105 @@ async fn a_page_hears_an_agents_ask_once_a_minute_for_a_context_and_each_change_
     assert_eq!(heard(&mut events), [AgentEvent::Changed]);
     core.mcp_client_forget(&id).unwrap();
     assert_eq!(heard(&mut events), [AgentEvent::Changed]);
+}
+
+/// The asks among `events`, by client and context, sorted.
+fn asks(events: &[AgentEvent]) -> Vec<(String, String)> {
+    let mut asks: Vec<(String, String)> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Asked {
+                client, context, ..
+            } => Some((client.clone(), context.clone())),
+            _ => None,
+        })
+        .collect();
+    asks.sort();
+    asks
+}
+
+fn pairs(asks: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = asks
+        .iter()
+        .map(|&(client, context)| (client.to_owned(), context.to_owned()))
+        .collect();
+    pairs.sort();
+    pairs
+}
+
+#[tokio::test]
+async fn an_ask_waits_ten_minutes_for_the_pages_that_follow_later_until_the_person_answers_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).kubeconfig(TWO).start();
+    core.catalog.contexts().await;
+    let id = core.mcp_client_make("an agent").unwrap();
+    let other_id = core.mcp_client_make("another").unwrap();
+    let (client, other) = (client_id(&id).unwrap(), client_id(&other_id).unwrap());
+
+    tokio::time::pause();
+    core.agent_asked(client, "kind-a");
+    core.agent_asked(client, "kind-b");
+    core.agent_asked(other, "kind-a");
+    let main = windows.open("main");
+    let mut on_main = follow(&core, &main);
+    assert_eq!(
+        asks(&heard(&mut on_main)),
+        pairs(&[(&id, "kind-a"), (&id, "kind-b"), (&other_id, "kind-a")])
+    );
+    core.agent_asked(client, "kind-a");
+    assert!(heard(&mut on_main).is_empty(), "a minute's quiet");
+
+    let not_now = DismissMcpAsk {
+        client: id.clone(),
+        context: "kind-b".to_owned(),
+    };
+    core.mcp_ask_dismiss(not_now).unwrap();
+    let side = windows.open("side");
+    assert_eq!(
+        asks(&heard(&mut follow(&core, &side))),
+        pairs(&[(&id, "kind-a"), (&other_id, "kind-a")])
+    );
+    core.agent_asked(client, "kind-b");
+    assert!(heard(&mut on_main).is_empty(), "Not now keeps the quiet");
+    tokio::time::advance(Duration::from_mins(1)).await;
+    core.agent_asked(client, "kind-b");
+    assert_eq!(asks(&heard(&mut on_main)), pairs(&[(&id, "kind-b")]));
+    tokio::time::advance(Duration::from_mins(10)).await;
+    let late = windows.open("late");
+    assert!(asks(&heard(&mut follow(&core, &late))).is_empty());
+    tokio::time::resume();
+
+    core.agent_asked(client, "kind-a");
+    core.agent_asked(other, "kind-b");
+    run(&core, &main, grant(&id, "kind-a", Namespaces::All, false))
+        .await
+        .unwrap();
+    core.mcp_client_forget(&other_id).unwrap();
+    let after = windows.open("after");
+    assert!(asks(&heard(&mut follow(&core, &after))).is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_asks_only_for_a_context_the_catalog_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = serving(dir.path());
+    core.catalog.contexts().await;
+    let id = core.mcp_client_make("an agent").unwrap();
+    let client = client_id(&id).unwrap();
+    let main = windows.open("main");
+    let mut events = follow(&core, &main);
+    heard(&mut events);
+
+    let unlisted = OpenArgs {
+        context: "prod-eu (read-only)".to_owned(),
+        ..pod("a")
+    };
+    let refused = open(&core, client, unlisted).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::ContextNotListed);
+    assert!(heard(&mut events).is_empty());
+    let refused = open(&core, client, pod("a")).await.unwrap_err();
+    assert!(no_grant(&refused));
+    assert_eq!(asks(&heard(&mut events)), pairs(&[(&id, "kind-a")]));
 }
 
 /// A cluster that serves pods, with their short name, and deployments in

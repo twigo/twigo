@@ -853,7 +853,8 @@ impl Core {
 
     /// An agent's read refused as the client `client` has no grant on
     /// `context`: the pages hear of it, once a minute at most for one client
-    /// and context. Of a client the grants' file does not hold they hear
+    /// and context, and a page that starts following within ten minutes
+    /// hears it then. Of a client the grants' file does not hold they hear
     /// nothing.
     pub(crate) fn agent_asked(&self, client: ClientId, context: &str) {
         let Ok(clients) = self.policy.clients() else {

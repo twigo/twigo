@@ -5,7 +5,9 @@
 
 use std::collections::HashMap;
 
-use twigo_ipc::{ErrorCode, GrantHolds, IpcError, McpClient, McpGrant, WithdrawMcpGrant};
+use twigo_ipc::{
+    DismissMcpAsk, ErrorCode, GrantHolds, IpcError, McpClient, McpGrant, WithdrawMcpGrant,
+};
 use twigo_kube::client::Cluster;
 use twigo_policy::{ClientId, ClusterDigest, GrantRefused};
 
@@ -70,11 +72,12 @@ impl Core {
         Ok(made.to_string())
     }
 
-    /// Forgets the MCP client `client` and its grants at once, whatever the
-    /// save of the grants' file does.
+    /// Forgets the MCP client `client`, its grants and its asks at once,
+    /// whatever the save of the grants' file does.
     pub fn mcp_client_forget(&self, client: &str) -> Result<(), IpcError> {
         let client = client_id(client)?;
         let forgotten = self.bus.steward().forget_client(client);
+        self.agents.forgot(client);
         self.agents.changed();
         forgotten.map_err(|error| refused(&error))
     }
@@ -86,6 +89,14 @@ impl Core {
         let withdrawn = self.bus.steward().withdraw(client, &request.context);
         self.agents.changed();
         withdrawn.map_err(|error| refused(&error))
+    }
+
+    /// The person's Not now to an MCP client's ask for a context: no page
+    /// that follows later hears it.
+    pub fn mcp_ask_dismiss(&self, request: DismissMcpAsk) -> Result<(), IpcError> {
+        let client = client_id(&request.client)?;
+        self.agents.dismissed(client, &request.context);
+        Ok(())
     }
 }
 

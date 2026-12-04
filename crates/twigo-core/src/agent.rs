@@ -881,7 +881,8 @@ impl Agent {
     /// `context` with this client's grant on it and its clients, which
     /// reach the cluster the grant was given on; else the policy's refusal,
     /// sent before anything else, naming what the call would `verb` of
-    /// `target`.
+    /// `target`, which asks the person for a grant; `context.not-listed`
+    /// for a context the catalog does not list.
     async fn reach(
         &self,
         context: &str,
@@ -890,6 +891,7 @@ impl Agent {
         noted: &mut Noted,
     ) -> Result<Reach, IpcError> {
         let (id, client) = self.connected(noted)?;
+        self.core.listed(context).await?;
         let access = self.core.policy.access(context);
         noted.mode = Some(access.mode);
         let no_grant = || {
