@@ -12,6 +12,7 @@ use rmcp::model::{
     PaginatedRequestParams, ServerConfig,
 };
 use rmcp::service::{RequestContext, RoleServer};
+use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use twigo_core::{Agent, Core};
 use twigo_ipc::{ErrorCode, IpcError};
@@ -158,24 +159,26 @@ impl ServerHandler for Handler {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        let arguments = request.arguments.unwrap_or_default();
+        let context_name = arguments.get("context").and_then(Value::as_str);
         let entry = tools::named(&request.name).inspect_err(|_| {
             self.agent
-                .refused(&request.name, ErrorCode::McpInvalidArgument);
+                .refused(&request.name, context_name, ErrorCode::McpInvalidArgument);
         })?;
         let Some(client) = self.client else {
             self.agent
-                .refused(&request.name, ErrorCode::McpNotConnected);
+                .refused(&request.name, context_name, ErrorCode::McpNotConnected);
             return Ok(refused(&IpcError::mcp_not_connected()).into());
         };
         if !self.server.limits.take(client) {
-            self.agent.refused(&request.name, ErrorCode::McpRateLimited);
+            self.agent
+                .refused(&request.name, context_name, ErrorCode::McpRateLimited);
             return Ok(failed(
                 ErrorCode::McpRateLimited,
                 "too many calls in a short time; wait a moment and call again",
             )
             .into());
         }
-        let arguments = request.arguments.unwrap_or_default();
         let called = contain("mcp call", entry.call(&self.agent, &arguments));
         // The call is polled first, so a cancel that arrived before it began
         // still finds its audit line, which the dropped call writes.
@@ -190,7 +193,7 @@ impl ServerHandler for Handler {
             Ok(Ok(value)) => Ok(CallToolResult::structured(value).into()),
             Ok(Err(Failure::Arguments(message))) => {
                 self.agent
-                    .refused(&request.name, ErrorCode::McpInvalidArgument);
+                    .refused(&request.name, context_name, ErrorCode::McpInvalidArgument);
                 Ok(invalid(&message).into())
             }
             Ok(Err(Failure::Core(error))) => Ok(refused(&error).into()),

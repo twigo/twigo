@@ -359,11 +359,12 @@ impl Agent {
         answered
     }
 
-    /// Records a call of `tool` that the MCP server refused with `code`
-    /// before it reached the core: one over the client's rate, one whose
-    /// arguments fit no schema of the tool's, or one of an agent that is not
+    /// Records a call of `tool`, on `context` where its arguments name one,
+    /// that the MCP server refused with `code` before it reached the core:
+    /// one over the client's rate, one whose arguments fit no schema of the
+    /// tool's, one for a tool nobody serves, or one of an agent that is not
     /// connected.
-    pub fn refused(&self, tool: &str, code: ErrorCode) {
+    pub fn refused(&self, tool: &str, context: Option<&str>, code: ErrorCode) {
         let held = self.connected(&mut Noted::default()).ok();
         let label = held.as_ref().map(|(_, client)| client.label());
         self.core.policy.audit().mcp(&McpCall {
@@ -371,7 +372,7 @@ impl Agent {
             label,
             session: self.session,
             tool,
-            context: None,
+            context,
             cluster: None,
             mode: None,
             targets: &[],
