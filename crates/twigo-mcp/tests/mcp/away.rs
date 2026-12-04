@@ -336,11 +336,11 @@ async fn a_request_in_flight_when_the_app_closes_is_answered_once_and_the_app_th
 }
 
 #[tokio::test]
-async fn an_app_that_closes_after_the_input_did_still_leaves_each_request_an_answer() {
+async fn an_app_that_closes_after_the_input_did_leaves_the_shim_ending_without_another_word() {
     let (_home, path) = socket();
-    for (sent, answered, first, expected) in [
-        (vec![INITIALIZE], 0, 1, "twigo"),
-        (vec![INITIALIZE, INITIALIZED, CALL], 1, 3, "mcp.not-running"),
+    for (sent, answered) in [
+        (vec![INITIALIZE], false),
+        (vec![INITIALIZE, INITIALIZED, CALL], true),
     ] {
         let mut listener = listen(&path).await.unwrap();
         let mut agent = shim(&path);
@@ -352,7 +352,7 @@ async fn an_app_that_closes_after_the_input_did_still_leaves_each_request_an_ans
         }
         agent.write.shutdown().await.unwrap();
         assert_eq!(heard(&mut from_agent, sent.len()).await, sent);
-        if answered == 1 {
+        if answered {
             to_agent
                 .write_all(answer(1, "app").as_bytes())
                 .await
@@ -360,15 +360,48 @@ async fn an_app_that_closes_after_the_input_did_still_leaves_each_request_an_ans
         }
         drop((from_agent, to_agent, listener));
 
-        if answered == 1 {
+        if answered {
             assert_eq!(line(&mut agent.read).await["result"]["marker"], "app");
         }
-        let told = line(&mut agent.read).await;
-        assert_eq!(told["id"], first);
-        assert!(told.to_string().contains(expected), "{told}");
+        let mut rest = String::new();
+        bounded(agent.read.read_line(&mut rest)).await.unwrap();
+        assert_eq!(rest, "", "{sent:?}");
         bounded(agent.ended).await.unwrap().unwrap();
         std::fs::remove_file(&path).unwrap();
     }
+}
+
+const CANCEL: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3,\"reason\":\"x\"}}\n";
+
+#[tokio::test]
+async fn a_request_the_agent_cancelled_is_not_answered_when_the_app_closes() {
+    let (_home, path) = socket();
+    let mut listener = listen(&path).await.unwrap();
+    let mut agent = shim(&path);
+    let connection = listener.accept().await.unwrap();
+    let (from_agent, mut to_agent) = split(connection.stream);
+    let mut from_agent = BufReader::new(from_agent);
+
+    agent.write.write_all(INITIALIZE.as_bytes()).await.unwrap();
+    assert_eq!(heard(&mut from_agent, 1).await, [INITIALIZE]);
+    to_agent
+        .write_all(answer(1, "app").as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(line(&mut agent.read).await["id"], 1);
+    for sent in [INITIALIZED, CALL, CANCEL] {
+        agent.write.write_all(sent.as_bytes()).await.unwrap();
+    }
+    assert_eq!(heard(&mut from_agent, 3).await, [INITIALIZED, CALL, CANCEL]);
+    drop((from_agent, to_agent, listener));
+
+    agent.write.write_all(LATER_PING.as_bytes()).await.unwrap();
+    assert_eq!(
+        line(&mut agent.read).await,
+        json!({"jsonrpc": "2.0", "id": 5, "result": {}})
+    );
+    agent.write.shutdown().await.unwrap();
+    bounded(agent.ended).await.unwrap().unwrap();
 }
 
 #[tokio::test]

@@ -53,7 +53,8 @@ pub fn pipe_stdio(path: &Path, client: &ClientText) -> Result<(), ShimError> {
 /// serves the socket it answers the agent's requests itself, and takes the
 /// first of them that finds the app served to it, which hears the client's
 /// handshake again first. An app that closes first leaves the agent with the
-/// shim's own answers, among them to each request the app had not answered.
+/// shim's own answers, among them to each request the app had not answered,
+/// until the agent closes its input: then the shim answers nothing more.
 pub async fn run(
     path: &Path,
     client: &ClientText,
@@ -104,9 +105,10 @@ async fn pipe(
 
 /// What ended a stay with an app.
 enum Ended {
-    /// The agent closed its input and the app answered or fell silent.
+    /// The agent closed its input, which abandons what it asked: the shim
+    /// passes on what the app answers within a second and ends.
     Input,
-    /// The app closed first, or with requests unanswered.
+    /// The app closed first.
     App,
 }
 
@@ -184,8 +186,8 @@ async fn exchange(
             }
         }
     }
-    to_app.shutdown().await?;
     let drained = async {
+        to_app.shutdown().await?;
         loop {
             let read = from_app.read_until(b'\n', &mut answer).await?;
             if !forward(read, &mut answer, said, output).await? {
@@ -194,14 +196,9 @@ async fn exchange(
         }
     };
     match timeout(GRACE, drained).await {
-        Ok(drained) => drained?,
-        Err(_) => return Ok(Ended::Input),
+        Ok(Err(Stop::Failed(error))) => Err(Stop::Failed(error)),
+        _ => Ok(Ended::Input),
     }
-    Ok(if said.is_settled() {
-        Ended::Input
-    } else {
-        Ended::App
-    })
 }
 
 /// Names the client to the app and says again what the app missed of the

@@ -19,6 +19,19 @@ impl Head<'_> {
     }
 }
 
+/// A `notifications/cancelled`, from which the shim reads the request that the
+/// agent gives up.
+#[derive(Deserialize)]
+struct Cancelled {
+    params: CancelledParams,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CancelledParams {
+    request_id: Option<Value>,
+}
+
 pub(crate) struct Request {
     id: Value,
     pub(crate) line: Vec<u8>,
@@ -69,17 +82,33 @@ impl Said {
     }
 
     /// Keeps a line the agent sent to the app: the handshake, or a request
-    /// that stays unanswered until the app's answer passes.
+    /// that stays unanswered until the app's answer passes or the agent
+    /// cancels it.
     pub(crate) fn sent(&mut self, line: &[u8]) {
         let head = Head::of(line);
         if self.heard(&head, line) {
             return;
         }
-        if let (Some(_), Some(id)) = (head.method, head.id) {
-            self.unanswered.push(Request {
+        match (head.method, head.id) {
+            (Some("notifications/cancelled"), None) => self.cancelled(line),
+            (Some(_), Some(id)) => self.unanswered.push(Request {
                 id,
                 line: line.to_vec(),
-            });
+            }),
+            _ => {}
+        }
+    }
+
+    /// Forgets the request that a `notifications/cancelled` names, which the
+    /// agent no longer waits for.
+    fn cancelled(&mut self, line: &[u8]) {
+        if let Ok(Cancelled {
+            params: CancelledParams {
+                request_id: Some(id),
+            },
+        }) = serde_json::from_slice(line)
+        {
+            self.unanswered.retain(|request| request.id != id);
         }
     }
 
@@ -98,15 +127,6 @@ impl Said {
     /// The requests the app has not answered, which leave with the caller.
     pub(crate) fn take_unanswered(&mut self) -> Vec<Request> {
         std::mem::take(&mut self.unanswered)
-    }
-
-    /// Whether the app has answered everything it was sent.
-    pub(crate) fn is_settled(&self) -> bool {
-        self.unanswered.is_empty()
-            && self
-                .initialize
-                .as_ref()
-                .is_none_or(|initialize| initialize.answered)
     }
 }
 
@@ -138,9 +158,30 @@ mod tests {
         said.answered(&answer("7"));
         said.answered(&answer("\"b\""));
         said.answered(&answer("\"7\""));
-        assert!(!said.is_settled());
         assert_eq!(unanswered(&mut said), [CALL]);
-        assert!(said.is_settled());
+    }
+
+    fn cancel(id: &str) -> Vec<u8> {
+        format!(
+            "{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{{\"requestId\":{id},\"reason\":\"x\"}}}}\n"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_request_the_agent_cancels_is_no_longer_unanswered_and_ids_of_other_types_are_other_ids() {
+        let mut said = Said::default();
+        said.sent(CALL);
+        said.sent(PING);
+        said.sent(&cancel("7"));
+        said.sent(&cancel("\"7\""));
+        said.sent(&cancel("\"b\""));
+        said.sent(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{}}\n");
+        assert_eq!(unanswered(&mut said), [CALL]);
+
+        said.sent(CALL);
+        said.sent(&cancel("\"a\""));
+        assert!(said.take_unanswered().is_empty());
     }
 
     #[test]
@@ -155,11 +196,9 @@ mod tests {
         assert_eq!(initialize.line(), INITIALIZE);
         assert!(!initialize.answered);
         assert_eq!(said.initialized.as_deref(), Some(INITIALIZED));
-        assert!(!said.is_settled());
 
         said.answered(&answer("1"));
         assert!(said.initialize.as_ref().unwrap().answered);
-        assert!(said.is_settled());
     }
 
     #[test]
@@ -167,6 +206,6 @@ mod tests {
         let mut said = Said::default();
         said.sent(PING);
         said.answered(PING);
-        assert!(!said.is_settled());
+        assert_eq!(unanswered(&mut said), [PING]);
     }
 }
