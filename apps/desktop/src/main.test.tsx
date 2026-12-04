@@ -38,6 +38,19 @@ beforeEach(() => {
   );
 });
 
+function startsUntilFailed() {
+  let fail: (error: IpcError) => void = () => undefined;
+  const started = new Promise<void>((resolve) => {
+    createWorkbench.mockImplementation(() => {
+      resolve();
+      return new Promise((_, reject: (error: IpcError) => void) => {
+        fail = reject;
+      });
+    });
+  });
+  return { started, fail: (error: IpcError) => fail(error) };
+}
+
 const shown = () => document.getElementById("root")?.textContent ?? "";
 
 const showing = (text: string) =>
@@ -82,16 +95,9 @@ test("a close the page cannot classify says to reload the page and, if the host 
 });
 
 test("a socket that never opened says what the page saw and to open the URL the command prints, and its failed calls do not replace that", async () => {
-  let fail: (error: IpcError) => void = () => undefined;
-  createWorkbench.mockReturnValue(
-    new Promise((_, reject: (error: IpcError) => void) => {
-      fail = reject;
-    }),
-  );
+  const { started, fail } = startsUntilFailed();
   const loaded = import("./main");
-  await vi.waitFor(() => {
-    expect(createWorkbench).toHaveBeenCalled();
-  });
+  await started;
 
   close({ code: 1006, reason: "", opened: false });
   await showing("The page could not connect to the development host");
@@ -109,16 +115,9 @@ test("a socket that never opened says what the page saw and to open the URL the 
 });
 
 test("a close while the page starts keeps its screen and does not give way to the failure of the calls it cancelled", async () => {
-  let fail: (error: IpcError) => void = () => undefined;
-  createWorkbench.mockReturnValue(
-    new Promise((_, reject: (error: IpcError) => void) => {
-      fail = reject;
-    }),
-  );
+  const { started, fail } = startsUntilFailed();
   const loaded = import("./main");
-  await vi.waitFor(() => {
-    expect(createWorkbench).toHaveBeenCalled();
-  });
+  await started;
 
   close({
     code: 1008,
