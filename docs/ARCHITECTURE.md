@@ -1474,6 +1474,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - A refused namespace says so as any list's parts do, naming Secrets, which a person refused releases would not guess: `These credentials may not list Secrets in every namespace at once, which Helm keeps its releases in.` or `…in payments, which Helm keeps its releases in.`, never an empty list; the empty list's words are `No Helm releases in prod-eu`.
   - A release has no labels of its own, so `:helm` takes a namespace and a text word and refuses a label word; a release has no YAML, verbs or capabilities, so a row's menu holds Open Release, Open Details, Copy Name, Copy Namespace/Name and Copy helm Command.
 - A pinned list keeps its namespaces, text and health in its URI and shows at the top of the explorer; a kind whose list is open shows its rows and its worst health there.
+  A pin is a row of its own whose address is its list's: a tree row opens its `address`, apart from its `id`, so a pin of a kind's list with no filter, which opens what the kind's row opens, is a second row, both show as active while that list is, and unpinning removes it.
 - An empty list names where it looked, the context, then the namespaces it is narrowed to: `No pods in prod-eu`, `No pods in prod-eu · payments`, and `No matching pods in dev · payments-x, auth-x` under a filter; so do a list inside an Overview and the Port forwards view, as the empty panel names its space (4.1).
   A list of all namespaces that leaves some out because the credentials may not list the kind there speaks of the ones it reads, `No pods in the 3 namespaces you may list`.
   The status bar's cluster entry says the same in numbers, `3 of 46 namespaces` in the quiet role, with how many are left out in its tooltip, unless a parts line that names unready parts (3.7) takes its place, and its rows entry says `1 deployment` where it has one row.
@@ -1945,7 +1946,7 @@ An action with an undo ends in a toast that offers it for as long as it lasts, a
 A toast has one button beside Dismiss, and `more` after it where a message comes with several ways to go on, as a problem of Twigo's own files does (4.10); `notify.dismiss(key)` takes a toast away by its key, as a kubeconfig file's warning goes when the file reads well again.
 An agent's ask for a context it has no grant on (6.6) raises no toast and no dialog, as an agent asks while the person works on something else: it is a quiet entry at the right end of the status bar, `Claude Code asks for prod-eu`, `Claude Code asks for 2 contexts` or `2 agents ask`, each ask and its time in the tooltip.
 A click opens the same menu for one ask as for several, each with Grant…, which opens the grant sheet for its client and context, and Not now, which drops it; the menu closes with the last ask.
-An ask stays ten minutes in the page that heard it, and goes once a grant on its context holds or its client is forgotten.
+The core keeps an ask ten minutes and tells a page that starts within them the asks still waiting (6.6); a page keeps one ten minutes from when it heard it, and drops it at Not now, after which no page that starts later hears it, and once a grant on its context holds or its client is forgotten.
 
 ### 4.8 Settings and state
 
@@ -3180,19 +3181,21 @@ Every result but those of `contexts` and `open_in_twigo` starts with a `header`:
   Withdraw and Forget act at once (6.4).
 - Clients and grants are kept in `grants.json`, which reads closed (4.8, [decision](decisions/kept-files.md)).
 - The agents page, `twigo:///agents` (4.3), lists the clients newest first, each a card with its name, when it was made, Grant… and Forget, and a table of its grants: the context, the namespaces, whether it reads logs, when it was last used, whether it holds, or the context moved to another cluster or is gone, which the page reads from the kubeconfig without connecting, and Grant… and Withdraw.
-  Where the page is narrow the columns go, Last used first, then Logs, State and Namespaces, one set for every card so that their columns line up.
+  Where the page is narrow the columns go, Last used first, then Logs, State and Namespaces, one set for every card, whose `Table` takes the same column template, so that their columns line up whatever their cells hold.
 
 **A call never waits for the person.**
 
 - A call on a context the client has no grant on, or one given on another cluster, is refused before any request is sent, `no grant for <context>; the person grants it in Twigo`, and the audit log notes it.
   The pages that follow the agents then hear an ask, once a minute at most for one client and context, which the status bar shows quietly (4.7): its Grant… opens the grant sheet, and the agent calls again once the grant is given.
-  A page that starts after the ask does not hear it.
+  The core keeps the ask ten minutes, and a page that starts to follow the agents within them hears the asks still waiting, oldest first; a grant of its client on its context, the person's Not now and the client forgotten end its wait.
+  Only a context the catalog lists is asked for: a call on another answers `context.not-listed`.
 - A call whose context's credential needs the person to sign in answers at once, `sign in to <context> in Twigo` (6.4), and an agent never meets the approval broker or a dialog.
 
 **`open_in_twigo`.**
 
 - It opens what its `view` names, an object, a kind's table with its namespaces, text, labels and health, the logs of a pod or a workload, or for `releases.helm.sh` one release, at a revision where asked, or the releases' table, in the context's space, which it opens where the person has none.
-  The page that had the focus last opens it, else another page that follows the agents, and in the app its window comes forward, restored where it was minimized; it answers whether a Twigo window was open to show it.
+  The page that had the focus last opens it, else another page that follows the agents; it answers whether a Twigo window was open to show it, and where none follows the agents it changes nothing and opens no space.
+  An agent opens while the person may be typing elsewhere, so the open never takes the keyboard: the editor opens without taking the focus from anything outside the editors or from another editor (`preserveFocus`), and in the app the window asks for the person's attention (`requestUserAttention`, `Informational`) and is neither brought forward nor made key.
   It is refused as the agent's own read would be where the grant does not cover each read the editor makes, so it shows the agent nothing it may not read, and it writes the editor's address as the table of kinds does ([decision](decisions/editor-addresses.md)).
 
 **Audit.**
