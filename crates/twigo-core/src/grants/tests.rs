@@ -10,7 +10,7 @@ use twigo_kube::client::Actor;
 use twigo_log::problems;
 
 use super::*;
-use crate::opening::{Filters, Opened, Target};
+use crate::opening::{Filters, OpenArgs, Opened, Target};
 use crate::testing::TestCore;
 use crate::{Started, Window};
 
@@ -371,6 +371,19 @@ fn opened(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<(String, Stri
         .collect()
 }
 
+async fn open(
+    core: &Started,
+    client: ClientId,
+    context: &str,
+    target: Target,
+) -> Result<Opened, IpcError> {
+    let args = OpenArgs {
+        context: context.to_owned(),
+        target,
+    };
+    core.agent(client, 1).open(args).await
+}
+
 fn follow(core: &Core, window: &Window) -> mpsc::UnboundedReceiver<AgentEvent> {
     let (send, events) = mpsc::unbounded_channel();
     core.follow_agents(window, move |event| send.send(event).is_ok());
@@ -393,7 +406,7 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
     .await;
     let address = "twigo://kind-a/object//v1/pods/a/p".to_owned();
 
-    let none = core.agent_open(client, "kind-a", &pod("a")).await.unwrap();
+    let none = open(&core, client, "kind-a", pod("a")).await.unwrap();
     assert_eq!(none, Opened::NoWindow);
     assert_eq!(none.to_string(), "no Twigo window is open");
 
@@ -407,7 +420,7 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         windows.focus(label, false);
         windows.focus(other, false);
         windows.focus(label, true);
-        let answer = core.agent_open(client, "kind-a", &pod("a")).await.unwrap();
+        let answer = open(&core, client, "kind-a", pod("a")).await.unwrap();
         assert_eq!(answer.to_string(), "opened");
         let (to, not) = if label == "side" {
             (&mut on_side, &mut on_main)
@@ -418,14 +431,11 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         assert!(heard(not).is_empty());
     }
     windows.end("main");
-    let answer = core.agent_open(client, "kind-a", &pod("a")).await.unwrap();
+    let answer = open(&core, client, "kind-a", pod("a")).await.unwrap();
     assert_eq!(answer, Opened::Opened);
     assert_eq!(opened(&mut on_side), [("kind-a".to_owned(), address)]);
 
-    let outside = core
-        .agent_open(client, "kind-a", &pod("b"))
-        .await
-        .unwrap_err();
+    let outside = open(&core, client, "kind-a", pod("b")).await.unwrap_err();
     let read_outside = read(&core, client, "kind-a", "/api/v1/namespaces/b/pods/p").await;
     assert!(no_grant(&outside));
     assert_eq!(outside.blocked, read_outside.blocked);
@@ -438,7 +448,7 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         namespace: "a".to_owned(),
         name: "p".to_owned(),
     };
-    let refused = core.agent_open(client, "kind-a", &logs).await.unwrap_err();
+    let refused = open(&core, client, "kind-a", logs).await.unwrap_err();
     let read_logs = read(&core, client, "kind-a", "/api/v1/namespaces/a/pods/p/log").await;
     assert_eq!(refused.blocked, read_logs.blocked);
     let list = Target::List {
@@ -449,14 +459,11 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         },
         filters: Filters::default(),
     };
-    let refused = core.agent_open(client, "kind-a", &list).await.unwrap_err();
+    let refused = open(&core, client, "kind-a", list).await.unwrap_err();
     assert!(no_grant(&refused));
     assert!(heard(&mut on_side).is_empty());
 
-    let elsewhere = core
-        .agent_open(client, "kind-b", &pod("a"))
-        .await
-        .unwrap_err();
+    let elsewhere = open(&core, client, "kind-b", pod("a")).await.unwrap_err();
     let read_elsewhere = read(&core, client, "kind-b", "/api/v1/namespaces/a/pods/p").await;
     assert_eq!(elsewhere.blocked, read_elsewhere.blocked);
     assert!(
@@ -469,10 +476,7 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         &TWO.replace("http://127.0.0.1:1", "http://127.0.0.3:1"),
     )
     .await;
-    let moved = core
-        .agent_open(client, "kind-a", &pod("a"))
-        .await
-        .unwrap_err();
+    let moved = open(&core, client, "kind-a", pod("a")).await.unwrap_err();
     assert!(no_grant(&moved));
     assert!(opened(&mut on_side).is_empty());
 }

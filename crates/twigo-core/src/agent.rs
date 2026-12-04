@@ -40,6 +40,7 @@ use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 
 use crate::Core;
 use crate::objects;
+use crate::opening::{OpenArgs, Opened};
 
 /// The reviews of an `access` call that are under way at once.
 const REVIEWS: usize = 8;
@@ -199,6 +200,24 @@ impl Agent {
             &targets,
             items,
             async |noted| self.logs_read(&args, noted).await,
+        )
+        .await
+    }
+
+    /// Opens `args.target` in Twigo's window, in the context's space:
+    /// refused as this client's read would be where its grant does not cover
+    /// what the editor reads, so an agent learns by it nothing it may not
+    /// read.
+    pub async fn open(&self, args: OpenArgs) -> Result<Opened, IpcError> {
+        let (kind, namespace, name) = args.target.named();
+        let targets = [target(Some(&kind), namespace, name)];
+        let items = |opened: &Opened| usize::from(*opened == Opened::Opened);
+        self.call(
+            "open",
+            Some(&args.context),
+            &targets,
+            items,
+            async |noted| self.opened(&args, noted).await,
         )
         .await
     }
@@ -558,6 +577,25 @@ impl Agent {
         })
     }
 
+    async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<Opened, IpcError> {
+        let reads = args.target.reads()?;
+        let first = &reads[0];
+        let reach = self
+            .reach(&args.context, &first.verb, &first.target(), noted)
+            .await?;
+        if let Some(outside) = reads.iter().find(|read| !reach.grant.covers(read)) {
+            let access = self.core.policy.access(&args.context);
+            return Err(no_grant(
+                &args.context,
+                &access,
+                outside.class,
+                &outside.verb,
+                &outside.target(),
+            ));
+        }
+        self.core.show(&args.context, &args.target).await
+    }
+
     async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<LogsResult, IpcError> {
         let reach = self.reach(&args.context, "get", "pods/log", noted).await?;
         let limit = limit(args.limit, MAX_LIMIT as u32)?;
@@ -687,6 +725,7 @@ impl Agent {
                 return Err(no_grant(
                     &args.context,
                     &access,
+                    RequestClass::Read,
                     "create",
                     &format!("selfsubjectaccessreviews of {target}"),
                 ));
@@ -749,7 +788,7 @@ impl Agent {
         noted.mode = Some(access.mode);
         let no_grant = || {
             self.core.agent_asked(self.client, context);
-            no_grant(context, &access, verb, target)
+            no_grant(context, &access, RequestClass::Read, verb, target)
         };
         let Some(grant) = client.contexts().get(context).cloned() else {
             return Err(no_grant());
@@ -833,12 +872,18 @@ fn count(items: usize) -> u32 {
 
 /// The policy's refusal of what no grant of this client's on `context`
 /// reads, before it is sent.
-fn no_grant(context: &str, access: &ContextAccess, verb: &str, target: &str) -> IpcError {
+fn no_grant(
+    context: &str,
+    access: &ContextAccess,
+    class: RequestClass,
+    verb: &str,
+    target: &str,
+) -> IpcError {
     IpcError::from(Blocked {
         context: context.to_owned(),
         mode: access.mode,
         source: access.source.clone(),
-        class: RequestClass::Read,
+        class,
         reason: BlockReason::NoGrant,
         verb: verb.to_owned(),
         target: target.to_owned(),

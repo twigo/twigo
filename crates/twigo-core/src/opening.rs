@@ -9,9 +9,9 @@ use std::fmt;
 
 use http::Method;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use twigo_ipc::{BlockReason, Blocked, Gvr, IpcError};
+use twigo_ipc::{Gvr, IpcError};
 use twigo_kinds::{Resource, Scope, segment};
-use twigo_policy::{Attributes, ClientId};
+use twigo_policy::Attributes;
 
 use crate::Core;
 use crate::helm::releases;
@@ -28,6 +28,14 @@ const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'\'')
     .remove(b'(')
     .remove(b')');
+
+/// What an agent asks Twigo's window to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenArgs {
+    /// The context, by its kubeconfig name.
+    pub context: String,
+    pub target: Target,
+}
 
 /// What an agent opens in Twigo's window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,56 +103,11 @@ impl fmt::Display for Opened {
 }
 
 impl Core {
-    /// Opens what the MCP client `client` read on `context` in Twigo's
-    /// window, in the context's space, which it opens if the person has none:
-    /// in the page that had the focus last, else in one other page. Refused
-    /// as a read of the client's would be where its grant does not cover
-    /// what the editor reads, so an agent learns by it nothing it may not
-    /// read.
-    pub async fn agent_open(
-        &self,
-        client: ClientId,
-        context: &str,
-        target: &Target,
-    ) -> Result<Opened, IpcError> {
-        let reads = target.reads()?;
-        let access = self.policy.access(context);
-        let refused = |attributes: &Attributes| {
-            IpcError::from(Blocked {
-                context: context.to_owned(),
-                mode: access.mode,
-                source: access.source.clone(),
-                class: attributes.class,
-                reason: BlockReason::NoGrant,
-                verb: attributes.verb.clone(),
-                target: attributes.target(),
-            })
-        };
-        let grant = self
-            .policy
-            .clients()
-            .ok()
-            .and_then(|mut clients| clients.remove(&client))
-            .and_then(|held| held.contexts().get(context).cloned());
-        let reached = match grant {
-            Some(_) => {
-                let clients = self.clients(context).await;
-                Some(
-                    clients
-                        .map_err(|error| IpcError::from(&error))?
-                        .cluster()
-                        .digest(),
-                )
-            }
-            None => None,
-        };
-        let Some(grant) = grant.filter(|grant| Some(grant.cluster()) == reached) else {
-            self.agent_asked(client, context);
-            return Err(refused(&reads[0]));
-        };
-        if let Some(outside) = reads.iter().find(|read| !grant.covers(read)) {
-            return Err(refused(outside));
-        }
+    /// Shows `target` of `context` in Twigo's window, in the context's space,
+    /// which it opens if the person has none: in the page that had the focus
+    /// last, else in one other page. [`crate::Agent::open`] checks first that
+    /// the agent's grant covers what the editor reads.
+    pub(crate) async fn show(&self, context: &str, target: &Target) -> Result<Opened, IpcError> {
         let space = self.space_open(context).await?;
         let address = target.address(&space.id);
         let focused = self.pages.focused();
@@ -216,6 +179,29 @@ impl Target {
             address.push_str(&search.finish());
         }
         address
+    }
+
+    /// Its kind as the cluster serves it, its namespace and its name, as an
+    /// audit line names what a call read.
+    pub(crate) fn named(&self) -> (String, Option<&str>, Option<&str>) {
+        let (gvr, namespace, name) = match self {
+            Target::Object {
+                gvr,
+                namespace,
+                name,
+            } => (gvr.clone(), namespace.as_deref(), Some(name.as_str())),
+            Target::List { gvr, .. } => (gvr.clone(), None, None),
+            Target::Logs {
+                gvr,
+                namespace,
+                name,
+            } => (gvr.clone(), Some(namespace.as_str()), Some(name.as_str())),
+            Target::Helm {
+                namespace, name, ..
+            } => (releases(), Some(namespace.as_str()), Some(name.as_str())),
+            Target::HelmList(_) => (releases(), None, None),
+        };
+        (Resource::new(gvr, true).name(), namespace, name)
     }
 
     /// What its editor reads, each as the request an agent's read would

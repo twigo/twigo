@@ -855,7 +855,7 @@ impl Core {
     /// `context`: the pages hear of it, once a minute at most for one client
     /// and context. Of a client the grants' file does not hold they hear
     /// nothing.
-    pub fn agent_asked(&self, client: ClientId, context: &str) {
+    pub(crate) fn agent_asked(&self, client: ClientId, context: &str) {
         let Ok(clients) = self.policy.clients() else {
             return;
         };

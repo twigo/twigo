@@ -24,6 +24,7 @@ use tracing_subscriber::filter::dynamic_filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use twigo_cache::fake::{Fake, Group};
+use twigo_core::opening::{OpenArgs, Target};
 use twigo_core::testing::TestCore;
 use twigo_core::{Started, Windows};
 use twigo_ipc::mcp::{
@@ -31,7 +32,8 @@ use twigo_ipc::mcp::{
     GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, Regarding, SchemaArgs, Truncated,
 };
 use twigo_ipc::{
-    Ack, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery, OpenObject,
+    Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
+    OpenObject,
 };
 use twigo_kube::client::Pipe;
 use twigo_policy::{ClusterDigest, Steward};
@@ -489,6 +491,22 @@ fn logs(kind: &str, name: &str, limit: Option<u32>) -> LogsArgs {
     }
 }
 
+/// Opens the pod `p` of `a` on `kind-a`.
+fn open_pod() -> OpenArgs {
+    OpenArgs {
+        context: "kind-a".to_owned(),
+        target: Target::Object {
+            gvr: Gvr {
+                group: String::new(),
+                version: "v1".to_owned(),
+                resource: "pods".to_owned(),
+            },
+            namespace: Some("a".to_owned()),
+            name: "p".to_owned(),
+        },
+    }
+}
+
 fn schema(kind: &str) -> SchemaArgs {
     SchemaArgs {
         context: "kind-a".to_owned(),
@@ -612,6 +630,12 @@ async fn a_client_the_grants_do_not_hold_is_refused_by_every_read() {
             .await
             .map(drop)
             .unwrap_err(),
+        agent
+            .logs(logs("pods", "p", None))
+            .await
+            .map(drop)
+            .unwrap_err(),
+        agent.open(open_pod()).await.map(drop).unwrap_err(),
     ];
     for refused in refusals {
         assert_eq!(refused.code, ErrorCode::McpNotConnected);
@@ -1426,6 +1450,58 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
 }
 
 #[tokio::test]
+async fn a_call_refused_for_no_grant_tells_a_following_page_once() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let window = windows.open("main");
+    let (send, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    core.follow_agents(&window, move |event| send.send(event).is_ok());
+
+    for method in [
+        "list", "get", "describe", "events", "logs", "schema", "access", "open",
+    ] {
+        let client = steward.make_client(method).unwrap();
+        let agent = core.agent(client, 1);
+        for _ in 0..2 {
+            let refused = match method {
+                "list" => agent.list(list("kind-a", "pods", &[])).await.map(drop),
+                "get" => agent.get(get("pods", Some("a"), "p", &[])).await.map(drop),
+                "describe" => agent
+                    .describe(describe("pods", Some("a"), "p"))
+                    .await
+                    .map(drop),
+                "events" => agent.events(events(None, Some("a"), None)).await.map(drop),
+                "logs" => agent.logs(logs("pods", "p", None)).await.map(drop),
+                "schema" => agent.schema(schema("deployments")).await.map(drop),
+                "access" => agent
+                    .access(access(&[("get", "pods", Some("a"), None)]))
+                    .await
+                    .map(drop),
+                _ => agent.open(open_pod()).await.map(drop),
+            };
+            assert_eq!(
+                refused_by_policy(&refused.unwrap_err()),
+                BlockReason::NoGrant,
+                "{method}"
+            );
+        }
+        let mut asked = Vec::new();
+        while let Ok(event) = heard.try_recv() {
+            if let AgentEvent::Asked { label, context, .. } = event {
+                asked.push((label, context));
+            }
+        }
+        assert_eq!(
+            asked,
+            [(method.to_owned(), "kind-a".to_owned())],
+            "{method}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
@@ -1921,6 +1997,7 @@ async fn the_audit_log_has_a_line_for_each_call_and_each_refused_request_and_no_
         .await
         .unwrap_err();
     agent.contexts(ContextsArgs {}).await.unwrap();
+    agent.open(open_pod()).await.unwrap();
 
     let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
     for withheld in ["the-label", "metadata.name=p", "theField", "H4sIAAAA"] {
@@ -1990,6 +2067,11 @@ async fn the_audit_log_has_a_line_for_each_call_and_each_refused_request_and_no_
                 "event": "mcp", "client": mine, "label": "mine", "session": 7,
                 "tool": "contexts", "outcome": "answered", "items": 3, "masked": 0,
             }),
+            on(
+                "open",
+                pod.clone(),
+                json!({"outcome": "answered", "items": 0, "masked": 0}),
+            ),
         ]
     );
 }
