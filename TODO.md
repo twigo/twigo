@@ -3,7 +3,7 @@
 Findings that belong to no step yet.
 
 - What the smoke passes over (`apps/desktop/smoke/app.ts`, `KNOWN_VIOLATIONS` and `KNOWN_ERRORS`), each entry to go with its fix, in a pass of its own after the development transport:
-  - axe's `label-content-name-mismatch`: the names of the title bar's search button, a space's button in the rail, the action row's buttons, the logs' menu of where the lines start and an object's link in the details leave out or differ from the text they show;
+  - axe's `label-content-name-mismatch`: the names of the title bar's search button, a space's button in the rail, the action row's buttons, the logs' menu of where the lines start, a list's menu of rows by health in its narrow form, and an object's link in the details leave out or differ from the text they show, as would a list's Group rows menu, which shows the column it groups by;
   - `definition-list`: the vitals' `dl` holds a `div` in a `div` where a `dt` and a `dd` belong;
   - `aria-required-children`: quick access's listbox holds no option while it asks for a value;
   - `nested-interactive`: a dockview tab holds its close button, and `aria-input-field-name`: both sides of Monaco's diff editor have no name; both are the libraries' markup, so their entries may stay with that reason;
