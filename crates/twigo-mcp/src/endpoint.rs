@@ -140,6 +140,26 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn the_places_of_every_identifier_fit_a_user_whose_name_is_32_characters() {
+        let user = "u".repeat(32);
+        for identifier in [
+            "io.twigo.ide",
+            "io.twigo.ide.bench",
+            "io.twigo.ide.check",
+            "io.twigo.devhost",
+        ] {
+            for data in [
+                format!("/Users/{user}/Library/Application Support"),
+                format!("/home/{user}/.local/share"),
+            ] {
+                let path = data_directory(identifier, Some(PathBuf::from(data))).unwrap();
+                let len = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).len();
+                assert!(len <= max_len(), "{}", path.display());
+            }
+        }
+    }
+
     #[cfg(target_os = "linux")]
     mod linux {
         use std::fs::{self, Permissions};
