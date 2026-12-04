@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
@@ -25,15 +26,52 @@ const KWOK: &[u8] =
 
 pub type Agent = RunningService<RoleClient, ()>;
 
+#[derive(Default)]
+pub struct Stall {
+    on: AtomicBool,
+    began: AtomicUsize,
+    dropped: AtomicUsize,
+}
+
+pub struct Held<'a>(&'a Stall);
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.dropped.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl Stall {
+    pub fn hold(&self) {
+        self.on.store(true, Ordering::SeqCst);
+    }
+
+    pub fn began(&self) -> usize {
+        self.began.load(Ordering::SeqCst)
+    }
+
+    pub fn dropped(&self) -> usize {
+        self.dropped.load(Ordering::SeqCst)
+    }
+
+    fn enter(&self) -> Option<Held<'_>> {
+        self.on.load(Ordering::SeqCst).then(|| {
+            self.began.fetch_add(1, Ordering::SeqCst);
+            Held(self)
+        })
+    }
+}
+
 pub struct World {
     pub fake: Fake,
     pub log: Arc<Mutex<Vec<u8>>>,
+    pub stall: Arc<Stall>,
     _core: Started,
     pub steward: Steward,
     pub server: Arc<Server>,
     pub digest: ClusterDigest,
     _windows: Windows,
-    _data: TempDir,
+    data: TempDir,
 }
 
 impl World {
@@ -90,10 +128,13 @@ impl World {
         let served = fake.clone();
         let log = Arc::new(Mutex::new(Vec::new()));
         let logged = Arc::clone(&log);
+        let stall = Arc::new(Stall::default());
+        let stalled = Arc::clone(&stall);
         let pipe = Pipe::new(tower::service_fn(
             move |request: Request<kube::client::Body>| {
                 let fake = served.clone();
                 let log = Arc::clone(&logged);
+                let stall = Arc::clone(&stalled);
                 async move {
                     let document = match request.uri().path() {
                         "/openapi/v3" => Bytes::from_static(INDEX),
@@ -102,6 +143,10 @@ impl World {
                         path if path.ends_with("/log") => {
                             let sent = (tokio::time::Instant::now(), request.uri().to_string());
                             fake.state().requests.push(sent);
+                            let held = stall.enter();
+                            if held.is_some() {
+                                std::future::pending::<()>().await;
+                            }
                             Bytes::from(log.lock().unwrap().clone())
                         }
                         _ => return fake.answer(request).await,
@@ -136,12 +181,13 @@ impl World {
         Self {
             fake,
             log,
+            stall,
             server: Server::new(Arc::clone(&core)),
             _core: core,
             steward,
             digest,
             _windows: windows,
-            _data: data,
+            data,
         }
     }
 
@@ -229,25 +275,38 @@ impl World {
         );
     }
 
-    fn wire(&self, client: &str) -> DuplexStream {
+    fn wire(&self, client: &str, session: u64) -> DuplexStream {
         let (near, far) = duplex(1 << 20);
         let server = Arc::clone(&self.server);
         let text = client.to_owned();
-        tokio::spawn(async move { server.serve(&text, far).await });
+        tokio::spawn(async move { server.serve(&text, session, far).await });
         near
     }
 
     pub async fn connect(&self, client: &str) -> Agent {
-        ().serve(self.wire(client)).await.unwrap()
+        self.connect_in(client, 1).await
+    }
+
+    pub async fn connect_in(&self, client: &str, session: u64) -> Agent {
+        ().serve(self.wire(client, session)).await.unwrap()
     }
 
     pub async fn try_connect(&self, client: &str) -> Option<Agent> {
-        ().serve(self.wire(client)).await.ok()
+        ().serve(self.wire(client, 1)).await.ok()
+    }
+
+    pub fn audited(&self, client: ClientId) -> Vec<Value> {
+        std::fs::read_to_string(self.data.path().join("audit.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|line| line["event"] == "mcp" && line["client"] == json!(client))
+            .collect()
     }
 
     pub async fn connect_discovering(&self, client: &str) -> Agent {
         ().serve_with_lifecycle(
-            self.wire(client),
+            self.wire(client, 1),
             ClientLifecycleMode::Discover {
                 preferred_versions: vec![ProtocolVersion::V_2026_07_28],
             },

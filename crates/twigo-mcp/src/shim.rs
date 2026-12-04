@@ -18,6 +18,10 @@ use crate::said::Said;
 /// agent's input has closed.
 pub(crate) const GRACE: Duration = Duration::from_secs(1);
 
+/// The largest session number, which a JavaScript reader of the audit log
+/// holds exactly.
+const SESSION_MAX: u64 = (1 << 53) - 1;
+
 /// Why the shim ends before the agent closes its input.
 #[derive(Debug, thiserror::Error)]
 pub enum ShimError {
@@ -71,6 +75,7 @@ async fn pipe(
     input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
 ) -> Result<(), ShimError> {
+    let hello = preamble::line(client, fastrand::u64(1..=SESSION_MAX));
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
     let mut said = Said::default();
@@ -88,7 +93,7 @@ async fn pipe(
             }
         };
         match join(
-            client,
+            &hello,
             handover,
             &mut said,
             &mut input,
@@ -140,14 +145,14 @@ impl From<ShimError> for Stop {
 /// agent's lines to the app and the app's to the agent, until either side
 /// ends.
 async fn join(
-    client: &ClientText,
+    hello: &str,
     handover: Handover,
     said: &mut Said,
     input: &mut BufReader<impl AsyncRead + Unpin>,
     line: &mut Vec<u8>,
     output: &mut (impl AsyncWrite + Unpin),
 ) -> Result<Ended, ShimError> {
-    match exchange(client, handover, said, input, line, output).await {
+    match exchange(hello, handover, said, input, line, output).await {
         Ok(ended) => Ok(ended),
         Err(Stop::Gone) => Ok(Ended::App),
         Err(Stop::Failed(error)) => Err(error),
@@ -155,7 +160,7 @@ async fn join(
 }
 
 async fn exchange(
-    client: &ClientText,
+    hello: &str,
     handover: Handover,
     said: &mut Said,
     input: &mut BufReader<impl AsyncRead + Unpin>,
@@ -164,7 +169,7 @@ async fn exchange(
 ) -> Result<Ended, Stop> {
     let (from_app, mut to_app) = handover.stream.into_split();
     let mut from_app = BufReader::new(from_app);
-    let greeted = greet(client, said, &mut to_app, &mut from_app).await;
+    let greeted = greet(hello, said, &mut to_app, &mut from_app).await;
     said.sent(&handover.request);
     greeted?;
     to_app.write_all(&handover.request).await?;
@@ -201,15 +206,16 @@ async fn exchange(
     }
 }
 
-/// Names the client to the app and says again what the app missed of the
-/// handshake, whose answer the agent has.
+/// Names the client and the session to the app with the preamble `hello`,
+/// and says again what the app missed of the handshake, whose answer the
+/// agent has.
 async fn greet(
-    client: &ClientText,
+    hello: &str,
     said: &mut Said,
     to_app: &mut OwnedWriteHalf,
     from_app: &mut BufReader<OwnedReadHalf>,
 ) -> Result<(), Stop> {
-    to_app.write_all(preamble::line(client).as_bytes()).await?;
+    to_app.write_all(hello.as_bytes()).await?;
     if let Some(initialize) = &mut said.initialize {
         initialize.answered = true;
         to_app.write_all(initialize.line()).await?;

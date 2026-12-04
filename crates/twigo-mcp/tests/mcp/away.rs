@@ -212,7 +212,11 @@ async fn app(world: &World, path: &Path) -> JoinHandle<()> {
     tokio::spawn(async move {
         let connection = listener.accept().await.unwrap();
         server
-            .serve(connection.client.as_str(), connection.stream)
+            .serve(
+                connection.client.as_str(),
+                connection.session,
+                connection.stream,
+            )
             .await;
     })
 }
@@ -247,6 +251,38 @@ async fn an_app_that_closes_mid_session_leaves_the_shim_answering_and_the_one_th
             "{discovering}"
         );
     }
+}
+
+#[tokio::test]
+async fn every_connection_of_one_shim_carries_its_session_and_another_shim_has_its_own() {
+    let (_home, path) = socket();
+    let mut listener = listen(&path).await.unwrap();
+    let mut agent = shim(&path);
+    let first = bounded(listener.accept()).await.unwrap();
+    let (from_agent, mut to_agent) = split(first.stream);
+    let mut from_agent = BufReader::new(from_agent);
+    agent.write.write_all(INITIALIZE.as_bytes()).await.unwrap();
+    assert_eq!(heard(&mut from_agent, 1).await, [INITIALIZE]);
+    to_agent
+        .write_all(answer(1, "app").as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(line(&mut agent.read).await["id"], 1);
+    agent.write.write_all(CALL.as_bytes()).await.unwrap();
+    assert_eq!(heard(&mut from_agent, 1).await, [CALL]);
+    drop((from_agent, to_agent, listener));
+    assert_eq!(line(&mut agent.read).await["id"], 3);
+
+    let mut listener = listen(&path).await.unwrap();
+    agent.write.write_all(LATER_PING.as_bytes()).await.unwrap();
+    let second = bounded(listener.accept()).await.unwrap();
+    assert_eq!(second.session, first.session);
+
+    let (_other_home, other_path) = socket();
+    let mut other_listener = listen(&other_path).await.unwrap();
+    let _other = shim(&other_path);
+    let other = bounded(other_listener.accept()).await.unwrap();
+    assert_ne!(other.session, first.session);
 }
 
 const PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";

@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rmcp::ErrorData as McpError;
@@ -31,7 +30,6 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 pub struct Server {
     core: Arc<Core>,
     limits: Limits,
-    sessions: AtomicU64,
 }
 
 impl Server {
@@ -39,7 +37,6 @@ impl Server {
         Arc::new(Self {
             core,
             limits: Limits::default(),
-            sessions: AtomicU64::new(0),
         })
     }
 
@@ -81,7 +78,11 @@ impl Server {
                     )]
                     tokio::spawn(async move {
                         server
-                            .serve(connection.client.as_str(), connection.stream)
+                            .serve(
+                                connection.client.as_str(),
+                                connection.session,
+                                connection.stream,
+                            )
                             .await;
                     });
                 }
@@ -96,13 +97,14 @@ impl Server {
     }
 
     /// Serves one connection of the client `client` over `stream` until the
-    /// stream ends. A client text that is no client id is served too, and
-    /// every call of it answers that the agent is not connected.
-    pub async fn serve<S>(self: &Arc<Self>, client: &str, stream: S)
+    /// stream ends, in the session `session` of the `twigo mcp` process that
+    /// made it, which its other connections share. A client text that is no
+    /// client id is served too, and every call of it answers that the agent
+    /// is not connected.
+    pub async fn serve<S>(self: &Arc<Self>, client: &str, session: u64, stream: S)
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
-        let session = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
         let handler = Handler {
             server: Arc::clone(self),
             agent: client
@@ -150,7 +152,7 @@ impl ServerHandler for Handler {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let entry = tools::named(&request.name)?;
         let Some((client, agent)) = &self.agent else {
@@ -164,7 +166,14 @@ impl ServerHandler for Handler {
             .into());
         }
         let arguments = request.arguments.unwrap_or_default();
-        match contain("mcp call", entry.call(agent, &arguments)).await {
+        let called = contain("mcp call", entry.call(agent, &arguments));
+        let called = tokio::select! {
+            () = context.ct.cancelled() => {
+                return Err(McpError::internal_error("the agent cancelled this call", None));
+            }
+            called = called => called,
+        };
+        match called {
             Ok(Ok(value)) => Ok(answered(entry, &arguments, value).into()),
             Ok(Err(Failure::Arguments(message))) => Ok(invalid(&message).into()),
             Ok(Err(Failure::Core(error))) => Ok(refused(&error).into()),

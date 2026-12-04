@@ -20,6 +20,7 @@ twigo-ipc.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 dirs.workspace = true
+fastrand.workspace = true
 futures.workspace = true
 libc.workspace = true
 nix.workspace = true

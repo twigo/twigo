@@ -598,6 +598,26 @@ async fn both_protocol_eras_are_served() {
 }
 
 #[tokio::test]
+async fn a_calls_audit_line_names_the_session_of_the_connection_it_came_over() {
+    let world = World::new().await;
+    let client = world.client("mine", Namespaces::All);
+    let text = client.to_string();
+    let first = world.connect_in(&text, 41).await;
+    let second = world.connect_in(&text, 42).await;
+    let again = world.connect_in(&text, 42).await;
+
+    for agent in [&first, &second, &again] {
+        data(&call(agent, "contexts", json!({})).await);
+    }
+    let sessions: Vec<Value> = world
+        .audited(client)
+        .into_iter()
+        .map(|line| line["session"].clone())
+        .collect();
+    assert_eq!(sessions, [json!(41), json!(42), json!(42)]);
+}
+
+#[tokio::test]
 async fn a_call_that_panics_ends_as_an_error_and_a_connection_that_panics_takes_no_other() {
     let world = World::new().await;
     let client = world.client("mine", Namespaces::All);

@@ -7,13 +7,22 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::client::{ClientText, InvalidClient};
 
 /// The most bytes a preamble's line holds before its newline; a line of a
-/// longest id is 77.
+/// longest id and a session of 20 digits is 108.
 const MAX_LINE: usize = 128;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Preamble {
     client: String,
+    session: u64,
+}
+
+/// What a connection's first line names: the agent, and the `twigo mcp`
+/// process it came from, which every connection of that process carries.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Named {
+    pub client: ClientText,
+    pub session: u64,
 }
 
 /// Why a connection's first line is no preamble. Its text never quotes the
@@ -32,15 +41,15 @@ pub enum PreambleError {
     Client(#[from] InvalidClient),
 }
 
-/// The line that names `client` to the app, newline included. The id's
-/// alphabet needs no escaping.
-pub fn line(client: &ClientText) -> String {
-    format!("{{\"client\":\"{client}\"}}\n")
+/// The line that names `client` and `session` to the app, newline included.
+/// The id's alphabet needs no escaping.
+pub fn line(client: &ClientText, session: u64) -> String {
+    format!("{{\"client\":\"{client}\",\"session\":{session}}}\n")
 }
 
 /// Reads the line and no byte after it, which belongs to the stream that is
 /// handed on.
-pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> Result<ClientText, PreambleError> {
+pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> Result<Named, PreambleError> {
     let mut line = Vec::with_capacity(MAX_LINE);
     loop {
         let byte = match stream.read_u8().await {
@@ -60,26 +69,33 @@ pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> Result<ClientText, P
     }
     let preamble: Preamble = serde_json::from_slice(&line)
         .map_err(|error| PreambleError::Malformed(error.classify()))?;
-    Ok(preamble.client.parse()?)
+    Ok(Named {
+        client: preamble.client.parse()?,
+        session: preamble.session,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    async fn read_bytes(bytes: &[u8]) -> Result<ClientText, PreambleError> {
+    async fn read_bytes(bytes: &[u8]) -> Result<Named, PreambleError> {
         read(&mut &*bytes).await
     }
 
     #[tokio::test]
-    async fn a_line_reads_back_to_its_id() {
+    async fn a_line_reads_back_to_its_id_and_session() {
         let client: ClientText = "k3j9x".parse().unwrap();
-        assert_eq!(read_bytes(line(&client).as_bytes()).await.unwrap(), client);
+        let session = (1 << 53) - 1;
+        assert_eq!(
+            read_bytes(line(&client, session).as_bytes()).await.unwrap(),
+            Named { client, session }
+        );
     }
 
     #[tokio::test]
     async fn the_bytes_after_the_line_are_left_unread() {
-        let mut bytes: &[u8] = b"{\"client\":\"a\"}\n{\"jsonrpc\":\"2.0\"}\n";
+        let mut bytes: &[u8] = b"{\"client\":\"a\",\"session\":1}\n{\"jsonrpc\":\"2.0\"}\n";
         read(&mut bytes).await.unwrap();
         assert_eq!(bytes, b"{\"jsonrpc\":\"2.0\"}\n");
     }
@@ -88,7 +104,7 @@ mod tests {
     async fn a_connection_that_ends_or_runs_on_without_a_newline_is_refused() {
         assert!(matches!(read_bytes(b"").await, Err(PreambleError::Closed)));
         assert!(matches!(
-            read_bytes(b"{\"client\":\"a\"}").await,
+            read_bytes(b"{\"client\":\"a\",\"session\":1}").await,
             Err(PreambleError::Closed)
         ));
         let run_on = vec![b' '; MAX_LINE + 1];
@@ -102,9 +118,13 @@ mod tests {
     async fn a_line_that_is_no_preamble_is_refused() {
         for line in [
             &b"client\n"[..],
-            b"{\"client\":5}\n",
+            b"{\"client\":5,\"session\":1}\n",
             b"{}\n",
-            b"{\"client\":\"a\",\"x\":1}\n",
+            b"{\"client\":\"a\"}\n",
+            b"{\"session\":1}\n",
+            b"{\"client\":\"a\",\"session\":\"1\"}\n",
+            b"{\"client\":\"a\",\"session\":-1}\n",
+            b"{\"client\":\"a\",\"session\":1,\"x\":1}\n",
         ] {
             assert!(
                 matches!(read_bytes(line).await, Err(PreambleError::Malformed(_))),
@@ -116,7 +136,7 @@ mod tests {
     #[tokio::test]
     async fn an_id_that_is_no_id_is_refused() {
         for id in ["", "A", "a-b", &"a".repeat(65)] {
-            let line = format!("{{\"client\":\"{id}\"}}\n");
+            let line = format!("{{\"client\":\"{id}\",\"session\":1}}\n");
             assert!(
                 matches!(
                     read_bytes(line.as_bytes()).await,

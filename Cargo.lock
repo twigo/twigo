@@ -6454,6 +6454,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "dirs",
+ "fastrand",
  "futures",
  "http",
  "http-body-util",

@@ -1,3 +1,6 @@
+use std::time::Duration;
+
+use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 use twigo_ipc::Namespaces;
 
@@ -92,4 +95,35 @@ async fn logs_are_read_once_where_the_grant_reads_logs_and_the_cap_drops_the_old
         .map(|entry| entry["at"].as_str().unwrap())
         .collect();
     assert!(times.is_sorted());
+}
+
+async fn until(what: &str, done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "{what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_call_the_agent_cancels_stops_reading_the_cluster() {
+    let world = World::new().await;
+    world.pod();
+    let reader = world.client_reading("reader", Namespaces::All, true);
+    let agent = world.connect(&reader.to_string()).await;
+    world.stall.hold();
+
+    let Value::Object(arguments) = arguments() else {
+        panic!("arguments are an object");
+    };
+    let peer = agent.peer().clone();
+    let asked = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new("logs").with_arguments(arguments))
+            .await
+    });
+    until("the read began", || world.stall.began() == 1).await;
+    assert_eq!(world.stall.dropped(), 0);
+
+    asked.abort();
+    until("the read was dropped", || world.stall.dropped() == 1).await;
 }

@@ -62,6 +62,9 @@ pub struct Connection {
     /// been read and nothing after it.
     pub stream: UnixStream,
     pub client: ClientText,
+    /// The `twigo mcp` process that connected, which keeps the number across
+    /// the connections it makes.
+    pub session: u64,
     /// The peer's process id, for the log: the id can be reused by another
     /// process, so nothing decides by it.
     pub pid: Option<i32>,
@@ -163,9 +166,10 @@ async fn handshake(mut stream: UnixStream, user: u32) -> Option<Connection> {
         return None;
     }
     match timeout(PREAMBLE_TIMEOUT, preamble::read(&mut stream)).await {
-        Ok(Ok(client)) => Some(Connection {
+        Ok(Ok(named)) => Some(Connection {
             stream,
-            client,
+            client: named.client,
+            session: named.session,
             pid: peer.pid(),
         }),
         Ok(Err(error)) => {
@@ -223,12 +227,13 @@ mod tests {
         let mut listener = bound(&path).await;
 
         let mut peer = UnixStream::connect(&path).await.unwrap();
-        peer.write_all(b"{\"client\":\"k3j9x\"}\n{\"jsonrpc\":\"2.0\"}\n")
+        peer.write_all(b"{\"client\":\"k3j9x\",\"session\":7}\n{\"jsonrpc\":\"2.0\"}\n")
             .await
             .unwrap();
         let mut connection = next(&mut listener).await;
 
         assert_eq!(connection.client.as_str(), "k3j9x");
+        assert_eq!(connection.session, 7);
         assert_eq!(connection.pid, Some(std::process::id() as i32));
         let mut rest = [0; 18];
         timeout(
@@ -249,7 +254,9 @@ mod tests {
 
         let _silent = UnixStream::connect(&path).await.unwrap();
         let mut peer = UnixStream::connect(&path).await.unwrap();
-        peer.write_all(b"{\"client\":\"a\"}\n").await.unwrap();
+        peer.write_all(b"{\"client\":\"a\",\"session\":7}\n")
+            .await
+            .unwrap();
 
         let started = tokio::time::Instant::now();
         assert_eq!(next(&mut listener).await.client.as_str(), "a");
@@ -276,11 +283,13 @@ mod tests {
         let mut listener = bound(&path).await;
 
         let mut bad = UnixStream::connect(&path).await.unwrap();
-        bad.write_all(b"{\"client\":\"NOT AN ID\"}\n")
+        bad.write_all(b"{\"client\":\"NOT AN ID\",\"session\":7}\n")
             .await
             .unwrap();
         let mut good = UnixStream::connect(&path).await.unwrap();
-        good.write_all(b"{\"client\":\"b\"}\n").await.unwrap();
+        good.write_all(b"{\"client\":\"b\",\"session\":7}\n")
+            .await
+            .unwrap();
 
         assert_eq!(next(&mut listener).await.client.as_str(), "b");
         let closed = timeout(PREAMBLE_TIMEOUT, is_closed(&mut bad)).await;
@@ -294,7 +303,9 @@ mod tests {
         let mut listener = Listener::bind(&path, user() + 1).await.unwrap();
 
         let mut peer = UnixStream::connect(&path).await.unwrap();
-        peer.write_all(b"{\"client\":\"a\"}\n").await.unwrap();
+        peer.write_all(b"{\"client\":\"a\",\"session\":7}\n")
+            .await
+            .unwrap();
 
         let waiting = timeout(Duration::from_secs(1), listener.accept()).await;
         assert!(waiting.is_err());
@@ -325,7 +336,9 @@ mod tests {
         assert!(matches!(second, Err(ListenError::Served { .. })));
 
         let mut peer = UnixStream::connect(&path).await.unwrap();
-        peer.write_all(b"{\"client\":\"a\"}\n").await.unwrap();
+        peer.write_all(b"{\"client\":\"a\",\"session\":7}\n")
+            .await
+            .unwrap();
         assert_eq!(next(&mut first).await.client.as_str(), "a");
     }
 
@@ -338,7 +351,9 @@ mod tests {
 
         let mut listener = bound(&path).await;
         let mut peer = UnixStream::connect(&path).await.unwrap();
-        peer.write_all(b"{\"client\":\"a\"}\n").await.unwrap();
+        peer.write_all(b"{\"client\":\"a\",\"session\":7}\n")
+            .await
+            .unwrap();
         assert_eq!(next(&mut listener).await.client.as_str(), "a");
     }
 
