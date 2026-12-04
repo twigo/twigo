@@ -52,7 +52,7 @@ The commands that follow run in another shell, which starts with `. $TWIGO_BENCH
 - **Every run is a first start for the credential plugins.**
   The trust file lives in the run's directory, which the host removes at its end.
 - **Vite does not reload the page** when an editor or a terminal first opens: with `apps/desktop/node_modules/.vite` removed, the page loaded once through a Deployment's YAML editor and a terminal, and Vite logged no `optimized dependencies changed` (2026-12-04).
-- **A page without the host's token** says `Twigo could not start`, `This page was opened without the development host's token, which the URL carries after its #`, and `internal.ipc`.
+- **A page without the host's token**, or with one that is not 64 hex characters (`#token=a+b`, `#token=abc,`, 2026-12-04, Chromium), says `Twigo could not start`, `This page was opened without the development host's token, which the URL carries after its #`, and `internal.ipc`.
   A page with a wrong token, or one opened at `http://localhost:1431` while the host takes the origin `http://127.0.0.1:1431` (its `Origin` is not the page's, `gate.rs`), says `The page could not connect to the development host, which refused it or is not running. …` and `window.gone`; the console logs a handshake that failed with `403`.
   A page the host ends, by SIGTERM to its process, says `The development host closed. Reload the page, and if the host has stopped, start it again with … and open the URL it prints.` and `window.gone` (2026-12-04, Chromium).
 - **Both themes** are the OS's setting in Chrome and `colorScheme` in Playwright.

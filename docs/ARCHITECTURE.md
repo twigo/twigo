@@ -3134,7 +3134,7 @@ Their plans read the objects and what the garbage collector takes with them (eve
   Tier-2 frames' `twigo-ext:` joins the handler when it joins the CSP's `frame-src`, since the handler sees every frame's navigation.
 - **The development transport.**
   `apps/desktop/src/main.tsx` imports the socket backend only under `import.meta.env.DEV` and `import.meta.env.MODE === "browser"`, which Vite replaces with constants, so a release bundle holds no socket backend, no `token.` protocol and no `virtual:twigo-host`, as `release.test.ts` holds.
-  A release page that is not inside Tauri shows the start-up failure and no workbench, and a page in the browser mode whose URL has no token says so and how to get the URL.
+  A release page that is not inside Tauri shows the start-up failure and no workbench, and a page in the browser mode whose URL has no token, or one that is not 64 hex characters, says so and how to get the URL.
 - **Monaco's sanitizer.**
   monaco-editor 0.58.0 carries its own DOMPurify, which `apps/desktop/vite.config.ts` replaces with the npm package in the build and in the dev server's pre-bundle, so the package's updates and advisories reach it.
 - **Secrets in the webview.**
