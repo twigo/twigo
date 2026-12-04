@@ -61,21 +61,26 @@ impl Spec {
                 hits: 0,
             };
         };
-        let level = match self.level {
-            LevelFilter::All => true,
-            LevelFilter::Warn => matches!(level, Some(Level::Warn | Level::Error)),
-            LevelFilter::Error => *level == Some(Level::Error),
-        };
-        let passes = level
-            && self
-                .filter
-                .as_ref()
-                .is_none_or(|filter| filter.keeps([text]));
+        let passes = self.passes(*level, text);
         let hits = match &self.search {
             Some(search) if passes => u32::try_from(search.find(text).count()).unwrap_or(u32::MAX),
             _ => 0,
         };
         Judged { passes, hits }
+    }
+
+    /// Whether a line of `level` and `text` passes the level and the filter.
+    pub fn passes(&self, level: Option<Level>, text: &str) -> bool {
+        let level = match self.level {
+            LevelFilter::All => true,
+            LevelFilter::Warn => matches!(level, Some(Level::Warn | Level::Error)),
+            LevelFilter::Error => level == Some(Level::Error),
+        };
+        level
+            && self
+                .filter
+                .as_ref()
+                .is_none_or(|filter| filter.keeps([text]))
     }
 
     /// Whether it keeps an entry at `at` it judged so.
