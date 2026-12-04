@@ -3,8 +3,27 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 const TICK_MS = 1000;
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;
+let now = 0;
+let held = false;
+
+/**
+ * The clock, read once and held for the code that runs now, until a microtask
+ * or a tick lets it go: React reads a snapshot twice in a row and requires the
+ * same value.
+ */
+function current(): number {
+  if (!held) {
+    now = Date.now();
+    held = true;
+    queueMicrotask(() => {
+      held = false;
+    });
+  }
+  return now;
+}
 
 function tick() {
+  held = false;
   for (const listener of listeners) listener();
 }
 
@@ -40,15 +59,15 @@ function subscribe(listener: () => void): () => void {
  * shares one timer, so that the page wakes once however many ages it shows.
  */
 export function useNow(): number {
-  const [now, setNow] = useState(Date.now);
+  const [time, setTime] = useState(current);
   useEffect(
     () =>
       subscribe(() => {
-        setNow(Date.now());
+        setTime(current());
       }),
     [],
   );
-  return now;
+  return time;
 }
 
 /**
@@ -59,5 +78,5 @@ export function useNow(): number {
 export function useNowAs<T extends string | number | boolean | undefined>(
   read: (now: number) => T,
 ): T {
-  return useSyncExternalStore(subscribe, () => read(Date.now()));
+  return useSyncExternalStore(subscribe, () => read(current()));
 }

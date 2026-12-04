@@ -35,6 +35,7 @@ paths:
 - Sonner keeps its toasts in a state of its own, and a `Toaster` that mounts shows the ones still there.
   The setup of `ui`, `workbench` and `kube` dismisses them after every test with `dismissToasts` of `@twigo/ui/testing`, and `checkToastsDismissed()` in a test file of the package holds that: a test sees only its own toasts, and none cleans up for the next.
   A package whose tests mount a `Toaster` does the same.
+- The page's time (`useNow` and `useNowAs`, `packages/kube/src/useNow.ts`) is read once and held until a microtask or a tick lets it go: a test that moves the fake clock with no tick to follow, by `setSystemTime` or by an advance with no timer running or short of the next tick, awaits `Promise.resolve()` before the next render reads it, or that render sees the held time.
 - `packages/kube/test/k8s-yaml/read.json` and `written.json` are recorded by `node record.mjs` beside them, and `refused.json` by the test that reads them: never edit them by hand.
 - Tailwind scans `packages/` through `@source "../../../packages"` in `apps/desktop/src/index.css`.
   A glob such as `packages/*/src` there generated no utilities from the packages (Tailwind 4.3.3, 2026-10-31).
