@@ -8,7 +8,9 @@
 //!   `queued`.
 //! - A subscription to a few namespaces gets an upstream per namespace;
 //!   to more than four, one cluster-wide upstream when the person may list
-//!   the resource cluster-wide, filtered by namespace in Rust.
+//!   the resource cluster-wide, filtered by namespace in Rust. The review
+//!   that says which is settled apart from the subscription, as for all
+//!   namespaces below: it has no part, and says `connecting`, until then.
 //! - A subscription to every namespace gets that upstream too, whole; else
 //!   an upstream per namespace where a review allows listing the resource,
 //!   a set kept with the clients for five minutes, and the cluster's own
@@ -43,7 +45,7 @@ use crate::table::Row;
 use crate::upstream::{Clock, Spec};
 
 use registry::Registry;
-use subscription::{move_off, settle};
+use subscription::settle;
 
 pub use crate::upstream::{Connect, ConnectError, RETRY_WITHIN, backoff, refusal_pause};
 pub use subscription::{Delta, Shown, Subscription, combine};
@@ -166,7 +168,9 @@ impl Hub {
     }
 
     /// The rows of a resource in the query's namespaces, unless a name
-    /// can be no path segment.
+    /// can be no path segment. It never waits: what all namespaces, or more
+    /// than four, read is settled in the background, so the subscription may
+    /// have no part yet.
     pub async fn rows(&self, query: Query) -> Result<Subscription<Row>, IpcError> {
         query.resource.check()?;
         for namespace in &query.namespaces {
@@ -193,10 +197,11 @@ impl Hub {
         namespaces.sort();
         namespaces.dedup();
         let mut subscription = Subscription::new(key.clone(), &namespaces);
-        if query.resource.namespaced && namespaces.is_empty() {
+        if query.resource.namespaced && (namespaces.is_empty() || namespaces.len() > NAMESPACES) {
             // The clients may take long to come, as they do while a credential
-            // plugin signs the person in, and the list says `connecting` until
-            // they do, so what it reads is settled apart from this call.
+            // plugin signs the person in, and the access review after them,
+            // and the list says `connecting` until they have, so what it reads
+            // is settled apart from this call.
             let mut settling = Box::pin(settle(
                 Arc::downgrade(&subscription.inner),
                 self.clone(),
@@ -212,27 +217,8 @@ impl Hub {
             }
             return Ok(subscription);
         }
-        let cluster_wide =
-            namespaces.is_empty() || (namespaces.len() > NAMESPACES && self.may_list(&query).await);
-        let namespaces = &namespaces[..];
-        if cluster_wide {
-            let part = self.hold(&key, subscription.filter());
-            subscription.set_parts(vec![part]);
-        } else if let Some(part) = self.borrow(&key, &subscription) {
-            subscription.set_parts(vec![part]);
-            // It may have lingered out before the part was in place.
-            if self.inner.expired(&key) {
-                let moving = Arc::downgrade(&subscription.inner);
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "uncontained: a panic leaves the list on the cluster-wide upstream it should have left, which stays open as long as the list lives, with every namespace's rows and one of the context's watches, while the list's rows keep changing; only the log shows it"
-                )]
-                tokio::spawn(move_off(moving, self.clone(), key));
-            }
-        } else {
-            let parts = self.per_namespace(&key, namespaces);
-            subscription.set_parts(parts);
-        }
+        self.place(&key, &subscription.inner, namespaces.is_empty());
+        subscription.mark_seen();
         Ok(subscription)
     }
 

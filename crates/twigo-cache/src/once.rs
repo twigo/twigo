@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use tokio::time::{Instant, timeout_at};
-use twigo_ipc::{IpcError, ListedRows, Parts, ViewState};
+use twigo_ipc::{IpcError, ListedRows};
 
 use crate::hub::{Hub, Query, Shown};
 use crate::view::{QueryView, Spec};
@@ -17,22 +17,14 @@ use crate::view::{QueryView, Spec};
 /// its list, whose answer then holds what they have.
 pub const SETTLE: Duration = Duration::from_secs(3);
 
-/// The first `rows` rows of the rows `spec` keeps among those `query` reads. If the hub has no
-/// subscription for it by then, the answer is a list that is still connecting, as one waiting
-/// for its clients shows: nothing, and one part with nothing unready.
+/// The first `rows` rows of the rows `spec` keeps among those `query` reads. The hub settles
+/// what all namespaces, or more than four, read apart from the subscription, which has no part
+/// until then, so a list still waiting by the bound answers `connecting`, as one waiting for its
+/// clients does: nothing, and one part with nothing unready.
 pub async fn read(hub: &Hub, query: Query, spec: Spec, rows: u32) -> Result<ListedRows, IpcError> {
     let until = Instant::now() + SETTLE;
     let mut view = QueryView::new(spec);
-    let Ok(opened) = timeout_at(until, hub.rows(query)).await else {
-        let status = ViewState::Connecting { cause: None };
-        let parts = Parts {
-            count: 1,
-            unready: Vec::new(),
-            omitted: 0,
-        };
-        return Ok(view.listed(rows, status, parts));
-    };
-    let mut subscription = opened?;
+    let mut subscription = hub.rows(query).await?;
     let (mut late, mut passed) = (false, false);
     loop {
         let shown = subscription.drain_shown(false);

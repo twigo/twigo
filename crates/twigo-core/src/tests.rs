@@ -2239,6 +2239,82 @@ async fn a_one_shot_read_whose_clients_are_slow_to_come_answers_connecting_at_th
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_of_more_than_four_namespaces_sends_its_first_batch_before_its_review_answers() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.state().reviews_take = Duration::from_secs(60);
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+    let mut query = pods(&served.space);
+    query.namespaces = ["a", "b", "c", "d", "e"].map(str::to_owned).to_vec();
+
+    let started = tokio::time::Instant::now();
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let id = served
+        .core
+        .list_subscribe(&served.window, query, move |batch| {
+            sender.send(batch).is_ok()
+        })
+        .await
+        .unwrap();
+    served
+        .window
+        .list_set_window(SetWindow {
+            id,
+            start: 0,
+            end: 40,
+            metrics: false,
+        })
+        .unwrap();
+    let first = batches.recv().await.unwrap();
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    assert_eq!(first.status, ViewState::Connecting { cause: None });
+    assert_eq!(
+        first.parts,
+        Some(twigo_ipc::Parts {
+            count: 1,
+            unready: Vec::new(),
+            omitted: 0
+        })
+    );
+
+    served.window.list_ack(Ack { id, seq: first.seq }).unwrap();
+    let ready = loop {
+        let batch = batches.recv().await.unwrap();
+        served.window.list_ack(Ack { id, seq: batch.seq }).unwrap();
+        if batch.status == ViewState::Ready {
+            break batch;
+        }
+    };
+    assert_eq!(ready.total, 1);
+    assert!(started.elapsed() >= Duration::from_secs(60));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_one_shot_read_of_more_than_four_namespaces_waits_for_its_review_inside_the_bound() {
+    let fake = twigo_cache::fake::Fake::default();
+    fake.add("pods", Some("a"), "p1");
+    fake.add("pods", Some("f"), "p2");
+    fake.state().reviews_take = Duration::from_secs(1);
+    let dir = tempfile::tempdir().unwrap();
+    let served = Over::new(&fake, dir.path());
+
+    let started = tokio::time::Instant::now();
+    let answer = served
+        .core
+        .list_query(first_rows(&served, &["a", "b", "c", "d", "e"], 10))
+        .await
+        .unwrap();
+    let waited = started.elapsed();
+    assert!(
+        (Duration::from_secs(1)..twigo_cache::once::SETTLE).contains(&waited),
+        "{waited:?}"
+    );
+    assert_eq!(pod_names(&answer), ["p1"]);
+    assert_eq!(answer.status, ViewState::Ready);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_one_shot_read_with_no_metric_columns_sorts_by_a_metric_by_name() {
     let fake = twigo_cache::fake::Fake::default();
     fake.serve_metrics("v1beta1");

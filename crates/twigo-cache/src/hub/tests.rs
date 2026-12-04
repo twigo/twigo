@@ -601,6 +601,33 @@ async fn more_than_four_namespaces_watch_cluster_wide_only_if_the_person_may_lis
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_list_of_more_than_four_namespaces_does_not_wait_for_its_review_and_then_reads_its_choice()
+ {
+    let five = ["a", "b", "c", "d", "e"];
+    let per_namespace: Vec<Scope> = five.iter().map(|name| namespace(name)).collect();
+    for (may, scopes) in [(true, vec![Scope::Cluster]), (false, per_namespace)] {
+        let fake = Fake::default();
+        fake.add("pods", Some("a"), "p1");
+        fake.add("pods", Some("f"), "p2");
+        if may {
+            fake.allow(None, "list", "pods");
+        }
+        fake.state().reviews_take = Duration::from_secs(60);
+        let (hub, _clients) = fake.hub(Budgets::default());
+
+        let started = Instant::now();
+        let mut list = hub.rows(query(&five)).await.unwrap();
+        assert_eq!(started.elapsed(), Duration::ZERO, "may list: {may}");
+        assert_eq!(list.state(), ViewState::Connecting { cause: None });
+        assert!(hub.scopes().is_empty(), "no upstream before the review");
+
+        ready(&mut list).await;
+        assert_eq!(hub.scopes(), scopes, "may list: {may}");
+        assert_eq!(names(&list), ["p1"], "may list: {may}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn failures_back_off_from_half_a_second_to_five_and_events_reset_it() {
     let fake = Fake::default();
     fake.state().unavailable = 6;

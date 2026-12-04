@@ -197,7 +197,7 @@ The hook of `twigo-log` records every panic first (4.10).
   A logs tab's download asked of a session that panicked answers `internal.panic`.
   A Helm revision's decode runs on the blocking pool as an item of its own, so a release Secret that panics it marks its own row or revision with `internal.panic`, and the list or the release goes on.
   A hub upstream that panicked ends `Failed`, so the next list that holds it starts it, and a store a panic poisoned is emptied before that.
-  A list of all namespaces settles what it reads as an item too: a panic ends it, and the list says `internal.panic`.
+  A list of all namespaces, or of more than four, settles what it reads as an item too: a panic ends it, and the list says `internal.panic`.
   The renewal of the namespaces that all of them come to, which runs in the background after a list reads the kept set past its time, is an item too: a panic leaves the set unsettled, so the next list renews it.
   An exec or a port-forward through the policy proxy ends when its context relocks, and when the wait for that relock panics.
 - **A plan** whose run panics ends `Failed` with `internal.panic`, its `ended` line in the audit log says `failed`, and its bus entry and undo go free.
@@ -459,6 +459,8 @@ Virtualized grid (packages/ui DataGrid over TanStack Virtual, fixed row height)
   - One upstream per selected namespace, so looking at 200 pods in one namespace never watches the cluster's 50k.
   - More than a few selected namespaces (default 4) switch to one cluster-wide upstream, if the person may list the kind cluster-wide.
     Rust then filters by namespace.
+    The hub settles which, as it settles what "all" reads below, apart from the list's subscription, which returns at once: the subscription has no part and says `connecting` until the review has answered.
+    A review that fails leaves the namespaces to upstreams of their own.
   - **"All namespaces" lists the namespaces where the person may list the kind.**
     - One SelfSubjectAccessReview asks whether they may list it cluster-wide, and the clients keep its answer: a yes for their life, a no for 30 s.
       A yes keeps one cluster-wide upstream, as for any selection of more than four.
@@ -982,7 +984,7 @@ A list reads its upstreams as parts, one per namespace or one for the cluster (`
   So `ready`, `relisting` and `stale` say that some part's rows are shown, and a refusal that no part is on its way.
 - `parts` has `count`, the parts the list reads, `unready`, each part that is not `ready` with its own state and whether its rows are shown (`shown`), and `omitted`, for all namespaces settled on parts per namespace, the namespaces of the cluster that those parts leave out because the person may not list the kind there (3.2), and 0 for any other list, the cluster part included.
   It goes in the first batch and whenever it changes, and a change of `parts` alone is a batch.
-- While the hub settles what all namespaces read (3.2) the list has no part: it says what the hub waits on, `connecting` or the clients' error, with `count` 1 and nothing unready, and the parts come when it has.
+- While the hub settles what all namespaces read, or whether more than four have one cluster-wide upstream (3.2), the list has no part: it says what the hub waits on, `connecting`, or for all namespaces the clients' error while they fail, with `count` 1 and nothing unready, and the parts come when it has.
 - A cluster-wide upstream that serves a narrower selection without being held is the part `Cluster`.
 - A part that starts or stops showing sends every row of the parts shown again (3.4).
 
