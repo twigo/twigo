@@ -39,6 +39,14 @@ impl Target {
             name,
         }
     }
+
+    /// What it says once nothing by its name is there.
+    pub(crate) fn gone(&self) -> IpcError {
+        IpcError::new(
+            ErrorCode::TargetGone,
+            format!("{} {} is gone", self.resource.name(), self.name),
+        )
+    }
 }
 
 /// The label a Job's pods carry to name it, which its generated selector
@@ -236,14 +244,7 @@ impl Subscriptions {
         let state = hub::combine(self.states().into_iter());
         if state == ViewState::Ready && self.target_missing() {
             return ViewState::Error {
-                error: IpcError::new(
-                    ErrorCode::TargetGone,
-                    format!(
-                        "{} {} is gone",
-                        self.target.resource.name(),
-                        self.target.name
-                    ),
-                ),
+                error: self.target.gone(),
             };
         }
         state
