@@ -1,4 +1,6 @@
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rmcp::model::{ErrorCode, ProtocolVersion};
@@ -632,4 +634,33 @@ async fn an_app_that_closes_while_it_hears_the_handshake_again_leaves_the_call_t
     assert!(told.to_string().contains("mcp.not-running"), "{told}");
     agent.write.shutdown().await.unwrap();
     bounded(agent.ended).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_listener_that_accepts_and_closes_at_once_leaves_the_shim_answering_each_round() {
+    let (_home, path) = socket();
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let closing = std::thread::spawn({
+        let stop = Arc::clone(&stop);
+        move || {
+            for connection in listener.incoming() {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                drop(connection);
+            }
+        }
+    });
+
+    for round in 0..100 {
+        let mut agent = shim(&path);
+        agent.write.write_all(INITIALIZE.as_bytes()).await.unwrap();
+        assert_eq!(line(&mut agent.read).await["id"], 1, "{round}");
+        agent.write.shutdown().await.unwrap();
+        bounded(agent.ended).await.unwrap().unwrap();
+    }
+    stop.store(true, Ordering::Relaxed);
+    let _ = std::os::unix::net::UnixStream::connect(&path);
+    closing.join().unwrap();
 }

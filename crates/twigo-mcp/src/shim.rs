@@ -275,25 +275,30 @@ async fn forward(
 }
 
 /// The stream of the app that serves the socket at `path`, which must be a
-/// process of `user`'s, or none where no app serves it.
+/// process of `user`'s, or none where no app serves it. Any other failure of
+/// the connect or of the read of the peer's credentials is an app that is
+/// quitting, which is none either.
 pub(crate) async fn reach(path: &Path, user: u32) -> Result<Option<UnixStream>, ShimError> {
     let stream = match UnixStream::connect(path).await {
         Ok(stream) => stream,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            return Ok(None);
-        }
-        Err(error) => return Err(ShimError::Connect(error)),
+        Err(error) if is_unreachable(&error) => return Err(ShimError::Connect(error)),
+        Err(_) => return Ok(None),
     };
-    let peer = stream.peer_cred().map_err(ShimError::Connect)?;
+    let Ok(peer) = stream.peer_cred() else {
+        return Ok(None);
+    };
     if peer.uid() != user {
         return Err(ShimError::Foreign);
     }
     Ok(Some(stream))
+}
+
+/// Whether a failed connect says the path is not Twigo's to reach: a socket
+/// that another user owns refuses the connect, and a path that is no socket
+/// is `ENOTSOCK` on macOS, where Linux says `ECONNREFUSED` as of a socket
+/// nobody serves.
+fn is_unreachable(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(libc::ENOTSOCK)
 }
 
 #[cfg(test)]
@@ -325,6 +330,32 @@ mod tests {
         assert!(matches!(
             reach(&path, user() + 1).await,
             Err(ShimError::Foreign)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_socket_this_user_may_not_connect_to_is_an_error_not_an_app_that_is_away() {
+        let home = home();
+        let path = home.path().join("mcp.sock");
+        let _listener = UnixListener::bind(&path).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+
+        assert!(matches!(
+            reach(&path, user()).await,
+            Err(ShimError::Connect(error)) if error.kind() == io::ErrorKind::PermissionDenied
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_path_that_is_no_socket_is_an_error_not_an_app_that_is_away() {
+        let home = home();
+        let path = home.path().join("mcp.sock");
+        fs::write(&path, "no socket").unwrap();
+
+        assert!(matches!(
+            reach(&path, user()).await,
+            Err(ShimError::Connect(_))
         ));
     }
 
