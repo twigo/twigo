@@ -17,6 +17,7 @@ paths:
   The seed is only read: the host writes to its copy and removes it as it ends.
   A seed that is missing or holds a symbolic link or anything but files and directories, or a file the host cannot read, ends the start with exit 2 and a line on stderr that names it; the seed itself may be a link to a directory.
   A seed must not change while the host copies it: an entry is checked by the type its directory listed, so a link put in its place after that is followed.
+  A signal or the close of its stdin while the host copies the seed stops the copy between two entries, and the host ends with no ready line and its directory removed.
 
 ## Gotchas
 

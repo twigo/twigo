@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 use twigo_commands::Table;
 use twigo_core::Core;
 use twigo_devhost::{Config, Downloads, plant, serve};
@@ -84,6 +85,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let stop = CancellationToken::new();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "left to tokio (ARCHITECTURE 2.1): the process owns the task, which only waits for a signal or the input's close; a panic cancels `stop` as it unwinds, which ends the host as if it had been asked, and the log shows it"
+    )]
+    runtime.spawn(ends(interrupted, stop.clone()));
     let data = match tempfile::Builder::new().prefix("twigo-devhost-").tempdir() {
         Ok(data) => data,
         Err(error) => {
@@ -94,20 +101,23 @@ fn main() -> ExitCode {
         }
     };
     if let Some(seed) = &config.seed
-        && let Err(refused) = plant(seed, data.path())
+        && let Err(refused) = plant(seed, data.path(), &stop)
     {
         say(&refused);
         return ExitCode::from(2);
     }
-    let code = runtime.block_on(run(config, data.path(), interrupted));
+    if stop.is_cancelled() {
+        return ExitCode::SUCCESS;
+    }
+    let code = runtime.block_on(run(config, data.path(), stop));
     runtime.shutdown_timeout(SHUTDOWN_TIMEOUT);
     code
 }
 
-/// Serves until SIGINT, SIGTERM or SIGHUP, or until the standard input
-/// closes, or until something takes the fatal path, which logs why, says it on
-/// stderr as the log goes with the directory, and fails.
-async fn run(config: Config, data: &Path, interrupted: impl Future<Output = ()>) -> ExitCode {
+/// Serves until `stop` is cancelled, or until something takes the fatal path,
+/// which logs why, says it on stderr as the log goes with the directory, and
+/// fails.
+async fn run(config: Config, data: &Path, stop: CancellationToken) -> ExitCode {
     let facts = Facts::detect(env!("CARGO_PKG_VERSION"), option_env!("TWIGO_COMMIT"), None);
     let log = Arc::new(Log::start(&data.join("logs"), &facts));
     let (core, windows) = Core::new(
@@ -157,14 +167,7 @@ async fn run(config: Config, data: &Path, interrupted: impl Future<Output = ()>)
         }),
     );
     let code = tokio::select! {
-        () = interrupted => {
-            tracing::info!("the development host ends, as asked");
-            ExitCode::SUCCESS
-        }
-        () = orphaned() => {
-            tracing::info!("the development host ends, as its standard input closed");
-            ExitCode::SUCCESS
-        }
+        () = stop.cancelled() => ExitCode::SUCCESS,
         Some(why) = fatally.recv() => {
             fail(&core, &why);
             ExitCode::FAILURE
@@ -196,10 +199,11 @@ fn fail(core: &Core, why: &str) {
 
 /// Registers SIGINT, and where there are more SIGTERM and SIGHUP, which
 /// closing the terminal that runs the host sends, and returns the future that
-/// resolves at the first. The host calls it before it makes its directory: a
-/// signal that comes after is held until `run` polls the future and ends the
-/// host as any other end does, which removes the directory, where the default
-/// action would kill it with the directory in place.
+/// resolves at the first. The host calls it before it makes its directory:
+/// a signal that comes after stops the copy of the seed at its next entry or
+/// ends `run`, and the host ends as any other end does, which removes the
+/// directory, where the default action would kill it with the directory in
+/// place.
 #[cfg(unix)]
 fn interrupts() -> io::Result<impl Future<Output = ()>> {
     use tokio::signal::unix::{SignalKind, signal};
@@ -221,6 +225,15 @@ fn interrupts() -> io::Result<impl Future<Output = ()>> {
     Ok(async move {
         interrupt.recv().await;
     })
+}
+
+/// Cancels `stop` once `interrupted` resolves or the standard input closes.
+async fn ends(interrupted: impl Future<Output = ()>, stop: CancellationToken) {
+    let _cancels = stop.drop_guard();
+    tokio::select! {
+        () = interrupted => tracing::info!("the development host ends, as asked"),
+        () = orphaned() => tracing::info!("the development host ends, as its standard input closed"),
+    }
 }
 
 /// Resolves once the standard input closes. Whoever starts the host holds

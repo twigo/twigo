@@ -259,6 +259,7 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, String> {
 }
 
 const SEED_FILES: usize = 4000;
+const LARGE_SEED_FILES: usize = 10_000;
 const POLICY: &str = r#"{"contexts": {"kind-*": "read-only", "kwok-*": "guarded"}}"#;
 const STATE: &str = r#"{"version": 1, "app": {"seeded": "yes"}, "spaces": []}"#;
 
@@ -411,5 +412,56 @@ async fn it_removes_its_directory_on_a_signal_that_comes_as_it_makes_it() {
 
         assert!(host.ended().success(), "{signal}");
         assert!(directories(dir.path()).is_empty(), "{signal}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_stops_copying_its_seed_and_ends_without_listening_on_a_signal_or_a_closed_stdin() {
+    let dir = tempfile::tempdir().unwrap();
+    let filler: Vec<(String, &str)> = (0..LARGE_SEED_FILES)
+        .map(|n| (format!("filler/{n}"), ""))
+        .collect();
+    let named: Vec<(&str, &str)> = filler
+        .iter()
+        .map(|(name, text)| (name.as_str(), *text))
+        .collect();
+    let seed = seed(dir.path(), &named);
+    let whole = {
+        let work = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        let mut host = Running::seeded(work.path(), &seed);
+        host.listening().await;
+        started.elapsed()
+    };
+    for end in ["-INT", "-TERM", "-HUP", "stdin"] {
+        let work = tempfile::tempdir().unwrap();
+        let mut host = Running::seeded(work.path(), &seed);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while directories(work.path()).is_empty() {
+            assert!(Instant::now() < deadline, "the host makes its directory");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+
+        let asked = Instant::now();
+        match end {
+            "stdin" => drop(host.0.stdin.take()),
+            signal => host.signal(signal),
+        }
+
+        assert!(host.ended().success(), "{end}");
+        assert!(
+            asked.elapsed() < whole / 2,
+            "{end}: ended in {:?}, the copy takes {whole:?}",
+            asked.elapsed()
+        );
+        let mut stdout = String::new();
+        host.0
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut stdout)
+            .unwrap();
+        assert_eq!(stdout, "", "{end}");
+        assert!(directories(work.path()).is_empty(), "{end}");
     }
 }

@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use tokio_util::sync::CancellationToken;
 use walkdir::WalkDir;
 
 use crate::start::SEED;
@@ -13,8 +14,9 @@ use crate::start::SEED;
 /// read. The seed itself may be a link to a directory, which is taken as the
 /// directory. The seed is only read, and must not change while it is copied:
 /// an entry is checked by the type its directory listed, so a link put in its
-/// place after that is followed.
-pub fn plant(seed: &Path, into: &Path) -> Result<(), String> {
+/// place after that is followed. It returns at the first entry after `stop` is
+/// cancelled, with what it copied so far and no error.
+pub fn plant(seed: &Path, into: &Path, stop: &CancellationToken) -> Result<(), String> {
     let shown = seed.display();
     let root = std::fs::canonicalize(seed)
         .map_err(|error| format!("{SEED} names {shown}, which cannot be read: {error}"))?;
@@ -22,6 +24,9 @@ pub fn plant(seed: &Path, into: &Path) -> Result<(), String> {
         return Err(format!("{SEED} names {shown}, which is not a directory"));
     }
     for entry in WalkDir::new(&root) {
+        if stop.is_cancelled() {
+            return Ok(());
+        }
         let entry = entry.map_err(|error| format!("{SEED} cannot be read: {error}"))?;
         let from = entry.path();
         let relative = from
