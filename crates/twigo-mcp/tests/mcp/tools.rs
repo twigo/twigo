@@ -372,6 +372,26 @@ async fn an_agent_the_grants_do_not_hold_is_told_so_by_every_tool_and_so_is_one_
 }
 
 #[tokio::test]
+async fn a_context_the_kubeconfig_does_not_hold_is_said_in_words_that_send_the_agent_to_contexts() {
+    let world = World::new().await;
+    let client = world.client("mine", Namespaces::All);
+    let agent = world.connect(&client.to_string()).await;
+
+    let told = call(
+        &agent,
+        "list",
+        json!({"context": "nowhere", "kind": "pods"}),
+    )
+    .await;
+    let (code, words) = refusal(&told);
+    assert_eq!(code, "context.not-listed");
+    assert!(
+        words.contains("kubeconfig") && words.contains("`contexts`"),
+        "{words}"
+    );
+}
+
+#[tokio::test]
 async fn open_in_twigo_opens_only_what_the_grant_covers_and_asks_for_what_a_view_needs() {
     let world = World::new().await;
     world.fake.add("pods", Some("a"), "p");

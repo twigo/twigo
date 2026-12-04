@@ -34,6 +34,10 @@ fn said(error: &IpcError) -> String {
             }
             _ => error.message.clone(),
         },
+        ErrorCode::ContextNotListed => {
+            "that context is not in the person's kubeconfig; call `contexts` for the ones that are"
+                .to_owned()
+        }
         ErrorCode::McpNotConnected
         | ErrorCode::McpInvalidArgument
         | ErrorCode::McpTooLarge
