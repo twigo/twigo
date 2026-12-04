@@ -60,8 +60,10 @@ The window, chosen with the owner on live variants of it:
 - An id in the launch command is what Twigo can bind a grant to on a stdio pipe: the name an agent gives itself is its own word, and a process of the person's says nothing about itself that another of their processes cannot say too.
   Anything that runs as the person reads `~/.kube/config` already, so the socket keeps out other users, and a grant per client bounds what an agent reads by mistake, not what code running as the person can do.
 - An agent's answer can go wherever its other tools reach, so a Secret's value never enters one; keys and sizes are enough to reason about a workload's configuration.
-  Twigo masks by what an object is, a Secret with its annotations, a release, the Helm values of a Flux, Argo CD or helm-controller object, as the window does, since masking by patterns misses what no pattern names ([decision](helm-release-masking.md)).
+  Twigo masks by what an object is and where it keeps values, a Secret with its annotations, a release and the Helm values of a controller's object, as the window masks Secrets and releases, since masking by the patterns of a value misses what no pattern names ([decision](helm-release-masking.md)).
   Of a release's manifest an agent reads only which objects it makes: a chart may render any value into any object, so no scrub of its text holds them all, and the objects themselves are reads under the grant.
+- No list of kinds holds every controller that keeps Helm values, so an object whose group is not Kubernetes's own has each field named `values` or `valuesContent` under its `spec` masked, and a table names where known controllers keep them elsewhere (ARCHITECTURE 6.6).
+  That masks fields of those names that hold no Helm values too, such as the `values` that an Argo CD `ApplicationSet`'s generators pass to its template ([applicationset_types.go](https://github.com/argoproj/argo-cd/blob/v3.6.4/pkg/apis/application/v1alpha1/applicationset_types.go#L396-L397)): a name cannot tell them apart, a value let out costs more than a field an agent cannot read, and the person sees every object as stored in Twigo.
 - A context's name can move to another cluster with an edit of a kubeconfig, and a grant given on a staging cluster must not read production by its name.
 - Every mode lets reads through, so a mode that capped a grant that only reads would say nothing.
 - An agent's call that waited for the person would hang while nobody looks at the window; a refusal at once in words lets the agent tell the person, and the quiet entry puts the grant one click away without taking their attention from what they do.
@@ -78,6 +80,7 @@ The window, chosen with the owner on live variants of it:
 - A session is one `twigo mcp` process, whose number each of its connections names, so a `twigo mcp` that reconnects after Twigo restarts goes on in its session.
 - Every call is one audit line as it ends: one the agent cancels says `cancelled`, and one the MCP server refuses before the core, over the rate limit, with arguments that fit no schema or of a client that is no id, says `failed` with its code and names no context; only a call of an unknown tool, which the protocol refuses, leaves none.
 - The core keeps an agent's ask ten minutes, so a page that starts within them shows it; a Not now in one page leaves it in the other pages open then.
+- A grant on a namespace trusts the agent with what the namespace's objects hold, but for what Twigo masks: a value written into a ConfigMap or a container's `env`, a field of any name of a kind Twigo knows nothing of, and text that a controller writes in a status or a description, such as Helm's error text, which can quote a value, reach the agent as they stand.
 - Windows has no MCP until a socket of its own is built for it.
 - A test runs the launch command of Claude Code's snippet against the development host; no test runs an agent.
 
