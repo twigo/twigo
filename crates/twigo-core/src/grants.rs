@@ -65,21 +65,26 @@ impl Core {
     /// its id.
     pub fn mcp_client_make(&self, label: &str) -> Result<String, IpcError> {
         let made = self.bus.steward().make_client(label);
-        made.map(|client| client.to_string())
-            .map_err(|error| refused(&error))
+        let made = made.map_err(|error| refused(&error))?;
+        self.agents.changed();
+        Ok(made.to_string())
     }
 
-    /// Forgets the MCP client `client` and its grants at once.
+    /// Forgets the MCP client `client` and its grants at once, whatever the
+    /// save of the grants' file does.
     pub fn mcp_client_forget(&self, client: &str) -> Result<(), IpcError> {
         let client = client_id(client)?;
         let forgotten = self.bus.steward().forget_client(client);
+        self.agents.changed();
         forgotten.map_err(|error| refused(&error))
     }
 
-    /// Withdraws an MCP client's grant on a context at once.
+    /// Withdraws an MCP client's grant on a context at once, whatever the
+    /// save of the grants' file does.
     pub fn mcp_grant_withdraw(&self, request: WithdrawMcpGrant) -> Result<(), IpcError> {
         let client = client_id(&request.client)?;
         let withdrawn = self.bus.steward().withdraw(client, &request.context);
+        self.agents.changed();
         withdrawn.map_err(|error| refused(&error))
     }
 }

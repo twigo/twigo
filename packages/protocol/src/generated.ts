@@ -32,6 +32,11 @@ export type Affected = {
  */
 title: string, objects: Array<ObjectRef>, };
 
+/**
+ * What a page hears of the agents connected to Twigo.
+ */
+export type AgentEvent = { "event": "asked", client: string, label: string, context: string, at: number, } | { "event": "changed" };
+
 export type AnsiColor = "black" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan" | "white" | "brightBlack" | "brightRed" | "brightGreen" | "brightYellow" | "brightBlue" | "brightMagenta" | "brightCyan" | "brightWhite";
 
 export type AnswerApproval = { id: ApprovalId, answer: ApprovalAnswer, 
@@ -2546,6 +2551,7 @@ export type Commands = {
   mcp_client_make: { request: MakeMcpClient; response: McpClientMade; message: null };
   mcp_client_forget: { request: string; response: null; message: null };
   mcp_grant_withdraw: { request: WithdrawMcpGrant; response: null; message: null };
+  agents_watch: { request: null; response: null; message: AgentEvent };
 };
 
 export const PAGE_ID_COMMAND = "page_id";

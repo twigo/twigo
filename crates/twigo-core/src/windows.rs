@@ -97,6 +97,7 @@ pub(crate) enum Follows {
     Resources,
     Environment,
     Keyboard,
+    Agents,
 }
 
 /// Ends a follower as it drops: what a page holds of each, of the turn of

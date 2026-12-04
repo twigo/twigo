@@ -5,6 +5,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod actions;
+mod agents;
 mod approvals;
 mod auth;
 mod bus;
@@ -49,9 +50,9 @@ use twigo_cache::request::Selectors;
 use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
-    AccessQuery, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent, ClusterVersion,
-    CompareRevisions, ComparedRevisions, ErrorCode, Execute, FirstRows, IpcError, ListBatch,
-    ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
+    AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
+    ClusterVersion, CompareRevisions, ComparedRevisions, ErrorCode, Execute, FirstRows, IpcError,
+    ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
     OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery,
     ShellContainers, ShellPod, SubscriptionId, ViewState,
 };
@@ -65,10 +66,11 @@ use twigo_kube::kubeconfig;
 use twigo_kube::openapi;
 use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
-use twigo_policy::{Audit, Change, Grants, Policy, Protection};
+use twigo_policy::{Audit, Change, ClientId, Grants, Policy, Protection};
 use twigo_sessions::logs::Session;
 
 use actions::undo::Undos;
+use agents::Agents;
 use approvals::Approvals;
 use bus::{Bus, ContextClients};
 use catalog::Catalog;
@@ -103,6 +105,8 @@ pub struct Core {
     policy: Arc<Policy>,
     proxy: Arc<Proxy>,
     approvals: Arc<Approvals>,
+    /// What the pages hear of the agents.
+    agents: Arc<Agents>,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
     forwards: Forwards,
@@ -219,6 +223,7 @@ impl Core {
             .supervised_by(reporter.clone());
         let approvals = Arc::new(Approvals::new(Arc::clone(&steward), catalog.subscribe()));
         let undos = Arc::<Undos>::default();
+        let agents = Arc::<Agents>::default();
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
         let core = Arc::new_cyclic(|core| {
             let hub = hub(core.clone());
@@ -226,6 +231,7 @@ impl Core {
                 steward,
                 context_clients(core.clone()),
                 Arc::clone(&undos),
+                Arc::clone(&agents),
             ));
             Self {
                 this: core.clone(),
@@ -236,6 +242,7 @@ impl Core {
                 policy,
                 proxy: Arc::new(Proxy::new(data.join("proxy"))),
                 approvals,
+                agents,
                 pages: Pages::default(),
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,
@@ -821,6 +828,31 @@ impl Core {
     ) {
         if let Some(unfollow) = self.approvals.follow(window.id(), send) {
             window.follow(Follows::Approvals, unfollow);
+        }
+    }
+
+    /// What `window` hears of the agents from now on, in place of an earlier
+    /// follower of the page.
+    pub fn follow_agents(
+        &self,
+        window: &Window,
+        send: impl FnMut(AgentEvent) -> bool + Send + 'static,
+    ) {
+        if let Some(unfollow) = self.agents.follow(window.id(), send) {
+            window.follow(Follows::Agents, unfollow);
+        }
+    }
+
+    /// An agent's read refused as the client `client` has no grant on
+    /// `context`: the pages hear of it, once a minute at most for one client
+    /// and context. Of a client the grants' file does not hold they hear
+    /// nothing.
+    pub fn agent_asked(&self, client: ClientId, context: &str) {
+        let Ok(clients) = self.policy.clients() else {
+            return;
+        };
+        if let Some(held) = clients.get(&client) {
+            self.agents.asked(client, held.label(), context);
         }
     }
 

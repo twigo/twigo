@@ -1,9 +1,10 @@
 use std::path::Path;
 use std::time::Duration;
 
+use tokio::sync::mpsc;
 use twigo_ipc::{
-    BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds, IpcError,
-    Namespaces, PlanRequest,
+    AgentEvent, BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds,
+    IpcError, Namespaces, PlanRequest,
 };
 use twigo_kube::client::Actor;
 use twigo_log::problems;
@@ -60,7 +61,6 @@ async fn edit(core: &Core, dir: &Path, kubeconfig: &str) {
         .unwrap();
 }
 
-/// What the agent's clients of `context` make of a read of pods in `a`.
 async fn read(core: &Core, client: ClientId, context: &str) -> IpcError {
     let clients = core.clients(context).await.unwrap();
     let agent = clients.actor(Actor::Mcp(client));
@@ -268,4 +268,82 @@ async fn a_grant_gives_what_its_plan_said_and_only_on_the_cluster_it_was_planned
     let none = grant(&id, "kind-a", only(&[]), false);
     let refused = core.command_plan(&window, none).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::InternalRequest);
+}
+
+fn heard(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<AgentEvent> {
+    std::iter::from_fn(|| events.try_recv().ok()).collect()
+}
+
+fn asked(id: &str, context: &str, at: i64) -> AgentEvent {
+    AgentEvent::Asked {
+        client: id.to_owned(),
+        label: "an agent".to_owned(),
+        context: context.to_owned(),
+        at,
+    }
+}
+
+fn at(events: &[AgentEvent]) -> Vec<i64> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Asked { at, .. } => Some(*at),
+            AgentEvent::Changed => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_page_hears_an_agents_ask_once_a_minute_for_a_context_and_each_change_of_the_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).kubeconfig(TWO).start();
+    let window = windows.open("main");
+    core.catalog.contexts().await;
+    let (send, mut events) = mpsc::unbounded_channel();
+    core.follow_agents(&window, move |event| send.send(event).is_ok());
+
+    let id = core.mcp_client_make("an agent").unwrap();
+    let client = client_id(&id).unwrap();
+    assert_eq!(heard(&mut events), [AgentEvent::Changed]);
+
+    let before = jiff::Timestamp::now().as_millisecond();
+    tokio::time::pause();
+    core.agent_asked(client, "kind-a");
+    core.agent_asked(client, "kind-a");
+    core.agent_asked(client, "kind-b");
+    tokio::time::advance(Duration::from_secs(59)).await;
+    core.agent_asked(client, "kind-a");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    core.agent_asked(client, "kind-a");
+    core.agent_asked(
+        client_id("0123456789abcdef0123456789abcdef").unwrap(),
+        "kind-a",
+    );
+    let after = jiff::Timestamp::now().as_millisecond();
+    let told = heard(&mut events);
+    let times = at(&told);
+    assert_eq!(times.len(), 3);
+    assert!(times.iter().all(|time| (before..=after).contains(time)));
+    assert_eq!(
+        told,
+        [
+            asked(&id, "kind-a", times[0]),
+            asked(&id, "kind-b", times[1]),
+            asked(&id, "kind-a", times[2]),
+        ]
+    );
+    tokio::time::resume();
+
+    run(&core, &window, grant(&id, "kind-a", Namespaces::All, false))
+        .await
+        .unwrap();
+    assert_eq!(heard(&mut events), [AgentEvent::Changed]);
+    let withdraw = WithdrawMcpGrant {
+        client: id.clone(),
+        context: "kind-a".to_owned(),
+    };
+    core.mcp_grant_withdraw(withdraw).unwrap();
+    assert_eq!(heard(&mut events), [AgentEvent::Changed]);
+    core.mcp_client_forget(&id).unwrap();
+    assert_eq!(heard(&mut events), [AgentEvent::Changed]);
 }

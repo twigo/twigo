@@ -1,6 +1,6 @@
 //! The MCP clients a person connected and their grants (ARCHITECTURE 6.4,
-//! 6.6): what the window lists and changes, and the snippets that connect
-//! an agent to Twigo.
+//! 6.6): what the window lists and changes, the snippets that connect an
+//! agent to Twigo, and what a page hears of the agents.
 
 use std::collections::BTreeSet;
 
@@ -89,4 +89,26 @@ pub enum SnippetPlace {
 pub struct WithdrawMcpGrant {
     pub client: String,
     pub context: String,
+}
+
+/// What a page hears of the agents connected to Twigo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "event",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AgentEvent {
+    /// The client `client`, which the person named `label`, asked to read a
+    /// context it has no grant on, at `at`, in milliseconds since the epoch:
+    /// once a minute at most for one client and context.
+    Asked {
+        client: String,
+        label: String,
+        context: String,
+        at: i64,
+    },
+    /// A client was made or forgotten, or a grant given or withdrawn, so what
+    /// `mcp_clients` answers may have changed.
+    Changed,
 }

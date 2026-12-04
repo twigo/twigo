@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use twigo_core::Window;
 use twigo_ipc::command::{
-    AccessReview, ApplyPreview, ApprovalAnswerSend, ApprovalsWatch, ClusterVersionGet,
+    AccessReview, AgentsWatch, ApplyPreview, ApprovalAnswerSend, ApprovalsWatch, ClusterVersionGet,
     CommandCancel, CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextSignIn,
     ContextSignInCancel, ContextsWatch, DiagnosticsLog, ExecReviewGet, ExecTrust, ForwardPortsGet,
     ForwardRemove, ForwardResume, ForwardStart, ForwardStop, ForwardsWatch, HelmCompare,
@@ -697,6 +697,21 @@ impl Handler for TerminalCreate {
     ) -> Answer<Self::Response> {
         let core = Arc::clone(cx.core);
         Answer::later(async move { core.terminal_create(&window, request).await })
+    }
+}
+
+impl Handler for AgentsWatch {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        (): (),
+        mut sink: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        cx.core
+            .follow_agents(&window, move |event| sink.send(event));
+        Answer::Now(Ok(()))
     }
 }
 

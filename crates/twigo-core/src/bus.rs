@@ -30,6 +30,7 @@ use twigo_policy::{
 
 use crate::actions::undo::{Revert, Undos};
 use crate::actions::{self, Prepared};
+use crate::agents::Agents;
 use crate::{Window, errors, grants};
 
 mod cx;
@@ -336,10 +337,17 @@ pub(crate) struct Bus {
     steward: Arc<Steward>,
     clients: ContextClients,
     undos: Arc<Undos>,
+    /// What hears that a grant was given.
+    agents: Arc<Agents>,
 }
 
 impl Bus {
-    pub(crate) fn new(steward: Arc<Steward>, clients: ContextClients, undos: Arc<Undos>) -> Self {
+    pub(crate) fn new(
+        steward: Arc<Steward>,
+        clients: ContextClients,
+        undos: Arc<Undos>,
+        agents: Arc<Agents>,
+    ) -> Self {
         Self {
             next_plan: AtomicU32::new(0),
             next_preview: AtomicU32::new(0),
@@ -347,6 +355,7 @@ impl Bus {
             steward,
             clients,
             undos,
+            agents,
         }
     }
 
@@ -608,6 +617,7 @@ impl Bus {
                         grant.logs,
                     )
                     .map_err(|error| grants::refused(&error))?;
+                self.agents.changed();
                 done_at_once(send, done);
                 return Ok(());
             }

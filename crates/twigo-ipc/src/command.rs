@@ -8,12 +8,12 @@ use serde::de::DeserializeOwned;
 use ts_rs::TS;
 
 use crate::{
-    AccessQuery, Ack, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed, ApplyRequest,
-    ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions, ContextAuth,
-    DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, FirstRows, Forward,
-    ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, IpcError,
-    KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows,
-    LogBatch, MakeMcpClient, McpClient, McpClientMade, Message, NewTerminal, NoChannel,
+    AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
+    ApplyRequest, ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions,
+    ContextAuth, DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, FirstRows,
+    Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues,
+    IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
+    ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientMade, Message, NewTerminal, NoChannel,
     ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
     Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport,
     SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
@@ -137,6 +137,7 @@ macro_rules! commands {
             $crate::command::McpClientMake,
             $crate::command::McpClientForget,
             $crate::command::McpGrantWithdraw,
+            $crate::command::AgentsWatch,
         }
     };
 }
@@ -951,4 +952,17 @@ impl Command for McpGrantWithdraw {
     type Request = WithdrawMcpGrant;
     type Response = ();
     type Message = NoChannel;
+}
+
+/// Follows what this page hears of the agents: each ask of a context an
+/// agent has no grant on, once a minute at most for one client and context,
+/// and each change of the clients and their grants. A later follower of the
+/// same page replaces an earlier one.
+pub struct AgentsWatch;
+
+impl Command for AgentsWatch {
+    const NAME: &'static str = "agents_watch";
+    type Request = ();
+    type Response = ();
+    type Message = AgentEvent;
 }

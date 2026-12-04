@@ -179,7 +179,12 @@ impl Kit {
             })
         };
         let undos = Arc::<Undos>::default();
-        let bus = Arc::new(Bus::new(Arc::new(steward), clients, Arc::clone(&undos)));
+        let bus = Arc::new(Bus::new(
+            Arc::new(steward),
+            clients,
+            Arc::clone(&undos),
+            Arc::default(),
+        ));
         Self {
             dir,
             bus,
