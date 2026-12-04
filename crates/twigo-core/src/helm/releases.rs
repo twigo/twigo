@@ -191,7 +191,7 @@ pub(super) type Decoded = Result<Summary, ErrorCode>;
 
 /// The status of a revision that cannot be read, which a list counts as
 /// failing.
-pub(super) const UNREADABLE: &str = "unreadable";
+pub(crate) const UNREADABLE: &str = "unreadable";
 
 /// What a row shows of its newest revision beyond the labels.
 #[derive(Default)]

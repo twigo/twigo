@@ -14,6 +14,7 @@ use twigo_kinds::{Resource, Scope, segment};
 use twigo_policy::{Attributes, ClientId};
 
 use crate::Core;
+use crate::helm::releases;
 
 /// What `encodeURIComponent` keeps as it is, as the webview writes each part
 /// of an address's path with it.
@@ -152,15 +153,6 @@ impl Core {
         } else {
             Opened::NoWindow
         })
-    }
-}
-
-/// The Helm releases, as the window names them as a kind.
-fn releases() -> Gvr {
-    Gvr {
-        group: "helm.sh".to_owned(),
-        version: "v1".to_owned(),
-        resource: "releases".to_owned(),
     }
 }
 

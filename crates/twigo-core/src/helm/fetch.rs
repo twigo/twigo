@@ -28,7 +28,7 @@ pub(crate) const DECODE: &str = "helm decode";
 
 /// How many revisions a list or a History fetches at once, as the metrics
 /// poller keeps to four requests (ARCHITECTURE 3.6).
-pub(super) const AT_ONCE: usize = 4;
+pub(crate) const AT_ONCE: usize = 4;
 
 /// The name Helm gives the Secret of a release's revision
 /// ([`makeKey`](https://github.com/helm/helm/blob/v4.3.2/pkg/storage/storage.go#L327-L329)).
@@ -68,7 +68,17 @@ pub(crate) async fn decoded<T: Send + 'static>(
         let class = cause.class();
         Failed::Request(cause.into_error(), class)
     })?;
-    let (headers, body) = fetched(&clients, namespace, name).await?;
+    decoded_with(&clients, namespace, name, decode).await
+}
+
+/// [`decoded`], fetched with `clients`.
+pub(crate) async fn decoded_with<T: Send + 'static>(
+    clients: &Clients,
+    namespace: &str,
+    name: &str,
+    decode: fn(&Stored<'_>) -> Result<T, IpcError>,
+) -> Result<T, Failed> {
+    let (headers, body) = fetched(clients, namespace, name).await?;
     let read = move || {
         let body = encoding::page(&headers, body).map_err(|_| damaged())?;
         read(body, decode)

@@ -4,6 +4,7 @@
 
 mod fields;
 mod kinds;
+mod releases;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -295,6 +296,22 @@ impl Agent {
             .await?
             .resource;
         let scopes = scopes(&resource, &args.namespaces, reach.grant.namespaces())?;
+        if releases::are(&resource) {
+            if args.label_selector.is_some() || args.field_selector.is_some() {
+                return Err(invalid("Helm releases take no selector"));
+            }
+            let (rows, cut) = self.releases(&reach, &scopes, limit).await?;
+            return Ok(ListResult {
+                header: reach.header,
+                kind: resource.name(),
+                columns: releases::COLUMNS.map(str::to_owned).to_vec(),
+                rows,
+                truncated: cut.then(|| Truncated {
+                    returned: limit as u32,
+                    narrow_with: vec!["namespaces".to_owned()],
+                }),
+            });
+        }
         let selectors = Selectors {
             field: args.field_selector.clone(),
             label: args.label_selector.clone(),
@@ -394,21 +411,29 @@ impl Agent {
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
             .resource;
-        scope(&resource, args.namespace.as_deref())?;
-        let path = resource
-            .object_path(args.namespace.as_deref(), &args.name)
-            .map_err(|error| invalid(error.message))?;
-        let clients = self.clients_for(&reach, &resource, &path)?;
-        let request = Request::get(path)
-            .body(Vec::new())
-            .expect("a path that parsed builds a request");
-        let object: Value = clients
-            .api
-            .request(request)
-            .await
-            .map_err(|error| twigo_kube::errors::request(&error))?;
-        noted.masked = twigo_redact::masked(&object);
-        let object = twigo_redact::for_agent(object);
+        let object = match scope(&resource, args.namespace.as_deref())? {
+            Scope::Namespace(namespace) if releases::are(&resource) => {
+                let (object, masked) = self.release(&reach, &namespace, &args.name).await?;
+                noted.masked = masked;
+                object
+            }
+            _ => {
+                let path = resource
+                    .object_path(args.namespace.as_deref(), &args.name)
+                    .map_err(|error| invalid(error.message))?;
+                let clients = self.clients_for(&reach, &resource, &path)?;
+                let request = Request::get(path)
+                    .body(Vec::new())
+                    .expect("a path that parsed builds a request");
+                let object: Value = clients
+                    .api
+                    .request(request)
+                    .await
+                    .map_err(|error| twigo_kube::errors::request(&error))?;
+                noted.masked = twigo_redact::masked(&object);
+                twigo_redact::for_agent(object)
+            }
+        };
         let Value::Object(object) = fields::cut(object, &fields) else {
             return Err(IpcError::new(
                 ErrorCode::AnswerUndecodable,
@@ -430,6 +455,9 @@ impl Agent {
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
             .resource;
+        if releases::are(&resource) {
+            return Err(releases::refused("describe"));
+        }
         let scope = scope(&resource, args.namespace.as_deref())?;
         let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
         let (object, columns) = read_object(clients, &resource, &scope, &args.name).await?;
@@ -460,6 +488,9 @@ impl Agent {
                 let resource = kinds::resolve(&self.core, &reach.clients, kind)
                     .await?
                     .resource;
+                if releases::are(&resource) {
+                    return Err(releases::refused("events"));
+                }
                 let scope = scope(&resource, namespace.as_deref())?;
                 let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
                 let (object, _) = read_object(clients, &resource, &scope, name).await?;
@@ -512,6 +543,9 @@ impl Agent {
         let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
         let served = kinds::resolve(&self.core, &reach.clients, &args.kind).await?;
         let resource = &served.resource;
+        if releases::are(resource) {
+            return Err(releases::refused("schema"));
+        }
         let schema = self
             .core
             .schema_with(

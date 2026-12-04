@@ -8,6 +8,7 @@ use twigo_ipc::{ErrorCode, IpcError, Resource};
 use twigo_kube::client::Clients;
 use twigo_kube::discovery::Discovery;
 
+use super::releases;
 use crate::Core;
 
 /// How many candidates an unknown name's error lists at most.
@@ -20,13 +21,16 @@ pub(super) struct Served {
     pub kind: String,
 }
 
-/// The kind `name` names among what the context serves.
+/// The kind `name` names among what the context serves and the Helm
+/// releases, which Twigo serves itself.
 pub(super) async fn resolve(
     core: &Core,
     clients: &Clients,
     name: &str,
 ) -> Result<Served, IpcError> {
-    pick(&served(core, clients).await?, name)
+    let mut served = served(core, clients).await?;
+    served.push(releases::served());
+    pick(&served, name)
 }
 
 /// The kind `name` names in `served`: its plural, singular, kind or a short
@@ -189,6 +193,35 @@ mod tests {
         ] {
             assert_eq!(qualified(find(&table, name).unwrap()), wanted, "{name}");
         }
+    }
+
+    #[test]
+    fn helm_releases_are_a_kind_any_other_group_s_releases_make_ambiguous() {
+        let mut table = table();
+        table.push(releases::served());
+        for name in ["releases", "release", "Release", "releases.helm.sh"] {
+            assert_eq!(
+                qualified(find(&table, name).unwrap()),
+                "releases.helm.sh",
+                "{name}"
+            );
+        }
+        table.push(served("example.com", "releases", "Release", &[]));
+        let ambiguous = find(&table, "releases").unwrap_err();
+        assert_eq!(ambiguous.code, ErrorCode::KindAmbiguous);
+        assert!(
+            ambiguous
+                .message
+                .contains("releases.helm.sh, releases.example.com"),
+            "{}",
+            ambiguous.message
+        );
+        let unknown = find(&table, "helmrelease").unwrap_err();
+        assert!(
+            unknown.message.contains("releases.helm.sh"),
+            "{}",
+            unknown.message
+        );
     }
 
     #[test]

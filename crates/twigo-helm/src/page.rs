@@ -167,6 +167,13 @@ impl Page {
         scrubbed_text(&self.notes, &self.secret_values)
     }
 
+    /// The notes scrubbed as [`Page::notes`] scrubs them, and of the
+    /// person's values too, for a reader that may see none of them: an MCP
+    /// client.
+    pub fn notes_without_values(&self) -> Scrubbed {
+        values::scrubbed_of(&self.notes, &self.secret_values, &self.user)
+    }
+
     /// What Helm wrote of the revision, scrubbed as the notes are.
     pub fn description(&self) -> Scrubbed {
         scrubbed_text(&self.description, &self.secret_values)

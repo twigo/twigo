@@ -4,11 +4,16 @@
 //!
 //! cargo test -p twigo-core --test core agent::
 
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
@@ -237,6 +242,51 @@ contexts:
             }),
         );
     }
+}
+
+/// A Secret Helm keeps `release`'s revision in: its JSON gzipped, in
+/// Helm's base64 and the API's, or `payload` in its place.
+fn release_secret(release: &Value, payload: Option<&str>) -> Value {
+    let (namespace, name) = (&release["namespace"], release["name"].as_str().unwrap());
+    let version = release["version"].as_u64().unwrap();
+    let helm = match payload {
+        Some(payload) => payload.to_owned(),
+        None => {
+            let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+            gzip.write_all(&serde_json::to_vec(release).unwrap())
+                .unwrap();
+            STANDARD.encode(gzip.finish().unwrap())
+        }
+    };
+    json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "helm.sh/release.v1",
+        "metadata": {
+            "name": format!("sh.helm.release.v1.{name}.v{version}"),
+            "namespace": namespace,
+            "labels": {"owner": "helm", "name": name, "version": version.to_string(), "status": release["info"]["status"]},
+        },
+        "data": {"release": STANDARD.encode(helm)},
+    })
+}
+
+/// A revision of a release of the chart `demo`, whose values a Secret of
+/// its manifest and its notes print.
+fn release(namespace: &str, name: &str, version: u32, status: &str) -> Value {
+    json!({
+        "name": name,
+        "namespace": namespace,
+        "version": version,
+        "info": {
+            "last_deployed": format!("2026-11-{version:02}T10:00:00Z"),
+            "status": status,
+            "notes": "Sign in as admin-user with hunter22.",
+        },
+        "chart": {"metadata": {"name": "demo", "version": format!("1.{version}.0"), "appVersion": "2.0"}},
+        "config": {"password": "hunter22", "user": "admin-user", "replicas": 2, "debug": false},
+        "manifest": "---\n# Source: demo/templates/secret.yaml\napiVersion: v1\nkind: Secret\nmetadata:\n  name: db\nstringData:\n  password: hunter22\n",
+    })
 }
 
 async fn digest(core: &Started, steward: &Steward) -> ClusterDigest {
@@ -913,6 +963,171 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
             named("events", json!(0)),
             named("list", Value::Null),
         ]
+    );
+}
+
+#[tokio::test]
+async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), false)
+        .unwrap();
+    for (namespace, name, version, status) in [
+        ("a", "web", 1, "superseded"),
+        ("a", "web", 2, "deployed"),
+        ("b", "db", 1, "deployed"),
+    ] {
+        let release = release(namespace, name, version, status);
+        cluster.fake.put(
+            "",
+            "secrets",
+            Some(namespace),
+            release_secret(&release, None),
+        );
+    }
+    let broken = release("a", "broken", 3, "failed");
+    cluster.fake.put(
+        "",
+        "secrets",
+        Some("a"),
+        release_secret(&broken, Some("no release")),
+    );
+    cluster.sent();
+    let agent = core.agent(mine, 1);
+
+    let listed = agent.list(list("kind-a", "releases", &[])).await.unwrap();
+    assert_eq!(listed.kind, "releases.helm.sh");
+    assert_eq!(
+        listed.columns,
+        [
+            "Revision",
+            "Status",
+            "Chart",
+            "Chart Version",
+            "App Version",
+            "Updated"
+        ]
+    );
+    assert_eq!(names(&listed), [(Some("a"), "broken"), (Some("a"), "web")]);
+    assert_eq!(
+        listed.rows[0].cells,
+        [
+            json!(3),
+            json!("unreadable"),
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null
+        ]
+    );
+    assert_eq!(
+        listed.rows[1].cells,
+        [
+            json!(2),
+            json!("deployed"),
+            json!("demo"),
+            json!("1.2.0"),
+            json!("2.0"),
+            json!("2026-11-02T10:00:00Z"),
+        ]
+    );
+    let got = agent
+        .get(get("releases.helm.sh", Some("a"), "web", &[]))
+        .await
+        .unwrap();
+    let object = Value::Object(got.object.clone());
+    assert_eq!(object["metadata"], json!({"name": "web", "namespace": "a"}));
+    assert_eq!(
+        (&object["apiVersion"], &object["kind"], &object["revision"]),
+        (&json!("helm.sh/v1"), &json!("Release"), &json!(2))
+    );
+    assert_eq!(
+        object["values"],
+        json!({"debug": false, "password": "<8 bytes>", "replicas": "<1 bytes>", "user": "<10 bytes>"})
+    );
+    assert_eq!(object["notes"], "Sign in as <hidden> with <hidden>.");
+    assert!(
+        object["manifest"]
+            .as_str()
+            .unwrap()
+            .contains("password: <8 bytes>"),
+        "{object}"
+    );
+    let text = serde_json::to_string(&(&listed, &got)).unwrap();
+    for value in ["hunter22", "admin-user"] {
+        assert!(!text.contains(value), "{value}: {text}");
+    }
+    let cut = agent
+        .get(get("release", Some("a"), "web", &["$.status"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        Value::Object(cut.object),
+        json!({"apiVersion": "helm.sh/v1", "kind": "Release", "metadata": {"name": "web", "namespace": "a"}, "status": "deployed"})
+    );
+    let unreadable = agent
+        .get(get("releases", Some("a"), "broken", &[]))
+        .await
+        .unwrap_err();
+    assert_eq!(unreadable.code, ErrorCode::HelmNotARelease);
+    let gone = agent
+        .get(get("releases", Some("a"), "gone", &[]))
+        .await
+        .unwrap_err();
+    assert_eq!(gone.code, ErrorCode::ServerNotFound);
+    for refused in [
+        agent
+            .describe(describe("releases", Some("a"), "web"))
+            .await
+            .map(drop),
+        agent
+            .events(events(Some(("releases", "web")), Some("a"), None))
+            .await
+            .map(drop),
+        agent.schema(schema("releases")).await.map(drop),
+    ] {
+        assert_eq!(refused.unwrap_err().code, ErrorCode::McpInvalidArgument);
+    }
+    cluster.sent();
+
+    for refused in [
+        agent
+            .list(list("kind-a", "releases", &["b"]))
+            .await
+            .map(drop),
+        agent
+            .get(get("releases", Some("b"), "db", &[]))
+            .await
+            .map(drop),
+    ] {
+        assert_eq!(
+            refused_by_policy(&refused.unwrap_err()),
+            BlockReason::NoGrant
+        );
+    }
+    let sent = cluster.sent();
+    assert!(
+        sent.iter().all(|request| !request.contains("secrets")),
+        "{sent:?}"
+    );
+
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let got_line = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|line| line["tool"] == "get" && line["client"] == json!(mine))
+        .unwrap();
+    assert_eq!(
+        (&got_line["targets"], &got_line["masked"]),
+        (
+            &json!([{"kind": "releases.helm.sh", "namespace": "a", "name": "web"}]),
+            &json!(4)
+        )
     );
 }
 
