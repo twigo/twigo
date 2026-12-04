@@ -11,6 +11,8 @@ use twigo_core::testing::TestCore;
 use twigo_ipc::{ErrorCode, Frame, IpcError, KeyboardLayout};
 use twigo_log::{Facts, Log};
 
+mod grants;
+
 const KUBECONFIG: &str = "apiVersion: v1
 kind: Config
 clusters:

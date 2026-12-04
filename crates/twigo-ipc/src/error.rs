@@ -208,6 +208,17 @@ error_codes! {
     /// The person's protection file that cannot be read could not be moved
     /// aside, so Twigo did not start over.
     ProtectionUnmoved = "protection.unmoved", Internal;
+    /// The MCP clients' grants file cannot be read, so no agent reads
+    /// through Twigo and no client or grant is made.
+    GrantsUnreadable = "grants.unreadable", Permissions;
+    /// A client or a grant could not be saved: one made or given was not,
+    /// and one forgotten or withdrawn ended now but may come back at the
+    /// next start.
+    GrantsUnsaved = "grants.unsaved", Internal;
+    GrantsNoClient = "grants.no-client", NotFound;
+    /// Twigo cannot name its own binary, which an agent's launch command
+    /// runs, so it made no client.
+    McpBinaryUnknown = "mcp.binary-unknown", Internal;
 
     // What the server or the cluster answered that Twigo cannot use.
     AnswerUndecodable = "answer.undecodable", Internal;

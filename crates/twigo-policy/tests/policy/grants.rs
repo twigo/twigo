@@ -2,10 +2,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use http::Request;
-use twigo_ipc::{BlockReason, Mode};
+use twigo_ipc::{BlockReason, Mode, Namespaces};
 use twigo_policy::{
-    Actor, Audit, ClientId, ClusterDigest, GrantRefused, Grants, Metadata, Namespaces, Policy,
-    PolicyFile, Protection, Steward,
+    Actor, Audit, ClientId, ClusterDigest, GrantRefused, Grants, Metadata, Policy, PolicyFile,
+    Protection, Steward,
 };
 
 use super::gate::{Answer, through};

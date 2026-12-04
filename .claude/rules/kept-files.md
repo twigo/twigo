@@ -20,7 +20,7 @@ paths:
 
 - Every file Twigo keeps for a person (`state.json`, `trust.json`, `protection.json`, `grants.json`) has a `version` and a fixture in `crates/*/tests/kept/` that its test reads to named values and writes back byte for byte ([decision](../../docs/decisions/kept-files.md)).
   The fixtures are hand-written to the writer's bytes, not recorded responses: prettier leaves them alone.
-- Before the first release a change of a kept file's format, a wire type it holds included (`Mode`, `Environment`, `ForwardTarget`, `ForwardId`, `Gvr`), changes its fixture with it.
+- Before the first release a change of a kept file's format, a wire type it holds included (`Mode`, `Environment`, `ForwardTarget`, `ForwardId`, `Gvr`, `Namespaces`), changes its fixture with it.
 - From the first release on a change keeps reading each released version through a migration and that version's own fixture, and only then does a struct for disk split from the wire's.
 - The webview's keys in `state.json` have a version too, declared with the key (`packages/workbench/src/state/keys.ts`), and a stored value in `packages/workbench/test/kept/state.json`, which the workbench's and kube's tests read and write back; a new key or a change of one's shape changes the fixture with it.
   An address in either `state.json` fixture is one that `parseAddress` and the table of kinds read, which a kube test checks.

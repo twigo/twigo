@@ -18,6 +18,7 @@ tracing.workspace = true
 twigo-core.workspace = true
 twigo-ipc.workspace = true
 twigo-log.workspace = true
+twigo-mcp.workspace = true
 twigo-panic.workspace = true
 
 [dev-dependencies]

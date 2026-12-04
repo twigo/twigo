@@ -337,6 +337,11 @@ impl Bus {
         }
     }
 
+    /// What makes an MCP client and changes its grants, as the window asks.
+    pub(crate) fn steward(&self) -> &Steward {
+        &self.steward
+    }
+
     /// What a plan `window` asks for is made with, since planning may wait
     /// on the network.
     pub(crate) fn plan<'a>(&'a self, window: &'a Window) -> PlanCx<'a> {

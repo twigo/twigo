@@ -32,13 +32,14 @@
 //! }
 //! ```
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use twigo_log::Repeats;
+use twigo_ipc::{ErrorCode, IpcError, Namespaces};
+use twigo_log::{Repeats, problems};
 
 use crate::file::unparsed;
 use crate::{Attributes, ClientId, ClusterDigest};
@@ -49,24 +50,6 @@ const VERSION: u32 = 1;
 /// How often a grant's last use is written at most, so that a busy agent
 /// does not rewrite the file for each request.
 const USE: SignedDuration = SignedDuration::from_mins(1);
-
-/// The namespaces a grant reads.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Namespaces {
-    /// Every namespace, and what is in none.
-    All,
-    Only(BTreeSet<String>),
-}
-
-impl Namespaces {
-    fn include(&self, namespace: &str) -> bool {
-        match self {
-            Namespaces::All => true,
-            Namespaces::Only(namespaces) => namespaces.contains(namespace),
-        }
-    }
-}
 
 /// Why the steward made no client and changed no grant, or, for a
 /// withdrawal, why the file still names what it withdrew.
@@ -166,7 +149,10 @@ impl Grant {
     fn covers(&self, attributes: &Attributes) -> bool {
         let reads_logs = attributes.subresource.as_deref() == Some("log");
         let scoped = match (&attributes.namespace, &attributes.resource) {
-            (Some(namespace), _) => self.namespaces.include(namespace),
+            (Some(namespace), _) => match &self.namespaces {
+                Namespaces::All => true,
+                Namespaces::Only(namespaces) => namespaces.contains(namespace),
+            },
             (None, Some(_)) => self.namespaces == Namespaces::All,
             (None, None) => describes_the_api(&attributes.path),
         };
@@ -209,6 +195,10 @@ impl Grants {
         let read = read
             .inspect_err(|reason| {
                 tracing::error!(path = %path.display(), %reason, "could not read the MCP clients' grants, so no agent reads through Twigo and no grant changes until it starts again");
+                problems::report(IpcError::new(
+                    ErrorCode::GrantsUnreadable,
+                    "Twigo could not read grants.json, which holds the agents you connected and what each may read, so no agent reads through Twigo and no agent or grant can be added until you restore the file or move it aside and restart Twigo",
+                ));
             })
             .ok();
         Self {

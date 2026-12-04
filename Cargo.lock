@@ -6051,6 +6051,7 @@ dependencies = [
  "twigo-ipc",
  "twigo-keyboard",
  "twigo-log",
+ "twigo-mcp",
  "twigo-panic",
 ]
 
@@ -6288,10 +6289,12 @@ dependencies = [
  "nix",
  "serde",
  "serde_json",
+ "shlex",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "twigo-ipc",
 ]
 
 [[package]]

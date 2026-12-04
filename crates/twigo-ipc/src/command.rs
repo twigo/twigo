@@ -13,12 +13,13 @@ use crate::{
     DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, FirstRows, Forward,
     ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, IpcError,
     KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery, ListedRows,
-    LogBatch, Message, NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject,
-    OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch,
-    ReleaseListQuery, Report, ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource,
-    SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
-    ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize, Space,
-    StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
+    LogBatch, MakeMcpClient, McpClient, McpClientMade, Message, NewTerminal, NoChannel,
+    ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell, OperationEvent, PageId,
+    Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport,
+    SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
+    SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment, ShellInput, ShellMessage,
+    ShellPod, ShellResize, Space, StartForward, StateEntry, StateSnapshot, SubscriptionId,
+    TerminalSession, WithdrawMcpGrant,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -132,6 +133,10 @@ macro_rules! commands {
             $crate::command::ReportProblem,
             $crate::command::ReportOpenIssue,
             $crate::command::ReportSave,
+            $crate::command::McpClientsGet,
+            $crate::command::McpClientMake,
+            $crate::command::McpClientForget,
+            $crate::command::McpGrantWithdraw,
         }
     };
 }
@@ -902,6 +907,48 @@ pub struct ShellClose;
 impl Command for ShellClose {
     const NAME: &'static str = "shell_close";
     type Request = SubscriptionId;
+    type Response = ();
+    type Message = NoChannel;
+}
+
+/// Every MCP client the person connected, with its grants and whether each
+/// holds; `grants.unreadable` while the grants' file cannot be read.
+pub struct McpClientsGet;
+
+impl Command for McpClientsGet {
+    const NAME: &'static str = "mcp_clients";
+    type Request = ();
+    type Response = Vec<McpClient>;
+    type Message = NoChannel;
+}
+
+/// Makes an MCP client the person named, with no grant, and answers what
+/// connects each agent to it. A grant is a plan the person confirms.
+pub struct McpClientMake;
+
+impl Command for McpClientMake {
+    const NAME: &'static str = "mcp_client_make";
+    type Request = MakeMcpClient;
+    type Response = McpClientMade;
+    type Message = NoChannel;
+}
+
+/// Forgets an MCP client by its id, its grants with it, at once.
+pub struct McpClientForget;
+
+impl Command for McpClientForget {
+    const NAME: &'static str = "mcp_client_forget";
+    type Request = String;
+    type Response = ();
+    type Message = NoChannel;
+}
+
+/// Withdraws an MCP client's grant on a context at once.
+pub struct McpGrantWithdraw;
+
+impl Command for McpGrantWithdraw {
+    const NAME: &'static str = "mcp_grant_withdraw";
+    type Request = WithdrawMcpGrant;
     type Response = ();
     type Message = NoChannel;
 }

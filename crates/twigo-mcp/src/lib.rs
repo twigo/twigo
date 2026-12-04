@@ -14,6 +14,7 @@ mod listen;
 mod preamble;
 #[cfg(unix)]
 mod shim;
+mod snippets;
 
 pub use client::{ClientText, InvalidClient, MODE, client_argument};
 #[cfg(unix)]
@@ -23,3 +24,4 @@ pub use endpoint::{EndpointError, endpoint};
 pub use listen::{Connection, ListenError, Listener, listen};
 #[cfg(unix)]
 pub use shim::{ShimError, pipe_stdio, run};
+pub use snippets::snippets;

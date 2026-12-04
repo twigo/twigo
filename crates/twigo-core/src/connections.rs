@@ -100,11 +100,7 @@ impl Connections {
         if let Some(clients) = slot.current(context, env) {
             return Ok((clients, false));
         }
-        let options = KubeConfigOptions {
-            context: Some(context.name.clone()),
-            ..KubeConfigOptions::default()
-        };
-        let config = Config::from_custom_kubeconfig(context.entries.kubeconfig(), &options).await?;
+        let config = config(context).await?;
         let proxy = proxy_for(&config.cluster_url, context.entries.proxy_url(), env)?;
         let options = Options {
             proxy,
@@ -292,6 +288,16 @@ impl Connections {
             })
             .collect()
     }
+}
+
+/// What the context's clients are built from, read from its kubeconfig
+/// entries without connecting or running a plugin.
+pub(crate) async fn config(context: &kubeconfig::Context) -> Result<Config, KubeconfigError> {
+    let options = KubeConfigOptions {
+        context: Some(context.name.clone()),
+        ..KubeConfigOptions::default()
+    };
+    Config::from_custom_kubeconfig(context.entries.kubeconfig(), &options).await
 }
 
 #[cfg(test)]

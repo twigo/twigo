@@ -6,7 +6,7 @@ use std::str::FromStr;
 /// running app; `main()` checks for it before anything else starts.
 pub const MODE: &str = "mcp";
 
-const CLIENT_FLAG: &str = "--client";
+pub(crate) const CLIENT_FLAG: &str = "--client";
 
 /// The most characters a client id has.
 const MAX_LEN: usize = 64;

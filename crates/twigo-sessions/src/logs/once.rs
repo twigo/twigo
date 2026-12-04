@@ -459,9 +459,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use serde_json::json;
-    use twigo_ipc::Gvr;
+    use twigo_ipc::{Gvr, Namespaces};
     use twigo_kube::client::Actor;
-    use twigo_policy::{Namespaces, Policy, Steward};
+    use twigo_policy::{Policy, Steward};
 
     use super::*;
     use crate::logs::fake::{Fake, NAMESPACE};

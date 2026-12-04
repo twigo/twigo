@@ -119,7 +119,7 @@ pub struct Cluster(String);
 impl Cluster {
     /// The cluster's URL, its `tls-server-name`, and a digest of the CAs it
     /// is trusted with, or a word for the system's roots or any certificate.
-    fn of(config: &Config) -> Self {
+    pub fn of(config: &Config) -> Self {
         let trust = match &config.root_cert {
             _ if config.accept_invalid_certs => "any certificate".to_owned(),
             None => "the system's roots".to_owned(),

@@ -9,11 +9,11 @@ use kube::Config;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
-use twigo_ipc::{ErrorKind, Mode};
+use twigo_ipc::{ErrorKind, Mode, Namespaces};
 use twigo_kube::client::{Actor, Budgets, Clients, Options};
 use twigo_kube::errors;
 use twigo_kube::testing::planned;
-use twigo_policy::{ClusterDigest, Namespaces, Policy, Steward};
+use twigo_policy::{ClusterDigest, Policy, Steward};
 
 #[derive(Clone)]
 struct Server {

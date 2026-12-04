@@ -84,6 +84,10 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (ProtectionReadable, "protection.readable", InvalidInput),
     (ProtectionRestored, "protection.restored", Conflict),
     (ProtectionUnmoved, "protection.unmoved", Internal),
+    (GrantsUnreadable, "grants.unreadable", Permissions),
+    (GrantsUnsaved, "grants.unsaved", Internal),
+    (GrantsNoClient, "grants.no-client", NotFound),
+    (McpBinaryUnknown, "mcp.binary-unknown", Internal),
     (AnswerUndecodable, "answer.undecodable", Internal),
     (
         DiscoveryNotAggregated,

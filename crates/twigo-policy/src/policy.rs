@@ -11,12 +11,12 @@ use serde::Serialize;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
-    Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource,
+    Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource, Namespaces,
 };
 
 use crate::audit::{By, Entry, GrantChange, Granted};
 use crate::friction::{self, Risk, Unmet};
-use crate::grants::{self, Client, GrantRefused, Grants, Namespaces};
+use crate::grants::{self, Client, GrantRefused, Grants};
 use crate::protection::{Kept, Unreadable};
 use crate::{
     Actor, Approval, Attributes, Audit, Choices, ClientId, ClusterDigest, Connection, Gate,

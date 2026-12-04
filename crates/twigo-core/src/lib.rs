@@ -17,6 +17,7 @@ mod delete;
 mod errors;
 mod follow;
 mod forward;
+mod grants;
 mod helm;
 mod kept;
 pub mod objects;

@@ -13,6 +13,7 @@ mod discovery;
 mod environment;
 mod error;
 mod forward;
+mod grants;
 mod helm;
 mod keyboard;
 mod list;
@@ -51,6 +52,10 @@ pub use error::{ErrorCode, ErrorKind, IpcError, ServerCause, ServerStatus};
 pub use forward::{
     BusyWhy, Forward, ForwardEvent, ForwardId, ForwardPort, ForwardPorts, ForwardStarted,
     ForwardState, ForwardTarget, ResumeForward, StartForward,
+};
+pub use grants::{
+    GrantHolds, MakeMcpClient, McpClient, McpClientMade, McpGrant, McpSnippet, Namespaces,
+    SnippetPlace, WithdrawMcpGrant,
 };
 pub use helm::{
     CompareRevisions, ComparedPart, ComparedRevisions, HelmPart, ManifestSecret, OpenRelease,

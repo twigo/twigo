@@ -20,12 +20,12 @@ use jiff::Timestamp;
 use serde::Serialize;
 use twigo_ipc::{
     BlockReason, Blocked, ContextAccess, ErrorCode, Friction, IpcError, Mode, ModeSource,
-    RequestClass,
+    Namespaces, RequestClass,
 };
 use twigo_log::{Failure, Limits, Rotating, problems};
 
 use crate::grants::Grant;
-use crate::{Actor, Attributes, Change, ClientId, ClusterDigest, Namespaces, Refused};
+use crate::{Actor, Attributes, Change, ClientId, ClusterDigest, Refused};
 
 /// The size past which the log moves aside, and how many logs that moved
 /// aside stay.

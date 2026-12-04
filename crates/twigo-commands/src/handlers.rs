@@ -12,14 +12,16 @@ use twigo_ipc::command::{
     HelmListSubscribe, HelmReleaseAck, HelmReleaseClose, HelmReleaseOpen, HelmReleaseSetView,
     KeyboardLayoutWatch, KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck, ListQueryOnce,
     ListSetView, ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet, LogReveal, LogsAck,
-    LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, NamespacesList,
-    ObjectAck, ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch,
-    ReportOpenIssue, ReportProblem, ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge,
-    ShellClose, ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen,
-    ShellSendInput, ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate,
-    UrlOpen,
+    LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, McpClientForget,
+    McpClientMake, McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck, ObjectClose,
+    ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue, ReportProblem,
+    ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge, ShellClose, ShellContainersGet,
+    ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput, ShellSetSize,
+    SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen,
 };
-use twigo_ipc::{DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity};
+use twigo_ipc::{
+    DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
+};
 use twigo_log::Level;
 
 use crate::{Answer, Cx, Filter, Handler, Sink};
@@ -739,5 +741,67 @@ impl Handler for ForwardsWatch {
         Answer::Now(Ok(cx
             .core
             .follow_forwards(&window, move |event| sink.send(event))))
+    }
+}
+
+impl Handler for McpClientsGet {
+    type Page = ();
+
+    fn run(cx: &Cx<'_>, (): (), (): (), _: Sink<Self::Message>) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move { core.mcp_clients().await })
+    }
+}
+
+impl Handler for McpClientMake {
+    type Page = ();
+
+    fn run(
+        cx: &Cx<'_>,
+        (): (),
+        request: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        Answer::Now(binary().and_then(|binary| {
+            let id = cx.core.mcp_client_make(&request.label)?;
+            let snippets = twigo_mcp::snippets(&binary, &id);
+            Ok(McpClientMade { id, snippets })
+        }))
+    }
+}
+
+/// The running binary's absolute path, which an agent's launch command
+/// runs, read before a client is made so that none is made without it.
+fn binary() -> Result<String, IpcError> {
+    std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .ok()
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .ok_or_else(|| {
+            IpcError::new(
+                ErrorCode::McpBinaryUnknown,
+                "Twigo could not read where its own binary is, which an agent runs, so it made no client",
+            )
+        })
+}
+
+impl Handler for McpClientForget {
+    type Page = ();
+
+    fn run(cx: &Cx<'_>, (): (), client: String, _: Sink<Self::Message>) -> Answer<Self::Response> {
+        Answer::Now(cx.core.mcp_client_forget(&client))
+    }
+}
+
+impl Handler for McpGrantWithdraw {
+    type Page = ();
+
+    fn run(
+        cx: &Cx<'_>,
+        (): (),
+        request: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        Answer::Now(cx.core.mcp_grant_withdraw(request))
     }
 }

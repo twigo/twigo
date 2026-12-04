@@ -10,10 +10,10 @@ use http::header::{ACCEPT, UPGRADE};
 use http::{Method, Request};
 use jiff::{SignedDuration, Timestamp};
 use tower::{ServiceBuilder, ServiceExt};
-use twigo_ipc::{BlockReason, Mode, RequestClass};
+use twigo_ipc::{BlockReason, Mode, Namespaces, RequestClass};
 use twigo_policy::{
     Actor, Approval, Attributes, Audit, ClientId, ClusterDigest, Connection, Gate, Grants,
-    Metadata, Namespaces, Policy, PolicyFile, Protection, Server, Steward,
+    Metadata, Policy, PolicyFile, Protection, Server, Steward,
 };
 
 const PODS: &str = "/api/v1/namespaces/a/pods";
