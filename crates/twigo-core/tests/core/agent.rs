@@ -29,7 +29,8 @@ use twigo_core::testing::TestCore;
 use twigo_core::{Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, Answer, ContextsArgs, DescribeArgs, EventsArgs, EventsResult, GetArgs,
-    GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, Regarding, SchemaArgs, Truncated,
+    GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, Regarding, SchemaArgs,
+    SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -511,6 +512,7 @@ fn schema(kind: &str) -> SchemaArgs {
     SchemaArgs {
         context: "kind-a".to_owned(),
         kind: kind.to_owned(),
+        path: None,
     }
 }
 
@@ -1853,24 +1855,127 @@ async fn a_schema_comes_from_the_cluster_s_openapi() {
         .unwrap();
     let agent = core.agent(mine, 1);
 
-    let deployments = agent.schema(schema("Deployment")).await.unwrap();
+    let at = |path: &str| SchemaArgs {
+        path: Some(path.to_owned()),
+        ..schema("deployments")
+    };
+    let fields = |node: &SchemaResult| -> Vec<(String, String, Option<String>, bool, bool)> {
+        node.fields
+            .iter()
+            .map(|field| {
+                let definition = field.definition.clone();
+                (
+                    field.name.clone(),
+                    field.r#type.clone(),
+                    definition,
+                    field.required,
+                    field.nested,
+                )
+            })
+            .collect()
+    };
+    let field = |name: &str, kind: &str, definition: Option<&str>, required: bool, nested: bool| {
+        (
+            name.to_owned(),
+            kind.to_owned(),
+            definition.map(str::to_owned),
+            required,
+            nested,
+        )
+    };
+
+    let root = agent.schema(schema("Deployment")).await.unwrap();
     assert_eq!(
-        (deployments.kind.as_str(), deployments.api_version.as_str()),
-        ("deployments.apps", "apps/v1")
+        (
+            root.kind.as_str(),
+            root.api_version.as_str(),
+            root.path.as_str(),
+            root.r#type.as_str()
+        ),
+        ("deployments.apps", "apps/v1", "", "object")
     );
     assert_eq!(
-        deployments.schema["properties"]["kind"]["enum"],
-        json!(["Deployment"])
+        root.description.as_deref(),
+        Some("Deployment enables declarative updates for Pods and ReplicaSets.")
     );
+    assert_eq!(
+        fields(&root),
+        [
+            field("apiVersion", "string", None, false, false),
+            field("kind", "string", None, false, false),
+            field("metadata", "object", Some("ObjectMeta"), false, true),
+            field("spec", "object", Some("DeploymentSpec"), true, true),
+            field("status", "object", Some("DeploymentStatus"), false, true),
+        ]
+    );
+    let containers = agent
+        .schema(at("spec.template.spec.containers"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            containers.path.as_str(),
+            containers.r#type.as_str(),
+            containers.definition.as_deref()
+        ),
+        (
+            "spec.template.spec.containers",
+            "array of object",
+            Some("Container")
+        )
+    );
+    assert!(
+        containers
+            .description
+            .as_deref()
+            .unwrap()
+            .starts_with("List of containers belonging to the pod.")
+    );
+    let shown = fields(&containers);
+    for expected in [
+        field("name", "string", None, true, false),
+        field(
+            "ports",
+            "array of object",
+            Some("ContainerPort"),
+            false,
+            true,
+        ),
+        field("env", "array of object", Some("EnvVar"), false, true),
+        field("args", "array of string", None, false, false),
+    ] {
+        assert!(shown.contains(&expected), "{expected:?} in {shown:?}");
+    }
+    assert!(
+        containers
+            .fields
+            .iter()
+            .all(|field| field.description.is_some())
+    );
+    let replicas = agent.schema(at("spec.replicas")).await.unwrap();
+    assert_eq!(
+        (replicas.r#type.as_str(), replicas.fields.len()),
+        ("integer (int32)", 0)
+    );
+    let surge = agent
+        .schema(at("spec.strategy.rollingUpdate.maxSurge"))
+        .await
+        .unwrap();
+    assert_eq!(surge.r#type, "integer or string");
+    for wrong in ["spec.nothing", "spec.replicas.more", "spec..template", ""] {
+        assert_eq!(
+            agent.schema(at(wrong)).await.unwrap_err().code,
+            ErrorCode::McpInvalidArgument,
+            "{wrong}"
+        );
+    }
+
     let stages = agent.schema(schema("stage")).await.unwrap();
     assert_eq!(
         (stages.kind.as_str(), stages.api_version.as_str()),
         ("stages.kwok.x-k8s.io", "kwok.x-k8s.io/v1alpha1")
     );
-    assert_eq!(
-        stages.schema["properties"]["kind"]["enum"],
-        json!(["Stage"])
-    );
+    assert!(fields(&stages).contains(&field("spec", "object", None, true, true)));
 }
 
 #[tokio::test]

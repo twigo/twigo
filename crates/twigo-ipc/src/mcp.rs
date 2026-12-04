@@ -362,10 +362,16 @@ pub struct SchemaArgs {
     pub context: String,
     /// The kind, as `list` takes it.
     pub kind: String,
+    /// The field to read, by its names from the kind's root joined by dots,
+    /// an array's items read past it: `spec.template.spec.containers`; none
+    /// for the root. Each answer lists one node's own fields, so a longer
+    /// path reads a field that holds fields of its own.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
-/// A kind's schema, from the cluster's OpenAPI.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+/// One node of a kind's schema, from the cluster's OpenAPI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaResult {
     pub header: Header,
@@ -373,8 +379,37 @@ pub struct SchemaResult {
     pub kind: String,
     /// The `apiVersion` the schema is of.
     pub api_version: String,
-    /// The kind's JSON Schema, its fields' descriptions included.
-    pub schema: Map<String, Value>,
+    /// The node read, as `path` named it; empty for the kind's root.
+    pub path: String,
+    /// What the node holds, as a field's `type` says it.
+    pub r#type: String,
+    /// Its definition's name, as a field's `definition` says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Its own fields, by name.
+    pub fields: Vec<SchemaField>,
+}
+
+/// One field of a node of a kind's schema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaField {
+    pub name: String,
+    /// `string`, `integer`, `number`, `boolean`, `object`, alternatives
+    /// such as `integer or string`, or `array of` or `map of` one of them;
+    /// a format after it in parentheses: `string (date-time)`.
+    pub r#type: String,
+    /// The definition of what it holds, as the cluster's OpenAPI names it,
+    /// past its package: `PodSpec`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub required: bool,
+    /// Whether it holds fields of its own, which `path` read to it lists.
+    pub nested: bool,
 }
 
 /// The arguments of `access`.

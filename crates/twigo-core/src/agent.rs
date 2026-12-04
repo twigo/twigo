@@ -5,6 +5,7 @@
 mod fields;
 mod kinds;
 mod releases;
+mod schema;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -681,6 +682,7 @@ impl Agent {
             .await?;
         let schema: Map<String, Value> =
             serde_json::from_str(&schema).expect("a JSON Schema the core made is an object");
+        let node = schema::node(&schema, args.path.as_deref())?;
         Ok(SchemaResult {
             header: reach.header,
             kind: resource.name(),
@@ -689,7 +691,11 @@ impl Agent {
             } else {
                 format!("{}/{}", resource.group, resource.version)
             },
-            schema,
+            path: args.path.clone().unwrap_or_default(),
+            r#type: node.kind,
+            definition: node.definition,
+            description: node.description,
+            fields: node.fields,
         })
     }
 
