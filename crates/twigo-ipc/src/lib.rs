@@ -1,5 +1,6 @@
 //! The protocol between the Rust core and the webview. `packages/protocol`
-//! gets its TypeScript types from these, through [`typescript`].
+//! gets its TypeScript types from these, through [`typescript`]. [`mcp`]
+//! holds what the core answers the MCP server with.
 
 mod access;
 mod action;
@@ -18,6 +19,7 @@ mod helm;
 mod keyboard;
 mod list;
 mod logs;
+pub mod mcp;
 mod object;
 mod page;
 mod report;

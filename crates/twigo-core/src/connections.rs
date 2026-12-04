@@ -116,6 +116,13 @@ impl Connections {
         Ok(self.keep_built(context, env, &slot, clients))
     }
 
+    /// The context's clients, where they were built from what it and `env`
+    /// are now; none until then, as this builds none.
+    pub fn current(&self, context: &kubeconfig::Context, env: &ProxyEnv) -> Option<Arc<Clients>> {
+        let contexts = self.contexts.lock().expect("connections lock");
+        contexts.get(&context.name)?.current(context, env)
+    }
+
     /// Builds every context's clients by `serving`, once.
     #[cfg(feature = "test-util")]
     pub fn serve(&self, serving: Serving) {

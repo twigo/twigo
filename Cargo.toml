@@ -101,9 +101,12 @@ rcgen = "0.14.10"
 regex = "1.13.1"
 ring = "0.17.14"
 rustls = { version = "0.23.46", default-features = false }
+# The major rmcp derives its tools' schemas with.
+schemars = "1.2.3"
 secrecy = "0.10.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
+serde_json_path = "0.7.2"
 # kube 5's version, so the tree carries one YAML parser.
 serde-saphyr = "2.0.0"
 shlex = "2.0.1"

@@ -235,6 +235,10 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (LinkOpenFailed, "link.open-failed", Internal),
     (KeyboardUnavailable, "keyboard.unavailable", Unavailable),
     (KeyboardNotFound, "keyboard.not-found", NotFound),
+    (McpNotConnected, "mcp.not-connected", Permissions),
+    (McpInvalidArgument, "mcp.invalid-argument", InvalidInput),
+    (KindUnknown, "kind.unknown", NotFound),
+    (KindAmbiguous, "kind.ambiguous", InvalidInput),
 ];
 
 #[test]

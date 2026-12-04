@@ -359,4 +359,14 @@ error_codes! {
     LinkOpenFailed = "link.open-failed", Internal;
     KeyboardUnavailable = "keyboard.unavailable", Unavailable;
     KeyboardNotFound = "keyboard.not-found", NotFound;
+
+    /// An MCP client that the grants' file does not hold: forgotten, never
+    /// made, or a file that could not be read.
+    McpNotConnected = "mcp.not-connected", Permissions;
+    /// An MCP client's arguments contradict themselves or what they name.
+    McpInvalidArgument = "mcp.invalid-argument", InvalidInput;
+    /// A kind's name that nothing the context serves answers to.
+    KindUnknown = "kind.unknown", NotFound;
+    /// A kind's name that more than one group serves, none of them the core.
+    KindAmbiguous = "kind.ambiguous", InvalidInput;
 }

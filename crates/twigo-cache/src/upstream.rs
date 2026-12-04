@@ -501,7 +501,8 @@ where
                     Next::List
                 }
                 Outcome::Undecodable(error) => {
-                    self.refused(undecodable(&error)).await;
+                    let error = undecodable(&error);
+                    self.refused(ViewState::Error { error }).await;
                     Next::List
                 }
                 Outcome::Failed { error, verb, next } => {
@@ -894,36 +895,73 @@ pub(crate) async fn read<D: Decode>(
     resource: &str,
     mut decoder: D,
 ) -> Result<Vec<D::Item>, ViewState> {
+    let read = pages(clients, clock, collection, &mut decoder, usize::MAX).await;
+    read.map(|paged| paged.items)
+        .map_err(|unread| match unread {
+            Unread::Request(error) => match failure(&error, "list", resource) {
+                Failure::Refused(view) => view,
+                Failure::Unauthorized => ViewState::Unauthorized,
+                Failure::Gone => ViewState::Stale { cause: None },
+                Failure::Transient(cause) => ViewState::Stale { cause: Some(cause) },
+            },
+            Unread::Undecodable(error) => ViewState::Error {
+                error: undecodable(&error),
+            },
+        })
+}
+
+/// The items a read in pages got, and whether it stopped at its most.
+pub struct Paged<T> {
+    pub items: Vec<T>,
+    /// Whether the collection holds more than the read returned.
+    pub cut: bool,
+}
+
+pub(crate) enum Unread {
+    Request(kube::Error),
+    Undecodable(DecodeError),
+}
+
+/// At most `most` items of a collection, listed in pages as [`read`] lists
+/// them, each page no larger than what is left to read.
+pub(crate) async fn pages<D: Decode>(
+    clients: &Clients,
+    clock: &Clock,
+    collection: &Collection<'_>,
+    decoder: &mut D,
+    most: usize,
+) -> Result<Paged<D::Item>, Unread> {
     let mut items = Vec::new();
     let mut token: Option<Box<str>> = None;
     loop {
-        let request = request::list(collection, LIMIT, token.as_deref());
-        let (body, received) =
-            fetch(clients, request, clock).await.map_err(|error| {
-                match failure(&error, "list", resource) {
-                    Failure::Refused(view) => view,
-                    Failure::Unauthorized => ViewState::Unauthorized,
-                    Failure::Gone => ViewState::Stale { cause: None },
-                    Failure::Transient(cause) => ViewState::Stale { cause: Some(cause) },
-                }
-            })?;
+        let left = most.saturating_sub(items.len()).max(1);
+        let limit = u32::try_from(left).unwrap_or(LIMIT).min(LIMIT);
+        let request = request::list(collection, limit, token.as_deref());
+        let (body, received) = fetch(clients, request, clock)
+            .await
+            .map_err(Unread::Request)?;
         let page = decoder
             .decode_list(&body, received)
-            .map_err(|error| undecodable(&error))?;
+            .map_err(Unread::Undecodable)?;
         items.extend(page.items);
+        let more = page.continue_token.is_some();
+        if items.len() >= most {
+            let cut = more || items.len() > most;
+            items.truncate(most);
+            return Ok(Paged { items, cut });
+        }
         match page.continue_token {
             Some(next) => token = Some(next),
-            None => return Ok(items),
+            None => return Ok(Paged { items, cut: false }),
         }
     }
 }
 
-fn undecodable(error: &DecodeError) -> ViewState {
-    let error = IpcError::new(
+pub(crate) fn undecodable(error: &DecodeError) -> IpcError {
+    IpcError::new(
         ErrorCode::AnswerUndecodable,
         format!("could not decode the server's answer: {error}"),
-    );
-    ViewState::Error { error }
+    )
 }
 
 /// A list page, and when its response started: its status and headers have

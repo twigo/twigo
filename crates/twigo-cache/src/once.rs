@@ -4,13 +4,22 @@
 //! A `group_by` orders the rows by group as a list does and leaves out those of its collapsed
 //! groups. It joins no metrics, so the answer has no CPU and Memory columns, and a sort by either
 //! is by Name, as by any column the list lacks.
+//!
+//! [`paged`] reads a collection once in pages with clients it is given, with no hub and no watch.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use tokio::time::{Instant, timeout_at};
 use twigo_ipc::{IpcError, ListedRows};
+use twigo_kube::client::Clients;
 
+use crate::decode::Decode;
 use crate::hub::{Hub, Query, Shown};
+use crate::request::Collection;
+pub use crate::upstream::Paged;
+use crate::upstream::{self, Unread};
 use crate::view::{QueryView, Spec};
 
 /// How long a read waits, from its start, for its clients, its access review and the parts of
@@ -44,4 +53,21 @@ pub async fn read(hub: &Hub, query: Query, spec: Spec, rows: u32) -> Result<List
         passed = true;
         late = timeout_at(until, subscription.changed()).await.is_err();
     }
+}
+
+/// At most `most` items of a collection, read once in pages with `clients`,
+/// each stamped with the time its page arrived, and whether more were left
+/// unread; a request's failure as [`twigo_kube::errors::request`] says it.
+pub async fn paged<D: Decode>(
+    clients: &Clients,
+    collection: &Collection<'_>,
+    decoder: &mut D,
+    most: usize,
+) -> Result<Paged<D::Item>, IpcError> {
+    let clock: upstream::Clock = Arc::new(Timestamp::now);
+    let read = upstream::pages(clients, &clock, collection, decoder, most).await;
+    read.map_err(|unread| match unread {
+        Unread::Request(error) => twigo_kube::errors::request(&error),
+        Unread::Undecodable(error) => upstream::undecodable(&error),
+    })
 }

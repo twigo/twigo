@@ -154,4 +154,8 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "link.open-failed": "internal",
   "keyboard.unavailable": "unavailable",
   "keyboard.not-found": "notFound",
+  "mcp.not-connected": "permissions",
+  "mcp.invalid-argument": "invalidInput",
+  "kind.unknown": "notFound",
+  "kind.ambiguous": "invalidInput",
 };

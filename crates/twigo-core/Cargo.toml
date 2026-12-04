@@ -46,6 +46,7 @@ ring.workspace = true
 rustls = { workspace = true, features = ["ring", "std"] }
 serde.workspace = true
 serde_json.workspace = true
+serde_json_path.workspace = true
 shlex.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }

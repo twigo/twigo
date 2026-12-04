@@ -5,6 +5,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod actions;
+mod agent;
 mod agents;
 mod approvals;
 mod auth;
@@ -67,10 +68,11 @@ use twigo_kube::kubeconfig;
 use twigo_kube::openapi;
 use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
-use twigo_policy::{Audit, Change, ClientId, Grants, Policy, Protection};
+use twigo_policy::{Audit, Change, Grants, Policy, Protection};
 use twigo_sessions::logs::Session;
 
 use actions::undo::Undos;
+pub use agent::Agent;
 use agents::Agents;
 use approvals::Approvals;
 use bus::{Bus, ContextClients};
@@ -83,7 +85,7 @@ use proxy::Proxy;
 pub use proxy::ProxyProcess;
 use state::{Registered, State};
 use trust::Trust;
-pub use twigo_policy::PolicyFile;
+pub use twigo_policy::{ClientId, PolicyFile};
 use windows::{Follows, Pages};
 pub use windows::{Window, Windows};
 
@@ -115,6 +117,9 @@ pub struct Core {
     bus: Arc<Bus>,
     undos: Arc<Undos>,
     openapi: openapi::Cache,
+    /// The clusters' discovery as last read, which the discovery followers
+    /// keep and an agent's reads revalidate.
+    discovery: Arc<Cache>,
     credentials: Registry,
     /// Whether a Twigo window has the focus, which a plugin that may ask
     /// the person to sign in waits for.
@@ -249,6 +254,7 @@ impl Core {
                 bus,
                 undos,
                 openapi: openapi::Cache::new(cache.join("openapi")),
+                discovery,
                 state,
                 catalog,
                 connections: Connections::default(),
