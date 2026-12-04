@@ -1353,6 +1353,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
                 "annotations": {
                     "kubectl.kubernetes.io/last-applied-configuration":
                         json!({"stringData": {"password": CANARY}}).to_string(),
+                    "openshift.io/token-secret.value": CANARY,
                 },
             },
             "type": "Opaque",

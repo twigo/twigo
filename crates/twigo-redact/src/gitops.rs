@@ -12,7 +12,7 @@ use super::{drop_last_applied, mask};
 /// as a release's values are masked, and drops its last-applied
 /// annotation, which holds them again; how many values it masked. Any
 /// other object stays as it is.
-pub fn mask_values(object: &mut Value) -> usize {
+pub(crate) fn mask_values(object: &mut Value) -> usize {
     let group = object["apiVersion"]
         .as_str()
         .and_then(|version| version.split_once('/'))

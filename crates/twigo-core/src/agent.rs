@@ -511,7 +511,7 @@ impl Agent {
         let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
         let (object, columns) = read_object(&clients, &resource, &scope, &args.name).await?;
         let mut json = parsed(&object)?;
-        noted.masked = twigo_redact::masked(&json) + twigo_redact::gitops::mask_values(&mut json);
+        noted.masked = twigo_redact::masked(&json) + twigo_redact::mask_for_agent(&mut json);
         let events = match &object.meta.uid {
             Some(uid) => object_events(&reach.clients, &json, uid, &scope).await,
             None => EventList::default(),

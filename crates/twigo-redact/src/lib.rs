@@ -14,7 +14,7 @@ use base64::engine::general_purpose::PAD;
 use serde_json::Value;
 use twigo_ipc::{ErrorCode, IpcError};
 
-pub mod gitops;
+mod gitops;
 mod held;
 pub mod manifest;
 mod scrub;
@@ -48,8 +48,8 @@ const SECRET_FIELDS: [&str; 6] = [
 /// The object as an MCP client reads it (ARCHITECTURE 6.6), and how many
 /// values it masked: as [`for_view`] shows it, a Secret only with its
 /// metadata, its type, whether it is immutable and each key of `data` with
-/// its value's size, so never its `stringData`, and the Helm values of a
-/// Flux or Argo CD object masked ([`gitops::mask_values`]).
+/// its value's size, so never its `stringData`, and what
+/// [`mask_for_agent`] masks.
 pub fn for_agent(object: Value) -> (Value, usize) {
     let masked = masked(&object);
     let mut object = for_view(object);
@@ -58,8 +58,32 @@ pub fn for_agent(object: Value) -> (Value, usize) {
     {
         fields.retain(|field, _| SECRET_FIELDS.contains(&field.as_str()));
     }
-    let values = gitops::mask_values(&mut object);
+    let values = mask_for_agent(&mut object);
     (object, masked + values)
+}
+
+/// Masks what a view shows of `object` and an MCP client never reads, and
+/// answers how many values it masked: each annotation of a Secret replaced
+/// by its size, as `data`'s are, and its last-applied one dropped, since an
+/// annotation may hold a value in clear (OpenShift's
+/// `openshift.io/token-secret.value` holds a token); and the Helm values a
+/// GitOps controller's object holds ([`gitops::mask_values`]).
+pub fn mask_for_agent(object: &mut Value) -> usize {
+    if !secret(object) {
+        return gitops::mask_values(object);
+    }
+    drop_last_applied(object);
+    let Some(annotations) = object
+        .get_mut("metadata")
+        .and_then(|metadata| metadata.get_mut("annotations"))
+        .and_then(Value::as_object_mut)
+    else {
+        return 0;
+    };
+    for value in annotations.values_mut() {
+        *value = Value::String(mask(text(value).len() as u64));
+    }
+    annotations.len()
 }
 
 fn secret(object: &Value) -> bool {
@@ -461,6 +485,7 @@ mod tests {
                 "name": "db",
                 "annotations": {
                     LAST_APPLIED: "{\"data\":{\"password\":\"aHVudGVyMg==\"}}",
+                    "openshift.io/token-secret.value": "hunter2",
                     "team": "payments",
                 },
                 "managedFields": [{ "manager": "kubectl" }],
@@ -476,13 +501,16 @@ mod tests {
             json!({
                 "apiVersion": "v1",
                 "kind": "Secret",
-                "metadata": { "name": "db", "annotations": { "team": "payments" } },
+                "metadata": {
+                    "name": "db",
+                    "annotations": { "openshift.io/token-secret.value": "<7 bytes>", "team": "<8 bytes>" },
+                },
                 "type": "Opaque",
                 "immutable": true,
                 "data": { "password": "<7 bytes>" },
             })
         );
-        assert_eq!(masked, 2);
+        assert_eq!(masked, 4);
         let config = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",

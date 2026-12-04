@@ -190,9 +190,9 @@ pub struct GetResult {
     pub header: Header,
     /// The object, `metadata.managedFields` left out and the release a
     /// ConfigMap of Helm's holds masked as `<N bytes>`, cut to `fields` when
-    /// given. A Secret has only its metadata, without the last-applied
-    /// annotation, its type and each key of `data` with its value's size as
-    /// `<N bytes>`: never a value.
+    /// given. A Secret has only its metadata, each annotation's value as
+    /// its size and the last-applied one left out, its type and each key of
+    /// `data` with its value's size as `<N bytes>`: never a value.
     pub object: Map<String, Value>,
 }
 
