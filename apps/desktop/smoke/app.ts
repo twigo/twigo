@@ -12,12 +12,13 @@ export const NAMESPACE = "twigo-smoke";
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 /**
- * What the app breaks and the flows pass over: a rule axe reports and the
- * markup of the elements it reports it on, each with what is wrong.
+ * What the app breaks and the flows pass over: a rule axe reports, the markup
+ * of the elements it reports it on and, where that markup alone would match
+ * others, their place in the page, each with what is wrong.
  *
  * @todo: remove an entry once the app has fixed what it names.
  */
-const KNOWN_VIOLATIONS: [rule: string, html: RegExp][] = [
+const KNOWN_VIOLATIONS: [rule: string, html: RegExp, target?: RegExp][] = [
   // The search button's name leaves out the shortcut it shows.
   ["label-content-name-mismatch", /^<button[^>]* aria-label="Search /],
   // A space's button in the rail is named by its context and shows its initials.
@@ -31,7 +32,8 @@ const KNOWN_VIOLATIONS: [rule: string, html: RegExp][] = [
     / aria-label="[^"]+" tabindex="-?\d" class="inline-flex h-6\.5 /,
   ],
   // The log's menu of where the lines start is named by what it sets and shows the choice.
-  ["label-content-name-mismatch", / aria-haspopup="menu" /],
+  // axe cuts the value of an attribute at 20 characters.
+  ["label-content-name-mismatch", / aria-label="Where the lines star/],
   // An object's link in the details is named by its kind and name and shows its name.
   [
     "label-content-name-mismatch",
@@ -41,8 +43,12 @@ const KNOWN_VIOLATIONS: [rule: string, html: RegExp][] = [
   ["definition-list", / aria-label="Vitals" /],
   // A tab holds its close button.
   ["nested-interactive", /^<div class="dv-tab /],
-  // The original side of a diff editor has no name.
-  ["aria-input-field-name", / class="native-edit-context" /],
+  // Both sides of a diff editor have no name.
+  [
+    "aria-input-field-name",
+    / class="native-edit-context" /,
+    /^\.(original|modified)-in-monaco-diff-editor /,
+  ],
   // Quick access's list has no option while it asks for a value.
   ["aria-required-children", / aria-label="Suggestions" /],
 ];
@@ -170,9 +176,12 @@ export async function accessible(page: Page) {
     const found = violations.flatMap(({ id, nodes }) =>
       nodes
         .filter(
-          ({ html }) =>
+          ({ html, target }) =>
             !KNOWN_VIOLATIONS.some(
-              ([rule, known]) => rule === id && known.test(html),
+              ([rule, known, where]) =>
+                rule === id &&
+                known.test(html) &&
+                (where?.test(target.join(" ")) ?? true),
             ),
         )
         .map(({ target }) => ({ scheme, rule: id, target: target.join(" ") })),
