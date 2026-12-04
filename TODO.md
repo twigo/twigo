@@ -6,7 +6,6 @@ Findings that belong to no step yet.
   - `aria-input-field-name`: both sides of Monaco's diff editor have no name, though `DiffView` gives them theirs.
     Monaco 0.58.0 reads `originalAriaLabel` and `modifiedAriaLabel` only from the options that just changed, and sets the sides' options with neither as the editor is created and each time its options or its layout change, so both names are blank ([`diffEditorEditors.ts`](https://github.com/microsoft/vscode/blob/c132f72ae9f5ff80093e7d722c36f03755865b20/src/vs/editor/browser/widget/diffEditor/components/diffEditorEditors.ts#L80-L98)).
     The entry goes once Monaco keeps them.
-- The namespace picker: Enter after a click on an option opens it again and leaves a backdrop that takes the clicks (seen once in the smoke's browser, not investigated).
 - Proxies (`twigo_kube::client::proxy`):
   - Go converts non-ASCII hosts and `NO_PROXY` entries to punycode before matching; Twigo compares them as written.
   - An http API server goes through an HTTP proxy's CONNECT tunnel, where Go sends the proxy the request in absolute form.
