@@ -278,6 +278,156 @@ contexts:
             }),
         );
     }
+
+    /// Serves a Flux `HelmRelease`, an Argo CD `Application`, a
+    /// helm-controller `HelmChart` and `HelmChartConfig`, a Fleet
+    /// `BundleDeployment` and an unknown controller's `Widget` in `a`, and
+    /// a Crossplane `Release`, which lives in no namespace, each holding
+    /// `value` in its Helm values and its last-applied annotation.
+    fn gitops(&self, value: &str) {
+        for (group, version, resource, kind, namespaced) in [
+            (
+                "helm.crossplane.io",
+                "v1beta1",
+                "releases",
+                "Release",
+                false,
+            ),
+            (
+                "fleet.cattle.io",
+                "v1alpha1",
+                "bundledeployments",
+                "BundleDeployment",
+                true,
+            ),
+            ("example.com", "v1", "widgets", "Widget", true),
+        ] {
+            self.fake.state().served.insert(
+                group.to_owned(),
+                Group {
+                    version: version.to_owned(),
+                    stale: false,
+                    resources: vec![(resource.to_owned(), kind.to_owned(), namespaced)],
+                    verbs: vec!["get", "list", "watch"],
+                },
+            );
+        }
+        let applied = |values: Value| json!({"spec": {"values": values}}).to_string();
+        let flux = json!({
+            "apiVersion": "helm.toolkit.fluxcd.io/v2",
+            "kind": "HelmRelease",
+            "metadata": {
+                "name": "db",
+                "namespace": "a",
+                "uid": "db-flux-uid",
+                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!({"password": value}))},
+            },
+            "spec": {
+                "chart": {"spec": {"chart": "db", "version": "1.0.0"}},
+                "values": {"auth": {"password": value, "port": 5432, "tls": true}},
+            },
+        });
+        let argo = json!({
+            "apiVersion": "argoproj.io/v1alpha1",
+            "kind": "Application",
+            "metadata": {
+                "name": "db",
+                "namespace": "a",
+                "uid": "db-argo-uid",
+                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+            },
+            "spec": {
+                "project": "default",
+                "sources": [{
+                    "repoURL": "https://charts.example.com",
+                    "chart": "db",
+                    "helm": {
+                        "values": format!("password: {value}\n"),
+                        "valuesObject": {"password": value},
+                        "parameters": [{"name": "auth.password", "value": value}],
+                    },
+                }],
+            },
+            "status": {"sync": {"comparedTo": {"source": {"helm": {"valuesObject": {"password": value}}}}}},
+        });
+        let chart = json!({
+            "apiVersion": "helm.cattle.io/v1",
+            "kind": "HelmChart",
+            "metadata": {
+                "name": "db",
+                "namespace": "a",
+                "uid": "db-chart-uid",
+                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+            },
+            "spec": {
+                "chart": "db",
+                "valuesContent": format!("password: {value}\n"),
+                "set": {"auth.password": value, "replicas": 2},
+            },
+        });
+        let config = json!({
+            "apiVersion": "helm.cattle.io/v1",
+            "kind": "HelmChartConfig",
+            "metadata": {
+                "name": "db",
+                "namespace": "a",
+                "uid": "db-config-uid",
+                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+            },
+            "spec": {"valuesContent": format!("password: {value}\n")},
+        });
+        let crossplane = json!({
+            "apiVersion": "helm.crossplane.io/v1beta1",
+            "kind": "Release",
+            "metadata": {
+                "name": "db",
+                "uid": "db-crossplane-uid",
+                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+            },
+            "spec": {"forProvider": {
+                "chart": {"name": "db", "version": "1.0.0"},
+                "namespace": "a",
+                "values": {"auth": {"password": value}},
+                "set": [{"name": "auth.password", "value": value}],
+            }},
+        });
+        let fleet = json!({
+            "apiVersion": "fleet.cattle.io/v1alpha1",
+            "kind": "BundleDeployment",
+            "metadata": {
+                "name": "db",
+                "namespace": "a",
+                "uid": "db-fleet-uid",
+                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+            },
+            "spec": {
+                "options": {"helm": {"chart": "db", "values": {"password": value}}},
+                "stagedOptions": {"helm": {"chart": "db", "values": {"password": value}}},
+            },
+        });
+        let widget = json!({
+            "apiVersion": "example.com/v1",
+            "kind": "Widget",
+            "metadata": {
+                "name": "db",
+                "namespace": "a",
+                "uid": "db-widget-uid",
+                "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
+            },
+            "spec": {"size": 3, "values": {"password": value}},
+        });
+        for (group, resource, namespace, object) in [
+            ("helm.toolkit.fluxcd.io", "helmreleases", Some("a"), flux),
+            ("argoproj.io", "applications", Some("a"), argo),
+            ("helm.cattle.io", "helmcharts", Some("a"), chart),
+            ("helm.cattle.io", "helmchartconfigs", Some("a"), config),
+            ("helm.crossplane.io", "releases", None, crossplane),
+            ("fleet.cattle.io", "bundledeployments", Some("a"), fleet),
+            ("example.com", "widgets", Some("a"), widget),
+        ] {
+            self.fake.put(group, resource, namespace, object);
+        }
+    }
 }
 
 /// A Secret Helm keeps `release`'s revision in: its JSON gzipped, in
@@ -329,82 +479,6 @@ fn release(namespace: &str, name: &str, version: u32, status: &str) -> Value {
             "---\n# Source: demo/templates/namespace.yaml\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: demo-admin-user\n",
         ),
     })
-}
-
-/// A Flux `HelmRelease`, an Argo CD `Application`, and a helm-controller
-/// `HelmChart` and `HelmChartConfig` of `namespace`, each holding `value`
-/// in its Helm values and its last-applied annotation.
-fn gitops(namespace: &str, value: &str) -> [(&'static str, &'static str, Value); 4] {
-    let applied = |values: Value| json!({"spec": {"values": values}}).to_string();
-    let flux = json!({
-        "apiVersion": "helm.toolkit.fluxcd.io/v2",
-        "kind": "HelmRelease",
-        "metadata": {
-            "name": "db",
-            "namespace": namespace,
-            "uid": "db-flux-uid",
-            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!({"password": value}))},
-        },
-        "spec": {
-            "chart": {"spec": {"chart": "db", "version": "1.0.0"}},
-            "values": {"auth": {"password": value, "port": 5432, "tls": true}},
-        },
-    });
-    let argo = json!({
-        "apiVersion": "argoproj.io/v1alpha1",
-        "kind": "Application",
-        "metadata": {
-            "name": "db",
-            "namespace": namespace,
-            "uid": "db-argo-uid",
-            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
-        },
-        "spec": {
-            "project": "default",
-            "sources": [{
-                "repoURL": "https://charts.example.com",
-                "chart": "db",
-                "helm": {
-                    "values": format!("password: {value}\n"),
-                    "valuesObject": {"password": value},
-                    "parameters": [{"name": "auth.password", "value": value}],
-                },
-            }],
-        },
-        "status": {"sync": {"comparedTo": {"source": {"helm": {"valuesObject": {"password": value}}}}}},
-    });
-    let chart = json!({
-        "apiVersion": "helm.cattle.io/v1",
-        "kind": "HelmChart",
-        "metadata": {
-            "name": "db",
-            "namespace": namespace,
-            "uid": "db-chart-uid",
-            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
-        },
-        "spec": {
-            "chart": "db",
-            "valuesContent": format!("password: {value}\n"),
-            "set": {"auth.password": value, "replicas": 2},
-        },
-    });
-    let config = json!({
-        "apiVersion": "helm.cattle.io/v1",
-        "kind": "HelmChartConfig",
-        "metadata": {
-            "name": "db",
-            "namespace": namespace,
-            "uid": "db-config-uid",
-            "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
-        },
-        "spec": {"valuesContent": format!("password: {value}\n")},
-    });
-    [
-        ("helm.toolkit.fluxcd.io", "helmreleases", flux),
-        ("argoproj.io", "applications", argo),
-        ("helm.cattle.io", "helmcharts", chart),
-        ("helm.cattle.io", "helmchartconfigs", config),
-    ]
 }
 
 /// Whether [`Written`] keeps the events of the process.
@@ -1230,11 +1304,9 @@ async fn gitops_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
     let digest = digest(&core, &steward).await;
     let mine = steward.make_client("mine").unwrap();
     steward
-        .give(mine, "kind-a", digest, only(&["a"]), false)
+        .give(mine, "kind-a", digest, Namespaces::All, false)
         .unwrap();
-    for (group, resource, object) in gitops("a", "hunter22") {
-        cluster.fake.put(group, resource, Some("a"), object);
-    }
+    cluster.gitops("hunter22");
     let agent = core.agent(mine, 1);
 
     let flux = agent
@@ -1278,21 +1350,60 @@ async fn gitops_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
         config.object["spec"],
         json!({"valuesContent": "<19 bytes>"})
     );
+    let crossplane = agent
+        .get(get("releases.helm.crossplane.io", None, "db", &[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        crossplane.object["spec"]["forProvider"],
+        json!({
+            "chart": {"name": "db", "version": "1.0.0"},
+            "namespace": "a",
+            "values": {"auth": {"password": "<8 bytes>"}},
+            "set": [{"name": "auth.password", "value": "<8 bytes>"}],
+        })
+    );
+    let fleet = agent
+        .get(get("bundledeployments", Some("a"), "db", &[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        fleet.object["spec"],
+        json!({
+            "options": {"helm": {"chart": "db", "values": {"password": "<8 bytes>"}}},
+            "stagedOptions": {"helm": {"chart": "db", "values": {"password": "<8 bytes>"}}},
+        })
+    );
+    let widget = agent
+        .get(get("widgets", Some("a"), "db", &[]))
+        .await
+        .unwrap();
+    assert_eq!(
+        widget.object["spec"],
+        json!({"size": 3, "values": {"password": "<8 bytes>"}})
+    );
+    for got in [&flux, &argo, &chart, &config, &crossplane, &fleet, &widget] {
+        assert_eq!(got.object["metadata"]["annotations"], json!({}));
+    }
     let mut described = Vec::new();
-    for kind in [
-        "helmreleases",
-        "applications",
-        "helmcharts",
-        "helmchartconfigs",
+    for (kind, namespace) in [
+        ("helmreleases", Some("a")),
+        ("applications", Some("a")),
+        ("helmcharts", Some("a")),
+        ("helmchartconfigs", Some("a")),
+        ("releases.helm.crossplane.io", None),
+        ("bundledeployments", Some("a")),
+        ("widgets", Some("a")),
     ] {
         described.push(
             agent
-                .describe(describe(kind, Some("a"), "db"))
+                .describe(describe(kind, namespace, "db"))
                 .await
                 .unwrap(),
         );
     }
-    let text = serde_json::to_string(&(&flux, &argo, &chart, &config, &described)).unwrap();
+    let gets = [&flux, &argo, &chart, &config, &crossplane, &fleet, &widget];
+    let text = serde_json::to_string(&(gets, &described)).unwrap();
     assert!(!text.contains("hunter22"), "{text}");
     assert!(
         serde_json::to_string(&described[0])
@@ -1321,9 +1432,15 @@ async fn gitops_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
             named("get", 4),
             named("get", 3),
             named("get", 1),
+            named("get", 2),
+            named("get", 2),
+            named("get", 1),
             named("describe", 2),
             named("describe", 4),
             named("describe", 3),
+            named("describe", 1),
+            named("describe", 2),
+            named("describe", 2),
             named("describe", 1),
         ]
     );
@@ -1447,7 +1564,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     let digest = digest(&core, &steward).await;
     let mine = steward.make_client("mine").unwrap();
     steward
-        .give(mine, "kind-a", digest, only(&["a"]), true)
+        .give(mine, "kind-a", digest, Namespaces::All, true)
         .unwrap();
     cluster.fake.put(
         "",
@@ -1507,30 +1624,31 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     cluster
         .fake
         .put("", "secrets", Some("a"), release_secret(&release, None));
-    for (group, resource, object) in gitops("a", CANARY) {
-        cluster.fake.put(group, resource, Some("a"), object);
-    }
+    cluster.gitops(CANARY);
     let agent = core.agent(mine, 1);
 
     let mut answers = vec![serde_json::to_string(&agent.contexts(ContextsArgs {}).await).unwrap()];
-    for (kind, name) in [
-        ("secrets", "s"),
-        ("secrets", "sh.helm.release.v1.web.v1"),
-        ("pods", "p"),
-        ("releases.helm.sh", "web"),
-        ("helmreleases", "db"),
-        ("applications", "db"),
-        ("helmcharts", "db"),
-        ("helmchartconfigs", "db"),
+    for (kind, namespace, name) in [
+        ("secrets", Some("a"), "s"),
+        ("secrets", Some("a"), "sh.helm.release.v1.web.v1"),
+        ("pods", Some("a"), "p"),
+        ("releases.helm.sh", Some("a"), "web"),
+        ("helmreleases", Some("a"), "db"),
+        ("applications", Some("a"), "db"),
+        ("helmcharts", Some("a"), "db"),
+        ("helmchartconfigs", Some("a"), "db"),
+        ("releases.helm.crossplane.io", None, "db"),
+        ("bundledeployments", Some("a"), "db"),
+        ("widgets", Some("a"), "db"),
     ] {
         let list = agent.list(list("kind-a", kind, &[])).await;
-        let get = agent.get(get(kind, Some("a"), name, &[])).await;
-        let describe = agent.describe(describe(kind, Some("a"), name)).await;
+        let get = agent.get(get(kind, namespace, name, &[])).await;
+        let describe = agent.describe(describe(kind, namespace, name)).await;
         let events = agent
-            .events(events(Some((kind, name)), Some("a"), None))
+            .events(events(Some((kind, name)), namespace, None))
             .await;
         let access = agent
-            .access(access(&[("get", kind, Some("a"), Some(name))]))
+            .access(access(&[("get", kind, namespace, Some(name))]))
             .await;
         assert!(list.is_ok() && get.is_ok(), "{kind}");
         if kind != "releases.helm.sh" {

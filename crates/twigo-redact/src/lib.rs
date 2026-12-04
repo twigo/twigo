@@ -67,7 +67,7 @@ pub fn for_agent(object: Value) -> (Value, usize) {
 /// by its size, as `data`'s are, and its last-applied one dropped, since an
 /// annotation may hold a value in clear (OpenShift's
 /// `openshift.io/token-secret.value` holds a token); and the Helm values a
-/// GitOps controller's object holds ([`gitops::mask_values`]).
+/// controller's object holds ([`gitops::mask_values`]).
 pub fn mask_for_agent(object: &mut Value) -> usize {
     if !secret(object) {
         return gitops::mask_values(object);
