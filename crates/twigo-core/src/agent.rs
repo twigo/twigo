@@ -456,12 +456,13 @@ impl Agent {
     async fn got(&self, args: &GetArgs, noted: &mut Noted) -> Result<GetResult, IpcError> {
         let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
         let fields = fields::parse(&args.fields)?;
-        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
-            .await?
-            .resource;
+        let served = kinds::served(&self.core, &reach.clients).await?;
+        let resource = kinds::pick(&served, &args.kind)?.resource;
         let object = match scope(&resource, args.namespace.as_deref())? {
             Scope::Namespace(namespace) if releases::are(&resource) => {
-                let (object, masked) = self.release(&reach, &namespace, &args.name).await?;
+                let (object, masked) = self
+                    .release(&reach, &served, &namespace, &args.name)
+                    .await?;
                 noted.masked = masked;
                 object
             }

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use twigo_cache::meta::MetaDecoder;
 use twigo_cache::once;
 use twigo_cache::request::{Collection, Format, Selectors};
-use twigo_helm::{Stored, Summary};
+use twigo_helm::{Placed, Stored, Summary};
 use twigo_ipc::mcp::{AccessCheck, ListRow};
 use twigo_ipc::{Access, ErrorCode, IpcError, Resource};
 use twigo_kinds::{SECRETS, Scope};
@@ -137,11 +137,14 @@ impl Agent {
 
     /// The release `name` of `namespace` as its newest revision holds it:
     /// its notes scrubbed of its Secrets' values and its own, its values
-    /// with every string and number masked, and its manifest with its
-    /// Secrets masked; and how many values it masked.
+    /// with every string and number masked, and of its manifest only what
+    /// it makes, each by its kind, namespace and name, and only where the
+    /// grant reads, as a chart may render any value into any object; and how
+    /// many values it masked. `served` says where each object lives.
     pub(super) async fn release(
         &self,
         reach: &Reach,
+        served: &[Resource],
         namespace: &str,
         name: &str,
     ) -> Result<(Value, usize), IpcError> {
@@ -170,13 +173,19 @@ impl Agent {
         let summary = page.summary();
         let values: Value =
             serde_json::from_str(&page.values().user).expect("masked values are JSON");
-        let manifest = page.manifest();
-        let masked = masks(&values)
-            + manifest
-                .secrets
-                .iter()
-                .map(|secret| secret.entries.len())
-                .sum::<usize>();
+        let objects: Vec<Value> = page
+            .placed(served)
+            .into_iter()
+            .filter(|placed| reach.grant.namespaces().read(placed.namespace))
+            .map(|Placed { head, namespace }| {
+                json!({
+                    "apiVersion": head.api_version,
+                    "kind": head.kind,
+                    "namespace": namespace,
+                    "name": head.name,
+                })
+            })
+            .collect();
         let object = json!({
             "apiVersion": format!("{}/{}", releases().group, releases().version),
             "kind": KIND,
@@ -189,9 +198,9 @@ impl Agent {
             "updated": summary.last_deployed().map(|at| at.to_string()),
             "notes": page.notes_without_values().text,
             "values": values,
-            "manifest": manifest.text,
+            "objects": objects,
         });
-        Ok((object, masked))
+        Ok((object, masks(&values)))
     }
 
     /// Each Secret Helm keeps a revision in, in `scope`, of the release

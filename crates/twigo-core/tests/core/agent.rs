@@ -314,7 +314,12 @@ fn release(namespace: &str, name: &str, version: u32, status: &str) -> Value {
         },
         "chart": {"metadata": {"name": "demo", "version": format!("1.{version}.0"), "appVersion": "2.0"}},
         "config": {"password": "hunter22", "user": "admin-user", "replicas": 2, "debug": false},
-        "manifest": "---\n# Source: demo/templates/secret.yaml\napiVersion: v1\nkind: Secret\nmetadata:\n  name: db\nstringData:\n  password: hunter22\n",
+        "manifest": concat!(
+            "---\n# Source: demo/templates/secret.yaml\napiVersion: v1\nkind: Secret\nmetadata:\n  name: db\nstringData:\n  password: hunter22\n",
+            "---\n# Source: demo/templates/settings.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\ndata:\n  user: admin-user\n",
+            "---\n# Source: demo/templates/elsewhere.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: elsewhere\n  namespace: b\ndata:\n  user: admin-user\n",
+            "---\n# Source: demo/templates/namespace.yaml\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: demo-admin-user\n",
+        ),
     })
 }
 
@@ -1392,7 +1397,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
         },
         "chart": {"metadata": {"name": "demo", "version": "1.0.0"}},
         "config": {"auth": {"password": CANARY}},
-        "manifest": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web\ndata:\n  mode: fast\n",
+        "manifest": format!("---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web\ndata:\n  password: {CANARY}\n"),
     });
     cluster
         .fake
@@ -1597,15 +1602,16 @@ async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
         json!({"debug": false, "password": "<8 bytes>", "replicas": "<1 bytes>", "user": "<10 bytes>"})
     );
     assert_eq!(object["notes"], "Sign in as <hidden> with <hidden>.");
-    assert!(
-        object["manifest"]
-            .as_str()
-            .unwrap()
-            .contains("password: <8 bytes>"),
-        "{object}"
+    assert_eq!(
+        object["objects"],
+        json!([
+            {"apiVersion": "v1", "kind": "Secret", "namespace": "a", "name": "db"},
+            {"apiVersion": "v1", "kind": "ConfigMap", "namespace": "a", "name": "settings"},
+        ])
     );
+    assert!(object.get("manifest").is_none(), "{object}");
     let text = serde_json::to_string(&(&listed, &got)).unwrap();
-    for value in ["hunter22", "admin-user"] {
+    for value in ["hunter22", "admin-user", "elsewhere"] {
         assert!(!text.contains(value), "{value}: {text}");
     }
     let cut = agent
@@ -1672,7 +1678,7 @@ async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
         (&got_line["targets"], &got_line["masked"]),
         (
             &json!([{"kind": "releases.helm.sh", "namespace": "a", "name": "web"}]),
-            &json!(4)
+            &json!(3)
         )
     );
 }
