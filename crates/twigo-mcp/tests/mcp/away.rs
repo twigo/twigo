@@ -348,6 +348,50 @@ async fn requests_sent_as_the_app_closes_are_answered_once_each_and_the_next_app
     }
 }
 
+#[tokio::test]
+async fn an_answer_the_app_wrote_before_it_closed_reaches_the_agent_when_its_next_line_finds_the_app_gone()
+ {
+    for round in 0..12 {
+        let (_home, path) = socket();
+        let mut listener = listen(&path).await.unwrap();
+        let mut agent = shim(&path);
+        let connection = listener.accept().await.unwrap();
+        let (from_agent, mut to_agent) = split(connection.stream);
+        let mut from_agent = BufReader::new(from_agent);
+        agent.write.write_all(INITIALIZE.as_bytes()).await.unwrap();
+        assert_eq!(heard(&mut from_agent, 1).await, [INITIALIZE]);
+        to_agent
+            .write_all(answer(1, "app").as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(line(&mut agent.read).await["id"], 1);
+        agent.write.write_all(INITIALIZED.as_bytes()).await.unwrap();
+        agent.write.write_all(CALL.as_bytes()).await.unwrap();
+        assert_eq!(heard(&mut from_agent, 2).await, [INITIALIZED, CALL]);
+
+        to_agent
+            .write_all(answer(3, "app").as_bytes())
+            .await
+            .unwrap();
+        drop((from_agent, to_agent, listener));
+        agent.write.write_all(PING.as_bytes()).await.unwrap();
+
+        let told = line(&mut agent.read).await;
+        assert_eq!(told["id"], 3, "{round}");
+        assert_eq!(told["result"]["marker"], "app", "{round}");
+        assert_eq!(
+            line(&mut agent.read).await,
+            json!({"jsonrpc": "2.0", "id": 2, "result": {}}),
+            "{round}"
+        );
+        agent.write.shutdown().await.unwrap();
+        let mut rest = String::new();
+        bounded(agent.read.read_line(&mut rest)).await.unwrap();
+        assert_eq!(rest, "", "{round}");
+        bounded(agent.ended).await.unwrap().unwrap();
+    }
+}
+
 const PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
 const LATER_PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\"}\n";
 const LATER_CALL: &str = "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"contexts\",\"arguments\":{}}}\n";

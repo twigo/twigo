@@ -56,9 +56,10 @@ pub fn pipe_stdio(path: &Path, client: &ClientText) -> Result<(), ShimError> {
 /// or one second after. Both go by lines, as MCP's stdio does. While no app
 /// serves the socket it answers the agent's requests itself, and takes the
 /// first of them that finds the app served to it, which hears the client's
-/// handshake again first. An app that closes first leaves the agent with the
-/// shim's own answers, among them to each request the app had not answered,
-/// until the agent closes its input: then the shim answers nothing more.
+/// handshake again first. An app that closes first has its answers passed on,
+/// then leaves the agent with the shim's own answers, among them to each
+/// request the app had not answered, until the agent closes its input: then
+/// the shim answers nothing more.
 pub async fn run(
     path: &Path,
     client: &ClientText,
@@ -182,7 +183,13 @@ async fn exchange(
                 }
                 let sent = std::mem::take(line);
                 said.sent(&sent);
-                to_app.write_all(&sent).await?;
+                if let Err(error) = to_app.write_all(&sent).await {
+                    let stop = Stop::from(error);
+                    if matches!(stop, Stop::Gone) {
+                        within_grace(pass(&mut from_app, &mut answer, said, output)).await?;
+                    }
+                    return Err(stop);
+                }
             }
             read = from_app.read_until(b'\n', &mut answer) => {
                 if !forward(read?, &mut answer, said, output).await? {
@@ -191,18 +198,35 @@ async fn exchange(
             }
         }
     }
-    let drained = async {
+    within_grace(async {
         to_app.shutdown().await?;
-        loop {
-            let read = from_app.read_until(b'\n', &mut answer).await?;
-            if !forward(read, &mut answer, said, output).await? {
-                return Ok::<_, Stop>(());
-            }
+        pass(&mut from_app, &mut answer, said, output).await
+    })
+    .await?;
+    Ok(Ended::Input)
+}
+
+/// Passes the app's lines to the agent until the app ends.
+async fn pass(
+    from_app: &mut BufReader<OwnedReadHalf>,
+    answer: &mut Vec<u8>,
+    said: &mut Said,
+    output: &mut (impl AsyncWrite + Unpin),
+) -> Result<(), Stop> {
+    loop {
+        let read = from_app.read_until(b'\n', answer).await?;
+        if !forward(read, answer, said, output).await? {
+            return Ok(());
         }
-    };
-    match timeout(GRACE, drained).await {
-        Ok(Err(Stop::Failed(error))) => Err(Stop::Failed(error)),
-        _ => Ok(Ended::Input),
+    }
+}
+
+/// Lets `passing` run for at most `GRACE`: only a failure of the shim's own
+/// ends it with an error, the app's end or its silence do not.
+async fn within_grace(passing: impl Future<Output = Result<(), Stop>>) -> Result<(), ShimError> {
+    match timeout(GRACE, passing).await {
+        Ok(Err(Stop::Failed(error))) => Err(error),
+        _ => Ok(()),
     }
 }
 
