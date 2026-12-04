@@ -19,6 +19,7 @@ import {
 } from "@twigo/workbench";
 import { StartupFailure } from "./App";
 import { logWebviewErrors } from "./diagnostics";
+import { installAgentFocus } from "./focus";
 import { installNativeMenu } from "./nativeMenu";
 import { installZoom } from "./zoom";
 import "./index.css";
@@ -77,6 +78,7 @@ async function start(backend: Backend) {
   );
   registerKube(workbench);
   await installZoom(workbench);
+  if (isTauri()) installAgentFocus(workbench);
   if (isTauri() && workbench.platform === "mac") installNativeMenu(workbench);
   return <WorkbenchView workbench={workbench} />;
 }

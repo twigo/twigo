@@ -14,7 +14,7 @@ const CURSOR = client("b2", "Cursor", { made: 1_000 });
 
 async function watching(fake: FakeBackend = createFake()) {
   const report = vi.fn();
-  const agents = new Agents(fake, { run: vi.fn() }, report);
+  const agents = new Agents(fake, { run: vi.fn() }, report, vi.fn());
   await act(() => agents.watch());
   return { agents, fake, report };
 }
@@ -64,7 +64,7 @@ test("an older read that answers last never replaces a newer one", async () => {
         answers.push(resolve);
       }),
   );
-  const agents = new Agents(fake, { run: vi.fn() }, vi.fn());
+  const agents = new Agents(fake, { run: vi.fn() }, vi.fn(), vi.fn());
   const first = act(() => agents.refresh());
   const second = act(() => agents.refresh());
   answers[1]?.([CURSOR]);

@@ -215,6 +215,11 @@ export class Spaces {
   /** The one-context space of a context, created if needed, becomes active. */
   async open(context: string): Promise<Space> {
     const space = await this.backend.invoke("space_open", context);
+    this.show(space);
+    return space;
+  }
+
+  show(space: Space): void {
     // Another open of the same context may have added the space meanwhile.
     const all = this.#all ?? [];
     if (!all.some((candidate) => candidate.id === space.id)) {
@@ -222,7 +227,6 @@ export class Spaces {
       this.keys.set("space.count", this.list.length);
     }
     this.select(space.id);
-    return space;
   }
 
   state(id: string): SpaceState {

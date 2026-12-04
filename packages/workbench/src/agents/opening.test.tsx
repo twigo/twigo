@@ -1,0 +1,61 @@
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { createFake, space } from "@twigo/protocol/testing";
+import { testWorkbench, threeSpaces } from "../fake";
+import { nameOf, tabsIn } from "../testing";
+import { WorkbenchView } from "../WorkbenchView";
+
+afterEach(cleanup);
+
+async function mounted() {
+  const fake = threeSpaces(createFake());
+  const workbench = await testWorkbench(fake);
+  workbench.editors.register({
+    id: "test.note",
+    kind: "note",
+    title: nameOf,
+    component: ({ uri }) => <p>body of {uri}</p>,
+  });
+  await act(() => workbench.agents.watch());
+  render(<WorkbenchView workbench={workbench} />);
+  const open = (id: string, address: string) => {
+    act(() => {
+      fake.stream("agents_watch").push({
+        event: "open",
+        space: space(id),
+        address,
+      });
+    });
+  };
+  return { workbench, open };
+}
+
+test("an agent's open goes to the address's space and shows its editor there", async () => {
+  const { workbench, open } = await mounted();
+  expect(workbench.spaces.active?.id).toBe("prod-eu");
+  open("dev", "twigo://dev/note/web");
+  expect(workbench.spaces.active?.id).toBe("dev");
+  await screen.findByText("body of twigo://dev/note/web");
+  expect(tabsIn("editor")).toEqual(["twigo://dev/note/web"]);
+});
+
+test("a space the window does not list yet is added, and the open goes to it", async () => {
+  const { workbench, open } = await mounted();
+  expect(workbench.spaces.get("qa")).toBeUndefined();
+  open("qa", "twigo://qa/note/api");
+  expect(workbench.spaces.get("qa")?.id).toBe("qa");
+  expect(workbench.spaces.active?.id).toBe("qa");
+  await screen.findByText("body of twigo://qa/note/api");
+});
+
+test("each open lets the window's host know, and an address no editor opens is reported and does not", async () => {
+  const { workbench, open } = await mounted();
+  const opened = vi.fn();
+  workbench.agents.opened.subscribe(opened);
+  const report = vi.spyOn(workbench, "report");
+  open("dev", "twigo://dev/note/web");
+  expect(opened).toHaveBeenCalledTimes(1);
+  open("staging", "twigo://staging/unknown/x");
+  expect(opened).toHaveBeenCalledTimes(1);
+  expect(report).toHaveBeenCalledTimes(1);
+});

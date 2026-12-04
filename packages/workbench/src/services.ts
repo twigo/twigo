@@ -173,6 +173,10 @@ export class Workbench {
       (error) => {
         this.report(error);
       },
+      (space, address) => {
+        this.spaces.show(space);
+        this.editors.open(address);
+      },
       agentVariants,
     );
   }

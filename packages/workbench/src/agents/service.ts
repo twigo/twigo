@@ -7,6 +7,7 @@ import type {
   McpGrant,
   McpSnippet,
   Namespaces,
+  Space,
 } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
 import { Changes } from "../changes";
@@ -49,6 +50,8 @@ export function askKey({ client, context }: Pick<Ask, "client" | "context">) {
 
 export class Agents {
   readonly changes = new Changes();
+  /** Moves each time an agent has opened something in the window, so that its host can bring the window forward. */
+  readonly opened = new Changes();
   #clients: readonly McpClient[] = [];
   #unreadable: ErrorLike | undefined;
   /** Newest first. */
@@ -63,6 +66,7 @@ export class Agents {
     private readonly backend: Backend,
     private readonly operations: Pick<Operations, "run">,
     private readonly report: (error: unknown) => void,
+    private readonly show: (space: Space, address: string) => void,
     readonly variants: AgentVariants = DEFAULT_AGENT_VARIANTS,
   ) {}
 
@@ -215,6 +219,17 @@ export class Agents {
   #told(event: AgentEvent): void {
     if (event.event === "asked") this.#asked(event);
     else if (event.event === "changed") void this.refresh();
+    else this.#opened(event);
+  }
+
+  #opened({ space, address }: Extract<AgentEvent, { event: "open" }>): void {
+    try {
+      this.show(space, address);
+    } catch (error) {
+      this.report(error);
+      return;
+    }
+    this.opened.emit();
   }
 
   #asked({
