@@ -19,6 +19,10 @@ paths:
   A flow that writes or opens a shell sets the context's type itself (`setType` in `smoke/app.ts`), since the host keeps it for the run and an unmarked context asks what it is first, so each flow passes alone: add `--grep "<its name>"`.
   A page that logs an error, or reloads without the flow's `reload` asking for it, fails its flow; what the app breaks and the flows pass over is listed in `smoke/app.ts`, each entry with its reason.
 - How kubectl reads YAML, which the manifest editor's parser is held to: `node record.mjs` in `packages/kube/test/k8s-yaml` has Go read each text of its `cases.json` and each value of `values.ts` as our writer writes it, with the sigs.k8s.io/yaml and go.yaml.in/yaml/v2 versions Kubernetes pins, rewrites `read.json` and `written.json` beside it and prints what changed; add a case to `cases.json`, run it again, and refresh what the parser refuses with `pnpm --filter @twigo/kube exec vitest run src/edit/object.test.ts --update`.
+- The tests run in a random order, each package's `vitest.config.ts` has `sequence.shuffle`, and a run prints its seed under its banner: `Running tests with seed "1796330230896"`.
+  Run a failed one again with `pnpm --filter @twigo/<package> exec vitest run --sequence.seed=<seed>`, and add the file to run only it.
+  The order follows from the seed and the number of tests in each file and suite, so a seed brings back its order only on the tree that printed it.
+  The fix of a test that fails in some orders is what it shares with the others, never its seed.
 
 ## Gotchas
 
