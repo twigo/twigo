@@ -303,11 +303,16 @@ pub struct McpCall<'a> {
     pub outcome: McpOutcome,
 }
 
-/// A kind, a namespace or an object an MCP client's call names.
+/// A kind, a namespace or an object an MCP client's call names, and what
+/// its `access` check asks of it.
 #[derive(Debug, Serialize)]
 pub struct McpTarget<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub verb: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subresource: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub namespace: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]

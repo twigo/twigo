@@ -42,7 +42,26 @@ fn said(error: &IpcError) -> String {
         | ErrorCode::KindUnknown
         | ErrorCode::KindAmbiguous
         | ErrorCode::CredentialsUntrusted
-        | ErrorCode::CredentialsSignInNeeded => error.message.clone(),
+        | ErrorCode::CredentialsSignInNeeded
+        | ErrorCode::GrantsUnreadable => error.message.clone(),
         _ => "Twigo could not read the cluster; the person sees why in Twigo".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_grants_file_is_said_in_twigo_s_words() {
+        let error = IpcError::new(ErrorCode::GrantsUnreadable, "Twigo's own words");
+        let ContentBlock::Text(text) = &refused(&error).content[0] else {
+            panic!("a text");
+        };
+        let said: serde_json::Value = serde_json::from_str(&text.text).unwrap();
+        assert_eq!(
+            said,
+            json!({"code": "grants.unreadable", "message": "Twigo's own words"})
+        );
     }
 }

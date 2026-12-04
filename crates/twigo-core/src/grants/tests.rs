@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use tokio::sync::mpsc;
-use twigo_ipc::mcp::{Health, OpenArgs, OpenResult, OpenView};
+use twigo_ipc::mcp::{ContextsArgs, Health, OpenArgs, OpenResult, OpenView};
 use twigo_ipc::{
     AgentEvent, BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds,
     IpcError, Namespaces, PlanRequest,
@@ -166,6 +166,17 @@ async fn a_grants_file_that_cannot_be_read_is_a_problem_and_answers_its_code() {
     let refused = core.mcp_clients().await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::GrantsUnreadable);
     let refused = core.mcp_client_make("an agent").unwrap_err();
+    assert_eq!(refused.code, ErrorCode::GrantsUnreadable);
+    let agent = core.agent(client_id("0123456789abcdef0123456789abcdef").unwrap(), 1);
+    let refused = agent.contexts(ContextsArgs {}).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::GrantsUnreadable);
+    let refused = open(
+        &core,
+        client_id("0123456789abcdef0123456789abcdef").unwrap(),
+        pod("a"),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refused.code, ErrorCode::GrantsUnreadable);
     assert_eq!(
         std::fs::read_to_string(dir.path().join("grants.json")).unwrap(),

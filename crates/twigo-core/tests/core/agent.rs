@@ -773,6 +773,24 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
             BlockReason::NoGrant
         );
     }
+    let nodes_in_a = OpenArgs {
+        view: OpenView::List,
+        kind: "nodes".to_owned(),
+        namespace: None,
+        name: None,
+        namespaces: ["a".to_owned()].into(),
+        ..open_pod()
+    };
+    let invalid = [
+        core.agent(mine, 1).open(nodes_in_a).await.map(drop),
+        core.agent(mine, 1)
+            .list(list("kind-a", "nodes", &["a"]))
+            .await
+            .map(drop),
+    ];
+    for refused in invalid {
+        assert_eq!(refused.unwrap_err().code, ErrorCode::McpInvalidArgument);
+    }
     let sent = cluster.sent();
     assert!(
         sent.iter()
@@ -958,6 +976,33 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+
+    for (namespaces, cut) in [(["a", "c"], true), (["a", "d"], false)] {
+        let listed = core
+            .agent(all, 1)
+            .list(ListArgs {
+                limit: Some(3),
+                ..list("kind-a", "pods", &namespaces)
+            })
+            .await
+            .unwrap();
+        assert_eq!(listed.rows.len(), 3);
+        assert_eq!(listed.truncated.is_some(), cut, "{namespaces:?}");
+    }
+    let lists: Vec<String> = cluster
+        .sent()
+        .into_iter()
+        .filter(|request| request.contains("/pods"))
+        .collect();
+    assert_eq!(
+        lists,
+        [
+            "/api/v1/namespaces/a/pods?includeObject=Metadata&limit=3",
+            "/api/v1/namespaces/c/pods?includeObject=Metadata&limit=1",
+            "/api/v1/namespaces/a/pods?includeObject=Metadata&limit=3",
+            "/api/v1/namespaces/d/pods?includeObject=Metadata&limit=1",
+        ]
+    );
 }
 
 #[tokio::test]
@@ -2187,6 +2232,26 @@ async fn access_is_asked_only_where_the_grant_reads_and_never_allowed_unanswered
         sent.iter()
             .all(|request| !request.contains("selfsubjectaccessreviews")),
         "{sent:?}"
+    );
+
+    let mut logs = access(&[
+        ("get", "pods", Some("a"), Some("p")),
+        ("list", "pods", Some("c"), None),
+    ]);
+    logs.checks[0].subresource = Some("log".to_owned());
+    agent.access(logs).await.unwrap();
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let last = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .rfind(|line| line["tool"] == "access")
+        .unwrap();
+    assert_eq!(
+        last["targets"],
+        json!([
+            {"verb": "get", "kind": "pods", "subresource": "log", "namespace": "a", "name": "p"},
+            {"verb": "list", "kind": "pods", "namespace": "c"},
+        ])
     );
 }
 

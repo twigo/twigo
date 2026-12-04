@@ -259,8 +259,10 @@ impl Agent {
         let targets: Vec<McpTarget<'_>> = args
             .checks
             .iter()
-            .map(|check| {
-                target(
+            .map(|check| McpTarget {
+                verb: Some(&check.verb),
+                subresource: check.subresource.as_deref(),
+                ..target(
                     Some(&check.kind),
                     check.namespace.as_deref(),
                     check.name.as_deref(),
@@ -478,7 +480,8 @@ impl Agent {
     }
 
     /// The first `listing.limit` items of its scopes, one after another, read
-    /// in `format`; and whether items were left unread.
+    /// in `format`; and whether items were left unread: once the limit is
+    /// met, each scope left is read for one item until one holds any.
     async fn items<D: Decode>(
         &self,
         listing: &Listing<'_>,
@@ -486,7 +489,7 @@ impl Agent {
         decoder: &mut D,
     ) -> Result<(Vec<D::Item>, bool), IpcError> {
         let mut items = Vec::new();
-        for (index, scope) in listing.scopes.iter().enumerate() {
+        for scope in listing.scopes {
             let path = listing.resource.path(scope);
             let clients = self.clients_for(listing.reach, listing.resource, &path)?;
             let collection = Collection {
@@ -495,9 +498,15 @@ impl Agent {
                 selectors: listing.selectors,
             };
             let left = listing.limit - items.len();
-            let paged = once::paged(&clients, &collection, decoder, left).await?;
+            let paged = once::paged(&clients, &collection, decoder, left.max(1)).await?;
+            if left == 0 {
+                if !paged.items.is_empty() {
+                    return Ok((items, true));
+                }
+                continue;
+            }
             items.extend(paged.items);
-            if items.len() == listing.limit && (paged.cut || index + 1 < listing.scopes.len()) {
+            if items.len() == listing.limit && paged.cut {
                 return Ok((items, true));
             }
         }
@@ -853,9 +862,17 @@ impl Agent {
     /// This client as the grants' file holds it, else the refusal every
     /// call of a client the person did not connect gets.
     fn connected(&self, noted: &mut Noted) -> Result<(ClientId, twigo_policy::Client), IpcError> {
-        let held = self.client.zip(self.core.policy.clients().ok());
-        let (id, client) = held
-            .and_then(|(id, mut clients)| Some((id, clients.remove(&id)?)))
+        let id = self.client.ok_or_else(IpcError::mcp_not_connected)?;
+        let mut clients = self.core.policy.clients().map_err(|_| {
+            IpcError::new(
+                ErrorCode::GrantsUnreadable,
+                "Twigo could not read grants.json, which holds what each agent may read, so no \
+                 agent reads through Twigo until the person restores the file or moves it aside \
+                 and starts Twigo again",
+            )
+        })?;
+        let client = clients
+            .remove(&id)
             .ok_or_else(IpcError::mcp_not_connected)?;
         noted.label = Some(client.label().to_owned());
         Ok((id, client))
@@ -957,7 +974,9 @@ fn target<'a>(
     name: Option<&'a str>,
 ) -> McpTarget<'a> {
     McpTarget {
+        verb: None,
         kind,
+        subresource: None,
         namespace,
         name,
     }
@@ -1080,6 +1099,9 @@ fn opening(args: &OpenArgs, resource: &twigo_kinds::Resource) -> Result<Target, 
             },
             name: needed(&args.name, "name")?,
         },
+        (OpenView::List, false) if !resource.namespaced && !args.namespaces.is_empty() => {
+            return Err(lives_in_none(resource));
+        }
         (OpenView::List, false) => Target::List {
             gvr: gvr(),
             filters: filters(),
