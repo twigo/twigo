@@ -7,6 +7,8 @@
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -17,6 +19,10 @@ use flate2::write::GzEncoder;
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
+use tracing_subscriber::Layer;
+use tracing_subscriber::filter::dynamic_filter_fn;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 use twigo_cache::fake::{Fake, Group};
 use twigo_core::testing::TestCore;
 use twigo_core::{Started, Windows};
@@ -285,6 +291,7 @@ fn release_secret(release: &Value, payload: Option<&str>) -> Value {
         "metadata": {
             "name": format!("sh.helm.release.v1.{name}.v{version}"),
             "namespace": namespace,
+            "uid": format!("{name}-{version}-uid"),
             "labels": {"owner": "helm", "name": name, "version": version.to_string(), "status": release["info"]["status"]},
         },
         "data": {"release": STANDARD.encode(helm)},
@@ -320,6 +327,7 @@ fn gitops(namespace: &str, value: &str) -> [(&'static str, &'static str, Value);
         "metadata": {
             "name": "db",
             "namespace": namespace,
+            "uid": "db-flux-uid",
             "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!({"password": value}))},
         },
         "spec": {
@@ -333,6 +341,7 @@ fn gitops(namespace: &str, value: &str) -> [(&'static str, &'static str, Value);
         "metadata": {
             "name": "db",
             "namespace": namespace,
+            "uid": "db-argo-uid",
             "annotations": {"kubectl.kubernetes.io/last-applied-configuration": applied(json!(value))},
         },
         "spec": {
@@ -353,6 +362,50 @@ fn gitops(namespace: &str, value: &str) -> [(&'static str, &'static str, Value);
         ("helm.toolkit.fluxcd.io", "helmreleases", flux),
         ("argoproj.io", "applications", argo),
     ]
+}
+
+/// Whether [`Written`] keeps the events of the process.
+static RECORDING: AtomicBool = AtomicBool::new(false);
+/// What the process logged while [`RECORDING`], one JSON line an event.
+static WRITTEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+struct Written;
+
+impl std::io::Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        WRITTEN.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Starts keeping every event of every thread at `trace`, the `log`
+/// crate's records among them, with the fields of their spans, until the
+/// returned lines are taken.
+fn record_every_event() {
+    static SET: std::sync::Once = std::sync::Once::new();
+    SET.call_once(|| {
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .json()
+                    .with_writer(|| Written)
+                    .with_filter(dynamic_filter_fn(|_, _| RECORDING.load(Ordering::SeqCst))),
+            )
+            .try_init()
+            .expect("nothing else in this binary sets a subscriber");
+    });
+    WRITTEN.lock().unwrap().clear();
+    RECORDING.store(true, Ordering::SeqCst);
+}
+
+/// The lines [`record_every_event`] kept, which it stops keeping.
+fn recorded() -> String {
+    RECORDING.store(false, Ordering::SeqCst);
+    String::from_utf8(std::mem::take(&mut *WRITTEN.lock().unwrap())).unwrap()
 }
 
 async fn digest(core: &Started, steward: &Steward) -> ClusterDigest {
@@ -1236,6 +1289,140 @@ async fn logs_are_read_once_where_the_grant_reads_logs() {
             .code,
         ErrorCode::LogsUnsupportedTarget
     );
+}
+
+#[tokio::test]
+async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
+    const CANARY: &str = "c4n4ry-73a9e1f2b8d";
+    let spellings = [CANARY.to_owned(), STANDARD.encode(CANARY)];
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    record_every_event();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), true)
+        .unwrap();
+    cluster.fake.put(
+        "",
+        "secrets",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {
+                "name": "s",
+                "namespace": "a",
+                "uid": "s-uid",
+                "annotations": {
+                    "kubectl.kubernetes.io/last-applied-configuration":
+                        json!({"stringData": {"password": CANARY}}).to_string(),
+                },
+            },
+            "type": "Opaque",
+            "data": {"password": STANDARD.encode(CANARY)},
+        }),
+    );
+    cluster.fake.put(
+        "",
+        "pods",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "p", "namespace": "a", "uid": "p-uid"},
+            "spec": {
+                "containers": [{
+                    "name": "app",
+                    "env": [{"name": "PASSWORD", "valueFrom": {"secretKeyRef": {"name": "s", "key": "password"}}}],
+                    "envFrom": [{"secretRef": {"name": "s"}}],
+                    "volumeMounts": [{"name": "creds", "mountPath": "/creds"}],
+                }],
+                "volumes": [{"name": "creds", "secret": {"secretName": "s"}}],
+            },
+        }),
+    );
+    cluster.event("a", ("Secret", "s"), "Rotated", 1);
+    cluster.event("a", ("Pod", "p"), "Started", 2);
+    let release = json!({
+        "name": "web",
+        "namespace": "a",
+        "version": 1,
+        "info": {
+            "last_deployed": "2026-11-01T10:00:00Z",
+            "status": "deployed",
+            "notes": format!("Sign in with {CANARY}."),
+        },
+        "chart": {"metadata": {"name": "demo", "version": "1.0.0"}},
+        "config": {"auth": {"password": CANARY}},
+        "manifest": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: web\ndata:\n  mode: fast\n",
+    });
+    cluster
+        .fake
+        .put("", "secrets", Some("a"), release_secret(&release, None));
+    for (group, resource, object) in gitops("a", CANARY) {
+        cluster.fake.put(group, resource, Some("a"), object);
+    }
+    let agent = core.agent(mine, 1);
+
+    let mut answers = vec![serde_json::to_string(&agent.contexts(ContextsArgs {}).await).unwrap()];
+    for (kind, name) in [
+        ("secrets", "s"),
+        ("secrets", "sh.helm.release.v1.web.v1"),
+        ("pods", "p"),
+        ("releases.helm.sh", "web"),
+        ("helmreleases", "db"),
+        ("applications", "db"),
+    ] {
+        let list = agent.list(list("kind-a", kind, &[])).await;
+        let get = agent.get(get(kind, Some("a"), name, &[])).await;
+        let describe = agent.describe(describe(kind, Some("a"), name)).await;
+        let events = agent
+            .events(events(Some((kind, name)), Some("a"), None))
+            .await;
+        let access = agent
+            .access(access(&[("get", kind, Some("a"), Some(name))]))
+            .await;
+        assert!(list.is_ok() && get.is_ok(), "{kind}");
+        if kind != "releases.helm.sh" {
+            assert!(
+                describe.is_ok() && events.is_ok() && access.is_ok(),
+                "{kind}"
+            );
+        }
+        answers.push(serde_json::to_string(&(list, get, describe, events, access)).unwrap());
+    }
+    let namespace = agent.events(events(None, Some("a"), None)).await;
+    let schema = agent.schema(schema("deployments")).await;
+    answers.push(serde_json::to_string(&(namespace, schema)).unwrap());
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+
+    tracing::trace!(planted = CANARY, "the canary's own line");
+    std::thread::spawn(|| tracing::trace!(planted = CANARY, "the canary's own line"))
+        .join()
+        .unwrap();
+    let logged = recorded();
+    let planted: Vec<&str> = logged
+        .lines()
+        .filter(|line| line.contains(CANARY))
+        .collect();
+    assert_eq!(planted.len(), 2, "{planted:?}");
+    assert!(
+        planted
+            .iter()
+            .all(|line| line.contains("the canary's own line")),
+        "{planted:?}"
+    );
+    assert!(logged.lines().count() > 2, "{logged}");
+    for spelling in &spellings {
+        for answer in &answers {
+            assert!(!answer.contains(spelling), "{spelling}: {answer}");
+        }
+        assert!(!audit.contains(spelling), "{spelling}: {audit}");
+    }
+    assert!(!logged.contains(&spellings[1]), "{logged}");
 }
 
 #[tokio::test]
