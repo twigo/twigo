@@ -23,7 +23,7 @@ use twigo_log::Repeats;
 pub use gate::Gate;
 pub use host::Downloads;
 pub use seed::plant;
-pub use start::Config;
+pub use start::{Config, IDENTIFIER, mcp_socket};
 
 /// How long accepting pauses after a failure, such as running out of file
 /// descriptors, which accepting again at once would only repeat.

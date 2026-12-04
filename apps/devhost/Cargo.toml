@@ -39,6 +39,7 @@ walkdir.workspace = true
 
 [dev-dependencies]
 rmcp = { workspace = true, features = ["client"] }
+shlex.workspace = true
 twigo-core = { workspace = true, features = ["test-util"] }
 twigo-keyboard = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }

@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use twigo_commands::Table;
 use twigo_core::Core;
-use twigo_devhost::{Config, Downloads, plant, serve};
+use twigo_devhost::{Config, Downloads, IDENTIFIER, mcp_socket, plant, serve};
 use twigo_keyboard::LayoutWatch;
 use twigo_log::{Facts, Log};
 
@@ -33,7 +33,7 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
     // Before anything else: the login shell's probe runs this binary again,
-    // and that copy never opens the log.
+    // and that copy never opens the log, nor does the shim of an agent.
     #[cfg(unix)]
     {
         let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
@@ -47,6 +47,11 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             };
+        }
+        if let [_, mode, rest @ ..] = &args[..]
+            && mode == twigo_mcp::MODE
+        {
+            return mcp(rest);
         }
     }
 
@@ -161,13 +166,22 @@ async fn run(config: Config, data: &Path, stop: CancellationToken) -> ExitCode {
         },
     ));
     #[cfg(unix)]
-    let agents = config.mcp.clone().map(|path| {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the duty of the MCP socket: `Server::run` supervises it, a panic starts it again and past the limit the log says no agent connects; the exit aborts it"
-        )]
-        tokio::spawn(twigo_mcp::Server::new(Arc::clone(&core)).run(path))
-    });
+    let agents = match twigo_mcp::endpoint(IDENTIFIER, config.mcp.clone()) {
+        Ok(path) =>
+        {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the duty of the MCP socket: `Server::run` supervises it, a panic starts it again and past the limit the log says no agent connects; the exit aborts it"
+            )]
+            Some(tokio::spawn(
+                twigo_mcp::Server::new(Arc::clone(&core)).run(path),
+            ))
+        }
+        Err(error) => {
+            tracing::warn!(%error, "no MCP server: its socket has no place");
+            None
+        }
+    };
     let serving = twigo_panic::contain(
         "development host",
         serve(listener, config.gate(port), windows, table, move |why| {
@@ -262,6 +276,32 @@ async fn orphaned() {
         let _ = closed.send(());
     });
     let _ = wait.await;
+}
+
+/// `twigo-devhost mcp --client <id>`, which the snippets the host gives run:
+/// the exit code of the shim that pipes an agent's stdio to the host's MCP
+/// socket, as `twigo mcp` does for the app.
+#[cfg(unix)]
+fn mcp(args: &[std::ffi::OsString]) -> ExitCode {
+    let Some(client) = twigo_mcp::client_argument(args) else {
+        say("usage: twigo-devhost mcp --client <id>");
+        return ExitCode::from(2);
+    };
+    let explicit = mcp_socket(|name| std::env::var_os(name));
+    let path = match twigo_mcp::endpoint(IDENTIFIER, explicit) {
+        Ok(path) => path,
+        Err(error) => {
+            say(&error.to_string());
+            return ExitCode::FAILURE;
+        }
+    };
+    match twigo_mcp::pipe_stdio(&path, &client) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            say(&error.to_string());
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// A line on stderr, which whoever started the host shows.

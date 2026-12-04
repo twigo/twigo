@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
@@ -62,6 +62,14 @@ impl Running {
         Self(command.spawn().unwrap())
     }
 
+    fn with_agents_home(dir: &Path, home: &Path) -> Self {
+        let mut command = Self::command(dir);
+        command
+            .env("HOME", home)
+            .env("XDG_RUNTIME_DIR", home.join("run"));
+        Self(command.spawn().unwrap())
+    }
+
     fn command(dir: &Path) -> Command {
         for made in ["home", "home/.kube", "tmp"] {
             std::fs::create_dir(dir.join(made)).unwrap();
@@ -76,6 +84,7 @@ impl Running {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", dir.join("home"))
             .env("TMPDIR", dir.join("tmp"))
+            .env("XDG_RUNTIME_DIR", dir.join("run"))
             .env("TWIGO_KUBECONFIG", dir.join("kubeconfig"))
             .env("TWIGO_DEVHOST_TOKEN", TOKEN)
             .env("TWIGO_DEVHOST_ORIGIN", ORIGIN)
@@ -276,6 +285,116 @@ async fn it_serves_mcp_on_the_socket_it_is_given_and_answers_a_client_it_does_no
     };
     let said: Value = serde_json::from_str(&said.text).unwrap();
     assert_eq!(said["code"], "mcp.not-connected");
+}
+
+struct Shim(Child);
+
+impl Drop for Shim {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Shim {
+    fn start(words: &[String], home: &Path) -> Self {
+        let child = Command::new(&words[0])
+            .args(&words[1..])
+            .env_clear()
+            .env("HOME", home)
+            .env("XDG_RUNTIME_DIR", home.join("run"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        Self(child)
+    }
+
+    fn ask(&mut self, lines: &[&str], answers: usize) -> Vec<Value> {
+        let stdin = self.0.stdin.as_mut().unwrap();
+        for line in lines {
+            writeln!(stdin, "{line}").unwrap();
+        }
+        let stdout = self.0.stdout.as_mut().unwrap();
+        let mut read = BufReader::new(stdout);
+        (0..answers)
+            .map(|_| {
+                let mut line = String::new();
+                read.read_line(&mut line).unwrap();
+                serde_json::from_str(&line).unwrap_or_else(|_| panic!("a JSON line, not {line:?}"))
+            })
+            .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snippet_it_gives_for_claude_code_runs_a_shim_that_reaches_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::Builder::new()
+        .prefix("tw")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let mut host = Running::with_agents_home(dir.path(), home.path());
+    let (address, _stdout) = host.listening().await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !walkdir::WalkDir::new(home.path())
+        .into_iter()
+        .filter_map(Result::ok)
+        .any(|entry| entry.file_name() == "mcp.sock")
+    {
+        assert!(
+            Instant::now() < deadline,
+            "the socket is served within 20 s"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let mut page = Page::open(address.port()).await;
+    let made = page
+        .answer(1, "mcp_client_make", json!({"label": "Claude Code"}))
+        .await;
+    let snippet = made["ok"]["snippets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|snippet| snippet["agent"] == "Claude Code")
+        .unwrap();
+    let words = shlex::split(snippet["text"].as_str().unwrap()).unwrap();
+    let launch = words.iter().position(|word| word == "--").unwrap() + 1;
+    assert_eq!(
+        words[launch],
+        std::fs::canonicalize(BINARY).unwrap().to_str().unwrap()
+    );
+
+    let home = home.path().to_owned();
+    let (initialized, called) = tokio::task::spawn_blocking(move || {
+        let mut shim = Shim::start(&words[launch..], &home);
+        let initialized = shim.ask(
+            &[
+                r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            ],
+            1,
+        );
+        let called = shim.ask(
+            &[r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"contexts","arguments":{}}}"#],
+            1,
+        );
+        (initialized, called)
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(initialized[0]["result"]["serverInfo"]["name"], "twigo");
+    assert_eq!(called[0]["result"]["isError"], false, "{called:?}");
+    let names: Vec<&str> = called[0]["result"]["structuredContent"]["contexts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|context| context["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["kind-a", "kwok-b"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

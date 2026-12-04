@@ -45,9 +45,19 @@ const ORIGIN: &str = "TWIGO_DEVHOST_ORIGIN";
 /// A directory whose tree the host copies into its own before the core reads
 /// the files there.
 pub(crate) const SEED: &str = "TWIGO_DEVHOST_SEED";
-/// The path of the MCP socket the host serves, as the app serves its own;
-/// without it the host serves no MCP.
+/// The path of the MCP socket in place of the one `IDENTIFIER` gives, for the
+/// host and for its `mcp` mode alike.
 const MCP: &str = "TWIGO_DEVHOST_MCP";
+
+/// What the host's MCP socket's place goes by, as an app's Tauri identifier
+/// names its own: the snippets the host gives run `twigo-devhost mcp`, which
+/// has no variable of the host's to read.
+pub const IDENTIFIER: &str = "io.twigo.devhost";
+
+/// The path `TWIGO_DEVHOST_MCP` names, when it is set and not empty.
+pub fn mcp_socket(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    var(MCP).filter(|path| !path.is_empty()).map(PathBuf::from)
+}
 
 /// How the host starts. Without `Debug`, which would print the token.
 pub struct Config {
@@ -70,7 +80,7 @@ impl Config {
         let read = |name: &str| var(name).filter(|value| !value.is_empty());
         let (kubeconfig, token, origin) = (read(KUBECONFIG), read(TOKEN), read(ORIGIN));
         let seed = read(SEED).map(PathBuf::from);
-        let mcp = read(MCP).map(PathBuf::from);
+        let mcp = mcp_socket(&var);
         let missing: Vec<&str> = [
             (KUBECONFIG, kubeconfig.is_none()),
             (TOKEN, token.is_none()),
@@ -186,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn it_serves_an_mcp_socket_only_when_the_variable_is_set_and_not_empty() {
+    fn it_takes_an_mcp_socket_only_when_the_variable_is_set_and_not_empty() {
         assert_eq!(read(&[], &all()).unwrap().mcp, None);
         let mut vars = all();
         vars.push((MCP, ""));
