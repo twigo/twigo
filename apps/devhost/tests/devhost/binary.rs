@@ -258,6 +258,7 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, String> {
         .collect()
 }
 
+const SEED_FILES: usize = 4000;
 const POLICY: &str = r#"{"contexts": {"kind-*": "read-only", "kwok-*": "guarded"}}"#;
 const STATE: &str = r#"{"version": 1, "app": {"seeded": "yes"}, "spaces": []}"#;
 
@@ -375,5 +376,31 @@ fn it_refuses_a_seed_that_is_missing_a_file_or_holds_a_symbolic_link_and_names_i
         assert!(stderr.contains("TWIGO_DEVHOST_SEED"), "{stderr}");
         assert!(stderr.contains(&named), "{stderr}");
         assert!(directories(work.path()).is_empty(), "{named}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_removes_its_directory_on_a_signal_that_comes_as_it_makes_it() {
+    for signal in ["-INT", "-TERM", "-HUP"] {
+        let dir = tempfile::tempdir().unwrap();
+        let filler: Vec<(String, &str)> = (0..SEED_FILES)
+            .map(|n| (format!("filler/{n}"), ""))
+            .collect();
+        let named: Vec<(&str, &str)> = filler
+            .iter()
+            .map(|(name, text)| (name.as_str(), *text))
+            .collect();
+        let seed = seed(dir.path(), &named);
+        let mut host = Running::seeded(dir.path(), &seed);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while directories(dir.path()).is_empty() {
+            assert!(Instant::now() < deadline, "the host makes its directory");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+
+        host.signal(signal);
+
+        assert!(host.ended().success(), "{signal}");
+        assert!(directories(dir.path()).is_empty(), "{signal}");
     }
 }

@@ -4,6 +4,7 @@
 //! log and cache in a directory of its own, which it removes as it exits and
 //! which `TWIGO_DEVHOST_SEED` fills from a directory before the core reads it.
 
+use std::future::Future;
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -58,6 +59,31 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            say(&format!(
+                "twigo-devhost could not start its runtime: {error}"
+            ));
+            return ExitCode::FAILURE;
+        }
+    };
+    let registered = {
+        let _entered = runtime.enter();
+        interrupts()
+    };
+    let interrupted = match registered {
+        Ok(interrupted) => interrupted,
+        Err(error) => {
+            say(&format!(
+                "twigo-devhost could not listen for its signals: {error}"
+            ));
+            return ExitCode::FAILURE;
+        }
+    };
     let data = match tempfile::Builder::new().prefix("twigo-devhost-").tempdir() {
         Ok(data) => data,
         Err(error) => {
@@ -73,19 +99,7 @@ fn main() -> ExitCode {
         say(&refused);
         return ExitCode::from(2);
     }
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            say(&format!(
-                "twigo-devhost could not start its runtime: {error}"
-            ));
-            return ExitCode::FAILURE;
-        }
-    };
-    let code = runtime.block_on(run(config, data.path()));
+    let code = runtime.block_on(run(config, data.path(), interrupted));
     runtime.shutdown_timeout(SHUTDOWN_TIMEOUT);
     code
 }
@@ -93,7 +107,7 @@ fn main() -> ExitCode {
 /// Serves until SIGINT, SIGTERM or SIGHUP, or until the standard input
 /// closes, or until something takes the fatal path, which logs why, says it on
 /// stderr as the log goes with the directory, and fails.
-async fn run(config: Config, data: &Path) -> ExitCode {
+async fn run(config: Config, data: &Path, interrupted: impl Future<Output = ()>) -> ExitCode {
     let facts = Facts::detect(env!("CARGO_PKG_VERSION"), option_env!("TWIGO_COMMIT"), None);
     let log = Arc::new(Log::start(&data.join("logs"), &facts));
     let (core, windows) = Core::new(
@@ -143,7 +157,7 @@ async fn run(config: Config, data: &Path) -> ExitCode {
         }),
     );
     let code = tokio::select! {
-        () = interrupted() => {
+        () = interrupted => {
             tracing::info!("the development host ends, as asked");
             ExitCode::SUCCESS
         }
@@ -180,42 +194,33 @@ fn fail(core: &Core, why: &str) {
     say(&format!("twigo-devhost cannot go on: {why}"));
 }
 
-/// SIGINT, and where there are more SIGTERM and SIGHUP, which closing the
-/// terminal that runs the host sends.
-async fn interrupted() {
-    let interrupt = async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::warn!(%error, "SIGINT cannot end the development host");
-            std::future::pending::<()>().await;
-        }
-    };
-    #[cfg(unix)]
-    let others = async {
-        use tokio::signal::unix::SignalKind;
+/// Registers SIGINT, and where there are more SIGTERM and SIGHUP, which
+/// closing the terminal that runs the host sends, and returns the future that
+/// resolves at the first. The host calls it before it makes its directory: a
+/// signal that comes after is held until `run` polls the future and ends the
+/// host as any other end does, which removes the directory, where the default
+/// action would kill it with the directory in place.
+#[cfg(unix)]
+fn interrupts() -> io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = signal(SignalKind::hangup())?;
+    Ok(async move {
         tokio::select! {
-            () = arrives(SignalKind::terminate(), "SIGTERM") => {}
-            () = arrives(SignalKind::hangup(), "SIGHUP") => {}
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+            _ = hangup.recv() => {}
         }
-    };
-    #[cfg(not(unix))]
-    let others = std::future::pending::<()>();
-    tokio::select! {
-        () = interrupt => {}
-        () = others => {}
-    }
+    })
 }
 
-#[cfg(unix)]
-async fn arrives(kind: tokio::signal::unix::SignalKind, name: &str) {
-    match tokio::signal::unix::signal(kind) {
-        Ok(mut signal) => {
-            signal.recv().await;
-        }
-        Err(error) => {
-            tracing::warn!(%error, "{name} cannot end the development host");
-            std::future::pending::<()>().await;
-        }
-    }
+#[cfg(not(unix))]
+fn interrupts() -> io::Result<impl Future<Output = ()>> {
+    let mut interrupt = tokio::signal::windows::ctrl_c()?;
+    Ok(async move {
+        interrupt.recv().await;
+    })
 }
 
 /// Resolves once the standard input closes. Whoever starts the host holds
