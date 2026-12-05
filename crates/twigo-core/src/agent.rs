@@ -371,19 +371,16 @@ impl Agent {
     /// tool's, one for a tool nobody serves, or one of an agent that is not
     /// connected.
     pub fn refused(&self, tool: &str, context: Option<&str>, code: ErrorCode) {
-        let held = self.connected(&mut Noted::default()).ok();
-        let label = held.as_ref().map(|(_, client)| client.label());
-        self.core.policy.audit().mcp(&McpCall {
-            client: self.client,
-            label,
-            session: self.session,
+        let mut line = Line {
+            agent: self,
             tool,
             context,
-            cluster: None,
-            mode: None,
             targets: &[],
+            noted: Noted::default(),
             outcome: McpOutcome::Failed { code },
-        });
+        };
+        // Notes the client's label where it is connected.
+        let _ = self.connected(&mut line.noted);
     }
 
     /// What `job` returns, run on the blocking pool as this client's job
