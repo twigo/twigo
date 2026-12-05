@@ -16,16 +16,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use http::Request;
 use jiff::Timestamp;
 use serde::Serialize;
-use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use twigo_cache::decode::Decode;
 use twigo_cache::hub::{allows, authorized_in};
 use twigo_cache::meta::Meta;
 use twigo_cache::object::{Object, ObjectDecoder};
-use twigo_cache::once;
+use twigo_cache::once::{self, Jobs};
 use twigo_cache::request::{self, Collection, Format, Selectors};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_cache::view::{DfaFilter, Selector, TextFilter};
@@ -49,6 +47,7 @@ use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 pub(crate) use work::Work;
 
 use crate::Core;
+use crate::actions;
 use crate::objects;
 use crate::opening;
 
@@ -383,15 +382,6 @@ impl Agent {
         let _ = self.connected(&mut line.noted);
     }
 
-    /// What `job` returns, run on the blocking pool as this client's job
-    /// ([`Work`]).
-    async fn job<T: Send + 'static>(&self, job: impl FnOnce() -> T + Send + 'static) -> T {
-        let client = self
-            .client
-            .expect("an agent works only once its client is connected");
-        self.core.agent_work.run(client, job).await
-    }
-
     /// What `job` returns, run as this client's job, with the masks it counts
     /// noted for the call's audit line.
     async fn work<T: Send + 'static>(
@@ -400,7 +390,7 @@ impl Agent {
         job: impl FnOnce(&mut usize) -> T + Send + 'static,
     ) -> T {
         let (done, masked) = self
-            .job(move || {
+            .run(move || {
                 let mut masked = 0;
                 let done = job(&mut masked);
                 (done, masked)
@@ -534,7 +524,7 @@ impl Agent {
             for (meta, cells, json) in rows {
                 let object = match json {
                     Some(json) => {
-                        let shown = twigo_redact::for_agent(parsed(&json)?);
+                        let shown = twigo_redact::for_agent(parsed(json.get())?);
                         masks.push(twigo_redact::masks(&shown));
                         Some(object_of(shown))
                     }
@@ -620,33 +610,30 @@ impl Agent {
     async fn got(&self, args: &GetArgs, noted: &mut Noted) -> Result<GetResult, IpcError> {
         let reach = self.reach(&args.context, noted).await?;
         let asked = args.fields.clone();
-        let fields = self.job(move || fields::parse(&asked)).await?;
+        let fields = self.run(move || fields::parse(&asked)).await?;
         let served = kinds::served(&self.core, &reach.clients).await?;
         let resource = kinds::pick(&served, &args.kind)?.resource;
-        let (object, shown): (Value, fn(Value) -> Value) =
-            match scope(&resource, args.namespace.as_deref())? {
-                Scope::Namespace(namespace) if releases::are(&resource) => (
-                    self.release(&reach, &served, &namespace, &args.name)
-                        .await?,
-                    std::convert::identity,
-                ),
-                _ => {
-                    let path = resource.object_path(args.namespace.as_deref(), &args.name)?;
-                    let clients = self.clients_for(&reach, &resource, &path)?;
-                    let request = Request::get(path).body(Vec::new()).map_err(|error| {
-                        twigo_kube::errors::request(&kube::Error::HttpError(error))
-                    })?;
-                    let object: Value = clients
-                        .api
-                        .request(request)
-                        .await
-                        .map_err(|error| twigo_kube::errors::request(&error))?;
-                    (object, twigo_redact::for_agent)
+        let read = match scope(&resource, args.namespace.as_deref())? {
+            Scope::Namespace(namespace) if releases::are(&resource) => Got::Release(
+                self.release(&reach, &served, &namespace, &args.name)
+                    .await?,
+            ),
+            _ => {
+                let path = resource.object_path(args.namespace.as_deref(), &args.name)?;
+                let clients = self.clients_for(&reach, &resource, &path)?;
+                match actions::find_text(&clients, &path).await? {
+                    actions::Found::Object(text) => Got::Object(text),
+                    actions::Found::Missing(error) => return Err(error),
                 }
-            };
+            }
+        };
         let header = reach.header;
         self.work(noted, move |masked| {
-            let Value::Object(object) = fields::cut(shown(object), &fields) else {
+            let object = match read {
+                Got::Release(release) => release,
+                Got::Object(text) => twigo_redact::for_agent(parsed(&text)?),
+            };
+            let Value::Object(object) = fields::cut(object, &fields) else {
                 return Err(IpcError::new(
                     ErrorCode::AnswerUndecodable,
                     "the server answered with no object",
@@ -672,23 +659,41 @@ impl Agent {
         }
         let scope = scope(&resource, args.namespace.as_deref())?;
         let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
-        let (object, columns) = read_object(&clients, &resource, &scope, &args.name).await?;
+        let (object, columns) = self
+            .read_object(&clients, &resource, &scope, &args.name, Format::Object)
+            .await?;
         let Object { meta, json, cells } = object;
         let json = self
-            .job(move || {
-                let mut json = parsed(&json)?;
+            .run(move || {
+                let mut json = parsed(json.get())?;
                 twigo_redact::mask_for_agent(&mut json);
                 Ok::<_, IpcError>(json)
             })
             .await?;
         let events = match &meta.uid {
-            Some(uid) => Some(object_events(&reach.clients, &json, uid, &scope).await),
+            Some(uid) => Some(self.object_events(&reach.clients, &json, uid, &scope).await),
             None => None,
         };
-        let facts = facts(&reach.clients, twigo_describe::needs(&json)).await;
+        let facts = self
+            .facts(&reach.clients, twigo_describe::needs(&json))
+            .await;
         let header = reach.header;
         self.work(noted, move |masked| {
             let events = events.map_or_else(EventList::default, event_list);
+            let facts: Vec<Fact> = facts
+                .into_iter()
+                .map(|(need, read)| Fact {
+                    need,
+                    found: match read {
+                        Ok(read) => Found::Listed {
+                            objects: objects::by_name(values(read)),
+                        },
+                        Err(error) => Found::Unavailable {
+                            message: error.message,
+                        },
+                    },
+                })
+                .collect();
             let printed = objects::printed(&columns, &cells);
             let overview = objects::overview(&json, &printed, &events, &facts);
             let withheld = twigo_describe::withheld(&overview);
@@ -708,22 +713,33 @@ impl Agent {
         let limit = limit(args.limit, MOST)?;
         let (scope, selector, narrow_with) = match (&args.kind, &args.name, &args.namespace) {
             (Some(kind), Some(name), namespace) => {
-                let resource = kinds::resolve(&self.core, &reach.clients, kind)
-                    .await?
-                    .resource;
+                let served = kinds::resolve(&self.core, &reach.clients, kind).await?;
+                let resource = served.resource;
                 if releases::are(&resource) {
                     return Err(releases::refused("events"));
                 }
                 let scope = scope(&resource, namespace.as_deref())?;
                 let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
-                let (object, _) = read_object(&clients, &resource, &scope, name).await?;
-                let uid = object.meta.uid.as_deref().ok_or_else(|| {
+                let (object, _) = self
+                    .read_object(&clients, &resource, &scope, name, Format::Metadata)
+                    .await?;
+                let uid = object.meta.uid.ok_or_else(|| {
                     IpcError::new(
                         ErrorCode::AnswerUndecodable,
                         "the server answered an object with no uid",
                     )
                 })?;
-                let selector = objects::events_selector(&parsed(&object.json)?, uid);
+                let (api_version, kind) = (api_version(&resource), served.kind);
+                let selector = self
+                    .run(move || {
+                        let mut object = parsed(object.json.get())?;
+                        // A read of metadata names it `PartialObjectMetadata`,
+                        // and the selector tells a Node by its own kind.
+                        object["apiVersion"] = Value::String(api_version);
+                        object["kind"] = Value::String(kind);
+                        Ok::<_, IpcError>(objects::events_selector(&object, &uid))
+                    })
+                    .await?;
                 (scope, Some(selector), &[][..])
             }
             (None, None, Some(namespace)) => (
@@ -737,10 +753,12 @@ impl Agent {
                 ));
             }
         };
-        let read = read_all(&reach.clients, &EVENTS.resource().path(&scope), selector).await?;
+        let read = self
+            .read_all(&reach.clients, &EVENTS.resource().path(&scope), selector)
+            .await?;
         let header = reach.header;
         self.work(noted, move |masked| {
-            let mut events: Vec<Event> = read
+            let mut events: Vec<Event> = values(read)
                 .iter()
                 .map(|event| Event {
                     regarding: regarding(event),
@@ -818,7 +836,7 @@ impl Agent {
             (Some(_), Some(_)) => return Err(invalid("give sinceSeconds or sinceTime, not both")),
         };
         let filter = match args.filter.clone() {
-            Some(text) => self.job(move || DfaFilter::build(&text)).await?,
+            Some(text) => self.run(move || DfaFilter::build(&text)).await?,
             None => None,
         };
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
@@ -842,7 +860,7 @@ impl Agent {
             filter,
             limit,
         };
-        let fetched = logs::read_once(&reach.clients, ask).await?;
+        let fetched = logs::read_once(&reach.clients, ask, self).await?;
         let header = reach.header;
         self.work(noted, move |masked| {
             let read = fetched.read()?;
@@ -901,11 +919,7 @@ impl Agent {
             .await?;
         let header = reach.header;
         let kind = resource.name();
-        let api_version = if resource.group.is_empty() {
-            resource.version.clone()
-        } else {
-            format!("{}/{}", resource.group, resource.version)
-        };
+        let api_version = api_version(resource);
         let path = args.path.clone();
         self.work(noted, move |masked| {
             let schema: Map<String, Value> =
@@ -1138,6 +1152,100 @@ impl Agent {
     }
 }
 
+impl Agent {
+    /// One object, with the columns of the cells the server printed for it,
+    /// read in `format` as a list of its name, as kubectl's describe reads it.
+    async fn read_object(
+        &self,
+        clients: &Clients,
+        resource: &twigo_kinds::Resource,
+        scope: &Scope,
+        name: &str,
+        format: Format,
+    ) -> Result<(Object, Arc<[Column]>), IpcError> {
+        let mut decoder = ObjectDecoder::new();
+        let path = resource.path(scope);
+        let read = once::named(clients, &path, format, name, &mut decoder, self).await?;
+        let object = read.ok_or_else(|| {
+            IpcError::new(
+                ErrorCode::ServerNotFound,
+                format!("{} {name} not found", resource.name()),
+            )
+        })?;
+        let columns = decoder.columns().cloned().unwrap_or_else(|| Arc::from([]));
+        Ok((object, columns))
+    }
+
+    /// Every object of the collection at `path`, read once.
+    async fn read_all(
+        &self,
+        clients: &Clients,
+        path: &str,
+        field: Option<String>,
+    ) -> Result<Vec<Object>, IpcError> {
+        let selectors = Selectors { field, label: None };
+        let collection = Collection {
+            path,
+            format: Format::Object,
+            selectors: &selectors,
+        };
+        let mut decoder = ObjectDecoder::new();
+        let read = once::paged_in(clients, &collection, &mut decoder, usize::MAX, self).await?;
+        Ok(read.items)
+    }
+
+    /// The object's events, read as the object page reads them.
+    async fn object_events(
+        &self,
+        clients: &Clients,
+        object: &Value,
+        uid: &str,
+        scope: &Scope,
+    ) -> Result<Vec<Object>, IpcError> {
+        let path = EVENTS.resource().path(scope);
+        let selector = objects::events_selector(object, uid);
+        self.read_all(clients, &path, Some(selector)).await
+    }
+
+    /// What each need of a describer reads, as the object page reads it.
+    async fn facts(
+        &self,
+        clients: &Clients,
+        needs: Vec<Need>,
+    ) -> Vec<(Need, Result<Vec<Object>, IpcError>)> {
+        let mut facts = Vec::with_capacity(needs.len());
+        for need in needs {
+            let scope = need
+                .namespace
+                .clone()
+                .map_or(Scope::Cluster, Scope::Namespace);
+            let path = need.resource.path(&scope);
+            let read = self
+                .read_all(clients, &path, need.field_selector.clone())
+                .await;
+            facts.push((need, read));
+        }
+        facts
+    }
+}
+
+/// An agent's jobs are its client's ([`Work`]).
+impl Jobs for Agent {
+    async fn run<T: Send + 'static>(&self, job: impl FnOnce() -> T + Send + 'static) -> T {
+        let client = self
+            .client
+            .expect("an agent works only once its client is connected");
+        self.core.agent_work.run(client, job).await
+    }
+}
+
+/// What a `get` read: a Helm release as Twigo says it, or an object as the
+/// server's text.
+enum Got {
+    Release(Value),
+    Object(String),
+}
+
 /// What a list reads: a kind, in each of its scopes, up to a limit.
 struct Listing<'a> {
     reach: &'a Reach,
@@ -1345,55 +1453,8 @@ fn lives_in_none(resource: &twigo_kinds::Resource) -> IpcError {
     ))
 }
 
-/// One object, with the columns of the cells the server printed for it,
-/// read as a list of its name, as kubectl's describe reads it.
-async fn read_object(
-    clients: &Clients,
-    resource: &twigo_kinds::Resource,
-    scope: &Scope,
-    name: &str,
-) -> Result<(Object, Arc<[Column]>), IpcError> {
-    let mut decoder = ObjectDecoder::new();
-    let read = once::named(
-        clients,
-        &resource.path(scope),
-        Format::Object,
-        name,
-        &mut decoder,
-    )
-    .await?;
-    let object = read.ok_or_else(|| {
-        IpcError::new(
-            ErrorCode::ServerNotFound,
-            format!("{} {name} not found", resource.name()),
-        )
-    })?;
-    let columns = decoder.columns().cloned().unwrap_or_else(|| Arc::from([]));
-    Ok((object, columns))
-}
-
-/// Every object of the collection at `path`, read once.
-async fn read_all(
-    clients: &Clients,
-    path: &str,
-    field: Option<String>,
-) -> Result<Vec<Value>, IpcError> {
-    let selectors = Selectors { field, label: None };
-    let collection = Collection {
-        path,
-        format: Format::Object,
-        selectors: &selectors,
-    };
-    let read = once::paged(clients, &collection, &mut ObjectDecoder::new(), usize::MAX).await?;
-    Ok(read
-        .items
-        .iter()
-        .filter_map(|object| serde_json::from_str(object.json.get()).ok())
-        .collect())
-}
-
-fn parsed(object: &RawValue) -> Result<Value, IpcError> {
-    serde_json::from_str(object.get()).map_err(|_| {
+fn parsed(object: &str) -> Result<Value, IpcError> {
+    serde_json::from_str(object).map_err(|_| {
         IpcError::new(
             ErrorCode::AnswerUndecodable,
             "the server answered an object that is no JSON",
@@ -1401,22 +1462,20 @@ fn parsed(object: &RawValue) -> Result<Value, IpcError> {
     })
 }
 
-/// The object's events, read as the object page reads them.
-async fn object_events(
-    clients: &Clients,
-    object: &Value,
-    uid: &str,
-    scope: &Scope,
-) -> Result<Vec<Value>, IpcError> {
-    let path = EVENTS.resource().path(scope);
-    read_all(clients, &path, Some(objects::events_selector(object, uid))).await
+/// Each of `objects` that is JSON, parsed.
+fn values(objects: Vec<Object>) -> Vec<Value> {
+    objects
+        .iter()
+        .filter_map(|object| serde_json::from_str(object.json.get()).ok())
+        .collect()
 }
 
 /// The events read as the object page lists them, newest first.
-fn event_list(read: Result<Vec<Value>, IpcError>) -> EventList {
+fn event_list(read: Result<Vec<Object>, IpcError>) -> EventList {
     match read {
         Ok(read) => {
-            let mut events: Vec<ObjectEvent> = read.iter().map(twigo_describe::event).collect();
+            let mut events: Vec<ObjectEvent> =
+                values(read).iter().map(twigo_describe::event).collect();
             twigo_describe::newest_first(&mut events);
             EventList {
                 events,
@@ -1432,26 +1491,14 @@ fn event_list(read: Result<Vec<Value>, IpcError>) -> EventList {
     }
 }
 
-/// What each need of a describer finds, as the object page reads it.
-async fn facts(clients: &Clients, needs: Vec<Need>) -> Vec<Fact> {
-    let mut facts = Vec::with_capacity(needs.len());
-    for need in needs {
-        let scope = need
-            .namespace
-            .clone()
-            .map_or(Scope::Cluster, Scope::Namespace);
-        let path = need.resource.path(&scope);
-        let found = match read_all(clients, &path, need.field_selector.clone()).await {
-            Ok(objects) => Found::Listed {
-                objects: objects::by_name(objects),
-            },
-            Err(error) => Found::Unavailable {
-                message: error.message,
-            },
-        };
-        facts.push(Fact { need, found });
+/// `apps/v1`, or `v1` for the core group, as an object of `resource` names
+/// its version.
+fn api_version(resource: &twigo_kinds::Resource) -> String {
+    if resource.group.is_empty() {
+        resource.version.clone()
+    } else {
+        format!("{}/{}", resource.group, resource.version)
     }
-    facts
 }
 
 fn regarding(event: &Value) -> Regarding {

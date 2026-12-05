@@ -27,7 +27,7 @@ use kube::api::LogParams;
 use serde_json::Value;
 use twigo_cache::meta::MetaDecoder;
 use twigo_cache::object::{Object, ObjectDecoder};
-use twigo_cache::once;
+use twigo_cache::once::{self, Jobs};
 use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_cache::view::DfaFilter;
 use twigo_ipc::{ErrorCode, IpcError, Level, LevelFilter, LogTarget};
@@ -158,8 +158,12 @@ struct Body {
 /// left out while another of the read has one; where none has, a read of `previous` says that no
 /// instance is there, and any other asks the server, whose answer says why. A container a pod lacks
 /// is asked of the server too. Any request that fails, the gate's refusal among them, ends the read
-/// with its error.
-pub async fn read_once(clients: &Clients, ask: Once) -> Result<Fetched, IpcError> {
+/// with its error. What it makes of the pods it reads runs as jobs of `jobs`.
+pub async fn read_once(
+    clients: &Clients,
+    ask: Once,
+    jobs: &impl Jobs,
+) -> Result<Fetched, IpcError> {
     let Once {
         target: asked,
         container,
@@ -177,9 +181,12 @@ pub async fn read_once(clients: &Clients, ask: Once) -> Result<Fetched, IpcError
     }
     let judges = level != LevelFilter::All || filter.is_some();
     let target = target(&asked)?;
-    let (pods, pods_total) = pods_of(clients, &target).await?;
-
-    let wanted = wanted(&pods, container.as_deref(), previous);
+    let (pods, pods_total) = pods_of(clients, &target, jobs).await?;
+    let names: Vec<String> = pods.iter().map(|pod| pod.meta.name.to_string()).collect();
+    let named = container.clone();
+    let wanted = jobs
+        .run(move || wanted(&pods, named.as_deref(), previous))
+        .await;
     let busy: Vec<&Wanted> = wanted.iter().filter(|wanted| !wanted.idle).collect();
     let reads = if busy.is_empty() {
         if previous && !wanted.is_empty() {
@@ -225,7 +232,7 @@ pub async fn read_once(clients: &Clients, ask: Once) -> Result<Fetched, IpcError
         filter,
         limit,
         tail_lines: asks.tail_lines,
-        pods: pods.iter().map(|pod| pod.meta.name.to_string()).collect(),
+        pods: names,
         pods_total,
     })
 }
@@ -282,7 +289,11 @@ fn asked(found: usize, most: Option<i64>) -> bool {
 /// The newest [`MAX_PODS`] pods of `target`, in the order of their names, read whole, and how many
 /// it has: a workload's pods are listed as their metadata, and only those kept are read whole. A
 /// pod gone before it is read whole is left out.
-async fn pods_of(clients: &Clients, target: &Target) -> Result<(Vec<Object>, usize), IpcError> {
+async fn pods_of(
+    clients: &Clients,
+    target: &Target,
+    jobs: &impl Jobs,
+) -> Result<(Vec<Object>, usize), IpcError> {
     let namespace = Scope::Namespace(target.namespace.clone());
     let pods_path = PODS.resource().path(&namespace);
     let object = once::named(
@@ -291,6 +302,7 @@ async fn pods_of(clients: &Clients, target: &Target) -> Result<(Vec<Object>, usi
         Format::Object,
         &target.name,
         &mut ObjectDecoder::new(),
+        jobs,
     )
     .await?
     .ok_or_else(|| target.gone())?;
@@ -304,7 +316,8 @@ async fn pods_of(clients: &Clients, target: &Target) -> Result<(Vec<Object>, usi
                 format: Format::Metadata,
                 selectors: Selectors::NONE,
             };
-            let rows = once::paged(clients, &collection, &mut MetaDecoder, usize::MAX).await?;
+            let rows =
+                once::paged_in(clients, &collection, &mut MetaDecoder, usize::MAX, jobs).await?;
             Some(rows.items.into_iter().map(Arc::new).collect::<Vec<_>>())
         }
         Reach::Pod | Reach::Owns => None,
@@ -321,7 +334,7 @@ async fn pods_of(clients: &Clients, target: &Target) -> Result<(Vec<Object>, usi
         format: Format::Metadata,
         selectors: &picked,
     };
-    let listed = once::paged(clients, &collection, &mut MetaDecoder, usize::MAX).await?;
+    let listed = once::paged_in(clients, &collection, &mut MetaDecoder, usize::MAX, jobs).await?;
     let mut pods = controlled_pods(
         &object,
         controlled.as_deref(),
@@ -338,7 +351,7 @@ async fn pods_of(clients: &Clients, target: &Target) -> Result<(Vec<Object>, usi
     pods.sort_by(|a, b| a.meta.name.cmp(&b.meta.name));
     let names: Vec<Box<str>> = pods.iter().map(|pod| pod.meta.name.clone()).collect();
     let read: Vec<Option<Object>> = stream::iter(names)
-        .map(|name| whole(clients, &pods_path, name))
+        .map(|name| whole(clients, &pods_path, name, jobs))
         .buffered(PARALLEL)
         .try_collect()
         .await?;
@@ -346,9 +359,14 @@ async fn pods_of(clients: &Clients, target: &Target) -> Result<(Vec<Object>, usi
 }
 
 /// The pod `name` of the collection at `path`, read whole; none where it is gone.
-async fn whole(clients: &Clients, path: &str, name: Box<str>) -> Result<Option<Object>, IpcError> {
+async fn whole(
+    clients: &Clients,
+    path: &str,
+    name: Box<str>,
+    jobs: &impl Jobs,
+) -> Result<Option<Object>, IpcError> {
     let mut decoder = ObjectDecoder::new();
-    once::named(clients, path, Format::Object, &name, &mut decoder).await
+    once::named(clients, path, Format::Object, &name, &mut decoder, jobs).await
 }
 
 fn wanted(pods: &[Object], named: Option<&str>, previous: bool) -> Vec<Wanted> {
@@ -590,13 +608,24 @@ mod tests {
             .collect()
     }
 
+    struct Here;
+
+    impl Jobs for Here {
+        fn run<T: Send + 'static>(
+            &self,
+            job: impl FnOnce() -> T + Send + 'static,
+        ) -> impl Future<Output = T> + Send {
+            std::future::ready(job())
+        }
+    }
+
     async fn read(fake: &Fake, ask: Once) -> Result<Read, IpcError> {
         let clients = fake.clients_through(twigo_kube::client::Gate::unrestricted());
         read_through(&clients, ask).await
     }
 
     async fn read_through(clients: &Clients, ask: Once) -> Result<Read, IpcError> {
-        tokio::time::timeout(Duration::from_secs(5), read_once(clients, ask))
+        tokio::time::timeout(Duration::from_secs(5), read_once(clients, ask, &Here))
             .await
             .expect("a read ends with the logs it has, whatever a follow would do")?
             .read()

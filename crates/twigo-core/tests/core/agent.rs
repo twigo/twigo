@@ -2547,6 +2547,36 @@ async fn events_come_newest_first_from_where_the_grant_reads() {
 }
 
 #[tokio::test]
+async fn a_node_s_events_are_found_by_its_kind_and_name_from_its_metadata_alone() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.fake.add("nodes", None, "n1");
+    cluster.event("default", ("Node", "n1"), "NodeReady", 1);
+    cluster.sent();
+
+    let read = core
+        .agent(mine, 1)
+        .events(events(Some(("nodes", "n1")), None, None))
+        .await
+        .unwrap();
+
+    assert_eq!(reasons(&read), ["NodeReady"]);
+    let sent = cluster.sent();
+    assert!(
+        sent.iter()
+            .any(|request| request.starts_with("/api/v1/nodes?fieldSelector=")),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_schema_comes_from_the_cluster_s_openapi() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

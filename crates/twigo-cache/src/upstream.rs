@@ -28,7 +28,7 @@ use twigo_kube::client::{Build, Clients, Waiting};
 use twigo_kube::errors::{Class, classify};
 
 use crate::cluster::{Cluster, REFUSED_FOR};
-use crate::decode::{Decode, DecodeError, Event};
+use crate::decode::{Decode, DecodeError, Event, Page};
 use crate::encoding;
 use crate::hub::ContextName;
 use crate::request::{self, Collection, Format, Selectors, WatchFrom};
@@ -938,15 +938,40 @@ pub(crate) enum Unread {
     Undecodable(DecodeError),
 }
 
+/// What decodes the pages of a list read once: a decoder, where the read
+/// runs, or one that runs it elsewhere.
+pub(crate) trait Pages {
+    type Item;
+
+    fn page(
+        &mut self,
+        body: Bytes,
+        received: Timestamp,
+    ) -> impl Future<Output = Result<Page<Self::Item>, DecodeError>> + Send;
+}
+
+impl<D: Decode> Pages for D {
+    type Item = D::Item;
+
+    fn page(
+        &mut self,
+        body: Bytes,
+        received: Timestamp,
+    ) -> impl Future<Output = Result<Page<D::Item>, DecodeError>> + Send {
+        std::future::ready(self.decode_list(&body, received))
+    }
+}
+
 /// At most `most` items of a collection, listed in pages as [`read`] lists
-/// them, each page no larger than what is left to read.
-pub(crate) async fn pages<D: Decode>(
+/// them, each page no larger than what is left to read and decoded by
+/// `pages`.
+pub(crate) async fn pages<P: Pages>(
     clients: &Clients,
     clock: &Clock,
     collection: &Collection<'_>,
-    decoder: &mut D,
+    pages: &mut P,
     most: usize,
-) -> Result<Paged<D::Item>, Unread> {
+) -> Result<Paged<P::Item>, Unread> {
     let mut items = Vec::new();
     let mut token: Option<Box<str>> = None;
     loop {
@@ -957,8 +982,9 @@ pub(crate) async fn pages<D: Decode>(
         let (body, received) = fetch(clients, request, clock)
             .await
             .map_err(Unread::Request)?;
-        let page = decoder
-            .decode_list(&body, received)
+        let page = pages
+            .page(body, received)
+            .await
             .map_err(Unread::Undecodable)?;
         items.extend(page.items);
         let more = page.continue_token.is_some();

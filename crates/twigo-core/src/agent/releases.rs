@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use futures::{StreamExt, TryStreamExt, stream};
 use serde_json::{Value, json};
 use twigo_cache::meta::MetaDecoder;
-use twigo_cache::once;
+use twigo_cache::once::{self, Jobs};
 use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_helm::{Page, Placed, Stored, Summary};
 use twigo_ipc::mcp::{AccessCheck, ListRow};
@@ -206,7 +206,7 @@ impl Agent {
         let path = secrets.object_path(Some(namespace), secret)?;
         let clients = self.clients_for(reach, &secrets, &path)?;
         let decoded = match fetch::fetched(&clients, namespace, secret).await {
-            Ok(fetched) => fetch::decoding(self.job(move || fetched.decode(decode))).await,
+            Ok(fetched) => fetch::decoding(self.run(move || fetched.decode(decode))).await,
             Err(failed) => Err(failed),
         };
         match decoded {
