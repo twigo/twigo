@@ -11,7 +11,6 @@ use rmcp::model::{
     Implementation, JsonObject, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::schemars::JsonSchema;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use twigo_core::Agent;
@@ -176,17 +175,17 @@ pub(crate) fn listed() -> Vec<Tool> {
     all().iter().map(|entry| entry.tool.clone()).collect()
 }
 
-/// A tool of the arguments `A` and the result `R`; `context` says whether it
-/// is one of its arguments.
+/// A tool of the arguments `A` and the result `R`, which `call` answers as
+/// JSON; `context` says whether it is one of its arguments.
 fn entry<A, R>(
     name: &'static str,
     what: &str,
     context: bool,
-    call: for<'a> fn(&'a Agent, A) -> BoxFuture<'a, Result<R, IpcError>>,
+    call: for<'a> fn(&'a Agent, A) -> BoxFuture<'a, Result<Value, IpcError>>,
 ) -> Entry
 where
     A: JsonSchema + DeserializeOwned + 'static,
-    R: JsonSchema + Serialize + 'static,
+    R: JsonSchema + 'static,
 {
     let description = if context {
         format!("{what} {DATA}")
@@ -208,8 +207,7 @@ where
         call: Box::new(move |agent, arguments| {
             Box::pin(async move {
                 let args = read::<A>(arguments).map_err(Failure::Arguments)?;
-                let result = call(agent, args).await.map_err(Failure::Core)?;
-                Ok(serde_json::to_value(result).expect("a result serializes as JSON"))
+                call(agent, args).await.map_err(Failure::Core)
             })
         }),
     }

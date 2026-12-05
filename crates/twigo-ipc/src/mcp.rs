@@ -46,7 +46,7 @@ pub const REQUIREMENTS: usize = 20;
 
 /// What every result but `contexts` starts with: the context it read, and
 /// what Twigo knows of it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Header {
     /// The context, by its kubeconfig name.
@@ -70,7 +70,7 @@ pub struct ContextsArgs {}
 
 /// The contexts of the person's kubeconfigs and what this agent may read
 /// in each.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ContextsResult {
     pub contexts: Vec<ContextEntry>,
     /// Set when the result's size cap left the last contexts out.
@@ -78,7 +78,7 @@ pub struct ContextsResult {
 }
 
 /// One context, as `contexts` lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextEntry {
     /// The context's name, which the other tools take as `context`.
@@ -97,7 +97,7 @@ pub struct ContextEntry {
 }
 
 /// What a grant lets an agent read in a context.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GrantEntry {
     pub namespaces: GrantedNamespaces,
@@ -110,7 +110,7 @@ pub struct GrantEntry {
 }
 
 /// The namespaces a grant reads.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum GrantedNamespaces {
     /// Every namespace, and the kinds that live in none, such as nodes.
@@ -150,7 +150,7 @@ pub struct ListArgs {
 }
 
 /// The rows of a kind, as `kubectl get` prints them.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ListResult {
     pub header: Header,
@@ -167,7 +167,7 @@ pub struct ListResult {
 }
 
 /// One object of a list.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ListRow {
     /// None for a kind that lives in no namespace.
@@ -184,7 +184,7 @@ pub struct ListRow {
 }
 
 /// What a read the limit or the size cap cut returned, and how to narrow it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Truncated {
     /// How many it returned: the limit, or fewer where the cap cut it.
@@ -220,7 +220,7 @@ pub struct GetArgs {
 }
 
 /// One object, as the API server returns it, with what Twigo masks.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GetResult {
     pub header: Header,
@@ -247,7 +247,7 @@ pub struct DescribeArgs {
 }
 
 /// What Twigo's object page says of an object.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DescribeResult {
     pub header: Header,
@@ -281,7 +281,7 @@ pub struct EventsArgs {
 }
 
 /// Events, newest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EventsResult {
     pub header: Header,
@@ -292,7 +292,7 @@ pub struct EventsResult {
 }
 
 /// One event.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     /// The object it is about.
@@ -302,7 +302,7 @@ pub struct Event {
 }
 
 /// An object an event is about.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Regarding {
     pub kind: String,
@@ -352,7 +352,7 @@ pub struct LogsArgs {
 }
 
 /// The newest lines of the containers read, merged in time order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LogsResult {
     pub header: Header,
@@ -369,7 +369,7 @@ pub struct LogsResult {
 }
 
 /// One line of a container.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LogEntry {
     /// When the runtime wrote it, RFC 3339.
@@ -383,7 +383,7 @@ pub struct LogEntry {
 }
 
 /// What cut a read of logs short, and how to narrow it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum LogBound {
     /// The workload has more pods than were read: name one.
@@ -420,7 +420,7 @@ pub struct SchemaArgs {
 }
 
 /// One node of a kind's schema, from the cluster's OpenAPI.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaResult {
     pub header: Header,
@@ -442,7 +442,7 @@ pub struct SchemaResult {
 }
 
 /// One field of a node of a kind's schema.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaField {
     pub name: String,
@@ -499,14 +499,14 @@ pub struct AccessCheck {
 }
 
 /// What RBAC answered for each check, in their order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessResult {
     pub header: Header,
     pub checks: Vec<AccessAnswer>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessAnswer {
     /// The check, as asked.
@@ -515,7 +515,7 @@ pub struct AccessAnswer {
 }
 
 /// What the cluster said of one check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Answer {
     Allowed,
@@ -584,7 +584,7 @@ pub enum Health {
 }
 
 /// What became of what the agent asked to open.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct OpenResult {
     /// Whether a page of Twigo's window opened it.
     pub opened: bool,

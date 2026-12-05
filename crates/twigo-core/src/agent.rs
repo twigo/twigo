@@ -150,17 +150,18 @@ impl Agent {
 
     /// Every context of the catalog, with what this client may read in it.
     /// Nothing connects to answer: a context's cluster is there once Twigo
-    /// built its clients.
-    pub async fn contexts(&self, _args: ContextsArgs) -> Result<ContextsResult, IpcError> {
-        let items = |read: &ContextsResult| read.contexts.len();
+    /// built its clients. A [`ContextsResult`]'s JSON.
+    pub async fn contexts(&self, _args: ContextsArgs) -> Result<Value, IpcError> {
+        let items = |read: &Value| items(read, "contexts");
         self.call("contexts", None, &[], items, async |noted| {
             self.listed_contexts(noted).await
         })
         .await
     }
 
-    /// The rows of a kind as the server's printer gives them, read once.
-    pub async fn list(&self, args: ListArgs) -> Result<ListResult, IpcError> {
+    /// The rows of a kind as the server's printer gives them, read once. A
+    /// [`ListResult`]'s JSON.
+    pub async fn list(&self, args: ListArgs) -> Result<Value, IpcError> {
         let targets: Vec<McpTarget<'_>> = if args.namespaces.is_empty() {
             vec![target(Some(&args.kind), None, None)]
         } else {
@@ -170,7 +171,7 @@ impl Agent {
                 .map(|namespace| target(Some(&args.kind), Some(namespace), None))
                 .collect()
         };
-        let items = |read: &ListResult| read.rows.len();
+        let items = |read: &Value| items(read, "rows");
         self.call(
             "list",
             Some(&args.context),
@@ -182,8 +183,8 @@ impl Agent {
     }
 
     /// One object as the API server returns it, masked as the object page
-    /// shows it, cut to the fields asked for.
-    pub async fn get(&self, args: GetArgs) -> Result<GetResult, IpcError> {
+    /// shows it, cut to the fields asked for. A [`GetResult`]'s JSON.
+    pub async fn get(&self, args: GetArgs) -> Result<Value, IpcError> {
         let targets = [target(
             Some(&args.kind),
             args.namespace.as_deref(),
@@ -201,8 +202,8 @@ impl Agent {
 
     /// What Twigo's object page says of one object, read once: what its
     /// describer needs and its events with this client's clients, and no
-    /// container's last log line.
-    pub async fn describe(&self, args: DescribeArgs) -> Result<DescribeResult, IpcError> {
+    /// container's last log line. A [`DescribeResult`]'s JSON.
+    pub async fn describe(&self, args: DescribeArgs) -> Result<Value, IpcError> {
         let targets = [target(
             Some(&args.kind),
             args.namespace.as_deref(),
@@ -218,14 +219,15 @@ impl Agent {
         .await
     }
 
-    /// One object's events, or a namespace's, newest first.
-    pub async fn events(&self, args: EventsArgs) -> Result<EventsResult, IpcError> {
+    /// One object's events, or a namespace's, newest first. An
+    /// [`EventsResult`]'s JSON.
+    pub async fn events(&self, args: EventsArgs) -> Result<Value, IpcError> {
         let targets = [target(
             args.kind.as_deref(),
             args.namespace.as_deref(),
             args.name.as_deref(),
         )];
-        let items = |read: &EventsResult| read.events.len();
+        let items = |read: &Value| items(read, "events");
         self.call(
             "events",
             Some(&args.context),
@@ -238,14 +240,14 @@ impl Agent {
 
     /// The last lines of a pod's containers, or of a workload's pods, read
     /// once with this client's own clients, so the grant decides whether it
-    /// reads logs at all.
-    pub async fn logs(&self, args: LogsArgs) -> Result<LogsResult, IpcError> {
+    /// reads logs at all. A [`LogsResult`]'s JSON.
+    pub async fn logs(&self, args: LogsArgs) -> Result<Value, IpcError> {
         let targets = [target(
             Some(&args.kind),
             Some(&args.namespace),
             Some(&args.name),
         )];
-        let items = |read: &LogsResult| read.entries.len();
+        let items = |read: &Value| items(read, "entries");
         self.call(
             "logs",
             Some(&args.context),
@@ -259,8 +261,8 @@ impl Agent {
     /// Opens what `args` names in Twigo's window, in the context's space, its
     /// kind as `list` takes it: refused as this client's read would be where
     /// its grant does not cover what the editor reads, so an agent learns by
-    /// it nothing it may not read.
-    pub async fn open(&self, args: OpenArgs) -> Result<OpenResult, IpcError> {
+    /// it nothing it may not read. An [`OpenResult`]'s JSON.
+    pub async fn open(&self, args: OpenArgs) -> Result<Value, IpcError> {
         let targets = [target(
             Some(&args.kind),
             args.namespace.as_deref(),
@@ -275,10 +277,12 @@ impl Agent {
             async |noted| self.opened(&args, noted).await,
         )
         .await
+        .map(cap::json)
     }
 
-    /// A kind's JSON Schema, from the cluster's OpenAPI.
-    pub async fn schema(&self, args: SchemaArgs) -> Result<SchemaResult, IpcError> {
+    /// A kind's JSON Schema, from the cluster's OpenAPI. A [`SchemaResult`]'s
+    /// JSON.
+    pub async fn schema(&self, args: SchemaArgs) -> Result<Value, IpcError> {
         let targets = [target(Some(&args.kind), None, None)];
         self.call(
             "schema",
@@ -292,8 +296,8 @@ impl Agent {
 
     /// Whether RBAC lets the person's credential do each check, as
     /// SelfSubjectAccessReviews of this client's own; what the grant does
-    /// not read is refused before any is sent.
-    pub async fn access(&self, args: AccessArgs) -> Result<AccessResult, IpcError> {
+    /// not read is refused before any is sent. An [`AccessResult`]'s JSON.
+    pub async fn access(&self, args: AccessArgs) -> Result<Value, IpcError> {
         let targets: Vec<McpTarget<'_>> = args
             .checks
             .iter()
@@ -308,7 +312,7 @@ impl Agent {
                 )
             })
             .collect();
-        let items = |read: &AccessResult| read.checks.len();
+        let items = |read: &Value| items(read, "checks");
         self.call(
             "access",
             Some(&args.context),
@@ -400,7 +404,7 @@ impl Agent {
         done
     }
 
-    async fn listed_contexts(&self, noted: &mut Noted) -> Result<ContextsResult, IpcError> {
+    async fn listed_contexts(&self, noted: &mut Noted) -> Result<Value, IpcError> {
         let (_, client) = self.connected(noted)?;
         let catalog = self.core.catalog.contexts().await;
         let env = self.core.proxy_env.borrow().clone();
@@ -432,23 +436,17 @@ impl Agent {
                 grant,
             });
         }
-        let listed = ContextsResult {
-            contexts,
+        let frame = ContextsResult {
+            contexts: Vec::new(),
             truncated: None,
         };
         self.work(noted, move |masked| {
-            cap::first(
-                masked,
-                listed,
-                |read| &mut read.contexts,
-                |read| &mut read.truncated,
-                &[],
-            )
+            cap::first(masked, frame, "contexts", contexts, &[])
         })
         .await
     }
 
-    async fn listed(&self, args: &ListArgs, noted: &mut Noted) -> Result<ListResult, IpcError> {
+    async fn listed(&self, args: &ListArgs, noted: &mut Noted) -> Result<Value, IpcError> {
         if args.namespaces.len() > NAMESPACES {
             return Err(invalid(format!(
                 "give at most {NAMESPACES} namespaces, or none for every one the grant reads"
@@ -465,22 +463,16 @@ impl Agent {
                 return Err(invalid("Helm releases take no selector"));
             }
             let (rows, cut) = self.releases(&reach, &scopes, limit).await?;
-            let listed = ListResult {
+            let frame = ListResult {
                 header: reach.header,
                 kind: resource.name(),
                 columns: releases::COLUMNS.map(str::to_owned).to_vec(),
-                rows,
+                rows: Vec::new(),
                 truncated: cut.then(|| limited(limit, &["namespaces"])),
             };
             return self
                 .work(noted, move |masked| {
-                    cap::first(
-                        masked,
-                        listed,
-                        |listed| &mut listed.rows,
-                        |listed| &mut listed.truncated,
-                        &["namespaces", "limit"],
-                    )
+                    cap::first(masked, frame, "rows", rows, &["namespaces", "limit"])
                 })
                 .await;
         }
@@ -544,24 +536,19 @@ impl Agent {
                     object,
                 });
             }
-            let listed = ListResult {
+            let frame = ListResult {
                 header,
                 kind,
                 columns: shown
                     .iter()
                     .map(|&index| columns[index].name.to_string())
                     .collect(),
-                rows: listed,
+                rows: Vec::new(),
                 truncated: cut.then(|| limited(limit, narrow_with)),
             };
-            let listed = cap::first(
-                masked,
-                listed,
-                |listed| &mut listed.rows,
-                |listed| &mut listed.truncated,
-                &[narrow_with, &["limit"]].concat(),
-            )?;
-            *masked += masks.iter().take(listed.rows.len()).sum::<usize>();
+            let narrow_with = [narrow_with, &["limit"]].concat();
+            let listed = cap::first(masked, frame, "rows", listed, &narrow_with)?;
+            *masked += masks.iter().take(items(&listed, "rows")).sum::<usize>();
             Ok(listed)
         })
         .await
@@ -607,7 +594,7 @@ impl Agent {
         Ok((items, false))
     }
 
-    async fn got(&self, args: &GetArgs, noted: &mut Noted) -> Result<GetResult, IpcError> {
+    async fn got(&self, args: &GetArgs, noted: &mut Noted) -> Result<Value, IpcError> {
         let reach = self.reach(&args.context, noted).await?;
         let asked = args.fields.clone();
         let fields = self.run(move || fields::parse(&asked)).await?;
@@ -640,16 +627,20 @@ impl Agent {
                 ));
             };
             *masked = object.values().map(twigo_redact::masks).sum();
-            cap::whole(masked, GetResult { header, object }, &["fields"])
+            let frame = GetResult {
+                header,
+                object: Map::new(),
+            };
+            cap::whole(
+                masked,
+                with(frame, "object", Value::Object(object)),
+                &["fields"],
+            )
         })
         .await
     }
 
-    async fn described(
-        &self,
-        args: &DescribeArgs,
-        noted: &mut Noted,
-    ) -> Result<DescribeResult, IpcError> {
+    async fn described(&self, args: &DescribeArgs, noted: &mut Noted) -> Result<Value, IpcError> {
         let reach = self.reach(&args.context, noted).await?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
@@ -697,18 +688,18 @@ impl Agent {
             let printed = objects::printed(&columns, &cells);
             let overview = objects::overview(&json, &printed, &events, &facts);
             let withheld = twigo_describe::withheld(&overview);
-            let overview = object_of(overview);
-            *masked = withheld + overview.values().map(twigo_redact::masks).sum::<usize>();
-            cap::whole(masked, DescribeResult { header, overview }, &[])
+            let overview = cap::json(overview);
+            *masked = withheld + twigo_redact::masks(&overview);
+            let frame = DescribeResult {
+                header,
+                overview: Map::new(),
+            };
+            cap::whole(masked, with(frame, "overview", overview), &[])
         })
         .await
     }
 
-    async fn events_read(
-        &self,
-        args: &EventsArgs,
-        noted: &mut Noted,
-    ) -> Result<EventsResult, IpcError> {
+    async fn events_read(&self, args: &EventsArgs, noted: &mut Noted) -> Result<Value, IpcError> {
         let reach = self.reach(&args.context, noted).await?;
         let limit = limit(args.limit, MOST)?;
         let (scope, selector, narrow_with) = match (&args.kind, &args.name, &args.namespace) {
@@ -768,18 +759,13 @@ impl Agent {
             events.sort_by_cached_key(|event| twigo_describe::newness(&event.event));
             let cut = events.len() > limit;
             events.truncate(limit);
-            let read = EventsResult {
+            let frame = EventsResult {
                 header,
-                events,
+                events: Vec::new(),
                 truncated: cut.then(|| limited(limit, narrow_with)),
             };
-            cap::first(
-                masked,
-                read,
-                |read| &mut read.events,
-                |read| &mut read.truncated,
-                &[narrow_with, &["limit"]].concat(),
-            )
+            let narrow_with = [narrow_with, &["limit"]].concat();
+            cap::first(masked, frame, "events", events, &narrow_with)
         })
         .await
     }
@@ -821,7 +807,7 @@ impl Agent {
         })
     }
 
-    async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<LogsResult, IpcError> {
+    async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<Value, IpcError> {
         let reach = self.reach(&args.context, noted).await?;
         filter(args.filter.as_deref())?;
         let limit = limit(args.limit, MAX_LIMIT as u32)?;
@@ -864,44 +850,35 @@ impl Agent {
         let header = reach.header;
         self.work(noted, move |masked| {
             let read = fetched.read()?;
-            cap::newest(
-                masked,
-                LogsResult {
-                    header,
-                    entries: read
-                        .entries
-                        .into_iter()
-                        .map(|entry| LogEntry {
-                            at: entry.at.to_string(),
-                            pod: entry.pod,
-                            container: entry.container,
-                            level: entry.level,
-                            text: entry.text,
-                        })
-                        .collect(),
-                    pods: read.pods,
-                    pods_total: count(read.pods_total),
-                    truncated: read
-                        .truncated
-                        .into_iter()
-                        .map(|bound| match bound {
-                            Bound::Pods => LogBound::Pods,
-                            Bound::Lines => LogBound::Lines,
-                            Bound::Bytes => LogBound::Bytes,
-                            Bound::Limit => LogBound::Limit,
-                        })
-                        .collect(),
-                },
-            )
+            let frame = LogsResult {
+                header,
+                entries: Vec::new(),
+                pods: read.pods,
+                pods_total: count(read.pods_total),
+                truncated: read
+                    .truncated
+                    .into_iter()
+                    .map(|bound| match bound {
+                        Bound::Pods => LogBound::Pods,
+                        Bound::Lines => LogBound::Lines,
+                        Bound::Bytes => LogBound::Bytes,
+                        Bound::Limit => LogBound::Limit,
+                    })
+                    .collect(),
+            };
+            let entries = read.entries.into_iter().map(|entry| LogEntry {
+                at: entry.at.to_string(),
+                pod: entry.pod,
+                container: entry.container,
+                level: entry.level,
+                text: entry.text,
+            });
+            cap::newest(masked, frame, entries)
         })
         .await
     }
 
-    async fn schema_read(
-        &self,
-        args: &SchemaArgs,
-        noted: &mut Noted,
-    ) -> Result<SchemaResult, IpcError> {
+    async fn schema_read(&self, args: &SchemaArgs, noted: &mut Noted) -> Result<Value, IpcError> {
         let reach = self.reach(&args.context, noted).await?;
         let served = kinds::resolve(&self.core, &reach.clients, &args.kind).await?;
         let resource = &served.resource;
@@ -935,16 +912,12 @@ impl Agent {
                 description: node.description,
                 fields: node.fields,
             };
-            cap::whole(masked, read, &["path"])
+            cap::whole(masked, cap::json(read), &["path"])
         })
         .await
     }
 
-    async fn reviewed(
-        &self,
-        args: &AccessArgs,
-        noted: &mut Noted,
-    ) -> Result<AccessResult, IpcError> {
+    async fn reviewed(&self, args: &AccessArgs, noted: &mut Noted) -> Result<Value, IpcError> {
         if args.checks.len() > CHECKS {
             return Err(invalid(format!("ask at most {CHECKS} checks in one call")));
         }
@@ -1012,7 +985,7 @@ impl Agent {
                 .collect(),
         };
         self.work(noted, move |masked| {
-            cap::whole(masked, reviewed, &["checks"])
+            cap::whole(masked, cap::json(reviewed), &["checks"])
         })
         .await
     }
@@ -1244,6 +1217,19 @@ impl Jobs for Agent {
 enum Got {
     Release(Value),
     Object(String),
+}
+
+/// How many items the list `field` of a result holds.
+fn items(read: &Value, field: &str) -> usize {
+    read[field].as_array().map_or(0, Vec::len)
+}
+
+/// `frame` as JSON with `value` in its `field`, moved there rather than
+/// copied as a part of the frame would be.
+fn with(frame: impl Serialize, field: &str, value: Value) -> Value {
+    let mut result = cap::json(frame);
+    result[field] = value;
+    result
 }
 
 /// What a list reads: a kind, in each of its scopes, up to a limit.

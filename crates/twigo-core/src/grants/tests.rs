@@ -597,7 +597,8 @@ fn gvr(group: &str, version: &str, resource: &str) -> Gvr {
 }
 
 async fn open(core: &Started, client: ClientId, args: OpenArgs) -> Result<OpenResult, IpcError> {
-    core.agent(client, 1).open(args).await
+    let opened = core.agent(client, 1).open(args).await?;
+    Ok(serde_json::from_value(opened).unwrap())
 }
 
 fn follow(core: &Core, window: &Window) -> mpsc::UnboundedReceiver<AgentEvent> {

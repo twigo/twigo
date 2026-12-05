@@ -16,7 +16,7 @@ use twigo_cache::fake::{Fake, Group};
 use twigo_core::testing::TestCore;
 use twigo_core::{Started, Windows};
 use twigo_ipc::Namespaces;
-use twigo_ipc::mcp::ContextsArgs;
+use twigo_ipc::mcp::{ContextsArgs, ContextsResult};
 use twigo_kube::client::Pipe;
 use twigo_mcp::Server;
 use twigo_policy::{ClientId, ClusterDigest, Steward};
@@ -172,6 +172,7 @@ impl World {
             .await
             .unwrap();
         steward.forget_client(probe).unwrap();
+        let listed: ContextsResult = serde_json::from_value(listed).unwrap();
         let digest = listed
             .contexts
             .iter()

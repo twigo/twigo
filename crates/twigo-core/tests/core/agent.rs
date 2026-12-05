@@ -5,6 +5,7 @@
 //! cargo test -p twigo-core --test core agent::
 
 use std::io::Write;
+use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +19,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::dynamic_filter_fn;
@@ -25,19 +27,19 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use twigo_cache::fake::{Fake, Group};
 use twigo_core::testing::TestCore;
-use twigo_core::{Started, Windows};
+use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
-    AccessArgs, AccessCheck, Answer, CHECKS, ContextsArgs, DescribeArgs, EventsArgs, EventsResult,
-    FIELDS, FILTER, GetArgs, GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs,
-    NAMESPACES, OpenArgs, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult,
-    Truncated,
+    AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
+    DescribeArgs, DescribeResult, EventsArgs, EventsResult, FIELDS, FILTER, GetArgs, GetResult,
+    GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAMESPACES, OpenArgs,
+    OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
     OpenObject,
 };
 use twigo_kube::client::Pipe;
-use twigo_policy::{ClusterDigest, Steward};
+use twigo_policy::{ClientId, ClusterDigest, Steward};
 
 const WAIT: Duration = Duration::from_secs(5);
 const INDEX: &[u8] = include_bytes!("../../../twigo-apply/tests/fixtures/openapi/index.json");
@@ -604,8 +606,7 @@ fn recorded() -> String {
 async fn digest(core: &Started, steward: &Steward) -> ClusterDigest {
     core.cluster_version("kind-a").await.unwrap();
     let probe = steward.make_client("probe").unwrap();
-    let listed = core
-        .agent(probe, 1)
+    let listed = agent(core, probe, 1)
         .contexts(ContextsArgs {})
         .await
         .unwrap();
@@ -616,6 +617,63 @@ async fn digest(core: &Started, steward: &Steward) -> ClusterDigest {
         .unwrap()
         .parse()
         .unwrap()
+}
+
+/// A client's reads in a session, each result read as its type.
+struct Typed(Agent);
+
+impl Deref for Typed {
+    type Target = Agent;
+
+    fn deref(&self) -> &Agent {
+        &self.0
+    }
+}
+
+fn typed<T: DeserializeOwned>(answered: Result<Value, IpcError>) -> Result<T, IpcError> {
+    answered.map(|read| serde_json::from_value(read).unwrap())
+}
+
+impl Typed {
+    async fn contexts(&self, args: ContextsArgs) -> Result<ContextsResult, IpcError> {
+        typed(self.0.contexts(args).await)
+    }
+
+    async fn list(&self, args: ListArgs) -> Result<ListResult, IpcError> {
+        typed(self.0.list(args).await)
+    }
+
+    async fn get(&self, args: GetArgs) -> Result<GetResult, IpcError> {
+        typed(self.0.get(args).await)
+    }
+
+    async fn describe(&self, args: DescribeArgs) -> Result<DescribeResult, IpcError> {
+        typed(self.0.describe(args).await)
+    }
+
+    async fn events(&self, args: EventsArgs) -> Result<EventsResult, IpcError> {
+        typed(self.0.events(args).await)
+    }
+
+    async fn logs(&self, args: LogsArgs) -> Result<LogsResult, IpcError> {
+        typed(self.0.logs(args).await)
+    }
+
+    async fn open(&self, args: OpenArgs) -> Result<OpenResult, IpcError> {
+        typed(self.0.open(args).await)
+    }
+
+    async fn schema(&self, args: SchemaArgs) -> Result<SchemaResult, IpcError> {
+        typed(self.0.schema(args).await)
+    }
+
+    async fn access(&self, args: AccessArgs) -> Result<AccessResult, IpcError> {
+        typed(self.0.access(args).await)
+    }
+}
+
+fn agent(core: &Started, client: ClientId, session: u64) -> Typed {
+    Typed(core.agent(client, session))
 }
 
 fn steward(core: &Started) -> Steward {
@@ -757,7 +815,10 @@ async fn contexts_list_this_client_s_grants_and_connect_nowhere() {
         .give(mine, "kind-p", elsewhere, Namespaces::All, false)
         .unwrap();
 
-    let listed = core.agent(mine, 1).contexts(ContextsArgs {}).await.unwrap();
+    let listed = agent(&core, mine, 1)
+        .contexts(ContextsArgs {})
+        .await
+        .unwrap();
     assert!(cluster.sent().is_empty(), "nothing connects to answer");
     assert_eq!(cluster.runs(), 0, "no plugin runs to answer");
     let names: Vec<&str> = listed.contexts.iter().map(|c| c.name.as_str()).collect();
@@ -774,7 +835,10 @@ async fn contexts_list_this_client_s_grants_and_connect_nowhere() {
     assert!(listed.contexts[1].grant.is_none());
 
     core.cluster_version("kind-a").await.unwrap();
-    let listed = core.agent(mine, 1).contexts(ContextsArgs {}).await.unwrap();
+    let listed = agent(&core, mine, 1)
+        .contexts(ContextsArgs {})
+        .await
+        .unwrap();
     let reached = listed.contexts[0]
         .cluster
         .clone()
@@ -791,7 +855,10 @@ async fn contexts_list_this_client_s_grants_and_connect_nowhere() {
             false,
         )
         .unwrap();
-    let listed = core.agent(mine, 1).contexts(ContextsArgs {}).await.unwrap();
+    let listed = agent(&core, mine, 1)
+        .contexts(ContextsArgs {})
+        .await
+        .unwrap();
     let moved: Vec<Option<bool>> = listed
         .contexts
         .iter()
@@ -814,7 +881,7 @@ async fn a_client_the_grants_do_not_hold_is_refused_by_every_read() {
     steward.forget_client(forgotten).unwrap();
     cluster.sent();
 
-    let agent = core.agent(forgotten, 1);
+    let agent = agent(&core, forgotten, 1);
     let refusals = [
         agent.contexts(ContextsArgs {}).await.map(drop).unwrap_err(),
         agent
@@ -887,8 +954,7 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     cluster.fake.add("nodes", None, "n");
     cluster.sent();
 
-    let listed = core
-        .agent(mine, 1)
+    let listed = agent(&core, mine, 1)
         .list(list("kind-a", "pods", &["a"]))
         .await
         .unwrap();
@@ -896,8 +962,7 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     assert_eq!(listed.header.context, "kind-a");
     assert_eq!(listed.header.cluster, digest.to_string());
     assert_eq!(listed.kind, "pods");
-    let got = core
-        .agent(mine, 1)
+    let got = agent(&core, mine, 1)
         .get(get("Pod", Some("a"), "p", &[]))
         .await
         .unwrap();
@@ -905,35 +970,35 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     cluster.sent();
 
     let outside = [
-        core.agent(mine, 1)
+        agent(&core, mine, 1)
             .list(list("kind-a", "pods", &["b"]))
             .await
             .map(drop),
-        core.agent(mine, 1)
+        agent(&core, mine, 1)
             .list(list("kind-a", "nodes", &[]))
             .await
             .map(drop),
-        core.agent(mine, 1)
+        agent(&core, mine, 1)
             .get(get("pods", Some("b"), "q", &[]))
             .await
             .map(drop),
-        core.agent(mine, 1)
+        agent(&core, mine, 1)
             .get(get("nodes", None, "n", &[]))
             .await
             .map(drop),
-        core.agent(mine, 1)
+        agent(&core, mine, 1)
             .describe(describe("pods", Some("b"), "q"))
             .await
             .map(drop),
-        core.agent(mine, 1)
+        agent(&core, mine, 1)
             .describe(describe("nodes", None, "n"))
             .await
             .map(drop),
-        core.agent(mine, 1)
+        agent(&core, mine, 1)
             .events(events(Some(("pods", "q")), Some("b"), None))
             .await
             .map(drop),
-        core.agent(mine, 1)
+        agent(&core, mine, 1)
             .events(events(None, Some("b"), None))
             .await
             .map(drop),
@@ -953,8 +1018,8 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
         ..open_pod()
     };
     let invalid = [
-        core.agent(mine, 1).open(nodes_in_a).await.map(drop),
-        core.agent(mine, 1)
+        agent(&core, mine, 1).open(nodes_in_a).await.map(drop),
+        agent(&core, mine, 1)
             .list(list("kind-a", "nodes", &["a"]))
             .await
             .map(drop),
@@ -970,13 +1035,13 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     );
 
     let mut elsewhere = vec![
-        core.agent(mine, 1)
+        agent(&core, mine, 1)
             .list(list("kind-b", "pods", &["a"]))
             .await
             .map(drop),
     ];
     for client in [stranger, moved] {
-        let agent = core.agent(client, 1);
+        let agent = agent(&core, client, 1);
         elsewhere.extend([
             agent.list(list("kind-a", "pods", &["a"])).await.map(drop),
             agent.get(get("pods", Some("a"), "p", &[])).await.map(drop),
@@ -1029,8 +1094,7 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
     }
     cluster.sent();
 
-    let listed = core
-        .agent(some, 1)
+    let listed = agent(&core, some, 1)
         .list(list("kind-a", "pods", &[]))
         .await
         .unwrap();
@@ -1061,8 +1125,7 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
         "{lists:?}"
     );
 
-    let cut = core
-        .agent(some, 1)
+    let cut = agent(&core, some, 1)
         .list(ListArgs {
             limit: Some(4),
             ..list("kind-a", "pods", &[])
@@ -1089,14 +1152,12 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
         ]
     );
 
-    let whole = core
-        .agent(all, 1)
+    let whole = agent(&core, all, 1)
         .list(list("kind-a", "pods", &[]))
         .await
         .unwrap();
     assert_eq!(whole.rows.len(), 7);
-    let cut = core
-        .agent(all, 1)
+    let cut = agent(&core, all, 1)
         .list(ListArgs {
             limit: Some(2),
             ..list("kind-a", "pods", &[])
@@ -1117,8 +1178,7 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
     );
     assert!(lists[1].contains("limit=2"), "{lists:?}");
 
-    let refused = core
-        .agent(all, 1)
+    let refused = agent(&core, all, 1)
         .list(ListArgs {
             limit: Some(501),
             ..list("kind-a", "pods", &[])
@@ -1128,8 +1188,7 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
     assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
 
     for (namespaces, cut) in [(["a", "c"], true), (["a", "d"], false)] {
-        let listed = core
-            .agent(all, 1)
+        let listed = agent(&core, all, 1)
             .list(ListArgs {
                 limit: Some(3),
                 ..list("kind-a", "pods", &namespaces)
@@ -1181,7 +1240,7 @@ async fn a_get_keeps_the_identity_of_what_it_cuts() {
             "spec": {"replicas": 2, "paused": false},
         }),
     );
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
 
     let cut = agent
         .get(get("deployment", Some("a"), "web", &["$.spec.replicas"]))
@@ -1253,7 +1312,7 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
     cluster.fake.put("", "secrets", Some("b"), secret("b"));
     cluster.event("a", ("Secret", "s"), "Rotated", 1);
     cluster.sent();
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     let shown = json!({
         "apiVersion": "v1",
         "kind": "Secret",
@@ -1398,7 +1457,7 @@ async fn gitops_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
         .give(mine, "kind-a", digest, Namespaces::All, false)
         .unwrap();
     cluster.gitops("hunter22");
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
 
     let flux = agent
         .get(get("helmreleases", Some("a"), "db", &[]))
@@ -1561,7 +1620,7 @@ async fn logs_are_read_once_where_the_grant_reads_logs() {
         }),
     );
     cluster.sent();
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
 
     let refused = agent.logs(logs("pods", "p", None)).await.unwrap_err();
     assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
@@ -1666,7 +1725,7 @@ async fn a_logs_filter_that_does_not_build_sends_nothing_and_one_that_builds_kee
             "status": {"containerStatuses": [{"name": "app", "state": {"running": {}}}]},
         }),
     );
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     let filtered = |filter: &str| LogsArgs {
         filter: Some(filter.to_owned()),
         ..logs("pods", "p", None)
@@ -1811,7 +1870,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     );
     cluster.gitops(CANARY);
     cluster.embedded(CANARY);
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
 
     let mut answers = vec![serde_json::to_string(&agent.contexts(ContextsArgs {}).await).unwrap()];
     for (kind, namespace, name) in [
@@ -1948,7 +2007,7 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
     );
     *cluster.log.lock().unwrap() =
         Bytes::from_static(b"2026-12-04T10:00:00.000000000Z GET / Authorization: Bearer s3cret\n");
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
 
     let got = agent
         .get(get("configmaps", Some("a"), "creds", &["$.data"]))
@@ -2021,7 +2080,7 @@ async fn a_call_refused_for_no_grant_tells_a_following_page_once() {
         "list", "get", "describe", "events", "logs", "schema", "access", "open",
     ] {
         let client = steward.make_client(method).unwrap();
-        let agent = core.agent(client, 1);
+        let agent = agent(&core, client, 1);
         for _ in 0..2 {
             let refused = match method {
                 "list" => agent.list(list("kind-a", "pods", &[])).await.map(drop),
@@ -2108,7 +2167,7 @@ async fn a_page_hears_the_ask_of_a_grant_that_moved_and_each_use_a_call_noted() 
             .map(said)
             .collect::<Vec<_>>()
     };
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     assert_eq!(next(&mut heard).await, "changed", "made and given");
 
     agent.list(list("kind-a", "pods", &[])).await.unwrap();
@@ -2170,7 +2229,7 @@ async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
         release_secret(&broken, Some("no release")),
     );
     cluster.sent();
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
 
     let listed = agent.list(list("kind-a", "releases", &[])).await.unwrap();
     assert_eq!(listed.kind, "releases.helm.sh");
@@ -2318,11 +2377,13 @@ async fn a_context_that_needs_a_person_to_sign_in_answers_at_once() {
         .unwrap();
     cluster.sent();
 
-    let untrusted =
-        tokio::time::timeout(WAIT, core.agent(mine, 1).list(list("kind-p", "pods", &[])))
-            .await
-            .expect("answered at once")
-            .unwrap_err();
+    let untrusted = tokio::time::timeout(
+        WAIT,
+        agent(&core, mine, 1).list(list("kind-p", "pods", &[])),
+    )
+    .await
+    .expect("answered at once")
+    .unwrap_err();
     assert_eq!(untrusted.code, ErrorCode::CredentialsUntrusted);
     assert_eq!(untrusted.message, "sign in to kind-p in Twigo");
 
@@ -2331,11 +2392,13 @@ async fn a_context_that_needs_a_person_to_sign_in_answers_at_once() {
         .unwrap();
     for focused in [false, true] {
         windows.focus("main", focused);
-        let unsigned =
-            tokio::time::timeout(WAIT, core.agent(mine, 1).list(list("kind-p", "pods", &[])))
-                .await
-                .expect("answered at once")
-                .unwrap_err();
+        let unsigned = tokio::time::timeout(
+            WAIT,
+            agent(&core, mine, 1).list(list("kind-p", "pods", &[])),
+        )
+        .await
+        .expect("answered at once")
+        .unwrap_err();
         assert_eq!(unsigned.code, ErrorCode::CredentialsSignInNeeded);
         assert_eq!(unsigned.message, "sign in to kind-p in Twigo");
     }
@@ -2362,7 +2425,7 @@ async fn reads_of_secrets_and_helm_releases_answer_at_once_where_a_credential_ne
     let review = core.review().await;
     core.trust_plugins(vec![review.plugins[0].plugin.digest.clone()])
         .unwrap();
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     let on_p = |kind: &str, name: &str| GetArgs {
         context: "kind-p".to_owned(),
         ..get(kind, Some("a"), name, &[])
@@ -2424,8 +2487,7 @@ async fn a_describe_says_what_the_object_page_says() {
     cluster.event("a", ("Deployment", "web"), "ScalingReplicaSet", 1);
     cluster.event("a", ("Pod", "other"), "Pulled", 2);
 
-    let described = core
-        .agent(mine, 1)
+    let described = agent(&core, mine, 1)
         .describe(describe("deployment", Some("a"), "web"))
         .await
         .unwrap();
@@ -2492,7 +2554,7 @@ async fn events_come_newest_first_from_where_the_grant_reads() {
     cluster.event("a", ("Deployment", "web"), "Scaled", 5);
     cluster.event("a", ("Pod", "other"), "Pulled", 3);
     cluster.event("b", ("Pod", "q"), "Pulled", 4);
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
 
     let web = agent
         .events(events(Some(("deployment", "web")), Some("a"), None))
@@ -2561,8 +2623,7 @@ async fn a_node_s_events_are_found_by_its_kind_and_name_from_its_metadata_alone(
     cluster.event("default", ("Node", "n1"), "NodeReady", 1);
     cluster.sent();
 
-    let read = core
-        .agent(mine, 1)
+    let read = agent(&core, mine, 1)
         .events(events(Some(("nodes", "n1")), None, None))
         .await
         .unwrap();
@@ -2587,7 +2648,7 @@ async fn a_schema_comes_from_the_cluster_s_openapi() {
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
         .unwrap();
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
 
     let at = |path: &str| SchemaArgs {
         path: Some(path.to_owned()),
@@ -2730,7 +2791,7 @@ async fn access_is_asked_only_where_the_grant_reads_and_never_allowed_unanswered
         .state()
         .reviews_fail
         .insert(Some("c".to_owned()), StatusCode::SERVICE_UNAVAILABLE);
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     cluster.sent();
 
     let answered = agent
@@ -2811,7 +2872,7 @@ async fn a_list_names_and_an_access_asks_at_most_their_bound_and_past_it_sends_n
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
         .unwrap();
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     let names: Vec<String> = (0..=NAMESPACES).map(|index| format!("n{index}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let checks = |count: usize| access(&vec![("get", "pods", Some("a"), None); count]);
@@ -2877,7 +2938,7 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
             "status": {"containerStatuses": [{"name": "app", "state": {"running": {}}}]},
         }),
     );
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     let nested = format!("$[?{}@.kind{}]", "(".repeat(1_000), ")".repeat(1_000));
     let kinds = |count: usize| vec!["$.kind"; count];
     let filtered = |filter: String| LogsArgs {
@@ -2962,7 +3023,7 @@ async fn a_table_s_text_from_an_agent_is_a_substring_and_a_regex_opens_nothing()
             .filter(|event| matches!(event, AgentEvent::Open { .. }))
             .count()
     };
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     let table = |text: &str| OpenArgs {
         view: OpenView::List,
         namespace: None,
@@ -3005,7 +3066,7 @@ async fn a_check_of_helm_releases_asks_about_the_secrets_they_are_read_from() {
         .state()
         .reviews_fail
         .insert(Some("d".to_owned()), StatusCode::SERVICE_UNAVAILABLE);
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     cluster.sent();
 
     let answered = agent
@@ -3077,7 +3138,7 @@ async fn the_audit_log_has_a_line_for_each_call_and_each_refused_request_and_no_
             "data": {"release": "H4sIAAAA"},
         }),
     );
-    let agent = core.agent(mine, 7);
+    let agent = agent(&core, mine, 7);
 
     agent
         .list(ListArgs {
@@ -3221,7 +3282,7 @@ async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
             "data": {"note": "y".repeat(50_000)},
         }),
     );
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
 
     let listed = agent
         .list(ListArgs {
@@ -3286,7 +3347,7 @@ async fn text_past_a_uri_s_limit_answers_an_invalid_argument_and_sends_nothing()
         .give(mine, "kind-a", digest, Namespaces::All, true)
         .unwrap();
     cluster.pod("a", "p");
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     let long = "a".repeat(70_000);
     cluster.sent();
 
@@ -3373,7 +3434,7 @@ async fn a_list_forms_the_request_of_each_namespace_before_it_sends_any() {
         .give(mine, "kind-a", digest, Namespaces::All, false)
         .unwrap();
     cluster.pod("a", "p");
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     let long = "a".repeat(70_000);
     cluster.sent();
 
@@ -3412,7 +3473,7 @@ async fn a_list_weighs_each_namespace_against_the_grant_before_it_sends_any() {
         .unwrap();
     cluster.pod("a", "p");
     cluster.pod("b", "q");
-    let agent = core.agent(mine, 1);
+    let agent = agent(&core, mine, 1);
     cluster.sent();
 
     for kind in ["pods", "secrets", "releases.helm.sh"] {
@@ -3444,7 +3505,7 @@ async fn a_call_dropped_before_it_ends_is_audited_as_cancelled() {
         .give(mine, "kind-a", digest, Namespaces::All, false)
         .unwrap();
     cluster.fake.state().discovery_hangs = true;
-    let agent = core.agent(mine, 5);
+    let agent = agent(&core, mine, 5);
 
     let cut = tokio::time::timeout(
         Duration::from_millis(200),
@@ -3485,7 +3546,7 @@ async fn a_call_that_panics_answers_an_internal_panic_and_is_audited() {
         .give(mine, "kind-a", digest, Namespaces::All, false)
         .unwrap();
     cluster.pod("a", "p");
-    let agent = core.agent(mine, 3);
+    let agent = agent(&core, mine, 3);
 
     twigo_panic::inject::arm("agent call", 1);
     let panicked = agent.list(list("kind-a", "pods", &[])).await.unwrap_err();
@@ -3538,15 +3599,14 @@ async fn an_agent_s_slow_work_leaves_another_client_s_call_and_the_window_answer
             }
         }
     });
-    let held = core.agent(slow, 1);
+    let held = agent(&core, slow, 1);
     let slowly =
         tokio::spawn(async move { held.get(get("deployments", Some("a"), "web", &[])).await });
     while !began.load(Ordering::SeqCst) {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
-    let answered = core
-        .agent(other, 2)
+    let answered = agent(&core, other, 2)
         .get(get("deployments", Some("a"), "web", &[]))
         .await
         .unwrap();
@@ -3625,20 +3685,21 @@ async fn an_agent_s_work_runs_one_job_of_a_client_and_two_of_all_at_once_a_cance
         }
     });
     let read = || get("deployments", Some("a"), "web", &[]);
-    let first = core.agent(clients[0], 1);
+    let first = agent(&core, clients[0], 1);
     let cancelled = tokio::spawn(async move { first.get(read()).await });
     while !began.load(Ordering::SeqCst) {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     cancelled.abort();
-    core.agent(clients[0], 2).get(read()).await.unwrap();
+    agent(&core, clients[0], 2).get(read()).await.unwrap();
     assert_eq!(
         peaks.lock().unwrap().0,
         1,
         "a cancelled call's job keeps its client's turn"
     );
 
-    let [a, b, c] = [(0, 3), (1, 4), (2, 5)].map(|(at, session)| core.agent(clients[at], session));
+    let [a, b, c] =
+        [(0, 3), (1, 4), (2, 5)].map(|(at, session)| agent(&core, clients[at], session));
     let (a, b, c) = tokio::join!(a.get(read()), b.get(read()), c.get(read()));
     assert!(a.is_ok() && b.is_ok() && c.is_ok());
     assert_eq!(
@@ -3677,8 +3738,7 @@ async fn a_describe_says_the_release_helm_2_kept_in_a_config_map_masked_at_its_s
         }),
     );
 
-    let described = core
-        .agent(mine, 1)
+    let described = agent(&core, mine, 1)
         .describe(describe("configmaps", Some("a"), "web.v1"))
         .await
         .unwrap();
