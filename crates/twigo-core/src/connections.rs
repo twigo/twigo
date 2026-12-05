@@ -124,6 +124,34 @@ impl Connections {
         contexts.get(&context.name)?.current(context, env)
     }
 
+    /// The cluster each of `contexts` reaches, by name: the digest of its
+    /// clients where they were built from what it and `env` are now, else
+    /// [`reached`]'s, read for all of them at once.
+    pub(crate) async fn reached<'a>(
+        &self,
+        contexts: impl IntoIterator<Item = &'a kubeconfig::Context>,
+        env: Option<&ProxyEnv>,
+    ) -> HashMap<String, Option<ClusterDigest>> {
+        let read = contexts.into_iter().map(|context| {
+            let built = env.and_then(|env| self.current(context, env));
+            let (name, context) = (context.name.clone(), context.clone());
+            async move {
+                let cluster = match built {
+                    Some(clients) => Some(clients.cluster().digest()),
+                    // kube 5.2.0 reads the certificate files of the entries
+                    // with std::fs and awaits nothing, so each context's are
+                    // read on a thread of the blocking pool.
+                    None => {
+                        let read = move || futures::executor::block_on(reached(&context));
+                        twigo_panic::blocking(read).await
+                    }
+                };
+                (name, cluster)
+            }
+        });
+        futures::future::join_all(read).await.into_iter().collect()
+    }
+
     /// Builds every context's clients by `serving`, once.
     #[cfg(feature = "test-util")]
     pub fn serve(&self, serving: Serving) {
@@ -310,7 +338,7 @@ async fn config(context: &kubeconfig::Context) -> Result<Config, KubeconfigError
 
 /// The cluster the context's clients reach, as [`config`] reads it; none
 /// where its entries cannot be read.
-pub(crate) async fn reached(context: &kubeconfig::Context) -> Option<ClusterDigest> {
+async fn reached(context: &kubeconfig::Context) -> Option<ClusterDigest> {
     let config = config(context).await.ok()?;
     Some(Cluster::of(&config).digest())
 }

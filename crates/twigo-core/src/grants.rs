@@ -3,57 +3,56 @@
 //! withdrawing a grant act at once, as none of them lets an agent read more;
 //! a grant is given only by a plan the person confirms.
 
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 
 use twigo_ipc::{ErrorCode, GrantHolds, IpcError, McpClient, McpClientContext, McpGrant};
-use twigo_policy::{ClientId, ClusterDigest, GrantRefused};
+use twigo_policy::{ClientId, Grant, GrantRefused};
 
-use crate::{Core, connections};
+use crate::Core;
 
 #[cfg(test)]
 mod tests;
 
 impl Core {
     /// Every MCP client with its grants, and whether each holds: whether the
-    /// context's clients reach the cluster it was given on, read from the
-    /// context's kubeconfig entries without connecting.
+    /// context's clients reach the cluster it was given on, which their
+    /// digest says where they are built, else the context's kubeconfig
+    /// entries, read without connecting.
     pub async fn mcp_clients(&self) -> Result<Vec<McpClient>, IpcError> {
         let clients = self.policy.clients().map_err(|error| refused(&error))?;
         let contexts = self.catalog.contexts().await;
-        let mut reached: HashMap<String, Option<ClusterDigest>> = HashMap::new();
-        let mut listed = Vec::with_capacity(clients.len());
-        for (id, client) in clients {
-            let mut grants = Vec::with_capacity(client.contexts().len());
-            for (context, grant) in client.contexts() {
-                let holds = match contexts.find(context) {
-                    None => GrantHolds::Gone,
-                    Some(found) => {
-                        if !reached.contains_key(context) {
-                            let cluster = connections::reached(found).await;
-                            reached.insert(context.clone(), cluster);
-                        }
-                        if reached[context] == Some(grant.cluster()) {
-                            GrantHolds::Holds
-                        } else {
-                            GrantHolds::Moved
-                        }
-                    }
-                };
-                grants.push(McpGrant {
-                    context: context.clone(),
-                    namespaces: grant.namespaces().clone(),
-                    logs: grant.logs(),
-                    used: grant.used().map(|used| used.as_millisecond()),
-                    holds,
-                });
-            }
-            listed.push(McpClient {
+        let granted: BTreeSet<&str> = clients
+            .values()
+            .flat_map(|client| client.contexts().keys())
+            .map(String::as_str)
+            .collect();
+        let env = self.proxy_env.borrow().clone();
+        let listed = granted.iter().filter_map(|context| contexts.find(context));
+        let reached = self.connections.reached(listed, env.as_ref()).await;
+        let holds = |context: &str, grant: &Grant| match reached.get(context) {
+            None => GrantHolds::Gone,
+            Some(cluster) if *cluster == Some(grant.cluster()) => GrantHolds::Holds,
+            Some(_) => GrantHolds::Moved,
+        };
+        let listed = clients
+            .into_iter()
+            .map(|(id, client)| McpClient {
                 id: id.to_string(),
                 label: client.label().to_owned(),
                 made: client.made().as_millisecond(),
-                grants,
-            });
-        }
+                grants: client
+                    .contexts()
+                    .iter()
+                    .map(|(context, grant)| McpGrant {
+                        context: context.clone(),
+                        namespaces: grant.namespaces().clone(),
+                        logs: grant.logs(),
+                        used: grant.used().map(|used| used.as_millisecond()),
+                        holds: holds(context, grant),
+                    })
+                    .collect(),
+            })
+            .collect();
         Ok(listed)
     }
 

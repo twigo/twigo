@@ -48,9 +48,9 @@ use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutco
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 pub(crate) use work::Work;
 
+use crate::Core;
 use crate::objects;
 use crate::opening;
-use crate::{Core, connections};
 
 /// The reviews of an `access` call that are under way at once.
 const REVIEWS: usize = 8;
@@ -415,22 +415,25 @@ impl Agent {
         let catalog = self.core.catalog.contexts().await;
         let env = self.core.proxy_env.borrow().clone();
         let mut seen = HashSet::new();
-        let mut contexts = Vec::new();
-        for context in catalog.iter() {
-            if !seen.insert(context.name.as_str()) {
-                continue;
-            }
+        let unique: Vec<_> = catalog
+            .iter()
+            .filter(|context| seen.insert(context.name.as_str()))
+            .collect();
+        let held = unique
+            .iter()
+            .copied()
+            .filter(|context| client.contexts().contains_key(&context.name));
+        let reached = self.core.connections.reached(held, env.as_ref()).await;
+        let mut contexts = Vec::with_capacity(unique.len());
+        for context in unique {
             let access = self.core.policy.access(&context.name);
             let built = env
                 .as_ref()
                 .and_then(|env| self.core.connections.current(context, env));
-            let grant = match client.contexts().get(&context.name) {
-                Some(grant) => {
-                    let reached = connections::reached(context).await;
-                    Some(granted(grant, reached != Some(grant.cluster())))
-                }
-                None => None,
-            };
+            let grant = client.contexts().get(&context.name).map(|grant| {
+                let reached = reached.get(&context.name).copied().flatten();
+                granted(grant, reached != Some(grant.cluster()))
+            });
             contexts.push(ContextEntry {
                 name: context.name.clone(),
                 environment: access.environment,

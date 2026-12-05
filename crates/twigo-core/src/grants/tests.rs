@@ -10,6 +10,7 @@ use twigo_ipc::{
 };
 use twigo_kube::client::Actor;
 use twigo_log::problems;
+use twigo_policy::ClusterDigest;
 
 use super::*;
 use crate::testing::{Script, TestCore};
