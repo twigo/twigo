@@ -10,6 +10,7 @@ import type { Made } from "./service";
 /** A snippet's agent name starts with the name picked here. */
 const AGENTS = [
   "Claude Code",
+  "Claude Desktop",
   "Cursor",
   "VS Code",
   "Codex",
@@ -58,6 +59,7 @@ function Naming({
   ) : undefined;
   return (
     <ConfirmDialog
+      wide
       question="Connect an agent to Twigo?"
       consequences={[
         "Twigo makes an id for it, which the agent's command carries. It reads nothing until you grant it a context.",

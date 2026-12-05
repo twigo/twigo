@@ -11,6 +11,14 @@ use crate::client::{CLIENT_FLAG, MODE};
 /// The server's name in every agent's configuration.
 const NAME: &str = "twigo";
 
+/// Where the Claude desktop app reads its servers on macOS and on Linux, the
+/// places the MCP documentation names; MCP is not on Windows yet.
+const CLAUDE_DESKTOP_FILE: &str = if cfg!(target_os = "macos") {
+    "~/Library/Application Support/Claude/claude_desktop_config.json"
+} else {
+    "~/.config/Claude/claude_desktop_config.json"
+};
+
 /// The snippets of the client `client` for the binary at `binary`, an
 /// absolute path.
 pub fn snippets(binary: &str, client: &str) -> Vec<McpSnippet> {
@@ -34,6 +42,11 @@ pub fn snippets(binary: &str, client: &str) -> Vec<McpSnippet> {
                 NAME,
                 "--",
             ]),
+        ),
+        file(
+            "Claude Desktop",
+            CLAUDE_DESKTOP_FILE,
+            json!({ "mcpServers": { NAME: { "command": binary, "args": args } } }),
         ),
         file(
             "Cursor",
@@ -87,6 +100,14 @@ mod tests {
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
 
+    fn claude_desktop() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "~/Library/Application Support/Claude/claude_desktop_config.json"
+        } else {
+            "~/.config/Claude/claude_desktop_config.json"
+        }
+    }
+
     fn launched(binary: &str, words: &[String]) {
         assert_eq!(words[0], binary);
         assert_eq!(words[1], MODE);
@@ -106,6 +127,7 @@ mod tests {
                 agents,
                 [
                     "Claude Code",
+                    "Claude Desktop",
                     "Cursor",
                     "VS Code with Copilot, and the Copilot CLI",
                     "Codex",
@@ -139,6 +161,7 @@ mod tests {
                     SnippetPlace::File { path } => {
                         let json: Value = serde_json::from_str(&snippet.text).unwrap();
                         let (servers, kind, tools) = match path.as_str() {
+                            file if file == claude_desktop() => ("mcpServers", None, None),
                             "~/.cursor/mcp.json" => ("mcpServers", Some("stdio"), None),
                             "~/.copilot/mcp-config.json" => {
                                 ("mcpServers", Some("stdio"), Some(json!(["*"])))

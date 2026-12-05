@@ -3100,7 +3100,7 @@ Their plans read the objects and what the garbage collector takes with them (eve
 
 ### 6.6 MCP server and agents (D5)
 
-Twigo serves read-only tools to the agents a person already runs, such as Claude Code, Codex, Cursor, VS Code with Copilot, Gemini CLI and Zed, through `twigo mcp`, a mode of the app's own binary that pipes an agent's stdio to the running app ([decision](decisions/mcp.md)).
+Twigo serves read-only tools to the agents a person already runs, such as Claude Code, the Claude desktop app, Codex, Cursor, VS Code with Copilot, Gemini CLI and Zed, through `twigo mcp`, a mode of the app's own binary that pipes an agent's stdio to the running app ([decision](decisions/mcp.md)).
 Through Twigo an agent reads only what the person granted it and changes nothing, and none of its calls waits for the person (D15).
 The protocol lives in `twigo-mcp`, on rmcp 3.12.1, which no other crate takes (2.2), and what each tool reads is the core's `Agent` (`crates/twigo-core/src/agent.rs`).
 A change an agent proposes is a draft, which `diff` dry-runs with the person's credential and Twigo keeps, and which only the person applies.
@@ -3268,11 +3268,11 @@ Best effort:
 
 **Clients and grants.**
 
-- Connect an Agent…, in the palette and on the agents page, asks which agent and a name for it, makes a client and shows that agent's snippet with Copy: the command to run once for Claude Code, Codex and Gemini CLI, and the JSON to merge into `~/.cursor/mcp.json` for Cursor, into `~/.copilot/mcp-config.json` for VS Code with Copilot and the Copilot CLI, and into `~/.config/zed/settings.json` for Zed, each naming the binary by its absolute path (`twigo_mcp::snippets`).
+- Connect an Agent…, in the palette and on the agents page, asks which agent and a name for it, makes a client and shows that agent's snippet with Copy: the command to run once for Claude Code, Codex and Gemini CLI, and the JSON to merge into `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS or `~/.config/Claude/claude_desktop_config.json` on Linux for the Claude desktop app, into `~/.cursor/mcp.json` for Cursor, into `~/.copilot/mcp-config.json` for VS Code with Copilot and the Copilot CLI, and into `~/.config/zed/settings.json` for Zed, each naming the binary by its absolute path (`twigo_mcp::snippets`).
   That path must still be there each time the agent starts, long after Twigo quit (`twigo_mcp::launch_binary`).
   In an AppImage, whose binary runs in the mount `$APPDIR` names, the snippets name the AppImage's own file, `$APPIMAGE` ([runtime.c](https://github.com/AppImage/type2-runtime/blob/fedfad51/src/runtime/runtime.c#L1833-L1835)).
   On macOS a Twigo run from under `/Volumes`, where `hdiutil` mounts a disk image unless told otherwise, or through App Translocation, a mount at `<temp dir>/AppTranslocation/<uuid>/d/<app>` ([SecTranslocate.h](https://github.com/apple-oss-distributions/Security/blob/Security-61901.120.67/OSX/libsecurity_translocate/lib/SecTranslocate.h#L82)) that macOS unmounts and removes again ([SecTranslocate.cpp](https://github.com/apple-oss-distributions/Security/blob/Security-61901.120.67/OSX/libsecurity_translocate/lib/SecTranslocate.cpp#L129-L135)), makes no client and answers `mcp.binary-moves`, which says to move Twigo to the Applications folder first.
-  The snippets follow each agent's documentation and source as read on 2026-12-04; a test runs the launch command of Claude Code's against the development host, and no test runs an agent.
+  The snippets follow each agent's documentation and source as read on 2026-12-04, the Claude desktop app's file [as the MCP documentation names it](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/e1effa02221f6406a7ae04940df16801c9e16351/docs/docs/2026-07-28/develop/connect-local-servers.mdx#L84-L86) on 2026-12-05; a test runs the launch command of Claude Code's against the development host, and no test runs an agent.
 - A client is an id of 128 random bits, 32 hexadecimal digits, which its launch command carries and a grant is given to; the name the agent gives itself in the protocol decides nothing.
   Any program that runs as the person can present the id, so a grant holds against nothing that runs as them, which the dialog says.
 - A grant is a client's on one context: the namespaces it reads, all or a list, and whether it reads the pods' logs; `describe` and `events` read under it as any read does, and the reviews of the person's own access pass under any grant (6.4).
