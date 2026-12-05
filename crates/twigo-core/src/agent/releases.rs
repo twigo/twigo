@@ -107,9 +107,15 @@ impl Agent {
             .iter()
             .map(|scope| self.scoped(reach, &secrets, scope, Format::Metadata, &selectors))
             .collect::<Result<Vec<_>, IpcError>>()?;
+        let selectors = &selectors;
+        let listed: Vec<_> = scoped
+            .into_iter()
+            .map(|(path, clients)| async move { stored(&clients, &path, selectors).await })
+            .collect();
+        let mut listed = stream::iter(listed).buffered(AT_ONCE);
         let mut newest = BTreeMap::new();
-        for (path, clients) in &scoped {
-            for (namespace, name, revision) in stored(clients, path, &selectors).await? {
+        while let Some(listed) = listed.next().await {
+            for (namespace, name, revision) in listed? {
                 let key = (namespace, name.release);
                 let wanted = Newest {
                     secret: name.secret,

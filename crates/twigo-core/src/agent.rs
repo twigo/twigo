@@ -53,6 +53,8 @@ use crate::opening;
 
 /// The reviews of an `access` call that are under way at once.
 const REVIEWS: usize = 8;
+/// The scopes past a list's limit asked at once whether they hold an item.
+const PROBES: usize = 8;
 
 /// One MCP client's reads, in one session of its agent's: each call is a
 /// line of the audit log, and so is each call the MCP server refuses before
@@ -560,8 +562,10 @@ impl Agent {
 
     /// The first `listing.limit` items of its scopes, one after another, read
     /// in `format`; and whether items were left unread: once the limit is
-    /// met, each scope left is read for one item until one holds any.
-    async fn items<D: Decode>(
+    /// met, the scopes left are asked for one item each, [`PROBES`] at once,
+    /// until one in their order holds any. A probe only counts what its page
+    /// holds, with a decoder of its own.
+    async fn items<D: Decode + Default>(
         &self,
         listing: &Listing<'_>,
         format: Format,
@@ -575,23 +579,39 @@ impl Agent {
                 self.scoped(reach, resource, scope, format, listing.selectors)
             })
             .collect::<Result<Vec<_>, IpcError>>()?;
+        let selectors = listing.selectors;
+        let mut scoped = scoped.into_iter();
         let mut items = Vec::new();
-        for (path, clients) in &scoped {
+        for (path, clients) in scoped.by_ref() {
             let collection = Collection {
-                path,
+                path: &path,
                 format,
-                selectors: listing.selectors,
+                selectors,
             };
             let left = listing.limit - items.len();
-            let paged = once::paged(clients, &collection, decoder, left.max(1)).await?;
-            if left == 0 {
-                if !paged.items.is_empty() {
+            let paged = once::paged(&clients, &collection, decoder, left).await?;
+            items.extend(paged.items);
+            if items.len() == listing.limit {
+                if paged.cut {
                     return Ok((items, true));
                 }
-                continue;
+                break;
             }
-            items.extend(paged.items);
-            if items.len() == listing.limit && paged.cut {
+        }
+        let probes: Vec<_> = scoped
+            .map(|(path, clients)| async move {
+                let collection = Collection {
+                    path: &path,
+                    format,
+                    selectors,
+                };
+                let paged = once::paged(&clients, &collection, &mut D::default(), 1).await?;
+                Ok::<_, IpcError>(!paged.items.is_empty())
+            })
+            .collect();
+        let mut probes = futures::stream::iter(probes).buffered(PROBES);
+        while let Some(holds) = probes.next().await {
+            if holds? {
                 return Ok((items, true));
             }
         }
@@ -646,18 +666,22 @@ impl Agent {
 
     async fn described(&self, args: &DescribeArgs, noted: &mut Noted) -> Result<Value, IpcError> {
         let reach = self.reach(&args.context, noted).await?;
-        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
-            .await?
-            .resource;
-        if releases::are(&resource) {
-            return Err(releases::refused("describe"));
-        }
-        let scope = scope(&resource, args.namespace.as_deref())?;
-        let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
-        let (object, columns) = self
-            .read_object(&clients, &resource, &scope, &args.name, Format::Object)
+        let namespace = args.namespace.as_deref();
+        let One {
+            scope,
+            object: Object { meta, json, cells },
+            columns,
+            ..
+        } = self
+            .one(
+                &reach,
+                "describe",
+                &args.kind,
+                namespace,
+                &args.name,
+                Format::Object,
+            )
             .await?;
-        let Object { meta, json, cells } = object;
         let json = self
             .run(move || {
                 let mut json = parsed(json.get())?;
@@ -665,13 +689,14 @@ impl Agent {
                 Ok::<_, IpcError>(json)
             })
             .await?;
-        let events = match &meta.uid {
-            Some(uid) => Some(self.object_events(&reach.clients, &json, uid, &scope).await),
-            None => None,
+        let events = async {
+            match &meta.uid {
+                Some(uid) => Some(self.object_events(&reach.clients, &json, uid, &scope).await),
+                None => None,
+            }
         };
-        let facts = self
-            .facts(&reach.clients, twigo_describe::needs(&json))
-            .await;
+        let facts = self.facts(&reach.clients, twigo_describe::needs(&json));
+        let (events, facts) = futures::join!(events, facts);
         let header = reach.header;
         self.work(noted, move |masked| {
             let events = events.map_or_else(EventList::default, event_list);
@@ -708,15 +733,20 @@ impl Agent {
         let limit = limit(args.limit, MOST)?;
         let (scope, selector, narrow_with) = match (&args.kind, &args.name, &args.namespace) {
             (Some(kind), Some(name), namespace) => {
-                let served = kinds::resolve(&self.core, &reach.clients, kind).await?;
-                let resource = served.resource;
-                if releases::are(&resource) {
-                    return Err(releases::refused("events"));
-                }
-                let scope = scope(&resource, namespace.as_deref())?;
-                let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
-                let (object, _) = self
-                    .read_object(&clients, &resource, &scope, name, Format::Metadata)
+                let One {
+                    served,
+                    scope,
+                    object,
+                    ..
+                } = self
+                    .one(
+                        &reach,
+                        "events",
+                        kind,
+                        namespace.as_deref(),
+                        name,
+                        Format::Metadata,
+                    )
                     .await?;
                 let uid = object.meta.uid.ok_or_else(|| {
                     IpcError::new(
@@ -724,7 +754,7 @@ impl Agent {
                         "the server answered an object with no uid",
                     )
                 })?;
-                let (api_version, kind) = (api_version(&resource), served.kind);
+                let (api_version, kind) = (api_version(&served.resource), served.kind);
                 let selector = self
                     .run(move || {
                         let mut object = parsed(object.json.get())?;
@@ -1130,27 +1160,41 @@ impl Agent {
 }
 
 impl Agent {
-    /// One object, with the columns of the cells the server printed for it,
-    /// read in `format` as a list of its name, as kubectl's describe reads it.
-    async fn read_object(
+    /// The object `name` of `kind` in `namespace` as `tool` reads it: its
+    /// kind resolved and refused where it is the Helm releases, which `tool`
+    /// reads none of, and the object read in `format` with the clients for
+    /// it as a list of its name, as kubectl's describe reads it.
+    async fn one(
         &self,
-        clients: &Clients,
-        resource: &twigo_kinds::Resource,
-        scope: &Scope,
+        reach: &Reach,
+        tool: &str,
+        kind: &str,
+        namespace: Option<&str>,
         name: &str,
         format: Format,
-    ) -> Result<(Object, Arc<[Column]>), IpcError> {
+    ) -> Result<One, IpcError> {
+        let served = kinds::resolve(&self.core, &reach.clients, kind).await?;
+        if releases::are(&served.resource) {
+            return Err(releases::refused(tool));
+        }
+        let scope = scope(&served.resource, namespace)?;
+        let path = served.resource.path(&scope);
+        let clients = self.clients_for(reach, &served.resource, &path)?;
         let mut decoder = ObjectDecoder::new();
-        let path = resource.path(scope);
-        let read = once::named(clients, &path, format, name, &mut decoder, self).await?;
+        let read = once::named(&clients, &path, format, name, &mut decoder, self).await?;
         let object = read.ok_or_else(|| {
             IpcError::new(
                 ErrorCode::ServerNotFound,
-                format!("{} {name} not found", resource.name()),
+                format!("{} {name} not found", served.resource.name()),
             )
         })?;
         let columns = decoder.columns().cloned().unwrap_or_else(|| Arc::from([]));
-        Ok((object, columns))
+        Ok(One {
+            served,
+            scope,
+            object,
+            columns,
+        })
     }
 
     /// Every object of the collection at `path`, read once.
@@ -1184,14 +1228,14 @@ impl Agent {
         self.read_all(clients, &path, Some(selector)).await
     }
 
-    /// What each need of a describer reads, as the object page reads it.
+    /// What each need of a describer reads, as the object page reads it, all
+    /// at once.
     async fn facts(
         &self,
         clients: &Clients,
         needs: Vec<Need>,
     ) -> Vec<(Need, Result<Vec<Object>, IpcError>)> {
-        let mut facts = Vec::with_capacity(needs.len());
-        for need in needs {
+        let reads = needs.into_iter().map(|need| async move {
             let scope = need
                 .namespace
                 .clone()
@@ -1200,9 +1244,9 @@ impl Agent {
             let read = self
                 .read_all(clients, &path, need.field_selector.clone())
                 .await;
-            facts.push((need, read));
-        }
-        facts
+            (need, read)
+        });
+        futures::future::join_all(reads).await
     }
 }
 
@@ -1214,6 +1258,15 @@ impl Jobs for Agent {
             .expect("an agent works only once its client is connected");
         self.core.agent_work.run(client, job).await
     }
+}
+
+/// One object as [`Agent::one`] read it, with the columns of the cells the
+/// server printed for it.
+struct One {
+    served: kinds::Served,
+    scope: Scope,
+    object: Object,
+    columns: Arc<[Column]>,
 }
 
 /// What a `get` read: a Helm release as Twigo says it, or an object as the
