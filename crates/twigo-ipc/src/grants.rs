@@ -133,7 +133,8 @@ pub enum AgentEvent {
     Changed,
     /// The ask of the client `client` for `context` ended, so every page puts
     /// it away: the person answered it with Not now on a page, or gave its
-    /// grant, or forgot the client.
+    /// grant, or forgot the client, or the client's grant holds again, as the
+    /// context reaches the cluster it was given on once more.
     Dismissed { client: String, context: String },
     /// The agent of the client the person named `label` opened `opening`, an
     /// editor of `space`, the space of the context it read, which Twigo found

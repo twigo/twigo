@@ -1909,6 +1909,72 @@ async fn a_page_hears_a_change_of_the_contexts_which_can_move_a_granted_one() {
 }
 
 #[tokio::test]
+async fn an_ask_ends_once_its_context_moves_back_to_the_cluster_of_its_grant() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let window = windows.open("main");
+    let (send, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    core.follow_agents(&window, move |event| send.send(event).is_ok());
+    let mut heard = async |wanted: fn(&AgentEvent) -> bool| {
+        let found = async {
+            loop {
+                let event = heard.recv().await.unwrap();
+                if wanted(&event) {
+                    return event;
+                }
+            }
+        };
+        tokio::time::timeout(WAIT, found).await.unwrap()
+    };
+    let config = data.path().join("config");
+    let moved = async |kubeconfig: String, back: bool| {
+        std::fs::write(&config, kubeconfig).unwrap();
+        let read = async {
+            while (testing::digest(&core, "kind-a").await == digest) != back {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, read).await.unwrap();
+    };
+    let kubeconfig = cluster.kubeconfig();
+    moved(
+        kubeconfig.replace("fake.invalid", "elsewhere.invalid"),
+        false,
+    )
+    .await;
+
+    let refused = agent(&core, mine, 1)
+        .list(list("kind-a", "pods", &[]))
+        .await
+        .unwrap_err();
+    assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
+    heard(|event| matches!(event, AgentEvent::Asked { .. })).await;
+    moved(kubeconfig, true).await;
+
+    assert_eq!(
+        heard(|event| matches!(event, AgentEvent::Dismissed { .. })).await,
+        AgentEvent::Dismissed {
+            client: mine.to_string(),
+            context: "kind-a".to_owned(),
+        }
+    );
+    let later = windows.open("later");
+    let (send, mut told) = tokio::sync::mpsc::unbounded_channel();
+    core.follow_agents(&later, move |event| send.send(event).is_ok());
+    assert!(
+        told.try_recv().is_err(),
+        "a page that follows later hears no ask"
+    );
+}
+
+#[tokio::test]
 async fn a_page_hears_the_ask_of_a_grant_that_moved_and_each_use_a_call_noted() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

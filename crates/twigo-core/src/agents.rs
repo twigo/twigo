@@ -5,7 +5,7 @@
 //! that a page's list of them reads them again, and what an agent opens in
 //! Twigo's window.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -13,9 +13,11 @@ use jiff::Timestamp;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{AgentEvent, Opening, Space};
+use twigo_kube::client::ProxyEnv;
 use twigo_policy::{ClientId, ClusterDigest, Policy};
 
 use crate::catalog::Contexts;
+use crate::connections::Connections;
 use crate::windows::{Followers, Unfollow, WindowId};
 
 /// How long the pages hear no second ask of one client for one context.
@@ -43,7 +45,7 @@ struct Ask {
     at: i64,
     told: Instant,
     /// Whether it still waits for the person: until a grant of its client and
-    /// context, a Not now or the client forgotten.
+    /// context, a Not now, the client forgotten or its grant holding again.
     waits: bool,
 }
 
@@ -60,6 +62,15 @@ impl State {
             client: client.to_string(),
             context: context.to_owned(),
         });
+    }
+
+    /// The contexts of the asks that still wait for the person.
+    fn asked_for(&self) -> BTreeSet<String> {
+        self.asks
+            .iter()
+            .filter(|(_, ask)| ask.waits)
+            .map(|((_, context), _)| context.clone())
+            .collect()
     }
 
     /// The asks that still wait for the person, oldest first, each as the
@@ -95,11 +106,15 @@ impl Agents {
     /// Tells every page each change of the clients and their grants, a
     /// grant's last use included, that `grants` ticks at, and each change of
     /// the contexts, which can move a granted context to another cluster or
-    /// back, for as long as the policy and the catalog live.
+    /// back, for as long as the policy and the catalog live; and after each,
+    /// ends the asks that a grant answers again, by the cluster each context
+    /// reaches now, which `connections` and `env` say without connecting.
     pub(crate) async fn follow_changes(
         &self,
         mut grants: watch::Receiver<u64>,
         mut contexts: watch::Receiver<Option<Arc<Contexts>>>,
+        connections: &Connections,
+        env: &watch::Sender<Option<ProxyEnv>>,
     ) {
         loop {
             let changed = tokio::select! {
@@ -110,6 +125,44 @@ impl Agents {
                 return;
             }
             self.state().followers.tell_all(&AgentEvent::Changed);
+            let listed = contexts.borrow().clone();
+            let asked = self.state().asked_for();
+            let named = asked
+                .iter()
+                .filter_map(|context| listed.as_ref()?.find(context));
+            let env = env.borrow().clone();
+            let reached = connections.reached(named, env.as_ref()).await;
+            self.answered(&reached);
+        }
+    }
+
+    /// Ends each ask that still waits whose client's grant on its context was
+    /// given on the cluster `reached` says the context reaches: every page
+    /// puts it away, as at a grant, and no page that follows later hears it.
+    pub(crate) fn answered(&self, reached: &HashMap<String, Option<ClusterDigest>>) {
+        let mut state = self.state();
+        state.expire(Instant::now());
+        let holds = |client: ClientId, context: &str| {
+            let Some(&Some(cluster)) = reached.get(context) else {
+                return false;
+            };
+            let Ok(Some(held)) = self.policy.client(client) else {
+                return false;
+            };
+            held.contexts()
+                .get(context)
+                .is_some_and(|grant| grant.cluster() == cluster)
+        };
+        let mut ended = Vec::new();
+        state.asks.retain(|(client, context), ask| {
+            let ends = ask.waits && holds(*client, context);
+            if ends {
+                ended.push((*client, context.clone()));
+            }
+            !ends
+        });
+        for (client, context) in ended {
+            state.end(client, &context);
         }
     }
 

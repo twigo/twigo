@@ -1038,7 +1038,12 @@ impl Core {
         let contexts = self.catalog.subscribe();
         self.duty(&mut supervisor, "agent grants", move |core| {
             let (grants, contexts) = (grants.clone(), contexts.clone());
-            async move { core.agents.follow_changes(grants, contexts).await }
+            async move {
+                let (agents, env) = (&core.agents, &core.proxy_env);
+                agents
+                    .follow_changes(grants, contexts, &core.connections, env)
+                    .await
+            }
         });
         self.duty(&mut supervisor, "grant uses", move |core| {
             let uses = uses.clone();

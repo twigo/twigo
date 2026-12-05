@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -401,6 +402,61 @@ async fn an_ask_the_grants_answer_by_the_time_it_comes_is_not_kept() {
     core.agents
         .asked(client, "an agent", "kind-a", Some(elsewhere));
     assert_eq!(asks(&heard(&mut events)), pairs(&[(&id, "kind-a")]));
+}
+
+#[tokio::test]
+async fn an_ask_ends_once_its_grant_holds_on_the_cluster_its_context_reaches() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows) = TestCore::new(dir.path()).kubeconfig(TWO).start();
+    core.catalog.contexts().await;
+    let id = core.mcp_client_make("an agent").unwrap();
+    let client = client_id(&id).unwrap();
+    let elsewhere = ClusterDigest::of("elsewhere");
+    core.bus
+        .steward()
+        .give(client, "kind-a", elsewhere, Namespaces::All, false)
+        .unwrap();
+    let reached = cluster(&core, "kind-a").await;
+    let main = windows.open("main");
+    let mut events = follow(&core, &main);
+    core.agents
+        .asked(client, "an agent", "kind-a", Some(reached));
+    core.agents.asked(client, "an agent", "kind-b", None);
+    let both = pairs(&[(&id, "kind-a"), (&id, "kind-b")]);
+    assert_eq!(asks(&heard(&mut events)), both);
+    let dismissed = |events: Vec<AgentEvent>| {
+        events
+            .into_iter()
+            .filter(|event| matches!(event, AgentEvent::Dismissed { .. }))
+            .collect::<Vec<_>>()
+    };
+
+    for reached in [
+        HashMap::from([("kind-a".to_owned(), Some(reached))]),
+        HashMap::from([("kind-a".to_owned(), None)]),
+        HashMap::from([("kind-b".to_owned(), Some(elsewhere))]),
+    ] {
+        core.agents.answered(&reached);
+    }
+    assert_eq!(dismissed(heard(&mut events)), []);
+    let side = windows.open("side");
+    assert_eq!(asks(&heard(&mut follow(&core, &side))), both);
+    core.agents.answered(&HashMap::from([
+        ("kind-a".to_owned(), Some(elsewhere)),
+        ("kind-b".to_owned(), Some(elsewhere)),
+    ]));
+    assert_eq!(
+        dismissed(heard(&mut events)),
+        [AgentEvent::Dismissed {
+            client: id.clone(),
+            context: "kind-a".to_owned(),
+        }]
+    );
+    let later = windows.open("later");
+    assert_eq!(
+        asks(&heard(&mut follow(&core, &later))),
+        pairs(&[(&id, "kind-b")])
+    );
 }
 
 /// The asks among `events`, by client and context, sorted.
