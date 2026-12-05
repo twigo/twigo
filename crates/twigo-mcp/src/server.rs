@@ -1,17 +1,20 @@
 //! The MCP server: each connection of an agent is an rmcp service over its
 //! stream, whose calls read through the core's `Agent` of that client.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rmcp::ErrorData as McpError;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ListToolsResult,
-    PaginatedRequestParams, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ClientNotification, ClientRequest,
+    JsonObject, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerConfig,
+    ServerResult,
 };
-use rmcp::service::{RequestContext, RoleServer};
-use rmcp::{ServerHandler, ServiceExt};
+use rmcp::service::{NotificationContext, RequestContext, RoleServer};
+use rmcp::{ServerHandler, Service, ServiceExt};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::sync::CancellationToken;
@@ -124,14 +127,14 @@ impl Server {
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
         let client = client.parse::<ClientId>().ok();
-        let handler = Handler {
+        let handler = Audited(Handler {
             server: Arc::clone(self),
             client,
             agent: match client {
                 Some(id) => self.core.agent(id, session),
                 None => self.core.stranger(session),
             },
-        };
+        });
         tracing::debug!(session, "an MCP connection opened");
         let served = self
             .connections
@@ -154,6 +157,82 @@ impl Server {
             Err(_) => {}
         }
     }
+}
+
+/// Set by `Handler::call_tool` on its request's extensions, to tell whether
+/// the call got as far as the handler.
+#[derive(Clone, Default)]
+struct Reached(Arc<AtomicBool>);
+
+/// A connection's service: the handler, and the audit line of each call that
+/// rmcp refuses before the handler is called, as it does where the call's
+/// protocol metadata is missing or names a version the server does not serve.
+struct Audited(Handler);
+
+impl Service<RoleServer> for Audited {
+    async fn handle_request(
+        &self,
+        request: ClientRequest,
+        mut context: RequestContext<RoleServer>,
+    ) -> Result<ServerResult, McpError> {
+        let Some((tool, named)) = called(&request) else {
+            return Service::handle_request(&self.0, request, context).await;
+        };
+        let reached = Reached::default();
+        context.extensions.insert(reached.clone());
+        let answered = Service::handle_request(&self.0, request, context).await;
+        if answered.is_err() && !reached.0.load(Ordering::Relaxed) {
+            self.0
+                .agent
+                .refused(&tool, named.as_deref(), ErrorCode::McpInvalidArgument);
+        }
+        answered
+    }
+
+    async fn handle_notification(
+        &self,
+        notification: ClientNotification,
+        context: NotificationContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        Service::handle_notification(&self.0, notification, context).await
+    }
+
+    fn get_info(&self) -> ServerConfig {
+        Service::get_info(&self.0)
+    }
+
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
+        Service::supported_protocol_versions(&self.0)
+    }
+}
+
+/// The tool and the context that a `tools/call` names, as far as its text
+/// goes: rmcp takes one whose params fit no call for a custom request.
+fn called(request: &ClientRequest) -> Option<(String, Option<String>)> {
+    let (tool, arguments) = match request {
+        ClientRequest::CallToolRequest(call) => {
+            (call.params.name.to_string(), call.params.arguments.as_ref())
+        }
+        ClientRequest::CustomRequest(custom) if custom.method == "tools/call" => {
+            let params = custom.params.as_ref().and_then(Value::as_object);
+            (
+                params
+                    .and_then(|params| params.get("name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                params
+                    .and_then(|params| params.get("arguments"))
+                    .and_then(Value::as_object),
+            )
+        }
+        _ => return None,
+    };
+    Some((tool, named_context(arguments).map(str::to_owned)))
+}
+
+fn named_context(arguments: Option<&JsonObject>) -> Option<&str> {
+    arguments?.get("context").and_then(Value::as_str)
 }
 
 struct Handler {
@@ -180,8 +259,11 @@ impl ServerHandler for Handler {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        if let Some(Reached(reached)) = context.extensions.get::<Reached>() {
+            reached.store(true, Ordering::Relaxed);
+        }
         let arguments = request.arguments.unwrap_or_default();
-        let context_name = arguments.get("context").and_then(Value::as_str);
+        let context_name = named_context(Some(&arguments));
         let entry = tools::named(&request.name).inspect_err(|_| {
             self.agent
                 .refused(&request.name, context_name, ErrorCode::McpInvalidArgument);

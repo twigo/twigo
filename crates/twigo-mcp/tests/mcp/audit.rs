@@ -1,5 +1,8 @@
 use futures::future::join_all;
-use rmcp::model::{CallToolRequest, CallToolRequestParams, ClientRequest};
+use rmcp::model::{
+    CallToolRequest, CallToolRequestParams, ClientRequest, CustomRequest, ProtocolVersion,
+    RequestMetaObject,
+};
 use rmcp::service::PeerRequestOptions;
 use serde_json::{Value, json};
 use twigo_ipc::Namespaces;
@@ -70,6 +73,45 @@ async fn each_call_the_server_refuses_before_the_core_is_a_line_of_the_audit_log
     assert!(
         lines.iter().all(|line| line["session"].is_u64()),
         "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_call_rmcp_refuses_before_the_tool_is_reached_is_a_line_of_the_audit_log_as_any_other() {
+    let world = World::new().await;
+    let client = world.client("odd", Namespaces::All);
+    let agent = world.connect(&client.to_string()).await;
+
+    let mut meta = RequestMetaObject::default();
+    meta.set_protocol_version(ProtocolVersion::V_2026_07_28);
+    let Value::Object(read) = json!({"context": "kind-a", "kind": "pods"}) else {
+        panic!("arguments are an object");
+    };
+    let mut params = CallToolRequestParams::new("list").with_arguments(read);
+    params.meta = Some(meta);
+    agent.call_tool(params).await.unwrap_err();
+    let shapeless = CustomRequest::new("tools/call", Some(json!({"arguments": 5})));
+    agent
+        .peer()
+        .send_request(ClientRequest::CustomRequest(shapeless))
+        .await
+        .unwrap_err();
+    call(&agent, "contexts", json!({})).await;
+
+    assert_eq!(
+        outcomes(&world.audited(client)),
+        [
+            json!([
+                client,
+                "odd",
+                "list",
+                "failed",
+                "mcp.invalid-argument",
+                "kind-a"
+            ]),
+            json!([client, "odd", "", "failed", "mcp.invalid-argument", null]),
+            json!([client, "odd", "contexts", "answered", null, null]),
+        ]
     );
 }
 
