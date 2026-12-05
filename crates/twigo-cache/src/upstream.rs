@@ -570,9 +570,14 @@ where
     async fn paginate(&mut self, clients: &Arc<Clients>, mut listing: Listing<D::Item>) -> Outcome {
         let mut token: Option<Box<str>> = None;
         let from = loop {
-            let mut request = request::list(&self.collection(), LIMIT, token.as_deref());
-            request.extensions_mut().insert(self.list_waiting.clone());
-            let (body, received) = match fetch(clients, request, &self.env.clock).await {
+            let listed = match request::list(&self.collection(), LIMIT, token.as_deref()) {
+                Ok(mut request) => {
+                    request.extensions_mut().insert(self.list_waiting.clone());
+                    fetch(clients, request, &self.env.clock).await
+                }
+                Err(error) => Err(kube::Error::HttpError(error)),
+            };
+            let (body, received) = match listed {
                 Ok(page) => page,
                 Err(error) => {
                     return Outcome::Failed {
@@ -630,7 +635,18 @@ where
             Some(_) => WatchFrom::InitialEvents,
             None => WatchFrom::ResourceVersion(&from),
         };
-        let mut request = request::watch(&self.collection(), start, TIMEOUT_SECONDS);
+        let mut request = match request::watch(&self.collection(), start, TIMEOUT_SECONDS) {
+            Ok(request) => request,
+            Err(error) => {
+                let next = again(&from, &listing);
+                let error = kube::Error::HttpError(error);
+                return Outcome::Failed {
+                    error,
+                    verb: "watch",
+                    next,
+                };
+            }
+        };
         request.extensions_mut().insert(self.watch_waiting.clone());
         let (parts, body) = tokio::select! {
             opened = open(clients, request) => match opened {
@@ -936,7 +952,8 @@ pub(crate) async fn pages<D: Decode>(
     loop {
         let left = most.saturating_sub(items.len()).max(1);
         let limit = u32::try_from(left).unwrap_or(LIMIT).min(LIMIT);
-        let request = request::list(collection, limit, token.as_deref());
+        let request = request::list(collection, limit, token.as_deref())
+            .map_err(|error| Unread::Request(kube::Error::HttpError(error)))?;
         let (body, received) = fetch(clients, request, clock)
             .await
             .map_err(Unread::Request)?;

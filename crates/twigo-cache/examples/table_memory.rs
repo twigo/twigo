@@ -35,11 +35,9 @@ async fn main() {
     let mut token: Option<Box<str>> = None;
     loop {
         let body = client
-            .request_text(request::list(
-                &Collection::table(&collection),
-                PAGE,
-                token.as_deref(),
-            ))
+            .request_text(
+                request::list(&Collection::table(&collection), PAGE, token.as_deref()).unwrap(),
+            )
             .await
             .unwrap();
         token = TableDecoder::new("pods")

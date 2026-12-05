@@ -339,7 +339,8 @@ async fn list<D: Decode>(
     let mut items = Vec::new();
     let mut token: Option<Box<str>> = None;
     loop {
-        let request = request::list(collection, PAGE, token.as_deref());
+        let request = request::list(collection, PAGE, token.as_deref())
+            .map_err(|error| errors::request(&kube::Error::HttpError(error)))?;
         let body = clients
             .api
             .request_text(request)

@@ -137,7 +137,7 @@ async fn pods_list_and_watch() {
     let path = format!("/api/v1/namespaces/{ns}/pods");
 
     let body = client
-        .request_text(request::list(&Collection::table(&path), 500, None))
+        .request_text(request::list(&Collection::table(&path), 500, None).unwrap())
         .await
         .unwrap();
     assert!(body.contains("\"managedFields\""));
@@ -162,7 +162,8 @@ async fn pods_list_and_watch() {
             &Collection::table(&path),
             WatchFrom::ResourceVersion(&page.resource_version),
             60,
-        ),
+        )
+        .unwrap(),
     )
     .await;
     label(&pods, "p1", "once").await;
@@ -208,7 +209,8 @@ async fn pods_list_and_watch() {
             &Collection::table(&path),
             WatchFrom::ResourceVersion(&last_version),
             60,
-        ),
+        )
+        .unwrap(),
     )
     .await;
     label(&pods, "p1", "twice").await;
@@ -234,7 +236,7 @@ async fn streaming_lists_depend_on_the_release() {
     create_pod(&pods, "p1").await;
     let path = format!("/api/v1/namespaces/{ns}/pods");
 
-    let request = request::watch(&Collection::table(&path), WatchFrom::InitialEvents, 60);
+    let request = request::watch(&Collection::table(&path), WatchFrom::InitialEvents, 60).unwrap();
     if minor == 33 {
         let Err(kube::Error::Api(status)) = client.request_stream(request).await else {
             panic!("1.33 ships WatchList off and must reject a streaming list");
@@ -278,7 +280,7 @@ async fn streaming_lists_depend_on_the_release() {
 
     let empty = namespace(&client, "stream-empty").await;
     let path = format!("/api/v1/namespaces/{empty}/pods");
-    let request = request::watch(&Collection::table(&path), WatchFrom::InitialEvents, 60);
+    let request = request::watch(&Collection::table(&path), WatchFrom::InitialEvents, 60).unwrap();
     let (gzipped, mut watch) = asking_gzip(&client, request).await;
     assert_eq!(
         gzipped,
@@ -309,7 +311,7 @@ async fn a_page_over_128_kib_comes_gzipped_and_decodes_to_its_rows() {
         create_pod(&pods, &format!("p{index:03}")).await;
     }
     let path = format!("/api/v1/namespaces/{ns}/pods");
-    let mut request = request::list(&Collection::table(&path), 500, None);
+    let mut request = request::list(&Collection::table(&path), 500, None).unwrap();
     request
         .headers_mut()
         .insert(ACCEPT_ENCODING, encoding::GZIP);
@@ -426,7 +428,7 @@ async fn crd_printer_columns() {
 
     let path = format!("/apis/test.twigo.io/v1/namespaces/{ns}/widgets");
     let body = client
-        .request_text(request::list(&Collection::table(&path), 500, None))
+        .request_text(request::list(&Collection::table(&path), 500, None).unwrap())
         .await
         .unwrap();
     let mut decoder = TableDecoder::new("widgets.test.twigo.io");

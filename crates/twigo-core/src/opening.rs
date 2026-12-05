@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use http::Method;
+use http::Request;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use twigo_ipc::mcp::Health;
 use twigo_ipc::{Gvr, IpcError};
@@ -157,7 +157,6 @@ impl Target {
     /// What its editor reads, each as the request an agent's read would
     /// send; refused where a name can be no part of a request's path.
     pub(crate) fn reads(&self) -> Result<Vec<Attributes>, IpcError> {
-        let get = |path: String| Attributes::request(Method::GET, &path);
         Ok(match self {
             Target::Object {
                 gvr,
@@ -165,7 +164,7 @@ impl Target {
                 name,
             } => {
                 let resource = Resource::new(gvr.clone(), namespace.is_some());
-                vec![get(resource.object_path(namespace.as_deref(), name)?)]
+                vec![read_of(&resource.object_path(namespace.as_deref(), name)?)?]
             }
             Target::List { gvr, filters } => tables(gvr, filters)?,
             Target::Logs {
@@ -175,17 +174,17 @@ impl Target {
             } => {
                 let object = Resource::new(gvr.clone(), true).object_path(Some(namespace), name)?;
                 let logs = if gvr.group.is_empty() && gvr.resource == "pods" {
-                    get(format!("{object}/log"))
+                    read_of(&format!("{object}/log"))?
                 } else {
                     Attributes::action("get", "pods", Some("log"), Some(namespace), None)
                 };
-                vec![get(object), logs]
+                vec![read_of(&object)?, logs]
             }
             Target::Helm {
                 namespace, name, ..
             } => {
                 let resource = Resource::new(releases(), true);
-                vec![get(resource.object_path(Some(namespace), name)?)]
+                vec![read_of(&resource.object_path(Some(namespace), name)?)?]
             }
             Target::HelmList(filters) => tables(&releases(), filters)?,
         })
@@ -209,10 +208,19 @@ fn tables(gvr: &Gvr, filters: &Filters) -> Result<Vec<Attributes>, IpcError> {
             })
             .collect::<Result<_, IpcError>>()?
     };
-    Ok(scopes
+    scopes
         .iter()
-        .map(|scope| Attributes::request(Method::GET, &resource.path(scope)))
-        .collect())
+        .map(|scope| read_of(&resource.path(scope)))
+        .collect()
+}
+
+/// A `get` of `path`, as the gate weighs it; refused, as `internal.request`,
+/// where `path` is longer than a URI holds.
+pub(crate) fn read_of(path: &str) -> Result<Attributes, IpcError> {
+    Request::get(path)
+        .body(())
+        .map(|request| Attributes::of(&request))
+        .map_err(|error| twigo_kube::errors::request(&kube::Error::HttpError(error)))
 }
 
 impl Filters {

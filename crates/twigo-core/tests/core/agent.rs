@@ -3020,6 +3020,93 @@ async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
 }
 
 #[tokio::test]
+async fn text_past_a_uri_s_limit_answers_an_invalid_argument_and_sends_nothing() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, true)
+        .unwrap();
+    cluster.pod("a", "p");
+    let agent = core.agent(mine, 1);
+    let long = "a".repeat(70_000);
+    cluster.sent();
+
+    let answers = [
+        agent.get(get("pods", Some("a"), &long, &[])).await.err(),
+        agent.get(get("pods", Some(&long), "p", &[])).await.err(),
+        agent.get(get("secrets", Some("a"), &long, &[])).await.err(),
+        agent.list(list("kind-a", "pods", &[&long])).await.err(),
+        agent
+            .list(ListArgs {
+                label_selector: Some(long.clone()),
+                ..list("kind-a", "pods", &["a"])
+            })
+            .await
+            .err(),
+        agent
+            .list(ListArgs {
+                field_selector: Some(long.clone()),
+                ..list("kind-a", "pods", &["a"])
+            })
+            .await
+            .err(),
+        agent
+            .describe(describe("pods", Some("a"), &long))
+            .await
+            .err(),
+        agent
+            .events(events(Some(("pods", &long)), Some("a"), None))
+            .await
+            .err(),
+        agent.logs(logs("pods", &long, None)).await.err(),
+        agent
+            .open(OpenArgs {
+                name: Some(long.clone()),
+                ..open_pod()
+            })
+            .await
+            .err(),
+        agent
+            .open(OpenArgs {
+                view: OpenView::List,
+                namespace: None,
+                name: None,
+                namespaces: [long.clone()].into(),
+                ..open_pod()
+            })
+            .await
+            .err(),
+    ];
+    let codes: Vec<Option<ErrorCode>> = answers
+        .iter()
+        .map(|answer| answer.as_ref().map(|error| error.code))
+        .collect();
+    assert_eq!(codes, [Some(ErrorCode::McpInvalidArgument); 11]);
+    let sent = cluster.sent();
+    assert!(
+        sent.iter().all(|request| !request.contains(&long)),
+        "{} requests",
+        sent.len()
+    );
+    agent.get(get("pods", Some("a"), "p", &[])).await.unwrap();
+
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let codes: Vec<Value> = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .map(|line| line["code"].clone())
+        .collect();
+    let mut expected = vec![json!("mcp.invalid-argument"); 11];
+    expected.push(Value::Null);
+    assert_eq!(codes, expected);
+}
+
+#[tokio::test]
 async fn a_call_dropped_before_it_ends_is_audited_as_cancelled() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

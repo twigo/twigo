@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
-use http::{Method, Request};
+use http::Request;
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -41,11 +41,11 @@ use twigo_ipc::{
 use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
 use twigo_panic::contain;
-use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
+use twigo_policy::{ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 
 use crate::objects;
-use crate::opening::{Filters, Target};
+use crate::opening::{self, Filters, Target};
 use crate::{Core, connections};
 
 /// The reviews of an `access` call that are under way at once.
@@ -145,6 +145,15 @@ fn signing_in<T>(context: &str, answered: Result<T, IpcError>) -> Result<T, IpcE
         }
         _ => error,
     })
+}
+
+/// A request that Twigo could not build of what an agent sent, such as a
+/// name past a URI's limit, as the agent's mistake.
+fn argued(error: IpcError) -> IpcError {
+    match error.code {
+        ErrorCode::InternalRequest => IpcError::new(ErrorCode::McpInvalidArgument, error.message),
+        _ => error,
+    }
 }
 
 impl Agent {
@@ -321,8 +330,9 @@ impl Agent {
 
     /// Runs a call and records its audit line, with the `items` it answers:
     /// the context named in what it answers where it would wait for the
-    /// person to sign in, `internal.panic` where it panicked, and a line that
-    /// says it was cancelled where its future is dropped before it ends.
+    /// person to sign in, `mcp.invalid-argument` where it could not form a
+    /// request, `internal.panic` where it panicked, and a line that says it
+    /// was cancelled where its future is dropped before it ends.
     async fn call<T>(
         &self,
         tool: &str,
@@ -341,7 +351,8 @@ impl Agent {
         };
         let answered = contain("agent call", run(&mut line.noted))
             .await
-            .unwrap_or_else(|_| Err(IpcError::panicked("this call")));
+            .unwrap_or_else(|_| Err(IpcError::panicked("this call")))
+            .map_err(argued);
         let answered = match context {
             Some(context) => signing_in(context, answered),
             None => answered,
@@ -576,13 +587,11 @@ impl Agent {
                     .await?
             }
             _ => {
-                let path = resource
-                    .object_path(args.namespace.as_deref(), &args.name)
-                    .map_err(|error| invalid(error.message))?;
+                let path = resource.object_path(args.namespace.as_deref(), &args.name)?;
                 let clients = self.clients_for(&reach, &resource, &path)?;
                 let request = Request::get(path)
                     .body(Vec::new())
-                    .expect("a path that parsed builds a request");
+                    .map_err(|error| twigo_kube::errors::request(&kube::Error::HttpError(error)))?;
                 let object: Value = clients
                     .api
                     .request(request)
@@ -1000,7 +1009,7 @@ impl Agent {
         if !secrets(resource) {
             return Ok(Cow::Borrowed(&reach.clients));
         }
-        let read = Attributes::request(Method::GET, path);
+        let read = opening::read_of(path)?;
         if !reach.grant.covers(&read) {
             let context = &reach.header.context;
             let access = self.core.policy.access(context);

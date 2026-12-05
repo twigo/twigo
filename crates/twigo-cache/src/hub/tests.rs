@@ -1594,7 +1594,7 @@ fn names_stay_in_their_segment() {
     let path = pods().path(&Scope::Namespace("a?c<d".to_owned()));
     assert_eq!(path, "/api/v1/namespaces/a%3Fc%3Cd/pods");
     let collection = crate::request::Collection::table(&path);
-    let request = crate::request::list(&collection, 1, None);
+    let request = crate::request::list(&collection, 1, None).unwrap();
     assert_eq!(request.uri().path(), path);
     let crd = Resource {
         group: "test.twigo.io".to_owned(),
