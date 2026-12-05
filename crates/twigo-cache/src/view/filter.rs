@@ -27,7 +27,7 @@ const DFA: usize = 512 << 10;
 const NFA: usize = 128 << 10;
 
 /// The most bytes the determinizer holds besides the DFA as it builds one.
-const DETERMINIZE: usize = 256 << 10;
+const DETERMINIZE: usize = 128 << 10;
 
 /// The most bytes of a [`DfaFilter`]'s DFA.
 const DENSE: usize = 1 << 20;
@@ -165,7 +165,13 @@ fn dfa(pattern: &str) -> Result<dense::DFA<Vec<u32>>, IpcError> {
         .configure(
             thompson::Config::new()
                 .nfa_size_limit(Some(NFA))
-                .which_captures(thompson::WhichCaptures::None),
+                .which_captures(thompson::WhichCaptures::None)
+                // In UTF-8 mode a search that finds an empty match inside a
+                // character searches again from the next byte, which costs the
+                // square of a line's length where those are its only matches
+                // (regex-automata 0.4.19, `util/empty.rs`); without it such a
+                // match keeps the line, where the window's regex skips it.
+                .utf8(false),
         )
         .build_from_hir(&hir)
         .map_err(|error| match error.size_limit() {
@@ -398,10 +404,16 @@ mod tests {
     }
 
     #[test]
+    fn a_dfa_filter_s_empty_match_inside_a_character_keeps_its_line() {
+        let filter = dfa(r"/(?-u:\b{start-half}\b{end-half})/").unwrap().unwrap();
+        assert!(filter.keeps("xéx"));
+    }
+
+    #[test]
     fn a_dfa_filter_past_a_bound_of_its_build_is_refused() {
         for text in [
             "/^[a-z]{1000}/",
-            "/(?:a?){400}#/",
+            "/(?:a?){300}#/",
             r"/(?-i:[!#%')+\-/13579;=?ACEGIKMOQSUWY\[\]_acegikmoqsuwy{}]?){60}\w/",
             r"/(?-i:[\x00-\x7f]?){1817}[\x{E000}-\x{F8FF}]/",
             r"/(?-i:[a-z0-9.:\/-]*[a-m][a-z0-9.:\/-]{8}[\x{E000}-\x{F8FF}]|(?:[\x00-\x7f]?){1809}[\x{E000}-\x{F8FF}])/",
@@ -416,7 +428,7 @@ mod tests {
                 "from ops at example",
             ),
             (
-                r"/(?-i:[\x00-\x7f]?){300}[\x{E000}-\x{F8FF}]/",
+                r"/(?-i:[\x00-\x7f]?){200}[\x{E000}-\x{F8FF}]/",
                 "level=info \u{E000}",
                 "level=info",
             ),
