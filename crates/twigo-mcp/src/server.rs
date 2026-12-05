@@ -6,14 +6,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::ErrorData as McpError;
-use rmcp::ServerHandler;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ListToolsResult,
     PaginatedRequestParams, ServerConfig,
 };
 use rmcp::service::{RequestContext, RoleServer};
+use rmcp::{ServerHandler, ServiceExt};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 use twigo_core::{Agent, Core};
 use twigo_ipc::{ErrorCode, IpcError};
 use twigo_log::Repeats;
@@ -32,6 +34,8 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 pub struct Server {
     core: Arc<Core>,
     limits: Limits,
+    ending: CancellationToken,
+    connections: TaskTracker,
 }
 
 impl Server {
@@ -39,7 +43,19 @@ impl Server {
         Arc::new(Self {
             core,
             limits: Limits::default(),
+            ending: CancellationToken::new(),
+            connections: TaskTracker::new(),
         })
+    }
+
+    /// Ends every connection and returns once each has: a call under way is
+    /// cancelled, so its line of the audit log is written, which nothing else
+    /// does where the process ends without dropping the runtime's tasks, as
+    /// the app's does.
+    pub async fn end(&self) {
+        self.ending.cancel();
+        self.connections.close();
+        self.connections.wait().await;
     }
 
     /// Serves the socket at `path` for the life of the process, as a duty of
@@ -117,13 +133,18 @@ impl Server {
             },
         };
         tracing::debug!(session, "an MCP connection opened");
-        let served = contain("mcp connection", async {
-            match rmcp::serve_server(handler, stream).await {
-                Ok(running) => Some(running.waiting().await),
-                Err(_) => None,
-            }
-        })
-        .await;
+        let served = self
+            .connections
+            .track_future(contain("mcp connection", async {
+                match handler
+                    .serve_with_ct(stream, self.ending.child_token())
+                    .await
+                {
+                    Ok(running) => Some(running.waiting().await),
+                    Err(_) => None,
+                }
+            }))
+            .await;
         match served {
             Ok(Some(Ok(_))) => tracing::debug!(session, "an MCP connection ended"),
             Ok(Some(Err(_))) => {

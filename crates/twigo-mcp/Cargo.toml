@@ -26,6 +26,7 @@ libc.workspace = true
 nix.workspace = true
 rmcp.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
 tracing.workspace = true
 twigo-core.workspace = true
 twigo-log.workspace = true

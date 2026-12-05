@@ -2,6 +2,7 @@ use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 use twigo_ipc::Namespaces;
 
+use crate::pipe::bounded;
 use crate::world::{World, call, data, refusal, text, until};
 
 const CAP: usize = 40_000;
@@ -125,4 +126,33 @@ async fn a_call_the_agent_cancels_stops_reading_the_cluster() {
         (lines.len(), &lines[0]["tool"], &lines[0]["outcome"]),
         (1, &json!("logs"), &json!("cancelled"))
     );
+}
+
+#[tokio::test]
+async fn ending_the_server_writes_the_audit_line_of_a_call_under_way_before_it_returns() {
+    let world = World::new().await;
+    world.pod();
+    let reader = world.client_reading("reader", Namespaces::All, true);
+    let agent = world.connect(&reader.to_string()).await;
+    world.stall.hold();
+
+    let Value::Object(arguments) = arguments() else {
+        panic!("arguments are an object");
+    };
+    let peer = agent.peer().clone();
+    let asked = tokio::spawn(async move {
+        peer.call_tool(CallToolRequestParams::new("logs").with_arguments(arguments))
+            .await
+    });
+    until("the read began", || world.stall.began() == 1).await;
+
+    bounded(world.server.end()).await;
+
+    let lines = world.audited(reader);
+    assert_eq!(
+        (lines.len(), &lines[0]["tool"], &lines[0]["outcome"]),
+        (1, &json!("logs"), &json!("cancelled"))
+    );
+    assert_eq!(world.stall.dropped(), 1);
+    assert!(bounded(asked).await.unwrap().is_err());
 }

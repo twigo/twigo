@@ -54,7 +54,16 @@ struct App {
 /// which the exit ends before the sessions.
 struct Duties {
     core: JoinHandle<()>,
-    mcp: Option<JoinHandle<()>>,
+    #[cfg(unix)]
+    mcp: Option<Mcp>,
+}
+
+/// The MCP socket's duty and the server it runs, whose connections the exit
+/// ends.
+#[cfg(unix)]
+struct Mcp {
+    server: Arc<twigo_mcp::Server>,
+    duty: JoinHandle<()>,
 }
 
 fn explicit_kubeconfig() -> Option<PathBuf> {
@@ -68,7 +77,7 @@ fn explicit_kubeconfig() -> Option<PathBuf> {
 /// Starts the MCP server on its socket. Where the socket has no place, or
 /// cannot be served, the app goes on without it.
 #[cfg(unix)]
-fn serve_mcp(identifier: &str, core: &Arc<Core>) -> Option<JoinHandle<()>> {
+fn serve_mcp(identifier: &str, core: &Arc<Core>) -> Option<Mcp> {
     let path = match twigo_mcp::endpoint(identifier, explicit_mcp_socket()) {
         Ok(path) => path,
         Err(error) => {
@@ -76,13 +85,13 @@ fn serve_mcp(identifier: &str, core: &Arc<Core>) -> Option<JoinHandle<()>> {
             return None;
         }
     };
+    let server = twigo_mcp::Server::new(Arc::clone(core));
     #[expect(
         clippy::disallowed_methods,
-        reason = "the duty of the MCP socket: `Server::run` supervises it, a panic starts it again and past the limit the log says no agent connects; the exit aborts it"
+        reason = "the duty of the MCP socket: `Server::run` supervises it, a panic starts it again and past the limit the log says no agent connects; the exit aborts it and ends its connections"
     )]
-    Some(tauri::async_runtime::spawn(
-        twigo_mcp::Server::new(Arc::clone(core)).run(path),
-    ))
+    let duty = tauri::async_runtime::spawn(Arc::clone(&server).run(path));
+    Some(Mcp { server, duty })
 }
 
 #[cfg(unix)]
@@ -210,8 +219,6 @@ fn main() {
                     core: duties,
                     #[cfg(unix)]
                     mcp: serve_mcp(&app.config().identifier, &core),
-                    #[cfg(not(unix))]
-                    mcp: None,
                 });
                 Ok(())
             }
@@ -248,10 +255,12 @@ fn main() {
         RunEvent::Exit => {
             fatal.ending();
             let duties = app.state::<Duties>();
-            duties.core.abort();
+            #[cfg(unix)]
             if let Some(mcp) = &duties.mcp {
-                mcp.abort();
+                mcp.duty.abort();
+                tauri::async_runtime::block_on(mcp.server.end());
             }
+            duties.core.abort();
             let state = app.state::<App>();
             // On its own, so that a poisoned lock here leaves the flush to
             // run, for the restart a fatal path asked for too.

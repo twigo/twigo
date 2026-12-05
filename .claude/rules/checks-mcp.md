@@ -14,7 +14,7 @@ paths:
   Its modules but the client's id, the launch binary, the socket's place and the snippets, and its whole test binary, are Unix only, so `cargo check -p twigo-mcp --target x86_64-pc-windows-msvc` is what shows that the rest builds on Windows.
 - The core's reads for an agent, the canary among them: `cargo test -p twigo-core --test core agent::`.
 - The tests that need a binary are the development host's: `cargo test -p twigo-devhost --features inject --test devhost binary::` serves MCP from the built host, runs the launch command of the Claude Code snippet it gives, and has it go on without MCP where its socket cannot be served ([twigo-devhost](checks-devhost.md)).
-  The app's own `serve_mcp` (`apps/desktop/src-tauri/src/main.rs`) has no test.
+  The app's own `serve_mcp` and the `Exit` event's `Server::end` (`apps/desktop/src-tauri/src/main.rs`) have no test; `ending_the_server_writes_the_audit_line_of_a_call_under_way_before_it_returns` holds `Server::end` itself.
 
 ## Gotchas
 
