@@ -12,7 +12,13 @@ afterEach(() => {
 const CLAUDE = client("a1", "Claude Code", { made: 2_000 });
 const CURSOR = client("b2", "Cursor", { made: 1_000 });
 
-async function watching(fake: FakeBackend = createFake()) {
+function knowing() {
+  const fake = createFake();
+  fake.reply("mcp_clients", [CLAUDE, CURSOR]);
+  return fake;
+}
+
+async function watching(fake: FakeBackend = knowing()) {
   const report = vi.fn();
   const agents = new Agents(fake, { run: vi.fn() }, report, vi.fn());
   await act(() => agents.watch());
@@ -302,6 +308,45 @@ test("an ask told while the clients are read again is weighed by what that read 
     await Promise.resolve();
   });
   expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
+});
+
+test("an ask is kept only for a client the page knows, by the read under way when it is told", async () => {
+  const { agents, fake } = await watching();
+  ask(fake, { client: "z9", label: "Zed" });
+  expect(agents.asks).toEqual([]);
+  const read = fake.hold("mcp_clients");
+  act(() => {
+    fake.stream("agents_watch").push({ event: "changed" });
+  });
+  ask(fake, {});
+  ask(fake, { client: "b2", label: "Cursor", context: "staging" });
+  await act(async () => {
+    read.release([CURSOR]);
+    await Promise.resolve();
+  });
+  expect(agents.asks.map(({ label }) => label)).toEqual(["Cursor"]);
+});
+
+test("the asks the core tells a page as it starts are weighed once the page has read the clients", async () => {
+  const fake = createFake();
+  fake.reply("mcp_clients", [CLAUDE]);
+  fake.reply("agents_watch", (_request, stream) => {
+    for (const [id, label] of [
+      ["a1", "Claude Code"],
+      ["z9", "Zed"],
+    ] as const) {
+      stream.push({
+        event: "asked",
+        client: id,
+        label,
+        context: "prod-eu",
+        at: Date.now(),
+      });
+    }
+    return null;
+  });
+  const { agents } = await watching(fake);
+  expect(agents.asks.map(({ label }) => label)).toEqual(["Claude Code"]);
 });
 
 const ON_THE_SHEET = { namespaces: { only: ["a", "b"] }, logs: true };
