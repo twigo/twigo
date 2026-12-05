@@ -280,8 +280,7 @@ impl Follower {
             .as_ref()
             .is_none_or(|(known, _)| *known != cluster)
         {
-            self.known = self
-                .load(&cluster)
+            self.known = load(&self.cache, &cluster)
                 .await
                 .map(|found| (cluster.clone(), found));
             self.confirmed = false;
@@ -301,7 +300,7 @@ impl Follower {
         match refreshed {
             Ok(None) => self.confirmed = true,
             Ok(Some(discovery)) => {
-                self.store(&cluster, &discovery).await;
+                store(&self.cache, &cluster, &discovery).await;
                 self.known = Some((cluster, discovery));
                 self.confirmed = true;
             }
@@ -335,25 +334,27 @@ impl Follower {
             _ => Discovered::Failed { error },
         }
     }
+}
 
-    async fn load(&self, cluster: &Cluster) -> Option<Discovery> {
-        let cache = Arc::clone(&self.cache);
-        let key = cluster.clone();
-        let loaded = twigo_panic::blocking(move || cache.load(&key)).await;
-        loaded.unwrap_or_else(|error| {
-            tracing::warn!(server = cluster.url(), %error, "could not read the cached discovery");
-            None
-        })
-    }
+/// The discovery of `cluster` that `cache` keeps, read on the blocking pool;
+/// none where it keeps none or cannot read it, which the log says.
+pub async fn load(cache: &Arc<Cache>, cluster: &Cluster) -> Option<Discovery> {
+    let (cache, key) = (Arc::clone(cache), cluster.clone());
+    let loaded = twigo_panic::blocking(move || cache.load(&key)).await;
+    loaded.unwrap_or_else(|error| {
+        tracing::warn!(server = cluster.url(), %error, "could not read the cached discovery");
+        None
+    })
+}
 
-    async fn store(&self, cluster: &Cluster, discovery: &Discovery) {
-        let cache = Arc::clone(&self.cache);
-        let key = cluster.clone();
-        let discovery = discovery.clone();
-        let stored = twigo_panic::blocking(move || cache.store(&key, &discovery)).await;
-        if let Err(error) = stored {
-            tracing::warn!(server = cluster.url(), %error, "could not cache the discovery");
-        }
+/// Keeps `discovery` of `cluster` in `cache`, written on the blocking pool;
+/// a write that fails the log says.
+pub async fn store(cache: &Arc<Cache>, cluster: &Cluster, discovery: &Discovery) {
+    let (cache, key) = (Arc::clone(cache), cluster.clone());
+    let discovery = discovery.clone();
+    let stored = twigo_panic::blocking(move || cache.store(&key, &discovery)).await;
+    if let Err(error) = stored {
+        tracing::warn!(server = cluster.url(), %error, "could not cache the discovery");
     }
 }
 

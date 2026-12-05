@@ -112,6 +112,8 @@ pub struct Core {
     agents: Arc<Agents>,
     /// The CPU work of the agents' calls.
     agent_work: agent::Work,
+    /// The discovery of each cluster the agents read.
+    agent_discoveries: agent::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
     forwards: Forwards,
@@ -120,7 +122,7 @@ pub struct Core {
     undos: Arc<Undos>,
     openapi: openapi::Cache,
     /// The clusters' discovery as last read, which the discovery followers
-    /// keep and an agent's reads revalidate.
+    /// and the agents' reads keep.
     discovery: Arc<Cache>,
     credentials: Registry,
     /// Whether a Twigo window has the focus, which a plugin that may ask
@@ -252,6 +254,7 @@ impl Core {
                 approvals,
                 agents,
                 agent_work: agent::Work::default(),
+                agent_discoveries: agent::Discoveries::default(),
                 pages: Pages::default(),
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,

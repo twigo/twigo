@@ -2685,6 +2685,32 @@ async fn a_node_s_events_are_found_by_its_kind_and_name_from_its_metadata_alone(
 }
 
 #[tokio::test]
+async fn an_agent_keeps_the_discovery_a_server_answers_and_revalidates_it_from_memory() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let agent = agent(&core, mine, 1);
+    let cached = data.path().join("cache").join("discovery");
+    let not_modified = || cluster.fake.state().not_modified;
+
+    agent.list(list("kind-a", "pods", &[])).await.unwrap();
+    let stored: Vec<_> = std::fs::read_dir(&cached).unwrap().collect();
+    assert_eq!(stored.len(), 1, "the answered discovery is stored");
+    std::fs::remove_dir_all(&cached).unwrap();
+    let before = not_modified();
+    agent.list(list("kind-a", "pods", &[])).await.unwrap();
+
+    assert_eq!(not_modified() - before, 2, "both roots revalidated");
+    assert!(!cached.exists(), "nothing answered anew to store");
+}
+
+#[tokio::test]
 async fn a_schema_comes_from_the_cluster_s_openapi() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

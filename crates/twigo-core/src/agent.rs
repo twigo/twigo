@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use jiff::Timestamp;
+pub(crate) use kinds::Discoveries;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use twigo_cache::decode::Decode;
