@@ -2,6 +2,7 @@ import {
   HELM_RELEASES,
   isHelmList,
   type ComparedPart,
+  type DraftId,
   type ForwardId,
   type Gvr,
   type LogTarget,
@@ -263,6 +264,38 @@ export function parseLogsUri(uri: string): LogTarget | undefined {
   return readIn(LOGS, uri);
 }
 
+export const DRAFT_KIND = "draft";
+
+/**
+ * A change an agent proposed, as an editor (ARCHITECTURE 4.3):
+ * `twigo://<space>/draft/<id>`, the 32 hexadecimal digits the core gave it.
+ * It holds a proposal, which no link from outside can carry.
+ */
+export interface DraftInput {
+  readonly space: string;
+  readonly id: DraftId;
+}
+
+const DRAFT: Kind<Fields<DraftInput>> = {
+  name: DRAFT_KIND,
+  shareable: false,
+  format: ({ id }) => path(id),
+  parse: ({ path: parts }) => {
+    const [id] = parts;
+    return parts.length === 1 && id !== undefined && /^[0-9a-f]{32}$/.test(id)
+      ? { id }
+      : undefined;
+  },
+};
+
+export function draftUri({ space, ...draft }: DraftInput): string {
+  return formatIn(DRAFT, space, draft);
+}
+
+export function parseDraftUri(uri: string): DraftInput | undefined {
+  return readIn(DRAFT, uri);
+}
+
 /** The address of the editor that shows what an agent opens, which the core sends as the kind and fields of the editor. */
 export function openedUri(space: string, opening: Opening): string {
   switch (opening.kind) {
@@ -277,7 +310,7 @@ export function openedUri(space: string, opening: Opening): string {
     case "helm-list":
       return listUri({ space, gvr: HELM_RELEASES, ...opening });
     case "draft":
-      throw new Error("a draft has no editor yet");
+      return draftUri({ space, ...opening });
   }
 }
 
@@ -570,6 +603,7 @@ export const KINDS: readonly {
   FORWARD,
   MANIFEST,
   DIFF,
+  DRAFT,
 ];
 
 /**

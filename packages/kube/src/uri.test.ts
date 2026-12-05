@@ -12,9 +12,11 @@ import {
 import CASES from "../../protocol/src/address-cases.json";
 import {
   diffUri,
+  draftUri,
   execUri,
   helmUri,
   parseDiffUri,
+  parseDraftUri,
   parseHelmUri,
   listUri,
   objectUri,
@@ -209,6 +211,27 @@ test.each([
   expect(parseForwardUri(uri)).toBeUndefined();
 });
 
+const DRAFT = "0123456789abcdef0123456789abcdef";
+
+test.each([
+  [{ space: "prod-eu", id: DRAFT }, `twigo://prod-eu/draft/${DRAFT}`],
+  [{ space: "dev+qa", id: DRAFT }, `twigo://dev%2Bqa/draft/${DRAFT}`],
+])("%o round-trips through %s", (input, uri) => {
+  expect(draftUri(input)).toBe(uri);
+  expect(parseDraftUri(uri)).toEqual(input);
+});
+
+test.each([
+  `twigo:///draft/${DRAFT}`,
+  "twigo://prod-eu/draft/",
+  "twigo://prod-eu/draft/0123456789abcdef",
+  `twigo://prod-eu/draft/${DRAFT.toUpperCase()}`,
+  `twigo://prod-eu/draft/${DRAFT}/extra`,
+  `twigo://prod-eu/manifest/${DRAFT}`,
+])("%s is no draft's address", (uri) => {
+  expect(parseDraftUri(uri)).toBeUndefined();
+});
+
 test("a Helm list and a release are their own URIs, which read back as written", () => {
   const list = { space: "prod-eu", gvr: HELM_RELEASES, namespaces: ["a", "b"] };
   expect(listUri(list)).toBe("twigo://prod-eu/helm-list?ns=a%2Cb");
@@ -245,6 +268,7 @@ test("a Helm list and a release are their own URIs, which read back as written",
 test("the kinds are the table's rows, none named as the workbench's own, and only what the cluster holds can be shared", () => {
   expect(KINDS.map(({ name }) => name).sort()).toEqual([
     "diff",
+    "draft",
     "exec",
     "forward",
     "helm",
@@ -282,6 +306,7 @@ test("a shared link is read through its kind's row, and only where the kind can 
     "forward/7",
     "exec/auth/api-0/api",
     "manifest/1",
+    `draft/${DRAFT}`,
     "diff/apply?editor=twigo%3A%2F%2Fdev%2Fmanifest%2F1",
   ]) {
     expect(
@@ -341,7 +366,7 @@ test.each(tabled)("the shared cases: $name writes from its fields", (each) => {
   expect(formatAddress(addressOf(each, rest))).toBe(each.address);
 });
 
-const OPENED = ["object", "list", "logs", "helm", "helm-list"];
+const OPENED = ["object", "list", "logs", "helm", "helm-list", "draft"];
 
 const opened = tabled.filter(
   ({ kind, shared, space }) =>
