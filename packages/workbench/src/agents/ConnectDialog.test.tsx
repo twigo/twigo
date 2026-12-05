@@ -5,11 +5,14 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type { McpClientMade } from "@twigo/protocol";
 import { withAgents } from "./fake";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const MADE: McpClientMade = {
   id: "c3",
@@ -127,6 +130,22 @@ test("Copy puts the exact snippet of the tab on the clipboard", async () => {
   expect(dialog().getByRole("button", { name: "Copied" })).toBeTruthy();
   fireEvent.click(dialog().getByRole("tab", { name: "Codex" }));
   expect(dialog().getByRole("button", { name: "Copy" })).toBeTruthy();
+});
+
+test("Copy says Copied for a moment and then Copy again, and says when the clipboard refuses", async () => {
+  clipboard();
+  await connected("Claude Code");
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  fireEvent.click(dialog().getByRole("button", { name: "Copy" }));
+  await screen.findByRole("button", { name: "Copied" });
+  await act(() => vi.advanceTimersByTimeAsync(1600));
+  expect(dialog().getByRole("button", { name: "Copy" })).toBeTruthy();
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: () => Promise.reject(new Error("denied")) },
+  });
+  fireEvent.click(dialog().getByRole("button", { name: "Copy" }));
+  await screen.findByRole("button", { name: "Could not copy" });
 });
 
 test("the dialog says that the id in the snippet is what Twigo grants to, and that any program as the person can present it", async () => {

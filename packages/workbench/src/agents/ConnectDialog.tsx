@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Plug } from "lucide-react";
 import type { McpSnippet } from "@twigo/protocol";
-import { Button, ConfirmDialog, Segmented, TabBar } from "@twigo/ui";
+import { Button, ConfirmDialog, Segmented, TabBar, useCopy } from "@twigo/ui";
 import type { ErrorLike } from "../errors";
 import { ErrorMessage } from "../ErrorMessage";
 import { useChanges, useReturnFocus, useWorkbench } from "../react";
@@ -16,6 +16,12 @@ const AGENTS = [
   "Gemini CLI",
   "Zed",
 ] as const;
+
+const COPY = {
+  idle: "Copy",
+  copied: "Copied",
+  failed: "Could not copy",
+} as const;
 
 const ID_WORDS =
   "The id in the snippet is what Twigo grants to. Any program running as you can present it, so a grant holds against nothing that runs as you.";
@@ -141,7 +147,7 @@ function Snippets({ made }: { made: Made }) {
 }
 
 function SnippetPanel({ snippet }: { snippet: McpSnippet }) {
-  const [result, setResult] = useState<"idle" | "copied" | "failed">("idle");
+  const [result, copy] = useCopy(snippet.text);
   return (
     <div role="tabpanel" aria-label={snippet.agent} className="grid gap-2">
       <p className="text-support">
@@ -153,26 +159,8 @@ function SnippetPanel({ snippet }: { snippet: McpSnippet }) {
         {snippet.text}
       </pre>
       <div className="flex justify-end">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            navigator.clipboard.writeText(snippet.text).then(
-              () => {
-                setResult("copied");
-              },
-              () => {
-                setResult("failed");
-              },
-            );
-          }}
-        >
-          {result === "copied"
-            ? "Copied"
-            : result === "failed"
-              ? "Could not copy"
-              : "Copy"}
+        <Button type="button" size="sm" variant="outline" onClick={copy}>
+          {COPY[result]}
         </Button>
       </div>
     </div>
