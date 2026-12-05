@@ -9,6 +9,7 @@ use twigo_policy::GrantRefused;
 use twigo_policy::friction::Risk;
 
 use crate::bus::{Acts, Granted, OnContext, PlanCx, Planned, Run};
+use crate::terminal::joined;
 use crate::{Core, grants};
 
 pub(crate) async fn grant(
@@ -29,19 +30,16 @@ pub(crate) async fn grant(
         .to_owned();
     let read = match &namespaces {
         Namespaces::All => "every namespace".to_owned(),
+        Namespaces::Only(only) if only.is_empty() => {
+            return Err(IpcError::new(
+                ErrorCode::InternalRequest,
+                "a grant on some namespaces names at least one",
+            ));
+        }
         Namespaces::Only(only) => {
-            let names: Vec<&str> = only.iter().map(String::as_str).collect();
-            let Some((last, first)) = names.split_last() else {
-                return Err(IpcError::new(
-                    ErrorCode::InternalRequest,
-                    "a grant on some namespaces names at least one",
-                ));
-            };
-            if first.is_empty() {
-                format!("the namespace {last}")
-            } else {
-                format!("the namespaces {} and {last}", first.join(", "))
-            }
+            let names: Vec<String> = only.iter().cloned().collect();
+            let plural = if names.len() == 1 { "" } else { "s" };
+            format!("the namespace{plural} {}", joined(&names))
         }
     };
     let cluster = cx.clients(&context).await?.cluster().digest();
