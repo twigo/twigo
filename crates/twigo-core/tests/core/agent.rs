@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use bytes::Bytes;
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -1663,7 +1663,11 @@ async fn logs_are_read_once_where_the_grant_reads_logs() {
 #[tokio::test]
 async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     const CANARY: &str = "c4n4ry-73a9e1f2b8d";
-    let spellings = [CANARY.to_owned(), STANDARD.encode(CANARY)];
+    let copy = json!({"spec": {"containers": [{"name": "app", "env": [{"name": "PASSWORD", "value": CANARY}]}]}});
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+    gzip.write_all(copy.to_string().as_bytes()).unwrap();
+    let applied = STANDARD_NO_PAD.encode(gzip.finish().unwrap());
+    let spellings = [CANARY.to_owned(), STANDARD.encode(CANARY), applied.clone()];
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
     record_every_event();
@@ -1702,7 +1706,17 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
         json!({
             "apiVersion": "v1",
             "kind": "Pod",
-            "metadata": {"name": "p", "namespace": "a", "uid": "p-uid"},
+            "metadata": {
+                "name": "p",
+                "namespace": "a",
+                "uid": "p-uid",
+                "annotations": {
+                    "objectset.rio.cattle.io/applied": applied,
+                    "kapp.k14s.io/original": copy.to_string(),
+                    "kapp.k14s.io/original-diff": format!("  1 + value: {CANARY}"),
+                    "kapp.k14s.io/original-diff-full": format!("  1 + value: {CANARY}"),
+                },
+            },
             "spec": {
                 "containers": [{
                     "name": "app",
@@ -1799,7 +1813,9 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
         }
         assert!(!audit.contains(spelling), "{spelling}: {audit}");
     }
-    assert!(!logged.contains(&spellings[1]), "{logged}");
+    for spelling in &spellings[1..] {
+        assert!(!logged.contains(spelling), "{spelling}: {logged}");
+    }
 }
 
 #[tokio::test]

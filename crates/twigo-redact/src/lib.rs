@@ -27,6 +27,23 @@ pub use scrub::{HIDDEN, revealed_text, scrub, scrubbed, scrubbed_text, secret_va
 /// Holds the whole object as last applied, a Secret's values in clear.
 const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 
+/// The other annotations that hold a copy of the object as a tool applied
+/// it: wrangler's, which k3s and RKE2 write on what they apply from their
+/// manifests directory
+/// ([controller.go](https://github.com/k3s-io/k3s/blob/v1.34.1%2Bk3s1/pkg/deploy/controller.go#L254)),
+/// its JSON with each string cut to 64 bytes, gzipped, in base64
+/// ([desiredset_compare.go](https://github.com/rancher/wrangler/blob/v3.2.3/pkg/apply/desiredset_compare.go#L350-L399));
+/// and kapp's, the object as compact JSON
+/// ([resource_with_history.go](https://github.com/carvel-dev/kapp/blob/v0.64.2/pkg/kapp/diff/resource_with_history.go#L75-L92)),
+/// and the diffs of its last change, which kapp v0.20.0 still wrote
+/// ([resource_with_history.go](https://github.com/carvel-dev/kapp/blob/v0.20.0/pkg/kapp/diff/resource_with_history.go#L76-L83)).
+const COPIES: [&str; 4] = [
+    "objectset.rio.cattle.io/applied",
+    "kapp.k14s.io/original",
+    "kapp.k14s.io/original-diff",
+    "kapp.k14s.io/original-diff-full",
+];
+
 /// The object as a view shows it: managedFields dropped, for a Secret each
 /// value replaced by its size and the last-applied annotation dropped, and
 /// for a ConfigMap that holds a Helm release its `release` replaced by its
@@ -64,19 +81,38 @@ pub fn for_agent(object: Value) -> Value {
 /// Masks what a view shows of `object` and an MCP client never reads: each
 /// annotation of a Secret replaced by its size, as `data`'s are, and its
 /// last-applied one dropped, since an annotation may hold a value in clear
-/// (OpenShift's `openshift.io/token-secret.value` holds a token); and of an
-/// object whose group is not Kubernetes's own, its last-applied annotation,
-/// which holds it again, dropped, the Helm values it holds
+/// (OpenShift's `openshift.io/token-secret.value` holds a token); of any
+/// other object each annotation of [`COPIES`] replaced by its size; and of
+/// an object whose group is not Kubernetes's own, its last-applied
+/// annotation, which holds it again, dropped, the Helm values it holds
 /// ([`gitops::mask_values`]) and each Secret it holds
 /// ([`embedded::mask_secrets`]).
 pub fn mask_for_agent(object: &mut Value) {
     if secret(object) {
         drop_last_applied(object);
         mask_annotations(object);
-    } else if foreign(object) {
+        return;
+    }
+    mask_copies(object);
+    if foreign(object) {
         drop_last_applied(object);
         gitops::mask_values(object);
         embedded::mask_secrets(object);
+    }
+}
+
+/// Each annotation of `object` that [`COPIES`] names replaced by its size.
+fn mask_copies(object: &mut Value) {
+    if let Some(annotations) = object
+        .get_mut("metadata")
+        .and_then(|metadata| metadata.get_mut("annotations"))
+        .and_then(Value::as_object_mut)
+    {
+        for copy in COPIES {
+            if let Some(value) = annotations.get_mut(copy) {
+                *value = Value::String(mask(text(value).len() as u64));
+            }
+        }
     }
 }
 
@@ -555,6 +591,41 @@ mod tests {
         });
         assert_eq!(for_agent(config.clone()), config);
         assert_eq!(masks(&config), 0);
+    }
+
+    #[test]
+    fn an_annotation_that_copies_the_object_is_its_size_in_every_kind() {
+        let annotations = json!({
+            "objectset.rio.cattle.io/applied": "H4sIAAAAAAAA/6pWKkktLlGyUlAqzs9NVdJRKs7PTQUA",
+            "kapp.k14s.io/original": "{\"data\":{\"password\":\"hunter22\"}}",
+            "kapp.k14s.io/original-diff": "  2 + password: hunter22",
+            "kapp.k14s.io/original-diff-full": "",
+            "kapp.k14s.io/original-diff-md5": "58e0494c51d30eb3494f7c9198986bb9",
+            "team": "data",
+        });
+        let masked = json!({
+            "objectset.rio.cattle.io/applied": "<44 bytes>",
+            "kapp.k14s.io/original": "<32 bytes>",
+            "kapp.k14s.io/original-diff": "<24 bytes>",
+            "kapp.k14s.io/original-diff-full": "<0 bytes>",
+            "kapp.k14s.io/original-diff-md5": "58e0494c51d30eb3494f7c9198986bb9",
+            "team": "data",
+        });
+        for (api_version, kind) in [
+            ("v1", "ConfigMap"),
+            ("apps/v1", "Deployment"),
+            ("helm.cattle.io/v1", "HelmChart"),
+        ] {
+            let object = json!({
+                "apiVersion": api_version,
+                "kind": kind,
+                "metadata": { "name": "db", "annotations": annotations },
+            });
+            let shown = for_agent(object.clone());
+            assert_eq!(shown["metadata"]["annotations"], masked, "{kind}");
+            assert_eq!(masks(&shown), 4, "{kind}");
+            assert_eq!(for_view(object.clone()), object, "{kind}");
+        }
     }
 
     #[test]
