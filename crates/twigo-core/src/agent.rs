@@ -24,7 +24,7 @@ use twigo_cache::hub::{allows, authorized_in};
 use twigo_cache::meta::Meta;
 use twigo_cache::object::{Object, ObjectDecoder};
 use twigo_cache::once;
-use twigo_cache::request::{Collection, Format, Selectors, field_value};
+use twigo_cache::request::{self, Collection, Format, Selectors, field_value};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
@@ -551,17 +551,23 @@ impl Agent {
         format: Format,
         decoder: &mut D,
     ) -> Result<(Vec<D::Item>, bool), IpcError> {
+        let scoped = listing
+            .scopes
+            .iter()
+            .map(|scope| {
+                let (reach, resource) = (listing.reach, listing.resource);
+                self.scoped(reach, resource, scope, format, listing.selectors)
+            })
+            .collect::<Result<Vec<_>, IpcError>>()?;
         let mut items = Vec::new();
-        for scope in listing.scopes {
-            let path = listing.resource.path(scope);
-            let clients = self.clients_for(listing.reach, listing.resource, &path)?;
+        for (path, clients) in &scoped {
             let collection = Collection {
-                path: &path,
+                path,
                 format,
                 selectors: listing.selectors,
             };
             let left = listing.limit - items.len();
-            let paged = once::paged(&clients, &collection, decoder, left.max(1)).await?;
+            let paged = once::paged(clients, &collection, decoder, left.max(1)).await?;
             if left == 0 {
                 if !paged.items.is_empty() {
                     return Ok((items, true));
@@ -1031,6 +1037,32 @@ impl Agent {
         }
         let steward = self.core.bus.steward();
         Ok(Cow::Owned(reach.clients.masked(steward, &read)))
+    }
+
+    /// The path of `resource` in `scope` and the clients that list it in
+    /// `format` by `selectors`, once the request of its first page forms, so
+    /// that a list forms the request of each scope before it sends any.
+    fn scoped<'r>(
+        &self,
+        reach: &'r Reach,
+        resource: &twigo_kinds::Resource,
+        scope: &Scope,
+        format: Format,
+        selectors: &Selectors,
+    ) -> Result<(String, Cow<'r, Clients>), IpcError> {
+        if let Scope::Namespace(namespace) = scope {
+            twigo_kinds::segment(namespace)?;
+        }
+        let path = resource.path(scope);
+        let clients = self.clients_for(reach, resource, &path)?;
+        let collection = Collection {
+            path: &path,
+            format,
+            selectors,
+        };
+        request::list(&collection, MOST, None)
+            .map_err(|error| twigo_kube::errors::request(&kube::Error::HttpError(error)))?;
+        Ok((path, clients))
     }
 }
 

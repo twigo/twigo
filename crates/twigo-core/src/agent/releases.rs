@@ -15,6 +15,7 @@ use twigo_helm::{Placed, Stored, Summary};
 use twigo_ipc::mcp::{AccessCheck, ListRow};
 use twigo_ipc::{Access, ErrorCode, IpcError, Resource};
 use twigo_kinds::{SECRETS, Scope};
+use twigo_kube::client::Clients;
 
 use super::{Agent, Reach, invalid};
 use crate::helm::fetch::{self, AT_ONCE, Failed};
@@ -100,9 +101,15 @@ impl Agent {
         scopes: &[Scope],
         limit: usize,
     ) -> Result<(Vec<ListRow>, bool), IpcError> {
+        let selectors = stored_by(None);
+        let secrets = SECRETS.resource();
+        let scoped = scopes
+            .iter()
+            .map(|scope| self.scoped(reach, &secrets, scope, Format::Metadata, &selectors))
+            .collect::<Result<Vec<_>, IpcError>>()?;
         let mut newest = BTreeMap::new();
-        for scope in scopes {
-            for (namespace, name, revision) in self.stored(reach, scope, None).await? {
+        for (path, clients) in &scoped {
+            for (namespace, name, revision) in stored(clients, path, &selectors).await? {
                 let key = (namespace, name.release);
                 let wanted = Newest {
                     secret: name.secret,
@@ -155,8 +162,15 @@ impl Agent {
             return Err(invalid(format!("{name} can be no Helm release's name")));
         }
         let scope = Scope::Namespace(namespace.to_owned());
-        let newest = self
-            .stored(reach, &scope, Some(name))
+        let selectors = stored_by(Some(name));
+        let (path, clients) = self.scoped(
+            reach,
+            &SECRETS.resource(),
+            &scope,
+            Format::Metadata,
+            &selectors,
+        )?;
+        let newest = stored(&clients, &path, &selectors)
             .await?
             .into_iter()
             .max_by_key(|(_, _, revision)| *revision)
@@ -203,53 +217,6 @@ impl Agent {
         Ok(object)
     }
 
-    /// Each Secret Helm keeps a revision in, in `scope`, of the release
-    /// `release` where given: its namespace, the release and Secret it
-    /// names, and the revision its labels say. A Secret without Helm's
-    /// labels is a release of its own, named as the Secret, as the
-    /// window's list shows it.
-    async fn stored(
-        &self,
-        reach: &Reach,
-        scope: &Scope,
-        release: Option<&str>,
-    ) -> Result<Vec<(String, Named, Option<u32>)>, IpcError> {
-        let secrets = SECRETS.resource();
-        let path = secrets.path(scope);
-        let clients = self.clients_for(reach, &secrets, &path)?;
-        let label = match release {
-            Some(release) => format!("{OWNER},name={release}"),
-            None => OWNER.to_owned(),
-        };
-        let selectors = Selectors {
-            field: None,
-            label: Some(label),
-        };
-        let collection = Collection {
-            path: &path,
-            format: Format::Metadata,
-            selectors: &selectors,
-        };
-        let read = once::paged(&clients, &collection, &mut MetaDecoder, usize::MAX).await?;
-        Ok(read
-            .items
-            .into_iter()
-            .map(|row| {
-                let meta = row.meta;
-                let secret = meta.name.to_string();
-                let revision = meta
-                    .label("version")
-                    .and_then(|version| version.parse().ok());
-                let release = match (meta.label("name"), revision) {
-                    (Some(name), Some(_)) => name.to_owned(),
-                    _ => secret.clone(),
-                };
-                let namespace = meta.namespace.as_deref().unwrap_or_default().to_owned();
-                (namespace, Named { release, secret }, revision)
-            })
-            .collect())
-    }
-
     /// The revision the Secret `secret` of `namespace` holds, read by
     /// `decode`; the reason it cannot be read where its Secret is gone or
     /// holds no release Twigo reads.
@@ -269,6 +236,53 @@ impl Agent {
             Err(Failed::Request(error, _)) => Err(error),
         }
     }
+}
+
+/// The labels of the Secrets Helm keeps the revisions of `release` in where
+/// given, else of every release.
+fn stored_by(release: Option<&str>) -> Selectors {
+    let label = match release {
+        Some(release) => format!("{OWNER},name={release}"),
+        None => OWNER.to_owned(),
+    };
+    Selectors {
+        field: None,
+        label: Some(label),
+    }
+}
+
+/// Each Secret Helm keeps a revision in that `clients` list at `path` by
+/// `selectors`: its namespace, the release and Secret it names, and the
+/// revision its labels say. A Secret without Helm's labels is a release of
+/// its own, named as the Secret, as the window's list shows it.
+async fn stored(
+    clients: &Clients,
+    path: &str,
+    selectors: &Selectors,
+) -> Result<Vec<(String, Named, Option<u32>)>, IpcError> {
+    let collection = Collection {
+        path,
+        format: Format::Metadata,
+        selectors,
+    };
+    let read = once::paged(clients, &collection, &mut MetaDecoder, usize::MAX).await?;
+    Ok(read
+        .items
+        .into_iter()
+        .map(|row| {
+            let meta = row.meta;
+            let secret = meta.name.to_string();
+            let revision = meta
+                .label("version")
+                .and_then(|version| version.parse().ok());
+            let release = match (meta.label("name"), revision) {
+                (Some(name), Some(_)) => name.to_owned(),
+                _ => secret.clone(),
+            };
+            let namespace = meta.namespace.as_deref().unwrap_or_default().to_owned();
+            (namespace, Named { release, secret }, revision)
+        })
+        .collect())
 }
 
 /// What a Secret of a release names.

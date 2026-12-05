@@ -3205,6 +3205,44 @@ async fn text_past_a_uri_s_limit_answers_an_invalid_argument_and_sends_nothing()
 }
 
 #[tokio::test]
+async fn a_list_forms_the_request_of_each_namespace_before_it_sends_any() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.pod("a", "p");
+    let agent = core.agent(mine, 1);
+    let long = "a".repeat(70_000);
+    cluster.sent();
+
+    for (kind, second) in [
+        ("pods", long.as_str()),
+        ("secrets", &long),
+        ("releases.helm.sh", &long),
+        ("pods", "x/y"),
+        ("releases.helm.sh", ".."),
+    ] {
+        let refused = agent
+            .list(list("kind-a", kind, &["a", second]))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument, "{kind}");
+        let sent = cluster.sent();
+        assert!(
+            sent.iter().all(|request| !request.contains("/namespaces/")),
+            "{kind}: {sent:?}"
+        );
+    }
+    let listed = agent.list(list("kind-a", "pods", &["a"])).await.unwrap();
+    assert_eq!(names(&listed), [(Some("a"), "p")]);
+}
+
+#[tokio::test]
 async fn a_call_dropped_before_it_ends_is_audited_as_cancelled() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
