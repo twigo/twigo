@@ -4,7 +4,6 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rmcp::ErrorData as McpError;
@@ -174,29 +173,23 @@ pub fn server_for(
     }
 }
 
-/// Set by `Handler::call_tool` on its request's extensions, to tell whether
-/// the call got as far as the handler.
-#[derive(Clone, Default)]
-struct Reached(Arc<AtomicBool>);
-
 /// A connection's service: the handler, and the audit line of each call that
-/// rmcp refuses before the handler is called, as it does where the call's
-/// protocol metadata is missing or names a version the server does not serve.
+/// answers a protocol error: rmcp refuses a call whose protocol metadata is
+/// missing or names a version the server does not serve before it calls the
+/// handler, and the handler refuses a tool nobody serves.
 struct Audited(Handler);
 
 impl Service<RoleServer> for Audited {
     async fn handle_request(
         &self,
         request: ClientRequest,
-        mut context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ServerResult, McpError> {
         let Some((tool, named)) = called(&request) else {
             return Service::handle_request(&self.0, request, context).await;
         };
-        let reached = Reached::default();
-        context.extensions.insert(reached.clone());
         let answered = Service::handle_request(&self.0, request, context).await;
-        if answered.is_err() && !reached.0.load(Ordering::Relaxed) {
+        if answered.is_err() {
             self.0
                 .agent
                 .refused(&tool, named.as_deref(), ErrorCode::McpInvalidArgument);
@@ -273,15 +266,9 @@ impl ServerHandler for Handler {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        if let Some(Reached(reached)) = context.extensions.get::<Reached>() {
-            reached.store(true, Ordering::Relaxed);
-        }
         let arguments = request.arguments.unwrap_or_default();
         let context_name = named_context(Some(&arguments));
-        let entry = tools::named(&request.name).inspect_err(|_| {
-            self.agent
-                .refused(&request.name, context_name, ErrorCode::McpInvalidArgument);
-        })?;
+        let entry = tools::named(&request.name)?;
         let Some(client) = self.agent.client() else {
             self.agent
                 .refused(&request.name, context_name, ErrorCode::McpNotConnected);
