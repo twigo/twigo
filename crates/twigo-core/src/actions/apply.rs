@@ -145,6 +145,81 @@ struct RecreateStep {
 /// that ends the preview calls it.
 pub(crate) type Keep<'a> = &'a (dyn Fn(Prepared) -> Result<PreviewId, IpcError> + Send + Sync);
 
+/// What a dry run found: what [`ApplyPreviewed`] tells the page, but for
+/// the ids only a preview that keeps what it prepared has.
+#[derive(Debug)]
+pub(crate) enum Preview {
+    Unchanged {
+        ignored: Vec<String>,
+    },
+    Ready {
+        id: Option<PreviewId>,
+        live: Value,
+        result: Value,
+        warnings: Vec<String>,
+        removals: Vec<String>,
+        ignored: Vec<String>,
+        strategy: ApplyStrategy,
+    },
+    Conflicts {
+        conflicts: Vec<ApplyConflict>,
+    },
+    Stale {
+        message: String,
+        keepable: bool,
+    },
+    Immutable {
+        message: String,
+        recreate: Option<PreviewId>,
+    },
+}
+
+impl Preview {
+    /// What the page whose preview kept what it prepared hears.
+    fn heard(self) -> ApplyPreviewed {
+        match self {
+            Self::Unchanged { ignored } => ApplyPreviewed::Unchanged { ignored },
+            Self::Ready {
+                id,
+                live,
+                result,
+                warnings,
+                removals,
+                ignored,
+                strategy,
+            } => ApplyPreviewed::Ready {
+                id: id.expect("a page's preview keeps what it prepared"),
+                live,
+                result,
+                warnings,
+                removals,
+                ignored,
+                strategy,
+            },
+            Self::Conflicts { conflicts } => ApplyPreviewed::Conflicts { conflicts },
+            Self::Stale { message, keepable } => ApplyPreviewed::Stale { message, keepable },
+            Self::Immutable { message, recreate } => {
+                ApplyPreviewed::Immutable { message, recreate }
+            }
+        }
+    }
+}
+
+/// An edit to preview, and what its preview works with: the resources
+/// discovery answered, and what keeps what the preview prepared for a plan,
+/// none where no plan will take it.
+pub(crate) struct Previewing<'a> {
+    pub(crate) context: String,
+    pub(crate) object: Previewed,
+    pub(crate) resources: &'a [Served],
+    /// The object it edits, and its target; none for a manifest.
+    pub(crate) opened: Option<(Target, OpenedEdit)>,
+    pub(crate) edited: Value,
+    pub(crate) force: bool,
+    pub(crate) dropped: Vec<String>,
+    pub(crate) keep: Option<Keep<'a>>,
+}
+
 /// A refusal by the server, sorted by what the person can do about it.
 enum Refused {
     Conflicts(Vec<ApplyConflict>),
@@ -634,8 +709,8 @@ fn holds_null(value: &Value) -> bool {
 
 /// The answer to an edit that sends a list whole that the server holds
 /// otherwise: keeping the edit sends it whole again, so only a reload answers.
-fn lists_moved(paths: &[String]) -> ApplyPreviewed {
-    ApplyPreviewed::Stale {
+fn lists_moved(paths: &[String]) -> Preview {
+    Preview::Stale {
         message: format!(
             "{} changed on the server since this edit was opened, and the edit sends it whole, so keeping yours would revert that change",
             paths.join(", ")
@@ -656,9 +731,8 @@ fn inexact(paths: &[String]) -> IpcError {
     )
 }
 
-/// Builds and dry-runs an edit, and keeps what it prepared for the plan. The
-/// object is read again and the whole done over when a status write alone
-/// landed between the read and the dry-run, up to [`ATTEMPTS`] times.
+/// Builds and dry-runs an edit of the page's, and keeps what it prepared for
+/// the plan ([`dry_run_edit`]).
 pub(crate) async fn preview(
     core: &Core,
     window: &Window,
@@ -705,15 +779,56 @@ pub(crate) async fn preview(
             .resources(),
     };
 
-    let (target, status_subresource, clients) = checked_target(
-        context.clone(),
-        &resources,
-        opened_target.zip(opened.as_ref().map(|opened| &opened.base)),
-        &edited,
+    let keep = |prepared: Prepared| core.bus.keep_preview(window, started, prepared);
+    let preview = dry_run_edit(
+        core,
+        Previewing {
+            context,
+            object,
+            resources: &resources,
+            opened: opened_target.zip(opened),
+            edited,
+            force,
+            dropped,
+            keep: Some(&keep),
+        },
         async |target| previewing(core, &clients, target).await,
     )
     .await?;
-    let keep = |prepared: Prepared| core.bus.keep_preview(window, started, prepared);
+    Ok(preview.heard())
+}
+
+/// Builds and dry-runs `previewing`'s edit with the clients `previewable`
+/// gives for its target, which refuses one it may not dry-run, and keeps
+/// what it prepared with its keeper. The object is read again and the
+/// whole done over when a status write alone landed between the read and the
+/// dry-run, up to [`ATTEMPTS`] times.
+pub(crate) async fn dry_run_edit(
+    core: &Core,
+    previewing: Previewing<'_>,
+    previewable: impl AsyncFnOnce(&Target) -> Result<Arc<Clients>, IpcError>,
+) -> Result<Preview, IpcError> {
+    let Previewing {
+        context,
+        object,
+        resources,
+        opened,
+        edited,
+        force,
+        dropped,
+        keep,
+    } = previewing;
+    let (target, status_subresource, clients) = checked_target(
+        context.clone(),
+        resources,
+        opened
+            .as_ref()
+            .map(|(target, opened)| (target.clone(), &opened.base)),
+        &edited,
+        previewable,
+    )
+    .await?;
+    let opened = opened.map(|(_, opened)| opened);
 
     let secret = target.is_secret();
     let group = target.resource.group.clone();
@@ -777,7 +892,7 @@ pub(crate) async fn preview(
                     }
                 };
                 if built.unchanged() {
-                    return Ok(ApplyPreviewed::Unchanged {
+                    return Ok(Preview::Unchanged {
                         ignored: built.ignored,
                     });
                 }
@@ -787,7 +902,7 @@ pub(crate) async fn preview(
                 let (config, ignored) =
                     apply::manifest(&edited, status_subresource, root, &dropped);
                 if config.is_none() {
-                    return Ok(ApplyPreviewed::Unchanged { ignored });
+                    return Ok(Preview::Unchanged { ignored });
                 }
                 (config, Vec::new(), ignored, Combined::None)
             }
@@ -820,7 +935,7 @@ pub(crate) async fn preview(
                     .filter(|_| status_subresource)
                     .map(comparable_with_owners),
                 lock,
-                keep: &keep,
+                keep,
             },
             config,
             removals,
@@ -829,7 +944,7 @@ pub(crate) async fn preview(
             secrets,
         )
         .await?;
-        if let (ApplyPreviewed::Stale { .. }, Some(read)) = (&answer, &live)
+        if let (Preview::Stale { .. }, Some(read)) = (&answer, &live)
             && status_subresource
             && holds_what_it_read
             && attempt + 1 < ATTEMPTS
@@ -927,7 +1042,7 @@ struct Try<'a> {
     bodiless: bool,
     comparable_to: Option<Value>,
     lock: Option<String>,
-    keep: Keep<'a>,
+    keep: Option<Keep<'a>>,
 }
 
 /// Dry-runs what was built and keeps it for the plan when the server takes
@@ -939,7 +1054,7 @@ async fn dry_run(
     combined: Combined,
     force: bool,
     mut secrets: Vec<String>,
-) -> Result<ApplyPreviewed, IpcError> {
+) -> Result<Preview, IpcError> {
     let Try {
         clients,
         target,
@@ -1033,7 +1148,7 @@ async fn dry_run(
         writes.push(target.attributes(Method::PATCH, None));
     }
     let warnings: Vec<String> = warnings.iter().map(|text| scrub(text, &secrets)).collect();
-    let id = (attempt.keep)(Prepared {
+    let prepared = Prepared {
         context: target.context.clone(),
         object: attempt.object.clone(),
         writes,
@@ -1050,13 +1165,14 @@ async fn dry_run(
             secrets,
         })),
         target: (*target).clone(),
-    })?;
+    };
+    let id = attempt.keep.map(|keep| keep(prepared)).transpose()?;
     let (live, result) = sides(
         live.cloned().unwrap_or(Value::Null),
         result,
         attempt.release,
     );
-    Ok(ApplyPreviewed::Ready {
+    Ok(Preview::Ready {
         id,
         live,
         result,
@@ -1076,7 +1192,7 @@ async fn fell_back(
     combined: &Combined,
     error: &kube::Error,
     secrets: &[String],
-) -> Option<Result<ApplyPreviewed, IpcError>> {
+) -> Option<Result<Preview, IpcError>> {
     let (Combined::Fallback { patch, removals }, kube::Error::Api(status)) = (combined, error)
     else {
         return None;
@@ -1110,7 +1226,7 @@ async fn fell_back(
 
 /// A refused dry-run as the webview hears it, preparing a recreate for a Pod
 /// or a Job with a field that cannot change, when the edit can be created.
-async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<ApplyPreviewed, IpcError> {
+async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<Preview, IpcError> {
     let Try {
         clients,
         target,
@@ -1121,8 +1237,8 @@ async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<ApplyPrev
         ..
     } = attempt;
     match refused {
-        Refused::Conflicts(conflicts) => Ok(ApplyPreviewed::Conflicts { conflicts }),
-        Refused::Stale(message) => Ok(ApplyPreviewed::Stale {
+        Refused::Conflicts(conflicts) => Ok(Preview::Conflicts { conflicts }),
+        Refused::Stale(message) => Ok(Preview::Stale {
             message,
             keepable: true,
         }),
@@ -1130,14 +1246,14 @@ async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<ApplyPrev
         Refused::Immutable(message) => {
             let job = target.is("batch", &["jobs"]);
             let pod = target.is("", &["pods"]);
-            let Some(live) = live.filter(|_| job || pod) else {
-                return Ok(ApplyPreviewed::Immutable {
+            let (Some(live), Some(keep)) = (live.filter(|_| job || pod), keep) else {
+                return Ok(Preview::Immutable {
                     message,
                     recreate: None,
                 });
             };
             if let Some(owner) = pod.then(|| controller_owner(live)).flatten() {
-                return Ok(ApplyPreviewed::Immutable {
+                return Ok(Preview::Immutable {
                     message: format!(
                         "{message}. It belongs to {owner}, which would replace it: edit that instead"
                     ),
@@ -1148,7 +1264,7 @@ async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<ApplyPrev
             if let Step::Recreate(step) = &prepared.step
                 && let Err(refused) = can_create(clients, target, &step.body).await
             {
-                return Ok(ApplyPreviewed::Immutable {
+                return Ok(Preview::Immutable {
                     message: format!(
                         "{message}. Nor can it be created from this edit: {}",
                         refused.message
@@ -1156,7 +1272,7 @@ async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<ApplyPrev
                     recreate: None,
                 });
             }
-            Ok(ApplyPreviewed::Immutable {
+            Ok(Preview::Immutable {
                 message,
                 recreate: Some(keep(prepared)?),
             })
@@ -1321,7 +1437,7 @@ fn answer_patch(
     removals: &[Path],
     object: Value,
     told: Vec<String>,
-) -> Result<ApplyPreviewed, IpcError> {
+) -> Result<Preview, IpcError> {
     let Try {
         clients,
         target,
@@ -1351,7 +1467,7 @@ fn answer_patch(
         object,
         attempt.release,
     );
-    let id = (attempt.keep)(Prepared {
+    let prepared = Prepared {
         context: target.context.clone(),
         object: attempt.object.clone(),
         writes: vec![target.attributes(Method::PATCH, None)],
@@ -1365,8 +1481,9 @@ fn answer_patch(
             comparable: attempt.comparable_to.clone(),
             secrets,
         })),
-    })?;
-    Ok(ApplyPreviewed::Ready {
+    };
+    let id = attempt.keep.map(|keep| keep(prepared)).transpose()?;
+    Ok(Preview::Ready {
         id,
         live,
         result,
@@ -2571,7 +2688,7 @@ mod tests {
             bodiless: false,
             comparable_to: None,
             lock: Some("1".to_owned()),
-            keep: &keep,
+            keep: Some(&keep),
         };
         let combined = Combined::Fallback {
             patch: json!({ "spec": { "replicas": 2 } }),
@@ -2582,10 +2699,7 @@ mod tests {
         ));
         let answer = fell_back(&attempt, &combined, &invalid, &[]).await;
         assert!(
-            matches!(
-                answer,
-                Some(Ok(ApplyPreviewed::Stale { keepable: true, .. }))
-            ),
+            matches!(answer, Some(Ok(Preview::Stale { keepable: true, .. }))),
             "{answer:?}"
         );
     }
@@ -2610,7 +2724,7 @@ mod tests {
     #[test]
     fn a_list_sent_whole_that_moved_cannot_be_kept() {
         match lists_moved(&[".spec.template.spec.containers".to_owned()]) {
-            ApplyPreviewed::Stale { message, keepable } => {
+            Preview::Stale { message, keepable } => {
                 assert!(!keepable);
                 assert!(message.starts_with(".spec.template.spec.containers changed"));
             }
