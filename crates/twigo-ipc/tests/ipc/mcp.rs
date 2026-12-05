@@ -78,13 +78,15 @@ fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
             &NAMESPACES.into()
         )
     );
-    assert!(
-        fields["description"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("at most {DEPTH} deep")),
-        "{fields}"
-    );
+    let said = fields["description"].as_str().unwrap().replace('\n', " ");
+    for bound in [
+        "at most one filter, whose queries start at `@`",
+        "at most one `..`",
+        "no comma",
+        &format!("at most {DEPTH} deep"),
+    ] {
+        assert!(said.contains(bound), "{bound}: {said}");
+    }
 }
 
 #[test]

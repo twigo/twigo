@@ -28,7 +28,9 @@ pub const FIELDS: usize = 50;
 /// The most characters of a field of `get`.
 pub const FIELD: usize = 512;
 /// How deep the brackets and parentheses of a field of `get` nest at most,
-/// as the JSONPath parser recurses at each.
+/// as the JSONPath parser recurses at each. A field also holds at most one
+/// filter and one `..`, no `$` but its first and no comma, which the core
+/// checks with this bound.
 pub const DEPTH: usize = 8;
 /// The most characters of a filter, `logs`' `filter` and `open_in_twigo`'s
 /// `text`, which a regex between slashes makes.
@@ -199,9 +201,11 @@ pub struct GetArgs {
     pub namespace: Option<String>,
     pub name: String,
     /// JSONPath expressions (RFC 9535) of the parts to return, such as
-    /// `$.spec.template.spec.containers[*].image`, each nesting brackets and
-    /// parentheses at most 8 deep; none returns the whole object.
-    /// `apiVersion`, `kind` and the namespace and name always come.
+    /// `$.spec.template.spec.containers[*].image`, each with at most one
+    /// filter, whose queries start at `@`, at most one `..`, no comma, and
+    /// brackets and parentheses nested at most 8 deep; none returns the
+    /// whole object. `apiVersion`, `kind` and the namespace and name always
+    /// come.
     #[serde(default)]
     #[schemars(length(max = FIELDS), inner(length(max = FIELD)))]
     pub fields: Vec<String>,

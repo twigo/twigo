@@ -20,7 +20,8 @@ const IDENTITY: [&str; 4] = [
 
 /// `fields` as JSONPath, each refused before it is parsed where it is longer
 /// or nests deeper than its bounds, as the parser recurses at each bracket
-/// and parenthesis.
+/// and parenthesis, or says what would cost more than a walk of the object
+/// for each part of it ([`Shape`]).
 pub(super) fn parse(fields: &[String]) -> Result<Vec<JsonPath>, IpcError> {
     if fields.len() > FIELDS {
         return Err(invalid(format!("ask for at most {FIELDS} fields")));
@@ -31,39 +32,77 @@ pub(super) fn parse(fields: &[String]) -> Result<Vec<JsonPath>, IpcError> {
             if field.chars().count() > FIELD {
                 return Err(invalid(format!("a field is at most {FIELD} characters")));
             }
-            if depth(field) > DEPTH {
-                return Err(invalid(format!(
-                    "a field nests brackets and parentheses at most {DEPTH} deep"
-                )));
-            }
+            Shape::of(field).bounded()?;
             JsonPath::parse(field)
                 .map_err(|error| invalid(format!("{field} is no JSONPath: {error}")))
         })
         .collect()
 }
 
-/// How deep the brackets and parentheses of `field` nest outside its
-/// string literals, whose escapes RFC 9535 writes with a backslash.
-fn depth(field: &str) -> usize {
-    let (mut depth, mut deepest, mut quote) = (0_usize, 0, None);
-    let mut chars = field.chars();
-    while let Some(next) = chars.next() {
-        match (quote, next) {
-            (Some(_), '\\') => {
-                chars.next();
+/// What a field says outside its string literals, whose escapes RFC 9535
+/// writes with a backslash. Within its bounds a field costs about a walk of
+/// the object for each of its parts: no comma joins selectors, so none yields
+/// a node twice; one `..` walks the object once; and one filter tests each
+/// node once, with queries from that node, as none starts from the root.
+#[derive(Default)]
+struct Shape {
+    /// How deep its brackets and parentheses nest.
+    depth: usize,
+    filters: usize,
+    descendants: usize,
+    /// Each `$` past the first character, a query of a filter from the root.
+    roots: usize,
+    commas: usize,
+}
+
+impl Shape {
+    fn of(field: &str) -> Self {
+        let mut shape = Shape::default();
+        let (mut depth, mut quote, mut dot) = (0_usize, None, false);
+        let mut chars = field.char_indices();
+        while let Some((at, next)) = chars.next() {
+            let after_dot = std::mem::take(&mut dot);
+            match (quote, next) {
+                (Some(_), '\\') => {
+                    chars.next();
+                }
+                (Some(open), _) if next == open => quote = None,
+                (Some(_), _) => {}
+                (None, '\'' | '"') => quote = Some(next),
+                (None, '(' | '[') => {
+                    depth += 1;
+                    shape.depth = shape.depth.max(depth);
+                }
+                (None, ')' | ']') => depth = depth.saturating_sub(1),
+                (None, '.') if after_dot => shape.descendants += 1,
+                (None, '.') => dot = true,
+                (None, '?') => shape.filters += 1,
+                (None, '$') if at > 0 => shape.roots += 1,
+                (None, ',') => shape.commas += 1,
+                (None, _) => {}
             }
-            (Some(open), _) if next == open => quote = None,
-            (Some(_), _) => {}
-            (None, '\'' | '"') => quote = Some(next),
-            (None, '(' | '[') => {
-                depth += 1;
-                deepest = deepest.max(depth);
-            }
-            (None, ')' | ']') => depth = depth.saturating_sub(1),
-            (None, _) => {}
         }
+        shape
     }
-    deepest
+
+    fn bounded(&self) -> Result<(), IpcError> {
+        let refused = if self.depth > DEPTH {
+            format!("a field nests brackets and parentheses at most {DEPTH} deep")
+        } else if self.filters > 1 {
+            "a field holds at most one filter `[?…]`".to_owned()
+        } else if self.descendants > 1 {
+            "a field holds at most one `..`".to_owned()
+        } else if self.roots > 0 {
+            "a field's filter reads from `@`, never from `$`".to_owned()
+        } else if self.commas > 0 {
+            "a field selects one thing in each bracket, with no comma: ask for each in a field of \
+             its own"
+                .to_owned()
+        } else {
+            return Ok(());
+        };
+        Err(invalid(refused))
+    }
 }
 
 /// `object` with only what `fields` select and its identity, each array
@@ -229,27 +268,33 @@ mod tests {
 
     #[test]
     fn a_field_past_its_bounds_is_refused_before_it_is_parsed_on_a_worker_s_stack() {
-        let one = |field: String| parsed_on_a_worker_s_stack(vec![field]);
+        let one = |field: &str| parsed_on_a_worker_s_stack(vec![field.to_owned()]);
         let refused = Err(twigo_ipc::ErrorCode::McpInvalidArgument);
-        let nested = |depth: usize, level: &str| {
-            format!("$[?{}@.a{}]", level.repeat(depth), "]".repeat(depth))
-        };
         let parentheses =
             |depth: usize| format!("$[?{}@.a{}]", "(".repeat(depth), ")".repeat(depth));
-        assert_eq!(one(parentheses(1_000)), refused);
+        assert_eq!(one(&parentheses(1_000)), refused);
         assert!(parentheses(250).len() <= FIELD);
-        assert_eq!(one(parentheses(250)), refused);
-        assert_eq!(one(nested(DEPTH - 1, "@[?")), Ok(()));
-        assert_eq!(one(nested(DEPTH, "@[?")), refused);
-        assert_eq!(one(nested(DEPTH, "@.b == ')]' && @[?")), refused);
+        assert_eq!(one(&parentheses(250)), refused);
+        assert_eq!(one(&parentheses(DEPTH - 1)), Ok(()));
+        assert_eq!(one(&parentheses(DEPTH)), refused);
+        let hidden = format!(
+            "$[?@.b == '{}' && {}@.a{}]",
+            ")".repeat(DEPTH),
+            "(".repeat(DEPTH),
+            ")".repeat(DEPTH)
+        );
+        assert_eq!(one(&hidden), refused);
         let quoted = "([".repeat(DEPTH);
-        assert_eq!(one(format!("$.metadata.labels['{quoted}']")), Ok(()));
-        assert_eq!(one(format!("$['\\'{quoted}', \"{quoted}\"]")), Ok(()));
+        assert_eq!(
+            one(&format!("$.metadata.labels['{quoted}?$..a..b,c']")),
+            Ok(())
+        );
+        assert_eq!(one(&format!("$['\\'{quoted}']")), Ok(()));
 
         let prefix = "$.metadata.labels['";
         let long = |length: usize| format!("{prefix}{}']", "a".repeat(length - prefix.len() - 2));
-        assert_eq!(one(long(FIELD)), Ok(()));
-        assert_eq!(one(long(FIELD + 1)), refused);
+        assert_eq!(one(&long(FIELD)), Ok(()));
+        assert_eq!(one(&long(FIELD + 1)), refused);
         assert_eq!(
             parsed_on_a_worker_s_stack(vec!["$.a".to_owned(); FIELDS]),
             Ok(())
@@ -258,5 +303,30 @@ mod tests {
             parsed_on_a_worker_s_stack(vec!["$.a".to_owned(); FIELDS + 1]),
             refused
         );
+    }
+
+    #[test]
+    fn a_field_says_nothing_whose_cost_grows_faster_than_the_object() {
+        let one = |field: &str| parsed_on_a_worker_s_stack(vec![field.to_owned()]);
+        let refused = Err(twigo_ipc::ErrorCode::McpInvalidArgument);
+        for field in [
+            "$..[?@.*.* || count(@.*) > 1]",
+            "$.spec.containers[?@.name == 'app'].image",
+            "$.items[?count(@..name) > 0].metadata",
+            "$.a[-1:0:-1].b..*",
+        ] {
+            assert_eq!(one(field), Ok(()), "{field}");
+        }
+        for field in [
+            "$.data[?$.data[?$.data[*]]]",
+            "$.a[?@.b].c[?@.d]",
+            "$..a..b",
+            "$.items[?count(@..a) > count(@..b)]",
+            "$.a[?count($.b) > 0]",
+            "$[*,*][*,*]",
+            "$..[?match(@, 'a')]",
+        ] {
+            assert_eq!(one(field), refused, "{field}");
+        }
     }
 }
