@@ -23,9 +23,10 @@ const FORMATS: [&str; 19] = [
     // A PEM block, to its footer or, cut short, to the text's end: Headlamp's
     // `redactPemBlocks`, ai-assistant-0.5.0-alpha, `redactSecrets.ts` L220-L246.
     r"(-----BEGIN [A-Z0-9 ]{1,64}-----(?s:.*?)(?:-----END [A-Z0-9 ]{1,64}-----|\z))",
-    // A PEM block in base64, as a kubeconfig's certificate and key data and a
-    // webhook's `caBundle` hold it: `LS0tLS1CRUdJTi` is `-----BEGIN ` in base64.
-    r"(?-u:\b)(LS0tLS1CRUdJTi[A-Za-z0-9+/\r\n]*={0,2})",
+    // A PEM block in base64 to the end of its line, as a kubeconfig's
+    // certificate and key data and a webhook's `caBundle` hold it:
+    // `LS0tLS1CRUdJTi` is `-----BEGIN ` in base64.
+    r"(?-u:\b)(LS0tLS1CRUdJTi[A-Za-z0-9+/]*={0,2})",
     // A JWT, such as a ServiceAccount's token: Headlamp's `redactJwts`, L164-L191.
     r"(?-u:\b)(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)",
     // gitleaks v8.30.1 `config/gitleaks.toml`, `aws-access-token`.
@@ -162,9 +163,9 @@ mod tests {
                 "<48 bytes>".to_owned(),
             ),
             (
-                "client-key-data: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0t\nLS0tLS1FTkQ=\nusers:"
+                "    client-key-data: LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCg\ncontexts:\n- name: a"
                     .to_owned(),
-                "client-key-data: <53 bytes>\nusers:".to_owned(),
+                "    client-key-data: <42 bytes>\ncontexts:\n- name: a".to_owned(),
             ),
             (format!("token {jwt}."), "token <95 bytes>.".to_owned()),
             (
