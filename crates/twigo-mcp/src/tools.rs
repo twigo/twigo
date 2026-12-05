@@ -3,7 +3,7 @@
 //! core's `Agent`, with the input and output schemas of the types of
 //! `twigo_ipc::mcp`.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use futures::future::BoxFuture;
 use rmcp::ErrorData as McpError;
@@ -193,9 +193,8 @@ where
     } else {
         what.to_owned()
     };
-    let mut tool = Tool::new(name, description, Arc::new(JsonObject::new()))
-        .with_input_schema::<A>()
-        .with_output_schema::<R>()
+    let tool = Tool::new(name, description, slim::input::<A>())
+        .with_raw_output_schema(slim::output::<R>())
         .annotate(
             ToolAnnotations::new()
                 .read_only(true)
@@ -203,10 +202,6 @@ where
                 .idempotent(true)
                 .open_world(false),
         );
-    slim::input(Arc::make_mut(&mut tool.input_schema));
-    if let Some(output) = &mut tool.output_schema {
-        slim::output(Arc::make_mut(output));
-    }
     Entry {
         tool,
         check: |arguments| read::<A>(arguments).map(drop),

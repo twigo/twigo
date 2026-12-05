@@ -3,25 +3,62 @@
 //! puts a tool's input schema in the model's context, and an output schema
 //! only checks the result.
 
+use std::sync::Arc;
+
 use rmcp::model::JsonObject;
+use rmcp::schemars::generate::SchemaSettings;
+use rmcp::schemars::transform::RecursiveTransform;
+use rmcp::schemars::{JsonSchema, Schema};
 use serde_json::Value;
 
-/// Slims the schema of a tool's arguments. A field the agent may leave out
-/// is left out of the schema's `required`, so it is not also a union with
-/// `null`.
-pub(crate) fn input(schema: &mut JsonObject) {
-    schema.remove("$schema");
-    node(schema, true);
+/// The schema of a tool's arguments. A field the agent may leave out is left
+/// out of the schema's `required`, so it is not also a union with `null`.
+pub(crate) fn input<T: JsonSchema>() -> Arc<JsonObject> {
+    schema::<T>(settings(true))
 }
 
-/// Slims the schema of a tool's result, which keeps each `null` a result may
-/// hold.
-pub(crate) fn output(schema: &mut JsonObject) {
-    schema.remove("$schema");
-    node(schema, false);
+/// The schema of a tool's result, which keeps each `null` a result may hold
+/// and describes what the type serializes as.
+pub(crate) fn output<T: JsonSchema>() -> Arc<JsonObject> {
+    schema::<T>(settings(false).for_serialize())
 }
 
-fn node(schema: &mut JsonObject, input: bool) {
+fn settings(input: bool) -> SchemaSettings {
+    SchemaSettings::draft2020_12()
+        .with(|settings| settings.meta_schema = None)
+        .with_transform(root_without_names)
+        .with_transform(RecursiveTransform(move |schema: &mut Schema| {
+            node(schema, input);
+        }))
+}
+
+fn schema<T: JsonSchema>(settings: SchemaSettings) -> Arc<JsonObject> {
+    let Value::Object(schema) = Value::from(settings.into_generator().into_root_schema_for::<T>())
+    else {
+        unreachable!("the schema of a tool's arguments or result is an object");
+    };
+    Arc::new(schema)
+}
+
+/// The root's `title` and `description`, which rmcp's own schemas leave out
+/// too, and the `description` of each type in `$defs`.
+fn root_without_names(root: &mut Schema) {
+    let Some(root) = root.as_object_mut() else {
+        return;
+    };
+    root.remove("title");
+    root.remove("description");
+    if let Some(Value::Object(definitions)) = root.get_mut("$defs") {
+        for definition in definitions.values_mut().filter_map(Value::as_object_mut) {
+            definition.remove("description");
+        }
+    }
+}
+
+fn node(schema: &mut Schema, input: bool) {
+    let Some(schema) = schema.as_object_mut() else {
+        return;
+    };
     schema.remove("default");
     if schema.get("format").is_some_and(is_numeric_format) {
         schema.remove("format");
@@ -31,28 +68,6 @@ fn node(schema: &mut JsonObject, input: bool) {
     }
     if input {
         without_null(schema);
-    }
-    for (keyword, value) in schema.iter_mut() {
-        match (keyword.as_str(), value) {
-            ("properties", Value::Object(properties)) => {
-                for property in properties.values_mut().filter_map(Value::as_object_mut) {
-                    node(property, input);
-                }
-            }
-            ("$defs", Value::Object(definitions)) => {
-                for definition in definitions.values_mut().filter_map(Value::as_object_mut) {
-                    definition.remove("description");
-                    node(definition, input);
-                }
-            }
-            ("items" | "additionalProperties", Value::Object(inner)) => node(inner, input),
-            ("anyOf" | "oneOf" | "allOf", Value::Array(branches)) => {
-                for branch in branches.iter_mut().filter_map(Value::as_object_mut) {
-                    node(branch, input);
-                }
-            }
-            _ => {}
-        }
     }
 }
 
@@ -93,33 +108,37 @@ mod tests {
 
     use super::*;
 
-    fn object(value: Value) -> JsonObject {
-        let Value::Object(object) = value else {
-            panic!("an object");
-        };
-        object
+    fn slimmed(source: Value, input: bool) -> Value {
+        let mut schema = Schema::try_from(source).unwrap();
+        for mut transform in settings(input).transforms {
+            transform.transform(&mut schema);
+        }
+        schema.into()
     }
 
     #[test]
-    fn a_schema_loses_its_dialect_defaults_numeric_formats_and_line_breaks() {
-        let mut schema = object(json!({
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "type": "object",
-            "properties": {
-                "limit": {
-                    "default": null,
-                    "description": "How many\nat most.",
-                    "format": "uint32",
-                    "minimum": 1,
-                    "type": "integer"
-                },
-                "at": {"format": "date-time", "type": "string"},
-                "default": {"type": "boolean"}
-            }
-        }));
-        input(&mut schema);
+    fn a_schema_loses_its_names_defaults_numeric_formats_and_line_breaks() {
+        let schema = slimmed(
+            json!({
+                "title": "ListArgs",
+                "description": "What `list` takes.",
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "default": null,
+                        "description": "How many\nat most.",
+                        "format": "uint32",
+                        "minimum": 1,
+                        "type": "integer"
+                    },
+                    "at": {"format": "date-time", "type": "string"},
+                    "default": {"type": "boolean"}
+                }
+            }),
+            true,
+        );
         assert_eq!(
-            Value::Object(schema),
+            schema,
             json!({
                 "type": "object",
                 "properties": {
@@ -133,20 +152,22 @@ mod tests {
 
     #[test]
     fn the_description_of_a_type_goes_and_the_descriptions_of_its_fields_stay() {
-        let mut schema = object(json!({
-            "$defs": {
-                "Mode": {"description": "How much it lets through.", "type": "string"},
-                "Header": {
-                    "description": "What every result starts with.",
-                    "type": "object",
-                    "properties": {"mode": {"$ref": "#/$defs/Mode", "description": "Its mode."}}
-                }
-            },
-            "properties": {"header": {"$ref": "#/$defs/Header"}}
-        }));
-        output(&mut schema);
+        let schema = slimmed(
+            json!({
+                "$defs": {
+                    "Mode": {"description": "How much it lets through.", "type": "string"},
+                    "Header": {
+                        "description": "What every result starts with.",
+                        "type": "object",
+                        "properties": {"mode": {"$ref": "#/$defs/Mode", "description": "Its mode."}}
+                    }
+                },
+                "properties": {"header": {"$ref": "#/$defs/Header"}}
+            }),
+            false,
+        );
         assert_eq!(
-            Value::Object(schema),
+            schema,
             json!({
                 "$defs": {
                     "Mode": {"type": "string"},
@@ -173,10 +194,8 @@ mod tests {
                 "many": {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}]}
             }
         });
-        let mut arguments = object(source.clone());
-        input(&mut arguments);
         assert_eq!(
-            Value::Object(arguments),
+            slimmed(source.clone(), true),
             json!({
                 "properties": {
                     "namespace": {"type": "string"},
@@ -186,27 +205,30 @@ mod tests {
                 }
             })
         );
-
-        let mut result = object(source.clone());
-        output(&mut result);
-        assert_eq!(Value::Object(result), source);
+        assert_eq!(slimmed(source.clone(), false), source);
     }
 
     #[test]
-    fn the_schemas_inside_items_and_alternatives_are_slimmed_too() {
-        let mut schema = object(json!({
-            "properties": {
-                "rows": {"items": {"properties": {"n": {"format": "uint64", "type": "integer"}}}},
-                "granted": {"oneOf": [{"const": "all", "description": "Every\nnamespace."}]}
-            }
-        }));
-        output(&mut schema);
+    fn the_schemas_inside_every_keyword_that_holds_one_are_slimmed_too() {
+        let schema = slimmed(
+            json!({
+                "properties": {
+                    "rows": {"items": {"properties": {"n": {"format": "uint64", "type": "integer"}}}},
+                    "granted": {"oneOf": [{"const": "all", "description": "Every\nnamespace."}]},
+                    "labels": {"patternProperties": {"^x-": {"format": "int32", "type": "integer"}}},
+                    "other": {"not": {"format": "float", "type": "number"}}
+                }
+            }),
+            false,
+        );
         assert_eq!(
-            Value::Object(schema),
+            schema,
             json!({
                 "properties": {
                     "rows": {"items": {"properties": {"n": {"type": "integer"}}}},
-                    "granted": {"oneOf": [{"const": "all", "description": "Every namespace."}]}
+                    "granted": {"oneOf": [{"const": "all", "description": "Every namespace."}]},
+                    "labels": {"patternProperties": {"^x-": {"type": "integer"}}},
+                    "other": {"not": {"type": "number"}}
                 }
             })
         );

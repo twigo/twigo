@@ -128,6 +128,11 @@ async fn the_schemas_hold_nothing_a_model_or_a_validator_gains_from_and_what_the
                 assert!(!schema.contains(noise), "{} holds {noise}", tool.name);
             }
         }
+        for schema in [&tool.input_schema, tool.output_schema.as_ref().unwrap()] {
+            for name in ["title", "description"] {
+                assert!(!schema.contains_key(name), "{} root {name}", tool.name);
+            }
+        }
         assert!(
             !input.contains("\"null\""),
             "{}: an argument that may be left out is no union with null",
