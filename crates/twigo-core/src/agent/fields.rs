@@ -10,6 +10,10 @@ use twigo_ipc::mcp::{DEPTH, FIELD, FIELDS};
 
 use super::invalid;
 
+/// RFC 9535's blank space, which serde_json_path 0.7.2 reads before a
+/// segment as nom's `multispace0`.
+const BLANK: [char; 4] = [' ', '\t', '\n', '\r'];
+
 /// What every cut keeps.
 const IDENTITY: [&str; 4] = [
     "$.apiVersion",
@@ -65,7 +69,8 @@ struct Shape {
     descendants: usize,
     /// Each `$` past the first character, a query of a filter from the root.
     roots: usize,
-    /// Each `@` that no segment follows, a query of the node itself.
+    /// Each `@` that no segment follows, past the blanks RFC 9535 allows
+    /// before one, a query of the node itself.
     alone: usize,
     commas: usize,
 }
@@ -93,7 +98,13 @@ impl Shape {
                 (None, '.') => dot = true,
                 (None, '?') => shape.filters += 1,
                 (None, '$') if at > 0 => shape.roots += 1,
-                (None, '@') if !field[at + 1..].starts_with(['.', '[']) => shape.alone += 1,
+                (None, '@')
+                    if !field[at + 1..]
+                        .trim_start_matches(BLANK)
+                        .starts_with(['.', '[']) =>
+                {
+                    shape.alone += 1
+                }
                 (None, ',') => shape.commas += 1,
                 (None, _) => {}
             }
@@ -332,6 +343,10 @@ mod tests {
             "$.spec.containers[?@.name == 'app'].image",
             "$.items[?count(@..name) > 0].metadata",
             "$.a[-1:0:-1].b..*",
+            "$.a[?@ .b == 1]",
+            "$.a[?@ [\"b\"] == 1]",
+            "$.a[?length(@ .b) > 1]",
+            "$.a[?@\t\n.b]",
         ] {
             assert_eq!(one(field), Ok(()), "{field}");
         }
@@ -345,6 +360,8 @@ mod tests {
             "$..[?match(@, 'a')]",
             "$..[?@!=@||@!=@]",
             "$.args[?@ == 'x']",
+            "$.a[?@ == 1]",
+            "$.a[?length(@ ) > 1]",
             "$..[?value(@) == value(@.a)]",
             "$[?length(@)>1]",
         ] {
