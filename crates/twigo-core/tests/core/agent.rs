@@ -25,7 +25,7 @@ use tracing_subscriber::filter::dynamic_filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use twigo_cache::fake::Group;
-use twigo_core::testing;
+use twigo_core::testing::{self, audited};
 use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
@@ -468,6 +468,13 @@ fn agent(core: &Started, client: ClientId, session: u64) -> Typed {
 
 fn steward(core: &Started) -> Steward {
     Steward::of(core.policy())
+}
+
+fn audited_by(dir: &Path, event: &str, client: ClientId) -> Vec<Value> {
+    audited(dir, event)
+        .into_iter()
+        .filter(|line| line["client"] == json!(client))
+        .collect()
 }
 
 fn only(namespaces: &[&str]) -> Namespaces {
@@ -1196,15 +1203,8 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
         "{sent:?}"
     );
 
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let lines: Vec<Value> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["client"] == json!(mine))
-        .collect();
-    let masked: Vec<(String, Value)> = lines
+    let masked: Vec<(String, Value)> = audited_by(data.path(), "mcp", mine)
         .iter()
-        .filter(|line| line["event"] == "mcp")
         .map(|line| {
             (
                 line["tool"].as_str().unwrap().to_owned(),
@@ -1225,10 +1225,7 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
             named("list", Value::Null),
         ]
     );
-    let requests: Vec<&Value> = lines
-        .iter()
-        .filter(|line| line["event"] == "request")
-        .collect();
+    let requests = audited_by(data.path(), "request", mine);
     assert!(requests.is_empty(), "{requests:?}");
 }
 
@@ -1349,11 +1346,8 @@ async fn gitops_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
         "{text}"
     );
 
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let masked: Vec<(String, Value)> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+    let masked: Vec<(String, Value)> = audited_by(data.path(), "mcp", mine)
+        .into_iter()
         .map(|line| {
             (
                 line["tool"].as_str().unwrap().to_owned(),
@@ -1828,11 +1822,8 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
     for credential in ["MIIBszCC", "hunter22", AWS, &github, "s3cret", JWT] {
         assert!(!answers.contains(credential), "{credential}: {answers}");
     }
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let masked: Vec<(String, Value)> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+    let masked: Vec<(String, Value)> = audited_by(data.path(), "mcp", mine)
+        .into_iter()
         .map(|line| {
             (
                 line["tool"].as_str().unwrap().to_owned(),
@@ -2145,11 +2136,9 @@ async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
         "{sent:?}"
     );
 
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let got_lines: Vec<Value> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["tool"] == "get" && line["client"] == json!(mine))
+    let got_lines: Vec<Value> = audited_by(data.path(), "mcp", mine)
+        .into_iter()
+        .filter(|line| line["tool"] == "get")
         .collect();
     assert_eq!(
         (&got_lines[0]["targets"], &got_lines[0]["masked"]),
@@ -2710,10 +2699,8 @@ async fn access_is_asked_only_where_the_grant_reads_and_never_allowed_unanswered
     ]);
     logs.checks[0].subresource = Some("log".to_owned());
     agent.access(logs).await.unwrap();
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let last = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+    let last = audited(data.path(), "mcp")
+        .into_iter()
         .rfind(|line| line["tool"] == "access")
         .unwrap();
     assert_eq!(
@@ -2758,11 +2745,8 @@ async fn a_list_names_and_an_access_asks_at_most_their_bound_and_past_it_sends_n
     let asked = agent.access(checks(CHECKS)).await.unwrap();
     assert_eq!(asked.checks.len(), CHECKS);
 
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let lines: Vec<(Value, usize, Value)> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+    let lines: Vec<(Value, usize, Value)> = audited_by(data.path(), "mcp", mine)
+        .into_iter()
         .map(|line| {
             let targets = line["targets"].as_array().unwrap().len();
             (line["tool"].clone(), targets, line["code"].clone())
@@ -3204,11 +3188,8 @@ async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
         .unwrap_err();
     assert_eq!(fat.code, ErrorCode::McpTooLarge);
 
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let outcomes: Vec<Value> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+    let outcomes: Vec<Value> = audited_by(data.path(), "mcp", mine)
+        .into_iter()
         .map(|line| {
             json!([
                 line["tool"],
@@ -3304,11 +3285,8 @@ async fn text_past_a_uri_s_limit_answers_an_invalid_argument_and_sends_nothing()
     );
     agent.get(get("pods", Some("a"), "p", &[])).await.unwrap();
 
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let codes: Vec<Value> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+    let codes: Vec<Value> = audited_by(data.path(), "mcp", mine)
+        .into_iter()
         .map(|line| line["code"].clone())
         .collect();
     let mut expected = vec![json!("mcp.invalid-argument"); 11];
@@ -3408,15 +3386,12 @@ async fn a_call_dropped_before_it_ends_is_audited_as_cancelled() {
     .await;
     assert!(cut.is_err(), "the call waits on discovery");
 
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let lines: Vec<Value> = audit
-        .lines()
-        .map(|line| {
-            let mut line: Value = serde_json::from_str(line).unwrap();
+    let lines: Vec<Value> = audited_by(data.path(), "mcp", mine)
+        .into_iter()
+        .map(|mut line| {
             line.as_object_mut().unwrap().remove("at");
             line
         })
-        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
         .collect();
     assert_eq!(
         lines,
@@ -3448,11 +3423,8 @@ async fn a_call_that_panics_answers_an_internal_panic_and_is_audited() {
     let listed = agent.list(list("kind-a", "pods", &[])).await.unwrap();
     assert_eq!(names(&listed), [(Some("a"), "p")]);
 
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let outcomes: Vec<Value> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+    let outcomes: Vec<Value> = audited_by(data.path(), "mcp", mine)
+        .into_iter()
         .map(|line| json!([line["tool"], line["context"], line["outcome"], line["code"]]))
         .collect();
     assert_eq!(
@@ -3651,11 +3623,8 @@ async fn a_describe_says_the_release_helm_2_kept_in_a_config_map_masked_at_its_s
             "readable": false,
         })]
     );
-    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
-    let masked: Vec<Value> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+    let masked: Vec<Value> = audited_by(data.path(), "mcp", mine)
+        .into_iter()
         .map(|line| line["masked"].clone())
         .collect();
     assert_eq!(masked, [json!(1)]);

@@ -1,6 +1,6 @@
 //! What a test starts a core with: [`TestCore`], [`Script`], a server for the
 //! requests the cache's fake does not answer, and [`Cluster`], the fake as a
-//! cluster an agent reads.
+//! cluster an agent reads, with [`audited`], which reads the audit log.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use twigo_cache::fake::{Fake, Group};
 use twigo_env::{ShellEnv, Status};
@@ -569,4 +569,14 @@ pub async fn digest(core: &Core, context: &str) -> ClusterDigest {
         .remove(&context.name)
         .flatten()
         .expect("the context's entries are read")
+}
+
+/// The lines of the audit log in `dir` whose `event` is `event`.
+pub fn audited(dir: &Path, event: &str) -> Vec<Value> {
+    std::fs::read_to_string(dir.join("audit.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("a line of the audit log is JSON"))
+        .filter(|line| line["event"] == event)
+        .collect()
 }
