@@ -10,14 +10,14 @@ use ts_rs::TS;
 use crate::{
     AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
     ApplyRequest, ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions,
-    ContextAuth, DiagnosticsEntry, Discovered, DownloadLogs, DraftOpened, ExecReview, Execute,
-    FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget,
-    GetValues, IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch,
-    ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext, McpClientMade,
-    Message, NewTerminal, NoChannel, ObjectBatch, OpenDraft, OpenIssue, OpenLogs, OpenObject,
-    OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch,
-    ReleaseListQuery, Report, ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource,
-    SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
+    ContextAuth, DiagnosticsEntry, Discovered, DismissDraft, DownloadLogs, DraftOpened, ExecReview,
+    Execute, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted,
+    ForwardTarget, GetValues, IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent,
+    ListBatch, ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext,
+    McpClientMade, Message, NewTerminal, NoChannel, ObjectBatch, OpenDraft, OpenIssue, OpenLogs,
+    OpenObject, OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest,
+    ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport, SchemaQuery, SetLogLevel,
+    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
     ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize, Space,
     StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
 };
@@ -140,6 +140,7 @@ macro_rules! commands {
             $crate::command::McpAskDismiss,
             $crate::command::AgentsWatch,
             $crate::command::DraftOpen,
+            $crate::command::DraftDismiss,
         }
     };
 }
@@ -992,5 +993,16 @@ impl Command for DraftOpen {
     const NAME: &'static str = "draft_open";
     type Request = OpenDraft;
     type Response = DraftOpened;
+    type Message = NoChannel;
+}
+
+/// Ends an agent's draft the person put away, at once: every page that
+/// follows the agents hears it. A draft that has ended already is no error.
+pub struct DraftDismiss;
+
+impl Command for DraftDismiss {
+    const NAME: &'static str = "draft_dismiss";
+    type Request = DismissDraft;
+    type Response = ();
     type Message = NoChannel;
 }

@@ -465,6 +465,11 @@ export type DiffAction = "create" | "update";
  */
 export type Discovered = { "state": "pending", cluster: string, } | { "state": "ready", cluster: string, resources: Array<Resource>, } | { "state": "failed", error: IpcError, };
 
+/**
+ * Ends a draft the person put away (`draft_dismiss`).
+ */
+export type DismissDraft = { id: DraftId, };
+
 export type DownloadLogs = { id: SubscriptionId, 
 /**
  * The lines the view keeps, else every line the buffer holds.
@@ -2652,6 +2657,7 @@ export type Commands = {
   mcp_ask_dismiss: { request: McpClientContext; response: null; message: null };
   agents_watch: { request: null; response: null; message: AgentEvent };
   draft_open: { request: OpenDraft; response: DraftOpened; message: null };
+  draft_dismiss: { request: DismissDraft; response: null; message: null };
 };
 
 export const PAGE_ID_COMMAND = "page_id";
