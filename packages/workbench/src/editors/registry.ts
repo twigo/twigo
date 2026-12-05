@@ -371,10 +371,11 @@ export class Editors {
   /**
    * Leaves the keys out of the editors for an agent's open while another app
    * has the focus (ARCHITECTURE 4.3): until the person presses a key or a
-   * pointer button in the page, an open with `preserveFocus` gives its editor
-   * no focus, and a focus that falls to the page, as an open or a space that
-   * shows takes its element away, stays there, where no bare key and no key
-   * of an editor's or a list's scope runs.
+   * pointer button in the page, the registry gives no group and no editor the
+   * focus, whatever asks for it, an open, a close, a space that shows or a
+   * dialog or quick access that gives it back, so a focus that falls to the
+   * page stays there, where no bare key and no key of an editor's or a list's
+   * scope runs.
    */
   holdKeys(): void {
     if (this.#keysHeld) return;
@@ -559,10 +560,9 @@ export class Editors {
    * where no key reaches an editor; a group that already took it holds it for
    * nothing but its keys. The active group then takes it, and an editor that
    * can hold it, its own; an area with no editor left gives it to the editor
-   * area. While {@link holdKeys} holds, the focus stays.
+   * area.
    */
   keepFocus(area: Area): void {
-    if (this.#keysHeld) return;
     const focused = document.activeElement;
     if (focused !== document.body && !this.#groupHolds(focused)) return;
     this.#focusIn(this.activeIn(area) === undefined ? "editor" : area);
@@ -591,7 +591,9 @@ export class Editors {
    * or with no editor), as {@link releaseFocus} does: the page's body would
    * take it, and no key does anything there. What held it meanwhile lets go:
    * quick access's field would keep it until the widget unmounts, which is
-   * after the accepted command has opened its editor.
+   * after the accepted command has opened its editor. While {@link holdKeys}
+   * holds, only that element takes it back, as the person left the keys
+   * there, and otherwise the focus stays on the page.
    */
   returnFocus(to: Element | null | undefined): void {
     const held = document.activeElement;
@@ -616,9 +618,7 @@ export class Editors {
    */
   #focusIn(area: Area): boolean {
     if (!this.onScreen(area)) return false;
-    this.#apis.get(area)?.focus();
-    const uri = this.activeIn(area);
-    if (uri !== undefined) this.resolve(uri)?.focus?.(uri);
+    this.#focus(area, this.activeIn(area));
     return (
       this.#apis
         .get(area)
@@ -630,15 +630,13 @@ export class Editors {
 
   /**
    * What an open does to the focus (see {@link OpenOptions.preserveFocus}). A
-   * field outside the editors, or in the editor opened, keeps it either way,
-   * and while {@link holdKeys} holds an open with `preserveFocus` moves none.
+   * field outside the editors, or in the editor opened, keeps it either way.
    */
   #focusOpened(
     area: Area,
     panel: IDockviewPanel,
     preserveFocus: boolean,
   ): void {
-    if (preserveFocus && this.#keysHeld) return;
     const focused = document.activeElement;
     const content = panel.view.content.element;
     if (
@@ -655,8 +653,18 @@ export class Editors {
     ) {
       return;
     }
+    this.#focus(area, panel.id);
+  }
+
+  /**
+   * Gives an area's active group the focus, and the editor `uri` its own: the
+   * one place the registry hands the focus to the editors, which it does not
+   * while {@link holdKeys} holds.
+   */
+  #focus(area: Area, uri: string | undefined): void {
+    if (this.#keysHeld) return;
     this.#apis.get(area)?.focus();
-    this.resolve(panel.id)?.focus?.(panel.id);
+    if (uri !== undefined) this.resolve(uri)?.focus?.(uri);
   }
 
   /** A tab that is not active in the area's active group, or the area's active editor where it has none. */
