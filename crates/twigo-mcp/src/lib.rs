@@ -18,6 +18,7 @@ mod endpoint;
 mod limit;
 #[cfg(unix)]
 mod listen;
+mod mode;
 #[cfg(unix)]
 mod preamble;
 #[cfg(unix)]
@@ -39,8 +40,9 @@ pub use directory::DirectoryError;
 pub use endpoint::{EndpointError, endpoint};
 #[cfg(unix)]
 pub use listen::{Connection, ListenError, Listener, listen};
+pub use mode::run_shim;
 #[cfg(unix)]
-pub use server::Server;
+pub use server::{Server, server_for};
 #[cfg(unix)]
-pub use shim::{ShimError, pipe_stdio, run};
+pub use shim::{ShimError, run};
 pub use snippets::snippets;

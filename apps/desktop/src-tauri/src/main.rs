@@ -9,7 +9,6 @@ mod ipc;
 mod main_window;
 
 use std::ffi::OsString;
-use std::io::{self, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,10 +30,9 @@ const EXPLICIT_KUBECONFIG: &str = "TWIGO_KUBECONFIG";
 /// The explicit mode's MCP socket, which both the app's listener and the
 /// `twigo mcp` shim use in place of the user's own place for it. Debug and
 /// bench builds only, as `TWIGO_KUBECONFIG` is.
-#[cfg(all(unix, any(debug_assertions, feature = "bench")))]
+#[cfg(any(debug_assertions, feature = "bench"))]
 const EXPLICIT_MCP_SOCKET: &str = "TWIGO_MCP_SOCKET";
 
-#[cfg(unix)]
 const MCP_USAGE: &str = "usage: twigo mcp --client <id>";
 
 /// The name of a duty or an item that panics each time it runs, for the check
@@ -78,14 +76,7 @@ fn explicit_kubeconfig() -> Option<PathBuf> {
 /// cannot be served, the app goes on without it.
 #[cfg(unix)]
 fn serve_mcp(identifier: &str, core: &Arc<Core>) -> Option<Mcp> {
-    let path = match twigo_mcp::endpoint(identifier, explicit_mcp_socket()) {
-        Ok(path) => path,
-        Err(error) => {
-            tracing::warn!(%error, "no MCP server: its socket has no place");
-            return None;
-        }
-    };
-    let server = twigo_mcp::Server::new(Arc::clone(core));
+    let (server, path) = twigo_mcp::server_for(identifier, explicit_mcp_socket(), core)?;
     #[expect(
         clippy::disallowed_methods,
         reason = "the duty of the MCP socket: `Server::run` supervises it, a panic starts it again and past the limit the log says no agent connects; the exit aborts it and ends its connections"
@@ -94,7 +85,6 @@ fn serve_mcp(identifier: &str, core: &Arc<Core>) -> Option<Mcp> {
     Some(Mcp { server, duty })
 }
 
-#[cfg(unix)]
 fn explicit_mcp_socket() -> Option<PathBuf> {
     #[cfg(any(debug_assertions, feature = "bench"))]
     if let Some(file) = std::env::var_os(EXPLICIT_MCP_SOCKET).filter(|v| !v.is_empty()) {
@@ -145,7 +135,12 @@ fn main() {
     if let [_, mode, rest @ ..] = &args[..]
         && mode == twigo_mcp::MODE
     {
-        std::process::exit(mcp(rest, &context.config().identifier));
+        std::process::exit(i32::from(twigo_mcp::run_shim(
+            rest,
+            &context.config().identifier,
+            explicit_mcp_socket(),
+            MCP_USAGE,
+        )));
     }
 
     // After the `--dump-env` copy has returned, which never opens the log.
@@ -271,41 +266,6 @@ fn main() {
         }
         _ => {}
     });
-}
-
-/// `twigo mcp --client <id>`: the exit code of the shim that pipes an agent's
-/// stdio to the running app's MCP socket.
-#[cfg(unix)]
-fn mcp(args: &[OsString], identifier: &str) -> i32 {
-    let Some(client) = twigo_mcp::client_argument(args) else {
-        say(MCP_USAGE);
-        return 2;
-    };
-    let path = match twigo_mcp::endpoint(identifier, explicit_mcp_socket()) {
-        Ok(path) => path,
-        Err(error) => {
-            say(&error);
-            return 1;
-        }
-    };
-    match twigo_mcp::pipe_stdio(&path, &client) {
-        Ok(()) => 0,
-        Err(error) => {
-            say(&error);
-            1
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn mcp(_args: &[OsString], _identifier: &str) -> i32 {
-    say(&twigo_mcp::EndpointError::Unsupported);
-    1
-}
-
-/// A line on stderr, which whoever started this process shows.
-fn say(line: impl std::fmt::Display) {
-    let _ = writeln!(io::stderr(), "{line}");
 }
 
 /// A window's focus, and a window gone: its page and its focus end with it.

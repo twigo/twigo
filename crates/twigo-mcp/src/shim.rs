@@ -38,7 +38,7 @@ pub enum ShimError {
 /// Pipes this process's stdin and stdout to the app's MCP socket at `path`
 /// until the agent closes its input. Only the app's bytes and, while no app
 /// serves the socket, the shim's own answers go to stdout.
-pub fn pipe_stdio(path: &Path, client: &ClientText) -> Result<(), ShimError> {
+pub(crate) fn pipe_stdio(path: &Path, client: &ClientText) -> Result<(), ShimError> {
     let runtime = Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -64,18 +64,9 @@ pub async fn run(
     path: &Path,
     client: &ClientText,
     input: impl AsyncRead + Unpin,
-    output: impl AsyncWrite + Unpin,
-) -> Result<(), ShimError> {
-    pipe(path, Uid::effective().as_raw(), client, input, output).await
-}
-
-async fn pipe(
-    path: &Path,
-    user: u32,
-    client: &ClientText,
-    input: impl AsyncRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
 ) -> Result<(), ShimError> {
+    let user = Uid::effective().as_raw();
     let hello = preamble::line(client, fastrand::u64(1..=SESSION_MAX));
     let mut input = BufReader::new(input);
     let mut line = Vec::new();

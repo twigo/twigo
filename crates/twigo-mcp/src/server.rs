@@ -26,6 +26,7 @@ use twigo_panic::{Supervisor, contain, reports};
 use twigo_policy::ClientId;
 
 use crate::answer::{failed, invalid, refused};
+use crate::endpoint::endpoint;
 use crate::limit::Limits;
 use crate::listen::listen;
 use crate::tools::{self, Failure};
@@ -155,6 +156,25 @@ impl Server {
             }
             Ok(None) => tracing::debug!(session, "an MCP connection ended before it began"),
             Err(_) => {}
+        }
+    }
+}
+
+/// The server of `core` and the place of the MCP socket of the app with the
+/// Tauri identifier `identifier`, `explicit` where the build honours an
+/// override of the path (`endpoint`): the app runs it as a duty of its own,
+/// `server.run(path)`. Where the socket has no place it warns and the app
+/// goes on without MCP.
+pub fn server_for(
+    identifier: &str,
+    explicit: Option<PathBuf>,
+    core: &Arc<Core>,
+) -> Option<(Arc<Server>, PathBuf)> {
+    match endpoint(identifier, explicit) {
+        Ok(path) => Some((Server::new(Arc::clone(core)), path)),
+        Err(error) => {
+            tracing::warn!(%error, "no MCP server: its socket has no place");
+            None
         }
     }
 }
