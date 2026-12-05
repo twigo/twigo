@@ -5,6 +5,7 @@
 //! cargo test -p twigo-core --test core drafts::
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -16,15 +17,17 @@ use twigo_ipc::mcp::{
 };
 use twigo_ipc::{
     AgentEvent, ApplyConflict, ApplyStrategy, BlockReason, Draft, DraftId, ErrorCode, Gvr,
-    IpcError, Namespaces,
+    IpcError, McpClientContext, Namespaces,
 };
 use twigo_policy::{ClientId, Steward};
+
+const WAIT: Duration = Duration::from_secs(5);
 
 struct World {
     cluster: testing::Cluster,
     data: tempfile::TempDir,
     core: Started,
-    _windows: Windows,
+    windows: Windows,
     _window: Arc<Window>,
     heard: UnboundedReceiver<AgentEvent>,
     mine: ClientId,
@@ -47,7 +50,7 @@ impl World {
             cluster,
             data,
             core,
-            _windows: windows,
+            windows,
             _window: window,
             heard,
             mine,
@@ -90,6 +93,17 @@ impl World {
             }
         }
         told
+    }
+
+    async fn ended(&mut self) -> DraftId {
+        let ended = async {
+            loop {
+                if let AgentEvent::DraftEnded { id } = self.heard.recv().await.unwrap() {
+                    return id;
+                }
+            }
+        };
+        tokio::time::timeout(WAIT, ended).await.unwrap()
     }
 
     fn sent(&self) -> Vec<String> {
@@ -348,6 +362,94 @@ async fn a_client_s_draft_past_the_twentieth_ends_its_oldest() {
     };
     assert!(world.core.draft(theirs).is_some());
     assert!(drafts[1..].iter().all(|id| world.core.draft(*id).is_some()));
+}
+
+#[tokio::test]
+async fn ending_a_draft_tells_every_page_once() {
+    let mut world = World::new(Namespaces::All).await;
+    let ended = world.draft(replicas(3)).await;
+    let kept = world.draft(create(config_map("a", "settings"))).await;
+    world.told();
+
+    let first = world.core.end_draft(ended);
+    let again = world.core.end_draft(ended);
+
+    assert!(first);
+    assert!(!again);
+    assert_eq!(ids(&world.told()), [("ended", ended)]);
+    assert_eq!(world.core.draft(ended), None);
+    assert!(world.core.draft(kept).is_some());
+}
+
+#[tokio::test]
+async fn forgetting_the_client_withdrawing_its_grant_and_moving_the_context_end_its_drafts() {
+    let mut world = World::new(Namespaces::All).await;
+    let forgotten = world.draft(replicas(3)).await;
+    world.told();
+
+    world
+        .core
+        .mcp_client_forget(&world.mine.to_string())
+        .unwrap();
+
+    assert_eq!(ids(&world.told()), [("ended", forgotten)]);
+    let withdrawn = World::client(&world.core, "withdrawn", Namespaces::All).await;
+    let draft = match world.diff_as(withdrawn, replicas(3)).await.unwrap().outcome {
+        DiffOutcome::Changed { draft, .. } => draft,
+        outcome => panic!("{outcome:?}"),
+    };
+    world.told();
+    world
+        .core
+        .mcp_grant_withdraw(McpClientContext {
+            client: withdrawn.to_string(),
+            context: "kind-a".to_owned(),
+        })
+        .unwrap();
+    assert_eq!(ids(&world.told()), [("ended", draft)]);
+    let moving = World::client(&world.core, "moving", Namespaces::All).await;
+    let draft = match world.diff_as(moving, replicas(3)).await.unwrap().outcome {
+        DiffOutcome::Changed { draft, .. } => draft,
+        outcome => panic!("{outcome:?}"),
+    };
+    let elsewhere = testing::kubeconfig(&[], None).replace("fake.invalid", "elsewhere.invalid");
+    std::fs::write(world.data.path().join("config"), elsewhere).unwrap();
+
+    assert_eq!(world.ended().await, draft);
+    assert_eq!(world.core.draft(draft), None);
+}
+
+#[tokio::test]
+async fn a_context_the_kubeconfig_no_longer_names_ends_its_drafts() {
+    let mut world = World::new(Namespaces::All).await;
+    let draft = world.draft(replicas(3)).await;
+    let gone = testing::kubeconfig(&[], None).replace(
+        "- name: kind-a\n  context: { cluster: fake, user: nobody }\n",
+        "",
+    );
+    std::fs::write(world.data.path().join("config"), gone).unwrap();
+
+    assert_eq!(world.ended().await, draft);
+    assert_eq!(world.core.draft(draft), None);
+}
+
+#[tokio::test]
+async fn a_page_that_starts_following_hears_the_kept_drafts_oldest_first() {
+    let world = World::new(Namespaces::All).await;
+    let first = world.draft(create(config_map("a", "first"))).await;
+    let second = world.draft(replicas(3)).await;
+
+    let later = world.windows.open("later");
+    let (send, mut heard) = unbounded_channel();
+    world
+        .core
+        .follow_agents(&later, move |event| send.send(event).is_ok());
+
+    let mut told = Vec::new();
+    while let Ok(event) = heard.try_recv() {
+        told.push(event);
+    }
+    assert_eq!(ids(&told), [("drafted", first), ("drafted", second)]);
 }
 
 #[tokio::test]

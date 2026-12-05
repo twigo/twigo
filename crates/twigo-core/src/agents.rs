@@ -66,13 +66,24 @@ impl State {
         });
     }
 
-    /// The contexts of the asks that still wait for the person.
+    /// Ends the drafts `ends` says end: every page puts each away.
+    fn end_drafts(&mut self, ends: impl Fn(&Kept) -> bool) {
+        for id in self.drafts.end_where(ends) {
+            self.followers.tell_all(&AgentEvent::DraftEnded { id });
+        }
+    }
+
+    /// The contexts of the asks that still wait for the person, and of the
+    /// drafts.
     fn asked_for(&self) -> BTreeSet<String> {
-        self.asks
-            .iter()
-            .filter(|(_, ask)| ask.waits)
-            .map(|((_, context), _)| context.clone())
-            .collect()
+        let mut contexts = self.drafts.contexts();
+        contexts.extend(
+            self.asks
+                .iter()
+                .filter(|(_, ask)| ask.waits)
+                .map(|((_, context), _)| context.clone()),
+        );
+        contexts
     }
 
     /// The asks that still wait for the person, oldest first, each as the
@@ -109,8 +120,10 @@ impl Agents {
     /// grant's last use included, that `grants` ticks at, and each change of
     /// the contexts, which can move a granted context to another cluster or
     /// back, for as long as the policy and the catalog live; and after each,
-    /// ends the asks that a grant answers again, by the cluster each context
-    /// reaches now, which `connections` and `env` say without connecting.
+    /// ends the asks that a grant answers again and the drafts of a context
+    /// that reaches another cluster, or that the catalog no longer lists, by
+    /// the cluster each context reaches now, which `connections` and `env`
+    /// say without connecting.
     pub(crate) async fn follow_changes(
         &self,
         mut grants: watch::Receiver<u64>,
@@ -133,7 +146,12 @@ impl Agents {
                 .iter()
                 .filter_map(|context| listed.as_ref()?.find(context));
             let env = env.borrow().clone();
-            let reached = connections.reached(named, env.as_ref()).await;
+            let mut reached = connections.reached(named, env.as_ref()).await;
+            if listed.is_some() {
+                for context in asked {
+                    reached.entry(context).or_insert(None);
+                }
+            }
             self.answered(&reached);
         }
     }
@@ -141,6 +159,8 @@ impl Agents {
     /// Ends each ask that still waits whose client's grant on its context was
     /// given on the cluster `reached` says the context reaches: every page
     /// puts it away, as at a grant, and no page that follows later hears it.
+    /// Ends each draft of a context that `reached` says reaches another
+    /// cluster than the draft's, or none.
     pub(crate) fn answered(&self, reached: &HashMap<String, Option<ClusterDigest>>) {
         let mut state = self.state();
         state.expire(Instant::now());
@@ -166,11 +186,17 @@ impl Agents {
         for (client, context) in ended {
             state.end(client, &context);
         }
+        state.end_drafts(|kept| {
+            reached
+                .get(&kept.draft.context)
+                .is_some_and(|&reached| reached != Some(kept.cluster))
+        });
     }
 
     /// `send` gets what `window` hears of the agents from now on, the asks
-    /// that still wait for the person first, until it says the page is gone
-    /// or the page drops what this returns; none for a page that ended.
+    /// that still wait for the person and the drafts kept first, oldest
+    /// first, until it says the page is gone or the page drops what this
+    /// returns; none for a page that ended.
     pub(crate) fn follow(
         self: &Arc<Self>,
         window: &WindowId,
@@ -182,8 +208,10 @@ impl Agents {
         }
         let turn = state.followers.insert(window, Box::new(send));
         state.expire(Instant::now());
-        for ask in state.waiting() {
-            if !state.followers.tell(window, ask) {
+        let mut told = state.waiting();
+        told.extend(state.drafts.told());
+        for event in told {
+            if !state.followers.tell(window, event) {
                 break;
             }
         }
@@ -272,8 +300,9 @@ impl Agents {
 
     /// Keeps `kept` for the person and tells every page, ending first its
     /// client's draft of the same object and its oldest past the most it
-    /// keeps; nothing where the grants hold no grant of its client on its
-    /// context given on its cluster. Whether it was kept.
+    /// keeps; nothing where the grants, read under the lock that a forget's
+    /// or a withdrawal's end of a draft takes, hold no grant of its client on
+    /// its context given on its cluster. Whether it was kept.
     pub(crate) fn drafted(&self, kept: Kept) -> bool {
         let mut state = self.state();
         let Ok(Some(held)) = self.policy.client(kept.client) else {
@@ -299,8 +328,23 @@ impl Agents {
         self.state().drafts.get(id).cloned()
     }
 
-    /// Ends every ask of `client`, which the person forgot: every page puts
-    /// each away.
+    /// Ends the draft `id`: every page puts it away. Whether it was kept.
+    pub(crate) fn end_draft(&self, id: DraftId) -> bool {
+        let mut state = self.state();
+        let kept = state.drafts.get(id).is_some();
+        state.end_drafts(|kept| kept.draft.id == id);
+        kept
+    }
+
+    /// Ends the drafts of `client` on `context`, whose grant there the
+    /// person withdrew: every page puts each away.
+    pub(crate) fn withdrawn(&self, client: ClientId, context: &str) {
+        self.state()
+            .end_drafts(|kept| kept.client == client && kept.draft.context == context);
+    }
+
+    /// Ends every ask and every draft of `client`, which the person forgot:
+    /// every page puts each away.
     pub(crate) fn forgot(&self, client: ClientId) {
         let mut state = self.state();
         state.expire(Instant::now());
@@ -315,6 +359,7 @@ impl Agents {
         for context in ended {
             state.end(client, &context);
         }
+        state.end_drafts(|kept| kept.client == client);
     }
 
     /// Tells the page of `first`, else one other page, to open `opening` in

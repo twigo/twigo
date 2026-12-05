@@ -1,13 +1,17 @@
 //! The drafts that agents' `diff` calls keep for the person (ARCHITECTURE
 //! 6.6): each a change the server's dry run took, which the person sees and
 //! applies in Twigo as their own edit. They live in memory only, one for each
-//! client and object and at most [`MOST`] for each client, until its client
-//! makes another of the same object or one past the most; none waits for the
+//! client and object and at most [`MOST`] for each client, until the person
+//! applies or dismisses one, its client makes another of the same object or
+//! one past the most, or its client is forgotten, its grant on the context
+//! withdrawn or the context reaches another cluster; none waits for the
 //! person.
+
+use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 use twigo_ipc::mcp::PatchOperation;
-use twigo_ipc::{Draft, DraftId, OpenedEdit};
+use twigo_ipc::{AgentEvent, Draft, DraftId, OpenedEdit};
 use twigo_policy::{ClientId, ClusterDigest};
 
 use crate::Core;
@@ -92,12 +96,36 @@ impl Drafts {
     pub(crate) fn get(&self, id: DraftId) -> Option<&Kept> {
         self.kept.iter().find(|draft| draft.draft.id == id)
     }
+
+    /// The contexts the drafts were made on.
+    pub(crate) fn contexts(&self) -> BTreeSet<String> {
+        self.kept
+            .iter()
+            .map(|draft| draft.draft.context.clone())
+            .collect()
+    }
+
+    /// What a page that starts following hears of the drafts, oldest first.
+    pub(crate) fn told(&self) -> Vec<AgentEvent> {
+        self.kept
+            .iter()
+            .map(|draft| AgentEvent::Drafted {
+                draft: draft.draft.clone(),
+            })
+            .collect()
+    }
 }
 
 impl Core {
     /// The draft `id`, while Twigo keeps it.
     pub fn draft(&self, id: DraftId) -> Option<Kept> {
         self.agents.draft(id)
+    }
+
+    /// Ends the draft `id`, which the person applied or dismissed: every page
+    /// puts it away. Whether it was kept.
+    pub fn end_draft(&self, id: DraftId) -> bool {
+        self.agents.end_draft(id)
     }
 }
 
