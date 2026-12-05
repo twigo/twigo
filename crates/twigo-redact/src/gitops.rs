@@ -52,10 +52,25 @@ struct Known {
 /// ([helm3.go](https://github.com/rancher/rancher/blob/v2.10.0/pkg/catalogv2/helm/helm3.go#L49-L54)),
 /// which may print any value and are masked whole, as the App holds no
 /// values to scrub them of, while the release itself gives them scrubbed;
-/// and a Cluster API add-on provider's `HelmChartProxy` its
+/// a Cluster API add-on provider's `HelmChartProxy` its
 /// `spec.valuesTemplate`
-/// ([helmchartproxy_types.go](https://github.com/kubernetes-sigs/cluster-api-addon-provider-helm/blob/v0.6.6/api/v1alpha1/helmchartproxy_types.go#L74-L77)).
-const KNOWN: [Known; 8] = [
+/// ([helmchartproxy_types.go](https://github.com/kubernetes-sigs/cluster-api-addon-provider-helm/blob/v0.6.6/api/v1alpha1/helmchartproxy_types.go#L74-L77));
+/// a Kubermatic `ApplicationInstallation` its `spec.valuesBlock` as text
+/// ([application_installation.go](https://github.com/kubermatic/kubermatic/blob/v2.29.0/sdk/apis/apps.kubermatic/v1/application_installation.go#L76-L77))
+/// and its release's notes, `status.helmRelease.info.notes`, masked whole
+/// as an `App`'s are
+/// ([application_installation.go](https://github.com/kubermatic/kubermatic/blob/v2.29.0/sdk/apis/apps.kubermatic/v1/application_installation.go#L241-L242)),
+/// and an `ApplicationDefinition` its `spec.defaultValues` and
+/// `spec.defaultValuesBlock`
+/// ([application_definition.go](https://github.com/kubermatic/kubermatic/blob/v2.29.0/sdk/apis/apps.kubermatic/v1/application_definition.go#L215-L221));
+/// and the values Rancher gives the charts of a cluster it provisions,
+/// `chartValues`, which a provisioning `Cluster` keeps under
+/// `spec.rkeConfig`
+/// ([rke.go](https://github.com/rancher/rancher/blob/v2.10.0/pkg/apis/provisioning.cattle.io/v1/rke.go#L73-L74))
+/// and an `RKEControlPlane` in its `spec` and its status's `appliedSpec`
+/// ([controlplane.go](https://github.com/rancher/rancher/blob/v2.10.0/pkg/apis/rke.cattle.io/v1/controlplane.go#L24-L40),
+/// [cluster.go](https://github.com/rancher/rancher/blob/v2.10.0/pkg/apis/rke.cattle.io/v1/cluster.go#L66-L68)).
+const KNOWN: [Known; 12] = [
     Known {
         group: "argoproj.io",
         kinds: &["Application", "ApplicationSet"],
@@ -113,6 +128,40 @@ const KNOWN: [Known; 8] = [
         group: "addons.cluster.x-k8s.io",
         kinds: &["HelmChartProxy"],
         at: &[&["spec", "valuesTemplate"]],
+        in_helm: &[],
+        files: &[],
+    },
+    Known {
+        group: "apps.kubermatic.k8c.io",
+        kinds: &["ApplicationInstallation"],
+        at: &[
+            &["spec", "valuesBlock"],
+            &["status", "helmRelease", "info", "notes"],
+        ],
+        in_helm: &[],
+        files: &[],
+    },
+    Known {
+        group: "apps.kubermatic.k8c.io",
+        kinds: &["ApplicationDefinition"],
+        at: &[&["spec", "defaultValues"], &["spec", "defaultValuesBlock"]],
+        in_helm: &[],
+        files: &[],
+    },
+    Known {
+        group: "provisioning.cattle.io",
+        kinds: &["Cluster"],
+        at: &[&["spec", "rkeConfig", "chartValues"]],
+        in_helm: &[],
+        files: &[],
+    },
+    Known {
+        group: "rke.cattle.io",
+        kinds: &["RKEControlPlane"],
+        at: &[
+            &["spec", "chartValues"],
+            &["status", "appliedSpec", "chartValues"],
+        ],
         in_helm: &[],
         files: &[],
     },
@@ -445,6 +494,70 @@ mod tests {
     }
 
     #[test]
+    fn the_helm_values_kubermatic_and_rancher_s_provisioning_keep_are_masked() {
+        let chart_values = json!({ "rancher-vsphere-cpi": { "vCenter": { "password": "hunter22", "port": 443 } } });
+        let masked_values = json!({ "rancher-vsphere-cpi": { "vCenter": { "password": "<8 bytes>", "port": "<3 bytes>" } } });
+        let cases = [
+            (
+                json!({
+                    "apiVersion": "apps.kubermatic.k8c.io/v1",
+                    "kind": "ApplicationInstallation",
+                    "spec": { "applicationRef": { "name": "db", "version": "1.0.0" }, "valuesBlock": "password: hunter22\n" },
+                    "status": { "method": "helm", "helmRelease": { "name": "db", "version": 1, "info": { "status": "deployed", "notes": "Sign in with hunter22." } } },
+                }),
+                json!({
+                    "spec": { "applicationRef": { "name": "db", "version": "1.0.0" }, "valuesBlock": "<19 bytes>" },
+                    "status": { "method": "helm", "helmRelease": { "name": "db", "version": 1, "info": { "status": "deployed", "notes": "<22 bytes>" } } },
+                }),
+            ),
+            (
+                json!({
+                    "apiVersion": "apps.kubermatic.k8c.io/v1",
+                    "kind": "ApplicationDefinition",
+                    "spec": { "method": "helm", "defaultValues": { "password": "hunter22" }, "defaultValuesBlock": "password: hunter22\n" },
+                }),
+                json!({
+                    "spec": { "method": "helm", "defaultValues": { "password": "<8 bytes>" }, "defaultValuesBlock": "<19 bytes>" },
+                    "status": null,
+                }),
+            ),
+            (
+                json!({
+                    "apiVersion": "provisioning.cattle.io/v1",
+                    "kind": "Cluster",
+                    "spec": { "kubernetesVersion": "v1.31.4+rke2r1", "rkeConfig": { "chartValues": chart_values } },
+                    "status": { "ready": true },
+                }),
+                json!({
+                    "spec": { "kubernetesVersion": "v1.31.4+rke2r1", "rkeConfig": { "chartValues": masked_values } },
+                    "status": { "ready": true },
+                }),
+            ),
+            (
+                json!({
+                    "apiVersion": "rke.cattle.io/v1",
+                    "kind": "RKEControlPlane",
+                    "spec": { "clusterName": "eu", "chartValues": chart_values },
+                    "status": { "appliedSpec": { "clusterName": "eu", "chartValues": chart_values } },
+                }),
+                json!({
+                    "spec": { "clusterName": "eu", "chartValues": masked_values },
+                    "status": { "appliedSpec": { "clusterName": "eu", "chartValues": masked_values } },
+                }),
+            ),
+        ];
+        for (mut object, masked) in cases {
+            mask_for_agent(&mut object);
+            assert_eq!(
+                json!({ "spec": object["spec"], "status": object["status"] }),
+                masked,
+                "{}",
+                object["kind"]
+            );
+        }
+    }
+
+    #[test]
     fn the_values_files_a_fleet_bundle_carries_are_masked_and_its_content_whole() {
         let file = |name: &str, content: &str| json!({ "name": name, "content": content });
         let mut bundle = json!({
@@ -543,6 +656,10 @@ mod tests {
             ("fleet.cattle.io/v1alpha1", "BundleDeployment"),
             ("catalog.cattle.io/v1", "App"),
             ("addons.cluster.x-k8s.io/v1alpha1", "HelmChartProxy"),
+            ("apps.kubermatic.k8c.io/v1", "ApplicationInstallation"),
+            ("apps.kubermatic.k8c.io/v1", "ApplicationDefinition"),
+            ("provisioning.cattle.io/v1", "Cluster"),
+            ("rke.cattle.io/v1", "RKEControlPlane"),
             ("example.com/v1", "Widget"),
         ];
         let specs = [
