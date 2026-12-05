@@ -9,7 +9,6 @@ use serde::Serialize;
 use twigo_ipc::mcp::{LogBound, LogsResult, Truncated};
 use twigo_ipc::{ErrorCode, IpcError};
 
-use super::Noted;
 use super::scan::Texts;
 
 const CAP: usize = 40_000;
@@ -20,11 +19,11 @@ const NARROW_LOGS: &[&str] = &["sinceSeconds", "sinceTime", "level", "filter", "
 /// `result` where it is within the cap, else `mcp.too-large` naming
 /// `narrow_with`.
 pub(super) fn whole<R: Serialize + Texts>(
-    noted: &mut Noted,
+    masked: &mut usize,
     mut result: R,
     narrow_with: &[&str],
 ) -> Result<R, IpcError> {
-    noted.masked += result.mask();
+    *masked += result.mask();
     if size(&result) <= CAP {
         Ok(result)
     } else {
@@ -36,14 +35,14 @@ pub(super) fn whole<R: Serialize + Texts>(
 /// the cap, the rest left out and `truncated` saying how many it returned
 /// and `narrow_with`; `mcp.too-large` where not even none of them does.
 pub(super) fn first<R: Serialize + Texts, I: Serialize + Texts>(
-    noted: &mut Noted,
+    masked: &mut usize,
     mut result: R,
     items: fn(&mut R) -> &mut Vec<I>,
     truncated: fn(&mut R) -> &mut Option<Truncated>,
     narrow_with: &[&str],
 ) -> Result<R, IpcError> {
     let mut all = std::mem::take(items(&mut result));
-    let masked: Vec<usize> = all.iter_mut().map(Texts::mask).collect();
+    let each: Vec<usize> = all.iter_mut().map(Texts::mask).collect();
     let framing = result.mask();
     *items(&mut result) = all;
     if size(&result) > CAP {
@@ -63,16 +62,16 @@ pub(super) fn first<R: Serialize + Texts, I: Serialize + Texts>(
         *items(&mut result) = all;
     }
     let kept = items(&mut result).len();
-    noted.masked += framing + masked[..kept].iter().sum::<usize>();
+    *masked += framing + each[..kept].iter().sum::<usize>();
     Ok(result)
 }
 
 /// `result` with the newest of its entries that keep it within the cap, the
 /// oldest left out and its bounds saying `cap`; `mcp.too-large` where not
 /// even none of them does.
-pub(super) fn newest(noted: &mut Noted, mut result: LogsResult) -> Result<LogsResult, IpcError> {
+pub(super) fn newest(masked: &mut usize, mut result: LogsResult) -> Result<LogsResult, IpcError> {
     let mut all = std::mem::take(&mut result.entries);
-    let masked: Vec<usize> = all.iter_mut().map(Texts::mask).collect();
+    let each: Vec<usize> = all.iter_mut().map(Texts::mask).collect();
     let framing = result.mask();
     result.entries = all;
     if size(&result) > CAP {
@@ -84,7 +83,7 @@ pub(super) fn newest(noted: &mut Noted, mut result: LogsResult) -> Result<LogsRe
         result.entries = all.split_off(all.len() - kept);
     }
     let kept = result.entries.len();
-    noted.masked += framing + masked[masked.len() - kept..].iter().sum::<usize>();
+    *masked += framing + each[each.len() - kept..].iter().sum::<usize>();
     Ok(result)
 }
 

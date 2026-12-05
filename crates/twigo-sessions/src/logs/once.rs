@@ -142,19 +142,40 @@ struct Wanted {
     idle: bool,
 }
 
-struct Fetched {
+/// What a body's lines gave.
+struct Judged {
     entries: Vec<Entry>,
     lines: bool,
     bytes: bool,
 }
 
-/// Reads the last lines of `ask.target`'s containers once, as the logs tab would show them. A
+/// The bodies a read fetched, whose lines [`Fetched::read`] judges.
+pub struct Fetched {
+    bodies: Vec<Body>,
+    spec: Spec,
+    limit: usize,
+    /// The lines asked of each container.
+    tail_lines: Option<i64>,
+    pods: Vec<String>,
+    pods_total: usize,
+}
+
+/// One container's body.
+struct Body {
+    pod: String,
+    container: String,
+    bytes: Vec<u8>,
+    /// It reached the bytes asked of it.
+    cut: bool,
+}
+
+/// Fetches the last lines of `ask.target`'s containers once, as the logs tab would show them. A
 /// container with no instance to read, as one that waits to start or has no previous instance, is
 /// left out while another of the read has one; where none has, a read of `previous` says that no
 /// instance is there, and any other asks the server, whose answer says why. A container a pod lacks
 /// is asked of the server too. Any request that fails, the gate's refusal among them, ends the read
 /// with its error.
-pub async fn read_once(clients: &Clients, ask: Once) -> Result<Read, IpcError> {
+pub async fn read_once(clients: &Clients, ask: Once) -> Result<Fetched, IpcError> {
     let Once {
         target: asked,
         container,
@@ -223,42 +244,61 @@ pub async fn read_once(clients: &Clients, ask: Once) -> Result<Read, IpcError> {
     }
     let mut fetches = Vec::with_capacity(reads.len());
     for wanted in &reads {
-        fetches.push(fetch(clients, &target.namespace, wanted, &asks, &spec));
+        fetches.push(fetch(clients, &target.namespace, wanted, &asks));
     }
-    let fetched: Vec<Fetched> = stream::iter(fetches)
+    let bodies = stream::iter(fetches)
         .buffered(PARALLEL)
         .try_collect()
         .await?;
-
-    let mut truncated = Vec::new();
-    if pods_total > MAX_PODS {
-        truncated.push(Bound::Pods);
-    }
-    if fetched.iter().any(|fetched| fetched.lines) {
-        truncated.push(Bound::Lines);
-    }
-    if fetched.iter().any(|fetched| fetched.bytes) {
-        truncated.push(Bound::Bytes);
-    }
-    let mut entries: Vec<Entry> = fetched
-        .into_iter()
-        .flat_map(|fetched| fetched.entries)
-        .collect();
-    entries.sort_by(|a, b| {
-        a.at.cmp(&b.at)
-            .then_with(|| a.pod.cmp(&b.pod))
-            .then_with(|| a.container.cmp(&b.container))
-    });
-    if entries.len() > limit {
-        truncated.push(Bound::Limit);
-        entries.drain(..entries.len() - limit);
-    }
-    Ok(Read {
-        entries,
+    Ok(Fetched {
+        bodies,
+        spec,
+        limit,
+        tail_lines: asks.tail_lines,
         pods: pods.iter().map(|pod| pod.meta.name.to_string()).collect(),
         pods_total,
-        truncated,
     })
+}
+
+impl Fetched {
+    /// The newest `limit` entries of the lines the level and the filter keep, in time order: the
+    /// work of the read on up to 1 MiB of lines, which its caller runs where it wants. A line
+    /// without the runtime's timestamp ends the read with its text.
+    pub fn read(self) -> Result<Read, IpcError> {
+        let mut truncated = Vec::new();
+        if self.pods_total > MAX_PODS {
+            truncated.push(Bound::Pods);
+        }
+        let mut entries = Vec::new();
+        let (mut lines, mut bytes) = (false, false);
+        for body in self.bodies {
+            let judged = judge(body, &self.spec, self.tail_lines)?;
+            entries.extend(judged.entries);
+            lines |= judged.lines;
+            bytes |= judged.bytes;
+        }
+        if lines {
+            truncated.push(Bound::Lines);
+        }
+        if bytes {
+            truncated.push(Bound::Bytes);
+        }
+        entries.sort_by(|a, b| {
+            a.at.cmp(&b.at)
+                .then_with(|| a.pod.cmp(&b.pod))
+                .then_with(|| a.container.cmp(&b.container))
+        });
+        if entries.len() > self.limit {
+            truncated.push(Bound::Limit);
+            entries.drain(..entries.len() - self.limit);
+        }
+        Ok(Read {
+            entries,
+            pods: self.pods,
+            pods_total: self.pods_total,
+            truncated,
+        })
+    }
 }
 
 fn count(number: usize) -> i64 {
@@ -391,8 +431,7 @@ async fn fetch(
     namespace: &str,
     wanted: &Wanted,
     asks: &LogParams,
-    spec: &Spec,
-) -> Result<Fetched, IpcError> {
+) -> Result<Body, IpcError> {
     let params = LogParams {
         container: Some(wanted.container.clone()),
         ..asks.clone()
@@ -421,11 +460,21 @@ async fn fetch(
             format!("the log's body broke: {error}"),
         )
     })?;
+    Ok(Body {
+        pod: wanted.pod.clone(),
+        container: wanted.container.clone(),
+        cut: asked(bytes.len(), params.limit_bytes),
+        bytes,
+    })
+}
 
-    let cut = asked(bytes.len(), params.limit_bytes);
+/// The entries of `body` that `spec` keeps, and whether it held more lines than `tail_lines` or was
+/// cut at its bytes.
+fn judge(body: Body, spec: &Spec, tail_lines: Option<i64>) -> Result<Judged, IpcError> {
+    let bytes = &body.bytes;
     let whole = match bytes.iter().rposition(|byte| *byte == b'\n') {
-        Some(end) if cut => &bytes[..=end],
-        None if cut => &[],
+        Some(end) if body.cut => &bytes[..=end],
+        None if body.cut => &[],
         _ => &bytes[..],
     };
     let mut entries = Vec::new();
@@ -444,17 +493,17 @@ async fn fetch(
             entries.push(Entry {
                 at: jiff::Timestamp::from_nanosecond(i128::from(at))
                     .expect("an i64's nanoseconds are a time"),
-                pod: wanted.pod.clone(),
-                container: wanted.container.clone(),
+                pod: body.pod.clone(),
+                container: body.container.clone(),
                 level,
                 text: parsed.text,
             });
         }
     }
-    Ok(Fetched {
+    Ok(Judged {
         entries,
-        lines: asked(lines, params.tail_lines),
-        bytes: cut,
+        lines: asked(lines, tail_lines),
+        bytes: body.cut,
     })
 }
 
@@ -576,7 +625,8 @@ mod tests {
     async fn read_through(clients: &Clients, ask: Once) -> Result<Read, IpcError> {
         tokio::time::timeout(Duration::from_secs(5), read_once(clients, ask))
             .await
-            .expect("a read ends with the logs it has, whatever a follow would do")
+            .expect("a read ends with the logs it has, whatever a follow would do")?
+            .read()
     }
 
     #[tokio::test]

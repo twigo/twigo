@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use twigo_cache::meta::MetaDecoder;
 use twigo_cache::once;
 use twigo_cache::request::{Collection, Format, Selectors};
-use twigo_helm::{Placed, Stored, Summary};
+use twigo_helm::{Page, Placed, Stored, Summary};
 use twigo_ipc::mcp::{AccessCheck, ListRow};
-use twigo_ipc::{Access, ErrorCode, IpcError, Resource};
+use twigo_ipc::{Access, ErrorCode, IpcError, Namespaces, Resource};
 use twigo_kinds::{SECRETS, Scope};
 use twigo_kube::client::Clients;
 
@@ -181,61 +181,81 @@ impl Agent {
                 )
             })?;
         let (_, stored, _) = newest;
-        let page = self
-            .revision(reach, namespace, &stored.secret, twigo_helm::page)
-            .await??;
-        let summary = page.summary();
-        let values: Value =
-            serde_json::from_str(&page.values().user).expect("masked values are JSON");
-        let objects: Vec<Value> = page
-            .placed(served)
-            .into_iter()
-            .filter(|placed| reach.grant.namespaces().read(placed.namespace))
-            .map(|Placed { head, namespace }| {
-                json!({
-                    "apiVersion": head.api_version,
-                    "kind": head.kind,
-                    "namespace": namespace,
-                    "name": head.name,
-                })
-            })
-            .collect();
-        let object = json!({
-            "apiVersion": format!("{}/{}", releases().group, releases().version),
-            "kind": KIND,
-            "metadata": {"name": name, "namespace": namespace},
-            "revision": summary.revision(),
-            "status": summary.status().word(),
-            "chart": summary.chart_name(),
-            "chartVersion": summary.chart_version(),
-            "appVersion": summary.app_version(),
-            "updated": summary.last_deployed().map(|at| at.to_string()),
-            "notes": page.notes_without_values().text,
-            "values": values,
-            "objects": objects,
-        });
-        Ok(object)
+        let served = served.to_vec();
+        let granted = reach.grant.namespaces().clone();
+        let (at, release) = (namespace.to_owned(), name.to_owned());
+        let shown = move |stored: &Stored<'_>| {
+            let page = twigo_helm::page(stored)?;
+            Ok(object(&page, &served, &granted, &at, &release))
+        };
+        self.revision(reach, namespace, &stored.secret, shown)
+            .await?
     }
 
     /// The revision the Secret `secret` of `namespace` holds, read by
-    /// `decode`; the reason it cannot be read where its Secret is gone or
-    /// holds no release Twigo reads.
+    /// `decode` as this client's job; the reason it cannot be read where its
+    /// Secret is gone or holds no release Twigo reads.
     async fn revision<T: Send + 'static>(
         &self,
         reach: &Reach,
         namespace: &str,
         secret: &str,
-        decode: fn(&Stored<'_>) -> Result<T, IpcError>,
+        decode: impl FnOnce(&Stored<'_>) -> Result<T, IpcError> + Send + 'static,
     ) -> Result<Result<T, IpcError>, IpcError> {
         let secrets = SECRETS.resource();
         let path = secrets.object_path(Some(namespace), secret)?;
         let clients = self.clients_for(reach, &secrets, &path)?;
-        match fetch::decoded_with(&clients, namespace, secret, decode).await {
+        let decoded = match fetch::fetched(&clients, namespace, secret).await {
+            Ok(fetched) => fetch::decoding(self.job(move || fetched.decode(decode))).await,
+            Err(failed) => Err(failed),
+        };
+        match decoded {
             Ok(read) => Ok(Ok(read)),
             Err(Failed::Read(error)) => Ok(Err(error)),
             Err(Failed::Request(error, _)) => Err(error),
         }
     }
+}
+
+/// The release `name` of `namespace` as `page` holds it, as
+/// [`Agent::release`] says it, its objects placed by `served` and only those
+/// `granted` reads.
+fn object(
+    page: &Page,
+    served: &[Resource],
+    granted: &Namespaces,
+    namespace: &str,
+    name: &str,
+) -> Value {
+    let summary = page.summary();
+    let values: Value = serde_json::from_str(&page.values().user).expect("masked values are JSON");
+    let objects: Vec<Value> = page
+        .placed(served)
+        .into_iter()
+        .filter(|placed| granted.read(placed.namespace))
+        .map(|Placed { head, namespace }| {
+            json!({
+                "apiVersion": head.api_version,
+                "kind": head.kind,
+                "namespace": namespace,
+                "name": head.name,
+            })
+        })
+        .collect();
+    json!({
+        "apiVersion": format!("{}/{}", releases().group, releases().version),
+        "kind": KIND,
+        "metadata": {"name": name, "namespace": namespace},
+        "revision": summary.revision(),
+        "status": summary.status().word(),
+        "chart": summary.chart_name(),
+        "chartVersion": summary.chart_version(),
+        "appVersion": summary.app_version(),
+        "updated": summary.last_deployed().map(|at| at.to_string()),
+        "notes": page.notes_without_values().text,
+        "values": values,
+        "objects": objects,
+    })
 }
 
 /// The labels of the Secrets Helm keeps the revisions of `release` in where

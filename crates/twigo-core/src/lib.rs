@@ -110,6 +110,8 @@ pub struct Core {
     approvals: Arc<Approvals>,
     /// What the pages hear of the agents.
     agents: Arc<Agents>,
+    /// The CPU work of the agents' calls.
+    agent_work: agent::Work,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
     forwards: Forwards,
@@ -249,6 +251,7 @@ impl Core {
                 proxy: Arc::new(Proxy::new(data.join("proxy"))),
                 approvals,
                 agents,
+                agent_work: agent::Work::default(),
                 pages: Pages::default(),
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,
@@ -980,6 +983,14 @@ impl Core {
     #[cfg(feature = "test-util")]
     pub fn connections(&self) -> &Connections {
         &self.connections
+    }
+
+    /// Runs `before` with its client at the start of each job of an agent's
+    /// call from now on, on the job's thread, for the tests that make that
+    /// work slow.
+    #[cfg(feature = "test-util")]
+    pub fn before_agent_work(&self, before: impl Fn(ClientId) + Send + Sync + 'static) {
+        self.agent_work.before(Arc::new(before));
     }
 
     /// [`Core::start_following`] on the runtime, whose duties fail the test

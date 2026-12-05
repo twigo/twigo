@@ -13,8 +13,9 @@ publish.workspace = true
 # their own, `Core::start_for_tests`, whose supervisor fails a test on a panic nobody armed,
 # `Core::policy`, for the tests that set what a context lets through, `Core::catalog`, `state`,
 # `hub` and `connections`, for the tests that wait for or count what those hold, the `catalog`
-# module, whose `sources` an app's test follows, `Core::proxy_process_for_tests`, and `testing`,
-# whose cores reach a test's server over twigo-kube's in-memory pipe.
+# module, whose `sources` an app's test follows, `Core::proxy_process_for_tests`,
+# `Core::before_agent_work`, for the tests that make an agent's work slow, and `testing`, whose
+# cores reach a test's server over twigo-kube's in-memory pipe.
 test-util = ["dep:tower", "twigo-kube/test-util", "twigo-panic/inject"]
 # The tests that need a Kubernetes cluster, which `TWIGO_TEST_KUBECONFIG` names: without the feature
 # their targets are not built.

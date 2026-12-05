@@ -8,6 +8,7 @@ mod kinds;
 mod releases;
 mod scan;
 mod schema;
+mod work;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -18,6 +19,7 @@ use futures::StreamExt;
 use http::Request;
 use jiff::Timestamp;
 use serde::Serialize;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use twigo_cache::decode::Decode;
 use twigo_cache::hub::{allows, authorized_in};
@@ -43,6 +45,7 @@ use twigo_kube::client::{Actor, Clients};
 use twigo_panic::contain;
 use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
+pub(crate) use work::Work;
 
 use crate::objects;
 use crate::opening::{self, Filters, Target};
@@ -394,6 +397,33 @@ impl Agent {
         });
     }
 
+    /// What `job` returns, run on the blocking pool as this client's job
+    /// ([`Work`]).
+    async fn job<T: Send + 'static>(&self, job: impl FnOnce() -> T + Send + 'static) -> T {
+        let client = self
+            .client
+            .expect("an agent works only once its client is connected");
+        self.core.agent_work.run(client, job).await
+    }
+
+    /// What `job` returns, run as this client's job, with the masks it counts
+    /// noted for the call's audit line.
+    async fn work<T: Send + 'static>(
+        &self,
+        noted: &mut Noted,
+        job: impl FnOnce(&mut usize) -> T + Send + 'static,
+    ) -> T {
+        let (done, masked) = self
+            .job(move || {
+                let mut masked = 0;
+                let done = job(&mut masked);
+                (done, masked)
+            })
+            .await;
+        noted.masked += masked;
+        done
+    }
+
     async fn listed_contexts(&self, noted: &mut Noted) -> Result<ContextsResult, IpcError> {
         let (_, client) = self.connected(noted)?;
         let catalog = self.core.catalog.contexts().await;
@@ -427,13 +457,16 @@ impl Agent {
             contexts,
             truncated: None,
         };
-        cap::first(
-            noted,
-            listed,
-            |read| &mut read.contexts,
-            |read| &mut read.truncated,
-            &[],
-        )
+        self.work(noted, move |masked| {
+            cap::first(
+                masked,
+                listed,
+                |read| &mut read.contexts,
+                |read| &mut read.truncated,
+                &[],
+            )
+        })
+        .await
     }
 
     async fn listed(&self, args: &ListArgs, noted: &mut Noted) -> Result<ListResult, IpcError> {
@@ -460,13 +493,17 @@ impl Agent {
                 rows,
                 truncated: cut.then(|| limited(limit, &["namespaces"])),
             };
-            return cap::first(
-                noted,
-                listed,
-                |listed| &mut listed.rows,
-                |listed| &mut listed.truncated,
-                &["namespaces", "limit"],
-            );
+            return self
+                .work(noted, move |masked| {
+                    cap::first(
+                        masked,
+                        listed,
+                        |listed| &mut listed.rows,
+                        |listed| &mut listed.truncated,
+                        &["namespaces", "limit"],
+                    )
+                })
+                .await;
         }
         let selectors = Selectors {
             field: args.field_selector.clone(),
@@ -479,17 +516,13 @@ impl Agent {
             selectors: &selectors,
             limit,
         };
-        let mut masks = Vec::new();
         let (columns, rows, cut) = if secrets(&resource) {
             let mut decoder = ObjectDecoder::new();
             let (objects, cut) = self.items(&listing, Format::Object, &mut decoder).await?;
-            let mut rows = Vec::with_capacity(objects.len());
-            for object in objects {
-                let shown = twigo_redact::for_agent(parsed(&object)?);
-                masks.push(twigo_redact::masks(&shown));
-                let shown = object_of(shown);
-                rows.push((object.meta, object.cells, Some(shown)));
-            }
+            let rows: Vec<_> = objects
+                .into_iter()
+                .map(|object| (object.meta, object.cells, Some(object.json)))
+                .collect();
             (decoder.columns().cloned(), rows, cut)
         } else {
             let mut decoder = TableDecoder::new(&resource.name());
@@ -500,46 +533,59 @@ impl Agent {
                 .collect();
             (Decode::columns(&decoder).cloned(), rows, cut)
         };
-        let columns = columns.unwrap_or_else(|| Arc::from([]));
-        let shown: Vec<usize> = (0..columns.len())
-            .filter(|&index| &*columns[index].format != "name")
-            .collect();
-        let rows = rows
-            .into_iter()
-            .map(|(meta, cells, object)| ListRow {
-                namespace: meta.namespace.as_deref().map(str::to_owned),
-                name: meta.name.to_string(),
-                cells: shown
-                    .iter()
-                    .map(|&index| {
-                        cells
-                            .get(index)
-                            .map_or(Value::Null, |cell| value(cell, &meta))
-                    })
-                    .collect(),
-                object,
-            })
-            .collect();
+        let (header, kind) = (reach.header, resource.name());
         let narrow_with = narrowing(resource.namespaced);
-        let listed = ListResult {
-            header: reach.header,
-            kind: resource.name(),
-            columns: shown
-                .iter()
-                .map(|&index| columns[index].name.to_string())
-                .collect(),
-            rows,
-            truncated: cut.then(|| limited(limit, narrow_with)),
-        };
-        let listed = cap::first(
-            noted,
-            listed,
-            |listed| &mut listed.rows,
-            |listed| &mut listed.truncated,
-            &[narrow_with, &["limit"]].concat(),
-        )?;
-        noted.masked += masks.iter().take(listed.rows.len()).sum::<usize>();
-        Ok(listed)
+        self.work(noted, move |masked| {
+            let columns = columns.unwrap_or_else(|| Arc::from([]));
+            let shown: Vec<usize> = (0..columns.len())
+                .filter(|&index| &*columns[index].format != "name")
+                .collect();
+            let mut masks = Vec::new();
+            let mut listed = Vec::with_capacity(rows.len());
+            for (meta, cells, json) in rows {
+                let object = match json {
+                    Some(json) => {
+                        let shown = twigo_redact::for_agent(parsed(&json)?);
+                        masks.push(twigo_redact::masks(&shown));
+                        Some(object_of(shown))
+                    }
+                    None => None,
+                };
+                listed.push(ListRow {
+                    namespace: meta.namespace.as_deref().map(str::to_owned),
+                    name: meta.name.to_string(),
+                    cells: shown
+                        .iter()
+                        .map(|&index| {
+                            cells
+                                .get(index)
+                                .map_or(Value::Null, |cell| value(cell, &meta))
+                        })
+                        .collect(),
+                    object,
+                });
+            }
+            let listed = ListResult {
+                header,
+                kind,
+                columns: shown
+                    .iter()
+                    .map(|&index| columns[index].name.to_string())
+                    .collect(),
+                rows: listed,
+                truncated: cut.then(|| limited(limit, narrow_with)),
+            };
+            let listed = cap::first(
+                masked,
+                listed,
+                |listed| &mut listed.rows,
+                |listed| &mut listed.truncated,
+                &[narrow_with, &["limit"]].concat(),
+            )?;
+            *masked += masks.iter().take(listed.rows.len()).sum::<usize>();
+            Ok(listed)
+        })
+        .await
     }
 
     /// The first `listing.limit` items of its scopes, one after another, read
@@ -584,40 +630,43 @@ impl Agent {
 
     async fn got(&self, args: &GetArgs, noted: &mut Noted) -> Result<GetResult, IpcError> {
         let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
-        let fields = fields::parse(&args.fields)?;
+        let asked = args.fields.clone();
+        let fields = self.job(move || fields::parse(&asked)).await?;
         let served = kinds::served(&self.core, &reach.clients).await?;
         let resource = kinds::pick(&served, &args.kind)?.resource;
-        let object = match scope(&resource, args.namespace.as_deref())? {
-            Scope::Namespace(namespace) if releases::are(&resource) => {
-                self.release(&reach, &served, &namespace, &args.name)
-                    .await?
-            }
-            _ => {
-                let path = resource.object_path(args.namespace.as_deref(), &args.name)?;
-                let clients = self.clients_for(&reach, &resource, &path)?;
-                let request = Request::get(path)
-                    .body(Vec::new())
-                    .map_err(|error| twigo_kube::errors::request(&kube::Error::HttpError(error)))?;
-                let object: Value = clients
-                    .api
-                    .request(request)
-                    .await
-                    .map_err(|error| twigo_kube::errors::request(&error))?;
-                twigo_redact::for_agent(object)
-            }
-        };
-        let Value::Object(object) = fields::cut(object, &fields) else {
-            return Err(IpcError::new(
-                ErrorCode::AnswerUndecodable,
-                "the server answered with no object",
-            ));
-        };
-        noted.masked = object.values().map(twigo_redact::masks).sum();
-        let got = GetResult {
-            header: reach.header,
-            object,
-        };
-        cap::whole(noted, got, &["fields"])
+        let (object, shown): (Value, fn(Value) -> Value) =
+            match scope(&resource, args.namespace.as_deref())? {
+                Scope::Namespace(namespace) if releases::are(&resource) => (
+                    self.release(&reach, &served, &namespace, &args.name)
+                        .await?,
+                    std::convert::identity,
+                ),
+                _ => {
+                    let path = resource.object_path(args.namespace.as_deref(), &args.name)?;
+                    let clients = self.clients_for(&reach, &resource, &path)?;
+                    let request = Request::get(path).body(Vec::new()).map_err(|error| {
+                        twigo_kube::errors::request(&kube::Error::HttpError(error))
+                    })?;
+                    let object: Value = clients
+                        .api
+                        .request(request)
+                        .await
+                        .map_err(|error| twigo_kube::errors::request(&error))?;
+                    (object, twigo_redact::for_agent)
+                }
+            };
+        let header = reach.header;
+        self.work(noted, move |masked| {
+            let Value::Object(object) = fields::cut(shown(object), &fields) else {
+                return Err(IpcError::new(
+                    ErrorCode::AnswerUndecodable,
+                    "the server answered with no object",
+                ));
+            };
+            *masked = object.values().map(twigo_redact::masks).sum();
+            cap::whole(masked, GetResult { header, object }, &["fields"])
+        })
+        .await
     }
 
     async fn described(
@@ -635,23 +684,29 @@ impl Agent {
         let scope = scope(&resource, args.namespace.as_deref())?;
         let clients = self.clients_for(&reach, &resource, &resource.path(&scope))?;
         let (object, columns) = read_object(&clients, &resource, &scope, &args.name).await?;
-        let mut json = parsed(&object)?;
-        twigo_redact::mask_for_agent(&mut json);
-        let events = match &object.meta.uid {
+        let Object { meta, json, cells } = object;
+        let json = self
+            .job(move || {
+                let mut json = parsed(&json)?;
+                twigo_redact::mask_for_agent(&mut json);
+                Ok::<_, IpcError>(json)
+            })
+            .await?;
+        let events = match &meta.uid {
             Some(uid) => object_events(&reach.clients, &json, uid, &scope).await,
             None => EventList::default(),
         };
         let facts = facts(&reach.clients, twigo_describe::needs(&json)).await;
-        let printed = objects::printed(&columns, &object.cells);
-        let overview = objects::overview(&json, &printed, &events, &facts);
-        let withheld = twigo_describe::withheld(&overview);
-        let overview = object_of(overview);
-        noted.masked = withheld + overview.values().map(twigo_redact::masks).sum::<usize>();
-        let described = DescribeResult {
-            header: reach.header,
-            overview,
-        };
-        cap::whole(noted, described, &[])
+        let header = reach.header;
+        self.work(noted, move |masked| {
+            let printed = objects::printed(&columns, &cells);
+            let overview = objects::overview(&json, &printed, &events, &facts);
+            let withheld = twigo_describe::withheld(&overview);
+            let overview = object_of(overview);
+            *masked = withheld + overview.values().map(twigo_redact::masks).sum::<usize>();
+            cap::whole(masked, DescribeResult { header, overview }, &[])
+        })
+        .await
     }
 
     async fn events_read(
@@ -678,7 +733,7 @@ impl Agent {
                         "the server answered an object with no uid",
                     )
                 })?;
-                let selector = objects::events_selector(&parsed(&object)?, uid);
+                let selector = objects::events_selector(&parsed(&object.json)?, uid);
                 (scope, Some(selector), &[][..])
             }
             (None, None, Some(namespace)) => (
@@ -693,28 +748,32 @@ impl Agent {
             }
         };
         let read = read_all(&reach.clients, &EVENTS.resource().path(&scope), selector).await?;
-        let mut events: Vec<Event> = read
-            .iter()
-            .map(|event| Event {
-                regarding: regarding(event),
-                event: twigo_describe::event(event),
-            })
-            .collect();
-        events.sort_by_cached_key(|event| twigo_describe::newness(&event.event));
-        let cut = events.len() > limit;
-        events.truncate(limit);
-        let read = EventsResult {
-            header: reach.header,
-            events,
-            truncated: cut.then(|| limited(limit, narrow_with)),
-        };
-        cap::first(
-            noted,
-            read,
-            |read| &mut read.events,
-            |read| &mut read.truncated,
-            &[narrow_with, &["limit"]].concat(),
-        )
+        let header = reach.header;
+        self.work(noted, move |masked| {
+            let mut events: Vec<Event> = read
+                .iter()
+                .map(|event| Event {
+                    regarding: regarding(event),
+                    event: twigo_describe::event(event),
+                })
+                .collect();
+            events.sort_by_cached_key(|event| twigo_describe::newness(&event.event));
+            let cut = events.len() > limit;
+            events.truncate(limit);
+            let read = EventsResult {
+                header,
+                events,
+                truncated: cut.then(|| limited(limit, narrow_with)),
+            };
+            cap::first(
+                masked,
+                read,
+                |read| &mut read.events,
+                |read| &mut read.truncated,
+                &[narrow_with, &["limit"]].concat(),
+            )
+        })
+        .await
     }
 
     async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<OpenResult, IpcError> {
@@ -795,36 +854,41 @@ impl Agent {
             filter: args.filter.clone(),
             limit,
         };
-        let read = logs::read_once(&reach.clients, ask).await?;
-        cap::newest(
-            noted,
-            LogsResult {
-                header: reach.header,
-                entries: read
-                    .entries
-                    .into_iter()
-                    .map(|entry| LogEntry {
-                        at: entry.at.to_string(),
-                        pod: entry.pod,
-                        container: entry.container,
-                        level: entry.level,
-                        text: entry.text,
-                    })
-                    .collect(),
-                pods: read.pods,
-                pods_total: count(read.pods_total),
-                truncated: read
-                    .truncated
-                    .into_iter()
-                    .map(|bound| match bound {
-                        Bound::Pods => LogBound::Pods,
-                        Bound::Lines => LogBound::Lines,
-                        Bound::Bytes => LogBound::Bytes,
-                        Bound::Limit => LogBound::Limit,
-                    })
-                    .collect(),
-            },
-        )
+        let fetched = logs::read_once(&reach.clients, ask).await?;
+        let header = reach.header;
+        self.work(noted, move |masked| {
+            let read = fetched.read()?;
+            cap::newest(
+                masked,
+                LogsResult {
+                    header,
+                    entries: read
+                        .entries
+                        .into_iter()
+                        .map(|entry| LogEntry {
+                            at: entry.at.to_string(),
+                            pod: entry.pod,
+                            container: entry.container,
+                            level: entry.level,
+                            text: entry.text,
+                        })
+                        .collect(),
+                    pods: read.pods,
+                    pods_total: count(read.pods_total),
+                    truncated: read
+                        .truncated
+                        .into_iter()
+                        .map(|bound| match bound {
+                            Bound::Pods => LogBound::Pods,
+                            Bound::Lines => LogBound::Lines,
+                            Bound::Bytes => LogBound::Bytes,
+                            Bound::Limit => LogBound::Limit,
+                        })
+                        .collect(),
+                },
+            )
+        })
+        .await
     }
 
     async fn schema_read(
@@ -847,24 +911,31 @@ impl Agent {
                 served.kind.clone(),
             )
             .await?;
-        let schema: Map<String, Value> =
-            serde_json::from_str(&schema).expect("a JSON Schema the core made is an object");
-        let node = schema::node(&schema, args.path.as_deref())?;
-        let read = SchemaResult {
-            header: reach.header,
-            kind: resource.name(),
-            api_version: if resource.group.is_empty() {
-                resource.version.clone()
-            } else {
-                format!("{}/{}", resource.group, resource.version)
-            },
-            path: args.path.clone().unwrap_or_default(),
-            r#type: node.kind,
-            definition: node.definition,
-            description: node.description,
-            fields: node.fields,
+        let header = reach.header;
+        let kind = resource.name();
+        let api_version = if resource.group.is_empty() {
+            resource.version.clone()
+        } else {
+            format!("{}/{}", resource.group, resource.version)
         };
-        cap::whole(noted, read, &["path"])
+        let path = args.path.clone();
+        self.work(noted, move |masked| {
+            let schema: Map<String, Value> =
+                serde_json::from_str(&schema).expect("a JSON Schema the core made is an object");
+            let node = schema::node(&schema, path.as_deref())?;
+            let read = SchemaResult {
+                header,
+                kind,
+                api_version,
+                path: path.unwrap_or_default(),
+                r#type: node.kind,
+                definition: node.definition,
+                description: node.description,
+                fields: node.fields,
+            };
+            cap::whole(masked, read, &["path"])
+        })
+        .await
     }
 
     async fn reviewed(
@@ -940,7 +1011,10 @@ impl Agent {
                 .map(|(check, answer)| AccessAnswer { check, answer })
                 .collect(),
         };
-        cap::whole(noted, reviewed, &["checks"])
+        self.work(noted, move |masked| {
+            cap::whole(masked, reviewed, &["checks"])
+        })
+        .await
     }
 
     /// This client as the grants' file holds it, else the refusal every
@@ -1312,8 +1386,8 @@ async fn read_all(
         .collect())
 }
 
-fn parsed(object: &Object) -> Result<Value, IpcError> {
-    serde_json::from_str(object.json.get()).map_err(|_| {
+fn parsed(object: &RawValue) -> Result<Value, IpcError> {
+    serde_json::from_str(object.get()).map_err(|_| {
         IpcError::new(
             ErrorCode::AnswerUndecodable,
             "the server answered an object that is no JSON",

@@ -3346,3 +3346,142 @@ async fn a_call_that_panics_answers_an_internal_panic_and_is_audited() {
         ]
     );
 }
+
+#[tokio::test]
+async fn an_agent_s_slow_work_leaves_another_client_s_call_and_the_window_answering() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let slow = steward.make_client("slow").unwrap();
+    let other = steward.make_client("other").unwrap();
+    for client in [slow, other] {
+        steward
+            .give(client, "kind-a", digest, Namespaces::All, false)
+            .unwrap();
+    }
+    cluster.deployment();
+    let (began, ended) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    core.before_agent_work({
+        let (began, ended) = (Arc::clone(&began), Arc::clone(&ended));
+        move |client| {
+            if client == slow {
+                began.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(3));
+                ended.store(true, Ordering::SeqCst);
+            }
+        }
+    });
+    let held = core.agent(slow, 1);
+    let slowly =
+        tokio::spawn(async move { held.get(get("deployments", Some("a"), "web", &[])).await });
+    while !began.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    let answered = core
+        .agent(other, 2)
+        .get(get("deployments", Some("a"), "web", &[]))
+        .await
+        .unwrap();
+    let space = core.space_open("kind-a").await.unwrap();
+    let window = windows.open("main");
+    let (sender, mut batches) = tokio::sync::mpsc::unbounded_channel();
+    let object = ObjectQuery {
+        space: space.id,
+        gvr: Gvr {
+            group: "apps".to_owned(),
+            version: "v1".to_owned(),
+            resource: "deployments".to_owned(),
+        },
+        namespaced: true,
+        namespace: Some("a".to_owned()),
+        name: "web".to_owned(),
+    };
+    let parts = ObjectParts {
+        overview: true,
+        ..Default::default()
+    };
+    core.object_open(&window, OpenObject { object, parts }, move |batch| {
+        sender.send(batch).is_ok()
+    })
+    .await
+    .unwrap();
+    let shown = tokio::time::timeout(WAIT, async {
+        while let Some(batch) = batches.recv().await {
+            if batch.overview.is_some() {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(shown.is_ok(), "the window shows the object's overview");
+    assert!(
+        !ended.load(Ordering::SeqCst),
+        "the other client's call and the window answered while the slow job ran"
+    );
+    assert_eq!(slowly.await.unwrap().unwrap().object, answered.object);
+}
+
+#[tokio::test]
+async fn an_agent_s_work_runs_one_job_of_a_client_and_two_of_all_at_once_a_cancel_included() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let clients = ["a", "b", "c"].map(|label| steward.make_client(label).unwrap());
+    for client in clients {
+        steward
+            .give(client, "kind-a", digest, Namespaces::All, false)
+            .unwrap();
+    }
+    cluster.deployment();
+    let running = Arc::new(Mutex::new(Vec::new()));
+    let peaks = Arc::new(Mutex::new((0, 0)));
+    let began = Arc::new(AtomicBool::new(false));
+    core.before_agent_work({
+        let (running, peaks, began) =
+            (Arc::clone(&running), Arc::clone(&peaks), Arc::clone(&began));
+        move |client| {
+            began.store(true, Ordering::SeqCst);
+            {
+                let mut running = running.lock().unwrap();
+                running.push(client);
+                let mine = running.iter().filter(|&&each| each == client).count();
+                let mut peaks = peaks.lock().unwrap();
+                *peaks = (peaks.0.max(mine), peaks.1.max(running.len()));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            let mut running = running.lock().unwrap();
+            let at = running.iter().position(|&each| each == client).unwrap();
+            running.remove(at);
+        }
+    });
+    let read = || get("deployments", Some("a"), "web", &[]);
+    let first = core.agent(clients[0], 1);
+    let cancelled = tokio::spawn(async move { first.get(read()).await });
+    while !began.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    cancelled.abort();
+    core.agent(clients[0], 2).get(read()).await.unwrap();
+    assert_eq!(
+        peaks.lock().unwrap().0,
+        1,
+        "a cancelled call's job keeps its client's turn"
+    );
+
+    let [a, b, c] = [(0, 3), (1, 4), (2, 5)].map(|(at, session)| core.agent(clients[at], session));
+    let (a, b, c) = tokio::join!(a.get(read()), b.get(read()), c.get(read()));
+    assert!(a.is_ok() && b.is_ok() && c.is_ok());
+    assert_eq!(
+        *peaks.lock().unwrap(),
+        (1, 2),
+        "one job of a client, two of all"
+    );
+}
