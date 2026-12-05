@@ -80,9 +80,9 @@ const FORMATS: [&str; 19] = [
     // A URL's `user:password`, RFC 3986 section 3.2.1, the user perhaps empty,
     // to the last `@` before the authority ends at `/`, `?` or `#` (section
     // 3.2), as Go's `parseAuthority` takes it, go1.25.5 `net/url/url.go` L593,
-    // and without the `"`, `{`, `}`, `[` and `]` that userinfo never holds,
-    // so it ends with the JSON string or the object it is in.
-    r#"(?-u:\b)[A-Za-z][A-Za-z0-9+.-]*://([^\s:/?#"{}\[\]]*:[^\s/?#"{}\[\]]+)@"#,
+    // and without a `"`, so it ends with the JSON string it is in, while a
+    // password written raw keeps its braces and brackets.
+    r#"(?-u:\b)[A-Za-z][A-Za-z0-9+.-]*://([^\s:/?#"]*:[^\s/?#"]+)@"#,
 ];
 
 static FOUND: LazyLock<Regex> =
@@ -229,6 +229,14 @@ mod tests {
                 r#"{"url":"postgres://app:p@ss@db/app","email":"ops@example.com"}"#.to_owned(),
                 r#"{"url":"postgres://<8 bytes>@db/app","email":"ops@example.com"}"#.to_owned(),
             ),
+            (
+                "redis://:p[ss]@redis:6379/0".to_owned(),
+                "redis://<6 bytes>@redis:6379/0".to_owned(),
+            ),
+            (
+                "postgres://app:{s3cret}@db:5432/app".to_owned(),
+                "postgres://<12 bytes>@db:5432/app".to_owned(),
+            ),
         ];
         for (text, expected) in cases {
             assert_eq!(masked(&text), (expected, 1), "{text}");
@@ -324,10 +332,6 @@ mod tests {
             r#"[{"name":"REDIS","value":"redis://redis:6379"},{"name":"ADMIN_EMAIL","value":"ops@example.com"}]"#,
             r#"{"endpoint":"http://web:8080","image":"busybox@sha256:abc"}"#,
             r#"{"url":"http://a:b"},{"owner":"me@example.com"}"#,
-            "{url:http://a:b},{owner:me@example.com}",
-            "[http://a:b],[me@example.com]",
-            "http://a:b[c@d",
-            "http://a:b{c@d",
             "eyJhbGciOiJSUzI1NiJ9 is a header alone",
             "the PEM block starts with BEGIN CERTIFICATE",
             "<8 bytes>",
