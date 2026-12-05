@@ -1707,7 +1707,11 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
             "apiVersion": "kwok.x-k8s.io/v1alpha1",
             "kind": "Stage",
             "metadata": {"name": "db", "uid": "db-stage-uid", "annotations": {"kapp.k14s.io/original": copy.to_string()}},
-            "spec": {"resourceRef": {"apiGroup": "v1", "kind": "Pod"}, "values": {"password": CANARY}},
+            "spec": {
+                "resourceRef": {"apiGroup": "v1", "kind": "Pod"},
+                "values": {"password": CANARY},
+                "headers": [{"name": "Accept"}, {"name": "Authorization", "value": CANARY}],
+            },
         }),
     );
     let stage = |patch: Value| DiffArgs {
@@ -1729,9 +1733,16 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
             json!([{"op": "copy", "from": "/spec/values/password", "path": "/metadata/labels"}]),
         ))
         .await;
+    let shifted = agent
+        .diff(stage(json!([
+            {"op": "add", "path": "/spec/headers/0", "value": {"name": "X-First", "value": "1"}},
+            {"op": "replace", "path": "/spec/headers/2/name", "value": "X-Visible"},
+        ])))
+        .await;
     assert_eq!(changed.as_ref().unwrap()["outcome"]["type"], "changed");
     assert_eq!(copied.as_ref().unwrap_err().code, ErrorCode::DraftMasked);
-    answers.push(serde_json::to_string(&(changed, copied)).unwrap());
+    assert_eq!(shifted.as_ref().unwrap_err().code, ErrorCode::DraftMasked);
+    answers.push(serde_json::to_string(&(changed, copied, shifted)).unwrap());
     let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
 
     tracing::trace!(planted = CANARY, "the canary's own line");

@@ -665,6 +665,155 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
 }
 
 #[tokio::test]
+async fn an_insert_or_a_removal_in_a_list_that_holds_a_hidden_value_is_refused() {
+    const HIDDEN: &str = "c4n4ry-shifted-9d2e";
+    let mut world = World::new(Namespaces::All).await;
+    let mut web = world
+        .cluster
+        .fake
+        .object("/apis/apps/v1/namespaces/a/deployments/web")
+        .unwrap();
+    web["spec"]["template"]["spec"]["containers"] = json!([
+        {"name": "app", "image": "app:1"},
+        {"name": "sidecar", "image": "sidecar:1", "livenessProbe": {"httpGet": {"port": 80, "httpHeaders": [{"name": "Authorization", "value": HIDDEN}]}}},
+    ]);
+    world
+        .cluster
+        .fake
+        .put("apps", "deployments", Some("a"), web);
+    world.cluster.fake.put(
+        "apiregistration.k8s.io",
+        "apiservices",
+        None,
+        json!({
+            "apiVersion": "apiregistration.k8s.io/v1",
+            "kind": "APIService",
+            "metadata": {"name": "v1alpha1.kwok.x-k8s.io"},
+            "spec": {"group": "kwok.x-k8s.io", "version": "v1alpha1", "groupPriorityMinimum": 1000, "versionPriority": 15},
+        }),
+    );
+    world.cluster.fake.put(
+        "kwok.x-k8s.io",
+        "stages",
+        None,
+        json!({
+            "apiVersion": "kwok.x-k8s.io/v1alpha1",
+            "kind": "Stage",
+            "metadata": {"name": "db"},
+            "spec": {"resourceRef": {"apiGroup": "v1", "kind": "Pod"}, "objects": [
+                {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "c"}, "data": {"k": "v"}},
+                {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"}, "data": {"password": HIDDEN}},
+            ]},
+        }),
+    );
+    let containers = "/spec/template/spec/containers";
+    let header = |at: usize| format!("{containers}/{at}/livenessProbe/httpGet/httpHeaders/0");
+    let first = json!({"op": "add", "path": format!("{containers}/0"), "value": {"name": "first", "image": "first:1"}});
+    let deployment = |patch: Value| update("deployments", "web", patch);
+    world.sent();
+
+    for args in [
+        deployment(
+            json!([first, {"op": "replace", "path": format!("{}/name", header(2)), "value": "X-Visible"}]),
+        ),
+        deployment(
+            json!([first, {"op": "test", "path": format!("{}/value", header(2)), "value": HIDDEN}]),
+        ),
+        deployment(json!([
+            {"op": "remove", "path": format!("{containers}/0")},
+            {"op": "test", "path": format!("{}/value", header(0)), "value": HIDDEN},
+        ])),
+        deployment(json!([
+            {"op": "move", "from": format!("{containers}/0"), "path": "/metadata/labels"},
+            {"op": "test", "path": format!("{}/value", header(0)), "value": HIDDEN},
+        ])),
+        deployment(json!([
+            {"op": "copy", "from": "/spec/selector", "path": format!("{containers}/0")},
+            {"op": "test", "path": format!("{}/value", header(2)), "value": HIDDEN},
+        ])),
+        DiffArgs {
+            namespace: None,
+            ..update(
+                "stages",
+                "db",
+                json!([
+                    {"op": "add", "path": "/spec/objects/0", "value": {}},
+                    {"op": "test", "path": "/spec/objects/2/data/password", "value": HIDDEN},
+                ]),
+            )
+        },
+    ] {
+        let what = format!("{:?}", args.patch);
+
+        let refused = world.diff(args).await.unwrap_err();
+
+        assert_eq!(refused.code, ErrorCode::DraftMasked, "{what}: {refused:?}");
+        assert!(!refused.message.contains(HIDDEN), "{what}");
+        assert_eq!(dry_runs(&world.sent()), 0, "{what}");
+    }
+    assert_eq!(world.told(), []);
+
+    let appended = world
+        .diff(deployment(json!([
+            {"op": "add", "path": format!("{containers}/-"), "value": {"name": "last", "image": "last:1"}},
+            {"op": "replace", "path": format!("{containers}/0/image"), "value": "app:2"},
+        ])))
+        .await
+        .unwrap();
+    let DiffOutcome::Changed { changes, .. } = appended.outcome else {
+        panic!("{:?}", appended.outcome);
+    };
+    let changes = serde_json::to_string(&changes).unwrap();
+    assert!(!changes.contains(HIDDEN), "{changes}");
+}
+
+#[tokio::test]
+async fn a_diff_answers_the_changes_between_the_objects_as_get_shows_them() {
+    let mut world = World::new(Namespaces::All).await;
+    let mut web = world
+        .cluster
+        .fake
+        .object("/apis/apps/v1/namespaces/a/deployments/web")
+        .unwrap();
+    web["spec"]["template"]["spec"]["containers"][0]["livenessProbe"] = json!({"httpGet": {"port": 80, "httpHeaders": [{"name": "X-Plain", "value": "plain-value"}]}});
+    world
+        .cluster
+        .fake
+        .put("apps", "deployments", Some("a"), web);
+    let header = "/spec/template/spec/containers/0/livenessProbe/httpGet/httpHeaders/0";
+
+    let answer = world
+        .diff(update(
+            "deployments",
+            "web",
+            json!([{"op": "replace", "path": format!("{header}/name"), "value": "Authorization"}]),
+        ))
+        .await
+        .unwrap();
+
+    let DiffOutcome::Changed { changes, .. } = answer.outcome else {
+        panic!("{:?}", answer.outcome);
+    };
+    let changes = serde_json::to_value(changes).unwrap();
+    let of_header: Vec<&Value> = changes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|change| change["path"].as_str().unwrap().starts_with(header))
+        .collect();
+    assert_eq!(
+        of_header,
+        [
+            &json!({"op": "replace", "path": format!("{header}/name"), "value": "Authorization"}),
+            &json!({"op": "replace", "path": format!("{header}/value"), "value": "<11 bytes>"}),
+        ]
+    );
+    let line = audited(world.data.path(), "mcp").pop().unwrap();
+    assert_eq!(line["masked"], json!(1));
+    world.told();
+}
+
+#[tokio::test]
 async fn a_change_that_would_show_a_masked_value_is_refused() {
     let world = World::new(Namespaces::All).await;
     let mut tiller = config_map("a", "web.v1");

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use jiff::Timestamp;
-use json_patch::PatchErrorKind;
+use json_patch::{PatchErrorKind, PatchOperation as Op};
 use serde_json::{Value, json};
 use twigo_ipc::mcp::{
     DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NESTING, OPERATIONS,
@@ -23,7 +23,7 @@ use twigo_ipc::{
 };
 use twigo_kinds::Scope;
 use twigo_kube::client::{Clients, Server};
-use twigo_redact::{for_agent, for_view, holds_helm_release};
+use twigo_redact::{for_agent, for_view, holds_helm_release, masks};
 
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
 use crate::actions::{self, Found, Preview, Previewing, Target, dry_run_edit, previewed};
@@ -128,7 +128,7 @@ impl Agent {
         let (answer, found) = self
             .work(noted, move |masked| {
                 let outcome = match (outcome, draft) {
-                    (Outcome::Changed(answer), Some(id)) => changed(*answer, id)?,
+                    (Outcome::Changed(answer), Some(id)) => changed(*answer, id, masked)?,
                     (Outcome::Conflicts(conflicts), Some(id)) => DiffOutcome::Conflicts {
                         conflicts,
                         draft: id,
@@ -305,9 +305,9 @@ fn answered(preview: Preview, action: DiffAction) -> Result<Outcome, IpcError> {
 
 /// The answer of a change the server took: the operations from the live
 /// object to the dry run's result, each as `get` shows it, a new object's
-/// from `{}`; refused where the result shows what the live object's view
-/// hides.
-fn changed(answer: Changed, draft: DraftId) -> Result<DiffOutcome, IpcError> {
+/// from `{}`, with the masks they hold counted in `masked`; refused where the
+/// result shows what the live object's view hides.
+fn changed(answer: Changed, draft: DraftId, masked: &mut usize) -> Result<DiffOutcome, IpcError> {
     let Changed {
         action,
         live,
@@ -322,12 +322,13 @@ fn changed(answer: Changed, draft: DraftId) -> Result<DiffOutcome, IpcError> {
     let live = if live.is_null() {
         json!({})
     } else {
-        for_agent(live)
+        view(live)
     };
-    let changes = json_patch::diff(&live, &for_agent(result));
-    let changes = serde_json::to_value(changes)
-        .and_then(serde_json::from_value)
+    let changes = serde_json::to_value(json_patch::diff(&live, &view(result)))
         .expect("json-patch writes the operations of RFC 6902");
+    *masked += masks(&changes);
+    let changes =
+        serde_json::from_value(changes).expect("json-patch writes the operations of RFC 6902");
     Ok(DiffOutcome::Changed {
         action,
         changes,
@@ -566,10 +567,12 @@ impl io::Write for Bytes {
 /// The object `text` as read, and as `operations` leave it, applied to it
 /// as read; refused where one names a path at which the agent's view of it,
 /// as `get` answers it, differs from it, under one or over one, a `test`
-/// and the `from` of a `move` or a `copy` too, or where they leave a value
-/// at such a path that the view of the object they make shows, as a change
-/// of a label that marks a Helm release, or of an embedded Secret's kind,
-/// would.
+/// and the `from` of a `move` or a `copy` too, or inserts into or removes
+/// from a list that holds such a path, so that each stays at its index and
+/// the paths read name what the operations reach, or where they leave a
+/// value at such a path that the view of the object they make shows, as a
+/// change of a label that marks a Helm release, or of an embedded Secret's
+/// kind, would.
 fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError> {
     let read = parsed(text)?;
     if holds_helm_release(&read) {
@@ -579,18 +582,25 @@ fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError>
     let mut patch = Vec::with_capacity(operations.len());
     for (index, operation) in operations.iter().enumerate() {
         let parsed = parsed_operation(index, operation)?;
-        let pointers = [Some(parsed.path()), from(&parsed)];
-        for pointer in pointers.into_iter().flatten() {
+        let pointers = [
+            Some((
+                parsed.path(),
+                !matches!(parsed, Op::Replace(_) | Op::Test(_)),
+            )),
+            from(&parsed).map(|from| (from, matches!(parsed, Op::Move(_)))),
+        ];
+        for (pointer, shifts) in pointers.into_iter().flatten() {
             let tokens: Vec<String> = pointer
                 .tokens()
                 .map(|token| token.decoded().into_owned())
                 .collect();
             let near = |path: &Vec<String>| path.starts_with(&tokens) || tokens.starts_with(path);
-            if hidden.iter().any(near) {
+            let shifted = shifts && shifts_hidden(&read, &tokens, &hidden);
+            if shifted || hidden.iter().any(near) {
                 return Err(IpcError::new(
                     ErrorCode::DraftMasked,
                     format!(
-                        "operation {index} names a path where the object holds what this agent reads masked or not at all, or a path under or over one"
+                        "operation {index} names a path where the object holds what this agent reads masked or not at all, a path under or over one, or an index of a list that holds one"
                     ),
                 ));
             }
@@ -631,10 +641,16 @@ fn hidden(object: &Value) -> Vec<Vec<String>> {
     if object.is_null() {
         return hidden;
     }
-    let mut view = for_agent(object.clone());
-    scan::mask(&mut view);
-    differing(object, &view, &mut Vec::new(), &mut hidden);
+    differing(object, &view(object.clone()), &mut Vec::new(), &mut hidden);
     hidden
+}
+
+/// `object` as `get` answers it: as an agent reads it, its credentials
+/// masked.
+fn view(object: Value) -> Value {
+    let mut view = for_agent(object);
+    scan::mask(&mut view);
+    view
 }
 
 /// Whether `object` holds a value at one of the paths `hidden` that its
@@ -644,6 +660,20 @@ fn unmasks(hidden: &[Vec<String>], object: &Value) -> bool {
     hidden
         .iter()
         .any(|path| at(object, path).is_some() && !still.iter().any(|kept| path.starts_with(kept)))
+}
+
+/// Whether `path` names an index of a list in `read` that holds one of the
+/// paths `hidden`, past which an insert or a removal there would move it;
+/// an append (`-`) moves nothing.
+fn shifts_hidden(read: &Value, path: &[String], hidden: &[Vec<String>]) -> bool {
+    let Some((index, list)) = path.split_last() else {
+        return false;
+    };
+    index != "-"
+        && matches!(at(read, list), Some(Value::Array(_)))
+        && hidden
+            .iter()
+            .any(|path| path.len() > list.len() && path.starts_with(list))
 }
 
 /// The value at `path` in `value`.
@@ -656,10 +686,7 @@ fn at<'a>(value: &'a Value, path: &[String]) -> Option<&'a Value> {
 }
 
 /// `operation` as json-patch reads it, or why it is no operation of RFC 6902.
-fn parsed_operation(
-    index: usize,
-    operation: &PatchOperation,
-) -> Result<json_patch::PatchOperation, IpcError> {
+fn parsed_operation(index: usize, operation: &PatchOperation) -> Result<Op, IpcError> {
     let needs = match operation.op {
         PatchOp::Add | PatchOp::Replace | PatchOp::Test => (operation.value.is_some(), "`value`"),
         PatchOp::Move | PatchOp::Copy => (operation.from.is_some(), "`from`"),
@@ -676,10 +703,10 @@ fn parsed_operation(
     })
 }
 
-fn from(operation: &json_patch::PatchOperation) -> Option<&json_patch::jsonptr::Pointer> {
+fn from(operation: &Op) -> Option<&json_patch::jsonptr::Pointer> {
     match operation {
-        json_patch::PatchOperation::Move(operation) => Some(&operation.from),
-        json_patch::PatchOperation::Copy(operation) => Some(&operation.from),
+        Op::Move(operation) => Some(&operation.from),
+        Op::Copy(operation) => Some(&operation.from),
         _ => None,
     }
 }
@@ -755,6 +782,7 @@ mod tests {
                     warnings: 0,
                 },
                 DraftId::new([1; 16]),
+                &mut 0,
             )
         };
 
