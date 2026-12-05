@@ -17,11 +17,22 @@ use crate::{Environment, Level, LevelFilter, Mode, ObjectEvent};
 pub const LIMIT: u32 = 100;
 /// The most rows or events a read returns.
 pub const MOST: u32 = 500;
-/// The most namespaces a `list` names, each a request of its own.
+/// The most namespaces a `list`, or a table `open_in_twigo` opens, names,
+/// each a request of its own.
 pub const NAMESPACES: usize = 50;
 /// The most checks an `access` asks, each a review of its own, two for
 /// Helm releases.
 pub const CHECKS: usize = 50;
+/// The most fields a `get` asks for, each parsed as JSONPath.
+pub const FIELDS: usize = 50;
+/// The most characters of a field of `get`.
+pub const FIELD: usize = 512;
+/// How deep the brackets and parentheses of a field of `get` nest at most,
+/// as the JSONPath parser recurses at each.
+pub const DEPTH: usize = 8;
+/// The most characters of a filter, `logs`' `filter` and `open_in_twigo`'s
+/// `text`, which a regex between slashes makes.
+pub const FILTER: usize = 512;
 
 /// What every result but `contexts` starts with: the context it read, and
 /// what Twigo knows of it.
@@ -188,9 +199,11 @@ pub struct GetArgs {
     pub namespace: Option<String>,
     pub name: String,
     /// JSONPath expressions (RFC 9535) of the parts to return, such as
-    /// `$.spec.template.spec.containers[*].image`; none returns the whole
-    /// object. `apiVersion`, `kind` and the namespace and name always come.
+    /// `$.spec.template.spec.containers[*].image`, each nesting brackets and
+    /// parentheses at most 8 deep; none returns the whole object.
+    /// `apiVersion`, `kind` and the namespace and name always come.
     #[serde(default)]
+    #[schemars(length(max = FIELDS), inner(length(max = FIELD)))]
     pub fields: Vec<String>,
 }
 
@@ -316,6 +329,7 @@ pub struct LogsArgs {
     pub level: Option<LevelFilter>,
     /// Only the lines that match, in the syntax of a logs tab's filter.
     #[serde(default)]
+    #[schemars(length(max = FILTER))]
     pub filter: Option<String>,
     /// How many entries to return at most, the newest: 100 when not given,
     /// 1000 at most.
@@ -517,9 +531,11 @@ pub struct OpenArgs {
     pub revision: Option<u32>,
     /// A table's namespaces; every namespace when not given.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACES))]
     pub namespaces: BTreeSet<String>,
     /// A table's rows that hold this text.
     #[serde(default)]
+    #[schemars(length(max = FILTER))]
     pub text: Option<String>,
     /// A table's rows that a label selector keeps, as kubectl's `-l`.
     #[serde(default)]

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 use serde_json_path::{JsonPath, PathElement};
 use twigo_ipc::IpcError;
+use twigo_ipc::mcp::{DEPTH, FIELD, FIELDS};
 
 use super::invalid;
 
@@ -17,14 +18,52 @@ const IDENTITY: [&str; 4] = [
     "$.metadata.name",
 ];
 
+/// `fields` as JSONPath, each refused before it is parsed where it is longer
+/// or nests deeper than its bounds, as the parser recurses at each bracket
+/// and parenthesis.
 pub(super) fn parse(fields: &[String]) -> Result<Vec<JsonPath>, IpcError> {
+    if fields.len() > FIELDS {
+        return Err(invalid(format!("ask for at most {FIELDS} fields")));
+    }
     fields
         .iter()
         .map(|field| {
+            if field.chars().count() > FIELD {
+                return Err(invalid(format!("a field is at most {FIELD} characters")));
+            }
+            if depth(field) > DEPTH {
+                return Err(invalid(format!(
+                    "a field nests brackets and parentheses at most {DEPTH} deep"
+                )));
+            }
             JsonPath::parse(field)
                 .map_err(|error| invalid(format!("{field} is no JSONPath: {error}")))
         })
         .collect()
+}
+
+/// How deep the brackets and parentheses of `field` nest outside its
+/// string literals, whose escapes RFC 9535 writes with a backslash.
+fn depth(field: &str) -> usize {
+    let (mut depth, mut deepest, mut quote) = (0_usize, 0, None);
+    let mut chars = field.chars();
+    while let Some(next) = chars.next() {
+        match (quote, next) {
+            (Some(_), '\\') => {
+                chars.next();
+            }
+            (Some(open), _) if next == open => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(next),
+            (None, '(' | '[') => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            (None, ')' | ']') => depth = depth.saturating_sub(1),
+            (None, _) => {}
+        }
+    }
+    deepest
 }
 
 /// `object` with only what `fields` select and its identity, each array
@@ -177,5 +216,47 @@ mod tests {
     fn a_field_that_is_no_json_path_is_refused() {
         let refused = parse(&["spec.replicas".to_owned()]).unwrap_err();
         assert_eq!(refused.code, twigo_ipc::ErrorCode::McpInvalidArgument);
+    }
+
+    fn parsed_on_a_worker_s_stack(fields: Vec<String>) -> Result<(), twigo_ipc::ErrorCode> {
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || parse(&fields).map(drop).map_err(|error| error.code))
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_field_past_its_bounds_is_refused_before_it_is_parsed_on_a_worker_s_stack() {
+        let one = |field: String| parsed_on_a_worker_s_stack(vec![field]);
+        let refused = Err(twigo_ipc::ErrorCode::McpInvalidArgument);
+        let nested = |depth: usize, level: &str| {
+            format!("$[?{}@.a{}]", level.repeat(depth), "]".repeat(depth))
+        };
+        let parentheses =
+            |depth: usize| format!("$[?{}@.a{}]", "(".repeat(depth), ")".repeat(depth));
+        assert_eq!(one(parentheses(1_000)), refused);
+        assert!(parentheses(250).len() <= FIELD);
+        assert_eq!(one(parentheses(250)), refused);
+        assert_eq!(one(nested(DEPTH - 1, "@[?")), Ok(()));
+        assert_eq!(one(nested(DEPTH, "@[?")), refused);
+        assert_eq!(one(nested(DEPTH, "@.b == ')]' && @[?")), refused);
+        let quoted = "([".repeat(DEPTH);
+        assert_eq!(one(format!("$.metadata.labels['{quoted}']")), Ok(()));
+        assert_eq!(one(format!("$['\\'{quoted}', \"{quoted}\"]")), Ok(()));
+
+        let prefix = "$.metadata.labels['";
+        let long = |length: usize| format!("{prefix}{}']", "a".repeat(length - prefix.len() - 2));
+        assert_eq!(one(long(FIELD)), Ok(()));
+        assert_eq!(one(long(FIELD + 1)), refused);
+        assert_eq!(
+            parsed_on_a_worker_s_stack(vec!["$.a".to_owned(); FIELDS]),
+            Ok(())
+        );
+        assert_eq!(
+            parsed_on_a_worker_s_stack(vec!["$.a".to_owned(); FIELDS + 1]),
+            refused
+        );
     }
 }

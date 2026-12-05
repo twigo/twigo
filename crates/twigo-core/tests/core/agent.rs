@@ -28,8 +28,8 @@ use twigo_core::testing::TestCore;
 use twigo_core::{Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, Answer, CHECKS, ContextsArgs, DescribeArgs, EventsArgs, EventsResult,
-    GetArgs, GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, NAMESPACES, OpenArgs,
-    OpenView, Regarding, SchemaArgs, SchemaResult, Truncated,
+    FIELDS, FILTER, GetArgs, GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs,
+    NAMESPACES, OpenArgs, OpenView, Regarding, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -2723,6 +2723,78 @@ async fn a_list_names_and_an_access_asks_at_most_their_bound_and_past_it_sends_n
             (json!("access"), CHECKS, Value::Null),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_sends_nothing() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, true)
+        .unwrap();
+    cluster.fake.put(
+        "",
+        "pods",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "p", "namespace": "a", "uid": "p-uid"},
+            "spec": {"containers": [{"name": "app"}]},
+            "status": {"containerStatuses": [{"name": "app", "state": {"running": {}}}]},
+        }),
+    );
+    let agent = core.agent(mine, 1);
+    let nested = format!("$[?{}@.kind{}]", "(".repeat(1_000), ")".repeat(1_000));
+    let kinds = |count: usize| vec!["$.kind"; count];
+    let filtered = |filter: String| LogsArgs {
+        filter: Some(filter),
+        ..logs("pods", "p", None)
+    };
+    let table = |text: String, namespaces: &[String]| OpenArgs {
+        view: OpenView::List,
+        namespace: None,
+        name: None,
+        namespaces: namespaces.iter().cloned().collect(),
+        text: Some(text),
+        ..open_pod()
+    };
+    let names: Vec<String> = (0..=NAMESPACES).map(|index| format!("n{index}")).collect();
+    cluster.sent();
+
+    let answers = [
+        agent
+            .get(get("pods", Some("a"), "p", &[&nested]))
+            .await
+            .err(),
+        agent
+            .get(get("pods", Some("a"), "p", &kinds(FIELDS + 1)))
+            .await
+            .err(),
+        agent.logs(filtered("x".repeat(FILTER + 1))).await.err(),
+        agent.open(table("x".repeat(FILTER + 1), &[])).await.err(),
+        agent.open(table("x".to_owned(), &names)).await.err(),
+    ];
+    let codes: Vec<Option<ErrorCode>> = answers
+        .iter()
+        .map(|answer| answer.as_ref().map(|error| error.code))
+        .collect();
+    assert_eq!(codes, [Some(ErrorCode::McpInvalidArgument); 5]);
+    assert_eq!(cluster.sent(), Vec::<String>::new());
+
+    agent
+        .get(get("pods", Some("a"), "p", &kinds(FIELDS)))
+        .await
+        .unwrap();
+    agent.logs(filtered("x".repeat(FILTER))).await.unwrap();
+    agent
+        .open(table("x".repeat(FILTER), &names[..NAMESPACES]))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

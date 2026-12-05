@@ -29,7 +29,7 @@ use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
-    ContextsResult, DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, GetArgs,
+    ContextsResult, DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, FILTER, GetArgs,
     GetResult, GrantEntry, GrantedNamespaces, Header, LIMIT, ListArgs, ListResult, ListRow,
     LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAMESPACES, OpenArgs, OpenResult, OpenView,
     Regarding, SchemaArgs, SchemaResult, Truncated,
@@ -717,6 +717,12 @@ impl Agent {
             OpenView::Object | OpenView::Logs => "get",
         };
         let reach = self.reach(&args.context, verb, &args.kind, noted).await?;
+        if args.namespaces.len() > NAMESPACES {
+            return Err(invalid(format!(
+                "give at most {NAMESPACES} namespaces, or none for every namespace"
+            )));
+        }
+        filter(args.text.as_deref())?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
             .resource;
@@ -750,6 +756,7 @@ impl Agent {
 
     async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<LogsResult, IpcError> {
         let reach = self.reach(&args.context, "get", "pods/log", noted).await?;
+        filter(args.filter.as_deref())?;
         let limit = limit(args.limit, MAX_LIMIT as u32)?;
         let since = match (args.since_seconds, &args.since_time) {
             (None, None) => None,
@@ -1096,6 +1103,17 @@ fn granted(grant: &Grant, moved: bool) -> GrantEntry {
 /// What an agent's argument says wrong.
 fn invalid(message: impl Into<String>) -> IpcError {
     IpcError::new(ErrorCode::McpInvalidArgument, message)
+}
+
+/// Refuses a filter longer than [`FILTER`], as its regex's parser allocates
+/// for each character before the regex's size limit refuses it.
+fn filter(text: Option<&str>) -> Result<(), IpcError> {
+    match text {
+        Some(text) if text.chars().count() > FILTER => {
+            Err(invalid(format!("a filter is at most {FILTER} characters")))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// How many a read returns at most, `most` at most.

@@ -1,8 +1,8 @@
 use schemars::{JsonSchema, schema_for};
 use twigo_ipc::mcp::{
-    AccessArgs, AccessResult, CHECKS, ContextsArgs, ContextsResult, DescribeArgs, DescribeResult,
-    EventsArgs, EventsResult, GetArgs, GetResult, ListArgs, ListResult, LogsArgs, LogsResult,
-    NAMESPACES, OpenArgs, OpenResult, SchemaArgs, SchemaResult,
+    AccessArgs, AccessResult, CHECKS, ContextsArgs, ContextsResult, DEPTH, DescribeArgs,
+    DescribeResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs, GetResult, ListArgs,
+    ListResult, LogsArgs, LogsResult, NAMESPACES, OpenArgs, OpenResult, SchemaArgs, SchemaResult,
 };
 
 fn root<T: JsonSchema>() -> (String, serde_json::Value) {
@@ -53,6 +53,37 @@ fn a_list_names_and_an_access_asks_a_bounded_number() {
             &access["properties"]["checks"]["maxItems"]
         ),
         (&NAMESPACES.into(), &CHECKS.into())
+    );
+}
+
+#[test]
+fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
+    let get = serde_json::to_value(schema_for!(GetArgs)).unwrap();
+    let logs = serde_json::to_value(schema_for!(LogsArgs)).unwrap();
+    let open = serde_json::to_value(schema_for!(OpenArgs)).unwrap();
+    let fields = &get["properties"]["fields"];
+    assert_eq!(
+        (
+            &fields["maxItems"],
+            &fields["items"]["maxLength"],
+            &logs["properties"]["filter"]["maxLength"],
+            &open["properties"]["text"]["maxLength"],
+            &open["properties"]["namespaces"]["maxItems"],
+        ),
+        (
+            &FIELDS.into(),
+            &FIELD.into(),
+            &FILTER.into(),
+            &FILTER.into(),
+            &NAMESPACES.into()
+        )
+    );
+    assert!(
+        fields["description"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("at most {DEPTH} deep")),
+        "{fields}"
     );
 }
 

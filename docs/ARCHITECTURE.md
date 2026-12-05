@@ -3164,6 +3164,11 @@ Every result but those of `contexts` and `open_in_twigo` starts with a `header`:
   Its `truncated` lists what cut the read short: `pods`, `lines`, `bytes`, `limit`, and `cap` where the result's size did.
 - `access` refuses before it sends anything a check in a namespace the grant does not read, or in none under a grant on some namespaces, and counts a review that did not answer as `unknown`, never as allowed.
 - `list` names at most 50 namespaces and `access` asks at most 50 checks, each a request of its own and a target of the call's audit line, which their schemas say as `maxItems`; more answer `mcp.invalid-argument` before anything is sent.
+- What Twigo parses of an agent's text is bounded in its schema and in the core, which answers `mcp.invalid-argument` past a bound before it parses the text or sends anything.
+  `get` takes at most 50 `fields`, each at most 512 characters with its brackets and parentheses nested at most 8 deep outside its strings, as serde_json_path 0.7.2's parser recurses at each and parses a nested filter twice, as a comparison's query and then as a test of existence ([`parse_basic_expr`](https://github.com/hiltontj/serde_json_path/blob/v0.7.2/serde_json_path/src/parser/selector/filter.rs#L114-L122), [`parse_singular_path`](https://github.com/hiltontj/serde_json_path/blob/v0.7.2/serde_json_path/src/parser/selector/filter.rs#L165-L167)).
+  In a release build 1,000 nested parentheses overflowed a 2 MiB stack, a tokio worker's, and 20 nested filters took 2.6 s to parse, where 490 characters of filters nested 7 deep took 10 ms (a scratch binary on an Apple M4 Max, 2026-12-05).
+  `logs`' `filter` and `open_in_twigo`'s `text` are at most 512 characters, as regex 1.13.2 parses a whole pattern before its size limit refuses it, on heap proportional to the pattern's length, which its parser asks a caller to bound ([`nest_limit`](https://github.com/rust-lang/regex/blob/1.13.2/regex-syntax/src/parser.rs#L53-L58)): a pattern of 16,000,000 letters held 5.3 GB at its peak before the refusal (the same binary and date).
+  `open_in_twigo` opens a table of at most 50 namespaces, each a list the window reads.
 
 **What an agent never reads.**
 
