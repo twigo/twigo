@@ -2964,6 +2964,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
     A request the proxy lets on meets the gate, which notes it, and one it refuses for another reason, a token, a `Host`, a path or a body's size, is no request the policy stopped and has no line.
   - `confirmed` and `ended`: a command a person confirmed through the command bus, through which friction, and how it ended: `done` or `stopped` with Twigo's own sentence as `message`, `failed` with the `codes` of the error and no message, since the server's message for a failed request can quote a value the person typed; a `stopped` command that had failed requests carries their `codes` too, and the window is told their words after the sentence.
     A `confirmed` gets at most one `ended`: what records `confirmed` writes it as the run ends, or `failed` with no code where the run goes without an ending, as when its task is dropped or a panic goes past what contains it; a run still going when the process ends leaves none.
+    A command that applies an agent's draft (6.5) names it in `proposed`: the client's id, its label cut to 253 characters as a name is in an `mcp` line, the draft's id, and `changed`, whether the person changed the draft's object before applying it.
   - `refused`: a command of a person's that the policy refused before anything was sent, at `command_plan` or at `command_execute`, or a port-forward's start or resume: its context, the command and target as `confirmed` names them, the mode and source the policy read, and why; a start over, which acts on no context, has its command, `startOver`, its target, the protection file, and why alone.
     That is the gate's reason for one of the command's writes, or the reason a change of protection was refused: the admin's policy file sets the mode, the person's protection file cannot be read or could not be written, there is nothing to unlock, no source lists it, or it changed since the plan; or, for a start over, the protection file can be read, so there is nothing to start over from, it reads by then, restored by hand, or it could not be moved aside.
     A plan whose context asks for more friction now than the person went through is refused too, and its line carries both frictions, the plan's and the context's now.
@@ -3085,6 +3086,14 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
    The body is dry-run as a `POST` before it is offered and again before the delete, so an edit that cannot be created never takes the object away: an invalid body answers 422 even with the name taken, and a valid one 409 AlreadyExists (kind 1.37, 2026-11-08).
    A namespace at its quota refuses that dry-run, as the old object still counts, so it gets no recreate and the message says why: losing the workload is worse than the person deleting and creating it by hand.
    The plan lists what goes with it, a Job's pods, and says a Job runs again.
+
+An agent's draft (6.6) opens into this flow as the person's own edit.
+`draft_open` answers its `opened`, the object as the agent's `diff` read it with its `resourceVersion` as the lock, none for a new object, and its `edited`, the object as the agent's change leaves it, both as the window shows an object.
+Each preview of it names the draft in `draft`: the preview refuses one that has ended with `draft.gone`, and one of another context or object than the edit with `draft.wrong-target`, the object being the edit's target for an update and the manifest's kind, namespace and name for a new object.
+What the preview prepares carries the draft's client, its label, its id and whether the person changed it, the edited object compared as values with the draft's, so an untouched draft that went through the editor's YAML and back counts as unchanged.
+The plan of that preview, a recreate's included, carries it to the `confirmed` line (6.4).
+A plan of a draft's preview that ends `done` ends the draft; one that fails, is cancelled or is stopped leaves it for another try.
+An object that changed since the agent read it answers **Stale** as any edit does (step 3), and "Keep mine" applies the draft's change over the other writer's.
 
 Destructive actions (delete, drain, scale to 0) list the exact objects and need a confirmation that matches the policy mode.
 Their plans read the objects and what the garbage collector takes with them (every object whose owners all go, among what the core's controllers make) and send nothing before the confirmation: a server dry-run of a DELETE or an eviction is a write to the gate, which reads no body (6.4), and a fault in that body would delete unconfirmed.
@@ -3293,6 +3302,16 @@ Best effort:
   An agent opens while the person may be typing, so while the window has the focus (`document.hasFocus()`, not verified in WKWebView or WebKitGTK while the window is not key) the open moves nothing the person uses: its editor joins its space as a tab that is not active (`Editors.add`, 4.3), a space it opened joins the rail without being selected, and a quiet entry of the status bar names the agent and what it opened, whose click goes there (4.7).
   While another app has the focus, the open goes there as the person's own would, its space selected and its editor active, and no editor takes the keys: they stay where the person left them, or on the page where the open took that away, and until the person presses a key or a pointer button in the window the editors registry gives no editor the focus, whatever asks for it, an approval ask or quick access that closes meanwhile and the panel's last tab that goes included (`Editors.holdKeys`, 4.3); in the app the window asks for the person's attention (`requestUserAttention`, `Informational`) and is neither brought forward nor made key.
   It is refused as the agent's own read would be where the grant does not cover each read the editor makes, so it shows the agent nothing it may not read, and it tells the page the kind and the fields of the editor, which the page writes as an address through the table of kinds ([decision](decisions/editor-addresses.md)).
+
+**Drafts.**
+
+- A page that follows the agents hears each draft as `diff` keeps it and as it ends, and those still kept as it starts, oldest first, after the asks; the window lists them in the status bar's quiet entry (4.7), from which the person opens or dismisses one.
+- `draft_open` opens any client's draft for the page that asks, in the space of its context, which it opens where the person has none, as an agent's `open_in_twigo` does.
+  It answers the same each time it is asked, as an editor restored after a reload asks again, until the draft ends, and `draft.gone` after.
+- The person applies a draft as their own edit, through the same preview, plan and friction, and may change its text first (6.5).
+- `draft_dismiss` ends a draft at once, and one that has ended already is no error.
+- A draft lives in Twigo's memory alone, with no timer, one for each client and object and at most 20 for each client, the oldest going past them.
+  It ends when the plan that applies it is done, when the person dismisses it, when its client makes another of the same object, and when its client is forgotten, its grant on the context withdrawn or the context reaches another cluster, and every page hears that it ended.
 
 **Audit.**
 
