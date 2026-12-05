@@ -14,6 +14,7 @@ export * from "./components/skeleton";
 export { cn } from "./lib/cn";
 export * from "./components/toast";
 export * from "./components/notify";
+export { leaving, type Leaver } from "./lib/leaving";
 export { fuzzyMatch, type TextMatch, type TextRange } from "./lib/match";
 export { srgbHex } from "./lib/srgb";
 export { useCopy } from "./lib/useCopy";
