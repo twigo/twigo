@@ -5,9 +5,7 @@
 
 use std::collections::HashMap;
 
-use twigo_ipc::{
-    DismissMcpAsk, ErrorCode, GrantHolds, IpcError, McpClient, McpGrant, WithdrawMcpGrant,
-};
+use twigo_ipc::{ErrorCode, GrantHolds, IpcError, McpClient, McpClientContext, McpGrant};
 use twigo_policy::{ClientId, ClusterDigest, GrantRefused};
 
 use crate::{Core, connections};
@@ -78,7 +76,7 @@ impl Core {
 
     /// Withdraws an MCP client's grant on a context at once, whatever the
     /// save of the grants' file does.
-    pub fn mcp_grant_withdraw(&self, request: WithdrawMcpGrant) -> Result<(), IpcError> {
+    pub fn mcp_grant_withdraw(&self, request: McpClientContext) -> Result<(), IpcError> {
         let client = client_id(&request.client)?;
         let withdrawn = self.bus.steward().withdraw(client, &request.context);
         withdrawn.map_err(|error| refused(&error))
@@ -86,7 +84,7 @@ impl Core {
 
     /// The person's Not now to an MCP client's ask for a context: every page
     /// puts it away, and no page that follows later hears it.
-    pub fn mcp_ask_dismiss(&self, request: DismissMcpAsk) -> Result<(), IpcError> {
+    pub fn mcp_ask_dismiss(&self, request: McpClientContext) -> Result<(), IpcError> {
         let client = client_id(&request.client)?;
         self.agents.dismissed(client, &request.context);
         Ok(())

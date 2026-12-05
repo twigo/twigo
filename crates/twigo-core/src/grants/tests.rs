@@ -5,8 +5,8 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use twigo_ipc::mcp::{ContextsArgs, Health, OpenArgs, OpenResult, OpenView};
 use twigo_ipc::{
-    AgentEvent, BlockReason, DismissMcpAsk, Environment, ErrorCode, ErrorKind, Execute, Friction,
-    GrantHolds, Gvr, IpcError, ListFilters, Namespaces, Opening, PlanRequest,
+    AgentEvent, BlockReason, Environment, ErrorCode, ErrorKind, Execute, Friction, GrantHolds, Gvr,
+    IpcError, ListFilters, McpClientContext, Namespaces, Opening, PlanRequest,
 };
 use twigo_kube::client::Actor;
 use twigo_log::problems;
@@ -134,7 +134,7 @@ async fn withdrawing_a_grant_or_forgetting_its_client_ends_its_reads_at_once() {
         read(&core, client, "kind-a", PODS).await.kind,
         ErrorKind::Unavailable
     );
-    let withdrawn = WithdrawMcpGrant {
+    let withdrawn = McpClientContext {
         client: id.clone(),
         context: "kind-a".to_owned(),
     };
@@ -363,7 +363,7 @@ async fn a_page_hears_an_agents_ask_once_a_minute_for_a_context_and_each_change_
         "the grant ends its ask"
     );
     assert_eq!(next(&mut events).await, AgentEvent::Changed);
-    let withdraw = WithdrawMcpGrant {
+    let withdraw = McpClientContext {
         client: id.clone(),
         context: "kind-a".to_owned(),
     };
@@ -448,7 +448,7 @@ async fn an_ask_waits_ten_minutes_for_the_pages_that_follow_later_until_the_pers
     core.agents.asked(client, "an agent", "kind-a", None);
     assert!(heard(&mut on_main).is_empty(), "a minute's quiet");
 
-    let not_now = DismissMcpAsk {
+    let not_now = McpClientContext {
         client: id.clone(),
         context: "kind-b".to_owned(),
     };

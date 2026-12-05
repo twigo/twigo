@@ -100,15 +100,10 @@ pub enum SnippetPlace {
     File { path: String },
 }
 
+/// The MCP client `client` on `context`: its grant there, which the person
+/// withdraws, or its ask for it, which the person answers with Not now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct WithdrawMcpGrant {
-    pub client: String,
-    pub context: String,
-}
-
-/// The person's Not now to the ask of the MCP client `client` for `context`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct DismissMcpAsk {
+pub struct McpClientContext {
     pub client: String,
     pub context: String,
 }

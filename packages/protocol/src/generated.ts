@@ -456,11 +456,6 @@ export type DiagnosticsLevel = "error" | "warn" | "info";
  */
 export type Discovered = { "state": "pending", cluster: string, } | { "state": "ready", cluster: string, resources: Array<Resource>, } | { "state": "failed", error: IpcError, };
 
-/**
- * The person's Not now to the ask of the MCP client `client` for `context`.
- */
-export type DismissMcpAsk = { client: string, context: string, };
-
 export type DownloadLogs = { id: SubscriptionId, 
 /**
  * The lines the view keeps, else every line the buffer holds.
@@ -1388,6 +1383,12 @@ made: number,
  * By the name of the context each is on.
  */
 grants: Array<McpGrant>, };
+
+/**
+ * The MCP client `client` on `context`: its grant there, which the person
+ * withdraws, or its ask for it, which the person answers with Not now.
+ */
+export type McpClientContext = { client: string, context: string, };
 
 /**
  * A client just made, with what connects each agent to it.
@@ -2517,8 +2518,6 @@ export type Window = {
  */
 start: number, ids: Array<RowId>, };
 
-export type WithdrawMcpGrant = { client: string, context: string, };
-
 export type Commands = {
   spaces_list: { request: null; response: Array<Space>; message: null };
   contexts_watch: { request: null; response: Catalog; message: Catalog };
@@ -2595,8 +2594,8 @@ export type Commands = {
   mcp_clients: { request: null; response: Array<McpClient>; message: null };
   mcp_client_make: { request: MakeMcpClient; response: McpClientMade; message: null };
   mcp_client_forget: { request: string; response: null; message: null };
-  mcp_grant_withdraw: { request: WithdrawMcpGrant; response: null; message: null };
-  mcp_ask_dismiss: { request: DismissMcpAsk; response: null; message: null };
+  mcp_grant_withdraw: { request: McpClientContext; response: null; message: null };
+  mcp_ask_dismiss: { request: McpClientContext; response: null; message: null };
   agents_watch: { request: null; response: null; message: AgentEvent };
 };
 

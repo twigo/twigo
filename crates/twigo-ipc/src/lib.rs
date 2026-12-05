@@ -56,8 +56,8 @@ pub use forward::{
     ForwardState, ForwardTarget, ResumeForward, StartForward,
 };
 pub use grants::{
-    AgentEvent, DismissMcpAsk, GrantHolds, ListFilters, MakeMcpClient, McpClient, McpClientMade,
-    McpGrant, McpSnippet, Namespaces, Opening, SnippetPlace, WithdrawMcpGrant,
+    AgentEvent, GrantHolds, ListFilters, MakeMcpClient, McpClient, McpClientContext, McpClientMade,
+    McpGrant, McpSnippet, Namespaces, Opening, SnippetPlace,
 };
 pub use helm::{
     CompareRevisions, ComparedPart, ComparedRevisions, HelmPart, ManifestSecret, OpenRelease,

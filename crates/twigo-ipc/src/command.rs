@@ -10,16 +10,16 @@ use ts_rs::TS;
 use crate::{
     AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
     ApplyRequest, ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions,
-    ContextAuth, DiagnosticsEntry, Discovered, DismissMcpAsk, DownloadLogs, ExecReview, Execute,
-    FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget,
-    GetValues, IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch,
-    ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientMade, Message, NewTerminal,
-    NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell,
+    ContextAuth, DiagnosticsEntry, Discovered, DownloadLogs, ExecReview, Execute, FirstRows,
+    Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues,
+    IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
+    ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message,
+    NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell,
     OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report,
     ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow,
     SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellContainers, ShellEnvironment,
     ShellInput, ShellMessage, ShellPod, ShellResize, Space, StartForward, StateEntry,
-    StateSnapshot, SubscriptionId, TerminalSession, WithdrawMcpGrant,
+    StateSnapshot, SubscriptionId, TerminalSession,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -950,7 +950,7 @@ pub struct McpGrantWithdraw;
 
 impl Command for McpGrantWithdraw {
     const NAME: &'static str = "mcp_grant_withdraw";
-    type Request = WithdrawMcpGrant;
+    type Request = McpClientContext;
     type Response = ();
     type Message = NoChannel;
 }
@@ -962,7 +962,7 @@ pub struct McpAskDismiss;
 
 impl Command for McpAskDismiss {
     const NAME: &'static str = "mcp_ask_dismiss";
-    type Request = DismissMcpAsk;
+    type Request = McpClientContext;
     type Response = ();
     type Message = NoChannel;
 }
