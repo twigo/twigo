@@ -52,6 +52,8 @@ use twigo_apply::apply::{
     self, Combined, EDIT_FIELD_MANAGER, Edit, FIELD_MANAGER, Path, Refusal, comparable,
     comparable_with_owners, merge_patch, still_has, without,
 };
+use twigo_apply::openapi::{Document, Node};
+use twigo_cache::once::Jobs;
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
     DraftId, ErrorCode, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
@@ -68,7 +70,10 @@ use twigo_redact::{
 };
 
 use super::dependents::{Deleted, dependents};
-use super::{ATTEMPTS, Found, Target, find, get, kind_words, lost, sentence, shell_line, write};
+use super::{
+    ATTEMPTS, Found, Here, Target, decoded, find, find_in, find_text, get, kind_words, lost,
+    sentence, shell_line, write,
+};
 use crate::bus::{self, Acts, Finished, FromPreview, OnContext, PlanCx, Planned, Previewed, RunCx};
 use crate::{Core, Window, drafts};
 
@@ -124,7 +129,7 @@ struct ApplyStep {
     /// The object as [`comparable_with_owners`] reads it, for a resource
     /// with a `status` subresource: a run that lost to a write sends again
     /// only if it reads the same.
-    comparable: Option<Value>,
+    comparable: Option<Arc<Value>>,
     /// Every value a Secret's edit could echo, to scrub from messages.
     secrets: Vec<String>,
 }
@@ -133,7 +138,7 @@ struct ApplyStep {
 struct PatchStep {
     patch: Value,
     lock: Option<String>,
-    comparable: Option<Value>,
+    comparable: Option<Arc<Value>>,
     secrets: Vec<String>,
 }
 
@@ -564,20 +569,32 @@ pub(crate) async fn send(
     client: &Client,
     request: http::Request<Vec<u8>>,
 ) -> Result<(Value, Vec<String>), kube::Error> {
+    send_in(client, request, &Here).await
+}
+
+/// [`send`] with the answer read as a job of `jobs`.
+async fn send_in(
+    client: &Client,
+    request: http::Request<Vec<u8>>,
+    jobs: &impl Jobs,
+) -> Result<(Value, Vec<String>), kube::Error> {
     let response = client.send(request.map(Body::from)).await?;
     let (parts, body) = response.into_parts();
     let bytes = body.collect().await?.to_bytes();
-    if !parts.status.is_success() {
-        return Err(errors::refused(parts.status, &bytes));
-    }
-    let warnings = parts
-        .headers
-        .get_all(WARNING)
-        .iter()
-        .filter_map(|header| warning_text(header.to_str().ok()?))
-        .collect();
-    let object = serde_json::from_slice(&bytes).map_err(kube::Error::SerdeError)?;
-    Ok((object, warnings))
+    jobs.run(move || {
+        if !parts.status.is_success() {
+            return Err(errors::refused(parts.status, &bytes));
+        }
+        let warnings = parts
+            .headers
+            .get_all(WARNING)
+            .iter()
+            .filter_map(|header| warning_text(header.to_str().ok()?))
+            .collect();
+        let object = serde_json::from_slice(&bytes).map_err(kube::Error::SerdeError)?;
+        Ok((object, warnings))
+    })
+    .await
 }
 
 /// The text of a `Warning` header: `299 - "text"`.
@@ -806,6 +823,7 @@ pub(crate) async fn preview(
             dropped,
             keep: Some(&keep),
         },
+        &Here,
         async |target| previewing(core, &clients, target).await,
     )
     .await?;
@@ -855,10 +873,13 @@ fn named(manifest: &Value) -> [&Value; 3] {
 /// gives for its target, which refuses one it may not dry-run, and keeps
 /// what it prepared with its keeper. The object is read again and the
 /// whole done over when a status write alone landed between the read and the
-/// dry-run, up to [`ATTEMPTS`] times.
+/// dry-run, up to [`ATTEMPTS`] times. What it makes of what it reads, each
+/// answer's decode, the build and both sides of the diff, runs as a job of
+/// `jobs`.
 pub(crate) async fn dry_run_edit(
     core: &Core,
     previewing: Previewing<'_>,
+    jobs: &impl Jobs,
     previewable: impl AsyncFnOnce(&Target) -> Result<Arc<Clients>, IpcError>,
 ) -> Result<Preview, IpcError> {
     let Previewing {
@@ -881,101 +902,84 @@ pub(crate) async fn dry_run_edit(
         previewable,
     )
     .await?;
-    let opened = opened.map(|(_, opened)| opened);
+    let opened = opened.map(|(_, opened)| Arc::new(opened));
+    let dropped = Arc::new(dropped);
 
     let secret = target.is_secret();
-    let group = target.resource.group.clone();
-    let version = target.resource.version.clone();
-    let kind = edited["kind"].as_str().unwrap_or_default().to_owned();
-    let document = if opened.is_some() || !dropped.is_empty() || holds_null(&edited) {
-        Some(
-            openapi::load(&clients.api, &core.openapi, &group, &version)
-                .await
-                .map_err(|error| IpcError::from(&error))?,
-        )
+    let schema = if opened.is_some() || !dropped.is_empty() || holds_null(&edited) {
+        let Resource { group, version, .. } = &target.resource;
+        let document = openapi::load(&clients.api, &core.openapi, group, version)
+            .await
+            .map_err(|error| IpcError::from(&error))?;
+        let schema = Arc::new(Schema {
+            document,
+            group: group.clone(),
+            version: version.clone(),
+            kind: edited["kind"].as_str().unwrap_or_default().to_owned(),
+        });
+        let shaped = Arc::clone(&schema);
+        if !jobs.run(move || shaped.root().is_some()).await {
+            return Err(IpcError::new(
+                ErrorCode::OpenapiNoKind,
+                format!(
+                    "the cluster's OpenAPI for {group}/{version} has no kind {}",
+                    schema.kind
+                ),
+            ));
+        }
+        Some(schema)
     } else {
         None
     };
-    let root = match &document {
-        Some(document) => Some(document.shape(&group, &version, &kind).ok_or_else(|| {
-            IpcError::new(
-                ErrorCode::OpenapiNoKind,
-                format!("the cluster's OpenAPI for {group}/{version} has no kind {kind}"),
-            )
-        })?),
-        None => None,
-    };
+    let edited = Arc::new(edited);
 
-    let mut live = match find(&clients, &target.path).await? {
-        Found::Object(live) => Some(live),
+    let mut live = match find_in(&clients, &target.path, jobs).await? {
+        Found::Object(live) => Some(Arc::new(live)),
         Found::Missing(_) if opened.is_none() => None,
         Found::Missing(gone) => return Err(gone),
     };
     let mut attempt = 0;
     loop {
-        if let (Some(_), Some(live)) = (&opened, &live) {
-            same_object(&target, live, &edited)?;
-        }
-        let lock = opened
-            .as_ref()
-            .map(|opened| held_lock(opened, live.as_ref(), status_subresource));
-        let (config, removals, ignored, combined) = match (&opened, &live) {
-            (Some(opened), Some(live)) => {
-                let built = match apply::build(Edit {
-                    live,
-                    base: &opened.base,
-                    edited: &edited,
-                    root: root.expect("loaded for an edit of an object"),
+        let tried = {
+            let (target, opened, live, edited, schema, dropped) = (
+                target.clone(),
+                opened.clone(),
+                live.clone(),
+                Arc::clone(&edited),
+                schema.clone(),
+                Arc::clone(&dropped),
+            );
+            jobs.run(move || {
+                tried(
+                    &target,
+                    opened.as_deref(),
+                    live.as_deref(),
+                    &edited,
+                    schema.as_deref(),
                     status_subresource,
-                    lock: lock.as_deref().unwrap_or_default(),
-                    dropped: &dropped,
-                }) {
-                    Ok(built) => built,
-                    Err(Refusal::ListsMoved(paths)) => return Ok(lists_moved(&paths)),
-                    Err(Refusal::Inexact(paths)) => return Err(inexact(&paths)),
-                    Err(Refusal::Foreign(foreign)) => {
-                        return Err(IpcError::new(
-                            ErrorCode::ApplyOtherVersion,
-                            format!(
-                                "Twigo applied this object at {}, and {} of what it owns there does not exist at {version}: open it at that version to change it, or nothing Twigo owns is lost",
-                                foreign.version,
-                                foreign.paths.join(", ")
-                            ),
-                        ));
-                    }
-                };
-                if built.unchanged() {
-                    return Ok(Preview::Unchanged {
-                        ignored: built.ignored,
-                    });
-                }
-                (built.config, built.removals, built.ignored, built.combined)
-            }
-            _ => {
-                let (config, ignored) =
-                    apply::manifest(&edited, status_subresource, root, &dropped);
-                if config.is_none() {
-                    return Ok(Preview::Unchanged { ignored });
-                }
-                (config, Vec::new(), ignored, Combined::None)
-            }
+                    &dropped,
+                )
+            })
+            .await?
         };
-
-        let mut objects = vec![&edited];
-        objects.extend(&config);
-        objects.extend(&live);
-        let secrets = secret_values(&objects);
-        let release = holds_helm_release(&edited)
-            || opened
-                .as_ref()
-                .is_some_and(|opened| holds_helm_release(&opened.base))
-            || live.as_ref().is_some_and(holds_helm_release);
-
-        let holds_what_it_read =
-            lock.is_some() && lock.as_deref() == live.as_ref().and_then(resource_version);
+        let ToSend {
+            config,
+            removals,
+            ignored,
+            combined,
+            lock,
+            secrets,
+            release,
+            comparable_to,
+            holds_what_it_read,
+        } = match tried {
+            Tried::Send(to_send) => *to_send,
+            Tried::Answered(answer) => return Ok(answer),
+        };
         let answer = dry_run(
-            &Try {
+            Try {
                 clients: &clients,
+                jobs,
                 target: &target,
                 object: &object,
                 edited: &edited,
@@ -983,10 +987,7 @@ pub(crate) async fn dry_run_edit(
                 ignored,
                 release,
                 bodiless: secret || release,
-                comparable_to: live
-                    .as_ref()
-                    .filter(|_| status_subresource)
-                    .map(comparable_with_owners),
+                comparable_to,
                 lock,
                 keep,
             },
@@ -1003,14 +1004,135 @@ pub(crate) async fn dry_run_edit(
             && attempt + 1 < ATTEMPTS
         {
             lost(attempt).await;
-            if let Some(now) = read_again(&clients, &target, read).await? {
-                live = Some(now);
+            if let Some(now) = read_again(&clients, jobs, &target, read).await? {
+                live = Some(Arc::new(now));
                 attempt += 1;
                 continue;
             }
         }
         return Ok(answer);
     }
+}
+
+/// A kind's schema in its group/version's OpenAPI document.
+struct Schema {
+    document: Document,
+    group: String,
+    version: String,
+    kind: String,
+}
+
+impl Schema {
+    /// A cursor at the kind's root, or none where the document has no such
+    /// kind.
+    fn root(&self) -> Option<Node<'_>> {
+        self.document.shape(&self.group, &self.version, &self.kind)
+    }
+}
+
+/// What one try of an edit makes of the object as read.
+enum Tried {
+    /// What it dry-runs.
+    Send(Box<ToSend>),
+    /// The answer of an edit that has nothing to dry-run, or cannot.
+    Answered(Preview),
+}
+
+/// What one try of an edit dry-runs, and what its answer is read with.
+struct ToSend {
+    config: Option<Value>,
+    removals: Vec<Path>,
+    ignored: Vec<String>,
+    combined: Combined,
+    lock: Option<String>,
+    /// Every value of a Secret the edit, what it sends or the live object
+    /// holds, to scrub from messages.
+    secrets: Vec<String>,
+    release: bool,
+    comparable_to: Option<Arc<Value>>,
+    /// Whether the lock is the `resourceVersion` of the object as read.
+    holds_what_it_read: bool,
+}
+
+/// What one try of an edit dry-runs, built from the object as read, `live`,
+/// or none where it makes one.
+fn tried(
+    target: &Target,
+    opened: Option<&OpenedEdit>,
+    live: Option<&Value>,
+    edited: &Value,
+    schema: Option<&Schema>,
+    status_subresource: bool,
+    dropped: &[String],
+) -> Result<Tried, IpcError> {
+    if let (Some(_), Some(live)) = (opened, live) {
+        same_object(target, live, edited)?;
+    }
+    let lock = opened.map(|opened| held_lock(opened, live, status_subresource));
+    let root = schema.and_then(Schema::root);
+    let (config, removals, ignored, combined) = match (opened, live) {
+        (Some(opened), Some(live)) => {
+            let built = match apply::build(Edit {
+                live,
+                base: &opened.base,
+                edited,
+                root: root.expect("loaded for an edit of an object"),
+                status_subresource,
+                lock: lock.as_deref().unwrap_or_default(),
+                dropped,
+            }) {
+                Ok(built) => built,
+                Err(Refusal::ListsMoved(paths)) => return Ok(Tried::Answered(lists_moved(&paths))),
+                Err(Refusal::Inexact(paths)) => return Err(inexact(&paths)),
+                Err(Refusal::Foreign(foreign)) => {
+                    return Err(IpcError::new(
+                        ErrorCode::ApplyOtherVersion,
+                        format!(
+                            "Twigo applied this object at {}, and {} of what it owns there does not exist at {}: open it at that version to change it, or nothing Twigo owns is lost",
+                            foreign.version,
+                            foreign.paths.join(", "),
+                            target.resource.version,
+                        ),
+                    ));
+                }
+            };
+            if built.unchanged() {
+                return Ok(Tried::Answered(Preview::Unchanged {
+                    ignored: built.ignored,
+                }));
+            }
+            (built.config, built.removals, built.ignored, built.combined)
+        }
+        _ => {
+            let (config, ignored) = apply::manifest(edited, status_subresource, root, dropped);
+            if config.is_none() {
+                return Ok(Tried::Answered(Preview::Unchanged { ignored }));
+            }
+            (config, Vec::new(), ignored, Combined::None)
+        }
+    };
+
+    let mut objects = vec![edited];
+    objects.extend(&config);
+    objects.extend(live);
+    let secrets = secret_values(&objects);
+    let release = holds_helm_release(edited)
+        || opened.is_some_and(|opened| holds_helm_release(&opened.base))
+        || live.is_some_and(holds_helm_release);
+    let holds_what_it_read = lock.is_some() && lock.as_deref() == live.and_then(resource_version);
+    Ok(Tried::Send(Box::new(ToSend {
+        config,
+        removals,
+        ignored,
+        combined,
+        lock,
+        secrets,
+        release,
+        comparable_to: live
+            .filter(|_| status_subresource)
+            .map(|live| Arc::new(comparable_with_owners(live))),
+        holds_what_it_read,
+    })))
 }
 
 /// The clients a preview of `target` dry-runs with. The gate takes the dry
@@ -1065,27 +1187,35 @@ async fn previewing(
     Err(refused)
 }
 
-/// The object once more, when only what a status write moves has changed
-/// since `read`; none when it changed, or is gone, and the `Stale` answer
-/// stands.
+/// The object once more, decoded and compared as a job of `jobs`, when only
+/// what a status write moves has changed since `read`; none when it changed,
+/// or is gone, and the `Stale` answer stands.
 async fn read_again(
     clients: &Clients,
+    jobs: &impl Jobs,
     target: &Target,
-    read: &Value,
+    read: &Arc<Value>,
 ) -> Result<Option<Value>, IpcError> {
-    match find(clients, &target.path).await? {
-        Found::Object(now) => Ok((comparable(&now) == comparable(read)).then_some(now)),
-        Found::Missing(_) => Ok(None),
-    }
+    let Found::Object(text) = find_text(clients, &target.path).await? else {
+        return Ok(None);
+    };
+    let read = Arc::clone(read);
+    jobs.run(move || {
+        let now = decoded(&text)?;
+        Ok((comparable(&now) == comparable(&read)).then_some(now))
+    })
+    .await
 }
 
 /// What one try of a preview works from.
-struct Try<'a> {
+struct Try<'a, J> {
     clients: &'a Clients,
+    /// What runs the work of the try.
+    jobs: &'a J,
     target: &'a Target,
     object: &'a Previewed,
-    edited: &'a Value,
-    live: Option<&'a Value>,
+    edited: &'a Arc<Value>,
+    live: Option<&'a Arc<Value>>,
     ignored: Vec<String>,
     /// The object it opened, the edit or the live object holds a Helm
     /// release, which the diff's sides mask.
@@ -1093,15 +1223,84 @@ struct Try<'a> {
     /// What it sends holds a Secret's values or a Helm release, which its
     /// kubectl line leaves out.
     bodiless: bool,
-    comparable_to: Option<Value>,
+    comparable_to: Option<Arc<Value>>,
     lock: Option<String>,
     keep: Option<Keep<'a>>,
+}
+
+impl<J: Jobs> Try<'_, J> {
+    /// What a job that makes its answer takes of it.
+    fn answering(&self) -> Answering {
+        Answering {
+            target: self.target.clone(),
+            object: self.object.clone(),
+            edited: Arc::clone(self.edited),
+            live: self.live.cloned(),
+            ignored: self.ignored.clone(),
+            release: self.release,
+            bodiless: self.bodiless,
+            comparable_to: self.comparable_to.clone(),
+            lock: self.lock.clone(),
+            connection: self.clients.connection(),
+            keeps: self.keep.is_some(),
+        }
+    }
+}
+
+/// What a job that makes the answer of a try takes of it.
+struct Answering {
+    target: Target,
+    object: Previewed,
+    edited: Arc<Value>,
+    live: Option<Arc<Value>>,
+    ignored: Vec<String>,
+    release: bool,
+    bodiless: bool,
+    comparable_to: Option<Arc<Value>>,
+    lock: Option<String>,
+    connection: Option<Connection>,
+    /// Whether the try keeps what it prepared, which is made only then.
+    keeps: bool,
+}
+
+impl Answering {
+    /// `deployment web`.
+    fn what(&self) -> String {
+        format!(
+            "{} {}",
+            kind_words(
+                self.edited["kind"]
+                    .as_str()
+                    .unwrap_or(&self.target.resource.resource)
+            ),
+            self.target.name
+        )
+    }
+
+    /// The live object as read, `null` for a new one.
+    fn live(&self) -> Value {
+        self.live.as_deref().cloned().unwrap_or(Value::Null)
+    }
+}
+
+/// `preview`, with the id its keeper gives what it prepared where one keeps
+/// it.
+fn kept(
+    keep: Option<Keep<'_>>,
+    prepared: Option<Prepared>,
+    mut preview: Preview,
+) -> Result<Preview, IpcError> {
+    if let (Some(keep), Some(prepared), Preview::Ready { id, .. }) = (keep, prepared, &mut preview)
+    {
+        *id = Some(keep(prepared)?);
+    }
+    Ok(preview)
 }
 
 /// Dry-runs what was built and keeps it for the plan when the server takes
 /// it; a `Stale` answer is a `409` of its dry-run.
 async fn dry_run(
-    attempt: &Try<'_>,
+    attempt: Try<'_, impl Jobs>,
     config: Option<Value>,
     removals: Vec<Path>,
     combined: Combined,
@@ -1110,41 +1309,46 @@ async fn dry_run(
 ) -> Result<Preview, IpcError> {
     let Try {
         clients,
+        jobs,
         target,
-        edited,
         live,
-        bodiless,
-        lock,
         ..
     } = attempt;
-    if let Combined::Only(patch) = &combined {
-        return match dry_run_patch(clients, target, patch, lock.as_deref()).await {
+    if let Combined::Only(patch) = combined {
+        let (patch, sent) = dry_run_patch(&attempt, patch).await;
+        return match sent {
             Ok((object, told)) => {
-                answer_patch(attempt, &secrets, patch.clone(), &removals, object, told)
+                answer_patch(&attempt, &secrets, patch, &removals, object, told).await
             }
-            Err(error) => answer_refused(Refused::of(&error, &secrets), attempt).await,
+            Err(error) => answer_refused(Refused::of(&error, &secrets), &attempt).await,
         };
     }
 
     let mut warnings = Vec::new();
-    let answered = match &config {
+    let (config, answered) = match config {
         Some(config) => {
-            let request = apply_request(target, config, force, true)?;
-            match send(&clients.api, request).await {
+            let target = target.clone();
+            let (config, request) = jobs
+                .run(move || {
+                    let request = apply_request(&target, &config, force, true);
+                    (config, request)
+                })
+                .await;
+            match send_in(&clients.api, request?, jobs).await {
                 Ok((object, told)) => {
                     warnings = told;
                     add_answered(&mut secrets, &object);
-                    Some(object)
+                    (Some(config), Some(object))
                 }
                 Err(error) => {
-                    return match fell_back(attempt, &combined, &error, &secrets).await {
+                    return match fell_back(&attempt, combined, &error, &secrets).await {
                         Some(answer) => answer,
-                        None => answer_refused(Refused::of(&error, &secrets), attempt).await,
+                        None => answer_refused(Refused::of(&error, &secrets), &attempt).await,
                     };
                 }
             }
         }
-        None => None,
+        None => (None, None),
     };
     let removals: Vec<Path> = match &answered {
         Some(object) => removals
@@ -1153,88 +1357,110 @@ async fn dry_run(
             .collect(),
         None => removals,
     };
-    let empty = json!({});
-    let live_or_empty = live.unwrap_or(&empty);
     if !removals.is_empty() {
-        let patch = locked(
-            &merge_patch(live_or_empty, &removals)
-                .expect("every removal was read in the live object"),
-            lock.as_deref(),
-        );
-        let request = merge_request(target, &patch, true, FIELD_MANAGER)?;
-        match send(&clients.api, request).await {
+        let request = {
+            let (target, live, removals, lock) = (
+                target.clone(),
+                live.cloned(),
+                removals.clone(),
+                attempt.lock.clone(),
+            );
+            jobs.run(move || {
+                let patch = merge_patch(live.as_deref().unwrap_or(&json!({})), &removals)
+                    .expect("every removal was read in the live object");
+                merge_request(
+                    &target,
+                    &locked(&patch, lock.as_deref()),
+                    true,
+                    FIELD_MANAGER,
+                )
+            })
+            .await?
+        };
+        match send_in(&clients.api, request, jobs).await {
             Ok((object, told)) => {
                 warnings.extend(told);
                 add_answered(&mut secrets, &object);
             }
             Err(error) => {
-                return match fell_back(attempt, &combined, &error, &secrets).await {
+                return match fell_back(&attempt, combined, &error, &secrets).await {
                     Some(answer) => answer,
-                    None => answer_refused(Refused::of(&error, &secrets), attempt).await,
+                    None => answer_refused(Refused::of(&error, &secrets), &attempt).await,
                 };
             }
         }
     }
 
-    let result = without(answered.as_ref().unwrap_or(live_or_empty), &removals);
-    let kind_name = target.resource.name();
-    let what = format!(
-        "{} {}",
-        kind_words(edited["kind"].as_str().unwrap_or(&target.resource.resource)),
-        target.name
-    );
-    let patch_for_line = merge_patch(answered.as_ref().unwrap_or(live_or_empty), &removals)
-        .map(|patch| locked(&patch, lock.as_deref().filter(|_| config.is_none())));
-    let line = apply_line(
-        target,
-        config.as_ref(),
-        force,
-        patch_for_line.as_ref(),
-        &kind_name,
-        *bodiless,
-    )?;
-    let mut writes = Vec::new();
-    if config.is_some() {
-        writes.push(target.attributes(Method::PATCH, None));
-    }
-    if !removals.is_empty() {
-        writes.push(target.attributes(Method::PATCH, None));
-    }
-    let warnings: Vec<String> = warnings.iter().map(|text| scrub(text, &secrets)).collect();
-    let prepared = Prepared {
-        context: target.context.clone(),
-        object: attempt.object.clone(),
-        writes,
-        connection: clients.connection(),
-        kubectl: line,
-        what,
-        step: Step::Apply(Box::new(ApplyStep {
-            config,
-            force,
-            removals: removals.clone(),
-            live: live.cloned().unwrap_or(Value::Null),
-            lock: lock.clone(),
-            comparable: attempt.comparable_to.clone(),
-            secrets,
-        })),
-        target: (*target).clone(),
-        proposed: None,
-    };
-    let id = attempt.keep.map(|keep| keep(prepared)).transpose()?;
-    let (live, result) = sides(
-        live.cloned().unwrap_or(Value::Null),
-        result,
-        attempt.release,
-    );
-    Ok(Preview::Ready {
-        id,
-        live,
-        result,
-        warnings,
-        removals: removals.iter().map(ToString::to_string).collect(),
-        ignored: attempt.ignored.clone(),
-        strategy: ApplyStrategy::ServerSideApply,
-    })
+    let answering = attempt.answering();
+    let (prepared, preview) = jobs
+        .run(move || {
+            let empty = json!({});
+            let live_or_empty = answering.live.as_deref().unwrap_or(&empty);
+            let answered_or_live = answered.as_ref().unwrap_or(live_or_empty);
+            let result = without(answered_or_live, &removals);
+            let warnings: Vec<String> = warnings.iter().map(|text| scrub(text, &secrets)).collect();
+            let shown: Vec<String> = removals.iter().map(ToString::to_string).collect();
+            let target = &answering.target;
+            let patch_for_line = merge_patch(answered_or_live, &removals).map(|patch| {
+                locked(
+                    &patch,
+                    answering.lock.as_deref().filter(|_| config.is_none()),
+                )
+            });
+            let line = apply_line(
+                target,
+                config.as_ref(),
+                force,
+                patch_for_line.as_ref(),
+                &target.resource.name(),
+                answering.bodiless,
+            )?;
+            let prepared = if answering.keeps {
+                let mut writes = Vec::new();
+                if config.is_some() {
+                    writes.push(target.attributes(Method::PATCH, None));
+                }
+                if !removals.is_empty() {
+                    writes.push(target.attributes(Method::PATCH, None));
+                }
+                Some(Prepared {
+                    context: target.context.clone(),
+                    object: answering.object.clone(),
+                    writes,
+                    connection: answering.connection,
+                    kubectl: line,
+                    what: answering.what(),
+                    step: Step::Apply(Box::new(ApplyStep {
+                        config,
+                        force,
+                        removals,
+                        live: answering.live(),
+                        lock: answering.lock.clone(),
+                        comparable: answering.comparable_to.clone(),
+                        secrets,
+                    })),
+                    target: target.clone(),
+                    proposed: None,
+                })
+            } else {
+                None
+            };
+            let (live, result) = sides(answering.live(), result, answering.release);
+            Ok::<_, IpcError>((
+                prepared,
+                Preview::Ready {
+                    id: None,
+                    live,
+                    result,
+                    warnings,
+                    removals: shown,
+                    ignored: answering.ignored,
+                    strategy: ApplyStrategy::ServerSideApply,
+                },
+            ))
+        })
+        .await?;
+    kept(attempt.keep, prepared, preview)
 }
 
 /// The one merge patch in place of an apply or its patch that answered
@@ -1242,8 +1468,8 @@ async fn dry_run(
 /// when its own dry-run is clean; a `409` of that dry-run answers as any
 /// other's does, and otherwise that `422` stands.
 async fn fell_back(
-    attempt: &Try<'_>,
-    combined: &Combined,
+    attempt: &Try<'_, impl Jobs>,
+    combined: Combined,
     error: &kube::Error,
     secrets: &[String],
 ) -> Option<Result<Preview, IpcError>> {
@@ -1254,13 +1480,7 @@ async fn fell_back(
     if status.code != 422 {
         return None;
     }
-    let dry_run = dry_run_patch(
-        attempt.clients,
-        attempt.target,
-        patch,
-        attempt.lock.as_deref(),
-    )
-    .await;
+    let (patch, dry_run) = dry_run_patch(attempt, patch).await;
     let (object, told) = match dry_run {
         Ok(answered) => answered,
         Err(lost) if matches!(&lost, kube::Error::Api(status) if status.code == 409) => {
@@ -1268,19 +1488,15 @@ async fn fell_back(
         }
         Err(_) => return None,
     };
-    Some(answer_patch(
-        attempt,
-        secrets,
-        patch.clone(),
-        removals,
-        object,
-        told,
-    ))
+    Some(answer_patch(attempt, secrets, patch, &removals, object, told).await)
 }
 
 /// A refused dry-run as the webview hears it, preparing a recreate for a Pod
 /// or a Job with a field that cannot change, when the edit can be created.
-async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<Preview, IpcError> {
+async fn answer_refused(
+    refused: Refused,
+    attempt: &Try<'_, impl Jobs>,
+) -> Result<Preview, IpcError> {
     let Try {
         clients,
         target,
@@ -1290,6 +1506,7 @@ async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<Preview, 
         keep,
         ..
     } = attempt;
+    let live = live.map(|live| &**live);
     match refused {
         Refused::Conflicts(conflicts) => Ok(Preview::Conflicts { conflicts }),
         Refused::Stale(message) => Ok(Preview::Stale {
@@ -1476,82 +1693,86 @@ fn patch_line(
     target.kubectl(&words)
 }
 
-/// The dry-run of the one merge patch of an edit.
+/// The dry-run of the one merge patch of an edit, with the patch it was
+/// given back.
 async fn dry_run_patch(
-    clients: &Clients,
-    target: &Target,
-    patch: &Value,
-    lock: Option<&str>,
-) -> Result<(Value, Vec<String>), kube::Error> {
-    let request = combined_request(target, &locked(patch, lock), true)
-        .expect("a merge patch is a body the server reads");
-    send(&clients.api, request).await
+    attempt: &Try<'_, impl Jobs>,
+    patch: Value,
+) -> (Value, Result<(Value, Vec<String>), kube::Error>) {
+    let (target, lock) = (attempt.target.clone(), attempt.lock.clone());
+    let (patch, request) = attempt
+        .jobs
+        .run(move || {
+            let request = combined_request(&target, &locked(&patch, lock.as_deref()), true)
+                .expect("a merge patch is a body the server reads");
+            (patch, request)
+        })
+        .await;
+    let sent = send_in(&attempt.clients.api, request, attempt.jobs).await;
+    (patch, sent)
 }
 
 /// What a preview that goes by one merge patch answers.
-fn answer_patch(
-    attempt: &Try<'_>,
+async fn answer_patch(
+    attempt: &Try<'_, impl Jobs>,
     secrets: &[String],
     patch: Value,
     removals: &[Path],
     object: Value,
     told: Vec<String>,
 ) -> Result<Preview, IpcError> {
-    let Try {
-        clients,
-        target,
-        edited,
-        live,
-        bodiless,
-        lock,
-        ..
-    } = attempt;
+    let answering = attempt.answering();
     let mut secrets = secrets.to_vec();
-    add_answered(&mut secrets, &object);
-    let what = format!(
-        "{} {}",
-        kind_words(edited["kind"].as_str().unwrap_or(&target.resource.resource)),
-        target.name
-    );
-    let kubectl = patch_line(
-        target,
-        &locked(&patch, lock.as_deref()),
-        &target.resource.name(),
-        EDIT_FIELD_MANAGER,
-        *bodiless,
-    )?;
-    let warnings: Vec<String> = told.iter().map(|text| scrub(text, &secrets)).collect();
-    let (live, result) = sides(
-        live.cloned().unwrap_or(Value::Null),
-        object,
-        attempt.release,
-    );
-    let prepared = Prepared {
-        context: target.context.clone(),
-        object: attempt.object.clone(),
-        writes: vec![target.attributes(Method::PATCH, None)],
-        connection: clients.connection(),
-        target: (*target).clone(),
-        what,
-        kubectl,
-        step: Step::Patch(Box::new(PatchStep {
-            patch,
-            lock: lock.clone(),
-            comparable: attempt.comparable_to.clone(),
-            secrets,
-        })),
-        proposed: None,
-    };
-    let id = attempt.keep.map(|keep| keep(prepared)).transpose()?;
-    Ok(Preview::Ready {
-        id,
-        live,
-        result,
-        warnings,
-        removals: removals.iter().map(ToString::to_string).collect(),
-        ignored: attempt.ignored.clone(),
-        strategy: ApplyStrategy::MergePatch,
-    })
+    let removals: Vec<String> = removals.iter().map(ToString::to_string).collect();
+    let (prepared, preview) = attempt
+        .jobs
+        .run(move || {
+            add_answered(&mut secrets, &object);
+            let warnings: Vec<String> = told.iter().map(|text| scrub(text, &secrets)).collect();
+            let (live, result) = sides(answering.live(), object, answering.release);
+            let target = &answering.target;
+            let kubectl = patch_line(
+                target,
+                &locked(&patch, answering.lock.as_deref()),
+                &target.resource.name(),
+                EDIT_FIELD_MANAGER,
+                answering.bodiless,
+            )?;
+            let prepared = if answering.keeps {
+                Some(Prepared {
+                    context: target.context.clone(),
+                    object: answering.object.clone(),
+                    writes: vec![target.attributes(Method::PATCH, None)],
+                    connection: answering.connection,
+                    target: target.clone(),
+                    what: answering.what(),
+                    kubectl,
+                    step: Step::Patch(Box::new(PatchStep {
+                        patch,
+                        lock: answering.lock.clone(),
+                        comparable: answering.comparable_to.clone(),
+                        secrets,
+                    })),
+                    proposed: None,
+                })
+            } else {
+                None
+            };
+            Ok::<_, IpcError>((
+                prepared,
+                Preview::Ready {
+                    id: None,
+                    live,
+                    result,
+                    warnings,
+                    removals,
+                    ignored: answering.ignored,
+                    strategy: ApplyStrategy::MergePatch,
+                },
+            ))
+        })
+        .await?;
+    kept(attempt.keep, prepared, preview)
 }
 
 /// The plan of a preview, by its id, which takes it.
@@ -1719,7 +1940,7 @@ impl Run {
                 let sent = send_held(
                     &clients,
                     target,
-                    step.comparable.as_ref(),
+                    step.comparable.as_deref(),
                     step.lock.clone(),
                     |lock| apply_request(target, &locked(config, lock), step.force, false),
                 )
@@ -1762,7 +1983,7 @@ impl Run {
         let Some(patch) = merge_patch(&object, &step.removals) else {
             return Ok(Finished::Done(format!("Applied {what}")));
         };
-        let sent = send_held(&clients, target, step.comparable.as_ref(), lock, |lock| {
+        let sent = send_held(&clients, target, step.comparable.as_deref(), lock, |lock| {
             merge_request(target, &locked(&patch, lock), false, FIELD_MANAGER)
         })
         .await?;
@@ -1851,7 +2072,7 @@ impl PatchRun {
         let sent = send_held(
             &clients,
             target,
-            step.comparable.as_ref(),
+            step.comparable.as_deref(),
             step.lock.clone(),
             |lock| combined_request(target, &locked(&step.patch, lock), false),
         )
@@ -2705,7 +2926,9 @@ mod tests {
         let target = deployment_target();
         let (clients, _) = scripted(vec![not_found()]);
         assert_eq!(
-            read_again(&clients, &target, &json!({})).await.unwrap(),
+            read_again(&clients, &Here, &target, &Arc::new(json!({})))
+                .await
+                .unwrap(),
             None
         );
     }
@@ -2713,19 +2936,23 @@ mod tests {
     #[tokio::test]
     async fn a_status_write_alone_is_read_again_and_anything_else_is_not() {
         let target = deployment_target();
-        let read = json!({ "metadata": { "resourceVersion": "1" }, "spec": { "replicas": 1 } });
-        let mut moved = read.clone();
+        let read =
+            Arc::new(json!({ "metadata": { "resourceVersion": "1" }, "spec": { "replicas": 1 } }));
+        let mut moved = (*read).clone();
         moved["metadata"]["resourceVersion"] = json!("2");
         moved["status"] = json!({ "observed": 1 });
         let (clients, _) = scripted(vec![(200, moved.clone())]);
         assert_eq!(
-            read_again(&clients, &target, &read).await.unwrap(),
+            read_again(&clients, &Here, &target, &read).await.unwrap(),
             Some(moved)
         );
-        let mut changed = read.clone();
+        let mut changed = (*read).clone();
         changed["spec"]["replicas"] = json!(2);
         let (clients, _) = scripted(vec![(200, changed)]);
-        assert_eq!(read_again(&clients, &target, &read).await.unwrap(), None);
+        assert_eq!(
+            read_again(&clients, &Here, &target, &read).await.unwrap(),
+            None
+        );
     }
 
     #[tokio::test]
@@ -2739,12 +2966,13 @@ mod tests {
             namespace: Some("n".to_owned()),
             name: "web".to_owned(),
         };
-        let edited = json!({});
+        let edited = Arc::new(json!({}));
         let keep = |_: Prepared| -> Result<PreviewId, IpcError> {
             panic!("nothing is kept from a lost dry-run")
         };
         let attempt = Try {
             clients: &clients,
+            jobs: &Here,
             target: &target,
             object: &object,
             edited: &edited,
@@ -2763,7 +2991,7 @@ mod tests {
         let invalid = kube::Error::Api(Box::new(
             Status::failure("invalid", "Invalid").with_code(422),
         ));
-        let answer = fell_back(&attempt, &combined, &invalid, &[]).await;
+        let answer = fell_back(&attempt, combined, &invalid, &[]).await;
         assert!(
             matches!(answer, Some(Ok(Preview::Stale { keepable: true, .. }))),
             "{answer:?}"

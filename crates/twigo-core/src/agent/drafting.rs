@@ -43,6 +43,10 @@ const CAUSE: usize = 64;
 /// ([config.go](https://github.com/kubernetes/apiserver/blob/v0.37.2/pkg/server/config.go#L458-L474)).
 const OBJECT: usize = 3 << 20;
 
+/// The object a draft edits, as the window opens it, none for a new one,
+/// and as the change leaves it.
+type Made = (Option<OpenedEdit>, Value);
+
 /// What an update reads and makes, as its client's job made it.
 struct Patched {
     /// The object as read.
@@ -76,20 +80,20 @@ impl Agent {
             .filter(|resource| resource.gvr != releases)
             .cloned()
             .collect();
-        let (opened, edited, proposed) = match (args.action, &args.manifest) {
-            (DiffAction::Create, Some(manifest)) => (
-                None,
-                Value::Object(manifest.clone()),
-                Proposed::Manifest(manifest.clone()),
-            ),
-            (DiffAction::Create, None) => {
-                return Err(invalid("a create takes `manifest`, the whole object"));
-            }
-            (DiffAction::Update, _) => {
-                let (opened, edited) = self.updated(&reach, &served, args, noted).await?;
-                (Some(opened), edited, Proposed::Patch(args.patch.clone()))
-            }
-        };
+        let ([(opened, edited), (kept_opened, kept_edited)], proposed) =
+            match (args.action, &args.manifest) {
+                (DiffAction::Create, Some(manifest)) => {
+                    let made = (None, Value::Object(manifest.clone()));
+                    ([made.clone(), made], Proposed::Manifest(manifest.clone()))
+                }
+                (DiffAction::Create, None) => {
+                    return Err(invalid("a create takes `manifest`, the whole object"));
+                }
+                (DiffAction::Update, _) => (
+                    self.updated(&reach, &served, args, noted).await?,
+                    Proposed::Patch(args.patch.clone()),
+                ),
+            };
         let context = &args.context;
         let target = opened
             .as_ref()
@@ -97,18 +101,21 @@ impl Agent {
             .transpose()?;
         let clients = &reach.clients;
         let mut resolved = None;
+        let action = previewed(context, opened.as_ref(), &edited);
+        let what = what(&edited);
         let previewed = dry_run_edit(
             &self.core,
             Previewing {
                 context: context.clone(),
-                object: previewed(context, opened.as_ref(), &edited),
+                object: action,
                 resources: &resources,
-                opened: target.zip(opened.clone()),
-                edited: edited.clone(),
+                opened: target.zip(opened),
+                edited,
                 force: false,
                 dropped: Vec::new(),
                 keep: None,
             },
+            self,
             async |target| {
                 resolved = Some(target.clone());
                 let clients = drafting(clients, target).await?;
@@ -118,8 +125,7 @@ impl Agent {
                     return Err(IpcError::new(
                         ErrorCode::DraftExists,
                         format!(
-                            "{} exists: propose an `update` of it, a JSON Patch on it as `get` shows it",
-                            what(&edited)
+                            "{what} exists: propose an `update` of it, a JSON Patch on it as `get` shows it"
                         ),
                     ));
                 }
@@ -134,7 +140,7 @@ impl Agent {
                     causes: refused_fields(&error),
                 })
             }
-            Err(error) => return Err(worded(error, args.action, &edited)),
+            Err(error) => return Err(worded(error, args.action, &what)),
         };
         let draft = matches!(outcome, Outcome::Changed(_) | Outcome::Conflicts(_))
             .then(|| DraftId::new(random()));
@@ -182,8 +188,8 @@ impl Agent {
                 session: self.session,
                 cluster: clients.cluster().digest(),
                 proposed,
-                opened,
-                edited,
+                opened: kept_opened,
+                edited: kept_edited,
             };
             if !self.core.agents.drafted(kept) {
                 return Err(IpcError::new(
@@ -198,8 +204,9 @@ impl Agent {
     }
 
     /// The object an update edits, as the window would open it, and as the
-    /// operations leave it, as the window would show it; refused where it is
-    /// a Secret, holds a Helm release or the operations name a path the
+    /// operations leave it, as the window would show it, twice, one to
+    /// dry-run and one to keep, made as the client's job; refused where it
+    /// is a Secret, holds a Helm release or the operations name a path the
     /// agent reads masked, or not at all.
     async fn updated(
         &self,
@@ -207,7 +214,7 @@ impl Agent {
         served: &[twigo_ipc::Resource],
         args: &DiffArgs,
         noted: &mut Noted,
-    ) -> Result<(OpenedEdit, Value), IpcError> {
+    ) -> Result<[Made; 2], IpcError> {
         let (Some(kind), Some(name)) = (&args.kind, &args.name) else {
             return Err(invalid("an update takes `kind`, `name` and `patch`"));
         };
@@ -231,27 +238,31 @@ impl Agent {
             Found::Missing(error) => return Err(error),
         };
         let operations = args.patch.clone();
-        let Patched { read, patched } =
-            self.work(noted, move |_| patch(&text, &operations)).await?;
-        let opened = OpenedEdit {
-            target: ResourceRef {
-                gvr: Gvr {
-                    group: resource.group.clone(),
-                    version: resource.version.clone(),
-                    resource: resource.resource.clone(),
-                },
-                namespaced: resource.namespaced,
-                namespace,
-                name: name.clone(),
+        let target = ResourceRef {
+            gvr: Gvr {
+                group: resource.group.clone(),
+                version: resource.version.clone(),
+                resource: resource.resource.clone(),
             },
-            lock: read["metadata"]["resourceVersion"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            base: for_view(read),
-            locked: None,
+            namespaced: resource.namespaced,
+            namespace,
+            name: name.clone(),
         };
-        Ok((opened, for_view(patched)))
+        self.work(noted, move |_| {
+            let Patched { read, patched } = patch(&text, &operations)?;
+            let opened = OpenedEdit {
+                target,
+                lock: read["metadata"]["resourceVersion"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                base: for_view(read),
+                locked: None,
+            };
+            let made = (Some(opened), for_view(patched));
+            Ok([made.clone(), made])
+        })
+        .await
     }
 }
 
@@ -416,8 +427,7 @@ async fn drafting(clients: &Clients, target: &Target) -> Result<Arc<Clients>, Ip
 /// An error of the engine in Twigo's words alone, as the agent reads it,
 /// which name no more of what it sent than its kind and name, cut to their
 /// bounds, nor any path of the object it may not read.
-fn worded(error: IpcError, action: DiffAction, edited: &Value) -> IpcError {
-    let what = what(edited);
+fn worded(error: IpcError, action: DiffAction, what: &str) -> IpcError {
     let message = match error.code {
         ErrorCode::ServerForbidden => {
             let verb = match action {

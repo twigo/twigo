@@ -36,6 +36,7 @@ pub(crate) use shell::{containers, shell};
 pub(crate) use start_over::{start_over, start_over_refused};
 pub(crate) use suspend::suspend;
 pub(crate) use trigger::trigger;
+use twigo_cache::once::Jobs;
 use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
@@ -142,16 +143,40 @@ pub(crate) enum Found<T = Value> {
     Missing(IpcError),
 }
 
+/// Runs each job where its caller runs, as the window's own work does.
+pub(crate) struct Here;
+
+impl Jobs for Here {
+    fn run<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> impl Future<Output = T> + Send {
+        std::future::ready(job())
+    }
+}
+
 /// The object at `path`, as JSON, or the server's `404`, which a read of an
 /// object that may be gone tells from a failure.
 pub(crate) async fn find(clients: &Clients, path: &str) -> Result<Found, IpcError> {
+    find_in(clients, path, &Here).await
+}
+
+/// [`find`] with the object decoded as a job of `jobs`.
+pub(crate) async fn find_in(
+    clients: &Clients,
+    path: &str,
+    jobs: &impl Jobs,
+) -> Result<Found, IpcError> {
     Ok(match find_text(clients, path).await? {
-        Found::Object(text) => Found::Object(
-            serde_json::from_str(&text)
-                .map_err(|error| twigo_kube::errors::request(&kube::Error::SerdeError(error)))?,
-        ),
+        Found::Object(text) => Found::Object(jobs.run(move || decoded(&text)).await?),
         Found::Missing(error) => Found::Missing(error),
     })
+}
+
+/// The object a read's `text` holds.
+pub(crate) fn decoded(text: &str) -> Result<Value, IpcError> {
+    serde_json::from_str(text)
+        .map_err(|error| twigo_kube::errors::request(&kube::Error::SerdeError(error)))
 }
 
 /// [`find`] with the object as the server's text, for a caller that parses

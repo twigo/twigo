@@ -3695,6 +3695,67 @@ async fn a_call_decodes_each_page_it_reads_as_its_client_s_job_before_it_reads_o
 }
 
 #[tokio::test]
+async fn a_diff_makes_what_it_reads_into_its_answer_as_its_client_s_jobs() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.deployment();
+    let sent_by_job = Arc::new(Mutex::new(Vec::new()));
+    core.before_agent_work({
+        let (sent_by_job, fake) = (Arc::clone(&sent_by_job), cluster.fake.clone());
+        move |_| {
+            let path = "/apis/apps/v1/namespaces/a/deployments/web";
+            let state = fake.state();
+            let sent = state.requests.iter().map(|(_, sent)| sent);
+            let reads = sent.clone().filter(|sent| *sent == path).count();
+            let dry_runs = sent.filter(|sent| sent.starts_with("PATCH ")).count();
+            sent_by_job.lock().unwrap().push((reads, dry_runs));
+        }
+    });
+    let agent = agent(&core, mine, 1);
+
+    let changed = agent
+        .diff(DiffArgs {
+            context: "kind-a".to_owned(),
+            action: DiffAction::Update,
+            manifest: None,
+            kind: Some("deployments".to_owned()),
+            namespace: Some("a".to_owned()),
+            name: Some("web".to_owned()),
+            patch: serde_json::from_value(
+                json!([{"op": "replace", "path": "/spec/replicas", "value": 3}]),
+            )
+            .unwrap(),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(changed["outcome"]["type"], "changed");
+    assert_eq!(
+        *sent_by_job.lock().unwrap(),
+        [
+            (1, 0),
+            (1, 0),
+            (2, 0),
+            (2, 0),
+            (2, 0),
+            (2, 1),
+            (2, 1),
+            (2, 1)
+        ],
+        "the patch and both views of the object read, the schema's kind, the decode of the \
+         object read again, the build, the request, the decode of the dry run's answer, both \
+         sides of it, then the diff"
+    );
+}
+
+#[tokio::test]
 async fn an_agent_s_work_runs_one_job_of_a_client_and_two_of_all_at_once_a_cancel_included() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
