@@ -115,3 +115,23 @@ test("a draft that ends after its editor closed lets go of its entry, its text a
   expect(edits.drafts.proposal(uri(OTHER))?.ended).toBe(true);
   expect(edits.copies.get(uri(OTHER))).toBeDefined();
 });
+
+test("a draft that failed to open is asked for again by the next editor, and an end that came before the failure does not carry over", async () => {
+  const { fake, edits, close } = await services();
+  const asking = fake.hold("draft_open");
+  const failing = edits.drafts.open(uri(ID));
+  edits.drafts.end(uri(ID));
+  asking.refuse("connect.lost");
+  await failing;
+  expect(edits.drafts.get(uri(ID))).toMatchObject({
+    state: "failed",
+    error: { code: "connect.lost" },
+  });
+
+  close(uri(ID));
+  expect(edits.drafts.get(uri(ID))).toBeUndefined();
+  fake.reply("draft_open", OPENED);
+  await edits.drafts.open(uri(ID));
+  expect(fake.requests("draft_open")).toHaveLength(2);
+  expect(edits.drafts.proposal(uri(ID))).toMatchObject({ ended: false });
+});

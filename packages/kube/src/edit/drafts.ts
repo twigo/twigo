@@ -111,10 +111,18 @@ export class DraftEdits {
     return true;
   }
 
-  /** An ended draft has nothing left to keep when its editor closes, and an open one keeps the person's text for the editor to come back. */
+  /** An ended draft and one that failed to open have nothing left to keep when their editor closes, and an open one keeps the person's text for the editor to come back. */
   #closed(uri: string): void {
-    if (this.proposal(uri)?.ended) this.#forget(uri);
-    else if (this.#drafts.has(uri)) this.#unshown.add(uri);
+    const draft = this.#drafts.get(uri);
+    if (draft === undefined) return;
+    if (
+      draft.state === "failed" ||
+      (draft.state === "ready" && draft.value.ended)
+    ) {
+      this.#forget(uri);
+    } else {
+      this.#unshown.add(uri);
+    }
   }
 
   #forget(uri: string): void {
