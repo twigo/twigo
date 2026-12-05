@@ -1,9 +1,10 @@
-import { FileCode, FolderTree, GitCompare, ShipWheel } from "lucide-react";
+import { Bot, FileCode, FolderTree, GitCompare, ShipWheel } from "lucide-react";
 import { Changes, errorOneLine, type Workbench } from "@twigo/workbench";
 import { RequestDetail } from "./approvals/RequestDetail";
 import { Explorer, EXPLORER_VIEW } from "./explorer/Explorer";
 import { registerEdits } from "./edit/commands";
 import { DiffEditor } from "./edit/DiffEditors";
+import { DraftEditor } from "./edit/DraftEditor";
 import { ManifestEditor } from "./edit/ManifestEditor";
 import { registerHelm } from "./helm/commands";
 import { ReleaseEditor } from "./helm/ReleaseEditor";
@@ -33,12 +34,14 @@ import { createServices, type ListServices } from "./services";
 import { tabPaths } from "./tabPaths";
 import {
   DIFF_KIND,
+  DRAFT_KIND,
   HELM_LIST_KIND,
   HELM_KIND,
   LIST_KIND,
   parseHelmUri,
   OBJECT_KIND,
   parseDiffUri,
+  parseDraftUri,
   parseListUri,
   parseObjectUri,
   parseManifestUri,
@@ -179,6 +182,28 @@ export function registerKube(workbench: Workbench): void {
     },
   });
 
+  const draftName = (uri: string) =>
+    services.edits.drafts.proposal(uri)?.name ??
+    workbench.agents.draft(parseDraftUri(uri)?.id ?? "")?.name ??
+    "Proposal";
+  editors.register({
+    id: "kube.draft",
+    kind: DRAFT_KIND,
+    title: (uri) => draftName(uri.href),
+    titleEndTells: true,
+    icon: ({ className }) => <Bot className={className} />,
+    component: ({ uri }) => (
+      <DraftEditor
+        uri={uri}
+        edits={services.edits}
+        discovery={services.discovery}
+      />
+    ),
+    focus: (uri) => {
+      services.edits.copies.focus(uri);
+    },
+  });
+
   editors.register({
     id: "kube.diff",
     kind: DIFF_KIND,
@@ -189,7 +214,11 @@ export function registerKube(workbench: Workbench): void {
         const manifest = parseManifestUri(editor);
         return (
           parseObjectUri(editor)?.name ??
-          (manifest ? `Manifest ${String(manifest.n)}` : editor)
+          (manifest
+            ? `Manifest ${String(manifest.n)}`
+            : parseDraftUri(editor)
+              ? draftName(editor)
+              : editor)
         );
       };
       switch (input.kind) {

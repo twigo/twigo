@@ -145,6 +145,39 @@ test("the tab of a diff names a new manifest as its own tab does, and an object 
   ]);
 });
 
+test("the tab of a draft and the tab of its diff name the object the agent proposed to change", async () => {
+  const id = "0123456789abcdef0123456789abcdef";
+  const fake = createFake();
+  fake.reply("mcp_clients", []);
+  fake.refuse("draft_open", "draft.gone", "no draft by that id");
+  const workbench = await mountKube(fake);
+  await act(() => workbench.agents.watch());
+  act(() => {
+    fake.stream("agents_watch").push({
+      event: "drafted",
+      draft: {
+        id,
+        client: "a1",
+        label: "Claude Code",
+        context: "prod-eu",
+        action: "update",
+        gvr: { group: "apps", version: "v1", resource: "deployments" },
+        namespace: "payments",
+        name: "api",
+        at: 1,
+      },
+    });
+    workbench.editors.open(`twigo://prod-eu/draft/${id}`);
+    workbench.editors.open(
+      diffUri({ kind: "apply", editor: `twigo://prod-eu/draft/${id}` }),
+    );
+  });
+  await settle();
+  expect(
+    [...document.querySelectorAll(".dv-tab")].map((tab) => tab.textContent),
+  ).toEqual(["api", "Apply · api"]);
+});
+
 function showPod(fake: FakeBackend) {
   act(() => {
     fake.stream("object_open").push(

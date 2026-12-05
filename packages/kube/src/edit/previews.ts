@@ -3,6 +3,7 @@ import {
   type ApplyPreviewed,
   type ApplyRequest,
   type Backend,
+  type DraftId,
   type IpcError,
   type OpenedEdit,
 } from "@twigo/protocol";
@@ -13,6 +14,7 @@ export interface Subject {
   readonly space: string;
   readonly opened: OpenedEdit | null;
   readonly text: string;
+  readonly draft?: DraftId;
 }
 
 export interface Failure {
@@ -79,6 +81,7 @@ export class Previews {
       edited: parsed.object,
       force: choices.force ?? false,
       drop: [...(choices.drop ?? [])],
+      ...(subject.draft !== undefined && { draft: subject.draft }),
     };
     let next: Preview;
     try {

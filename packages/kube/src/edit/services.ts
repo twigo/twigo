@@ -11,14 +11,17 @@ import {
   MANIFEST_KIND,
   OBJECT_KIND,
   parseDiffUri,
+  parseDraftUri,
   parseManifestUri,
   parseObjectUri,
 } from "../uri";
+import { DraftEdits } from "./drafts";
 import { Previews } from "./previews";
 import { Schemas } from "./schemas";
 
 export interface EditServices {
   readonly copies: WorkingCopies;
+  readonly drafts: DraftEdits;
   readonly schemas: Schemas;
   readonly previews: Previews;
   /** Whether the space's context is read-only by an admin's policy file, which nothing in Twigo lifts. */
@@ -34,8 +37,10 @@ export function createEdits(workbench: Workbench): EditServices {
   workbench.editors.onClose((uri) => {
     copies.closed(uri);
   });
+  const drafts = new DraftEdits(workbench.backend, copies, workbench.editors);
   return {
     copies,
+    drafts,
     schemas: new Schemas(workbench.backend),
     previews: new Previews(workbench.backend),
     lockedByPolicy: (id) => {
@@ -50,7 +55,7 @@ export function createEdits(workbench: Workbench): EditServices {
 
 export type EditKeys = Pick<
   EditServices,
-  "copies" | "previews" | "lockedByPolicy"
+  "copies" | "drafts" | "previews" | "lockedByPolicy"
 >;
 
 /**
@@ -59,9 +64,12 @@ export type EditKeys = Pick<
  * and a bar looks its own editor's up.
  */
 export function editKeys(
-  { copies, previews, lockedByPolicy }: EditKeys,
+  { copies, drafts, previews, lockedByPolicy }: EditKeys,
   uri: string,
 ): Readonly<Record<string, ContextValue>> {
+  const proposal = drafts.proposal(uri);
+  // An ended draft keeps its text to be read, and holds no edit that can go.
+  const copy = proposal?.ended ? undefined : copies.get(uri);
   const preview = previews.get(uri);
   const answer = preview?.state === "answered" ? preview.answer : undefined;
   const refused =
@@ -70,7 +78,11 @@ export function editKeys(
   return {
     "edit.object": parseAddress(uri)?.kind === OBJECT_KIND,
     "edit.new": parseAddress(uri)?.kind === MANIFEST_KIND,
-    "edit.dirty": copies.get(uri) !== undefined,
+    "edit.dirty": copy !== undefined,
+    // The text differs from what the editor opened with, the live object or the agent's text.
+    "edit.edited": copy !== undefined && copy.text !== proposal?.text,
+    // The edit is of an object that exists, which Keep mine locks to the version on the server.
+    "edit.based": copy?.base !== undefined,
     "edit.answered": answer !== undefined,
     "edit.conflicts": answer?.state === "conflicts",
     "edit.keepable": answer?.state !== "stale" || answer.keepable,
@@ -98,9 +110,10 @@ export function editKeys(
   };
 }
 
-/** The space an editor belongs to: an object's and a new manifest's URI name it. */
+/** The space an editor belongs to: an object's, a new manifest's and a draft's URI name it. */
 export function editorSpace(uri: string): string | undefined {
-  return (parseObjectUri(uri) ?? parseManifestUri(uri))?.space;
+  return (parseObjectUri(uri) ?? parseManifestUri(uri) ?? parseDraftUri(uri))
+    ?.space;
 }
 
 /**
@@ -116,6 +129,8 @@ export const EDIT_KEYS: readonly string[] = [
   "edit.object",
   "edit.new",
   "edit.dirty",
+  "edit.edited",
+  "edit.based",
   "edit.answered",
   "edit.conflicts",
   "edit.keepable",

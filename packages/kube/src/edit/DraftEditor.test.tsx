@@ -1,0 +1,310 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import type {
+  ApplyPreviewed,
+  DraftId,
+  DraftOpened,
+  ResourceRef,
+} from "@twigo/protocol";
+import {
+  context,
+  createFake,
+  plan,
+  type FakeBackend,
+} from "@twigo/protocol/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { inWorkbench } from "@twigo/workbench/testing";
+import { ANSWERS, base, ready, serving } from "../../test/edits";
+import { Discovery } from "../discovery";
+import { ObjectTabs } from "../object/tabs";
+import { diffUri } from "../uri";
+import { registerEdits } from "./commands";
+import { DraftEditor } from "./DraftEditor";
+import { yamlOfObject } from "./object";
+import { createEdits, editLookup } from "./services";
+
+vi.mock("./YamlEditor", () => ({
+  default: ({
+    text,
+    onChange,
+  }: {
+    text: string;
+    onChange?: (text: string) => void;
+  }) => (
+    <>
+      <pre data-testid="yaml">{text}</pre>
+      <button
+        type="button"
+        onClick={() => {
+          onChange?.(`${text}# mine\n`);
+        }}
+      >
+        type
+      </button>
+    </>
+  ),
+}));
+
+afterEach(cleanup);
+
+const ID: DraftId = "0123456789abcdef0123456789abcdef";
+const URI = `twigo://dev/draft/${ID}`;
+const TARGET: ResourceRef = {
+  gvr: { group: "", version: "v1", resource: "configmaps" },
+  namespaced: true,
+  namespace: "default",
+  name: "settings",
+};
+const PROPOSED = { ...base, data: { a: "1" } };
+const UPDATE: DraftOpened = {
+  space: "dev",
+  opened: { target: TARGET, base, lock: "7" },
+  edited: PROPOSED,
+  label: "Claude Code",
+};
+
+async function drafted({
+  fake = createFake(),
+  opened = UPDATE,
+  live = base,
+  answer = ready(),
+}: {
+  fake?: FakeBackend;
+  opened?: DraftOpened | "gone";
+  live?: object;
+  answer?: ApplyPreviewed;
+} = {}) {
+  fake.contexts(context("dev"));
+  if (opened === "gone") {
+    fake.refuse("draft_open", "draft.gone", "no draft by that id");
+  } else {
+    fake.reply("draft_open", opened);
+  }
+  fake.reply("apply_preview", answer);
+  fake.reply("mcp_clients", []);
+  fake.reply("schema_get", "{}");
+  serving(fake, { settings: JSON.stringify(live) });
+  const workbench = await testWorkbench(fake);
+  workbench.spaces.select("dev");
+  const edits = createEdits(workbench);
+  const discovery = new Discovery(workbench);
+  registerEdits(workbench, { discovery, edits, tabs: new ObjectTabs() });
+  const open = vi
+    .spyOn(workbench.editors, "open")
+    .mockImplementation(() => undefined);
+  const close = vi
+    .spyOn(workbench.editors, "close")
+    .mockImplementation(() => undefined);
+  const title = vi.spyOn(workbench.editors, "setTitle");
+  await workbench.agents.watch();
+  await discovery.resources("dev");
+  render(<DraftEditor uri={URI} edits={edits} discovery={discovery} />, {
+    wrapper: inWorkbench(workbench),
+  });
+  if (opened !== "gone") await screen.findByTestId("yaml");
+  const run = (id: string) =>
+    workbench.commands.execute(
+      id,
+      editLookup(edits, URI, workbench.keys.lookup(null)),
+      { uri: URI },
+    );
+  const keys = () => editLookup(edits, URI, workbench.keys.lookup(null));
+  return { fake, workbench, edits, open, close, title, run, keys };
+}
+
+const button = (name: string) => screen.queryByRole("button", { name });
+
+const APPLY_DIFF = diffUri({ kind: "apply", editor: URI });
+
+test("it opens with the agent's text and previews it as it opens, and what it sends carries the draft", async () => {
+  const { fake, edits, open, run } = await drafted();
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  expect(screen.getByTestId("yaml").textContent).toBe(yamlOfObject(PROPOSED));
+  expect(fake.requests("draft_open")).toEqual([{ id: ID }]);
+  expect(fake.requests("apply_preview")).toEqual([
+    {
+      space: "dev",
+      opened: { target: TARGET, base, lock: "7" },
+      edited: PROPOSED,
+      force: false,
+      drop: [],
+      draft: ID,
+    },
+  ]);
+  expect(open).toHaveBeenCalledWith(APPLY_DIFF, { preserveFocus: true });
+
+  await run("k8s.edit.apply");
+  expect(fake.requests("apply_preview")).toHaveLength(2);
+  expect(fake.requests("apply_preview")[1]).toMatchObject({ draft: ID });
+});
+
+test("a new object's draft is sent as a create to the space it is in, and asks no target", async () => {
+  const added = {
+    apiVersion: "v1",
+    kind: "ConfigMap",
+    metadata: { name: "fresh", namespace: "default" },
+  };
+  const { fake, edits } = await drafted({
+    opened: { space: "dev", opened: null, edited: added, label: "Cursor" },
+  });
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  expect(fake.requests("apply_preview")).toEqual([
+    {
+      space: "dev",
+      opened: null,
+      edited: added,
+      force: false,
+      drop: [],
+      draft: ID,
+    },
+  ]);
+  expect(button("Change Target Context…")).toBeNull();
+});
+
+test("the line names the agent and turns to changed after an edit, and Discard Changes takes the agent's text back", async () => {
+  const { edits } = await drafted();
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toBeDefined();
+  });
+  expect(screen.getByText("Proposed by Claude Code")).toBeTruthy();
+  expect(button("Discard Changes")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "type" }));
+  expect(
+    screen.getByText("Proposed by Claude Code · you changed it"),
+  ).toBeTruthy();
+  expect(screen.getByTestId("yaml").textContent).toBe(
+    `${yamlOfObject(PROPOSED)}# mine\n`,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Discard Changes" }));
+  expect(screen.getByText("Proposed by Claude Code")).toBeTruthy();
+  expect(screen.getByTestId("yaml").textContent).toBe(yamlOfObject(PROPOSED));
+  expect(button("Discard Changes")).toBeNull();
+});
+
+test("text typed back to the object as the agent read it is still the draft's, not a copy that ends", async () => {
+  const { edits } = await drafted();
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toBeDefined();
+  });
+  edits.copies.retext(URI, yamlOfObject(base));
+  expect(edits.copies.get(URI)).toMatchObject({ text: yamlOfObject(base) });
+  expect(button("Apply…")).toBeTruthy();
+});
+
+test("its own apply, once done, closes the editor", async () => {
+  const fake = createFake();
+  fake.action(plan({ friction: { kind: "atOnce" } }));
+  const { edits, close, run } = await drafted({ fake });
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  await run("k8s.edit.confirm");
+  await vi.waitFor(() => {
+    expect(close).toHaveBeenCalledWith(URI);
+  });
+  expect(fake.requests("command_plan")).toMatchObject([
+    { action: "apply", space: "dev", preview: 1 },
+  ]);
+  expect(edits.previews.get(URI)).toBeUndefined();
+});
+
+test("a draft that ends elsewhere keeps its text, says that the proposal ended, and offers no Apply", async () => {
+  const { fake, edits, close, keys } = await drafted();
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  expect(button("Apply…")).toBeTruthy();
+
+  act(() => {
+    fake.stream("agents_watch").push({ event: "draftEnded", id: ID });
+  });
+  expect(
+    screen.getByText(
+      "The proposal by Claude Code ended, so nothing here can be applied",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByTestId("yaml").textContent).toBe(yamlOfObject(PROPOSED));
+  expect(button("Apply…")).toBeNull();
+  expect(keys()("edit.dirty")).toBe(false);
+  expect(edits.previews.get(URI)).toBeUndefined();
+  expect(close).toHaveBeenCalledWith(APPLY_DIFF);
+});
+
+test("draft.gone from a preview says the same, and the tab keeps what the person made of the text", async () => {
+  const { fake, edits, keys } = await drafted();
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  fireEvent.click(screen.getByRole("button", { name: "type" }));
+  fake.refuse("apply_preview", "draft.gone", "no draft by that id");
+  fireEvent.click(screen.getByRole("button", { name: "Apply…" }));
+  await screen.findByText(
+    "The proposal by Claude Code ended, so nothing here can be applied",
+  );
+  expect(button("Apply…")).toBeNull();
+  expect(keys()("edit.dirty")).toBe(false);
+  expect(screen.getByTestId("yaml").textContent).toBe(
+    `${yamlOfObject(PROPOSED)}# mine\n`,
+  );
+});
+
+test("a draft the core no longer has opens as an ended proposal, with nothing to show", async () => {
+  const { fake, edits } = await drafted({ opened: "gone" });
+  await screen.findByText("This proposal ended");
+  expect(screen.queryByTestId("yaml")).toBeNull();
+  expect(edits.copies.get(URI)).toBeUndefined();
+  expect(fake.requests("apply_preview")).toEqual([]);
+});
+
+test("a draft whose object changed since the agent read it offers Keep mine, which locks to the version now and previews again with the draft, and no Reload", async () => {
+  const live = {
+    ...base,
+    metadata: { ...base.metadata, resourceVersion: "9" },
+    data: { a: "0", b: "2" },
+  };
+  const { fake, edits } = await drafted({
+    live,
+    answer: ANSWERS.stale as ApplyPreviewed,
+  });
+  await screen.findByText("Changed on server");
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({
+      answer: { state: "stale" },
+    });
+  });
+  expect(button("Reload")).toBeNull();
+  expect(button("Compare")).toBeNull();
+  expect(screen.getByText(/Keep mine applies the proposal/)).toBeTruthy();
+
+  fake.reply("apply_preview", ready());
+  const [keepMine] = screen.getAllByRole("button", { name: "Keep mine" });
+  if (!keepMine) throw new Error("no Keep mine is offered");
+  fireEvent.click(keepMine);
+  await vi.waitFor(() => {
+    expect(fake.requests("apply_preview")).toHaveLength(2);
+  });
+  expect(fake.requests("apply_preview")[1]).toMatchObject({
+    opened: { target: TARGET, base, lock: "9", locked: live },
+    draft: ID,
+  });
+});
+
+test("its tab is titled with the object's name once the draft is open", async () => {
+  const { title } = await drafted();
+  await screen.findByTestId("yaml");
+  await vi.waitFor(() => {
+    expect(title).toHaveBeenCalledWith(URI, "settings");
+  });
+});

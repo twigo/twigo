@@ -1,0 +1,84 @@
+import { expect, test, vi } from "vitest";
+import type { DraftId, DraftOpened } from "@twigo/protocol";
+import { createFake } from "@twigo/protocol/testing";
+import { testWorkbench } from "@twigo/workbench/fake";
+import { base } from "../../test/edits";
+import { createEdits } from "./services";
+
+const ID: DraftId = "0123456789abcdef0123456789abcdef";
+const OTHER: DraftId = "fedcba9876543210fedcba9876543210";
+const uri = (id: DraftId) => `twigo://dev/draft/${id}`;
+
+const OPENED: DraftOpened = {
+  space: "dev",
+  opened: {
+    target: {
+      gvr: { group: "", version: "v1", resource: "configmaps" },
+      namespaced: true,
+      namespace: "default",
+      name: "settings",
+    },
+    base,
+    lock: "7",
+  },
+  edited: { ...base, data: { a: "1" } },
+  label: "Claude Code",
+};
+
+async function services() {
+  const fake = createFake();
+  fake.reply("draft_open", OPENED);
+  const workbench = await testWorkbench(fake);
+  const onClose = vi.spyOn(workbench.editors, "onClose");
+  const edits = createEdits(workbench);
+  const close = (editor: string) => {
+    for (const [listener] of onClose.mock.calls) listener(editor);
+  };
+  return { fake, edits, close };
+}
+
+test("a draft is asked of the core once for as long as the window lives, and its copy is the edit the core opened it with", async () => {
+  const { fake, edits } = await services();
+  await Promise.all([edits.drafts.open(uri(ID)), edits.drafts.open(uri(ID))]);
+  await edits.drafts.open(uri(ID));
+  expect(fake.requests("draft_open")).toEqual([{ id: ID }]);
+  expect(edits.drafts.proposal(uri(ID))).toMatchObject({
+    label: "Claude Code",
+    name: "settings",
+    ended: false,
+  });
+  expect(edits.copies.get(uri(ID))).toMatchObject({
+    space: "dev",
+    base: JSON.stringify(base),
+    lock: "7",
+  });
+});
+
+test("an end marks only the editors of that draft, and an ended draft's preview comes no more", async () => {
+  const { edits } = await services();
+  await edits.drafts.open(uri(ID));
+  await edits.drafts.open(uri(OTHER));
+  expect(edits.drafts.takePreview(uri(ID))).toBe(true);
+  expect(edits.drafts.takePreview(uri(ID))).toBe(false);
+  expect(edits.drafts.editorsOf(ID)).toEqual([uri(ID)]);
+
+  edits.drafts.end(uri(ID));
+  expect(edits.drafts.proposal(uri(ID))?.ended).toBe(true);
+  expect(edits.drafts.proposal(uri(OTHER))?.ended).toBe(false);
+  edits.drafts.end(uri(OTHER));
+  expect(edits.drafts.takePreview(uri(OTHER))).toBe(false);
+});
+
+test("closing the editor of an ended draft lets go of its text, and closing one that is open keeps it", async () => {
+  const { edits, close } = await services();
+  await edits.drafts.open(uri(ID));
+  await edits.drafts.open(uri(OTHER));
+  edits.drafts.end(uri(ID));
+
+  close(uri(OTHER));
+  expect(edits.copies.get(uri(OTHER))).toBeDefined();
+  expect(edits.drafts.proposal(uri(OTHER))).toBeDefined();
+  close(uri(ID));
+  expect(edits.copies.get(uri(ID))).toBeUndefined();
+  expect(edits.drafts.get(uri(ID))).toBeUndefined();
+});

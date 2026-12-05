@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import type { editor } from "monaco-editor/editor";
+import type { OpenedEdit } from "@twigo/protocol";
 import { Changes, spaceKeys, type StateStore } from "@twigo/workbench";
 import {
   comparable,
@@ -8,7 +9,12 @@ import {
   yamlOfJson,
 } from "./object";
 import { applyEdit, type TextEdit } from "./namespace";
-import { parseObjectUri, parseManifestUri, manifestUri } from "../uri";
+import {
+  manifestUri,
+  parseDraftUri,
+  parseManifestUri,
+  parseObjectUri,
+} from "../uri";
 
 /**
  * An edit that nothing has applied yet (ARCHITECTURE 4.3, "Working copies"):
@@ -203,6 +209,35 @@ export class WorkingCopies {
     });
   }
 
+  /**
+   * The copy of an agent's draft: its text and the edit the core opened it
+   * with, kept in memory only, since the core's draft does not outlive the app.
+   */
+  propose(
+    uri: string,
+    space: string,
+    opened: OpenedEdit | null,
+    text: string,
+  ): void {
+    this.#set(uri, {
+      space,
+      base: opened === null ? undefined : JSON.stringify(opened.base),
+      lock: opened?.lock,
+      locked:
+        opened?.locked === undefined
+          ? undefined
+          : JSON.stringify(opened.locked),
+      target: opened === null ? space : undefined,
+      text,
+    });
+  }
+
+  /** New text for a draft's copy, which stays a copy, whatever the text says. */
+  retext(uri: string, text: string): void {
+    const copy = this.#copies.get(uri);
+    if (copy && copy.text !== text) this.#set(uri, { ...copy, text });
+  }
+
   write(uri: string, space: string, text: string): void {
     this.#load(space);
     this.#held.delete(uri);
@@ -369,6 +404,7 @@ export class WorkingCopies {
 
   /** A pause after the last change of a copy, as typing makes one per key. */
   #persist(space: string, uri: string): void {
+    if (parseDraftUri(uri)) return;
     clearTimeout(this.#timers.get(uri));
     this.#timers.set(
       uri,

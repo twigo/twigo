@@ -1,0 +1,130 @@
+import {
+  toIpcError,
+  type Backend,
+  type DraftId,
+  type DraftOpened,
+  type ResourceRef,
+} from "@twigo/protocol";
+import { Changes } from "@twigo/workbench";
+import type { Loaded } from "../discovery";
+import { parseDraftUri } from "../uri";
+import type { WorkingCopies } from "./copies";
+import { kindOf, yamlOfObject } from "./object";
+
+/** What a draft's editor knows of the proposal beside the copy that holds its text. */
+export interface Proposal {
+  readonly label: string;
+  readonly name: string;
+  /** The agent's text, which the copy's is measured against to tell that the person changed it. */
+  readonly text: string;
+  /** The object an update is of, which a lock on its version holds; none for a new one. */
+  readonly target: ResourceRef | undefined;
+  readonly kind: ReturnType<typeof kindOf>;
+  /** Whether the core's draft is gone: applied, dismissed or ended by its client, its grant or its context. */
+  readonly ended: boolean;
+  readonly previewed: boolean;
+}
+
+/**
+ * The agent's drafts the window has opened as editors, by the editor's URI
+ * (ARCHITECTURE 4.3): what `draft_open` answered, asked once for as long as
+ * the window lives, and whether the draft has ended since. The text the person
+ * works on is the editor's working copy.
+ */
+export class DraftEdits {
+  readonly changes = new Changes();
+  readonly #drafts = new Map<string, Loaded<Proposal>>();
+
+  constructor(
+    private readonly backend: Backend,
+    private readonly copies: WorkingCopies,
+    editors: { onClose(listener: (uri: string) => void): void },
+  ) {
+    editors.onClose((uri) => {
+      this.#closed(uri);
+    });
+  }
+
+  get(uri: string): Loaded<Proposal> | undefined {
+    return this.#drafts.get(uri);
+  }
+
+  proposal(uri: string): Proposal | undefined {
+    const draft = this.#drafts.get(uri);
+    return draft?.state === "ready" ? draft.value : undefined;
+  }
+
+  /** Asks the core for the draft's edit, unless this window has it, and takes it up as the editor's copy. */
+  async open(uri: string): Promise<void> {
+    const id = parseDraftUri(uri)?.id;
+    if (id === undefined || this.#drafts.has(uri)) return;
+    this.#drafts.set(uri, { state: "loading" });
+    this.changes.emit();
+    try {
+      this.#took(uri, await this.backend.invoke("draft_open", { id }));
+    } catch (error) {
+      this.#drafts.set(uri, { state: "failed", error: toIpcError(error) });
+    }
+    this.changes.emit();
+  }
+
+  /** The draft is gone from the core: what is typed stays to be read, and nothing of it can go. */
+  end(uri: string): void {
+    const draft = this.#drafts.get(uri);
+    if (draft?.state !== "ready" || draft.value.ended) return;
+    this.#drafts.set(uri, {
+      state: "ready",
+      value: { ...draft.value, ended: true },
+    });
+    this.changes.emit();
+  }
+
+  editorsOf(id: DraftId): readonly string[] {
+    return [...this.#drafts.keys()].filter(
+      (uri) => parseDraftUri(uri)?.id === id,
+    );
+  }
+
+  /** Whether this is the first time the editor asks, for the preview that comes as the draft opens. */
+  takePreview(uri: string): boolean {
+    const draft = this.#drafts.get(uri);
+    if (draft?.state !== "ready" || draft.value.previewed || draft.value.ended)
+      return false;
+    this.#drafts.set(uri, {
+      state: "ready",
+      value: { ...draft.value, previewed: true },
+    });
+    return true;
+  }
+
+  /** An ended draft has nothing left to keep when its editor closes, and an open one keeps the person's text for the editor to come back. */
+  #closed(uri: string): void {
+    if (this.proposal(uri)?.ended) {
+      this.#drafts.delete(uri);
+      this.copies.drop(uri);
+    }
+  }
+
+  #took(uri: string, opened: DraftOpened): void {
+    const text = yamlOfObject(opened.edited);
+    this.copies.propose(uri, opened.space, opened.opened, text);
+    this.#drafts.set(uri, {
+      state: "ready",
+      value: {
+        label: opened.label,
+        name: nameOf(opened) ?? "Proposal",
+        text,
+        target: opened.opened?.target,
+        kind: kindOf(opened.edited),
+        ended: false,
+        previewed: false,
+      },
+    });
+  }
+}
+
+function nameOf({ opened, edited }: DraftOpened): string | undefined {
+  if (opened !== null) return opened.target.name;
+  const { metadata } = edited as { metadata?: { name?: unknown } };
+  return typeof metadata?.name === "string" ? metadata.name : undefined;
+}
