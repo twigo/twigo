@@ -9,6 +9,14 @@ use twigo_ipc::{ErrorCode, IpcError};
 
 use crate::table::Cell;
 
+/// The most bytes a filter's regex compiles to, as regex 1.13.2 asks of a
+/// pattern that comes from outside (its crate docs, "Untrusted patterns"),
+/// since a search's time grows with it.
+const SIZE: usize = 256 << 10;
+
+/// The most bytes of the lazy DFA's cache that one search holds.
+const DFA: usize = 512 << 10;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextFilter {
     matcher: Matcher,
@@ -49,11 +57,19 @@ impl TextFilter {
             Some(pattern) => Matcher::Regex(
                 RegexBuilder::new(pattern)
                     .case_insensitive(true)
+                    .size_limit(SIZE)
+                    .dfa_size_limit(DFA)
                     .build()
                     .map_err(|error| {
+                        let said = match error {
+                            regex::Error::CompiledTooBig(_) => {
+                                format!("compiles past {} KiB", SIZE >> 10)
+                            }
+                            error => format!("is no regex: {error}"),
+                        };
                         IpcError::new(
                             ErrorCode::FilterInvalidRegex,
-                            format!("the filter /{pattern}/ is no regex: {error}"),
+                            format!("the filter /{pattern}/ {said}"),
                         )
                     })?,
             ),
@@ -137,6 +153,13 @@ mod tests {
     fn a_closed_regex_that_does_not_parse_is_invalid_input() {
         let error = TextFilter::parse("/web-[/").unwrap_err();
         assert_eq!(error.code, ErrorCode::FilterInvalidRegex);
+    }
+
+    #[test]
+    fn a_regex_that_compiles_past_its_size_is_invalid_input() {
+        let error = TextFilter::parse(r"/(?:\w*\W*){1,100}#/").unwrap_err();
+        assert_eq!(error.code, ErrorCode::FilterInvalidRegex);
+        assert!(keeps(r"/^\w+-\w+-\w+$/", &["web-1-abc"]));
     }
 
     #[derive(serde::Deserialize)]
