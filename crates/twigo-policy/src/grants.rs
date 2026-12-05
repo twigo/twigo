@@ -282,6 +282,13 @@ impl Held {
         Ok(self.clients.clone())
     }
 
+    /// `client` and its grants, none where Twigo made no such client;
+    /// refused where the file could not be read, which holds none.
+    pub(crate) fn client(&self, client: ClientId) -> Result<Option<Client>, GrantRefused> {
+        self.writable()?;
+        Ok(self.clients.get(&client).cloned())
+    }
+
     /// Notes that `client`'s grant on `context` let a request through at
     /// `now`, and writes it where the use last written is [`USE`] old.
     pub(crate) fn used(&mut self, client: ClientId, context: &str, now: Timestamp) {

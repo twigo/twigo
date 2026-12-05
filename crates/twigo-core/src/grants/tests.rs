@@ -321,18 +321,13 @@ async fn a_page_hears_an_agents_ask_once_a_minute_for_a_context_and_each_change_
 
     let before = jiff::Timestamp::now().as_millisecond();
     tokio::time::pause();
-    core.agent_asked(client, "kind-a", false);
-    core.agent_asked(client, "kind-a", false);
-    core.agent_asked(client, "kind-b", false);
+    core.agents.asked(client, "an agent", "kind-a", false);
+    core.agents.asked(client, "an agent", "kind-a", false);
+    core.agents.asked(client, "an agent", "kind-b", false);
     tokio::time::advance(Duration::from_secs(59)).await;
-    core.agent_asked(client, "kind-a", false);
+    core.agents.asked(client, "an agent", "kind-a", false);
     tokio::time::advance(Duration::from_secs(1)).await;
-    core.agent_asked(client, "kind-a", false);
-    core.agent_asked(
-        client_id("0123456789abcdef0123456789abcdef").unwrap(),
-        "kind-a",
-        false,
-    );
+    core.agents.asked(client, "an agent", "kind-a", false);
     let after = jiff::Timestamp::now().as_millisecond();
     let told = heard(&mut events);
     let times = at(&told);
@@ -396,16 +391,16 @@ async fn an_ask_waits_ten_minutes_for_the_pages_that_follow_later_until_the_pers
     let (client, other) = (client_id(&id).unwrap(), client_id(&other_id).unwrap());
 
     tokio::time::pause();
-    core.agent_asked(client, "kind-a", false);
-    core.agent_asked(client, "kind-b", false);
-    core.agent_asked(other, "kind-a", false);
+    core.agents.asked(client, "an agent", "kind-a", false);
+    core.agents.asked(client, "an agent", "kind-b", false);
+    core.agents.asked(other, "another", "kind-a", false);
     let main = windows.open("main");
     let mut on_main = follow(&core, &main);
     assert_eq!(
         asks(&heard(&mut on_main)),
         pairs(&[(&id, "kind-a"), (&id, "kind-b"), (&other_id, "kind-a")])
     );
-    core.agent_asked(client, "kind-a", false);
+    core.agents.asked(client, "an agent", "kind-a", false);
     assert!(heard(&mut on_main).is_empty(), "a minute's quiet");
 
     let not_now = DismissMcpAsk {
@@ -426,18 +421,18 @@ async fn an_ask_waits_ten_minutes_for_the_pages_that_follow_later_until_the_pers
         asks(&heard(&mut follow(&core, &side))),
         pairs(&[(&id, "kind-a"), (&other_id, "kind-a")])
     );
-    core.agent_asked(client, "kind-b", false);
+    core.agents.asked(client, "an agent", "kind-b", false);
     assert!(heard(&mut on_main).is_empty(), "Not now keeps the quiet");
     tokio::time::advance(Duration::from_mins(1)).await;
-    core.agent_asked(client, "kind-b", false);
+    core.agents.asked(client, "an agent", "kind-b", false);
     assert_eq!(asks(&heard(&mut on_main)), pairs(&[(&id, "kind-b")]));
     tokio::time::advance(Duration::from_mins(10)).await;
     let late = windows.open("late");
     assert!(asks(&heard(&mut follow(&core, &late))).is_empty());
     tokio::time::resume();
 
-    core.agent_asked(client, "kind-a", false);
-    core.agent_asked(other, "kind-b", false);
+    core.agents.asked(client, "an agent", "kind-a", false);
+    core.agents.asked(other, "another", "kind-b", false);
     run(&core, &main, grant(&id, "kind-a", Namespaces::All, false))
         .await
         .unwrap();

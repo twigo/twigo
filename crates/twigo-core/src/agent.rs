@@ -1029,7 +1029,7 @@ impl Agent {
     /// call of a client the person did not connect gets.
     fn connected(&self, noted: &mut Noted) -> Result<(ClientId, twigo_policy::Client), IpcError> {
         let id = self.client.ok_or_else(IpcError::mcp_not_connected)?;
-        let mut clients = self.core.policy.clients().map_err(|_| {
+        let client = self.core.policy.client(id).map_err(|_| {
             IpcError::new(
                 ErrorCode::GrantsUnreadable,
                 "Twigo could not read grants.json, which holds what each agent may read, so no \
@@ -1037,9 +1037,7 @@ impl Agent {
                  and starts Twigo again",
             )
         })?;
-        let client = clients
-            .remove(&id)
-            .ok_or_else(IpcError::mcp_not_connected)?;
+        let client = client.ok_or_else(IpcError::mcp_not_connected)?;
         noted.label = Some(client.label().to_owned());
         Ok((id, client))
     }
@@ -1061,7 +1059,7 @@ impl Agent {
         let access = self.core.policy.access(context);
         noted.mode = Some(access.mode);
         let no_grant = |moved| {
-            self.core.agent_asked(id, context, moved);
+            self.core.agents.asked(id, client.label(), context, moved);
             no_grant(context, &access, RequestClass::Read, verb, target)
         };
         let Some(grant) = client.contexts().get(context).cloned() else {

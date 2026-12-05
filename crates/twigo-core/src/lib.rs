@@ -854,32 +854,15 @@ impl Core {
         }
     }
 
-    /// An agent's read refused as the client `client` has no grant on
-    /// `context`, or one that `moved` to another cluster: the pages hear of
-    /// it, once a minute at most for one client and context, and a page that
-    /// starts following within ten minutes hears it then. Of a client the
-    /// grants' file does not hold they hear nothing.
-    pub(crate) fn agent_asked(&self, client: ClientId, context: &str, moved: bool) {
-        let Ok(clients) = self.policy.clients() else {
-            return;
-        };
-        if let Some(held) = clients.get(&client) {
-            self.agents.asked(client, held.label(), context, moved);
-        }
-    }
-
     /// An agent's call on `context` ended whose client's grant there was last
     /// used `before` as the call reached it: the pages hear that the clients
     /// changed where a request since wrote a later use, which the grants' file
     /// keeps once a minute at most.
     pub(crate) fn agent_used(&self, client: ClientId, context: &str, before: Option<Timestamp>) {
-        let Ok(clients) = self.policy.clients() else {
+        let Ok(Some(held)) = self.policy.client(client) else {
             return;
         };
-        let used = clients
-            .get(&client)
-            .and_then(|held| held.contexts().get(context))
-            .and_then(Grant::used);
+        let used = held.contexts().get(context).and_then(Grant::used);
         if used.is_some() && used != before {
             self.agents.changed();
         }

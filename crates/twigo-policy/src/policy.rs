@@ -655,6 +655,12 @@ impl Policy {
         self.grants().clients()
     }
 
+    /// The MCP client `client` and its grants, none where Twigo made no such
+    /// client; [`GrantRefused::Unreadable`] as [`Policy::clients`] says.
+    pub fn client(&self, client: ClientId) -> Result<Option<Client>, GrantRefused> {
+        self.grants().client(client)
+    }
+
     /// Notes that `client`'s grant on `context` let a request out now.
     pub(crate) fn used(&self, client: ClientId, context: &str) {
         self.grants().used(client, context, Timestamp::now());

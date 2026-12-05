@@ -20,12 +20,10 @@ pub(crate) async fn grant(
     logs: bool,
 ) -> Result<Planned, IpcError> {
     let client = grants::client_id(client)?;
-    let clients = core
+    let label = core
         .policy
-        .clients()
-        .map_err(|error| grants::refused(&error))?;
-    let label = clients
-        .get(&client)
+        .client(client)
+        .map_err(|error| grants::refused(&error))?
         .ok_or_else(|| grants::refused(&GrantRefused::NoClient(client)))?
         .label()
         .to_owned();
