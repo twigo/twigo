@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use twigo_describe::{Fact, Found, Input, Printed, describe};
+use twigo_describe::{Fact, Found, Input, Printed, describe, withheld};
 use twigo_ipc::{
     Block, Condition, Container, EmbeddedList, ErrorCode, EventList, Field, Finding, Fold,
     IpcError, ObjectEvent, Overview, Section, Span, Tone, Value as Shown, Vital,
@@ -136,6 +136,7 @@ fn a_secret_shows_its_keys_and_sizes_and_no_value() {
         .map(|entry| (entry.key.as_str(), entry.bytes, entry.binary))
         .collect();
     assert_eq!(entries, [("key.der", 10, true), ("password", 13, false)]);
+    assert_eq!(withheld(secret), 2);
     let sent = serde_json::to_string(secret).unwrap();
     for value in ["test-password", "dGVzdC1wYXNzd29yZA", "MIIBCgKCAQEA"] {
         assert!(!sent.contains(value), "{value} in {sent}");
@@ -164,6 +165,7 @@ fn a_config_map_lists_text_and_binary_keys_with_their_sizes() {
             ("mode", 4, false)
         ]
     );
+    assert_eq!(withheld(&described["configmap"]), 0);
 }
 
 #[test]
@@ -181,6 +183,37 @@ fn a_config_map_that_holds_a_helm_release_offers_none_of_its_values_to_read() {
     };
     assert!(!readable);
     assert_eq!(entries.len(), 3, "its keys still show with their sizes");
+    assert_eq!(withheld(&overview), 3);
+}
+
+#[test]
+fn a_config_map_helm_2_kept_a_release_in_shows_it_as_stored_and_to_an_agent_masked_at_its_size() {
+    let mut object = recorded()["configmap"].object.clone();
+    object["metadata"]["labels"]["OWNER"] = Value::from("TILLER");
+    object["data"] = serde_json::json!({"release": "H4sIAAAAAAAA"});
+    object.as_object_mut().unwrap().remove("binaryData");
+    let data = |object: &Value| {
+        let overview = describe(Input {
+            object,
+            printed: &[],
+            events: &EventList::default(),
+            facts: &[],
+        });
+        let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
+            panic!("the data block");
+        };
+        let sizes: Vec<(String, u64)> = entries
+            .iter()
+            .map(|entry| (entry.key.clone(), entry.bytes))
+            .collect();
+        (sizes, *readable, withheld(&overview))
+    };
+    let release = || vec![("release".to_owned(), 12)];
+    assert_eq!(data(&object), (release(), true, 0));
+    assert_eq!(
+        data(&twigo_redact::for_agent(object.clone())),
+        (release(), false, 1)
+    );
 }
 
 #[test]

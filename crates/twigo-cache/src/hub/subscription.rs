@@ -108,7 +108,7 @@ pub struct Subscription<T> {
 
 pub(super) struct SubscriptionInner<T> {
     key: Key,
-    namespaces: Vec<String>,
+    pub(super) namespaces: Vec<String>,
     /// For all namespaces settled on parts per namespace, how many of the
     /// cluster's namespaces they leave out; none otherwise, the cluster part
     /// included.
@@ -152,13 +152,14 @@ impl<T: Item> Subscription<T> {
         self.inner.omitted().is_some()
     }
 
-    pub(super) fn filter(&self) -> Option<Arc<HashSet<String>>> {
-        (!self.inner.namespaces.is_empty())
-            .then(|| Arc::new(self.inner.namespaces.iter().cloned().collect()))
+    pub(super) fn set_parts(&mut self, parts: Vec<Part<T>>) {
+        self.inner.set_parts(parts);
+        self.mark_seen();
     }
 
-    pub(super) fn set_parts(&mut self, parts: Vec<Part<T>>) {
-        *self.inner.parts() = parts;
+    /// Marks the parts as they are now as seen, so what its reader finds in place when it
+    /// starts is no change.
+    pub(super) fn mark_seen(&mut self) {
         self.seen.refresh(&self.inner);
     }
 
@@ -334,6 +335,16 @@ impl<T> SubscriptionInner<T> {
         self.parts.lock().expect("subscription lock")
     }
 
+    pub(super) fn filter(&self) -> Option<Arc<HashSet<String>>> {
+        (!self.namespaces.is_empty()).then(|| Arc::new(self.namespaces.iter().cloned().collect()))
+    }
+
+    /// Puts `parts` in place and tells the reader that they changed.
+    pub(super) fn set_parts(&self, parts: Vec<Part<T>>) {
+        *self.parts() = parts;
+        self.swapped.send_modify(|swaps| *swaps += 1);
+    }
+
     fn omitted(&self) -> Option<u32> {
         *self.omitted.lock().expect("subscription lock")
     }
@@ -457,10 +468,10 @@ where
 /// The seam of a list's settling, as `TWIGO_PANIC` names it.
 const ITEM: &str = "list settle";
 
-/// Settles what a subscription to all namespaces reads, and nothing if the
-/// subscription ends first. What does not answer is tried again with the
-/// hub's backoff, the subscription saying what it waits on meanwhile; a panic
-/// ends it with what it waits on `internal.panic`.
+/// Settles what a subscription to all namespaces, or to more than four, reads, and nothing if
+/// the subscription ends first. What all namespaces wait on and does not answer is tried again
+/// with the hub's backoff, the subscription saying what it waits on meanwhile; a panic ends it
+/// with what it waits on `internal.panic`.
 pub(super) async fn settle(
     subscription: Weak<SubscriptionInner<Row>>,
     hub: Hub,
@@ -480,6 +491,14 @@ pub(super) async fn settle(
 }
 
 async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Query, key: Key) {
+    if !query.namespaces.is_empty() {
+        // A review that fails is no yes: the list reads the namespaces one by one.
+        let cluster_wide = hub.may_list(&query).await;
+        if let Some(subscription) = subscription.upgrade() {
+            hub.place(&key, &subscription, cluster_wide);
+        }
+        return;
+    }
     let mut backoff = backoff();
     let mut told = None;
     let resolved = loop {
@@ -519,8 +538,7 @@ async fn settling(subscription: Weak<SubscriptionInner<Row>>, hub: Hub, query: Q
         )
     };
     *subscription.omitted.lock().expect("subscription lock") = omitted;
-    *subscription.parts() = parts;
-    subscription.swapped.send_modify(|swaps| *swaps += 1);
+    subscription.set_parts(parts);
 }
 
 /// The state of a list from its parts' states and whether each one's rows

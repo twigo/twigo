@@ -5,7 +5,7 @@ use jiff::SignedDuration;
 use twigo_ipc::{BlockReason, Environment, Friction, Lock, LockSource, Mode, ModeSource};
 use twigo_policy::friction::{Unmet, friction};
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Choices, Connection, Gate, Metadata, NotMade, Policy,
+    Actor, Attributes, Audit, Change, Choices, Connection, Gate, Grants, Metadata, NotMade, Policy,
     PolicyFile, Protection, Refused, Steward, TypeLock,
 };
 
@@ -42,6 +42,7 @@ fn with_metadata(metadata: Metadata) -> Arc<Policy> {
         PolicyFile::default(),
         move |_| Some(metadata),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     )
     .0
@@ -173,6 +174,7 @@ fn the_policy_file_comes_before_the_person_s_choice_and_that_before_any_lock() {
         entries,
         move |_| Some(locked),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     let by_file = policy.access("prod-eu");
@@ -261,6 +263,7 @@ fn the_catalog_is_read_anew_for_every_request() {
             PolicyFile::default(),
             move |_| Some(*metadata.lock().unwrap()),
             local(),
+            Grants::default(),
             Audit::off(),
         )
         .0
@@ -285,6 +288,7 @@ fn of_several_matching_entries_the_strictest_wins_and_globs_cross_slashes() {
         entries,
         |_| Some(NOTHING),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     assert_eq!(policy.access("dev").mode, Mode::ReadWrite);
@@ -313,6 +317,7 @@ fn a_policy_file_that_cannot_be_read_locks_every_context_and_says_so() {
             unreadable,
             |_| Some(NOTHING),
             Protection::default(),
+            Grants::default(),
             Audit::off(),
         );
         let access = policy.access("anything");
@@ -334,7 +339,13 @@ fn a_policy_file_that_cannot_be_read_locks_every_context_and_says_so() {
 }
 
 fn reason_of(file: PolicyFile) -> String {
-    let (policy, _) = Policy::new(file, |_| Some(NOTHING), Protection::default(), Audit::off());
+    let (policy, _) = Policy::new(
+        file,
+        |_| Some(NOTHING),
+        Protection::default(),
+        Grants::default(),
+        Audit::off(),
+    );
     match policy.access("anything").source {
         ModeSource::PolicyFile {
             pattern: None,
@@ -374,6 +385,7 @@ fn the_policy_file_has_terminals_of_the_contexts_it_names_use_the_proxy() {
         proxied,
         |_| Some(NOTHING),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     assert!(policy.uses_policy_proxy("prod-eu"));
@@ -389,6 +401,7 @@ fn a_missing_policy_file_sets_nothing() {
         PolicyFile::read(&dir.path().join("absent.json")),
         |_| Some(NOTHING),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     assert_eq!(policy.access("c").source, ModeSource::Unmarked);
@@ -402,6 +415,7 @@ fn a_policy_file_entry_refuses_a_mode_and_an_unlock_and_holds_its_mode_under_a_t
         entries,
         |_| Some(NOTHING),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     let by_file = |refused: Refused| matches!(&refused, Refused::PolicyFile(pattern, _) if pattern == "prod-*");
@@ -515,6 +529,7 @@ fn an_unlock_holds_only_for_what_it_was_given_on() {
             PolicyFile::default(),
             move |_| Some(*metadata.lock().unwrap()),
             local(),
+            Grants::default(),
             Audit::off(),
         )
         .0
@@ -555,6 +570,7 @@ fn a_context_no_source_lists_lets_no_write_through_whatever_was_chosen() {
                 filed,
                 move |_| *listed.lock().unwrap(),
                 Protection::default(),
+                Grants::default(),
                 Audit::off(),
             )
             .0
@@ -723,6 +739,7 @@ fn the_blocked_error_names_the_rule() {
         entries,
         |_| Some(NOTHING),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     let message = by_file
@@ -762,6 +779,7 @@ fn a_gate_holds_its_clients_to_what_they_were_built_for() {
                 filed,
                 move |_| Some(*metadata.lock().unwrap()),
                 local(),
+                Grants::default(),
                 Audit::off(),
             )
             .0
@@ -806,6 +824,7 @@ fn audited_policy(metadata: Metadata) -> (tempfile::TempDir, std::path::PathBuf,
         PolicyFile::default(),
         move |_| Some(metadata),
         Protection::default(),
+        Grants::default(),
         Audit::open(&path),
     );
     (dir, path, policy)
@@ -929,6 +948,7 @@ fn a_lasting_change_asks_for_the_name_where_any_set_of_the_locks_that_can_go_sho
             })
         },
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     policy.set_mode("production", Some(Mode::Guarded)).unwrap();
@@ -986,6 +1006,7 @@ fn a_plan_holds_only_while_the_context_stands_as_it_was_planned() {
             PolicyFile::default(),
             move |_| Some(*metadata.lock().unwrap()),
             Protection::default(),
+            Grants::default(),
             Audit::off(),
         )
         .0
@@ -1133,6 +1154,7 @@ async fn the_log_records_each_unlock_s_end_and_why() {
             PolicyFile::default(),
             move |_| *metadata.lock().unwrap(),
             Protection::default(),
+            Grants::default(),
             Audit::open(&path),
         )
         .0
@@ -1222,6 +1244,7 @@ fn the_log_records_what_a_change_of_the_catalog_did_to_a_context_s_access_once()
         filed,
         move |_| Some(locked),
         Protection::default(),
+        Grants::default(),
         Audit::open(&path),
     );
     let open = Metadata {

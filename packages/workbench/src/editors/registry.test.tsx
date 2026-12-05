@@ -712,6 +712,21 @@ async function apart() {
   return { ...mount, focused };
 }
 
+test("while an agent's open holds the keys, a dialog gives the focus back to the editor's element it took it from", async () => {
+  const { editors, focused } = await apart();
+  const field = screen.getByLabelText("twigo://prod-eu/field/a");
+  editors.holdKeys();
+  const dialog = document.createElement("button");
+  document.body.append(dialog);
+  dialog.focus();
+  act(() => {
+    editors.returnFocus(field);
+  });
+  expect(document.activeElement).toBe(field);
+  expect(focused).toEqual([]);
+  dialog.remove();
+});
+
 test("an open the person asked for gives its editor the focus an editor on screen held", async () => {
   const { editors, focused } = await apart();
   act(() => {

@@ -2,6 +2,7 @@
 //! editor show of it, described in Rust and delivered with flow control, as
 //! lists are (3.5).
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -497,7 +498,7 @@ pub enum TreeValue {
     List { items: Vec<TreeNode> },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ObjectEvent {
     /// Normal or Warning.

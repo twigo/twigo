@@ -5,6 +5,7 @@ import {
   type ForwardId,
   type Gvr,
   type LogTarget,
+  type Opening,
   type ReleaseRef,
 } from "@twigo/protocol";
 import {
@@ -260,6 +261,22 @@ export function logsUri({ space, ...target }: LogTarget): string {
 
 export function parseLogsUri(uri: string): LogTarget | undefined {
   return readIn(LOGS, uri);
+}
+
+/** The address of the editor that shows what an agent opens, which the core sends as the kind and fields of the editor. */
+export function openedUri(space: string, opening: Opening): string {
+  switch (opening.kind) {
+    case "object":
+      return objectUri({ space, ...opening });
+    case "list":
+      return listUri({ space, ...opening });
+    case "logs":
+      return logsUri({ space, ...opening });
+    case "helm":
+      return helmUri({ space, ...opening });
+    case "helm-list":
+      return listUri({ space, gvr: HELM_RELEASES, ...opening });
+  }
 }
 
 export const EXEC_KIND = "exec";

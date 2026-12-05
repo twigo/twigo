@@ -23,6 +23,21 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_whole(options.open(path)?, bytes)
 }
 
+/// [`write_private`] for a file whose content holds only once the file
+/// holds it: a write that fails is read back, since its last step, the
+/// directory's fsync, comes after the new file is in place, and passes where
+/// the file reads as written.
+pub(crate) fn keep(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let Err(error) = write_private(path, bytes) else {
+        return Ok(());
+    };
+    if std::fs::read(path).is_ok_and(|held| held == bytes) {
+        tracing::warn!(path = %path.display(), %error, "a save failed, but the file holds what it wrote");
+        return Ok(());
+    }
+    Err(error)
+}
+
 /// Writes `bytes` to `file` and puts it in place of its path. A write or a
 /// sync that fails leaves nothing beside it; a rename that fails, or the sync
 /// `commit` makes again after this one passed, leaves the temporary file,

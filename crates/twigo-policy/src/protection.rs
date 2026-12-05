@@ -21,7 +21,6 @@
 //! ```
 
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -29,7 +28,7 @@ use tokio::time::Instant;
 use twigo_ipc::{Environment, ErrorCode, IpcError, Mode, ModeSource};
 use twigo_log::problems;
 
-use crate::file::unparsed;
+use crate::file;
 use crate::{Refused, StartOver, friction};
 
 /// Bumped when the file's shape changes.
@@ -51,13 +50,6 @@ struct File {
     version: u32,
     modes: BTreeMap<String, Mode>,
     environments: BTreeMap<String, Option<Environment>>,
-}
-
-/// The version alone, read first, so that a file of another version says
-/// so rather than where its keys do not read.
-#[derive(Deserialize)]
-struct Version {
-    version: u32,
 }
 
 pub struct Protection {
@@ -126,25 +118,14 @@ impl Kept {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let json = json(choices);
-        let Err(error) = crate::write_private(path, &json) else {
-            return Ok(());
-        };
-        // The save's last step, the directory's fsync, comes after the
-        // rename, so a failed save may have put the file in place.
-        if std::fs::read(path).is_ok_and(|held| held == json) {
-            tracing::warn!(path = %path.display(), %error, "the save of the person's protection failed, but the file holds what it wrote");
-            return Ok(());
-        }
-        tracing::error!(path = %path.display(), %error, "could not save the person's protection");
-        Err(Refused::Unsaved(self.file(), error.kind()))
+        crate::private::keep(path, &json(choices)).map_err(|error| {
+            tracing::error!(path = %path.display(), %error, "could not save the person's protection");
+            Refused::Unsaved(self.file(), error.kind())
+        })
     }
 
     pub(crate) fn file(&self) -> String {
-        self.path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_default()
+        file::named(self.path.as_deref())
     }
 }
 
@@ -227,13 +208,17 @@ enum Look {
 }
 
 fn look(path: &Path) -> Look {
-    match std::fs::read(path) {
-        Ok(bytes) => match parse(&bytes) {
-            Ok(choices) => Look::Reads(choices),
-            Err(reason) => Look::Unreadable(reason),
-        },
-        Err(error) if error.kind() == ErrorKind::NotFound => Look::Missing,
-        Err(error) => Look::Unreadable(error.kind().to_string()),
+    match file::read_versioned(path, VERSION, "Twigo's protection file") {
+        Ok(Some(File {
+            modes,
+            environments,
+            ..
+        })) => Look::Reads(Choices {
+            modes,
+            environments,
+        }),
+        Ok(None) => Look::Missing,
+        Err(reason) => Look::Unreadable(reason),
     }
 }
 
@@ -258,23 +243,6 @@ impl Default for Protection {
 
 fn aside(path: &Path) -> PathBuf {
     path.with_extension("json.unreadable")
-}
-
-fn parse(bytes: &[u8]) -> Result<Choices, String> {
-    let unread = |error: serde_json::Error| unparsed(&error, "Twigo's protection file");
-    let Version { version } = serde_json::from_slice(bytes).map_err(unread)?;
-    if version != VERSION {
-        return Err("it is of a version this Twigo does not know".to_owned());
-    }
-    let File {
-        modes,
-        environments,
-        ..
-    } = serde_json::from_slice(bytes).map_err(unread)?;
-    Ok(Choices {
-        modes,
-        environments,
-    })
 }
 
 fn json(choices: &Choices) -> Vec<u8> {

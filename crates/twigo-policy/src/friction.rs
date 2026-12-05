@@ -40,6 +40,9 @@ pub enum Risk {
     /// An unlock, which ends by itself and leaves every write in `guarded`
     /// asking for the context's name.
     Unlock,
+    /// A grant to an MCP client, which lets an agent read and nothing more,
+    /// so it weighs alike on every context: a person confirms it.
+    Grant,
 }
 
 /// The friction of `risk` on `context`. A `read-only` context blocks a
@@ -49,7 +52,7 @@ pub fn friction(risk: &Risk, context: &str, access: &ContextAccess) -> Friction 
         text: context.to_owned(),
     };
     match (risk, access.mode) {
-        (Risk::Unlock, _) => Friction::Confirm,
+        (Risk::Unlock | Risk::Grant, _) => Friction::Confirm,
         (Risk::Protection(_), _) if access.source == ModeSource::Unmarked => Friction::AtOnce,
         (Risk::Protection(views), _) if views.iter().all(|(from, to)| keeps(from, to)) => {
             Friction::AtOnce
@@ -194,6 +197,7 @@ mod tests {
         Reviewed,
         Shell,
         Unlock,
+        Grant,
         Protection { steps: Vec<Step> },
     }
 
@@ -243,6 +247,7 @@ mod tests {
                 CaseRisk::Reviewed => Risk::Reviewed,
                 CaseRisk::Shell => Risk::Shell,
                 CaseRisk::Unlock => Risk::Unlock,
+                CaseRisk::Grant => Risk::Grant,
                 CaseRisk::Protection { steps } => Risk::Protection(
                     steps
                         .iter()

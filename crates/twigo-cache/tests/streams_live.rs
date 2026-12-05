@@ -94,7 +94,8 @@ async fn requests_wait_for_a_free_stream() {
                 &Collection::table(&path),
                 WatchFrom::ResourceVersion("0"),
                 120,
-            );
+            )
+            .unwrap();
             watches.push(api.request_stream(watch).await.unwrap());
         }
         watches

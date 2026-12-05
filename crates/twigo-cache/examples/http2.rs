@@ -37,7 +37,7 @@ struct Watches {
 
 async fn resource_version(client: &Client, path: &str) -> Box<str> {
     let body = client
-        .request_text(request::list(&Collection::table(path), 1, None))
+        .request_text(request::list(&Collection::table(path), 1, None).unwrap())
         .await
         .unwrap();
     TableDecoder::new("pods")
@@ -53,7 +53,8 @@ impl Watches {
                 &Collection::table(path),
                 WatchFrom::ResourceVersion(version),
                 600,
-            );
+            )
+            .unwrap();
             client.request_stream(watch)
         }))
         .await;

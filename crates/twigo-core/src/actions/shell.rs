@@ -277,7 +277,7 @@ mod tests {
     use jiff::SignedDuration;
     use serde_json::json;
     use twigo_ipc::{Environment, ErrorKind, Mode};
-    use twigo_policy::{Audit, Metadata, PolicyFile, Protection};
+    use twigo_policy::{Audit, Grants, Metadata, PolicyFile, Protection};
 
     use super::*;
 
@@ -503,6 +503,7 @@ contexts: [{ name: kind-c, context: { cluster: c } }]
                 PolicyFile::default(),
                 move |_| Some(*listed.lock().unwrap()),
                 Protection::default(),
+                Grants::default(),
                 Audit::off(),
             )
             .0

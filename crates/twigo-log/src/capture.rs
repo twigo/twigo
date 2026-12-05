@@ -6,9 +6,10 @@ use std::marker::PhantomData;
 use std::sync::Once;
 
 use serde_json::Value;
+use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
-use crate::{default_filter, subscriber};
+use crate::{DEFAULT_FILTER, subscriber};
 
 thread_local! {
     static WRITTEN: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -42,9 +43,15 @@ impl io::Write for ThreadBuffer {
 ///
 /// The process must set no subscriber of its own.
 pub fn capture() -> Captured {
+    capture_at(DEFAULT_FILTER)
+}
+
+/// [`capture`] with the filter `spec`, which the first call in a process
+/// sets for all of them: a test of what a library logs below the default.
+pub fn capture_at(spec: &str) -> Captured {
     static GLOBAL: Once = Once::new();
     GLOBAL.call_once(|| {
-        let (dispatch, _) = subscriber(BoxMakeWriter::new(|| ThreadBuffer), default_filter());
+        let (dispatch, _) = subscriber(BoxMakeWriter::new(|| ThreadBuffer), EnvFilter::new(spec));
         tracing::dispatcher::set_global_default(dispatch)
             .expect("no other subscriber is set where events are captured");
     });

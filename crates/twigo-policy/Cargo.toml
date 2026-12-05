@@ -1,6 +1,6 @@
 [package]
 name = "twigo-policy"
-description = "Read-only modes and the person's protection file, authorization, what an approval covers, audit log"
+description = "Read-only modes and the person's protection file, authorization, what an approval covers, MCP clients' grants, audit log"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -24,6 +24,7 @@ glob.workspace = true
 http.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 percent-encoding.workspace = true
+ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

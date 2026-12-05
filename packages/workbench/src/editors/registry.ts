@@ -133,12 +133,18 @@ export class Editors {
     string,
     { readonly space: string; readonly area: Area }
   >();
+  /** Tabs {@link add} keeps until their space shows or its group holds a tab. */
+  readonly #adding = new Map<
+    string,
+    { readonly space: string; readonly area: Area }
+  >();
   /** Titles editors set before their dock was attached, which a restored layout's panels do. */
   readonly #titles = new Map<string, string>();
   #closing: Closed[] = [];
   /** The last element outside the panel to hold the focus: where it goes back to when the panel hides. */
   #outside: HTMLElement | undefined;
   #active: string | undefined;
+  #keysHeld = false;
 
   /**
    * `reveal` shows a hidden area before an editor opens in it, `hidePanel`
@@ -192,6 +198,12 @@ export class Editors {
     return panel && paramsOf(panel)?.uri;
   }
 
+  /** Whether the editor is its area's active one, with the area on screen. */
+  shows(uri: string): boolean {
+    const area = this.resolve(uri)?.area ?? "editor";
+    return this.onScreen(area) && this.activeIn(area) === uri;
+  }
+
   /**
    * Tells `listener` the URI of each editor that closes, and of each open
    * that waited for a space and is forgotten, unless that space's saved layout
@@ -212,8 +224,9 @@ export class Editors {
    * since the person went elsewhere, and reported as closed to whoever kept
    * something for it, unless that space's saved layout holds the editor, which
    * is then still open there. What was closed for the space closes in it,
-   * however many other spaces came first. The area on screen takes the focus
-   * that fell to the page, which the other, inert, would refuse.
+   * and what {@link add} kept for it is added, however many other spaces came
+   * first. The area on screen takes the focus that fell to the page, which the
+   * other, inert, would refuse.
    */
   attach(api: DockviewApi, area: Area, space: string): () => void {
     this.#apis.set(area, api);
@@ -247,6 +260,7 @@ export class Editors {
     };
     if (area === "panel") document.addEventListener("focusin", focusin);
     if (area === "editor") this.#setActive(api.activePanel);
+    this.#placeAdded(api, area, space);
     if (area === this.#front) this.keepFocus(area);
     for (const [uri, later] of [...this.#leaving]) {
       if (later.area !== area || later.space !== space) continue;
@@ -309,13 +323,8 @@ export class Editors {
       previewed && !side
         ? group?.panels.find((panel) => paramsOf(panel)?.preview)
         : undefined;
-    const params: EditorParams = { uri, preview: previewed };
     const panel = api.addPanel({
-      id: uri,
-      component: EDITOR_COMPONENT,
-      tabComponent: EDITOR_TAB,
-      title: provider.title(new URL(uri)),
-      params,
+      ...panelOf(uri, provider, previewed),
       ...(group && {
         position: side
           ? { referenceGroup: group, direction: "right" }
@@ -326,7 +335,60 @@ export class Editors {
       }),
     });
     replaced?.api.close();
+    const shown = this.#spaces.get(area);
+    if (shown !== undefined) this.#placeAdded(api, area, shown);
     this.#focusOpened(area, panel, preserveFocus);
+  }
+
+  /**
+   * Adds an editor as a tab that is not active, in the active group of its
+   * area in its space, and moves nothing on screen and not the focus, as an
+   * agent's open does while the person works (ARCHITECTURE 4.3). Where that
+   * group is on screen and holds no tab, as under a space's home, or the
+   * space is not shown, the tab waits until the group holds one or the space
+   * shows, and is its area's active editor then if the area has no other. An
+   * editor already open stays as it is.
+   */
+  add(uri: string): void {
+    const provider = this.resolve(uri);
+    if (!provider) throw new Error(`no editor opens ${uri}`);
+    const space = parseAddress(uri)?.space;
+    if (space === undefined) throw new Error(`${uri} is of no space`);
+    if (this.#find(uri)) return;
+    const area = provider.area ?? "editor";
+    const api =
+      this.#spaces.get(area) === space ? this.#apis.get(area) : undefined;
+    if (
+      api &&
+      (!this.onScreen(area) || (api.activeGroup?.panels.length ?? 0) > 0)
+    ) {
+      this.#place(api, uri, provider);
+    } else {
+      this.#adding.set(uri, { space, area });
+    }
+  }
+
+  /**
+   * Leaves the keys out of the editors for an agent's open while another app
+   * has the focus (ARCHITECTURE 4.3): until the person presses a key or a
+   * pointer button in the page, the registry gives no group and no editor the
+   * focus through {@link #focus}, whatever asks for it, an open, a close, a
+   * space that shows or a dialog or quick access that gives it back, so a
+   * focus that falls to the page stays there, where no bare key and no key of
+   * an editor's or a list's scope runs. {@link returnFocus} still gives the
+   * focus back to the element a dialog or quick access took it from, an
+   * editor's too, as the person left the keys there.
+   */
+  holdKeys(): void {
+    if (this.#keysHeld) return;
+    this.#keysHeld = true;
+    const release = () => {
+      this.#keysHeld = false;
+      window.removeEventListener("keydown", release, true);
+      window.removeEventListener("pointerdown", release, true);
+    };
+    window.addEventListener("keydown", release, true);
+    window.addEventListener("pointerdown", release, true);
   }
 
   /**
@@ -531,7 +593,9 @@ export class Editors {
    * or with no editor), as {@link releaseFocus} does: the page's body would
    * take it, and no key does anything there. What held it meanwhile lets go:
    * quick access's field would keep it until the widget unmounts, which is
-   * after the accepted command has opened its editor.
+   * after the accepted command has opened its editor. While {@link holdKeys}
+   * holds, only that element takes it back, as the person left the keys
+   * there, and otherwise the focus stays on the page.
    */
   returnFocus(to: Element | null | undefined): void {
     const held = document.activeElement;
@@ -556,9 +620,7 @@ export class Editors {
    */
   #focusIn(area: Area): boolean {
     if (!this.onScreen(area)) return false;
-    this.#apis.get(area)?.focus();
-    const uri = this.activeIn(area);
-    if (uri !== undefined) this.resolve(uri)?.focus?.(uri);
+    this.#focus(area, this.activeIn(area));
     return (
       this.#apis
         .get(area)
@@ -593,8 +655,39 @@ export class Editors {
     ) {
       return;
     }
+    this.#focus(area, panel.id);
+  }
+
+  /**
+   * Gives an area's active group the focus, and the editor `uri` its own,
+   * which it does not while {@link holdKeys} holds: one of the two places the
+   * registry gives the focus, as the other, {@link returnFocus}, gives it back
+   * to the element it was taken from, held or not, where the person left the
+   * keys.
+   */
+  #focus(area: Area, uri: string | undefined): void {
+    if (this.#keysHeld) return;
     this.#apis.get(area)?.focus();
-    this.resolve(panel.id)?.focus?.(panel.id);
+    if (uri !== undefined) this.resolve(uri)?.focus?.(uri);
+  }
+
+  /** A tab that is not active in the area's active group, or the area's active editor where it has none. */
+  #place(api: DockviewApi, uri: string, provider: EditorProvider): void {
+    const group = api.activeGroup;
+    api.addPanel({
+      ...panelOf(uri, provider, false),
+      ...(group && { position: { referenceGroup: group }, inactive: true }),
+    });
+  }
+
+  /** Places what {@link add} kept for `space` in `area`, now that it shows. */
+  #placeAdded(api: DockviewApi, area: Area, space: string): void {
+    for (const [uri, later] of [...this.#adding]) {
+      if (later.area !== area || later.space !== space) continue;
+      this.#adding.delete(uri);
+      const provider = this.resolve(uri);
+      if (provider && !api.getPanel(uri)) this.#place(api, uri, provider);
+    }
   }
 
   #groupHolds(element: Element | null): boolean {
@@ -669,6 +762,17 @@ export class Editors {
     );
     this.changes.emit();
   }
+}
+
+function panelOf(uri: string, provider: EditorProvider, preview: boolean) {
+  const params: EditorParams = { uri, preview };
+  return {
+    id: uri,
+    component: EDITOR_COMPONENT,
+    tabComponent: EDITOR_TAB,
+    title: provider.title(new URL(uri)),
+    params,
+  };
 }
 
 /** Whether a saved layout holds a panel; it is read back unchecked, so it is checked. */

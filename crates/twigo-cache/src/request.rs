@@ -116,11 +116,13 @@ pub enum WatchFrom<'a> {
     InitialEvents,
 }
 
+/// A page of the collection, or the error of a request it cannot form, as
+/// when its path and query are longer than a URI holds.
 pub fn list(
     collection: &Collection<'_>,
     limit: u32,
     continue_token: Option<&str>,
-) -> Request<Vec<u8>> {
+) -> Result<Request<Vec<u8>>, http::Error> {
     let mut query = collection.query();
     query.append_pair("limit", &limit.to_string());
     if let Some(token) = continue_token {
@@ -133,11 +135,13 @@ pub fn list(
     )
 }
 
+/// A watch of the collection, or the error of a request it cannot form, as
+/// [`list`] says.
 pub fn watch(
     collection: &Collection<'_>,
     from: WatchFrom<'_>,
     timeout_seconds: u32,
-) -> Request<Vec<u8>> {
+) -> Result<Request<Vec<u8>>, http::Error> {
     let mut query = collection.query();
     query.append_pair("watch", "true");
     query.append_pair("allowWatchBookmarks", "true");
@@ -158,15 +162,10 @@ pub fn watch(
     )
 }
 
-fn get(path: &str, query: String, accept: &'static str) -> Request<Vec<u8>> {
-    let mut request = Request::new(Vec::new());
-    *request.uri_mut() = format!("{path}?{query}")
-        .parse()
-        .expect("a collection path and an encoded query form a valid URI");
-    request
-        .headers_mut()
-        .insert(ACCEPT, HeaderValue::from_static(accept));
-    request
+fn get(path: &str, query: String, accept: &'static str) -> Result<Request<Vec<u8>>, http::Error> {
+    Request::get(format!("{path}?{query}"))
+        .header(ACCEPT, HeaderValue::from_static(accept))
+        .body(Vec::new())
 }
 
 #[cfg(test)]
@@ -181,7 +180,7 @@ mod tests {
 
     #[test]
     fn list_asks_for_a_table_page() {
-        let request = list(&Collection::table("/api/v1/pods"), 500, Some("abc="));
+        let request = list(&Collection::table("/api/v1/pods"), 500, Some("abc=")).unwrap();
         assert_eq!(
             request.uri(),
             "/api/v1/pods?includeObject=Metadata&limit=500&continue=abc%3D"
@@ -197,6 +196,7 @@ mod tests {
                 WatchFrom::ResourceVersion("42"),
                 290
             )
+            .unwrap()
             .uri(),
             "/api/v1/pods?includeObject=Metadata&watch=true&allowWatchBookmarks=true&timeoutSeconds=290&resourceVersion=42"
         );
@@ -206,6 +206,7 @@ mod tests {
                 WatchFrom::InitialEvents,
                 290
             )
+            .unwrap()
             .uri(),
             "/api/v1/pods?includeObject=Metadata&watch=true&allowWatchBookmarks=true&timeoutSeconds=290&sendInitialEvents=true&resourceVersionMatch=NotOlderThan"
         );
@@ -219,11 +220,13 @@ mod tests {
             selectors: Selectors::NONE,
         };
         assert_eq!(
-            list(&namespaces, 500, None).headers()[ACCEPT],
+            list(&namespaces, 500, None).unwrap().headers()[ACCEPT],
             ACCEPT_METADATA_LIST
         );
         assert_eq!(
-            watch(&namespaces, WatchFrom::ResourceVersion("7"), 290).headers()[ACCEPT],
+            watch(&namespaces, WatchFrom::ResourceVersion("7"), 290)
+                .unwrap()
+                .headers()[ACCEPT],
             ACCEPT_METADATA
         );
         let selectors = Selectors {
@@ -235,7 +238,7 @@ mod tests {
             format: Format::Object,
             selectors: &selectors,
         };
-        let request = watch(&pod, WatchFrom::ResourceVersion("7"), 290);
+        let request = watch(&pod, WatchFrom::ResourceVersion("7"), 290).unwrap();
         assert_eq!(
             request.uri(),
             "/api/v1/namespaces/a/pods?includeObject=Object&fieldSelector=metadata.name%3Dp&watch=true&allowWatchBookmarks=true&timeoutSeconds=290&resourceVersion=7"
@@ -255,12 +258,29 @@ mod tests {
             selectors: &selectors,
         };
         assert_eq!(
-            list(&secrets, 500, None).uri(),
+            list(&secrets, 500, None).unwrap().uri(),
             "/api/v1/namespaces/a/secrets?fieldSelector=metadata.name%3Dp&labelSelector=owner%3Dhelm&limit=500"
         );
         assert_eq!(
-            watch(&secrets, WatchFrom::ResourceVersion("7"), 290).uri(),
+            watch(&secrets, WatchFrom::ResourceVersion("7"), 290)
+                .unwrap()
+                .uri(),
             "/api/v1/namespaces/a/secrets?fieldSelector=metadata.name%3Dp&labelSelector=owner%3Dhelm&watch=true&allowWatchBookmarks=true&timeoutSeconds=290&resourceVersion=7"
         );
+    }
+
+    #[test]
+    fn text_past_a_uri_s_limit_forms_no_request() {
+        let selectors = Selectors {
+            field: None,
+            label: Some("a".repeat(70_000)),
+        };
+        let pods = Collection {
+            path: "/api/v1/namespaces/a/pods",
+            format: Format::Table,
+            selectors: &selectors,
+        };
+        assert!(list(&pods, 500, None).is_err());
+        assert!(watch(&pods, WatchFrom::InitialEvents, 290).is_err());
     }
 }

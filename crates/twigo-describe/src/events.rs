@@ -77,14 +77,18 @@ pub fn event(object: &Value) -> ObjectEvent {
 
 /// Sorts by when each was last seen, newest first; one without a time last.
 pub fn newest_first(events: &mut [ObjectEvent]) {
-    events.sort_by_cached_key(|event| {
-        Reverse(
-            event
-                .last
-                .as_deref()
-                .and_then(|at| at.parse::<Timestamp>().ok()),
-        )
-    });
+    events.sort_by_cached_key(newness);
+}
+
+/// What sorts an event among others, newest first: when it was last seen,
+/// and one without a time last.
+pub fn newness(event: &ObjectEvent) -> Reverse<Option<Timestamp>> {
+    Reverse(
+        event
+            .last
+            .as_deref()
+            .and_then(|at| at.parse::<Timestamp>().ok()),
+    )
 }
 
 #[cfg(test)]

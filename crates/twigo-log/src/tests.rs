@@ -1,6 +1,6 @@
 use serde_json::Value;
 use tracing::dispatcher::with_default;
-use tracing::{Dispatch, debug, info, warn};
+use tracing::{Dispatch, debug, info, trace, warn};
 
 use super::*;
 
@@ -70,6 +70,29 @@ fn a_reload_changes_what_is_written_for_twigo_and_not_for_a_library() {
         written,
         ["the log level changed", "after", "the log level changed"]
     );
+}
+
+#[test]
+fn rmcp_logs_from_info_up_whatever_the_filter_says() {
+    for spec in [
+        "trace",
+        "rmcp=trace,twigo=debug",
+        "rmcp::service=debug,trace",
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let (dispatch, log) = open(directory.path(), spec);
+        with_default(&dispatch, || {
+            debug!(target: "rmcp::service", "a request with its arguments");
+            trace!(target: "rmcp::transport::async_rw", "a frame");
+            info!(target: "rmcp::service", "the service ended");
+            debug!(target: "twigo_mcp::server", "ours");
+        });
+        let written: Vec<_> = lines(&log)
+            .into_iter()
+            .map(|line| line["fields"]["message"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(written, ["the service ended", "ours"], "{spec}");
+    }
 }
 
 #[test]

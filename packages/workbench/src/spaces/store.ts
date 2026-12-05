@@ -172,11 +172,15 @@ export class Spaces {
 
   /** The spaces the rail shows; every saved one until the catalog is read. */
   get list(): readonly Space[] {
-    const all = this.#all ?? [];
-    if (this.catalog.list === undefined) return all;
-    return all.filter((space) =>
-      space.contexts.every((name) => this.catalog.find(name)),
+    return (this.#all ?? []).filter(
+      (space) => this.lacking(space) === undefined,
     );
+  }
+
+  /** The first context of `space` that the catalog does not list, which keeps the rail from showing the space; none until the catalog is read. */
+  lacking(space: Space): string | undefined {
+    if (this.catalog.list === undefined) return undefined;
+    return space.contexts.find((name) => !this.catalog.find(name));
   }
 
   get active(): Space | undefined {
@@ -215,14 +219,23 @@ export class Spaces {
   /** The one-context space of a context, created if needed, becomes active. */
   async open(context: string): Promise<Space> {
     const space = await this.backend.invoke("space_open", context);
+    this.show(space);
+    return space;
+  }
+
+  show(space: Space): void {
+    this.add(space);
+    this.select(space.id);
+  }
+
+  /** A space the core opened joins the rail; the active one stays. */
+  add(space: Space): void {
     // Another open of the same context may have added the space meanwhile.
     const all = this.#all ?? [];
-    if (!all.some((candidate) => candidate.id === space.id)) {
-      this.#all = [...all, space];
-      this.keys.set("space.count", this.list.length);
-    }
-    this.select(space.id);
-    return space;
+    if (all.some((candidate) => candidate.id === space.id)) return;
+    this.#all = [...all, space];
+    this.keys.set("space.count", this.list.length);
+    this.changes.emit();
   }
 
   state(id: string): SpaceState {

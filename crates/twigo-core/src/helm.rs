@@ -2,7 +2,7 @@
 //! followed through the hub by Helm's own label, as a list of one row a
 //! release, an open release's revisions, and two revisions compared.
 
-mod fetch;
+pub(crate) mod fetch;
 mod reads;
 mod release;
 mod releases;
@@ -19,11 +19,22 @@ use twigo_kinds::SECRETS;
 
 pub(crate) use release::{Discovery, Opened, ShownPage};
 use releases::Releases;
+pub(crate) use releases::{UNREADABLE, belongs};
 
 /// The seam of a list of releases, as `TWIGO_PANIC` names it.
 const ITEM: &str = "helm releases";
 /// What Helm lists its releases by (`List` in its Secrets driver).
-const OWNER: &str = "owner=helm";
+pub(crate) const OWNER: &str = "owner=helm";
+
+/// The Helm releases, as the window names them as a kind
+/// (`packages/protocol/src/helm.ts`).
+pub(crate) fn releases() -> Gvr {
+    Gvr {
+        group: "helm.sh".to_owned(),
+        version: "v1".to_owned(),
+        resource: "releases".to_owned(),
+    }
+}
 
 /// The metadata of the release Secrets of `namespaces` in `context`.
 fn secrets(context: String, namespaces: Vec<String>) -> Query {

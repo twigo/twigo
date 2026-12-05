@@ -85,6 +85,8 @@ export function startup(contexts: () => readonly Context[]): Replies {
     shell_environment_watch: { state: "resolved" },
     problems_watch: [],
     approvals_watch: null,
+    agents_watch: null,
+    mcp_clients: [],
     exec_review: { reviewed: true, plugins: [] },
     context_auth_watch: { state: "none" },
     access_review: ({ checks }) => checks.map(() => true),

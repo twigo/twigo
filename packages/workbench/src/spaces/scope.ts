@@ -1,5 +1,8 @@
 export const ALL_NAMESPACES = "All namespaces";
 
+/** A namespace's name is an RFC 1123 label. */
+export const NAMESPACE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+
 /** A scope as it is written wherever it is kept: sorted and with no name twice, so one set is one list URI. */
 export function scopeNames(names: readonly string[]): string[] {
   return [...new Set(names)].sort();

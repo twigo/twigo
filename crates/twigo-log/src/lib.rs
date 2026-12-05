@@ -36,7 +36,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "test-util")]
-pub use capture::{Captured, capture};
+pub use capture::{Captured, capture, capture_at};
 pub use facts::Facts;
 pub use panic::{install_hook, panic_location};
 pub use repeats::Repeats;
@@ -44,7 +44,7 @@ pub use rotating::{Failure, Limits, Rotating};
 pub use tracing::Level;
 use tracing::level_filters::LevelFilter;
 use tracing_log::AsLog;
-use tracing_subscriber::filter::{Directive, ParseError};
+use tracing_subscriber::filter::{Directive, ParseError, Targets};
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::reload;
@@ -164,8 +164,16 @@ fn facts_directive() -> Directive {
     "twigo_log::facts=info".parse().expect("a filter directive")
 }
 
-/// A registry with the filter behind a reload layer and a JSON-lines layer
-/// into `writer`.
+/// rmcp logs each request's arguments and each result at `debug` (its issue
+/// #1561), so its target passes only from `info` up, whatever the filter says.
+fn rmcp_cap() -> Targets {
+    Targets::new()
+        .with_default(LevelFilter::TRACE)
+        .with_target("rmcp", LevelFilter::INFO)
+}
+
+/// A registry with the filter behind a reload layer, the cap on rmcp's
+/// target, and a JSON-lines layer into `writer`.
 fn subscriber(
     writer: BoxMakeWriter,
     filter: EnvFilter,
@@ -178,7 +186,12 @@ fn subscriber(
         .with_span_list(false)
         .with_writer(writer);
     (
-        tracing::Dispatch::new(Registry::default().with(filter).with(lines)),
+        tracing::Dispatch::new(
+            Registry::default()
+                .with(filter)
+                .with(rmcp_cap())
+                .with(lines),
+        ),
         handle,
     )
 }

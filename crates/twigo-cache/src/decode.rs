@@ -55,7 +55,7 @@ pub enum DecodeError {
 /// its watch connections, each item stamped with the time the response
 /// `received` arrived.
 pub trait Decode: Send + 'static {
-    type Item;
+    type Item: Send;
 
     fn decode_list(
         &mut self,

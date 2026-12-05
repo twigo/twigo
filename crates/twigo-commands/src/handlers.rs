@@ -1,25 +1,28 @@
 //! The handler of every command. A watch binds its sink to a follower of
 //! the core's; the rest call the core, its page or the host.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use twigo_core::Window;
 use twigo_ipc::command::{
-    AccessReview, ApplyPreview, ApprovalAnswerSend, ApprovalsWatch, ClusterVersionGet,
+    AccessReview, AgentsWatch, ApplyPreview, ApprovalAnswerSend, ApprovalsWatch, ClusterVersionGet,
     CommandCancel, CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextSignIn,
     ContextSignInCancel, ContextsWatch, DiagnosticsLog, ExecReviewGet, ExecTrust, ForwardPortsGet,
     ForwardRemove, ForwardResume, ForwardStart, ForwardStop, ForwardsWatch, HelmCompare,
     HelmListSubscribe, HelmReleaseAck, HelmReleaseClose, HelmReleaseOpen, HelmReleaseSetView,
     KeyboardLayoutWatch, KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck, ListQueryOnce,
     ListSetView, ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet, LogReveal, LogsAck,
-    LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, NamespacesList,
-    ObjectAck, ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch,
-    ReportOpenIssue, ReportProblem, ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge,
-    ShellClose, ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen,
-    ShellSendInput, ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate,
-    UrlOpen,
+    LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss,
+    McpClientForget, McpClientMake, McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck,
+    ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue,
+    ReportProblem, ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge, ShellClose,
+    ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput,
+    ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen,
 };
-use twigo_ipc::{DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity};
+use twigo_ipc::{
+    DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
+};
 use twigo_log::Level;
 
 use crate::{Answer, Cx, Filter, Handler, Sink};
@@ -698,6 +701,21 @@ impl Handler for TerminalCreate {
     }
 }
 
+impl Handler for AgentsWatch {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        (): (),
+        mut sink: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        cx.core
+            .follow_agents(&window, move |event| sink.send(event));
+        Answer::Now(Ok(()))
+    }
+}
+
 impl Handler for KubeconfigOffersWatch {
     type Page = Arc<Window>;
 
@@ -739,5 +757,86 @@ impl Handler for ForwardsWatch {
         Answer::Now(Ok(cx
             .core
             .follow_forwards(&window, move |event| sink.send(event))))
+    }
+}
+
+impl Handler for McpClientsGet {
+    type Page = ();
+
+    fn run(cx: &Cx<'_>, (): (), (): (), _: Sink<Self::Message>) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move { core.mcp_clients().await })
+    }
+}
+
+impl Handler for McpClientMake {
+    type Page = ();
+
+    fn run(
+        cx: &Cx<'_>,
+        (): (),
+        request: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        Answer::Now(binary().and_then(|binary| {
+            let id = cx.core.mcp_client_make(&request.label)?;
+            let snippets = twigo_mcp::snippets(&binary, &id);
+            Ok(McpClientMade { id, snippets })
+        }))
+    }
+}
+
+/// The path an agent's launch command runs, read before a client is made so
+/// that none is made without it.
+fn binary() -> Result<String, IpcError> {
+    let unknown = || {
+        IpcError::new(
+            ErrorCode::McpBinaryUnknown,
+            "Twigo could not read where its own binary is, which an agent runs, so it made no client",
+        )
+    };
+    let exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|_| unknown())?;
+    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let appdir = std::env::var_os("APPDIR").and_then(|dir| std::fs::canonicalize(dir).ok());
+    twigo_mcp::launch_binary(&exe, appimage.as_deref(), appdir.as_deref())
+        .map_err(|moves| IpcError::new(ErrorCode::McpBinaryMoves, moves.to_string()))?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| unknown())
+}
+
+impl Handler for McpClientForget {
+    type Page = ();
+
+    fn run(cx: &Cx<'_>, (): (), client: String, _: Sink<Self::Message>) -> Answer<Self::Response> {
+        Answer::Now(cx.core.mcp_client_forget(&client))
+    }
+}
+
+impl Handler for McpGrantWithdraw {
+    type Page = ();
+
+    fn run(
+        cx: &Cx<'_>,
+        (): (),
+        request: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        Answer::Now(cx.core.mcp_grant_withdraw(request))
+    }
+}
+
+impl Handler for McpAskDismiss {
+    type Page = ();
+
+    fn run(
+        cx: &Cx<'_>,
+        (): (),
+        request: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        Answer::Now(cx.core.mcp_ask_dismiss(request))
     }
 }

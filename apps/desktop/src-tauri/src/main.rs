@@ -27,6 +27,14 @@ use twigo_log::{Facts, Log};
 #[cfg(any(debug_assertions, feature = "bench"))]
 const EXPLICIT_KUBECONFIG: &str = "TWIGO_KUBECONFIG";
 
+/// The explicit mode's MCP socket, which both the app's listener and the
+/// `twigo mcp` shim use in place of the user's own place for it. Debug and
+/// bench builds only, as `TWIGO_KUBECONFIG` is.
+#[cfg(any(debug_assertions, feature = "bench"))]
+const EXPLICIT_MCP_SOCKET: &str = "TWIGO_MCP_SOCKET";
+
+const MCP_USAGE: &str = "usage: twigo mcp --client <id>";
+
 /// The name of a duty or an item that panics each time it runs, for the check
 /// build that has the `inject` feature, as `TWIGO_KUBECONFIG` is for the
 /// kubeconfig.
@@ -40,12 +48,46 @@ struct App {
     table: Table,
 }
 
-/// The task of the core's duties, which the exit ends before the sessions.
-struct Duties(JoinHandle<()>);
+/// The tasks of the core's duties and of the MCP socket, if it is served,
+/// which the exit ends before the sessions.
+struct Duties {
+    core: JoinHandle<()>,
+    #[cfg(unix)]
+    mcp: Option<Mcp>,
+}
+
+/// The MCP socket's duty and the server it runs, whose connections the exit
+/// ends.
+#[cfg(unix)]
+struct Mcp {
+    server: Arc<twigo_mcp::Server>,
+    duty: JoinHandle<()>,
+}
 
 fn explicit_kubeconfig() -> Option<PathBuf> {
     #[cfg(any(debug_assertions, feature = "bench"))]
     if let Some(file) = std::env::var_os(EXPLICIT_KUBECONFIG).filter(|v| !v.is_empty()) {
+        return Some(file.into());
+    }
+    None
+}
+
+/// Starts the MCP server on its socket. Where the socket has no place, or
+/// cannot be served, the app goes on without it.
+#[cfg(unix)]
+fn serve_mcp(identifier: &str, core: &Arc<Core>) -> Option<Mcp> {
+    let (server, path) = twigo_mcp::server_for(identifier, explicit_mcp_socket(), core)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the duty of the MCP socket: `Server::run` supervises it, a panic starts it again and past the limit the log says no agent connects; the exit aborts it and ends its connections"
+    )]
+    let duty = tauri::async_runtime::spawn(Arc::clone(&server).run(path));
+    Some(Mcp { server, duty })
+}
+
+fn explicit_mcp_socket() -> Option<PathBuf> {
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    if let Some(file) = std::env::var_os(EXPLICIT_MCP_SOCKET).filter(|v| !v.is_empty()) {
         return Some(file.into());
     }
     None
@@ -81,6 +123,26 @@ fn main() {
         return;
     }
 
+    // The context names the app's identifier, which the MCP socket's place
+    // depends on. It comes before everything else Tauri needs: the shim of an
+    // agent starts no log, panic hook, single-instance lock, login shell,
+    // core or window, and nothing but the app's MCP frames goes to its stdout.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "joined at once by the macro's own code: a panic of the thread that makes the context ends the process with exit 101"
+    )]
+    let context = tauri::generate_context!();
+    if let [_, mode, rest @ ..] = &args[..]
+        && mode == twigo_mcp::MODE
+    {
+        std::process::exit(i32::from(twigo_mcp::run_shim(
+            rest,
+            &context.config().identifier,
+            explicit_mcp_socket(),
+            MCP_USAGE,
+        )));
+    }
+
     // After the `--dump-env` copy has returned, which never opens the log.
     twigo_log::install_hook(env!("CARGO_PKG_VERSION"));
     #[cfg(feature = "inject")]
@@ -108,11 +170,6 @@ fn main() {
     let builder = builder.plugin(bench::plugin());
     #[cfg(all(feature = "bench", target_os = "macos"))]
     let builder = builder.activate_ignoring_other_apps(false);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "joined at once by the macro's own code: a panic of the thread that makes the context ends the process with exit 101"
-    )]
-    let context = tauri::generate_context!();
     let app = builder
         .setup({
             let fatal = fatal.clone();
@@ -145,14 +202,19 @@ fn main() {
                 // at once finds the window to ask in.
                 main_window::build(app)?;
                 #[expect(clippy::disallowed_methods, reason = "the supervisor's own task: `Core::start` contains its first step and `Supervisor::run` takes the fatal path on its own panic; the exit aborts it")]
-                app.manage(Duties(tauri::async_runtime::spawn(core.start(
+                let duties = tauri::async_runtime::spawn(core.start(
                     explicit_kubeconfig(),
                     Some(twigo_netmon::Watch::start),
                     {
                         let fatal = fatal.clone();
                         move |why| fatal.run(&why.to_string())
                     },
-                ))));
+                ));
+                app.manage(Duties {
+                    core: duties,
+                    #[cfg(unix)]
+                    mcp: serve_mcp(&app.config().identifier, &core),
+                });
                 Ok(())
             }
         })
@@ -187,7 +249,13 @@ fn main() {
         // sends every change at once and this writes them.
         RunEvent::Exit => {
             fatal.ending();
-            app.state::<Duties>().0.abort();
+            let duties = app.state::<Duties>();
+            #[cfg(unix)]
+            if let Some(mcp) = &duties.mcp {
+                mcp.duty.abort();
+                tauri::async_runtime::block_on(mcp.server.end());
+            }
+            duties.core.abort();
             let state = app.state::<App>();
             // On its own, so that a poisoned lock here leaves the flush to
             // run, for the restart a fatal path asked for too.

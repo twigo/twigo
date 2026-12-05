@@ -5,8 +5,9 @@
 //! instances, which the kubelet reads as its own status says, the running
 //! instance or the previous one (`validateContainerLogStatus`, kubernetes
 //! v1.37.0), from its last `tailLines` lines, each one at or after
-//! `sinceTime` in the log's order (cri-client v0.37.0, `ReadLogs` and
-//! `logWriter.write`).
+//! `sinceTime` in the log's order, cut after `limitBytes` bytes (cri-client
+//! v0.37.0, `ReadLogs` and `logWriter.write`). The workloads of the pods'
+//! namespace come with them, and each read of a log is kept.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -20,7 +21,7 @@ use http_body_util::{BodyExt, Full, StreamBody};
 use serde_json::{Value, json};
 use tower::BoxError;
 use twigo_cache::hub::{Connect, ConnectError, Hub};
-use twigo_kube::client::{Budgets, Clients, Pipe};
+use twigo_kube::client::{Budgets, Clients, Gate, Options, Pipe};
 
 use crate::logs::view::rfc3339;
 
@@ -40,6 +41,7 @@ struct State {
     containers: BTreeMap<(String, String), Container>,
     /// Follows over a connection that died: open, and silent.
     stranded: Vec<Sender>,
+    reads: Vec<(String, BTreeMap<String, String>)>,
 }
 
 /// What the kubelet holds of a container.
@@ -91,6 +93,30 @@ impl Fake {
             })
         };
         (Hub::new(connect), clients)
+    }
+
+    pub fn clients_through(&self, gate: Gate) -> Clients {
+        let fake = self.clone();
+        let service = tower::service_fn(move |request: Request<kube::client::Body>| {
+            let fake = fake.clone();
+            async move { fake.respond(request).await }
+        });
+        let config = kube::Config::new(http::Uri::from_static("https://fake.invalid"));
+        Clients::piped(&config, gate, Options::default(), Pipe::new(service))
+            .expect("a config with no credential builds")
+    }
+
+    pub fn object(&self, group: &str, resource: &str, mut object: Value) {
+        object["metadata"]["namespace"] = json!(NAMESPACE);
+        self.pods.put(group, resource, Some(NAMESPACE), object);
+    }
+
+    pub fn reads(&self) -> Vec<(String, BTreeMap<String, String>)> {
+        self.state().reads.clone()
+    }
+
+    pub fn requests(&self, needle: &str) -> usize {
+        self.pods.count(needle)
     }
 
     /// Adds or replaces a pod.
@@ -217,7 +243,8 @@ impl Fake {
         let uri = request.uri().clone();
         let path: Vec<&str> = uri.path().trim_matches('/').split('/').collect();
         match path[..] {
-            ["api", "v1", "namespaces", NAMESPACE, "pods"] => {
+            ["api", "v1", "namespaces", NAMESPACE, "pods"]
+            | ["apis", _, _, "namespaces", NAMESPACE, _] => {
                 let response = self.pods.answer(request).await?;
                 Ok(response.map(|body| body.map_err(|never| match never {}).boxed_unsync()))
             }
@@ -248,6 +275,7 @@ impl State {
     }
 
     fn log(&mut self, pod: &str, query: &BTreeMap<String, String>) -> Response<Body> {
+        self.reads.push((pod.to_owned(), query.clone()));
         let param = |name: &str| query.get(name).map(String::as_str);
         let container = param("container").expect("a container");
         let since = param("sinceTime").map_or(i64::MIN, |since| {
@@ -296,11 +324,16 @@ impl State {
             let lines: usize = lines.parse().unwrap();
             instance.lines.len().saturating_sub(lines)
         });
-        let lines: Vec<Bytes> = instance.lines[start..]
+        let mut lines: Vec<Bytes> = instance.lines[start..]
             .iter()
             .filter(|(at, _)| *at >= since)
             .map(|(at, text)| Bytes::from(format!("{} {text}\n", rfc3339(*at))))
             .collect();
+        if let Some(limit) = param("limitBytes") {
+            let limit: usize = limit.parse().unwrap();
+            let all: Vec<u8> = lines.iter().flatten().copied().take(limit).collect();
+            lines = vec![Bytes::from(all)];
+        }
         let (sender, receiver) = mpsc::unbounded();
         let body = Response::new(StreamBody::new(receiver).boxed_unsync());
         let send = |line: &Bytes| {

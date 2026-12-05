@@ -449,6 +449,9 @@ importers:
       '@twigo/ui':
         specifier: workspace:*
         version: link:../ui
+      '@twigo/utils':
+        specifier: workspace:*
+        version: link:../utils
       allotment:
         specifier: ^1.20.6
         version: 1.20.6(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

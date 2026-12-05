@@ -1,29 +1,35 @@
-//! Read-only modes, authorization, approvals and the audit log
+//! Read-only modes, authorization, approvals, grants and the audit log
 //! (ARCHITECTURE 6.4): modes and the person's protection file that keeps
 //! their choices, the gate every client carries, the approval a proxied
-//! request carries through it, the friction a command asks for and the
-//! audit log.
+//! request carries through it, the friction a command asks for, the grants
+//! an MCP client reads under and the audit log.
 
 mod actor;
 mod approval;
 mod attributes;
 mod audit;
+mod cluster;
 mod connection;
 mod file;
 pub mod friction;
 mod gate;
+mod grants;
+mod hex;
 mod policy;
 mod private;
 mod protection;
 mod served;
 
-pub use actor::Actor;
+pub use actor::{Actor, ClientId};
 pub use approval::Approval;
 pub use attributes::Attributes;
-pub use audit::{Asked, Audit, Confirmed};
+pub use audit::{Asked, Audit, Confirmed, McpCall, McpOutcome, McpTarget};
+pub use cluster::ClusterDigest;
 pub use connection::Connection;
 pub use file::PolicyFile;
 pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked};
+pub use grants::{Client, Grant, GrantRefused, Grants, Uses};
+pub use hex::NotHex;
 pub use policy::{
     Beneath, Change, Ended, LASTING, Metadata, NotMade, Outlived, PlannedChange, Policy, Refused,
     StartOver, Steward, TypeLock, UNLOCK,

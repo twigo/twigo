@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "clients": {
+    "0123456789abcdef0123456789abcdef": {
+      "label": "Claude Code",
+      "made": "2026-12-04T09:00:00Z",
+      "contexts": {
+        "kind-dev": {
+          "cluster": "aa346b789d5c322a7ba6c0bb6b287078398e1e05302b213dcaf0ecacee50c571",
+          "namespaces": "all",
+          "logs": true,
+          "used": "2026-12-04T09:30:00Z"
+        },
+        "kind-stage": {
+          "cluster": "adf264996e16e75b06ab9d59e2e2de162755e7ecb0f16140805c7460bf27c062",
+          "namespaces": {
+            "only": [
+              "shop",
+              "web"
+            ]
+          },
+          "logs": false,
+          "used": null
+        }
+      }
+    },
+    "fedcba9876543210fedcba9876543210": {
+      "label": "Cursor",
+      "made": "2026-12-04T10:00:00Z",
+      "contexts": {}
+    }
+  }
+}

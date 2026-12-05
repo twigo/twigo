@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use glob::{MatchOptions, Pattern};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::error::Category;
 use twigo_ipc::{Mode, ModeSource};
 
@@ -205,6 +206,47 @@ impl PolicyFile {
             State::Unreadable(_) => true,
         }
     }
+}
+
+/// What the file at `path`, one Twigo keeps for the person, `file` in words,
+/// holds of `version`: none where it is missing, else why it cannot be read,
+/// in words that quote nothing of it.
+pub(crate) fn read_versioned<T: DeserializeOwned>(
+    path: &Path,
+    version: u32,
+    file: &str,
+) -> Result<Option<T>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => parse_versioned(&bytes, version, file).map(Some),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.kind().to_string()),
+    }
+}
+
+/// [`read_versioned`] of `bytes`: their version first, so that a file of
+/// another version says so rather than where its keys do not read.
+pub(crate) fn parse_versioned<T: DeserializeOwned>(
+    bytes: &[u8],
+    version: u32,
+    file: &str,
+) -> Result<T, String> {
+    #[derive(Deserialize)]
+    struct Version {
+        version: u32,
+    }
+    let unread = |error: serde_json::Error| unparsed(&error, file);
+    let Version { version: read } = serde_json::from_slice(bytes).map_err(unread)?;
+    if read != version {
+        return Err("it is of a version this Twigo does not know".to_owned());
+    }
+    serde_json::from_slice(bytes).map_err(unread)
+}
+
+/// How what Twigo says names a file it keeps at `path`: nothing for one it
+/// keeps nowhere.
+pub(crate) fn named(path: Option<&Path>) -> String {
+    path.map(|path| path.display().to_string())
+        .unwrap_or_default()
 }
 
 /// Where a file of Twigo's, `file` in words, does not parse, which says

@@ -59,6 +59,7 @@ test("an app page has an empty authority and no space", () => {
   });
   expect(parseAddress("twigo:///settings")?.kind).toBe("settings");
   expect(parseAddress("twigo:///keybindings")?.kind).toBe("keybindings");
+  expect(parseAddress("twigo:///agents")?.kind).toBe("agents");
 });
 
 test("a shared link names a cluster and a context hint beside its kind's rest, and has no space", () => {

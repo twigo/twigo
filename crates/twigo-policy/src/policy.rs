@@ -1,7 +1,7 @@
 //! Each context's mode and where it comes from (ARCHITECTURE 6.4), read
 //! anew for every request, so a change reaches clients already built.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -11,14 +11,16 @@ use serde::Serialize;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{
-    Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource,
+    Blocked, ContextAccess, Environment, Friction, Lock, LockSource, Mode, ModeSource, Namespaces,
 };
 
-use crate::audit::{By, Entry};
+use crate::audit::{By, Entry, GrantChange, Granted};
 use crate::friction::{self, Risk, Unmet};
+use crate::grants::{self, Client, GrantRefused, Grants, Uses};
 use crate::protection::{Kept, Unreadable};
 use crate::{
-    Actor, Approval, Attributes, Audit, Choices, Connection, Gate, PolicyFile, Protection, Served,
+    Actor, Approval, Attributes, Audit, Choices, ClientId, ClusterDigest, Connection, Gate,
+    PolicyFile, Protection, Served,
 };
 
 /// How long an unlock lasts.
@@ -260,6 +262,9 @@ pub struct Policy {
     changes: watch::Sender<u64>,
     audit: Audit,
     served: Served,
+    /// What the person granted each MCP client, under a lock of its own, so
+    /// that an agent's checks keep off everyone else's.
+    grants: Mutex<grants::Held>,
 }
 
 #[derive(Clone)]
@@ -350,9 +355,10 @@ impl Policy {
         file: PolicyFile,
         metadata: impl Fn(&str) -> Option<Metadata> + Send + Sync + 'static,
         protection: Protection,
+        grants: Grants,
         audit: Audit,
     ) -> (Arc<Self>, Steward) {
-        let policy = Self::assuming(file, metadata, protection, audit, None);
+        let policy = Self::assuming(file, metadata, protection, grants, audit, None);
         let steward = Steward {
             policy: Arc::clone(&policy),
         };
@@ -367,6 +373,7 @@ impl Policy {
             PolicyFile::default(),
             |_| Some(Metadata::default()),
             Protection::nowhere(),
+            Grants::nowhere(),
             Audit::off(),
             Some(Environment::Local),
         )
@@ -376,6 +383,7 @@ impl Policy {
         file: PolicyFile,
         metadata: impl Fn(&str) -> Option<Metadata> + Send + Sync + 'static,
         protection: Protection,
+        grants: Grants,
         audit: Audit,
         assumed: Option<Environment>,
     ) -> Arc<Self> {
@@ -398,6 +406,7 @@ impl Policy {
             changes: watch::Sender::new(0),
             audit,
             served: Served::default(),
+            grants: Mutex::new(grants.open()),
         })
     }
 
@@ -551,7 +560,9 @@ impl Policy {
         }
     }
 
-    /// Whether `attributes` may leave the process, with no approval.
+    /// Whether `attributes` may leave the process, with no approval. It
+    /// knows no cluster, so it passes no read of an MCP client, which only
+    /// a grant on the cluster its clients reach lets through.
     pub fn authorize(
         &self,
         context: &str,
@@ -559,7 +570,7 @@ impl Policy {
         actor: Actor,
     ) -> Result<(), Box<Blocked>> {
         let access = self.access(context);
-        self.decide(context, access, attributes, actor, || false)
+        self.decide(context, access, attributes, actor, None, || false)
             .map(|_| ())
     }
 
@@ -574,7 +585,7 @@ impl Policy {
         actor: Actor,
     ) -> Option<Box<Blocked>> {
         let access = self.access(context);
-        let decided = self.decide(context, access, attributes, actor, || true);
+        let decided = self.decide(context, access, attributes, actor, None, || true);
         decided.err()
     }
 
@@ -607,15 +618,16 @@ impl Policy {
         }
     }
 
-    /// [`Policy::authorize`], for clients built for `connection`, of a
-    /// request that `approvals` cover: once the context's name means
-    /// something else, they still reach the old cluster until their owner
-    /// re-opens, and neither the new one's mode nor the policy file's holds
-    /// for it. Says the mode it let the request through in.
+    /// [`Policy::authorize`], for clients built for `connection` that reach
+    /// `cluster`, of a request that `approvals` cover: once the context's
+    /// name means something else, they still reach the old cluster until
+    /// their owner re-opens, and neither the new one's mode nor the policy
+    /// file's holds for it. Says the mode it let the request through in.
     pub(crate) fn authorize_built<'a>(
         &self,
         context: &str,
         connection: Option<Connection>,
+        cluster: Option<ClusterDigest>,
         attributes: &Attributes,
         actor: Actor,
         approvals: impl Iterator<Item = &'a Approval> + Clone,
@@ -632,7 +644,39 @@ impl Policy {
                 .clone()
                 .any(|approval| approval.covers(context, attributes, now))
         };
-        self.decide(context, access, attributes, actor, approved)
+        self.decide(context, access, attributes, actor, cluster, approved)
+    }
+
+    /// Every MCP client and its grants; [`GrantRefused::Unreadable`] where
+    /// the grants' file could not be read as the app started, which holds
+    /// none.
+    pub fn clients(&self) -> Result<BTreeMap<ClientId, Client>, GrantRefused> {
+        self.grants().clients()
+    }
+
+    /// Ticks at every change of what [`Policy::clients`] answers: a client
+    /// made or forgotten, a grant given or withdrawn, or a grant's last use.
+    pub fn grant_changes(&self) -> watch::Receiver<u64> {
+        self.grants().changes()
+    }
+
+    /// The MCP client `client` and its grants, none where Twigo made no such
+    /// client; [`GrantRefused::Unreadable`] as [`Policy::clients`] says.
+    pub fn client(&self, client: ClientId) -> Result<Option<Client>, GrantRefused> {
+        self.grants().client(client)
+    }
+
+    /// Notes that `client`'s grant on `context` let a request out now,
+    /// which [`Policy::uses`] writes.
+    pub(crate) fn used(&self, client: ClientId, context: &str) {
+        self.grants().used(client, context, Timestamp::now());
+    }
+
+    /// The grants' last uses that the file does not hold yet, which the core
+    /// writes on the blocking pool as [`Policy::grant_changes`] ticks, so that
+    /// no decision waits for the write: none where there are none.
+    pub fn uses(&self) -> Option<Uses> {
+        self.grants().uses()
     }
 
     /// Whether the admin's policy file has `context`'s terminals go through
@@ -653,12 +697,15 @@ impl Policy {
         (self.metadata)(context).map(|metadata| metadata.revision)
     }
 
+    /// What `actor` may send on `context`, of clients that reach `cluster`,
+    /// none where that is not known.
     fn decide(
         &self,
         context: &str,
         access: ContextAccess,
         attributes: &Attributes,
         actor: Actor,
+        cluster: Option<ClusterDigest>,
         approved: impl Fn() -> bool,
     ) -> Result<Mode, Box<Blocked>> {
         let decided = actor.decide(
@@ -667,6 +714,7 @@ impl Policy {
             access.source == ModeSource::Unmarked,
             self.file.allow_port_forward(),
             approved,
+            |client| self.grants().covers(client, context, cluster, attributes),
         );
         decided.map(|()| access.mode).map_err(|reason| {
             Box::new(Blocked {
@@ -953,12 +1001,17 @@ impl Policy {
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().expect("policy lock")
     }
+
+    fn grants(&self) -> MutexGuard<'_, grants::Held> {
+        self.grants.lock().expect("grants lock")
+    }
 }
 
 /// What changes the policy as a person would and approves a process's
 /// request: [`Policy::new`] hands out one with the policy, which the core
 /// keeps, so nothing else changes a context's protection, starts over, marks
-/// a context or mints an approval.
+/// a context, mints an approval, or makes an MCP client or changes its
+/// grants.
 pub struct Steward {
     policy: Arc<Policy>,
 }
@@ -995,6 +1048,14 @@ impl Steward {
             .map(|write| Approval::once(context, write))
             .collect();
         gate.approving(approvals)
+    }
+
+    /// `gate`, an MCP client's, for the clients the core makes `read` of
+    /// Secrets with for the client, whose values the core masks before the
+    /// client sees them: it lets that `get` or `list` through as a read the
+    /// client's grant covers, and no other read of Secrets.
+    pub fn masked(&self, gate: &Gate, read: &Attributes) -> Gate {
+        gate.approving(vec![Approval::masked(gate.context(), read)])
     }
 
     /// The lasting approval a person may give from `from` on to a terminal's
@@ -1108,6 +1169,87 @@ impl Steward {
             friction: &planned.friction,
         });
         Ok(())
+    }
+
+    /// Makes an MCP client the person named `label`, with an id of its own
+    /// that its launch command carries, once the grants' file holds it. The
+    /// audit log records it.
+    pub fn make_client(&self, label: &str) -> Result<ClientId, GrantRefused> {
+        let client = self.policy.grants().make(label, Timestamp::now())?;
+        self.policy.audit.record(&Entry::Grant {
+            client,
+            label,
+            change: GrantChange::ClientMade,
+        });
+        Ok(client)
+    }
+
+    /// Gives `client` a grant on `context`, in place of one it had there,
+    /// once the grants' file holds it: it reads `namespaces`, and their
+    /// pods' logs where `logs` says, while the context's clients reach
+    /// `cluster`, the digest of what they reach now. The audit log records
+    /// it.
+    pub fn give(
+        &self,
+        client: ClientId,
+        context: &str,
+        cluster: ClusterDigest,
+        namespaces: Namespaces,
+        logs: bool,
+    ) -> Result<(), GrantRefused> {
+        let given = self
+            .policy
+            .grants()
+            .give(client, context, cluster, namespaces, logs);
+        let (label, grant) = given?;
+        self.policy.audit.record(&Entry::Grant {
+            client,
+            label: &label,
+            change: GrantChange::Given(Granted::of(context, &grant)),
+        });
+        Ok(())
+    }
+
+    /// Withdraws `client`'s grant on `context` at once, whatever the save of
+    /// the grants' file does: [`GrantRefused::Unsaved`] says that the file
+    /// still names it, so it may come back when Twigo starts again. The
+    /// audit log records it.
+    pub fn withdraw(&self, client: ClientId, context: &str) -> Result<(), GrantRefused> {
+        let mut grants = self.policy.grants();
+        let Some((label, grant)) = grants.withdraw(client, context) else {
+            return Ok(());
+        };
+        let saved = grants.save_held();
+        drop(grants);
+        self.policy.audit.record(&Entry::Grant {
+            client,
+            label: &label,
+            change: GrantChange::Withdrawn(Granted::of(context, &grant)),
+        });
+        saved
+    }
+
+    /// Forgets `client` at once, its grants with it, whatever the save does,
+    /// as [`Steward::withdraw`] withdraws one. The audit log records it with
+    /// the grants that went.
+    pub fn forget_client(&self, client: ClientId) -> Result<(), GrantRefused> {
+        let mut grants = self.policy.grants();
+        let Some(forgotten) = grants.forget(client) else {
+            return Ok(());
+        };
+        let saved = grants.save_held();
+        drop(grants);
+        let went = forgotten
+            .contexts
+            .iter()
+            .map(|(context, grant)| Granted::of(context, grant))
+            .collect();
+        self.policy.audit.record(&Entry::Grant {
+            client,
+            label: &forgotten.label,
+            change: GrantChange::ClientForgotten { grants: went },
+        });
+        saved
     }
 }
 

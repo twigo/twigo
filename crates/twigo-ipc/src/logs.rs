@@ -3,6 +3,7 @@
 //! time order, then filters, searches and windows them; its batches come
 //! with flow control, as a list's do (3.5).
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -78,7 +79,7 @@ pub struct LogView {
     pub range: Option<TimeRange>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum LevelFilter {
     All,
@@ -258,7 +259,7 @@ pub enum LogEntry {
     Dropped { id: u64, count: u64 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Level {
     Trace,

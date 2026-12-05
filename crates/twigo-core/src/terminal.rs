@@ -32,8 +32,8 @@ use crate::proxy::ProxyProcess;
 use crate::windows::{Follows, WindowId};
 use crate::{Core, Window};
 use directory::Directory;
-pub(crate) use offers::Offers;
 use offers::Source;
+pub(crate) use offers::{Offers, joined};
 use watcher::Watcher;
 
 /// A session of the shells' table: a shell in a pod, or a terminal here.

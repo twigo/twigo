@@ -47,6 +47,15 @@ impl IpcError {
         )
     }
 
+    /// What every call of an MCP client gets that the grants' file does not
+    /// hold.
+    pub fn mcp_not_connected() -> Self {
+        Self::new(
+            ErrorCode::McpNotConnected,
+            "this agent is not connected to Twigo; connect it with Connect an Agent… on Twigo's Agents page",
+        )
+    }
+
     pub fn with_server(mut self, server: ServerStatus) -> Self {
         self.server = Some(server);
         self
@@ -169,6 +178,9 @@ error_codes! {
     CredentialsOidcConfig = "credentials.oidc-config", InvalidInput;
     CredentialsOidcRefresh = "credentials.oidc-refresh", Unauthorized;
     CredentialsUnusable = "credentials.unusable", Unauthorized;
+    /// The context's plugin keeps no credential and may ask the person to
+    /// sign in, which an agent's request never waits for.
+    CredentialsSignInNeeded = "credentials.sign-in-needed", Unauthorized;
 
     // The kubeconfig files.
     KubeconfigUnreadable = "kubeconfig.unreadable", InvalidInput;
@@ -208,6 +220,21 @@ error_codes! {
     /// The person's protection file that cannot be read could not be moved
     /// aside, so Twigo did not start over.
     ProtectionUnmoved = "protection.unmoved", Internal;
+    /// The MCP clients' grants file cannot be read, so no agent reads
+    /// through Twigo and no client or grant is made.
+    GrantsUnreadable = "grants.unreadable", Permissions;
+    /// A client or a grant could not be saved: one made or given was not,
+    /// and one forgotten or withdrawn ended now but may come back at the
+    /// next start.
+    GrantsUnsaved = "grants.unsaved", Internal;
+    GrantsNoClient = "grants.no-client", NotFound;
+    /// Twigo cannot name its own binary, which an agent's launch command
+    /// runs, so it made no client.
+    McpBinaryUnknown = "mcp.binary-unknown", Internal;
+    /// Twigo runs from a place that is gone once it quits, a disk image or
+    /// the copy macOS runs a downloaded app from, so an agent's launch
+    /// command could not start it, and no client was made.
+    McpBinaryMoves = "mcp.binary-moves", Unavailable;
 
     // What the server or the cluster answered that Twigo cannot use.
     AnswerUndecodable = "answer.undecodable", Internal;
@@ -345,4 +372,21 @@ error_codes! {
     LinkOpenFailed = "link.open-failed", Internal;
     KeyboardUnavailable = "keyboard.unavailable", Unavailable;
     KeyboardNotFound = "keyboard.not-found", NotFound;
+
+    /// An MCP client that the grants' file does not hold: forgotten, never
+    /// made, or a file that could not be read.
+    McpNotConnected = "mcp.not-connected", Permissions;
+    /// An MCP client's arguments contradict themselves or what they name.
+    McpInvalidArgument = "mcp.invalid-argument", InvalidInput;
+    /// One object that an MCP client's read returned is over the size cap of
+    /// a result, which only fewer of its fields make smaller.
+    McpTooLarge = "mcp.too-large", InvalidInput;
+    /// An MCP client made more calls than Twigo answers in the time.
+    McpRateLimited = "mcp.rate-limited", Unavailable;
+    /// A call that reached `twigo mcp` while no Twigo served the socket.
+    McpNotRunning = "mcp.not-running", Unavailable;
+    /// A kind's name that nothing the context serves answers to.
+    KindUnknown = "kind.unknown", NotFound;
+    /// A kind's name that more than one group serves, none of them the core.
+    KindAmbiguous = "kind.ambiguous", InvalidInput;
 }

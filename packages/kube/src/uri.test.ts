@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { HELM_RELEASES } from "@twigo/protocol";
+import { HELM_RELEASES, type Opening } from "@twigo/protocol";
 import {
   formatAddress,
   PAGES,
@@ -29,6 +29,7 @@ import {
   readAddress,
   terminalUri,
   manifestUri,
+  openedUri,
 } from "./uri";
 
 const PODS = { group: "", version: "v1", resource: "pods" };
@@ -338,6 +339,27 @@ test.each(tabled)("the shared cases: $name writes from its fields", (each) => {
   if (!row) throw new Error(`no row for ${each.kind}`);
   const rest = row.format(each.fields as never);
   expect(formatAddress(addressOf(each, rest))).toBe(each.address);
+});
+
+const OPENED = ["object", "list", "logs", "helm", "helm-list"];
+
+const opened = tabled.filter(
+  ({ kind, shared, space }) =>
+    space !== null && shared === undefined && OPENED.includes(kind),
+);
+
+test.each(opened)(
+  "the shared cases: $name is written as what an agent opens",
+  (each) => {
+    const opening = { kind: each.kind, ...each.fields } as Opening;
+    expect(openedUri(each.space ?? "", opening)).toBe(each.address);
+  },
+);
+
+test("every kind an agent opens has a case", () => {
+  expect([...new Set(opened.map(({ kind }) => kind))].sort()).toEqual(
+    [...OPENED].sort(),
+  );
 });
 
 test.each(pages)("the shared cases: $name is the workbench's own", (each) => {

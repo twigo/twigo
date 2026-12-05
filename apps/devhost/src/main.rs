@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use twigo_commands::Table;
 use twigo_core::Core;
-use twigo_devhost::{Config, Downloads, plant, serve};
+use twigo_devhost::{Config, Downloads, IDENTIFIER, mcp_socket, plant, serve};
 use twigo_keyboard::LayoutWatch;
 use twigo_log::{Facts, Log};
 
@@ -27,13 +27,17 @@ use twigo_log::{Facts, Log};
 #[cfg(feature = "inject")]
 const INJECTED_PANIC: &str = "TWIGO_PANIC";
 
+/// The usage line of the `mcp` mode, which the snippets the host gives run.
+#[cfg(unix)]
+const MCP_USAGE: &str = "usage: twigo-devhost mcp --client <id>";
+
 /// How long the exit waits for the runtime's tasks before it removes their
 /// directory.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
     // Before anything else: the login shell's probe runs this binary again,
-    // and that copy never opens the log.
+    // and that copy never opens the log, nor does the shim of an agent.
     #[cfg(unix)]
     {
         let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
@@ -47,6 +51,16 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             };
+        }
+        if let [_, mode, rest @ ..] = &args[..]
+            && mode == twigo_mcp::MODE
+        {
+            return ExitCode::from(twigo_mcp::run_shim(
+                rest,
+                IDENTIFIER,
+                mcp_socket(|name| std::env::var_os(name)),
+                MCP_USAGE,
+            ));
         }
     }
 
@@ -160,6 +174,14 @@ async fn run(config: Config, data: &Path, stop: CancellationToken) -> ExitCode {
             }
         },
     ));
+    #[cfg(unix)]
+    let agents = twigo_mcp::server_for(IDENTIFIER, config.mcp.clone(), &core).map(|(server, path)| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the duty of the MCP socket: `Server::run` supervises it, a panic starts it again and past the limit the log says no agent connects; the exit aborts it"
+        )]
+        tokio::spawn(server.run(path))
+    });
     let serving = twigo_panic::contain(
         "development host",
         serve(listener, config.gate(port), windows, table, move |why| {
@@ -178,6 +200,10 @@ async fn run(config: Config, data: &Path, stop: CancellationToken) -> ExitCode {
         }
     };
     duties.abort();
+    #[cfg(unix)]
+    if let Some(agents) = agents {
+        agents.abort();
+    }
     if catch_unwind(AssertUnwindSafe(|| core.shutdown())).is_err() {
         tracing::error!("could not end the sessions on exit, which panicked");
     }

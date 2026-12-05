@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex};
 
 use kube::Config;
 use kube::config::{KubeConfigOptions, KubeconfigError};
-use twigo_kube::client::{self, Clients, Gate, Options, ProxyEnv, ProxyError, proxy_for};
+use twigo_kube::client::{self, Clients, Cluster, Gate, Options, ProxyEnv, ProxyError, proxy_for};
 use twigo_kube::credentials::Provider;
 use twigo_kube::kubeconfig::{self, Fingerprint};
+use twigo_policy::ClusterDigest;
 
 #[derive(Default)]
 pub struct Connections {
@@ -100,11 +101,7 @@ impl Connections {
         if let Some(clients) = slot.current(context, env) {
             return Ok((clients, false));
         }
-        let options = KubeConfigOptions {
-            context: Some(context.name.clone()),
-            ..KubeConfigOptions::default()
-        };
-        let config = Config::from_custom_kubeconfig(context.entries.kubeconfig(), &options).await?;
+        let config = config(context).await?;
         let proxy = proxy_for(&config.cluster_url, context.entries.proxy_url(), env)?;
         let options = Options {
             proxy,
@@ -118,6 +115,41 @@ impl Connections {
         }
         let clients = Arc::new(Clients::new(&config, gate, options)?);
         Ok(self.keep_built(context, env, &slot, clients))
+    }
+
+    /// The context's clients, where they were built from what it and `env`
+    /// are now; none until then, as this builds none.
+    pub fn current(&self, context: &kubeconfig::Context, env: &ProxyEnv) -> Option<Arc<Clients>> {
+        let contexts = self.contexts.lock().expect("connections lock");
+        contexts.get(&context.name)?.current(context, env)
+    }
+
+    /// The cluster each of `contexts` reaches, by name: the digest of its
+    /// clients where they were built from what it and `env` are now, else
+    /// [`reached`]'s, read for all of them at once.
+    pub(crate) async fn reached<'a>(
+        &self,
+        contexts: impl IntoIterator<Item = &'a kubeconfig::Context>,
+        env: Option<&ProxyEnv>,
+    ) -> HashMap<String, Option<ClusterDigest>> {
+        let read = contexts.into_iter().map(|context| {
+            let built = env.and_then(|env| self.current(context, env));
+            let (name, context) = (context.name.clone(), context.clone());
+            async move {
+                let cluster = match built {
+                    Some(clients) => Some(clients.cluster().digest()),
+                    // kube 5.2.0 reads the certificate files of the entries
+                    // with std::fs and awaits nothing, so each context's are
+                    // read on a thread of the blocking pool.
+                    None => {
+                        let read = move || futures::executor::block_on(reached(&context));
+                        twigo_panic::blocking(read).await
+                    }
+                };
+                (name, cluster)
+            }
+        });
+        futures::future::join_all(read).await.into_iter().collect()
     }
 
     /// Builds every context's clients by `serving`, once.
@@ -292,6 +324,23 @@ impl Connections {
             })
             .collect()
     }
+}
+
+/// What the context's clients are built from, read from its kubeconfig
+/// entries without connecting or running a plugin.
+async fn config(context: &kubeconfig::Context) -> Result<Config, KubeconfigError> {
+    let options = KubeConfigOptions {
+        context: Some(context.name.clone()),
+        ..KubeConfigOptions::default()
+    };
+    Config::from_custom_kubeconfig(context.entries.kubeconfig(), &options).await
+}
+
+/// The cluster the context's clients reach, as [`config`] reads it; none
+/// where its entries cannot be read.
+async fn reached(context: &kubeconfig::Context) -> Option<ClusterDigest> {
+    let config = config(context).await.ok()?;
+    Some(Cluster::of(&config).digest())
 }
 
 #[cfg(test)]

@@ -188,6 +188,27 @@
       "expect": { "kind": "confirm" }
     },
     {
+      "name": "a grant in read-write local",
+      "risk": { "kind": "grant" },
+      "context": "kind-a",
+      "access": { "mode": "read-write", "environment": "local" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "a grant in read-only production",
+      "risk": { "kind": "grant" },
+      "context": "kind-a",
+      "access": { "mode": "read-only", "environment": "production" },
+      "expect": { "kind": "confirm" }
+    },
+    {
+      "name": "a grant on an unmarked context",
+      "risk": { "kind": "grant" },
+      "context": "kind-a",
+      "access": { "mode": "guarded", "source": "unmarked" },
+      "expect": { "kind": "confirm" }
+    },
+    {
       "name": "a change of protection from read-only to read-write",
       "risk": {
         "kind": "protection",

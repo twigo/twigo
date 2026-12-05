@@ -1,5 +1,6 @@
 //! The protocol between the Rust core and the webview. `packages/protocol`
-//! gets its TypeScript types from these, through [`typescript`].
+//! gets its TypeScript types from these, through [`typescript`]. [`mcp`]
+//! holds what the core answers the MCP server with.
 
 mod access;
 mod action;
@@ -13,10 +14,12 @@ mod discovery;
 mod environment;
 mod error;
 mod forward;
+mod grants;
 mod helm;
 mod keyboard;
 mod list;
 mod logs;
+pub mod mcp;
 mod object;
 mod page;
 mod report;
@@ -51,6 +54,10 @@ pub use error::{ErrorCode, ErrorKind, IpcError, ServerCause, ServerStatus};
 pub use forward::{
     BusyWhy, Forward, ForwardEvent, ForwardId, ForwardPort, ForwardPorts, ForwardStarted,
     ForwardState, ForwardTarget, ResumeForward, StartForward,
+};
+pub use grants::{
+    AgentEvent, GrantHolds, ListFilters, MakeMcpClient, McpClient, McpClientContext, McpClientMade,
+    McpGrant, McpSnippet, Namespaces, Opening, SnippetPlace,
 };
 pub use helm::{
     CompareRevisions, ComparedPart, ComparedRevisions, HelmPart, ManifestSecret, OpenRelease,

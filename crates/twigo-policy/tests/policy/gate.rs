@@ -10,10 +10,10 @@ use http::header::{ACCEPT, UPGRADE};
 use http::{Method, Request};
 use jiff::{SignedDuration, Timestamp};
 use tower::{ServiceBuilder, ServiceExt};
-use twigo_ipc::{BlockReason, Mode, RequestClass};
+use twigo_ipc::{BlockReason, Mode, Namespaces, RequestClass};
 use twigo_policy::{
-    Actor, Approval, Attributes, Audit, Connection, Gate, Metadata, Policy, PolicyFile, Protection,
-    Server, Steward,
+    Actor, Approval, Attributes, Audit, ClientId, ClusterDigest, Connection, Gate, Grants,
+    Metadata, Policy, PolicyFile, Protection, Server, Steward,
 };
 
 const PODS: &str = "/api/v1/namespaces/a/pods";
@@ -25,7 +25,7 @@ const TABLE: &str = "application/json;as=Table;g=meta.k8s.io;v=v1";
 const METADATA: &str = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Answer {
+pub(crate) enum Answer {
     Pass,
     Block,
 }
@@ -916,6 +916,7 @@ fn unmarked() -> std::sync::Arc<Policy> {
         PolicyFile::default(),
         |_| Some(Metadata::default()),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     )
     .0
@@ -934,7 +935,10 @@ fn every_row_has_its_class_and_each_mode_its_answer() {
     }
 }
 
-async fn through(gate: &Gate, request: Request<()>) -> (Answer, usize, Option<BlockReason>) {
+pub(crate) async fn through(
+    gate: &Gate,
+    request: Request<()>,
+) -> (Answer, usize, Option<BlockReason>) {
     let reached = Arc::new(Mutex::new(0));
     let server = {
         let reached = Arc::clone(&reached);
@@ -1031,6 +1035,7 @@ fn a_read_only_context_lets_a_port_forward_through_unless_the_file_says_no() {
         PolicyFile::read(&file),
         |_| Some(Metadata::default()),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     let forward = Attributes::action("create", "pods", Some("portforward"), Some("a"), Some("p"));
@@ -1220,6 +1225,624 @@ fn a_request_is_read_as_the_api_server_reads_it() {
         read(Method::GET, "/apis/apps/v1"),
         ("get".to_owned(), None, None, None, None)
     );
+}
+
+const CLIENT: &str = "0123456789abcdef0123456789abcdef";
+
+fn client() -> ClientId {
+    CLIENT.parse().unwrap()
+}
+
+#[tokio::test]
+async fn an_mcp_client_with_no_grant_sends_nothing_in_any_mode_whatever_approves_it() {
+    for row in table() {
+        let reason = match row.class {
+            RequestClass::Read | RequestClass::DryRun => BlockReason::NoGrant,
+            _ => BlockReason::Agent,
+        };
+        for column in COLUMNS {
+            let policy = column.policy();
+            let steward = Steward::of(&policy);
+            let mcp = policy.gate("c", Actor::Mcp(client()));
+            if let (Some(server), Some((group, version))) =
+                (row.served, Attributes::dry_run_group(&request(&row)))
+            {
+                mcp.keep(&group, &version, server);
+            }
+            let attributes = mcp.attributes(&request(&row));
+            assert_eq!(attributes.class, row.class, "{} in {column:?}", row.what);
+            let lasting = steward.lasting("c", false, false, Timestamp::now());
+            for (gate, approval, named) in [
+                (mcp.clone(), None, "alone"),
+                (
+                    steward.planned(&mcp, std::slice::from_ref(&attributes)),
+                    None,
+                    "in a plan that lists it",
+                ),
+                (
+                    mcp.clone(),
+                    Some(steward.once("c", &attributes)),
+                    "with its approval",
+                ),
+                (mcp.clone(), lasting, "with a lasting approval"),
+            ] {
+                let mut sent = request(&row);
+                if let Some(approval) = approval {
+                    sent.extensions_mut().insert(approval);
+                }
+                let got = through(&gate, sent).await;
+                let what = format!("{} {named} in {column:?}", row.what);
+                assert_eq!(got, (Block, 0, Some(reason)), "{what}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let (policy, _) = Policy::new(
+        PolicyFile::default(),
+        |_| Some(Metadata::default()),
+        Protection::default(),
+        Grants::default(),
+        Audit::open(&path),
+    );
+    policy.set_mode("c", Some(Mode::ReadWrite)).unwrap();
+    let cluster = ClusterDigest::of("https://127.0.0.1:6443 trusting a CA");
+    let steward = Steward::of(&policy);
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(
+            mine,
+            "c",
+            cluster,
+            Namespaces::Only(["b".to_owned()].into()),
+            false,
+        )
+        .unwrap();
+    let mcp = policy.gate("c", Actor::Mcp(mine)).reaching(cluster);
+    for (method, uri, answer) in [
+        (Method::GET, "/api/v1/namespaces/b/pods", Pass),
+        (Method::GET, PODS, Block),
+        (
+            Method::POST,
+            "/api/v1/namespaces/a/configmaps?dryRun=All",
+            Block,
+        ),
+        (Method::POST, "/api/v1/namespaces/a/configmaps", Block),
+    ] {
+        let sent = Request::builder().method(method).uri(uri).body(()).unwrap();
+        assert_eq!(through(&mcp, sent).await.0, answer, "{uri}");
+    }
+
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
+            line.as_object_mut().unwrap().remove("at");
+            line
+        })
+        .filter(|line| line["event"] == "request")
+        .collect();
+    let line = |verb: &str, target: &str, class: &str, blocked: &str| {
+        serde_json::json!({
+            "event": "request", "context": "c", "actor": "mcp", "client": mine,
+            "verb": verb, "target": target, "class": class,
+            "mode": "read-write", "blocked": blocked,
+        })
+    };
+    assert_eq!(
+        lines,
+        [
+            line("list", "pods in a", "read", "noGrant"),
+            line("create", "configmaps in a", "dryRun", "noGrant"),
+            line("create", "configmaps in a", "write", "agent"),
+        ]
+    );
+}
+
+/// The grants on `c` that an MCP client's rows are read under, in the order
+/// of [`McpRow::answers`]: their namespaces and whether they read logs.
+fn grants() -> [(&'static str, Namespaces, bool); 3] {
+    let only_a = Namespaces::Only(["a".to_owned()].into());
+    [
+        ("all namespaces, with logs", Namespaces::All, true),
+        ("namespace a, with logs", only_a.clone(), true),
+        ("namespace a, without logs", only_a, false),
+    ]
+}
+
+const EVERY_GRANT: [Answer; 3] = [Pass; 3];
+const NO_GRANT: [Answer; 3] = [Block; 3];
+const ALL_NAMESPACES: [Answer; 3] = [Pass, Block, Block];
+const LOGS: [Answer; 3] = [Pass, Pass, Block];
+
+/// A request of an MCP client's clients, and what each of [`grants`] lets
+/// through in every mode.
+struct McpRow {
+    what: &'static str,
+    method: Method,
+    uri: &'static str,
+    accept: Option<&'static str>,
+    class: RequestClass,
+    answers: [Answer; 3],
+}
+
+fn mcp_row(
+    what: &'static str,
+    method: Method,
+    uri: &'static str,
+    class: RequestClass,
+    answers: [Answer; 3],
+) -> McpRow {
+    McpRow {
+        what,
+        method,
+        uri,
+        accept: None,
+        class,
+        answers,
+    }
+}
+
+impl McpRow {
+    fn request(&self) -> Request<()> {
+        let request = Request::builder().method(self.method.clone()).uri(self.uri);
+        let request = match self.accept {
+            Some(accept) => request.header(ACCEPT, accept),
+            None => request,
+        };
+        request.body(()).unwrap()
+    }
+}
+
+fn mcp_table() -> Vec<McpRow> {
+    use RequestClass::{DryRun, Exec, Forward, Read, SecretRead, Write};
+    let get = Method::GET;
+    let post = Method::POST;
+    let patch = Method::PATCH;
+    let accepting = |accept, row: McpRow| McpRow {
+        accept: Some(accept),
+        ..row
+    };
+    vec![
+        mcp_row("get", get.clone(), POD, Read, EVERY_GRANT),
+        mcp_row("list", get.clone(), PODS, Read, EVERY_GRANT),
+        mcp_row(
+            "watch",
+            get.clone(),
+            "/api/v1/namespaces/a/pods?watch=true",
+            Read,
+            EVERY_GRANT,
+        ),
+        accepting(
+            TABLE,
+            mcp_row("a table", get.clone(), PODS, Read, EVERY_GRANT),
+        ),
+        mcp_row(
+            "list in another namespace",
+            get.clone(),
+            "/api/v1/namespaces/b/pods",
+            Read,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "get in another namespace",
+            get.clone(),
+            "/apis/apps/v1/namespaces/b/deployments/d",
+            Read,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "list across namespaces",
+            get.clone(),
+            "/api/v1/pods",
+            Read,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "a node",
+            get.clone(),
+            "/api/v1/nodes/n",
+            Read,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "the namespaces",
+            get.clone(),
+            "/api/v1/namespaces",
+            Read,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "a granted namespace",
+            get.clone(),
+            "/api/v1/namespaces/a",
+            Read,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "another namespace",
+            get.clone(),
+            "/api/v1/namespaces/b",
+            Read,
+            ALL_NAMESPACES,
+        ),
+        mcp_row("discovery", get.clone(), "/apis", Read, EVERY_GRANT),
+        mcp_row("the core group", get.clone(), "/api", Read, EVERY_GRANT),
+        mcp_row("its versions", get.clone(), "/api/v1", Read, EVERY_GRANT),
+        mcp_row("a group", get.clone(), "/apis/apps", Read, EVERY_GRANT),
+        mcp_row(
+            "a group version",
+            get.clone(),
+            "/apis/apps/v1",
+            Read,
+            EVERY_GRANT,
+        ),
+        mcp_row("the version", get.clone(), "/version", Read, EVERY_GRANT),
+        mcp_row("openapi v2", get.clone(), "/openapi/v2", Read, EVERY_GRANT),
+        mcp_row(
+            "the openapi index",
+            get.clone(),
+            "/openapi/v3",
+            Read,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "an openapi document by its hash",
+            get.clone(),
+            "/openapi/v3/apis/apps/v1?hash=0A1B",
+            Read,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "the server's metrics",
+            get.clone(),
+            "/metrics",
+            Read,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "the server's own logs",
+            get.clone(),
+            "/logs/kube-apiserver.log",
+            Read,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "logs",
+            get.clone(),
+            "/api/v1/namespaces/a/pods/p/log?follow=true",
+            Read,
+            LOGS,
+        ),
+        mcp_row(
+            "logs in another namespace",
+            get.clone(),
+            "/api/v1/namespaces/b/pods/p/log",
+            Read,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "events",
+            get.clone(),
+            "/apis/events.k8s.io/v1/namespaces/a/events",
+            Read,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "core events",
+            get.clone(),
+            "/api/v1/namespaces/a/events",
+            Read,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "events across namespaces",
+            get.clone(),
+            "/apis/events.k8s.io/v1/events",
+            Read,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "access review",
+            post.clone(),
+            "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+            Read,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "rules review",
+            post.clone(),
+            "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews",
+            Read,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "who am I",
+            post.clone(),
+            "/apis/authentication.k8s.io/v1/selfsubjectreviews",
+            Read,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "a review of someone else",
+            post.clone(),
+            "/apis/authorization.k8s.io/v1/subjectaccessreviews",
+            Write,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "a review in another group",
+            post.clone(),
+            "/apis/example.com/v1/selfsubjectaccessreviews",
+            Write,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "a dry run",
+            post.clone(),
+            "/api/v1/namespaces/a/configmaps?dryRun=All",
+            DryRun,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "a dry run in another namespace",
+            patch.clone(),
+            "/apis/apps/v1/namespaces/b/deployments/d?dryRun=All&fieldManager=twigo",
+            DryRun,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "a Secret",
+            get.clone(),
+            "/api/v1/namespaces/a/secrets/s",
+            SecretRead,
+            NO_GRANT,
+        ),
+        mcp_row("Secrets", get.clone(), SECRETS, SecretRead, NO_GRANT),
+        accepting(
+            TABLE,
+            mcp_row(
+                "a table of Secrets with metadata",
+                get.clone(),
+                "/api/v1/namespaces/a/secrets?includeObject=Metadata",
+                SecretRead,
+                NO_GRANT,
+            ),
+        ),
+        mcp_row(
+            "a dry run of a Secret",
+            patch.clone(),
+            "/api/v1/namespaces/a/secrets/s?dryRun=All",
+            SecretRead,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "create",
+            post.clone(),
+            "/api/v1/namespaces/a/configmaps",
+            Write,
+            NO_GRANT,
+        ),
+        mcp_row("patch", patch.clone(), DEPLOYMENT, Write, NO_GRANT),
+        mcp_row("delete", Method::DELETE, POD, Write, NO_GRANT),
+        mcp_row(
+            "exec",
+            post.clone(),
+            "/api/v1/namespaces/a/pods/p/exec?command=sh",
+            Exec,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "port-forward",
+            post.clone(),
+            "/api/v1/namespaces/a/pods/p/portforward",
+            Forward,
+            NO_GRANT,
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn an_mcp_client_reads_only_what_its_grant_on_the_context_and_its_cluster_covers() {
+    let cluster = ClusterDigest::of("https://127.0.0.1:6443 trusting a CA");
+    let moved = ClusterDigest::of("https://127.0.0.1:6443 trusting another CA");
+    for row in mcp_table() {
+        let refused = match row.class {
+            RequestClass::Read | RequestClass::DryRun => BlockReason::NoGrant,
+            _ => BlockReason::Agent,
+        };
+        for ((grant, namespaces, logs), answer) in grants().into_iter().zip(row.answers) {
+            let wanted = (
+                answer,
+                usize::from(answer == Pass),
+                (answer == Block).then_some(refused),
+            );
+            for column in COLUMNS {
+                let policy = column.policy();
+                let steward = Steward::of(&policy);
+                let mine = steward.make_client("mine").unwrap();
+                let stranger = steward.make_client("a stranger").unwrap();
+                steward
+                    .give(mine, "c", cluster, namespaces.clone(), logs)
+                    .unwrap();
+                let gate = policy.gate("c", Actor::Mcp(mine)).reaching(cluster);
+                let attributes = gate.attributes(&row.request());
+                let what = format!("{} under {grant} in {column:?}", row.what);
+                assert_eq!(attributes.class, row.class, "{what}");
+
+                let lasting = steward.lasting("c", false, false, Timestamp::now());
+                for (gate, approval, named) in [
+                    (gate.clone(), None, "alone"),
+                    (
+                        steward.planned(&gate, std::slice::from_ref(&attributes)),
+                        None,
+                        "in a plan that lists it",
+                    ),
+                    (
+                        gate.clone(),
+                        Some(steward.once("c", &attributes)),
+                        "with its approval",
+                    ),
+                    (gate.clone(), lasting, "with a lasting approval"),
+                ] {
+                    let mut sent = row.request();
+                    if let Some(approval) = approval {
+                        sent.extensions_mut().insert(approval);
+                    }
+                    let got = through(&gate, sent).await;
+                    assert_eq!(got, wanted, "{what} {named}");
+                }
+
+                for (gate, named) in [
+                    (gate.of(Actor::Mcp(stranger)), "for another client"),
+                    (
+                        policy.gate("d", Actor::Mcp(mine)).reaching(cluster),
+                        "on another context",
+                    ),
+                    (gate.reaching(moved), "on a moved cluster"),
+                    (
+                        policy.gate("c", Actor::Mcp(mine)),
+                        "of clients that reach no cluster yet",
+                    ),
+                ] {
+                    let got = through(&gate, row.request()).await;
+                    assert_eq!(got, (Block, 0, Some(refused)), "{what} {named}");
+                }
+                let authorized = policy.authorize("c", &attributes, Actor::Mcp(mine));
+                let got = authorized.err().map(|blocked| blocked.reason);
+                assert_eq!(got, Some(refused), "{what}, asked with no cluster");
+            }
+        }
+    }
+}
+
+/// A read the core makes for an MCP client with its clients for a read of
+/// Secrets it masks, and what each of [`grants`] lets through in every mode;
+/// a refusal's reason.
+fn masked_reads_table() -> Vec<(&'static str, Method, &'static str, [Answer; 3], BlockReason)> {
+    let get = Method::GET;
+    vec![
+        (
+            "a Secret",
+            get.clone(),
+            "/api/v1/namespaces/a/secrets/s",
+            EVERY_GRANT,
+            BlockReason::NoGrant,
+        ),
+        (
+            "Secrets",
+            get.clone(),
+            SECRETS,
+            EVERY_GRANT,
+            BlockReason::NoGrant,
+        ),
+        (
+            "Helm's release Secrets",
+            get.clone(),
+            "/api/v1/namespaces/a/secrets?labelSelector=owner%3Dhelm",
+            EVERY_GRANT,
+            BlockReason::NoGrant,
+        ),
+        (
+            "a Secret in another namespace",
+            get.clone(),
+            "/api/v1/namespaces/b/secrets/s",
+            ALL_NAMESPACES,
+            BlockReason::NoGrant,
+        ),
+        (
+            "the Secrets of every namespace",
+            get.clone(),
+            "/api/v1/secrets",
+            ALL_NAMESPACES,
+            BlockReason::NoGrant,
+        ),
+        (
+            "a pod's logs",
+            get.clone(),
+            "/api/v1/namespaces/a/pods/p/log",
+            LOGS,
+            BlockReason::NoGrant,
+        ),
+        ("pods", get, PODS, EVERY_GRANT, BlockReason::NoGrant),
+        (
+            "a dry run of a Secret",
+            Method::PATCH,
+            "/api/v1/namespaces/a/secrets/s?dryRun=All",
+            NO_GRANT,
+            BlockReason::Agent,
+        ),
+        (
+            "a write of a Secret",
+            Method::PUT,
+            "/api/v1/namespaces/a/secrets/s",
+            NO_GRANT,
+            BlockReason::Agent,
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn the_core_s_masked_reads_of_secrets_pass_as_reads_an_mcp_client_s_grant_covers() {
+    let cluster = ClusterDigest::of("https://127.0.0.1:6443 trusting a CA");
+    let moved = ClusterDigest::of("https://127.0.0.1:6443 trusting another CA");
+    for (what, method, uri, answers, refused) in masked_reads_table() {
+        let request = || {
+            let request = Request::builder().method(method.clone()).uri(uri);
+            request.body(()).unwrap()
+        };
+        let path = uri.split('?').next().unwrap();
+        let read = Attributes::request(method.clone(), path);
+        let class = Attributes::of(&request()).class;
+        for ((grant, namespaces, logs), answer) in grants().into_iter().zip(answers) {
+            let wanted = (
+                answer,
+                usize::from(answer == Pass),
+                (answer == Block).then_some(refused),
+            );
+            for column in COLUMNS {
+                let policy = column.policy();
+                let steward = Steward::of(&policy);
+                let mine = steward.make_client("mine").unwrap();
+                let stranger = steward.make_client("a stranger").unwrap();
+                steward
+                    .give(mine, "c", cluster, namespaces.clone(), logs)
+                    .unwrap();
+                let gate = policy.gate("c", Actor::Mcp(mine)).reaching(cluster);
+                let what = format!("{what} under {grant} in {column:?}");
+                let masked = steward.masked(&gate, &read);
+                assert_eq!(through(&masked, request()).await, wanted, "{what}");
+
+                for (gate, named) in [
+                    (
+                        steward.masked(&gate.of(Actor::Mcp(stranger)), &read),
+                        "for another client",
+                    ),
+                    (
+                        steward
+                            .masked(&policy.gate("d", Actor::Mcp(mine)).reaching(cluster), &read),
+                        "on another context",
+                    ),
+                    (masked.reaching(moved), "on a moved cluster"),
+                ] {
+                    let got = through(&gate, request()).await;
+                    assert_eq!(got, (Block, 0, Some(refused)), "{what} {named}");
+                }
+                let other = Attributes::request(Method::GET, "/api/v1/namespaces/a/secrets/other");
+                let unmasked = match class {
+                    RequestClass::Read => wanted,
+                    _ => (Block, 0, Some(BlockReason::Agent)),
+                };
+                let got = through(&steward.masked(&gate, &other), request()).await;
+                assert_eq!(got, unmasked, "{what} masked for another Secret");
+            }
+        }
+    }
 }
 
 /// The approvals a terminal's request may carry through the policy proxy,

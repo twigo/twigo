@@ -5,6 +5,8 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod actions;
+mod agent;
+mod agents;
 mod approvals;
 mod auth;
 mod bus;
@@ -17,9 +19,11 @@ mod delete;
 mod errors;
 mod follow;
 mod forward;
+mod grants;
 mod helm;
 mod kept;
 pub mod objects;
+mod opening;
 mod proxy;
 pub mod report;
 mod shell_environment;
@@ -48,9 +52,9 @@ use twigo_cache::request::Selectors;
 use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
-    AccessQuery, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent, ClusterVersion,
-    CompareRevisions, ComparedRevisions, ErrorCode, Execute, FirstRows, IpcError, ListBatch,
-    ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
+    AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
+    ClusterVersion, CompareRevisions, ComparedRevisions, ErrorCode, Execute, FirstRows, IpcError,
+    ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
     OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery,
     ShellContainers, ShellPod, SubscriptionId, ViewState,
 };
@@ -64,10 +68,12 @@ use twigo_kube::kubeconfig;
 use twigo_kube::openapi;
 use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
-use twigo_policy::{Audit, Change, Policy, Protection};
+use twigo_policy::{Audit, Change, Grants, Policy, Protection};
 use twigo_sessions::logs::Session;
 
 use actions::undo::Undos;
+pub use agent::Agent;
+use agents::Agents;
 use approvals::Approvals;
 use bus::{Bus, ContextClients};
 use catalog::Catalog;
@@ -79,7 +85,7 @@ use proxy::Proxy;
 pub use proxy::ProxyProcess;
 use state::{Registered, State};
 use trust::Trust;
-pub use twigo_policy::PolicyFile;
+pub use twigo_policy::{ClientId, PolicyFile};
 use windows::{Follows, Pages};
 pub use windows::{Window, Windows};
 
@@ -102,6 +108,12 @@ pub struct Core {
     policy: Arc<Policy>,
     proxy: Arc<Proxy>,
     approvals: Arc<Approvals>,
+    /// What the pages hear of the agents.
+    agents: Arc<Agents>,
+    /// The CPU work of the agents' calls.
+    agent_work: agent::Work,
+    /// The discovery of each cluster the agents read.
+    agent_discoveries: agent::Discoveries,
     /// The pages of the webview windows, which own what each opened.
     pages: Pages,
     forwards: Forwards,
@@ -109,6 +121,9 @@ pub struct Core {
     bus: Arc<Bus>,
     undos: Arc<Undos>,
     openapi: openapi::Cache,
+    /// The clusters' discovery as last read, which the discovery followers
+    /// and the agents' reads keep.
+    discovery: Arc<Cache>,
     credentials: Registry,
     /// Whether a Twigo window has the focus, which a plugin that may ask
     /// the person to sign in waits for.
@@ -209,6 +224,7 @@ impl Core {
             PolicyFile::read(policy_file),
             catalog.metadata(),
             Protection::read(&data.join("protection.json")),
+            Grants::read(&data.join("grants.json")),
             Audit::open(&data.join("audit.jsonl")),
         );
         let steward = Arc::new(steward);
@@ -217,6 +233,7 @@ impl Core {
             .supervised_by(reporter.clone());
         let approvals = Arc::new(Approvals::new(Arc::clone(&steward), catalog.subscribe()));
         let undos = Arc::<Undos>::default();
+        let agents = Arc::new(Agents::new(Arc::clone(&policy)));
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
         let core = Arc::new_cyclic(|core| {
             let hub = hub(core.clone());
@@ -224,6 +241,7 @@ impl Core {
                 steward,
                 context_clients(core.clone()),
                 Arc::clone(&undos),
+                Arc::clone(&agents),
             ));
             Self {
                 this: core.clone(),
@@ -234,11 +252,15 @@ impl Core {
                 policy,
                 proxy: Arc::new(Proxy::new(data.join("proxy"))),
                 approvals,
+                agents,
+                agent_work: agent::Work::default(),
+                agent_discoveries: agent::Discoveries::default(),
                 pages: Pages::default(),
                 terminals: terminal::Terminals::new(data.join("terminals")),
                 bus,
                 undos,
                 openapi: openapi::Cache::new(cache.join("openapi")),
+                discovery,
                 state,
                 catalog,
                 connections: Connections::default(),
@@ -533,6 +555,12 @@ impl Core {
             PlanRequest::Unlock { context } => {
                 actions::protection(self, context, Change::Unlock).await?
             }
+            PlanRequest::McpGrant {
+                client,
+                context,
+                namespaces,
+                logs,
+            } => actions::grant(self, &mut cx, &client, context, namespaces, logs).await?,
             PlanRequest::StartOver => actions::start_over(self)?,
         };
         self.bus.keep(cx, planned)
@@ -607,25 +635,26 @@ impl Core {
             .clients(&context)
             .await
             .map_err(|e| IpcError::from(&e))?;
-        let document = openapi::load(&clients.api, &self.openapi, &query.group, &query.version)
+        self.schema_with(&clients, query.group, query.version, query.kind)
+            .await
+    }
+
+    /// The JSON Schema of a kind, read with `clients`, as [`Core::schema`]
+    /// makes it.
+    async fn schema_with(
+        &self,
+        clients: &Clients,
+        group: String,
+        version: String,
+        kind: String,
+    ) -> Result<String, IpcError> {
+        let document = openapi::load(&clients.api, &self.openapi, &group, &version)
             .await
             .map_err(|e| IpcError::from(&e))?;
-        let (group, version, kind) = (
-            query.group.clone(),
-            query.version.clone(),
-            query.kind.clone(),
-        );
+        let no_kind = format!("the cluster's OpenAPI for {group}/{version} has no kind {kind}");
         let schema =
             twigo_panic::blocking(move || document.json_schema(&group, &version, &kind)).await;
-        schema.ok_or_else(|| {
-            IpcError::new(
-                ErrorCode::OpenapiNoKind,
-                format!(
-                    "the cluster's OpenAPI for {}/{} has no kind {}",
-                    query.group, query.version, query.kind
-                ),
-            )
-        })
+        schema.ok_or_else(|| IpcError::new(ErrorCode::OpenapiNoKind, no_kind))
     }
 
     /// The context of a space: M1 serves one-context spaces (ARCHITECTURE 4.2).
@@ -816,12 +845,34 @@ impl Core {
         }
     }
 
+    /// What `window` hears of the agents from now on, in place of an earlier
+    /// follower of the page.
+    pub fn follow_agents(
+        &self,
+        window: &Window,
+        send: impl FnMut(AgentEvent) -> bool + Send + 'static,
+    ) {
+        if let Some(unfollow) = self.agents.follow(window.id(), send) {
+            window.follow(Follows::Agents, unfollow);
+        }
+    }
+
     /// The person's answer to an ask of `window`'s, refused for one that is
     /// gone or another page's, for a delete's without the context's name
     /// typed, and for one that does not fit the ask; a type given to an
     /// unmarked context's ask is kept with the person's choices.
     pub fn answer_approval(&self, window: &Window, answer: AnswerApproval) -> Result<(), IpcError> {
         self.approvals.answer(window.id(), answer)
+    }
+
+    /// Writes the grants' last uses on the blocking pool as `changes` ticks,
+    /// one write at a time, so that the uses noted meanwhile go in the next.
+    async fn write_grant_uses(&self, mut changes: watch::Receiver<u64>) {
+        while changes.changed().await.is_ok() {
+            if let Some(uses) = self.policy.uses() {
+                twigo_panic::blocking(move || uses.write()).await;
+            }
+        }
     }
 
     /// Retires every connection on wake, and those whose route moved on a
@@ -848,8 +899,8 @@ impl Core {
     /// The duties follow the catalog's sources and the login shell's proxy
     /// variables, tell the state store and the connections which contexts the
     /// sources list, make the terminals' offers anew as the files change, end
-    /// the unlocks that run out, recheck the forwards when a mode or the
-    /// catalog changes, and, where `network` is given, retire connections on
+    /// the unlocks that run out, tell the pages each change of the agents'
+    /// grants and write their last uses, recheck the forwards when a mode or the catalog changes, and, where `network` is given, retire connections on
     /// wake and on a network change. A duty that panics starts again, at most
     /// three times in five minutes; past that, for a thread of the core's
     /// that cannot go on, and for a panic of the supervisor's own task,
@@ -916,6 +967,14 @@ impl Core {
         &self.connections
     }
 
+    /// Runs `before` with its client at the start of each job of an agent's
+    /// call from now on, on the job's thread, for the tests that make that
+    /// work slow.
+    #[cfg(feature = "test-util")]
+    pub fn before_agent_work(&self, before: impl Fn(ClientId) + Send + Sync + 'static) {
+        self.agent_work.before(Arc::new(before));
+    }
+
     /// [`Core::start_following`] on the runtime, whose duties fail the test
     /// on the fatal path and on a panic nobody armed.
     #[cfg(feature = "test-util")]
@@ -971,6 +1030,24 @@ impl Core {
         });
         self.duty(&mut supervisor, "unlock expiry", |core| async move {
             core.policy.follow_unlocks().await;
+        });
+        // Taken now, so a change made before a duty first runs is followed
+        // too.
+        let grants = self.policy.grant_changes();
+        let uses = grants.clone();
+        let contexts = self.catalog.subscribe();
+        self.duty(&mut supervisor, "agent grants", move |core| {
+            let (grants, contexts) = (grants.clone(), contexts.clone());
+            async move {
+                let (agents, env) = (&core.agents, &core.proxy_env);
+                agents
+                    .follow_changes(grants, contexts, &core.connections, env)
+                    .await
+            }
+        });
+        self.duty(&mut supervisor, "grant uses", move |core| {
+            let uses = uses.clone();
+            async move { core.write_grant_uses(uses).await }
         });
         self.duty(&mut supervisor, "forward modes", |core| async move {
             core.follow_forward_modes().await;

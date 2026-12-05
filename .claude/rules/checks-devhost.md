@@ -19,8 +19,14 @@ paths:
   A seed must not change while the host copies it: an entry is checked by the type its directory listed, so a link put in its place after that is followed.
   A signal or the close of its stdin while the host copies the seed stops the copy between two entries, and the host ends with no ready line and its directory removed.
 
+- MCP on the host: it serves MCP at the place `twigo_mcp::endpoint` gives its own identifier, `io.twigo.devhost` (macOS `~/Library/Application Support/io.twigo.devhost/mcp/mcp.sock`, Linux `/run/user/<uid>/io.twigo.devhost/mcp.sock`, else `~/.local/share/io.twigo.devhost/mcp/mcp.sock`), and `twigo-devhost mcp --client <id>`, which the snippets it gives run, is the shim for that socket, so a snippet works as given.
+  `TWIGO_DEVHOST_MCP=<socket path>` names another socket, for the host and for the shim that reads it from its own environment.
+  The socket's directory must be one only the user can enter (mode 0700, made when it is missing), so a path in a directory others can enter is refused; a socket another host serves, a path over the platform's limit and a directory that is no place for it each make the host log a warning and go on without MCP.
+
 ## Gotchas
 
 - `cargo test` builds the binary with the dev-dependencies' features, `twigo-core`'s `test-util` among them, so only `cargo check --bin` above shows that the binary calls none of it.
 - The binary's tests start it with a cleared environment, a `HOME` and `TMPDIR` of the test's own, so its directory is made where the test can see that it is gone, and a pipe on its stdin that they keep open: a null stdin would end it at once.
+  Where `/run/user/<uid>` is the user's own, every Linux host's default socket is there, shared with each other host of the user, and on macOS that `HOME` makes the default path longer than a socket's: a host that finds the socket served, or the path too long, logs that it goes on without MCP.
+  A test that needs MCP names a socket of its own with `TWIGO_DEVHOST_MCP`, a short one under `/tmp` where the host's shim runs.
 - tungstenite's message and frame limits bound only what the host reads; what it writes, up to a Helm release of about 1 MB, is bounded by the connection's queue.

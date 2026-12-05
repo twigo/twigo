@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:window:allow-start-dragging",
+    "core:window:allow-request-user-attention",
     "core:window:allow-internal-toggle-maximize",
     "core:webview:allow-internal-toggle-devtools",
     "core:webview:allow-set-webview-zoom",

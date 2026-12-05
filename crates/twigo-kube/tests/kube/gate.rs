@@ -9,11 +9,11 @@ use kube::Config;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
-use twigo_ipc::{ErrorKind, Mode};
+use twigo_ipc::{ErrorKind, Mode, Namespaces};
 use twigo_kube::client::{Actor, Budgets, Clients, Options};
 use twigo_kube::errors;
 use twigo_kube::testing::planned;
-use twigo_policy::Policy;
+use twigo_policy::{ClusterDigest, Policy, Steward};
 
 #[derive(Clone)]
 struct Server {
@@ -198,6 +198,38 @@ async fn another_actor_s_clients_share_the_counter_and_keep_their_own_rules() {
     send(&run.api, "POST", CONFIGMAPS).await.unwrap();
     assert_eq!(server.seen().len(), 2);
     assert_eq!(clients.usage().borrow().requests.held, 0);
+}
+
+#[tokio::test]
+async fn an_agent_reads_only_the_cluster_its_clients_reach_where_its_grant_names_it() {
+    let server = Server::start().await;
+    let policy = in_mode(Mode::ReadWrite);
+    let clients = server.clients("", &policy, Budgets::default());
+    let steward = Steward::of(&policy);
+    let client = steward.make_client("an agent").unwrap();
+    let agent = clients.actor(Actor::Mcp(client));
+    let give = |cluster| {
+        steward
+            .give(client, "c", cluster, Namespaces::All, false)
+            .unwrap();
+    };
+
+    give(ClusterDigest::of(
+        "https://127.0.0.1:1 trusting any certificate",
+    ));
+    for client in [&agent.api, &agent.sessions] {
+        let refused = send(client, "GET", "/api/v1/pods").await.unwrap_err();
+        assert_eq!(errors::request(&refused).kind, ErrorKind::Permissions);
+    }
+    assert_eq!(server.seen(), Vec::<String>::new());
+
+    give(clients.cluster().digest());
+    for client in [&agent.api, &agent.sessions] {
+        send(client, "GET", "/api/v1/pods").await.unwrap();
+    }
+    assert_eq!(server.seen(), ["GET /api/v1/pods", "GET /api/v1/pods"]);
+    let mcp = vec![format!("twigo/{} (mcp)", env!("CARGO_PKG_VERSION"))];
+    assert_eq!(*server.agents.lock().unwrap(), [mcp.clone(), mcp]);
 }
 
 #[tokio::test]

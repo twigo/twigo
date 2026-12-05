@@ -4,8 +4,8 @@ use std::sync::Arc;
 use twigo_ipc::{BlockReason, ContextAccess, Environment, Friction, Mode, ModeSource};
 use twigo_policy::friction::{self, Risk, Unmet};
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Metadata, NotMade, Policy, PolicyFile, Protection, Refused,
-    Steward, TypeLock,
+    Actor, Attributes, Audit, Change, Grants, Metadata, NotMade, Policy, PolicyFile, Protection,
+    Refused, Steward, TypeLock,
 };
 
 const UNREADABLE: &str = r#"{"version": 1, "modes": {"kind-a": "read-write"}, "environments": {"kind-typed": "development"}, "unlocks": {}}"#;
@@ -27,6 +27,7 @@ fn opened(dir: &Path, protection: &Path) -> Arc<Policy> {
             _ => Some(Metadata::default()),
         },
         Protection::read(protection),
+        Grants::default(),
         Audit::open(&dir.join("audit.jsonl")),
     )
     .0
@@ -337,7 +338,7 @@ fn unasked(policy: &Policy, actor: Actor, risk: &Risk) -> bool {
     };
     let refused = match actor {
         Actor::Ui => policy.blocked("kind-a", &attributes, actor).is_some(),
-        Actor::Terminal => policy.authorize("kind-a", &attributes, actor).is_err(),
+        Actor::Terminal | Actor::Mcp(_) => policy.authorize("kind-a", &attributes, actor).is_err(),
     };
     if refused {
         return false;
@@ -393,6 +394,7 @@ fn after_a_start_over_only_an_admin_s_entry_leaves_a_context_read_write_and_no_w
                     file.clone(),
                     move |_| Some(metadata),
                     Protection::read(&path),
+                    Grants::default(),
                     Audit::off(),
                 );
                 let verdicts = |policy: &Policy| {
@@ -461,6 +463,7 @@ fn a_forward_that_read_only_refused_under_an_admin_s_allow_port_forward_false_pa
             _ => Some(Metadata::default()),
         },
         Protection::read(&path),
+        Grants::default(),
         Audit::off(),
     );
     let forward = Attributes::action("create", "pods", Some("portforward"), Some("a"), Some("p"));

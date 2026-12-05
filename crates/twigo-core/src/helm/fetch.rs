@@ -1,6 +1,6 @@
 //! One revision of a release, fetched with one `GET` of its Secret through
-//! the UI's clients and decoded on the blocking pool, where a panic marks
-//! that revision alone. The Secret's bytes go once it is decoded. A request
+//! the UI's clients, or an agent's for what it reads, and decoded on the
+//! blocking pool, where a panic marks that revision alone. The Secret's bytes go once it is decoded. A request
 //! that fails, or whose answer Twigo cannot read, says nothing of the
 //! revision, so it is asked again.
 
@@ -28,7 +28,7 @@ pub(crate) const DECODE: &str = "helm decode";
 
 /// How many revisions a list or a History fetches at once, as the metrics
 /// poller keeps to four requests (ARCHITECTURE 3.6).
-pub(super) const AT_ONCE: usize = 4;
+pub(crate) const AT_ONCE: usize = 4;
 
 /// The name Helm gives the Secret of a release's revision
 /// ([`makeKey`](https://github.com/helm/helm/blob/v4.3.2/pkg/storage/storage.go#L327-L329)).
@@ -68,14 +68,35 @@ pub(crate) async fn decoded<T: Send + 'static>(
         let class = cause.class();
         Failed::Request(cause.into_error(), class)
     })?;
-    let (headers, body) = fetched(&clients, namespace, name).await?;
-    let read = move || {
-        let body = encoding::page(&headers, body).map_err(|_| damaged())?;
-        read(body, decode)
-    };
-    twigo_panic::contain(DECODE, twigo_panic::blocking(read))
+    let fetched = fetched(&clients, namespace, name).await?;
+    decoding(twigo_panic::blocking(move || fetched.decode(decode))).await
+}
+
+/// What `decoding`, a revision's decode on the blocking pool, gives, a panic
+/// in it marking that revision alone.
+pub(crate) async fn decoding<T>(
+    decoding: impl Future<Output = Result<T, Failed>>,
+) -> Result<T, Failed> {
+    twigo_panic::contain(DECODE, decoding)
         .await
         .unwrap_or_else(|_| Err(Failed::Read(IpcError::panicked("reading this revision"))))
+}
+
+/// The Secret's response as it came, its gzip not yet undone.
+pub(crate) struct Fetched {
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+impl Fetched {
+    /// The revision it holds, read by `decode`.
+    pub(crate) fn decode<T>(
+        self,
+        decode: impl FnOnce(&Stored<'_>) -> Result<T, IpcError>,
+    ) -> Result<T, Failed> {
+        let body = encoding::page(&self.headers, self.body).map_err(|_| damaged())?;
+        read(body, decode)
+    }
 }
 
 fn damaged() -> Failed {
@@ -89,12 +110,12 @@ fn undecodable(what: &str) -> Failed {
     )
 }
 
-/// The Secret's response as it came, its gzip not yet undone.
-async fn fetched(
+/// The Secret `name` of `namespace`, fetched with `clients`.
+pub(crate) async fn fetched(
     clients: &Clients,
     namespace: &str,
     name: &str,
-) -> Result<(HeaderMap, Bytes), Failed> {
+) -> Result<Fetched, Failed> {
     let path = SECRETS
         .resource()
         .object_path(Some(namespace), name)
@@ -114,7 +135,10 @@ async fn fetched(
         .into_parts();
     let body = body.collect().await.map_err(failed)?.to_bytes();
     match parts.status {
-        status if status.is_success() => Ok((parts.headers, body)),
+        status if status.is_success() => Ok(Fetched {
+            headers: parts.headers,
+            body,
+        }),
         StatusCode::NOT_FOUND => Err(Failed::Read(IpcError::new(
             ErrorCode::HelmRevisionGone,
             format!("Helm no longer keeps the revision in {name}"),
@@ -156,7 +180,10 @@ struct Data<'a> {
 /// The Secret's JSON, its `data.release` with the API's base64 taken off and
 /// the body dropped before `decode` reads it; an answer that is no Secret
 /// Twigo can read fails as its request.
-fn read<T>(body: Bytes, decode: fn(&Stored<'_>) -> Result<T, IpcError>) -> Result<T, Failed> {
+fn read<T>(
+    body: Bytes,
+    decode: impl FnOnce(&Stored<'_>) -> Result<T, IpcError>,
+) -> Result<T, Failed> {
     let secret: Secret<'_> = serde_json::from_slice(&body).map_err(|error| {
         undecodable(&format!(
             "the Secret is not one Twigo can read: it breaks at line {}, column {}",

@@ -3,17 +3,20 @@
 //! extension, which the gate reads with its attributes, and the UI, by the
 //! writes of a plan they confirmed, which the gate of the plan's clients
 //! carries. Only a terminal's process goes through the proxy, so only a
-//! terminal's request takes one.
+//! terminal's request takes one. An MCP client's gate carries one for a read
+//! of Secrets the core makes for it and masks.
 //!
 //! Only the policy constructs one, through
 //! [`Steward::once`](crate::Steward::once),
 //! [`Steward::lasting`](crate::Steward::lasting), which decides when a
-//! lasting one is offered and what it covers, and
-//! [`Steward::planned`](crate::Steward::planned). The approval broker in
+//! lasting one is offered and what it covers,
+//! [`Steward::planned`](crate::Steward::planned) and
+//! [`Steward::masked`](crate::Steward::masked). The approval broker in
 //! `twigo-core` calls the first two for a request whose ask the person
-//! answered or that a grant they gave covers, and the command bus the last
-//! for a plan the person confirmed; anything else that attached one would go
-//! around the person, and only the core holds the steward.
+//! answered or that a grant they gave covers, the command bus the third
+//! for a plan the person confirmed, and an agent's reads the last for what
+//! they answer masked; anything else that attached one would go around the
+//! person, and only the core holds the steward.
 
 use jiff::Timestamp;
 use twigo_ipc::RequestClass;
@@ -44,6 +47,9 @@ enum Scope {
     /// they reach.
     #[cfg(any(test, feature = "test-util"))]
     Every,
+    /// A `get` or `list` of Secrets by its decoded path, which the core
+    /// makes for an MCP client and masks before the client sees it.
+    Masked { verb: String, path: String },
 }
 
 impl Approval {
@@ -78,13 +84,30 @@ impl Approval {
         }
     }
 
+    /// The core masks what this read of Secrets answers an MCP client.
+    pub(crate) fn masked(context: &str, read: &Attributes) -> Self {
+        Self {
+            context: context.to_owned(),
+            scope: Scope::Masked {
+                verb: read.verb.clone(),
+                path: read.path.clone(),
+            },
+        }
+    }
+
     /// Whether it lets a write or exec of `attributes` through on `context`
-    /// at `now`.
+    /// at `now`, or the read of Secrets it is for.
     pub fn covers(&self, context: &str, attributes: &Attributes, now: Timestamp) -> bool {
         let approvable = matches!(attributes.class, RequestClass::Write | RequestClass::Exec);
-        approvable
-            && self.context == context
+        self.context == context
             && match &self.scope {
+                Scope::Masked { verb, path } => {
+                    attributes.class == RequestClass::SecretRead
+                        && matches!(verb.as_str(), "get" | "list")
+                        && *verb == attributes.verb
+                        && *path == attributes.path
+                }
+                _ if !approvable => false,
                 Scope::Exact {
                     verb,
                     path,

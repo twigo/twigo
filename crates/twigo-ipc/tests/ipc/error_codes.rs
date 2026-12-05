@@ -56,6 +56,11 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
         Unauthorized,
     ),
     (CredentialsUnusable, "credentials.unusable", Unauthorized),
+    (
+        CredentialsSignInNeeded,
+        "credentials.sign-in-needed",
+        Unauthorized,
+    ),
     (KubeconfigUnreadable, "kubeconfig.unreadable", InvalidInput),
     (KubeconfigUnparsable, "kubeconfig.unparsable", InvalidInput),
     (
@@ -84,6 +89,11 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (ProtectionReadable, "protection.readable", InvalidInput),
     (ProtectionRestored, "protection.restored", Conflict),
     (ProtectionUnmoved, "protection.unmoved", Internal),
+    (GrantsUnreadable, "grants.unreadable", Permissions),
+    (GrantsUnsaved, "grants.unsaved", Internal),
+    (GrantsNoClient, "grants.no-client", NotFound),
+    (McpBinaryUnknown, "mcp.binary-unknown", Internal),
+    (McpBinaryMoves, "mcp.binary-moves", Unavailable),
     (AnswerUndecodable, "answer.undecodable", Internal),
     (
         DiscoveryNotAggregated,
@@ -226,6 +236,13 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (LinkOpenFailed, "link.open-failed", Internal),
     (KeyboardUnavailable, "keyboard.unavailable", Unavailable),
     (KeyboardNotFound, "keyboard.not-found", NotFound),
+    (McpNotConnected, "mcp.not-connected", Permissions),
+    (McpInvalidArgument, "mcp.invalid-argument", InvalidInput),
+    (McpTooLarge, "mcp.too-large", InvalidInput),
+    (McpRateLimited, "mcp.rate-limited", Unavailable),
+    (McpNotRunning, "mcp.not-running", Unavailable),
+    (KindUnknown, "kind.unknown", NotFound),
+    (KindAmbiguous, "kind.ambiguous", InvalidInput),
 ];
 
 #[test]

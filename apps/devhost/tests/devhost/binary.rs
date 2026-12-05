@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
@@ -53,6 +53,12 @@ impl Running {
         command
             .env("TWIGO_DEVHOST_SEED", seed)
             .stderr(Stdio::piped());
+        Self(command.spawn().unwrap())
+    }
+
+    fn serving_mcp(dir: &Path, socket: &Path) -> Self {
+        let mut command = Self::command(dir);
+        command.env("TWIGO_DEVHOST_MCP", socket);
         Self(command.spawn().unwrap())
     }
 
@@ -234,6 +240,177 @@ fn a_duty_that_keeps_panicking_ends_the_host_with_a_failure_that_says_why() {
         "{stderr}"
     );
     assert!(directories(dir.path()).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_serves_mcp_on_the_socket_it_is_given_and_answers_a_client_it_does_not_know_as_not_connected()
+ {
+    use rmcp::ServiceExt;
+    use rmcp::model::{CallToolRequestParams, ContentBlock};
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agents").join("mcp.sock");
+    let mut host = Running::serving_mcp(dir.path(), &socket);
+    host.listening().await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !socket.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the socket is served within 20 s"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let client = "00000000000000000000000000000001".parse().unwrap();
+    let (agent, shim) = tokio::io::duplex(1 << 16);
+    let (input, output) = tokio::io::split(shim);
+    tokio::spawn(async move { twigo_mcp::run(&socket, &client, input, output).await });
+    let agent = ().serve(agent).await.unwrap();
+    let told = agent
+        .call_tool(CallToolRequestParams::new("contexts"))
+        .await
+        .unwrap();
+    assert_eq!(told.is_error, Some(true));
+    let [ContentBlock::Text(said)] = &told.content[..] else {
+        panic!("one text block");
+    };
+    let said: Value = serde_json::from_str(&said.text).unwrap();
+    assert_eq!(said["code"], "mcp.not-connected");
+}
+
+struct Shim(Child);
+
+impl Drop for Shim {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Shim {
+    fn start(words: &[String], socket: &Path) -> Self {
+        let child = Command::new(&words[0])
+            .args(&words[1..])
+            .env_clear()
+            .env("TWIGO_DEVHOST_MCP", socket)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        Self(child)
+    }
+
+    fn ask(&mut self, lines: &[&str], answers: usize) -> Vec<Value> {
+        let stdin = self.0.stdin.as_mut().unwrap();
+        for line in lines {
+            writeln!(stdin, "{line}").unwrap();
+        }
+        let stdout = self.0.stdout.as_mut().unwrap();
+        let mut read = BufReader::new(stdout);
+        (0..answers)
+            .map(|_| {
+                let mut line = String::new();
+                read.read_line(&mut line).unwrap();
+                serde_json::from_str(&line).unwrap_or_else(|_| panic!("a JSON line, not {line:?}"))
+            })
+            .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snippet_it_gives_for_claude_code_runs_a_shim_that_reaches_the_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = tempfile::Builder::new()
+        .prefix("tw")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let socket = agents.path().join("run").join("mcp.sock");
+    let mut host = Running::serving_mcp(dir.path(), &socket);
+    let (address, _stdout) = host.listening().await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !socket.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the socket is served within 20 s"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let mut page = Page::open(address.port()).await;
+    let made = page
+        .answer(1, "mcp_client_make", json!({"label": "Claude Code"}))
+        .await;
+    let snippet = made["ok"]["snippets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|snippet| snippet["agent"] == "Claude Code")
+        .unwrap();
+    let words = shlex::split(snippet["text"].as_str().unwrap()).unwrap();
+    let launch = words.iter().position(|word| word == "--").unwrap() + 1;
+    assert_eq!(
+        words[launch],
+        std::fs::canonicalize(BINARY).unwrap().to_str().unwrap()
+    );
+
+    let (initialized, called) = tokio::task::spawn_blocking(move || {
+        let mut shim = Shim::start(&words[launch..], &socket);
+        let initialized = shim.ask(
+            &[
+                r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            ],
+            1,
+        );
+        let called = shim.ask(
+            &[r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"contexts","arguments":{}}}"#],
+            1,
+        );
+        (initialized, called)
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(initialized[0]["result"]["serverInfo"]["name"], "twigo");
+    assert_eq!(called[0]["result"]["isError"], false, "{called:?}");
+    let names: Vec<&str> = called[0]["result"]["structuredContent"]["contexts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|context| context["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["kind-a", "kwok-b"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_goes_on_without_mcp_where_its_socket_cannot_be_served_and_logs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("mcp.sock");
+    let mut host = Running::serving_mcp(dir.path(), &socket);
+    let (address, _stdout) = host.listening().await;
+
+    let mut page = Page::open(address.port()).await;
+    assert_eq!(
+        page.answer(1, "state_load", Value::Null).await,
+        json!({"id": 1, "ok": {"app": {}, "spaces": {}}})
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let said = loop {
+        let log = directories(dir.path())
+            .into_iter()
+            .find_map(|made| {
+                std::fs::read_to_string(dir.path().join("tmp").join(made).join("logs/twigo.log"))
+                    .ok()
+            })
+            .unwrap_or_default();
+        if log.contains("no MCP server") {
+            break log;
+        }
+        assert!(Instant::now() < deadline, "the log says it within 20 s");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert!(!socket.exists(), "{said}");
 }
 
 fn seed(dir: &Path, files: &[(&str, &str)]) -> PathBuf {

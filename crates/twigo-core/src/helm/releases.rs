@@ -146,9 +146,9 @@ fn columns() -> Arc<[Column]> {
 
 /// A release: the namespace of its Secrets and its name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Release {
-    namespace: Option<Box<str>>,
-    name: Box<str>,
+pub(crate) struct Release {
+    pub(crate) namespace: Option<Box<str>>,
+    pub(crate) name: Box<str>,
 }
 
 impl Release {
@@ -163,7 +163,7 @@ impl Release {
 /// Which release a Secret belongs to, and as which revision. One without a
 /// `name` label, or whose `version` is no revision number, is no revision of
 /// a release: it is a release of its own, named as the Secret.
-fn belongs(meta: &Meta) -> (Release, Option<u32>) {
+pub(crate) fn belongs(meta: &Meta) -> (Release, Option<u32>) {
     match (
         meta.label("name"),
         meta.label("version")
@@ -191,7 +191,7 @@ pub(super) type Decoded = Result<Summary, ErrorCode>;
 
 /// The status of a revision that cannot be read, which a list counts as
 /// failing.
-pub(super) const UNREADABLE: &str = "unreadable";
+pub(crate) const UNREADABLE: &str = "unreadable";
 
 /// What a row shows of its newest revision beyond the labels.
 #[derive(Default)]

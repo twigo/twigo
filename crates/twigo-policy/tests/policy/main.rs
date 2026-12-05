@@ -2,5 +2,6 @@
 
 mod ends;
 mod gate;
+mod grants;
 mod modes;
 mod protection;

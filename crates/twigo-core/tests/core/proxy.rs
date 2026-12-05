@@ -29,7 +29,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 use tokio_util::task::AbortOnDropHandle;
-use twigo_core::testing::TestCore;
+use twigo_core::testing::{TestCore, audited};
 use twigo_core::{Core, ProxyProcess, Started, Window, Windows};
 use twigo_ipc::{
     AnswerApproval, ApprovalAnswer, ApprovalAsk, ApprovalDetail, ApprovalEvent, Environment,
@@ -1341,11 +1341,8 @@ async fn lasting_lets_through_the_writes_of_its_process_already_waiting_but_a_de
     answer_with(&core, &window, &others, ApprovalAnswer::Deny, None);
     assert_eq!(elsewhere.await.unwrap().0.status(), StatusCode::FORBIDDEN);
     assert_eq!(fake.writes(Method::POST), 2);
-    let audit = std::fs::read_to_string(dir.path().join("audit.jsonl")).unwrap();
-    let answers: Vec<String> = audit
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == "approval")
+    let answers: Vec<String> = audited(dir.path(), "approval")
+        .iter()
         .map(|line| line["answer"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(answers, ["lasting", "lasting", "once", "denied"]);
@@ -3299,15 +3296,6 @@ async fn a_later_follower_of_the_window_replaces_the_earlier_and_gets_what_still
     assert_eq!(sent.await.unwrap().0.status(), StatusCode::CREATED);
     assert_eq!(second.await.unwrap().0.status(), StatusCode::CREATED);
     assert_eq!(fake.writes(Method::POST), 2);
-}
-
-fn audited(dir: &Path, event: &str) -> Vec<Value> {
-    std::fs::read_to_string(dir.join("audit.jsonl"))
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|line| line["event"] == event)
-        .collect()
 }
 
 fn answered(

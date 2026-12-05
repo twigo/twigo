@@ -12,7 +12,7 @@ use tokio_util::task::AbortOnDropHandle;
 use twigo_ipc::ViewState;
 use twigo_kinds::Scope;
 
-use super::subscription::{Part, Subscription, move_off};
+use super::subscription::{Part, SubscriptionInner, move_off};
 use super::{ContextName, Hub, Inner, Key, LINGER, failed};
 use crate::decode::Decode;
 use crate::meta::MetaDecoder;
@@ -196,12 +196,40 @@ impl Hub {
         }
     }
 
-    /// A part served by the running cluster-wide upstream of `key`, if
-    /// there is one that has not failed or lingered out.
-    pub(super) fn borrow<T: Item>(
+    /// Puts in place the parts of a subscription to its namespaces: the
+    /// cluster-wide upstream's where `cluster_wide`, which a resource with no
+    /// namespaces always is; else the running cluster-wide upstream's, which
+    /// serves it without being held, if there is one, or one per namespace.
+    pub(super) fn place(
         &self,
         key: &Key,
-        subscription: &Subscription<T>,
+        subscription: &Arc<SubscriptionInner<Row>>,
+        cluster_wide: bool,
+    ) {
+        if cluster_wide {
+            subscription.set_parts(vec![self.hold(key, subscription.filter())]);
+        } else if let Some(part) = self.borrow(key, subscription) {
+            subscription.set_parts(vec![part]);
+            // It may have lingered out before the part was in place.
+            if self.inner.expired(key) {
+                let moving = Arc::downgrade(subscription);
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "uncontained: a panic leaves the list on the cluster-wide upstream it should have left, which stays open as long as the list lives, with every namespace's rows and one of the context's watches, while the list's rows keep changing; only the log shows it"
+                )]
+                tokio::spawn(move_off(moving, self.clone(), key.clone()));
+            }
+        } else {
+            subscription.set_parts(self.per_namespace(key, &subscription.namespaces));
+        }
+    }
+
+    /// A part served by the running cluster-wide upstream of `key`, if
+    /// there is one that has not failed or lingered out.
+    fn borrow<T: Item>(
+        &self,
+        key: &Key,
+        subscription: &Arc<SubscriptionInner<T>>,
     ) -> Option<Part<T>>
     where
         Self: Spawn<T>,
@@ -213,7 +241,7 @@ impl Hub {
             .get_mut(key)
             .filter(|entry| !entry.failed() && !entry.expired)?;
         let upstream = entry.upstream::<T>();
-        let moving = Arc::downgrade(&subscription.inner);
+        let moving = Arc::downgrade(subscription);
         let hub = Arc::downgrade(&self.inner);
         let from = key.clone();
         entry.borrowers.insert(

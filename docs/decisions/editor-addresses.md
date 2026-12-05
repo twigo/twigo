@@ -21,7 +21,7 @@ The owner plans to share links to what Twigo shows, and a link has to be recogni
 - **A list without `ns` follows the scope of the space it opens in.**
   So a list's or a Helm list's rest with no `ns` is not the same view in another space, the one shareable kind whose rest's meaning depends on the space.
   A shared link will carry the sender's scope in `ns`, which the table's Shared column marks.
-- **An address of no space has an empty authority**, and its first segment is a fixed list the workbench owns: the app's pages `settings`, `keybindings` and `extension` (`twigo:///extension/<id>`; none is built), and `share`.
+- **An address of no space has an empty authority**, and its first segment is a fixed list the workbench owns: the app's pages `agents`, `settings`, `keybindings` and `extension` (`twigo:///extension/<id>`; only `agents` is built), and `share`.
   No kind is named `share` or as a page, and `twigo:///<kind>/…` of any other kind does not parse.
 - **A shared link is `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>`.**
   Its rest is a space-bound kind's `<kind>/<rest>`, a list's with the sender's scope written into `ns`, with the kind's own query first; the cluster is the API server where a space stood, and the context is a hint.
@@ -34,7 +34,7 @@ The owner plans to share links to what Twigo shows, and a link has to be recogni
   A new kind is a row of the table and cases in `packages/protocol/src/address-cases.json`.
 - **A case file that TypeScript and Rust both run.**
   Each case is an address and what it parses to (space or none, kind, the kind's fields, and for a shared link its cluster and context), and the file lists addresses that must not parse.
-  The table of kinds runs every case both ways; Rust's `object_of`, `compared` and `list_scope`, which read the names of a person's recent editors for the problem report, run the ones that concern them.
+  The table of kinds runs every case both ways; Rust's `object_of`, `compared` and `list_scope`, which read the names of a person's recent editors for the problem report, run the ones that concern them, and the wire's `Opening`, which tells a page what an MCP client opens in Twigo's window as the kind and the fields of its editor, reads and writes the fields of every case bound to a space of the kinds an agent opens, and the table writes the address of each from them.
 - **Monaco's URIs are no editor addresses** and have schemes of their own: `twigo-edit:` for the YAML editor's texts, `twigo-helm:` for a release's texts and `twigo-schema:` for the schemas the YAML editor validates by; a diff's models get none, and Monaco names them.
 
 ## Why
@@ -44,6 +44,7 @@ The owner plans to share links to what Twigo shows, and a link has to be recogni
 - A rest that holds no space can be moved between people and machines unchanged.
 - Three readers of the same shape, the table in TypeScript and three functions in Rust, drift when each has its own tests; one file of cases makes each answer the same addresses the same way.
 - A manifest's rest is its number, as a terminal's is: the kind says it is a manifest, so `manifest-<n>` repeated it.
+- The page alone writes an address: what an agent opens reaches it as the kind and the fields of the editor, so Rust holds no second copy of the table to keep in step with the first.
 
 ## Consequences
 
@@ -56,4 +57,5 @@ The owner plans to share links to what Twigo shows, and a link has to be recogni
 
 - `packages/workbench/src/editors/address.ts`, and the registry in `packages/workbench/src/editors/registry.ts`.
 - `packages/kube/src/uri.ts`, the table of kinds, and `packages/protocol/src/address-cases.json`, the cases.
-- `crates/twigo-core/src/state.rs` (`object_of`, `compared`, `list_scope`) and its test over the cases, `crates/twigo-core/src/state/addresses.rs`.
+- `crates/twigo-core/src/state.rs` (`object_of`, `compared`, `list_scope`) and their test over the cases, `crates/twigo-core/src/state/addresses.rs`.
+- `crates/twigo-ipc/src/grants.rs` (`Opening`) and its test over the cases, `crates/twigo-ipc/tests/ipc/opening.rs`; `openedUri` in `packages/kube/src/uri.ts`, which `packages/kube/src/register.tsx` gives the workbench's `AgentOpens`.

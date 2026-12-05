@@ -16,6 +16,7 @@ import { HELM_RESOURCE } from "./helm/status";
 import {
   ALL_NAMESPACES,
   filtered,
+  NAMESPACE,
   problemRow,
   scopeNames,
   type QuickAccessContext,
@@ -54,9 +55,6 @@ function parseK9s(input: string): K9sQuery | undefined {
   }
   return labels.length > 0 ? { ...query, labels: labels.join(",") } : query;
 }
-
-/** A namespace's name is an RFC 1123 label. */
-const NAMESPACE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
 /**
  * The namespaces a `:` query's bare word names: none for `all`, which stands

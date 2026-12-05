@@ -10,6 +10,7 @@ use twigo_ipc::{
     RevisionLine, Section, Span, Tone, Value, Vital,
 };
 
+use crate::page::Placed;
 use crate::{Page, Status, Summary};
 
 /// What the caller knows of the release beyond the revision it shows.
@@ -163,34 +164,20 @@ fn vitals(summary: &Summary, deployed: Option<u32>) -> Vec<Vital> {
 }
 
 /// What the manifest makes, each a link to its object, with the namespace it
-/// lives in by what discovery says of its kind: for a namespaced kind the one
-/// its document writes, else the release's, as cli-runtime's `SetNamespace`
-/// places it; none for a cluster-scoped kind, whose namespace the API server
-/// clears
-/// ([meta.go](https://github.com/kubernetes/apiserver/blob/v0.37.2/pkg/registry/rest/meta.go#L47-L76));
-/// and for a kind discovery does not list, the one its document writes.
+/// lives in.
 fn objects(page: &Page, resources: &[Resource]) -> Option<Section> {
     if page.objects.is_empty() {
         return None;
     }
     let target = page.summary().namespace();
     let rows = page
-        .objects
-        .iter()
-        .map(|head| {
+        .placed(resources)
+        .into_iter()
+        .map(|Placed { head, namespace }| {
             let (group, version) = head
                 .api_version
                 .split_once('/')
                 .unwrap_or(("", &head.api_version));
-            let namespaced = resources
-                .iter()
-                .find(|resource| resource.gvr.group == group && resource.kind == head.kind)
-                .map(|resource| resource.namespaced);
-            let namespace = match namespaced {
-                Some(true) => Some(head.namespace.as_deref().unwrap_or(target)),
-                Some(false) => None,
-                None => head.namespace.as_deref(),
-            };
             vec![
                 Value::Text {
                     text: head.kind.clone(),

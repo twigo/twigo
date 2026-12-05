@@ -11,19 +11,40 @@ use base64::Engine;
 use base64::alphabet;
 use base64::engine::GeneralPurpose;
 use base64::engine::general_purpose::PAD;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use twigo_ipc::{ErrorCode, IpcError};
 
+mod credentials;
+mod embedded;
+mod gitops;
 mod held;
 pub mod manifest;
 mod scrub;
 pub mod values;
 
+pub use credentials::{mask_credentials, mask_header};
 pub use held::{Held, Size};
 pub use scrub::{HIDDEN, revealed_text, scrub, scrubbed, scrubbed_text, secret_values};
 
 /// Holds the whole object as last applied, a Secret's values in clear.
 const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
+
+/// The other annotations that hold a copy of the object as a tool applied
+/// it: wrangler's, which k3s and RKE2 write on what they apply from their
+/// manifests directory
+/// ([controller.go](https://github.com/k3s-io/k3s/blob/v1.34.1%2Bk3s1/pkg/deploy/controller.go#L254)),
+/// its JSON with each string cut to 64 bytes, gzipped, in base64
+/// ([desiredset_compare.go](https://github.com/rancher/wrangler/blob/v3.2.3/pkg/apply/desiredset_compare.go#L350-L399));
+/// and kapp's, the object as compact JSON
+/// ([resource_with_history.go](https://github.com/carvel-dev/kapp/blob/v0.64.2/pkg/kapp/diff/resource_with_history.go#L75-L92)),
+/// and the diffs of its last change, which kapp v0.20.0 still wrote
+/// ([resource_with_history.go](https://github.com/carvel-dev/kapp/blob/v0.20.0/pkg/kapp/diff/resource_with_history.go#L74-L83)).
+const COPIES: [&str; 4] = [
+    "objectset.rio.cattle.io/applied",
+    "kapp.k14s.io/original",
+    "kapp.k14s.io/original-diff",
+    "kapp.k14s.io/original-diff-full",
+];
 
 /// The object as a view shows it: managedFields dropped, for a Secret each
 /// value replaced by its size and the last-applied annotation dropped, and
@@ -34,6 +55,117 @@ pub fn for_view(object: Value) -> Value {
     for_view_as(object, release)
 }
 
+/// What an MCP client reads of a Secret: nothing that holds a value.
+const SECRET_FIELDS: [&str; 6] = [
+    "apiVersion",
+    "kind",
+    "metadata",
+    "type",
+    "immutable",
+    "data",
+];
+
+/// The object as an MCP client reads it (ARCHITECTURE 6.6): as
+/// [`for_view`] shows it, a Secret only with its metadata, its type,
+/// whether it is immutable and each key of `data` with its value's size, so
+/// never its `stringData`, and what [`mask_for_agent`] masks.
+pub fn for_agent(object: Value) -> Value {
+    let mut object = for_view(object);
+    if secret(&object)
+        && let Some(fields) = object.as_object_mut()
+    {
+        fields.retain(|field, _| SECRET_FIELDS.contains(&field.as_str()));
+    }
+    mask_for_agent(&mut object);
+    object
+}
+
+/// Masks what a view shows of `object` and an MCP client never reads: each
+/// annotation of a Secret replaced by its size, as `data`'s are, and its
+/// last-applied one dropped, since an annotation may hold a value in clear
+/// (OpenShift's `openshift.io/token-secret.value` holds a token); of any
+/// other object each annotation of [`COPIES`] replaced by its size; of a
+/// ConfigMap Helm 2 kept a release in, its `release` masked as [`for_view`]
+/// masks Helm 3's; and of an object whose group is not Kubernetes's own, its
+/// last-applied annotation, which holds it again, dropped, the Helm values it
+/// holds ([`gitops::mask_values`]) and each Secret it holds
+/// ([`embedded::mask_secrets`]).
+pub fn mask_for_agent(object: &mut Value) {
+    if secret(object) {
+        drop_last_applied(object);
+        mask_annotations(object);
+        return;
+    }
+    mask_copies(object);
+    if holds_tiller_release(object) {
+        mask_release(object);
+    }
+    if foreign(object) {
+        drop_last_applied(object);
+        gitops::mask_values(object);
+        embedded::mask_secrets(object);
+    }
+}
+
+/// Each annotation of `object` that [`COPIES`] names replaced by its size.
+fn mask_copies(object: &mut Value) {
+    if let Some(annotations) = annotations(object) {
+        for copy in COPIES {
+            if let Some(value) = annotations.get_mut(copy) {
+                *value = Value::String(mask(text(value).len() as u64));
+            }
+        }
+    }
+}
+
+/// Each annotation of `object` replaced by its size.
+fn mask_annotations(object: &mut Value) {
+    if let Some(annotations) = annotations(object) {
+        for value in annotations.values_mut() {
+            *value = Value::String(mask(text(value).len() as u64));
+        }
+    }
+}
+
+fn annotations(object: &mut Value) -> Option<&mut Map<String, Value>> {
+    object
+        .get_mut("metadata")
+        .and_then(|metadata| metadata.get_mut("annotations"))
+        .and_then(Value::as_object_mut)
+}
+
+/// Whether `object`'s group is not Kubernetes's own but a controller's,
+/// whose fields Twigo cannot know.
+fn foreign(object: &Value) -> bool {
+    !group(object).is_some_and(kubernetes)
+}
+
+/// The group of `object`'s `apiVersion`, the core group's empty.
+fn group(object: &Value) -> Option<&str> {
+    object["apiVersion"]
+        .as_str()
+        .map(|version| version.split_once('/').map_or("", |(group, _)| group))
+}
+
+/// Whether `group` is Kubernetes's own: the core group, one with no dot,
+/// which no CustomResourceDefinition may take
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go#L358-L364)),
+/// or `k8s.io`, `kubernetes.io` or a domain under them, which Kubernetes
+/// keeps for the APIs it reviews
+/// ([helpers.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apihelpers/helpers.go#L31-L41)).
+fn kubernetes(group: &str) -> bool {
+    !group.contains('.')
+        || ["k8s.io", "kubernetes.io"].iter().any(|domain| {
+            group
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+        })
+}
+
+fn secret(object: &Value) -> bool {
+    object["apiVersion"] == "v1" && object["kind"] == "Secret"
+}
+
 /// [`for_view`] of one version of an object, masking the `release` of a
 /// ConfigMap where `release` says that a version of it holds a Helm
 /// release, as each side of an edit's diff does, so that an edit that
@@ -42,18 +174,24 @@ pub fn for_view_as(mut object: Value, release: bool) -> Value {
     if let Some(metadata) = object.get_mut("metadata").and_then(Value::as_object_mut) {
         metadata.remove("managedFields");
     }
-    if object["apiVersion"] == "v1" && object["kind"] == "Secret" {
+    if secret(&object) {
         mask_secret(&mut object);
     } else if release && config_map(&object) {
-        if let Some(release) = object
-            .get_mut("data")
-            .and_then(|data| data.get_mut("release"))
-        {
-            *release = Value::String(mask(release.as_str().map_or(0, str::len) as u64));
-        }
-        drop_last_applied(&mut object);
+        mask_release(&mut object);
     }
     object
+}
+
+/// The `release` of a ConfigMap that holds one replaced by its size, and
+/// the last-applied annotation, which holds it again, dropped.
+fn mask_release(config_map: &mut Value) {
+    if let Some(release) = config_map
+        .get_mut("data")
+        .and_then(|data| data.get_mut("release"))
+    {
+        *release = Value::String(mask(release.as_str().map_or(0, str::len) as u64));
+    }
+    drop_last_applied(config_map);
 }
 
 /// Whether `object` is a ConfigMap that Helm's ConfigMap driver keeps a
@@ -61,6 +199,24 @@ pub fn for_view_as(mut object: Value, release: bool) -> Value {
 /// a Secret's would.
 pub fn holds_helm_release(object: &Value) -> bool {
     config_map(object) && object["metadata"]["labels"]["owner"] == "helm"
+}
+
+/// The size of the release that [`mask_for_agent`] masked in a ConfigMap of
+/// Helm 2's, as its mask says it; none for any other object.
+pub fn masked_release(object: &Value) -> Option<u64> {
+    if !holds_tiller_release(object) {
+        return None;
+    }
+    object["data"]["release"].as_str().and_then(masked_size)
+}
+
+/// Whether `object` is a ConfigMap that Helm 2's Tiller keeps a release in,
+/// labelled `OWNER: TILLER`, whose `release` holds the release, its values and
+/// manifest among it, gzipped and in base64
+/// ([cfgmaps.go](https://github.com/helm/helm/blob/v2.17.0/pkg/storage/driver/cfgmaps.go#L232-L259),
+/// [util.go](https://github.com/helm/helm/blob/v2.17.0/pkg/storage/driver/util.go#L35-L51)).
+fn holds_tiller_release(object: &Value) -> bool {
+    config_map(object) && object["metadata"]["labels"]["OWNER"] == "TILLER"
 }
 
 fn config_map(object: &Value) -> bool {
@@ -103,11 +259,7 @@ fn mask_secret_with(
 }
 
 fn drop_last_applied(object: &mut Value) {
-    if let Some(annotations) = object
-        .get_mut("metadata")
-        .and_then(|metadata| metadata.get_mut("annotations"))
-        .and_then(Value::as_object_mut)
-    {
+    if let Some(annotations) = annotations(object) {
         annotations.remove(LAST_APPLIED);
     }
 }
@@ -271,15 +423,32 @@ fn contents(secret: &Value) -> impl Iterator<Item = (Field, &Value)> {
 /// Whether `text` reads as what [`for_view`] puts in place of a Secret's
 /// value, as a mask left where a value should be.
 pub fn is_mask(text: &str) -> bool {
+    masked_size(text).is_some()
+}
+
+/// The size a mask says of what it replaced.
+fn masked_size(text: &str) -> Option<u64> {
     text.strip_prefix('<')
         .and_then(|rest| rest.strip_suffix(" bytes>"))
-        .is_some_and(|size| !size.is_empty() && size.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter(|size| !size.is_empty() && size.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|size| size.parse().ok())
+}
+
+/// How many masks `value` holds at any depth, as an answer to an MCP client
+/// counts them once it is cut: each text that reads as one.
+pub fn masks(value: &Value) -> usize {
+    match value {
+        Value::String(text) => usize::from(is_mask(text)),
+        Value::Array(items) => items.iter().map(masks).sum(),
+        Value::Object(map) => map.values().map(masks).sum(),
+        Value::Bool(_) | Value::Null | Value::Number(_) => 0,
+    }
 }
 
 /// A Secret's value of `key` (ARCHITECTURE 3.6): its text, or its base64 when
 /// it is not UTF-8, and whether it is; refused for any other kind.
 pub fn secret_value(object: &Value, key: &str) -> Result<(String, bool), IpcError> {
-    if object["apiVersion"] != "v1" || object["kind"] != "Secret" {
+    if !secret(object) {
         return Err(IpcError::new(
             ErrorCode::SecretNotASecret,
             "only a Secret's values are revealed".to_owned(),
@@ -408,6 +577,134 @@ mod tests {
             json!({ "team": "payments" })
         );
         assert!(shown["metadata"].get("managedFields").is_none());
+    }
+
+    #[test]
+    fn an_agent_reads_a_secret_s_metadata_type_and_sizes_and_nothing_else() {
+        let shown = for_agent(json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {
+                "name": "db",
+                "annotations": {
+                    LAST_APPLIED: "{\"data\":{\"password\":\"aHVudGVyMg==\"}}",
+                    "openshift.io/token-secret.value": "hunter2",
+                    "team": "payments",
+                },
+                "managedFields": [{ "manager": "kubectl" }],
+            },
+            "type": "Opaque",
+            "immutable": true,
+            "data": { "password": "aHVudGVyMg==" },
+            "stringData": { "token": "hunter2" },
+            "extra": { "copy": "hunter2" },
+        }));
+        assert_eq!(
+            shown,
+            json!({
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {
+                    "name": "db",
+                    "annotations": { "openshift.io/token-secret.value": "<7 bytes>", "team": "<8 bytes>" },
+                },
+                "type": "Opaque",
+                "immutable": true,
+                "data": { "password": "<7 bytes>" },
+            })
+        );
+        assert_eq!(masks(&shown), 3);
+        let config = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": { "name": "settings" },
+            "data": { "mode": "fast", "note": "<7 byte>" },
+        });
+        assert_eq!(for_agent(config.clone()), config);
+        assert_eq!(masks(&config), 0);
+    }
+
+    #[test]
+    fn an_annotation_that_copies_the_object_is_its_size_in_every_kind() {
+        let annotations = json!({
+            "objectset.rio.cattle.io/applied": "H4sIAAAAAAAA/6pWKkktLlGyUlAqzs9NVdJRKs7PTQUA",
+            "kapp.k14s.io/original": "{\"data\":{\"password\":\"hunter22\"}}",
+            "kapp.k14s.io/original-diff": "  2 + password: hunter22",
+            "kapp.k14s.io/original-diff-full": "",
+            "kapp.k14s.io/original-diff-md5": "58e0494c51d30eb3494f7c9198986bb9",
+            "team": "data",
+        });
+        let masked = json!({
+            "objectset.rio.cattle.io/applied": "<44 bytes>",
+            "kapp.k14s.io/original": "<32 bytes>",
+            "kapp.k14s.io/original-diff": "<24 bytes>",
+            "kapp.k14s.io/original-diff-full": "<0 bytes>",
+            "kapp.k14s.io/original-diff-md5": "58e0494c51d30eb3494f7c9198986bb9",
+            "team": "data",
+        });
+        for (api_version, kind) in [
+            ("v1", "ConfigMap"),
+            ("apps/v1", "Deployment"),
+            ("helm.cattle.io/v1", "HelmChart"),
+        ] {
+            let object = json!({
+                "apiVersion": api_version,
+                "kind": kind,
+                "metadata": { "name": "db", "annotations": annotations },
+            });
+            let shown = for_agent(object.clone());
+            assert_eq!(shown["metadata"]["annotations"], masked, "{kind}");
+            assert_eq!(masks(&shown), 4, "{kind}");
+            assert_eq!(for_view(object.clone()), object, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_config_map_helm_2_kept_a_release_in_shows_an_agent_its_size() {
+        let tiller = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {
+                "name": "web.v1",
+                "namespace": "kube-system",
+                "labels": { "NAME": "web", "OWNER": "TILLER", "STATUS": "DEPLOYED", "VERSION": "1" },
+                "annotations": { LAST_APPLIED: "{\"data\":{\"release\":\"H4sI\"}}" },
+            },
+            "data": { "release": "H4sIAAAAAAAC/w==" },
+        });
+        let shown = for_agent(tiller.clone());
+        assert_eq!(shown["data"], json!({ "release": "<16 bytes>" }));
+        assert_eq!(shown["metadata"]["annotations"], json!({}));
+        assert_eq!(masks(&shown), 1);
+        assert_eq!(for_view(tiller.clone()), tiller);
+    }
+
+    #[test]
+    fn values_of_kubernetes_s_own_groups_stay_as_they_are() {
+        for (api_version, kind) in [
+            ("v1", "ConfigMap"),
+            ("apps/v1", "Deployment"),
+            ("apiextensions.k8s.io/v1", "CustomResourceDefinition"),
+            ("gateway.networking.k8s.io/v1", "HTTPRoute"),
+            ("example.kubernetes.io/v1", "Widget"),
+        ] {
+            let object = json!({
+                "apiVersion": api_version,
+                "kind": kind,
+                "metadata": { "annotations": { LAST_APPLIED: "{}" } },
+                "spec": {
+                    "values": { "mode": "fast" },
+                    "valuesContent": "mode: fast",
+                    "manifest": { "apiVersion": "v1", "kind": "Secret", "stringData": { "password": "hunter22" } },
+                },
+            });
+            let mut shown = object.clone();
+            mask_for_agent(&mut shown);
+            assert_eq!(shown, object, "{api_version}");
+        }
+        for group in ["x-k8s.io", "notk8s.io", "k8s.io.example.com"] {
+            assert!(!kubernetes(group), "{group}");
+        }
     }
 
     #[test]

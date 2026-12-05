@@ -28,7 +28,7 @@ use twigo_kube::client::{Build, Clients, Waiting};
 use twigo_kube::errors::{Class, classify};
 
 use crate::cluster::{Cluster, REFUSED_FOR};
-use crate::decode::{Decode, DecodeError, Event};
+use crate::decode::{Decode, DecodeError, Event, Page};
 use crate::encoding;
 use crate::hub::ContextName;
 use crate::request::{self, Collection, Format, Selectors, WatchFrom};
@@ -501,7 +501,8 @@ where
                     Next::List
                 }
                 Outcome::Undecodable(error) => {
-                    self.refused(undecodable(&error)).await;
+                    let error = undecodable(&error);
+                    self.refused(ViewState::Error { error }).await;
                     Next::List
                 }
                 Outcome::Failed { error, verb, next } => {
@@ -569,9 +570,14 @@ where
     async fn paginate(&mut self, clients: &Arc<Clients>, mut listing: Listing<D::Item>) -> Outcome {
         let mut token: Option<Box<str>> = None;
         let from = loop {
-            let mut request = request::list(&self.collection(), LIMIT, token.as_deref());
-            request.extensions_mut().insert(self.list_waiting.clone());
-            let (body, received) = match fetch(clients, request, &self.env.clock).await {
+            let listed = match request::list(&self.collection(), LIMIT, token.as_deref()) {
+                Ok(mut request) => {
+                    request.extensions_mut().insert(self.list_waiting.clone());
+                    fetch(clients, request, &self.env.clock).await
+                }
+                Err(error) => Err(kube::Error::HttpError(error)),
+            };
+            let (body, received) = match listed {
                 Ok(page) => page,
                 Err(error) => {
                     return Outcome::Failed {
@@ -629,7 +635,18 @@ where
             Some(_) => WatchFrom::InitialEvents,
             None => WatchFrom::ResourceVersion(&from),
         };
-        let mut request = request::watch(&self.collection(), start, TIMEOUT_SECONDS);
+        let mut request = match request::watch(&self.collection(), start, TIMEOUT_SECONDS) {
+            Ok(request) => request,
+            Err(error) => {
+                let next = again(&from, &listing);
+                let error = kube::Error::HttpError(error);
+                return Outcome::Failed {
+                    error,
+                    verb: "watch",
+                    next,
+                };
+            }
+        };
         request.extensions_mut().insert(self.watch_waiting.clone());
         let (parts, body) = tokio::select! {
             opened = open(clients, request) => match opened {
@@ -894,36 +911,113 @@ pub(crate) async fn read<D: Decode>(
     resource: &str,
     mut decoder: D,
 ) -> Result<Vec<D::Item>, ViewState> {
+    let read = pages(clients, clock, collection, &mut decoder, usize::MAX).await;
+    read.map(|paged| paged.items)
+        .map_err(|unread| match unread {
+            Unread::Request(error) => match failure(&error, "list", resource) {
+                Failure::Refused(view) => view,
+                Failure::Unauthorized => ViewState::Unauthorized,
+                Failure::Gone => ViewState::Stale { cause: None },
+                Failure::Transient(cause) => ViewState::Stale { cause: Some(cause) },
+            },
+            Unread::Undecodable(error) => ViewState::Error {
+                error: undecodable(&error),
+            },
+        })
+}
+
+/// The items a read in pages got, and whether it stopped at its most.
+pub struct Paged<T> {
+    pub items: Vec<T>,
+    /// Whether the collection holds more than the read returned.
+    pub cut: bool,
+}
+
+pub(crate) enum Unread {
+    Request(kube::Error),
+    Undecodable(DecodeError),
+}
+
+/// What decodes the pages of a list read once: a decoder, where the read
+/// runs, or one that runs it elsewhere.
+pub(crate) trait Pages {
+    type Item;
+
+    fn page(
+        &mut self,
+        body: Bytes,
+        received: Timestamp,
+    ) -> impl Future<Output = Result<Page<Self::Item>, DecodeError>> + Send;
+}
+
+impl<D: Decode> Pages for D {
+    type Item = D::Item;
+
+    fn page(
+        &mut self,
+        body: Bytes,
+        received: Timestamp,
+    ) -> impl Future<Output = Result<Page<D::Item>, DecodeError>> + Send {
+        std::future::ready(self.decode_list(&body, received))
+    }
+}
+
+/// At most `most` items of a collection, listed in pages as [`read`] lists
+/// them, each page no larger than what is left to read and decoded by
+/// `pages`.
+pub(crate) async fn pages<P: Pages>(
+    clients: &Clients,
+    clock: &Clock,
+    collection: &Collection<'_>,
+    pages: &mut P,
+    most: usize,
+) -> Result<Paged<P::Item>, Unread> {
     let mut items = Vec::new();
     let mut token: Option<Box<str>> = None;
     loop {
-        let request = request::list(collection, LIMIT, token.as_deref());
-        let (body, received) =
-            fetch(clients, request, clock).await.map_err(|error| {
-                match failure(&error, "list", resource) {
-                    Failure::Refused(view) => view,
-                    Failure::Unauthorized => ViewState::Unauthorized,
-                    Failure::Gone => ViewState::Stale { cause: None },
-                    Failure::Transient(cause) => ViewState::Stale { cause: Some(cause) },
-                }
-            })?;
-        let page = decoder
-            .decode_list(&body, received)
-            .map_err(|error| undecodable(&error))?;
+        let left = most.saturating_sub(items.len()).max(1);
+        let limit = u32::try_from(left).unwrap_or(LIMIT).min(LIMIT);
+        let (body, received) = page(clients, clock, collection, limit, token.as_deref()).await?;
+        let page = pages
+            .page(body, received)
+            .await
+            .map_err(Unread::Undecodable)?;
         items.extend(page.items);
+        let more = page.continue_token.is_some();
+        if items.len() >= most {
+            let cut = more || items.len() > most;
+            items.truncate(most);
+            return Ok(Paged { items, cut });
+        }
         match page.continue_token {
             Some(next) => token = Some(next),
-            None => return Ok(items),
+            None => return Ok(Paged { items, cut: false }),
         }
     }
 }
 
-fn undecodable(error: &DecodeError) -> ViewState {
-    let error = IpcError::new(
+/// A page of at most `limit` items of a collection from `token`, as
+/// [`pages`] reads each: its body, its gzip undone, and when its response
+/// started.
+pub(crate) async fn page(
+    clients: &Clients,
+    clock: &Clock,
+    collection: &Collection<'_>,
+    limit: u32,
+    token: Option<&str>,
+) -> Result<(Bytes, Timestamp), Unread> {
+    let request = request::list(collection, limit, token)
+        .map_err(|error| Unread::Request(kube::Error::HttpError(error)))?;
+    fetch(clients, request, clock)
+        .await
+        .map_err(Unread::Request)
+}
+
+pub(crate) fn undecodable(error: &DecodeError) -> IpcError {
+    IpcError::new(
         ErrorCode::AnswerUndecodable,
         format!("could not decode the server's answer: {error}"),
-    );
-    ViewState::Error { error }
+    )
 }
 
 /// A list page, and when its response started: its status and headers have

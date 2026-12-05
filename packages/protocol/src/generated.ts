@@ -32,6 +32,11 @@ export type Affected = {
  */
 title: string, objects: Array<ObjectRef>, };
 
+/**
+ * What a page hears of the agents connected to Twigo.
+ */
+export type AgentEvent = { "event": "asked", client: string, label: string, context: string, at: number, } | { "event": "changed" } | { "event": "dismissed", client: string, context: string, } | { "event": "open", space: Space, opening: Opening, label: string, };
+
 export type AnsiColor = "black" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan" | "white" | "brightBlack" | "brightRed" | "brightGreen" | "brightYellow" | "brightBlue" | "brightMagenta" | "brightCyan" | "brightWhite";
 
 export type AnswerApproval = { id: ApprovalId, answer: ApprovalAnswer, 
@@ -202,7 +207,7 @@ readable: boolean, } | { "type": "tree", nodes: Array<TreeNode>, } | { "type": "
 /**
  * Why the gate stopped it.
  */
-export type BlockReason = "mode" | "noApproval" | "unmarked" | "unplanned";
+export type BlockReason = "mode" | "noApproval" | "unmarked" | "unplanned" | "agent" | "noGrant";
 
 /**
  * A request the gate stopped before it left the process.
@@ -493,7 +498,7 @@ export type Environment = "production" | "staging" | "development" | "local";
  * report or an issue may still name it. The test `error_codes` pins
  * every name and kind.
  */
-export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found";
+export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous";
 
 export type ErrorKind = "invalidInput" | "notFound" | "conflict" | "forbidden" | "unauthorized" | "permissions" | "timeout" | "unavailable" | "internal";
 
@@ -738,6 +743,11 @@ export type Friction = { "kind": "atOnce" } | { "kind": "countdown", seconds: nu
 export type GetValues = { id: SubscriptionId, keys: Array<string>, };
 
 /**
+ * Whether a grant lets its client read now.
+ */
+export type GrantHolds = "holds" | "moved" | "gone";
+
+/**
  * The rows grouped by the text of a column: the groups in the natural
  * order of their values, runs of ASCII digits by their value and ASCII
  * letters folded, the empty value last, and the rows of each group in
@@ -805,6 +815,11 @@ sentence: Array<Span>,
  * A pod's CPU and Memory are not among them: they come with its usage.
  */
 vitals: Array<Vital>, };
+
+/**
+ * Which rows of a table are kept.
+ */
+export type Health = "ok" | "warn" | "error";
 
 /**
  * A secret-grade part of a revision, which a Reveal shows.
@@ -1016,6 +1031,23 @@ groups: Array<RowGroup> | null,
  * scopes are asked again.
  */
 metrics: MetricsState | null, };
+
+/**
+ * What a table shows.
+ */
+export type ListFilters = { 
+/**
+ * Every namespace where empty.
+ */
+namespaces: Array<string>, 
+/**
+ * The rows whose text holds it.
+ */
+text?: string, 
+/**
+ * A label selector, as kubectl's `-l`.
+ */
+labels?: string, health?: Health, };
 
 export type ListQuery = { space: string, gvr: Gvr, 
 /**
@@ -1305,6 +1337,8 @@ range: TimeRange | null, };
  */
 export type LogWindow = { "type": "tail", count: number, } | { "type": "range", start: number, end: number, } | { "type": "around", id: number, before: number, after: number, };
 
+export type MakeMcpClient = { label: string, };
+
 /**
  * A Secret of a manifest, at the root of its document or inside a List's
  * `items`.
@@ -1328,6 +1362,58 @@ line: number,
  * once, as `stringData`'s, which the server writes over `data`.
  */
 entries: Array<DataEntry>, };
+
+/**
+ * An MCP client the person connected, as `mcp_clients` lists it.
+ */
+export type McpClient = { 
+/**
+ * What its launch command carries.
+ */
+id: string, 
+/**
+ * What the person named it.
+ */
+label: string, 
+/**
+ * When it was made, in milliseconds since the epoch.
+ */
+made: number, 
+/**
+ * By the name of the context each is on.
+ */
+grants: Array<McpGrant>, };
+
+/**
+ * The MCP client `client` on `context`: its grant there, which the person
+ * withdraws, or its ask for it, which the person answers with Not now.
+ */
+export type McpClientContext = { client: string, context: string, };
+
+/**
+ * A client just made, with what connects each agent to it.
+ */
+export type McpClientMade = { id: string, snippets: Array<McpSnippet>, };
+
+export type McpGrant = { context: string, namespaces: Namespaces, 
+/**
+ * Whether it reads the pods' logs.
+ */
+logs: boolean, 
+/**
+ * When it last let a request through, as last written, in milliseconds
+ * since the epoch.
+ */
+used: number | null, holds: GrantHolds, };
+
+/**
+ * How a person connects one agent: exact, as pasted.
+ */
+export type McpSnippet = { 
+/**
+ * The agents it connects: `Claude Code`.
+ */
+agent: string, place: SnippetPlace, text: string, };
 
 /**
  * One resource, in nanocores for CPU and bytes for memory.
@@ -1369,6 +1455,11 @@ export type Mode = "read-write" | "guarded" | "read-only";
  * Where a context's mode comes from, highest first (ARCHITECTURE 6.4).
  */
 export type ModeSource = { "kind": "unlisted" } | { "kind": "moved" } | { "kind": "policyFile", file: string, pattern: string | null, reason?: string, } | { "kind": "protectionUnreadable", file: string, reason: string, } | { "kind": "user", overrides: Lock | null, } | { "kind": "kubeconfig" } | { "kind": "environment", environment: Environment, } | { "kind": "unmarked" };
+
+/**
+ * The namespaces a grant reads.
+ */
+export type Namespaces = "all" | { "only": Array<string> };
 
 /**
  * A terminal to start for `context`.
@@ -1567,6 +1658,24 @@ lock: string,
 locked?: unknown, };
 
 /**
+ * What an agent opens in Twigo's window: the kind of editor and its fields,
+ * which the page writes as the address of that kind (ARCHITECTURE 4.3).
+ */
+export type Opening = { "kind": "object", gvr: Gvr, namespace?: string, name: string, } | { "kind": "list", gvr: Gvr, 
+/**
+ * Every namespace where empty.
+ */
+namespaces: Array<string>, 
+/**
+ * The rows whose text holds it.
+ */
+text?: string, 
+/**
+ * A label selector, as kubectl's `-l`.
+ */
+labels?: string, health?: Health, } | { "kind": "logs", gvr: Gvr, namespace: string, name: string, } | { "kind": "helm", namespace: string, name: string, revision?: number, } | { "kind": "helm-list" } & ListFilters;
+
+/**
  * How a running plan goes, over its channel; every kind but `running` is
  * the last.
  */
@@ -1677,7 +1786,7 @@ export type PlanId = number;
 /**
  * What a person asks a command to do.
  */
-export type PlanRequest = { "action": "delete", space: string, targets: Array<ResourceRef>, } | { "action": "scale", space: string, target: ResourceRef, replicas: number, } | { "action": "restart", space: string, target: ResourceRef, } | { "action": "cordon", space: string, node: string, unschedulable: boolean, } | { "action": "drain", space: string, node: string, } | { "action": "trigger", space: string, namespace: string, name: string, } | { "action": "suspend", space: string, target: ResourceRef, suspend: boolean, } | { "action": "undo", space: string, } | { "action": "reveal", object: SubscriptionId, key: string, } | { "action": "revealHelm", release: SubscriptionId, revision: number, part: HelmPart, } | { "action": "apply", space: string, preview: PreviewId, } | { "action": "shell", target: ShellTarget, kind: ShellKind, } | { "action": "setMode", context: string, mode: Mode | null, } | { "action": "setEnvironment", context: string, environment: Environment | null, } | { "action": "unlock", context: string, } | { "action": "startOver" };
+export type PlanRequest = { "action": "delete", space: string, targets: Array<ResourceRef>, } | { "action": "scale", space: string, target: ResourceRef, replicas: number, } | { "action": "restart", space: string, target: ResourceRef, } | { "action": "cordon", space: string, node: string, unschedulable: boolean, } | { "action": "drain", space: string, node: string, } | { "action": "trigger", space: string, namespace: string, name: string, } | { "action": "suspend", space: string, target: ResourceRef, suspend: boolean, } | { "action": "undo", space: string, } | { "action": "reveal", object: SubscriptionId, key: string, } | { "action": "revealHelm", release: SubscriptionId, revision: number, part: HelmPart, } | { "action": "apply", space: string, preview: PreviewId, } | { "action": "shell", target: ShellTarget, kind: ShellKind, } | { "action": "setMode", context: string, mode: Mode | null, } | { "action": "setEnvironment", context: string, environment: Environment | null, } | { "action": "unlock", context: string, } | { "action": "mcpGrant", client: string, context: string, namespaces: Namespaces, logs: boolean, } | { "action": "startOver" };
 
 export type PluginStatus = { "state": "idle" } | { "state": "waiting" } | { "state": "running", 
 /**
@@ -2210,6 +2319,11 @@ export type ShellTarget = { space: string, namespace: string, pod: string, conta
  */
 export type Since = { "type": "lines", lines: number, } | { "type": "seconds", seconds: number, } | { "type": "start" };
 
+/**
+ * Where a snippet goes.
+ */
+export type SnippetPlace = { "kind": "terminal" } | { "kind": "file", path: string, };
+
 export type Sort = { 
 /**
  * A column name from [`ListBatch::columns`].
@@ -2477,6 +2591,12 @@ export type Commands = {
   report_problem: { request: null; response: Report; message: null };
   report_open_issue: { request: OpenIssue; response: null; message: null };
   report_save: { request: SaveReport; response: string | null; message: null };
+  mcp_clients: { request: null; response: Array<McpClient>; message: null };
+  mcp_client_make: { request: MakeMcpClient; response: McpClientMade; message: null };
+  mcp_client_forget: { request: string; response: null; message: null };
+  mcp_grant_withdraw: { request: McpClientContext; response: null; message: null };
+  mcp_ask_dismiss: { request: McpClientContext; response: null; message: null };
+  agents_watch: { request: null; response: null; message: AgentEvent };
 };
 
 export const PAGE_ID_COMMAND = "page_id";

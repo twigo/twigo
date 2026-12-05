@@ -115,6 +115,10 @@ test("every registered command appears in the palette", async () => {
         id !== "k8s.logs.open" &&
         id !== "k8s.shell.open" &&
         id !== "workbench.action.startOverProtection" &&
+        id !== "workbench.action.grantAgent" &&
+        id !== "workbench.action.withdrawAgentGrant" &&
+        id !== "workbench.action.forgetAgent" &&
+        id !== "workbench.action.dismissAgentAsk" &&
         (!/^helm\.revisions?\./.test(id) ||
           id === "helm.revisions.clearMarks") &&
         (!id.startsWith("k8s.forward.") || id === "k8s.forward.stopAll"),
@@ -126,7 +130,7 @@ test("every registered command appears in the palette", async () => {
 test("every registered command runs from a key the user binds to it", async () => {
   const workbench = await withEveryEnablement();
   const ids = workbench.commands.all().map((command) => command.id);
-  const keys = ["k", "j"].flatMap((chord) =>
+  const keys = ["k", "j", "h"].flatMap((chord) =>
     ["", "shift+"].flatMap((modifier) =>
       Array.from({ length: 36 }, (_, index) => ({
         chord,

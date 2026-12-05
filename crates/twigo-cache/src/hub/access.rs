@@ -237,44 +237,19 @@ impl Hub {
         namespace: Option<&str>,
         access: &Access,
     ) -> Result<bool, Failure> {
-        // kube-apiserver authorizes a request on a namespace in that
-        // namespace (apiserver v0.37.1, `endpoints/request/requestinfo.go`).
-        let namespace = match (
-            &access.name,
-            access.group.as_str(),
-            access.resource.as_str(),
-        ) {
-            (Some(name), "", "namespaces") => Some(name.as_str()),
-            _ => namespace,
-        };
+        let namespace = authorized_in(namespace, access);
         let clients = (self.inner.connect)(context.clone())
             .await
             .map_err(|cause| Failure::Transient(cause.into_error()))?;
         let ask = || {
-            let review = SelfSubjectAccessReview {
-                spec: SelfSubjectAccessReviewSpec {
-                    resource_attributes: Some(ResourceAttributes {
-                        verb: Some(access.verb.clone()),
-                        group: Some(access.group.clone()),
-                        resource: Some(access.resource.clone()),
-                        subresource: access.subresource.clone(),
-                        namespace: namespace.map(str::to_owned),
-                        name: access.name.clone(),
-                        ..ResourceAttributes::default()
-                    }),
-                    ..SelfSubjectAccessReviewSpec::default()
-                },
-                ..SelfSubjectAccessReview::default()
-            };
-            let reviews = Api::<SelfSubjectAccessReview>::all(clients.api.clone());
+            let clients = Arc::clone(&clients);
+            let (namespace, access) = (namespace.map(str::to_owned), access.clone());
             async move {
-                let answer = reviews
-                    .create(&PostParams::default(), &review)
+                allows(&clients, namespace.as_deref(), &access)
                     .await
                     .map_err(|error| {
                         upstream::failure(&error, "create", "selfsubjectaccessreviews")
-                    })?;
-                Ok(answer.status.is_some_and(|status| status.allowed))
+                    })
             }
             .boxed()
         };
@@ -282,6 +257,49 @@ impl Hub {
             .cluster(context)
             .review(&clients, namespace, access, ask)
             .await
+    }
+}
+
+/// Whether RBAC lets the credential of `clients` do `access` in
+/// `namespace`, or with none in every namespace: one
+/// SelfSubjectAccessReview, asked where kube-apiserver would authorize the
+/// request.
+pub async fn allows(
+    clients: &Clients,
+    namespace: Option<&str>,
+    access: &Access,
+) -> Result<bool, kube::Error> {
+    let review = SelfSubjectAccessReview {
+        spec: SelfSubjectAccessReviewSpec {
+            resource_attributes: Some(ResourceAttributes {
+                verb: Some(access.verb.clone()),
+                group: Some(access.group.clone()),
+                resource: Some(access.resource.clone()),
+                subresource: access.subresource.clone(),
+                namespace: authorized_in(namespace, access).map(str::to_owned),
+                name: access.name.clone(),
+                ..ResourceAttributes::default()
+            }),
+            ..SelfSubjectAccessReviewSpec::default()
+        },
+        ..SelfSubjectAccessReview::default()
+    };
+    let reviews = Api::<SelfSubjectAccessReview>::all(clients.api.clone());
+    let answer = reviews.create(&PostParams::default(), &review).await?;
+    Ok(answer.status.is_some_and(|status| status.allowed))
+}
+
+/// The namespace kube-apiserver authorizes a request of `access` in: a
+/// namespace's own for a request on it (apiserver v0.37.1,
+/// `endpoints/request/requestinfo.go`).
+pub fn authorized_in<'a>(namespace: Option<&'a str>, access: &'a Access) -> Option<&'a str> {
+    match (
+        &access.name,
+        access.group.as_str(),
+        access.resource.as_str(),
+    ) {
+        (Some(name), "", "namespaces") => Some(name.as_str()),
+        _ => namespace,
     }
 }
 

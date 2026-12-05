@@ -22,6 +22,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllTimers();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const tree = () => screen.getByRole("tree", { name: "Resources" });
@@ -152,6 +153,31 @@ test("a pinned list shows the rows its filters keep", async () => {
   const pinned = item(/^PodsFailing/);
   expect(pinned.textContent).toBe("PodsFailing240");
   expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods?h=error");
+});
+
+test("an unfiltered list pinned is one row beside its kind's own, both active while it is, and unpinning removes it", async () => {
+  const workbench = await openList(serving(createFake()));
+  const errors = vi.spyOn(console, "error");
+  const podsRows = () =>
+    within(tree()).queryAllByRole("treeitem", { name: /^Pods/ });
+  const pin = (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  };
+  expect(podsRows()).toHaveLength(1);
+
+  for (let round = 0; round < 2; round++) {
+    pin("Pin to the explorer");
+    await settle(1);
+    expect(podsRows().map((row) => row.getAttribute("aria-selected"))).toEqual([
+      "true",
+      "true",
+    ]);
+    pin("Unpin from the explorer");
+    await settle(1);
+    expect(podsRows()).toHaveLength(1);
+  }
+  expect(workbench.editors.active).toBe("twigo://prod-eu/list/v1/pods");
+  expect(errors).not.toHaveBeenCalled();
 });
 
 test("a kind whose open list shows no rows counts nothing", async () => {

@@ -1,6 +1,8 @@
 import type { Backend, Frames, KeyboardLayout } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
 import { notify, type ActionGroups } from "@twigo/ui";
+import { AgentOpens } from "./agents/opens";
+import { Agents } from "./agents/service";
 import { Approvals } from "./approvals/service";
 import { menuActions } from "./commands/actions";
 import { Menus, type MenuId } from "./commands/menus";
@@ -95,6 +97,8 @@ export class Workbench {
   readonly approvals: Approvals;
   readonly problemReport: ProblemReport;
   readonly problems: Problems;
+  readonly agentOpens: AgentOpens;
+  readonly agents: Agents;
 
   constructor(
     readonly backend: Backend,
@@ -162,6 +166,17 @@ export class Workbench {
         announceProblem(this, problem);
       },
       dismissProblem,
+    );
+    this.agentOpens = new AgentOpens(this.spaces, this.editors, (error) => {
+      this.report(error);
+    });
+    this.agents = new Agents(
+      backend,
+      this.operations,
+      (error) => {
+        this.report(error);
+      },
+      (space, opening, label) => this.agentOpens.open(space, opening, label),
     );
   }
 
@@ -234,6 +249,9 @@ export async function createWorkbench(
   });
   // Rust denies every ask while no window follows them.
   workbench.approvals.watch().catch((error: unknown) => {
+    workbench.report(error);
+  });
+  workbench.agents.watch().catch((error: unknown) => {
     workbench.report(error);
   });
   return workbench;

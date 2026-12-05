@@ -862,6 +862,7 @@ mod tests {
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
+            twigo_policy::Grants::default(),
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
@@ -921,6 +922,7 @@ mod tests {
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
+            twigo_policy::Grants::default(),
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
@@ -968,6 +970,7 @@ mod tests {
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
+            twigo_policy::Grants::default(),
             twigo_policy::Audit::off(),
         );
         let (_catalog, catalog) = watch::channel(None);
@@ -1117,6 +1120,7 @@ mod tests {
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
+            twigo_policy::Grants::default(),
             twigo_policy::Audit::open(&audit),
         );
         let (_catalog, catalog) = watch::channel(None);
@@ -1167,6 +1171,7 @@ mod tests {
             twigo_policy::PolicyFile::default(),
             |_| Some(twigo_policy::Metadata::default()),
             twigo_policy::Protection::default(),
+            twigo_policy::Grants::default(),
             twigo_policy::Audit::off(),
         );
         let (_catalog, catalog) = watch::channel(None);

@@ -14,5 +14,5 @@ mod status;
 
 pub use decode::{BOUND, Stored, Summary, summary};
 pub use describe::{Release, line, overview};
-pub use page::{Page, compared, page};
+pub use page::{Page, Placed, compared, page};
 pub use status::Status;

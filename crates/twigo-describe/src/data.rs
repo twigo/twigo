@@ -4,20 +4,24 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
-use twigo_ipc::{Block, DataEntry, Field, Section, Value as Shown};
+use twigo_ipc::{Block, DataEntry, Field, Overview, Section, Value as Shown};
 
 use crate::show::{Summary, section};
 use crate::{Described, Input, text};
 
 pub(crate) fn config_map(input: &Input<'_>) -> Described {
     let object = input.object;
+    let masked = twigo_redact::masked_release(object);
     let mut entries: Vec<DataEntry> = object["data"]
         .as_object()
         .into_iter()
         .flatten()
         .map(|(key, value)| DataEntry {
             key: key.clone(),
-            bytes: value.as_str().map_or(0, str::len) as u64,
+            bytes: match masked {
+                Some(size) if key == "release" => size,
+                _ => value.as_str().map_or(0, str::len) as u64,
+            },
             binary: false,
         })
         .collect();
@@ -37,7 +41,7 @@ pub(crate) fn config_map(input: &Input<'_>) -> Described {
     let keys = entries.len();
     blocks.push(Block::Data {
         entries,
-        readable: !twigo_redact::holds_helm_release(object),
+        readable: masked.is_none() && !twigo_redact::holds_helm_release(object),
     });
     Described {
         sections: vec![keys_section(keys, blocks)],
@@ -80,6 +84,24 @@ pub(crate) fn secret(input: &Input<'_>) -> Described {
         sections: vec![keys_section(keys, blocks)],
         ..Described::default()
     }
+}
+
+/// How many values `overview` holds only as their sizes, as an MCP client's
+/// audit line counts them: each entry of a Data block whose values may not
+/// be read, a Secret's or those of a ConfigMap that holds a Helm release.
+pub fn withheld(overview: &Overview) -> usize {
+    overview
+        .sections
+        .iter()
+        .flat_map(|section| &section.blocks)
+        .map(|block| match block {
+            Block::Data {
+                entries,
+                readable: false,
+            } => entries.len(),
+            _ => 0,
+        })
+        .sum()
 }
 
 fn keys_section(keys: usize, blocks: Vec<Block>) -> Section {

@@ -1,5 +1,5 @@
 {
-  "about": "What an editor address says, as the table of kinds (packages/kube/src/uri.ts) reads it and writes it from the kind's fields, and as Rust's readers of the names a person's recent editors carry (crates/twigo-core/src/state.rs: object_of, compared, list_scope) read it. A case holds the address, the space it is bound to (null for none), its kind, the kind's fields without the space (null for an app page, which is no row of the table), and, for a link from outside the app, the cluster it names and its context hint. TypeScript runs every case both ways and every refused address; Rust takes the names from the cases bound to a space and finds none in the others, a shared link among them, which no recent editor is. An address of the shape `twigo://<space>/<kind>/<rest>` is bound to a space, `twigo:///<page>` is an app page and `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>` is a shared link, whose kind can be shared.",
+  "about": "What an editor address says, as the table of kinds (packages/kube/src/uri.ts) reads it and writes it from the kind's fields, and as Rust's readers of the names a person's recent editors carry (crates/twigo-core/src/state.rs: object_of, compared, list_scope) read it, and as the wire's Opening (crates/twigo-ipc/src/grants.rs), which tells a page what an agent opens in Twigo's window, takes its kind and fields. A case holds the address, the space it is bound to (null for none), its kind, the kind's fields without the space (null for an app page, which is no row of the table), and, for a link from outside the app, the cluster it names and its context hint. TypeScript runs every case both ways and every refused address, and writes the address of every case bound to a space of the kinds an agent opens (object, list, logs, helm, helm-list) from its fields as the page does for an Opening; Rust takes the names from the cases bound to a space and finds none in the others, a shared link among them, which no recent editor is, and reads the fields of the same cases as an Opening and writes them back as they were, a list's namespaces apart, which an Opening always names. An address of the shape `twigo://<space>/<kind>/<rest>` is bound to a space, `twigo:///<page>` is an app page and `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>` is a shared link, whose kind can be shared.",
   "cases": [
     {
       "name": "a pod in a namespace, the core group an empty segment",
@@ -259,6 +259,13 @@
       "address": "twigo:///keybindings",
       "space": null,
       "kind": "keybindings",
+      "fields": null
+    },
+    {
+      "name": "the agents page is bound to no space",
+      "address": "twigo:///agents",
+      "space": null,
+      "kind": "agents",
       "fields": null
     },
     {

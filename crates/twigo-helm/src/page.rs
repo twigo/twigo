@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde_json::value::RawValue;
 use twigo_ipc::{
     ComparedPart, ComparedRevisions, ErrorCode, HelmPart, IpcError, ReleaseManifest, ReleaseValues,
-    Scrubbed,
+    Resource, Scrubbed,
 };
 use twigo_redact::manifest::{self, Head};
 use twigo_redact::{Held, revealed_text, scrubbed_text, values};
@@ -47,6 +47,18 @@ pub struct Page {
     description: Held<String>,
     /// The values of the Secrets of its manifest and its hooks.
     secret_values: Held<Vec<String>>,
+}
+
+/// An object the manifest makes, and the namespace it lives in.
+pub struct Placed<'a> {
+    pub head: &'a Head,
+    /// By what discovery says of its kind: for a namespaced kind the one its
+    /// document writes, else the release's, as cli-runtime's `SetNamespace`
+    /// places it; none for a cluster-scoped kind, whose namespace the API
+    /// server clears
+    /// ([meta.go](https://github.com/kubernetes/apiserver/blob/v0.37.2/pkg/registry/rest/meta.go#L47-L76));
+    /// and for a kind discovery does not list, the one its document writes.
+    pub namespace: Option<&'a str>,
 }
 
 /// The Secret that holds the revision.
@@ -161,10 +173,42 @@ impl Page {
         &self.masked
     }
 
+    /// What the manifest makes, in order, each where it lives in a cluster
+    /// that serves `resources`.
+    pub fn placed<'a>(&'a self, resources: &[Resource]) -> Vec<Placed<'a>> {
+        let target = self.summary.namespace();
+        self.objects
+            .iter()
+            .map(|head| {
+                let group = head
+                    .api_version
+                    .split_once('/')
+                    .map_or("", |(group, _)| group);
+                let namespaced = resources
+                    .iter()
+                    .find(|resource| resource.gvr.group == group && resource.kind == head.kind)
+                    .map(|resource| resource.namespaced);
+                let namespace = match namespaced {
+                    Some(true) => Some(head.namespace.as_deref().unwrap_or(target)),
+                    Some(false) => None,
+                    None => head.namespace.as_deref(),
+                };
+                Placed { head, namespace }
+            })
+            .collect()
+    }
+
     /// The rendered NOTES.txt, scrubbed of the values of the revision's
     /// Secrets; empty for a chart without one.
     pub fn notes(&self) -> Scrubbed {
         scrubbed_text(&self.notes, &self.secret_values)
+    }
+
+    /// The notes scrubbed as [`Page::notes`] scrubs them, and of the
+    /// person's values too, for a reader that may see none of them: an MCP
+    /// client.
+    pub fn notes_without_values(&self) -> Scrubbed {
+        values::scrubbed_of(&self.notes, &self.secret_values, &self.user)
     }
 
     /// What Helm wrote of the revision, scrubbed as the notes are.

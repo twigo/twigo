@@ -1,15 +1,9 @@
 import type { Fact, Hidden } from "@twigo/protocol";
+import { listed } from "@twigo/utils";
 
 /** GitHub's private reporting of a vulnerability, which SECURITY.md names for what is not to be public. */
 export const SECURITY_URL =
   "https://github.com/twigo/twigo/security/advisories/new";
-
-function listed(items: readonly string[]): string {
-  const last = items[items.length - 1] ?? "";
-  return items.length < 2
-    ? last
-    : `${items.slice(0, -1).join(", ")} and ${last}`;
-}
 
 export function hiddenWords({
   names,

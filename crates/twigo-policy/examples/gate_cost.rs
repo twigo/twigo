@@ -20,7 +20,7 @@ use http::{Request, Response};
 use serde_json::json;
 use tower::{Layer, Service, ServiceExt, service_fn};
 use twigo_ipc::{Mode, RequestClass};
-use twigo_policy::{Actor, Attributes, Audit, Metadata, Policy, PolicyFile, Protection};
+use twigo_policy::{Actor, Attributes, Audit, Grants, Metadata, Policy, PolicyFile, Protection};
 
 const ITERATIONS: u32 = 1_000_000;
 const COLD_CALLS: usize = 1_000;
@@ -139,6 +139,7 @@ async fn main() {
         PolicyFile::default(),
         |_| Some(Metadata::default()),
         Protection::default(),
+        Grants::default(),
         Audit::off(),
     );
     policy.set_mode("c", Some(Mode::Guarded)).expect("a mode");

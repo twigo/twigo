@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use serde_json::value::RawValue;
-use twigo_ipc::{ErrorCode, IpcError, ValueStep};
+use twigo_ipc::{ErrorCode, IpcError, Scrubbed, ValueStep};
 
-use super::{Held, Side, marked};
+use super::{Held, Side, marked, scrubbed_text};
 
 /// The values with every string and number masked.
 pub fn masked(values: &Held<Box<RawValue>>) -> String {
@@ -51,6 +51,29 @@ pub fn revealed(values: &Held<Box<RawValue>>, path: &[ValueStep]) -> Result<Stri
         })?;
     }
     Ok(at.get().to_owned())
+}
+
+/// `text` scrubbed of `secrets`, as [`scrubbed_text`] scrubs it, and of
+/// every string and number of `values`, as stored.
+pub fn scrubbed_of(
+    text: &Held<String>,
+    secrets: &Held<Vec<String>>,
+    values: &Held<Box<RawValue>>,
+) -> Scrubbed {
+    let mut hidden = secrets.0.clone();
+    leaves(&values.0, &mut hidden);
+    scrubbed_text(text, &Held(hidden))
+}
+
+/// The text of every string and number under `raw`.
+fn leaves(raw: &RawValue, found: &mut Vec<String>) {
+    match Node::of(raw) {
+        Node::Map(map) => map.values().for_each(|value| leaves(value, found)),
+        Node::List(items) => items.into_iter().for_each(|item| leaves(item, found)),
+        Node::Text(text) => found.push(text),
+        Node::Number(text) => found.push(text.to_owned()),
+        Node::Clear(_) => {}
+    }
 }
 
 /// A path as people read it: `image.tag`, `extra[1]`.
@@ -217,6 +240,22 @@ mod tests {
             after,
             r#"{"added":"<1 bytes>","changed":"<3 bytes, after>","list":["<1 bytes>","<1 bytes, after>","<1 bytes>"],"same":"<1 bytes>","shape":{"s":"<1 bytes>"},"size":"<4 bytes, after>"}"#
         );
+    }
+
+    #[test]
+    fn a_text_is_scrubbed_of_the_values_and_the_secrets() {
+        let values =
+            held(r#"{"db":{"password":"hunter22","port":54321,"on":true},"hosts":["db.local"]}"#);
+        let secrets = Held(vec!["s3cret-token".to_owned()]);
+        let notes = Held::new(
+            "password hunter22 on db.local:54321, token s3cret-token, on true".to_owned(),
+        );
+        let scrubbed = scrubbed_of(&notes, &secrets, &values);
+        assert_eq!(
+            scrubbed.text,
+            "password <hidden> on <hidden>:<hidden>, token <hidden>, on true"
+        );
+        assert!(scrubbed.hidden);
     }
 
     #[test]

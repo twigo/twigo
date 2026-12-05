@@ -1,29 +1,34 @@
 //! The audit log (ARCHITECTURE 6.4): a JSONL file in the app-data directory,
 //! mode 0600, of the requests the gate sent or stopped, or the policy proxy
-//! stopped itself, every class but a read of an actor other than the UI and
-//! the UI's writes, of every command a person confirmed and how it ended,
-//! and of every answer to a process's ask but a type that marks its context.
-//! It names what was asked and where, never a value or a token. Past
+//! stopped itself, every class but a read of an actor other than the UI, an
+//! MCP client's reads that were stopped, and the UI's writes, of every
+//! command a person confirmed and how it ended, of every answer to a
+//! process's ask but a type that marks its context, and of every call of an
+//! MCP client's and how it ended. It names what was asked and where, never
+//! a value or a token. Past
 //! `LIMITS.size` it moves to `audit.1.jsonl`, the older ones up by one, and
 //! `LIMITS.kept` of them stay.
 //!
 //! It also records each change of a context's protection, a command's, the
 //! type an unmarked ask's answer gave, or the catalog's, each unlock's end,
 //! each start over from the person's protection file that could not be read,
-//! each credential plugin a person trusted, and each command of a person's
-//! that the policy refused before anything was sent.
+//! each credential plugin a person trusted, each command of a person's
+//! that the policy refused before anything was sent, and each MCP client
+//! the person made or forgot and each grant they gave it or withdrew.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use twigo_ipc::{
     BlockReason, Blocked, ContextAccess, ErrorCode, Friction, IpcError, Mode, ModeSource,
-    RequestClass,
+    Namespaces, RequestClass,
 };
 use twigo_log::{Failure, Limits, Rotating, problems};
 
-use crate::{Actor, Attributes, Change, Refused};
+use crate::grants::Grant;
+use crate::{Actor, Attributes, Change, ClientId, ClusterDigest, Refused};
 
 /// The size past which the log moves aside, and how many logs that moved
 /// aside stay.
@@ -52,6 +57,9 @@ pub(crate) enum Entry<'a> {
     Request {
         context: &'a str,
         actor: &'a str,
+        /// The MCP client whose agent asked, none for another actor.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        client: Option<ClientId>,
         verb: &'a str,
         target: &'a str,
         class: RequestClass,
@@ -143,6 +151,54 @@ pub(crate) enum Entry<'a> {
         aside: Option<&'a str>,
         friction: &'a Friction,
     },
+    /// A call of an MCP client's.
+    Mcp(&'a McpCall<'a>),
+    /// A change of what an MCP client reads: the person made or forgot it,
+    /// or gave or withdrew one of its grants.
+    Grant {
+        client: ClientId,
+        /// What the person named it.
+        label: &'a str,
+        #[serde(flatten)]
+        change: GrantChange<'a>,
+    },
+}
+
+/// What changed of an MCP client's grants.
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "change",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum GrantChange<'a> {
+    ClientMade,
+    Given(Granted<'a>),
+    Withdrawn(Granted<'a>),
+    /// With the grants that went with it.
+    ClientForgotten {
+        grants: Vec<Granted<'a>>,
+    },
+}
+
+/// A grant as the audit log names it.
+#[derive(Debug, Serialize)]
+pub(crate) struct Granted<'a> {
+    context: &'a str,
+    cluster: ClusterDigest,
+    namespaces: &'a Namespaces,
+    logs: bool,
+}
+
+impl<'a> Granted<'a> {
+    pub(crate) fn of(context: &'a str, grant: &'a Grant) -> Self {
+        Self {
+            context,
+            cluster: grant.cluster,
+            namespaces: &grant.namespaces,
+            logs: grant.logs,
+        }
+    }
 }
 
 /// The context a refused command acts on, with the mode and source the
@@ -214,6 +270,139 @@ impl From<&Refused> for Why<'_> {
             Refused::Changed(_) => Self::Changed,
         }
     }
+}
+
+/// A call of an MCP client's, as an `mcp` line names it: what it asked of
+/// what and where, never a filter, a selector, a field or anything it
+/// answered. Each text its agent sent is cut to its bound, as an agent may
+/// send any text.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpCall<'a> {
+    /// None for an agent whose launch named no client Twigo could make.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<ClientId>,
+    /// What the person named the client; none for a client the grants'
+    /// file does not hold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<&'a str>,
+    /// The agent's connection to Twigo's MCP server, which its calls share.
+    pub session: u64,
+    #[serde(serialize_with = "cut::<WORD, _>")]
+    pub tool: &'a str,
+    /// None for a call on no context.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<NAME, _>"
+    )]
+    pub context: Option<&'a str>,
+    /// The cluster the context reached; none where the call reached none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cluster: Option<ClusterDigest>,
+    /// The context's mode as the call read it; none where it read none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
+    /// What the call names, in the order it names them.
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub targets: &'a [McpTarget<'a>],
+    #[serde(flatten)]
+    pub outcome: McpOutcome,
+}
+
+/// A kind, a namespace or an object an MCP client's call names, and what
+/// its `access` check asks of it.
+#[derive(Debug, Serialize)]
+pub struct McpTarget<'a> {
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<WORD, _>"
+    )]
+    pub verb: Option<&'a str>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<NAME, _>"
+    )]
+    pub kind: Option<&'a str>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<WORD, _>"
+    )]
+    pub subresource: Option<&'a str>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<NAMESPACE, _>"
+    )]
+    pub namespace: Option<&'a str>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "cut_some::<NAME, _>"
+    )]
+    pub name: Option<&'a str>,
+}
+
+/// The most characters an `mcp` line keeps of a word an agent sends: a
+/// tool's name, a verb or a subresource.
+const WORD: usize = 64;
+
+/// The most characters an `mcp` line keeps of a name an agent sends: an
+/// object's, as Kubernetes bounds most names, a DNS subdomain
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/util/validation/validation.go#L190-L191)),
+/// a kind's, whose plural and group a custom resource's definition joins in
+/// such a name
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go#L78-L81)),
+/// and a context's, which nothing bounds.
+const NAME: usize = 253;
+
+/// The most characters an `mcp` line keeps of a namespace an agent sends,
+/// as Kubernetes bounds a namespace's name, a DNS label
+/// ([generic.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/api/validation/generic.go#L66-L69)).
+const NAMESPACE: usize = 63;
+
+/// `text` where it holds at most `MOST` characters, else its first ones and
+/// `…`, as many as that.
+fn bounded<const MOST: usize>(text: &str) -> Cow<'_, str> {
+    if text.chars().nth(MOST).is_none() {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.chars().take(MOST - 1).chain(['…']).collect())
+}
+
+fn cut<const MOST: usize, S: Serializer>(text: &&str, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&bounded::<MOST>(text))
+}
+
+fn cut_some<const MOST: usize, S: Serializer>(
+    text: &Option<&str>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match text {
+        Some(text) => serializer.serialize_some(&*bounded::<MOST>(text)),
+        None => serializer.serialize_none(),
+    }
+}
+
+/// How an MCP client's call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "outcome",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum McpOutcome {
+    /// With how many things, and how many values in them were masked.
+    Answered {
+        items: u32,
+        masked: u32,
+    },
+    /// The policy refused it, or a request it sent.
+    Refused {
+        reason: BlockReason,
+    },
+    Failed {
+        code: ErrorCode,
+    },
+    /// Its agent left before it ended, as when it cancels the request.
+    Cancelled,
 }
 
 /// A terminal's request that the policy proxy asked the person about, as an
@@ -300,8 +489,14 @@ impl Audit {
 
     /// A request the gate let out or stopped, or the policy proxy stopped on
     /// the policy's word before it met the gate: of an actor other than the
-    /// UI every class but a read, and of the UI its writes, as the command bus
-    /// logs its commands.
+    /// UI every class but a read, of an MCP client its reads and reads of
+    /// Secrets that were stopped, and of the UI its writes, as the command
+    /// bus logs its commands. An MCP client's reads that went out, the reads
+    /// of Secrets the core masks for it among them, are its calls', which
+    /// [`Audit::mcp`] names, each read many times over: by discovery, by
+    /// each page of a list, by each need of a describer. An MCP client's
+    /// target has the namespace and the name its agent sent cut as its
+    /// `mcp` line cuts them.
     pub fn request(
         &self,
         context: &str,
@@ -311,22 +506,46 @@ impl Audit {
         blocked: Option<BlockReason>,
     ) {
         let logged = match (actor, attributes.class) {
+            (Actor::Mcp(_), RequestClass::Read | RequestClass::SecretRead) => blocked.is_some(),
             (_, RequestClass::Read) => false,
             (Actor::Ui, class) => class == RequestClass::Write,
-            _ => true,
+            (Actor::Terminal | Actor::Mcp(_), _) => true,
         };
         if !logged {
             return;
         }
+        let (client, target) = match actor {
+            Actor::Mcp(client) => {
+                let sent = Attributes {
+                    namespace: attributes
+                        .namespace
+                        .as_deref()
+                        .map(|namespace| bounded::<NAMESPACE>(namespace).into_owned()),
+                    name: attributes
+                        .name
+                        .as_deref()
+                        .map(|name| bounded::<NAME>(name).into_owned()),
+                    ..attributes.clone()
+                };
+                (Some(client), sent.target())
+            }
+            Actor::Ui | Actor::Terminal => (None, attributes.target()),
+        };
         self.record(&Entry::Request {
             context,
             actor: actor.name(),
+            client,
             verb: &attributes.verb,
-            target: &attributes.target(),
+            target: &target,
             class: attributes.class,
             mode,
             blocked,
         });
+    }
+
+    /// A call of an MCP client's and how it ended.
+    pub fn mcp(&self, call: &McpCall<'_>) {
+        self.record(&Entry::Mcp(call));
     }
 
     /// The gate refused a command of a person's before it sent anything.

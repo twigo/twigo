@@ -94,5 +94,10 @@ export {
   modeLabel,
   unchangeable,
 } from "./spaces/modes";
-export { ALL_NAMESPACES, scopeNames, scopeWords } from "./spaces/scope";
+export {
+  ALL_NAMESPACES,
+  NAMESPACE,
+  scopeNames,
+  scopeWords,
+} from "./spaces/scope";
 export { WorkbenchView } from "./WorkbenchView";

@@ -5,6 +5,7 @@ import { QuickAccessWidget } from "../quickaccess/QuickAccessWidget";
 import { useChanges, useWorkbench } from "../react";
 import type { Location, SideBar } from "../views/registry";
 import { ReviewDialog, TrustDialog } from "./credentials/TrustDialog";
+import { AgentsHost } from "../agents/AgentsHost";
 import { ApprovalHost } from "../approvals/ApprovalHost";
 import { ReportDialog } from "../report/ReportDialog";
 import { ConfirmHost } from "../operations/ConfirmHost";
@@ -186,6 +187,7 @@ export function Shell() {
       <ReviewDialog />
       <TrustDialog />
       <ConfirmHost />
+      <AgentsHost />
       <ApprovalHost />
       <ReportDialog />
       <Toaster clearance={maximized ? 0 : panelHeight} ceiling={TITLE_BAR} />

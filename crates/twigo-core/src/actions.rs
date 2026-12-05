@@ -7,6 +7,7 @@ mod cordon;
 mod delete;
 mod dependents;
 mod drain;
+mod grant;
 mod protection;
 mod restart;
 mod reveal;
@@ -21,6 +22,7 @@ pub(crate) use apply::{Prepared, apply, preview, send, sides};
 pub(crate) use cordon::cordon;
 pub(crate) use delete::delete;
 pub(crate) use drain::drain;
+pub(crate) use grant::grant;
 use http::Method;
 use http::header::CONTENT_TYPE;
 pub(crate) use protection::{protection, refused};
@@ -132,8 +134,8 @@ impl Target {
 }
 
 /// What a read of an object found.
-pub(crate) enum Found {
-    Object(Value),
+pub(crate) enum Found<T = Value> {
+    Object(T),
     /// The server's `404`, as the error it answers with.
     Missing(IpcError),
 }
@@ -141,11 +143,24 @@ pub(crate) enum Found {
 /// The object at `path`, as JSON, or the server's `404`, which a read of an
 /// object that may be gone tells from a failure.
 pub(crate) async fn find(clients: &Clients, path: &str) -> Result<Found, IpcError> {
+    Ok(match find_text(clients, path).await? {
+        Found::Object(text) => Found::Object(
+            serde_json::from_str(&text)
+                .map_err(|error| twigo_kube::errors::request(&kube::Error::SerdeError(error)))?,
+        ),
+        Found::Missing(error) => Found::Missing(error),
+    })
+}
+
+/// [`find`] with the object as the server's text, for a caller that parses
+/// it elsewhere; `internal.request` where `path` makes no request, as one
+/// past a URI's limit.
+pub(crate) async fn find_text(clients: &Clients, path: &str) -> Result<Found<String>, IpcError> {
     let request = http::Request::get(path)
         .body(Vec::new())
-        .expect("an object's path makes a request");
-    match clients.api.request(request).await {
-        Ok(object) => Ok(Found::Object(object)),
+        .map_err(|error| twigo_kube::errors::request(&kube::Error::HttpError(error)))?;
+    match clients.api.request_text(request).await {
+        Ok(text) => Ok(Found::Object(text)),
         Err(error) => {
             let refused = twigo_kube::errors::request(&error);
             match twigo_kube::errors::classify(&error) {

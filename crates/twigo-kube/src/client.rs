@@ -32,7 +32,7 @@ use secrecy::ExposeSecret;
 use tokio::sync::watch;
 use tower::ServiceBuilder;
 use tower::timeout::TimeoutLayer;
-use twigo_policy::{Attributes, Steward};
+use twigo_policy::{Attributes, ClusterDigest, Steward};
 
 pub use connections::Connections;
 pub use counter::{Budgets, Class, OverBudget, Party, Permit, Proxied, Slots, Usage, Waiting};
@@ -79,6 +79,7 @@ fn connection_window(budgets: &Budgets) -> u32 {
 /// An actor's clients of a context (ARCHITECTURE 6.4): its gate, its
 /// User-Agent and its share of the budget over the context's shared
 /// connections and stream counter.
+#[derive(Clone)]
 pub struct Clients {
     /// The actor's requests, watches and followed logs, on one HTTP/2
     /// connection when the server negotiates it.
@@ -119,7 +120,7 @@ pub struct Cluster(String);
 impl Cluster {
     /// The cluster's URL, its `tls-server-name`, and a digest of the CAs it
     /// is trusted with, or a word for the system's roots or any certificate.
-    fn of(config: &Config) -> Self {
+    pub fn of(config: &Config) -> Self {
         let trust = match &config.root_cert {
             _ if config.accept_invalid_certs => "any certificate".to_owned(),
             None => "the system's roots".to_owned(),
@@ -149,6 +150,11 @@ impl Cluster {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// What an MCP client's grant names it by.
+    pub fn digest(&self) -> ClusterDigest {
+        ClusterDigest::of(&self.0)
     }
 
     /// The URL it starts with, which is how a log names a cluster: what
@@ -213,11 +219,10 @@ where
             .layer(gate.layer())
             .layer(config.base_uri_layer())
             .option_layer(self.auth.as_ref())
-            .option_layer(
-                self.provider
-                    .as_ref()
-                    .map(|provider| AuthLayer::new(provider.clone(), Arc::clone(&self.identity))),
-            )
+            .option_layer(self.provider.as_ref().map(|provider| {
+                let identity = Arc::clone(&self.identity);
+                AuthLayer::new(provider.clone(), identity, waits(gate.actor()))
+            }))
             .layer(self.headers.clone())
             .layer(UserAgentLayer::of(gate.actor()));
         let api = outer
@@ -239,7 +244,16 @@ where
 fn party(actor: Actor) -> Party {
     match actor {
         Actor::Ui => Party::Ui,
-        _ => Party::Other,
+        Actor::Terminal | Actor::Mcp(_) => Party::Other,
+    }
+}
+
+/// Whether the actor's requests may wait for the person to sign in: an
+/// agent's never do, so a call of its never waits for a person.
+fn waits(actor: Actor) -> bool {
+    match actor {
+        Actor::Ui | Actor::Terminal => true,
+        Actor::Mcp(_) => false,
     }
 }
 
@@ -364,12 +378,14 @@ impl Clients {
             counter: counter.clone(),
             connections: connections.clone(),
         };
+        let cluster = Cluster::of(&config);
+        let gate = gate.reaching(cluster.digest());
         let (api, sessions) = shared.clients(&gate);
         Ok(Clients {
             api,
             sessions,
             build: Build::next(),
-            cluster: Cluster::of(&config),
+            cluster,
             counter,
             connections,
             gate,
@@ -399,6 +415,13 @@ impl Clients {
     /// writes it lists, `writes`, and no other ([`Steward::planned`]).
     pub fn planned(&self, steward: &Steward, writes: &[Attributes]) -> Self {
         self.gated(steward.planned(&self.gate, writes))
+    }
+
+    /// These clients, an MCP client's, for a read of Secrets the core makes
+    /// for it and masks, which let through that `read` and no other read of
+    /// Secrets ([`Steward::masked`]).
+    pub fn masked(&self, steward: &Steward, read: &Attributes) -> Self {
+        self.gated(steward.masked(&self.gate, read))
     }
 
     fn gated(&self, gate: Gate) -> Self {
@@ -437,17 +460,23 @@ impl Clients {
         &self.cluster
     }
 
+    /// What decides each of their requests.
+    pub fn gate(&self) -> &Gate {
+        &self.gate
+    }
+
     /// The context's connection they were built for (`Gate::connection`).
     pub fn connection(&self) -> Option<twigo_policy::Connection> {
         self.gate.connection()
     }
 
-    /// The same clients, said to reach `cluster`: for the tests of what
-    /// tells clusters apart.
+    /// The same clients, said to reach `cluster`, their gate too: for the
+    /// tests of what tells clusters apart.
     #[cfg(feature = "test-util")]
-    pub fn reaching(mut self, cluster: &str) -> Self {
-        self.cluster = Cluster::named(cluster);
-        self
+    pub fn reaching(&self, cluster: &str) -> Self {
+        let cluster = Cluster::named(cluster);
+        let clients = self.gated(self.gate.reaching(cluster.digest()));
+        Self { cluster, ..clients }
     }
 
     pub fn usage(&self) -> watch::Receiver<Usage> {

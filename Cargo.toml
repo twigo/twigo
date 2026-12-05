@@ -42,6 +42,7 @@ twigo-keyboard = { path = "crates/twigo-keyboard", default-features = false }
 twigo-kinds = { path = "crates/twigo-kinds" }
 twigo-kube = { path = "crates/twigo-kube" }
 twigo-log = { path = "crates/twigo-log" }
+twigo-mcp = { path = "crates/twigo-mcp" }
 twigo-netmon = { path = "crates/twigo-netmon" }
 twigo-panic = { path = "crates/twigo-panic" }
 twigo-policy = { path = "crates/twigo-policy" }
@@ -57,6 +58,7 @@ backon = { version = "1.6.0", default-features = false, features = ["std"] }
 base64 = "0.23.1"
 bytes = "1.12.1"
 dhat = "0.3.3"
+dirs = "7.0.0"
 dispatch2 = "0.3.1"
 fastrand = "2.5.0"
 flate2 = "1.1.10"
@@ -97,11 +99,17 @@ percent-encoding = "2.3.2"
 pty-process = { version = "0.5.4", features = ["async"] }
 rcgen = "0.14.10"
 regex = "1.13.1"
+regex-automata = { version = "0.4.19", default-features = false, features = ["dfa-build", "dfa-search", "std", "syntax", "unicode"] }
 ring = "0.17.14"
+# Pinned to the release: it carries the logging that the log's filter caps (`twigo-log`), and a new release is a change to review.
+rmcp = { version = "=3.12.1", default-features = false, features = ["server"] }
 rustls = { version = "0.23.46", default-features = false }
+# The major rmcp derives its tools' schemas with.
+schemars = "1.2.3"
 secrecy = "0.10.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
+serde_json_path = "0.7.2"
 # kube 5's version, so the tree carries one YAML parser.
 serde-saphyr = "2.0.0"
 shlex = "2.0.1"

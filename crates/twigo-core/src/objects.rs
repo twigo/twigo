@@ -740,17 +740,7 @@ impl Shown<'_> {
             exists: object.is_some(),
             overview: object
                 .filter(|_| parts.overview && dirty.overview)
-                .map(|object| {
-                    let mut overview = twigo_describe::describe(Input {
-                        object,
-                        printed,
-                        events,
-                        facts,
-                    });
-                    overview.header.generated =
-                        twigo_cache::meta::generated_in(&object["metadata"]);
-                    overview
-                }),
+                .map(|object| overview(object, printed, events, facts)),
             manifest: object
                 .filter(|_| parts.manifest && dirty.manifest)
                 .map(|object| twigo_redact::for_view(object.clone()).to_string()),
@@ -759,6 +749,24 @@ impl Shown<'_> {
             usage: usage.clone(),
         }
     }
+}
+
+/// The Overview of `object`, as the object page shows it and an MCP client
+/// reads it.
+pub(crate) fn overview(
+    object: &Value,
+    printed: &[Printed],
+    events: &EventList,
+    facts: &[Fact],
+) -> Overview {
+    let mut overview = twigo_describe::describe(Input {
+        object,
+        printed,
+        events,
+        facts,
+    });
+    overview.header.generated = twigo_cache::meta::generated_in(&object["metadata"]);
+    overview
 }
 
 /// Drains a subscription, saying whether anything changed.
@@ -820,7 +828,7 @@ fn events_of(
     )
 }
 
-fn events_selector(object: &Value, uid: &str) -> String {
+pub(crate) fn events_selector(object: &Value, uid: &str) -> String {
     if object["apiVersion"] == "v1" && object["kind"] == "Node" {
         format!(
             "regarding.kind=Node,regarding.name={}",
@@ -942,7 +950,7 @@ fn found(needs: &mut [Held]) -> bool {
 
 /// Objects in the order the describers' fixtures record them, by namespace
 /// and name, rather than the store's, which a relist reshuffles.
-fn by_name(mut objects: Vec<Value>) -> Vec<Value> {
+pub(crate) fn by_name(mut objects: Vec<Value>) -> Vec<Value> {
     objects.sort_by(|a, b| {
         let key = |object: &Value| {
             (

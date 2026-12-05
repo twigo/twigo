@@ -59,6 +59,7 @@ twigo-cache = { workspace = true, features = ["test-util"] }
 twigo-kube = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
+twigo-policy = { workspace = true, features = ["test-util"] }
 
 [[test]]
 name = "live"

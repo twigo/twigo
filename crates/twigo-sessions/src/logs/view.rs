@@ -61,12 +61,7 @@ impl Spec {
                 hits: 0,
             };
         };
-        let level = match self.level {
-            LevelFilter::All => true,
-            LevelFilter::Warn => matches!(level, Some(Level::Warn | Level::Error)),
-            LevelFilter::Error => *level == Some(Level::Error),
-        };
-        let passes = level
+        let passes = keeps_level(self.level, *level)
             && self
                 .filter
                 .as_ref()
@@ -81,6 +76,15 @@ impl Spec {
     /// Whether it keeps an entry at `at` it judged so.
     pub fn keeps(&self, at: i64, judged: Judged) -> bool {
         judged.passes && self.range.is_none_or(|(from, to)| (from..to).contains(&at))
+    }
+}
+
+/// Whether `filter` keeps a line of `level`.
+pub(crate) fn keeps_level(filter: LevelFilter, level: Option<Level>) -> bool {
+    match filter {
+        LevelFilter::All => true,
+        LevelFilter::Warn => matches!(level, Some(Level::Warn | Level::Error)),
+        LevelFilter::Error => level == Some(Level::Error),
     }
 }
 

@@ -47,6 +47,9 @@ pub struct Windows {
 #[derive(Default)]
 pub(crate) struct Pages {
     labels: Mutex<HashMap<String, Arc<Window>>>,
+    /// The label of the window that gained the focus last, whose page an
+    /// agent opens what it read in.
+    focused: Mutex<Option<String>>,
     /// Numbers every item of every page, so that no id names two.
     items: Arc<AtomicU32>,
     numbers: AtomicU64,
@@ -97,6 +100,7 @@ pub(crate) enum Follows {
     Resources,
     Environment,
     Keyboard,
+    Agents,
 }
 
 /// Ends a follower as it drops: what a page holds of each, of the turn of
@@ -193,6 +197,7 @@ impl Windows {
     pub fn focus(&self, label: &str, focused: bool) {
         let mut labels = self.focused.lock().expect("focus lock");
         if focused {
+            *self.core.pages.focused.lock().expect("pages lock") = Some(label.to_owned());
             labels.insert(label.to_owned());
         } else {
             labels.remove(label);
@@ -283,6 +288,12 @@ impl Pages {
 
     fn labels(&self) -> MutexGuard<'_, HashMap<String, Arc<Window>>> {
         self.labels.lock().expect("pages lock")
+    }
+
+    /// The page of the window that gained the focus last, while it shows one.
+    pub(crate) fn focused(&self) -> Option<WindowId> {
+        let label = self.focused.lock().expect("pages lock").clone()?;
+        Some(self.labels().get(&label)?.id.clone())
     }
 
     /// The shells and terminals of every page.
@@ -620,6 +631,15 @@ impl<E> Followers<E> {
             self.by_page.remove(window);
         }
         told
+    }
+
+    /// The pages that last and have a follower.
+    pub(crate) fn pages(&self) -> Vec<WindowId> {
+        self.by_page
+            .keys()
+            .filter(|window| !window.ended())
+            .cloned()
+            .collect()
     }
 
     /// Tells the follower of every page that lasts.

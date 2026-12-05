@@ -13,9 +13,11 @@ publish.workspace = true
 # their own, `Core::start_for_tests`, whose supervisor fails a test on a panic nobody armed,
 # `Core::policy`, for the tests that set what a context lets through, `Core::catalog`, `state`,
 # `hub` and `connections`, for the tests that wait for or count what those hold, the `catalog`
-# module, whose `sources` an app's test follows, `Core::proxy_process_for_tests`, and `testing`,
-# whose cores reach a test's server over twigo-kube's in-memory pipe.
-test-util = ["dep:tower", "twigo-kube/test-util", "twigo-panic/inject"]
+# module, whose `sources` an app's test follows, `Core::proxy_process_for_tests`,
+# `Core::before_agent_work`, for the tests that make an agent's work slow, and `testing`, whose
+# cores reach a test's server over twigo-kube's in-memory pipe, `Cluster` among them, which
+# serves the cache's fake.
+test-util = ["dep:tower", "twigo-cache/test-util", "twigo-kube/test-util", "twigo-panic/inject"]
 # The tests that need a Kubernetes cluster, which `TWIGO_TEST_KUBECONFIG` names: without the feature
 # their targets are not built.
 live = []
@@ -46,6 +48,7 @@ ring.workspace = true
 rustls = { workspace = true, features = ["ring", "std"] }
 serde.workspace = true
 serde_json.workspace = true
+serde_json_path.workspace = true
 shlex.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
@@ -83,6 +86,7 @@ serde-saphyr.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "process", "rt", "rt-multi-thread", "test-util", "time"] }
 tower.workspace = true
+tracing-subscriber.workspace = true
 
 [[test]]
 name = "live"

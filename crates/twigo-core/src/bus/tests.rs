@@ -14,7 +14,7 @@ use twigo_kube::client::{Clients, Options};
 use twigo_log::problems;
 use twigo_policy::friction::Risk;
 use twigo_policy::{
-    Actor, Attributes, Audit, Connection, Metadata, Policy, PolicyFile, Protection,
+    Actor, Attributes, Audit, Connection, Grants, Metadata, Policy, PolicyFile, Protection,
 };
 
 use super::{
@@ -22,6 +22,7 @@ use super::{
 };
 use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
+use crate::agents::Agents;
 use crate::testing::{Script, TestCore};
 use crate::windows::Pages;
 use crate::{Core, Started, Window, Windows};
@@ -161,6 +162,7 @@ impl Kit {
                 move |context| (context == "kind-a").then(|| *listed.lock().unwrap())
             },
             Protection::read(&dir.path().join("protection.json")),
+            Grants::default(),
             Audit::open(&dir.path().join("audit.jsonl")),
         );
         policy
@@ -178,7 +180,12 @@ impl Kit {
             })
         };
         let undos = Arc::<Undos>::default();
-        let bus = Arc::new(Bus::new(Arc::new(steward), clients, Arc::clone(&undos)));
+        let bus = Arc::new(Bus::new(
+            Arc::new(steward),
+            clients,
+            Arc::clone(&undos),
+            Arc::new(Agents::new(Arc::clone(&policy))),
+        ));
         Self {
             dir,
             bus,

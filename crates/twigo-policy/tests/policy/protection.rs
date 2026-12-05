@@ -4,7 +4,7 @@ use std::sync::Arc;
 use twigo_ipc::{Environment, ErrorCode, Mode, ModeSource};
 use twigo_log::problems;
 use twigo_policy::{
-    Actor, Attributes, Audit, Change, Connection, Metadata, NotMade, Policy, PolicyFile,
+    Actor, Attributes, Audit, Change, Connection, Grants, Metadata, NotMade, Policy, PolicyFile,
     Protection, Refused, Steward, TypeLock,
 };
 
@@ -22,6 +22,7 @@ fn opened(dir: &Path, protection: &Path) -> Arc<Policy> {
             _ => Some(Metadata::default()),
         },
         Protection::read(protection),
+        Grants::default(),
         Audit::off(),
     )
     .0
@@ -289,6 +290,7 @@ fn kept(path: &Path) -> Arc<Policy> {
             })
         },
         Protection::read(path),
+        Grants::default(),
         Audit::off(),
     )
     .0

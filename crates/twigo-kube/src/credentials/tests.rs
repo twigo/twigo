@@ -749,6 +749,50 @@ async fn a_plugin_that_may_ask_runs_only_while_the_window_has_the_focus() {
     );
 }
 
+/// What a request that never waits gets, within a second.
+async fn now(source: &Arc<Source>) -> Result<Arc<Credential>, CredentialError> {
+    tokio::time::timeout(Duration::from_secs(1), source.credential_now())
+        .await
+        .expect("the request does not wait")
+}
+
+#[tokio::test]
+async fn a_request_that_never_waits_gets_only_the_kept_credential_of_a_plugin_that_may_ask() {
+    let plugins = Plugins::new();
+    let script = plugins.token("company-login", "t", None);
+    let (focus, focused) = watch::channel(false);
+    let source = Registry::new(env(&[]), focused, Timeouts::default()).source(exec(&script, ""));
+    for focused in [false, true] {
+        focus.send_replace(focused);
+        assert_eq!(
+            now(&source).await.unwrap_err(),
+            CredentialError::SignInNeeded
+        );
+        assert_eq!(*source.status().borrow(), Status::Idle);
+        assert_eq!(plugins.runs(), 0);
+    }
+    source.credential().await.unwrap();
+    assert_eq!(token(&now(&source).await.unwrap()), "t");
+    assert_eq!(plugins.runs(), 1);
+
+    let script = hanging(&plugins);
+    let source = registry().source(exec(&script, ""));
+    let signing_in = source.sign_in().unwrap();
+    child(&plugins).await;
+    assert_eq!(
+        now(&source).await.unwrap_err(),
+        CredentialError::SignInNeeded,
+        "a sign-in under way"
+    );
+    source.cancel();
+    signing_in.await.unwrap_err();
+
+    let script = unattended(&plugins, r#"printf '{"status":{"token":"u"}}'"#);
+    let source = Registry::new(env(&[]), watch::channel(false).1, Timeouts::default())
+        .source(exec(&script, ""));
+    assert_eq!(token(&now(&source).await.unwrap()), "u");
+}
+
 #[tokio::test]
 async fn after_a_failed_sign_in_the_plugin_waits_to_be_asked_again() {
     let plugins = Plugins::new();

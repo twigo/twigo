@@ -63,7 +63,8 @@ impl Live {
         let expired = async {
             for round in 0u32.. {
                 let watch =
-                    request::watch(&Collection::table(path), WatchFrom::ResourceVersion("1"), 5);
+                    request::watch(&Collection::table(path), WatchFrom::ResourceVersion("1"), 5)
+                        .unwrap();
                 let mut lines = Box::pin(self.admin.request_stream(watch).await.unwrap());
                 let mut first = Vec::new();
                 lines.read_until(b'\n', &mut first).await.unwrap();
