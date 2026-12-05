@@ -489,6 +489,7 @@ fn judge(
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use serde_json::json;
     use twigo_ipc::{Gvr, Namespaces};
@@ -836,6 +837,52 @@ mod tests {
         assert_eq!(read.entries[0].text, "from 2");
         assert_eq!(fake.requests("pods?labelSelector="), 1);
         assert_eq!(fake.requests("pods?includeObject=Object"), 10);
+    }
+
+    struct Deleting {
+        fake: Fake,
+        pod: &'static str,
+        deleted: AtomicBool,
+    }
+
+    impl Jobs for Deleting {
+        fn run<T: Send + 'static>(
+            &self,
+            job: impl FnOnce() -> T + Send + 'static,
+        ) -> impl Future<Output = T> + Send {
+            if self.fake.requests("pods?labelSelector=") > 0
+                && !self.deleted.swap(true, Ordering::SeqCst)
+            {
+                self.fake.delete(self.pod);
+            }
+            std::future::ready(job())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pod_gone_between_the_list_and_its_whole_read_is_left_out_of_a_workloads_logs() {
+        let fake = Fake::default();
+        web(&fake);
+        running(&fake, "web-1-a", 1, &["app"]);
+        running(&fake, "web-1-b", 2, &["app"]);
+        write(&fake, "web-1-a", "app", 1, "a1");
+        write(&fake, "web-1-b", "app", 2, "b2");
+        let clients = fake.clients_through(twigo_kube::client::Gate::unrestricted());
+        let jobs = Deleting {
+            fake: fake.clone(),
+            pod: "web-1-b",
+            deleted: AtomicBool::new(false),
+        };
+
+        let read = read_once(&clients, ask(deployment()), &jobs)
+            .await
+            .unwrap()
+            .read()
+            .unwrap();
+
+        assert_eq!(texts(&read), ["a1"]);
+        assert_eq!(read.pods, ["web-1-a"]);
+        assert_eq!(fake.requests("pods?includeObject=Object"), 2);
     }
 
     #[tokio::test]

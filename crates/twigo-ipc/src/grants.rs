@@ -127,9 +127,10 @@ pub enum AgentEvent {
         context: String,
         at: i64,
     },
-    /// A client was made or forgotten, a grant given or withdrawn, or a
-    /// grant's last use moved, so what `mcp_clients` answers may have
-    /// changed.
+    /// A client was made or forgotten, a grant given or withdrawn, a grant's
+    /// last use moved, or the catalog's contexts changed, which can move a
+    /// granted context to another cluster or back, so what `mcp_clients`
+    /// answers may have changed.
     Changed,
     /// The ask of the client `client` for `context` ended, so every page puts
     /// it away: the person answered it with Not now on a page, or gave its

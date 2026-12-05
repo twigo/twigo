@@ -18,7 +18,8 @@ use super::cap::{self, Fit, Measured};
 use super::{Agent, Listing, Noted, limited, narrowing, parsed, row_of, shown, with};
 
 /// How many Secrets a list asks for in one page: it reads at most a page
-/// less one past the last row the cap keeps.
+/// past the last row the cap keeps, where that row ends a page and the next
+/// page's first does not fit.
 const PAGE: usize = 50;
 
 impl Agent {

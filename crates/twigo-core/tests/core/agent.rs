@@ -3224,7 +3224,7 @@ async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
         })
         .sum();
     assert!(
-        kept < asked && asked < kept + 50,
+        kept < asked && asked <= kept + 50,
         "{asked} asked for {kept} kept"
     );
     let few = agent
