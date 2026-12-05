@@ -170,7 +170,7 @@ fn dfa(pattern: &str) -> Result<dense::DFA<Vec<u32>>, IpcError> {
                 // character searches again from the next byte, which costs the
                 // square of a line's length where those are its only matches
                 // (regex-automata 0.4.19, `util/empty.rs`); without it such a
-                // match keeps the line, where the window's regex skips it.
+                // match is a hit, where the window's regex skips it.
                 .utf8(false),
         )
         .build_from_hir(&hir)
