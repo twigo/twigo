@@ -6537,6 +6537,7 @@ name = "twigo-redact"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "regex",
  "serde-saphyr",
  "serde_json",
  "twigo-ipc",

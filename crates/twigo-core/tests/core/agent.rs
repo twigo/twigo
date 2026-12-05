@@ -7,8 +7,8 @@
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
@@ -44,13 +44,14 @@ const APPS: &[u8] = include_bytes!("../../../twigo-apply/tests/fixtures/openapi/
 const KWOK: &[u8] =
     include_bytes!("../../../twigo-apply/tests/fixtures/openapi/apis-kwok.x-k8s.io-v1alpha1.json");
 /// What every container's log holds, as the kubelet writes it with
-/// timestamps.
+/// timestamps, unless a test sets `Cluster::log`.
 const LOG: &[u8] =
     b"2026-12-04T10:00:00.000000000Z started\n2026-12-04T10:00:01.000000000Z level=warn slow\n";
 
 struct Cluster {
     fake: Fake,
     dir: tempfile::TempDir,
+    log: Arc<Mutex<Bytes>>,
 }
 
 impl Cluster {
@@ -130,7 +131,11 @@ impl Cluster {
         )
         .unwrap();
         std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Self { fake, dir }
+        Self {
+            fake,
+            dir,
+            log: Arc::new(Mutex::new(Bytes::from_static(LOG))),
+        }
     }
 
     fn kubeconfig(&self) -> String {
@@ -167,26 +172,24 @@ contexts:
     }
 
     async fn core(&self, data: &Path) -> (Started, Windows) {
-        let fake = self.fake.clone();
+        let (fake, log) = (self.fake.clone(), Arc::clone(&self.log));
         let pipe = Pipe::new(tower::service_fn(
             move |request: Request<kube::client::Body>| {
-                let fake = fake.clone();
+                let (fake, log) = (fake.clone(), Arc::clone(&log));
                 async move {
                     let path = request.uri().path();
                     let document = match path {
-                        "/openapi/v3" => INDEX,
-                        "/openapi/v3/apis/apps/v1" => APPS,
-                        "/openapi/v3/apis/kwok.x-k8s.io/v1alpha1" => KWOK,
+                        "/openapi/v3" => Bytes::from_static(INDEX),
+                        "/openapi/v3/apis/apps/v1" => Bytes::from_static(APPS),
+                        "/openapi/v3/apis/kwok.x-k8s.io/v1alpha1" => Bytes::from_static(KWOK),
                         _ if path.ends_with("/log") => {
                             let sent = (tokio::time::Instant::now(), request.uri().to_string());
                             fake.state().requests.push(sent);
-                            LOG
+                            log.lock().unwrap().clone()
                         }
                         _ => return fake.answer(request).await,
                     };
-                    Ok(Response::new(
-                        Full::new(Bytes::from_static(document)).boxed_unsync(),
-                    ))
+                    Ok(Response::new(Full::new(document).boxed_unsync()))
                 }
             },
         ));
@@ -1816,6 +1819,131 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     for spelling in &spellings[1..] {
         assert!(!logged.contains(spelling), "{spelling}: {logged}");
     }
+}
+
+#[tokio::test]
+async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked() {
+    const PEM: &str =
+        "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUc2VjcmV0\n-----END CERTIFICATE-----";
+    const AWS: &str = "AKIAIOSFODNN7EXAMPLE";
+    const JWT: &str = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzeXN0ZW06YWRtaW4ifQ.c2lnbmF0dXJl";
+    let github = format!("ghp_{}", "T0k3n".repeat(8));
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, true)
+        .unwrap();
+    cluster.fake.put(
+        "",
+        "configmaps",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": "creds", "namespace": "a", "uid": "creds-uid"},
+            "data": {"ca.crt": PEM, "url": "postgres://admin:hunter22@db:5432/app"},
+        }),
+    );
+    cluster.fake.put(
+        "",
+        "secrets",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {"name": "s", "namespace": "a", "labels": {"key-id": AWS}},
+        }),
+    );
+    cluster.fake.put(
+        "events.k8s.io",
+        "events",
+        Some("a"),
+        json!({
+            "apiVersion": "events.k8s.io/v1",
+            "kind": "Event",
+            "metadata": {"name": "creds.1", "namespace": "a"},
+            "regarding": {"kind": "ConfigMap", "namespace": "a", "name": "creds", "uid": "creds-uid"},
+            "reason": "Synced",
+            "note": format!("cloned with {github}"),
+            "type": "Normal",
+            "eventTime": "2026-12-01T10:01:00.000000Z",
+        }),
+    );
+    cluster.fake.put(
+        "",
+        "pods",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "p", "namespace": "a", "uid": "p-uid"},
+            "spec": {"containers": [{"name": "app"}]},
+            "status": {"containerStatuses": [{"name": "app", "state": {"running": {}}}]},
+        }),
+    );
+    *cluster.log.lock().unwrap() =
+        Bytes::from_static(b"2026-12-04T10:00:00.000000000Z GET / Authorization: Bearer s3cret\n");
+    let agent = core.agent(mine, 1);
+
+    let got = agent
+        .get(get("configmaps", Some("a"), "creds", &["$.data"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        got.object["data"],
+        json!({"ca.crt": "<82 bytes>", "url": "postgres://<14 bytes>@db:5432/app"})
+    );
+    let described = agent
+        .describe(describe("configmaps", Some("a"), "creds"))
+        .await
+        .unwrap();
+    let listed = agent.list(list("kind-a", "secrets", &["a"])).await.unwrap();
+    assert_eq!(
+        listed.rows[0].object.as_ref().unwrap()["metadata"]["labels"],
+        json!({"key-id": "<20 bytes>"})
+    );
+    let read = agent.events(events(None, Some("a"), None)).await.unwrap();
+    assert_eq!(read.events[0].event.message, "cloned with <44 bytes>");
+    let logged = agent.logs(logs("pods", "p", None)).await.unwrap();
+    assert_eq!(logged.entries[0].text, "GET / Authorization: <13 bytes>");
+    let asked = agent
+        .access(access(&[("get", "configmaps", Some("a"), Some(JWT))]))
+        .await
+        .unwrap();
+    assert_eq!(asked.checks[0].check.name.as_deref(), Some("<64 bytes>"));
+
+    let answers = serde_json::to_string(&(got, described, listed, read, logged, asked)).unwrap();
+    for credential in ["MIIBszCC", "hunter22", AWS, &github, "s3cret", JWT] {
+        assert!(!answers.contains(credential), "{credential}: {answers}");
+    }
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let masked: Vec<(String, Value)> = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .map(|line| {
+            (
+                line["tool"].as_str().unwrap().to_owned(),
+                line["masked"].clone(),
+            )
+        })
+        .collect();
+    let named = |tool: &str, masked: u32| (tool.to_owned(), json!(masked));
+    assert_eq!(
+        masked,
+        [
+            named("get", 2),
+            named("describe", 1),
+            named("list", 1),
+            named("events", 1),
+            named("logs", 1),
+            named("access", 1),
+        ]
+    );
 }
 
 #[tokio::test]

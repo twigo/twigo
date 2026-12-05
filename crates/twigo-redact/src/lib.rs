@@ -14,6 +14,7 @@ use base64::engine::general_purpose::PAD;
 use serde_json::{Map, Value};
 use twigo_ipc::{ErrorCode, IpcError};
 
+mod credentials;
 mod embedded;
 mod gitops;
 mod held;
@@ -21,6 +22,7 @@ pub mod manifest;
 mod scrub;
 pub mod values;
 
+pub use credentials::mask_credentials;
 pub use held::{Held, Size};
 pub use scrub::{HIDDEN, revealed_text, scrub, scrubbed, scrubbed_text, secret_values};
 

@@ -6,6 +6,7 @@ mod cap;
 mod fields;
 mod kinds;
 mod releases;
+mod scan;
 mod schema;
 
 use std::borrow::Cow;
@@ -414,6 +415,7 @@ impl Agent {
             truncated: None,
         };
         cap::first(
+            noted,
             listed,
             |read| &mut read.contexts,
             |read| &mut read.truncated,
@@ -441,6 +443,7 @@ impl Agent {
                 truncated: cut.then(|| limited(limit, &["namespaces"])),
             };
             return cap::first(
+                noted,
                 listed,
                 |listed| &mut listed.rows,
                 |listed| &mut listed.truncated,
@@ -511,12 +514,13 @@ impl Agent {
             truncated: cut.then(|| limited(limit, narrow_with)),
         };
         let listed = cap::first(
+            noted,
             listed,
             |listed| &mut listed.rows,
             |listed| &mut listed.truncated,
             &[narrow_with, &["limit"]].concat(),
         )?;
-        noted.masked = masks.iter().take(listed.rows.len()).sum();
+        noted.masked += masks.iter().take(listed.rows.len()).sum::<usize>();
         Ok(listed)
     }
 
@@ -591,7 +595,7 @@ impl Agent {
             header: reach.header,
             object,
         };
-        cap::whole(got, &["fields"])
+        cap::whole(noted, got, &["fields"])
     }
 
     async fn described(
@@ -625,7 +629,7 @@ impl Agent {
             header: reach.header,
             overview,
         };
-        cap::whole(described, &[])
+        cap::whole(noted, described, &[])
     }
 
     async fn events_read(
@@ -683,6 +687,7 @@ impl Agent {
             truncated: cut.then(|| limited(limit, narrow_with)),
         };
         cap::first(
+            noted,
             read,
             |read| &mut read.events,
             |read| &mut read.truncated,
@@ -762,32 +767,35 @@ impl Agent {
             limit,
         };
         let read = logs::read_once(&reach.clients, ask).await?;
-        cap::newest(LogsResult {
-            header: reach.header,
-            entries: read
-                .entries
-                .into_iter()
-                .map(|entry| LogEntry {
-                    at: entry.at.to_string(),
-                    pod: entry.pod,
-                    container: entry.container,
-                    level: entry.level,
-                    text: entry.text,
-                })
-                .collect(),
-            pods: read.pods,
-            pods_total: count(read.pods_total),
-            truncated: read
-                .truncated
-                .into_iter()
-                .map(|bound| match bound {
-                    Bound::Pods => LogBound::Pods,
-                    Bound::Lines => LogBound::Lines,
-                    Bound::Bytes => LogBound::Bytes,
-                    Bound::Limit => LogBound::Limit,
-                })
-                .collect(),
-        })
+        cap::newest(
+            noted,
+            LogsResult {
+                header: reach.header,
+                entries: read
+                    .entries
+                    .into_iter()
+                    .map(|entry| LogEntry {
+                        at: entry.at.to_string(),
+                        pod: entry.pod,
+                        container: entry.container,
+                        level: entry.level,
+                        text: entry.text,
+                    })
+                    .collect(),
+                pods: read.pods,
+                pods_total: count(read.pods_total),
+                truncated: read
+                    .truncated
+                    .into_iter()
+                    .map(|bound| match bound {
+                        Bound::Pods => LogBound::Pods,
+                        Bound::Lines => LogBound::Lines,
+                        Bound::Bytes => LogBound::Bytes,
+                        Bound::Limit => LogBound::Limit,
+                    })
+                    .collect(),
+            },
+        )
     }
 
     async fn schema_read(
@@ -827,7 +835,7 @@ impl Agent {
             description: node.description,
             fields: node.fields,
         };
-        cap::whole(read, &["path"])
+        cap::whole(noted, read, &["path"])
     }
 
     async fn reviewed(
@@ -900,7 +908,7 @@ impl Agent {
                 .map(|(check, answer)| AccessAnswer { check, answer })
                 .collect(),
         };
-        cap::whole(reviewed, &["checks"])
+        cap::whole(noted, reviewed, &["checks"])
     }
 
     /// This client as the grants' file holds it, else the refusal every

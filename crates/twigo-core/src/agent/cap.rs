@@ -1,11 +1,16 @@
 //! The most characters of one result an agent's client takes, counted in
 //! the JSON the MCP server sends it: a list over them loses its last items
 //! and a log its oldest entries, each saying so, and one object over them
-//! is refused, naming the arguments that make it smaller.
+//! is refused, naming the arguments that make it smaller. Each read ends
+//! here, so every result has the credentials in its texts masked first
+//! ([`Texts`]), and its call counts the masks of what goes out.
 
 use serde::Serialize;
 use twigo_ipc::mcp::{LogBound, LogsResult, Truncated};
 use twigo_ipc::{ErrorCode, IpcError};
+
+use super::Noted;
+use super::scan::Texts;
 
 const CAP: usize = 40_000;
 
@@ -14,7 +19,12 @@ const NARROW_LOGS: &[&str] = &["sinceSeconds", "sinceTime", "level", "filter", "
 
 /// `result` where it is within the cap, else `mcp.too-large` naming
 /// `narrow_with`.
-pub(super) fn whole<R: Serialize>(result: R, narrow_with: &[&str]) -> Result<R, IpcError> {
+pub(super) fn whole<R: Serialize + Texts>(
+    noted: &mut Noted,
+    mut result: R,
+    narrow_with: &[&str],
+) -> Result<R, IpcError> {
+    noted.masked += result.mask();
     if size(&result) <= CAP {
         Ok(result)
     } else {
@@ -25,45 +35,56 @@ pub(super) fn whole<R: Serialize>(result: R, narrow_with: &[&str]) -> Result<R, 
 /// `result` with the first of the items `items` reaches that keep it within
 /// the cap, the rest left out and `truncated` saying how many it returned
 /// and `narrow_with`; `mcp.too-large` where not even none of them does.
-pub(super) fn first<R: Serialize, I: Serialize>(
+pub(super) fn first<R: Serialize + Texts, I: Serialize + Texts>(
+    noted: &mut Noted,
     mut result: R,
     items: fn(&mut R) -> &mut Vec<I>,
     truncated: fn(&mut R) -> &mut Option<Truncated>,
     narrow_with: &[&str],
 ) -> Result<R, IpcError> {
-    if size(&result) <= CAP {
-        return Ok(result);
-    }
     let mut all = std::mem::take(items(&mut result));
-    let mut framed = |returned: usize| {
-        *truncated(&mut result) = Some(Truncated {
-            returned: returned as u32,
-            narrow_with: narrow_with.iter().map(|&name| name.to_owned()).collect(),
-            cap: Some(CAP as u32),
-        });
-        size(&result)
-    };
-    let sizes: Vec<usize> = all.iter().map(size).collect();
-    let kept = kept(&sizes, &mut framed).ok_or_else(|| too_large(narrow_with))?;
-    framed(kept);
-    all.truncate(kept);
+    let masked: Vec<usize> = all.iter_mut().map(Texts::mask).collect();
+    let framing = result.mask();
     *items(&mut result) = all;
+    if size(&result) > CAP {
+        let mut all = std::mem::take(items(&mut result));
+        let mut framed = |returned: usize| {
+            *truncated(&mut result) = Some(Truncated {
+                returned: returned as u32,
+                narrow_with: narrow_with.iter().map(|&name| name.to_owned()).collect(),
+                cap: Some(CAP as u32),
+            });
+            size(&result)
+        };
+        let sizes: Vec<usize> = all.iter().map(size).collect();
+        let kept = kept(&sizes, &mut framed).ok_or_else(|| too_large(narrow_with))?;
+        framed(kept);
+        all.truncate(kept);
+        *items(&mut result) = all;
+    }
+    let kept = items(&mut result).len();
+    noted.masked += framing + masked[..kept].iter().sum::<usize>();
     Ok(result)
 }
 
 /// `result` with the newest of its entries that keep it within the cap, the
 /// oldest left out and its bounds saying `cap`; `mcp.too-large` where not
 /// even none of them does.
-pub(super) fn newest(mut result: LogsResult) -> Result<LogsResult, IpcError> {
-    if size(&result) <= CAP {
-        return Ok(result);
-    }
+pub(super) fn newest(noted: &mut Noted, mut result: LogsResult) -> Result<LogsResult, IpcError> {
     let mut all = std::mem::take(&mut result.entries);
-    result.truncated.push(LogBound::Cap);
-    let frame = size(&result);
-    let sizes: Vec<usize> = all.iter().rev().map(size).collect();
-    let kept = kept(&sizes, |_| frame).ok_or_else(|| too_large(NARROW_LOGS))?;
-    result.entries = all.split_off(all.len() - kept);
+    let masked: Vec<usize> = all.iter_mut().map(Texts::mask).collect();
+    let framing = result.mask();
+    result.entries = all;
+    if size(&result) > CAP {
+        let mut all = std::mem::take(&mut result.entries);
+        result.truncated.push(LogBound::Cap);
+        let frame = size(&result);
+        let sizes: Vec<usize> = all.iter().rev().map(size).collect();
+        let kept = kept(&sizes, |_| frame).ok_or_else(|| too_large(NARROW_LOGS))?;
+        result.entries = all.split_off(all.len() - kept);
+    }
+    let kept = result.entries.len();
+    noted.masked += framing + masked[masked.len() - kept..].iter().sum::<usize>();
     Ok(result)
 }
 
