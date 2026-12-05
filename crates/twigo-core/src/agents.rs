@@ -328,12 +328,9 @@ impl Agents {
         self.state().drafts.get(id).cloned()
     }
 
-    /// Ends the draft `id`: every page puts it away. Whether it was kept.
-    pub(crate) fn end_draft(&self, id: DraftId) -> bool {
-        let mut state = self.state();
-        let kept = state.drafts.get(id).is_some();
-        state.end_drafts(|kept| kept.draft.id == id);
-        kept
+    /// Ends the draft `id`: every page puts it away.
+    pub(crate) fn end_draft(&self, id: DraftId) {
+        self.state().end_drafts(|kept| kept.draft.id == id);
     }
 
     /// Ends the drafts of `client` on `context`, whose grant there the

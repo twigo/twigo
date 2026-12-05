@@ -144,10 +144,10 @@ impl Core {
         })
     }
 
-    /// Ends the draft `id`, which the person applied or dismissed: every page
-    /// puts it away. Whether it was kept.
-    pub fn end_draft(&self, id: DraftId) -> bool {
-        self.agents.end_draft(id)
+    /// Ends the draft `id`, which the person dismissed: every page puts it
+    /// away.
+    pub fn end_draft(&self, id: DraftId) {
+        self.agents.end_draft(id);
     }
 }
 

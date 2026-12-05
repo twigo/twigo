@@ -454,11 +454,9 @@ async fn ending_a_draft_tells_every_page_once() {
     let kept = world.draft(create(config_map("a", "settings"))).await;
     world.told();
 
-    let first = world.core.end_draft(ended);
-    let again = world.core.end_draft(ended);
+    world.core.end_draft(ended);
+    world.core.end_draft(ended);
 
-    assert!(first);
-    assert!(!again);
     assert_eq!(ids(&world.told()), [("ended", ended)]);
     assert_eq!(world.core.draft(ended), None);
     assert!(world.core.draft(kept).is_some());
