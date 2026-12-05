@@ -79,8 +79,10 @@ const FORMATS: [&str; 19] = [
     concat!(r"(?-u:\b)(?i:", headers!(), r")[ \t]*[:=][ \t]*([^\r\n]+)"),
     // A URL's `user:password`, RFC 3986 section 3.2.1, the user perhaps empty,
     // to the last `@` before the authority ends at `/`, `?` or `#` (section
-    // 3.2), as Go's `parseAuthority` takes it, go1.25.5 `net/url/url.go` L593.
-    r"(?-u:\b)[A-Za-z][A-Za-z0-9+.-]*://([^\s:/?#]*:[^\s/?#]+)@",
+    // 3.2), as Go's `parseAuthority` takes it, go1.25.5 `net/url/url.go` L593,
+    // and without the `"`, `{`, `}`, `[` and `]` that userinfo never holds,
+    // so it ends with the JSON string or the object it is in.
+    r#"(?-u:\b)[A-Za-z][A-Za-z0-9+.-]*://([^\s:/?#"{}\[\]]*:[^\s/?#"{}\[\]]+)@"#,
 ];
 
 static FOUND: LazyLock<Regex> =
@@ -223,6 +225,10 @@ mod tests {
                 "https://me@corp.example:token@git.example/x.git".to_owned(),
                 "https://<21 bytes>@git.example/x.git".to_owned(),
             ),
+            (
+                r#"{"url":"postgres://app:p@ss@db/app","email":"ops@example.com"}"#.to_owned(),
+                r#"{"url":"postgres://<8 bytes>@db/app","email":"ops@example.com"}"#.to_owned(),
+            ),
         ];
         for (text, expected) in cases {
             assert_eq!(masked(&text), (expected, 1), "{text}");
@@ -315,6 +321,13 @@ mod tests {
             "ssh://git@github.com/twigo/twigo.git",
             "http://10.96.0.1:443/api",
             "https://me@corp.example:8443/x@y",
+            r#"[{"name":"REDIS","value":"redis://redis:6379"},{"name":"ADMIN_EMAIL","value":"ops@example.com"}]"#,
+            r#"{"endpoint":"http://web:8080","image":"busybox@sha256:abc"}"#,
+            r#"{"url":"http://a:b"},{"owner":"me@example.com"}"#,
+            "{url:http://a:b},{owner:me@example.com}",
+            "[http://a:b],[me@example.com]",
+            "http://a:b[c@d",
+            "http://a:b{c@d",
             "eyJhbGciOiJSUzI1NiJ9 is a header alone",
             "the PEM block starts with BEGIN CERTIFICATE",
             "<8 bytes>",
