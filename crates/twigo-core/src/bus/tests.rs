@@ -22,6 +22,7 @@ use super::{
 };
 use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
+use crate::agents::Agents;
 use crate::testing::{Script, TestCore};
 use crate::windows::Pages;
 use crate::{Core, Started, Window, Windows};
@@ -183,7 +184,7 @@ impl Kit {
             Arc::new(steward),
             clients,
             Arc::clone(&undos),
-            Arc::default(),
+            Arc::new(Agents::new(Arc::clone(&policy))),
         ));
         Self {
             dir,

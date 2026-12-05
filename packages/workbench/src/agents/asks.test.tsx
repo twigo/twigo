@@ -10,7 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { FakeBackend } from "@twigo/protocol/testing";
 import { StatusBar } from "../parts/StatusBar";
 import { inWorkbench } from "../testing";
-import { client, grant, withAgents } from "./fake";
+import { client, withAgents } from "./fake";
 import { ASK_LASTS_MS } from "./service";
 import { when } from "./words";
 
@@ -174,17 +174,16 @@ test("Not now in the menu takes that ask away and leaves the other in the open m
   screen.getByRole("button", { name: PROD_EU });
 });
 
-test("the entry stays until the ask is granted, and goes then", async () => {
+test("the entry stays until the core ends the ask, as a grant does, and goes then", async () => {
   const { fake, workbench } = await shown();
   ask(fake, {});
   expect(entry(PROD_EU)).not.toBeNull();
-  fake.reply("mcp_clients", [
-    client("a1", "Claude Code", { grants: [grant("prod-eu")] }),
-    CURSOR,
-  ]);
-  await act(async () => {
-    fake.stream("agents_watch").push({ event: "changed" });
-    await Promise.resolve();
+  act(() => {
+    fake.stream("agents_watch").push({
+      event: "dismissed",
+      client: "a1",
+      context: "prod-eu",
+    });
   });
   expect(workbench.agents.asks).toEqual([]);
   expect(entry(/asks/)).toBeNull();

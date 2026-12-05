@@ -2081,7 +2081,7 @@ async fn a_call_refused_for_no_grant_tells_a_following_page_once() {
 }
 
 #[tokio::test]
-async fn a_page_hears_of_a_grant_that_moved_before_its_ask_and_of_each_use_a_call_wrote() {
+async fn a_page_hears_the_ask_of_a_grant_that_moved_and_each_use_a_call_noted() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
     let (core, windows) = cluster.core(data.path()).await;
@@ -2140,7 +2140,7 @@ async fn a_page_hears_of_a_grant_that_moved_before_its_ask_and_of_each_use_a_cal
         let refused = agent.list(list("kind-b", "pods", &[])).await.unwrap_err();
         assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
     }
-    assert_eq!(told(&mut heard), ["changed", "asked kind-b"]);
+    assert_eq!(told(&mut heard), ["asked kind-b"]);
 }
 
 #[tokio::test]

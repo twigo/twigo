@@ -1,8 +1,9 @@
 //! What the pages hear of the agents connected to Twigo (ARCHITECTURE 6.4):
 //! an agent that asked to read a context it has no grant on, which a page
-//! offers to grant, the person's Not now to it, each change of the clients
-//! and their grants, their last uses among them, so that a page's list of
-//! them reads them again, and what an agent opens in Twigo's window.
+//! offers to grant, and the end of that ask, which the core alone says, each
+//! change of the clients and their grants, their last uses among them, so
+//! that a page's list of them reads them again, and what an agent opens in
+//! Twigo's window.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -12,7 +13,7 @@ use jiff::Timestamp;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{AgentEvent, Opening, Space};
-use twigo_policy::ClientId;
+use twigo_policy::{ClientId, ClusterDigest, Policy};
 
 use crate::windows::{Followers, Unfollow, WindowId};
 
@@ -22,8 +23,9 @@ const QUIET: Duration = Duration::from_mins(1);
 /// How long an ask waits for the person, as the window shows it.
 const HELD: Duration = Duration::from_mins(10);
 
-#[derive(Default)]
 pub(crate) struct Agents {
+    /// Whose grants an ask is weighed against before it is kept.
+    policy: Arc<Policy>,
     state: Mutex<State>,
 }
 
@@ -51,6 +53,14 @@ impl State {
             .retain(|_, ask| now.duration_since(ask.told) < HELD);
     }
 
+    /// Tells every page that the ask of `client` for `context` ended.
+    fn end(&mut self, client: ClientId, context: &str) {
+        self.followers.tell_all(&AgentEvent::Dismissed {
+            client: client.to_string(),
+            context: context.to_owned(),
+        });
+    }
+
     /// The asks that still wait for the person, oldest first, each as the
     /// pages hear it.
     fn waiting(&self) -> Vec<AgentEvent> {
@@ -74,6 +84,13 @@ impl State {
 }
 
 impl Agents {
+    pub(crate) fn new(policy: Arc<Policy>) -> Self {
+        Self {
+            policy,
+            state: Mutex::default(),
+        }
+    }
+
     /// Tells every page each change of the clients and their grants, a
     /// grant's last use included, that `changes` ticks at, for as long as
     /// the policy lives.
@@ -112,13 +129,30 @@ impl Agents {
 
     /// Tells every page that the client `client`, named `label`, asked to
     /// read `context`, unless they heard so less than a minute ago, and
-    /// keeps the ask for the pages that follow later. Where its grant there
-    /// `moved` to another cluster, the pages hear first that the clients
-    /// changed, so that a page reads the grant's state before it weighs the
-    /// ask.
-    pub(crate) fn asked(&self, client: ClientId, label: &str, context: &str, moved: bool) {
+    /// keeps the ask for the pages that follow later. Nothing where the
+    /// grants, read under the lock that a grant's or a forget's end of an
+    /// ask takes, hold no such client, or a grant of its on `context` that
+    /// answers the ask: one on `reached`, the cluster the context's clients
+    /// reach where the call built them, else any.
+    pub(crate) fn asked(
+        &self,
+        client: ClientId,
+        label: &str,
+        context: &str,
+        reached: Option<ClusterDigest>,
+    ) {
         let now = Instant::now();
         let mut state = self.state();
+        let Ok(Some(held)) = self.policy.client(client) else {
+            return;
+        };
+        let answered = held
+            .contexts()
+            .get(context)
+            .is_some_and(|grant| reached.is_none_or(|reached| grant.cluster() == reached));
+        if answered {
+            return;
+        }
         state.expire(now);
         let key = (client, context.to_owned());
         if state
@@ -138,9 +172,6 @@ impl Agents {
                 waits: true,
             },
         );
-        if moved {
-            state.followers.tell_all(&AgentEvent::Changed);
-        }
         state.followers.tell_all(&AgentEvent::Asked {
             client: client.to_string(),
             label: label.to_owned(),
@@ -149,9 +180,15 @@ impl Agents {
         });
     }
 
-    /// Forgets the ask of `client` for `context`, which a grant answered.
+    /// Ends the ask of `client` for `context`, which a grant answered: every
+    /// page puts it away.
     pub(crate) fn granted(&self, client: ClientId, context: &str) {
-        self.state().asks.remove(&(client, context.to_owned()));
+        let mut state = self.state();
+        state.expire(Instant::now());
+        let ask = state.asks.remove(&(client, context.to_owned()));
+        if ask.is_some_and(|ask| ask.waits) {
+            state.end(client, context);
+        }
     }
 
     /// The person's Not now to the ask of `client` for `context`: every page
@@ -162,15 +199,25 @@ impl Agents {
         if let Some(ask) = state.asks.get_mut(&(client, context.to_owned())) {
             ask.waits = false;
         }
-        state.followers.tell_all(&AgentEvent::Dismissed {
-            client: client.to_string(),
-            context: context.to_owned(),
-        });
+        state.end(client, context);
     }
 
-    /// Forgets every ask of `client`, which the person forgot.
+    /// Ends every ask of `client`, which the person forgot: every page puts
+    /// each away.
     pub(crate) fn forgot(&self, client: ClientId) {
-        self.state().asks.retain(|(asking, _), _| *asking != client);
+        let mut state = self.state();
+        state.expire(Instant::now());
+        let mut ended = Vec::new();
+        state.asks.retain(|(asking, context), ask| {
+            let gone = *asking == client;
+            if gone && ask.waits {
+                ended.push(context.clone());
+            }
+            !gone
+        });
+        for context in ended {
+            state.end(client, &context);
+        }
     }
 
     /// Tells the page of `first`, else one other page, to open `opening` in

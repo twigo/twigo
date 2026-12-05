@@ -198,32 +198,16 @@ test("an ask lasts ten minutes from when the core heard it, however late the pag
   expect(agents.asks).toEqual([]);
 });
 
-test("Not now on another page puts the ask away here too, even one still weighed", async () => {
-  const fake = createFake();
-  fake.reply("mcp_clients", [CLAUDE, CURSOR]);
-  const { agents } = await watching(fake);
+test("Not now on another page puts the ask away here too", async () => {
+  const { agents, fake } = await watching();
   ask(fake, {});
   ask(fake, { client: "b2", label: "Cursor", context: "staging" });
-  const read = fake.hold("mcp_clients");
-  act(() => {
-    fake.stream("agents_watch").push({ event: "changed" });
-  });
-  ask(fake, { context: "dev" });
   act(() => {
     fake.stream("agents_watch").push({
       event: "dismissed",
       client: "a1",
       context: "prod-eu",
     });
-    fake.stream("agents_watch").push({
-      event: "dismissed",
-      client: "a1",
-      context: "dev",
-    });
-  });
-  await act(async () => {
-    read.release([CLAUDE, CURSOR]);
-    await Promise.resolve();
   });
   expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
 });
@@ -245,108 +229,26 @@ test("dismissing an ask takes only it away, tells the core, and the next ask of 
   ]);
 });
 
-test("a grant that holds answers its ask, one that moved does not, and a client that is gone takes its asks along", async () => {
-  const fake = createFake();
-  fake.reply("mcp_clients", [CLAUDE, CURSOR]);
-  const { agents } = await watching(fake);
-  ask(fake, {});
-  ask(fake, { context: "staging" });
-  ask(fake, { client: "b2", label: "Cursor", context: "dev" });
-  fake.reply("mcp_clients", [
-    client("a1", "Claude Code", {
-      grants: [
-        grant("prod-eu", { holds: "holds" }),
-        grant("staging", { holds: "moved" }),
-      ],
-    }),
-    CURSOR,
-  ]);
-  await changed(fake);
-  expect(agents.asks.map(({ context }) => context)).toEqual(["dev", "staging"]);
-  fake.reply("mcp_clients", [client("a1", "Claude Code")]);
-  await changed(fake);
-  expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
-});
-
-test("an ask for a grant that already holds is not kept, and one for a grant that moved is", async () => {
+test("the page keeps each ask as told, whatever the clients read says, until the core ends it", async () => {
   const fake = createFake();
   fake.reply("mcp_clients", [
     client("a1", "Claude Code", {
-      grants: [
-        grant("prod-eu", { holds: "holds" }),
-        grant("staging", { holds: "moved" }),
-      ],
+      grants: [grant("prod-eu", { holds: "holds" })],
     }),
   ]);
   const { agents } = await watching(fake);
   ask(fake, {});
-  ask(fake, { context: "staging" });
-  ask(fake, { context: "dev" });
-  expect(agents.asks.map(({ context }) => context)).toEqual(["dev", "staging"]);
-});
-
-test("an ask told while the clients are read again is weighed by what that read answers", async () => {
-  const fake = createFake();
-  const holding = (staging: "holds" | "moved") =>
-    client("a1", "Claude Code", {
-      grants: [
-        grant("prod-eu", { holds: "holds" }),
-        grant("staging", { holds: staging }),
-      ],
-    });
-  fake.reply("mcp_clients", [holding("holds")]);
-  const { agents } = await watching(fake);
-  const read = fake.hold("mcp_clients");
-  act(() => {
-    fake.stream("agents_watch").push({ event: "changed" });
-  });
-  ask(fake, {});
-  ask(fake, { context: "staging" });
-  expect(agents.asks).toEqual([]);
-  await act(async () => {
-    read.release([holding("moved")]);
-    await Promise.resolve();
-  });
-  expect(agents.asks.map(({ context }) => context)).toEqual(["staging"]);
-});
-
-test("an ask is kept only for a client the page knows, by the read under way when it is told", async () => {
-  const { agents, fake } = await watching();
   ask(fake, { client: "z9", label: "Zed" });
-  expect(agents.asks).toEqual([]);
-  const read = fake.hold("mcp_clients");
+  await changed(fake);
+  expect(agents.asks.map(({ label }) => label)).toEqual(["Zed", "Claude Code"]);
   act(() => {
-    fake.stream("agents_watch").push({ event: "changed" });
+    fake.stream("agents_watch").push({
+      event: "dismissed",
+      client: "a1",
+      context: "prod-eu",
+    });
   });
-  ask(fake, {});
-  ask(fake, { client: "b2", label: "Cursor", context: "staging" });
-  await act(async () => {
-    read.release([CURSOR]);
-    await Promise.resolve();
-  });
-  expect(agents.asks.map(({ label }) => label)).toEqual(["Cursor"]);
-});
-
-test("the asks the core tells a page as it starts are weighed once the page has read the clients", async () => {
-  const fake = createFake();
-  fake.reply("mcp_clients", [CLAUDE]);
-  fake.reply("agents_watch", (_request, stream) => {
-    for (const [id, label] of [
-      ["a1", "Claude Code"],
-      ["z9", "Zed"],
-    ] as const) {
-      stream.push({
-        event: "asked",
-        client: id,
-        label,
-        context: "prod-eu",
-        at: Date.now(),
-      });
-    }
-    return null;
-  });
-  const { agents } = await watching(fake);
-  expect(agents.asks.map(({ label }) => label)).toEqual(["Claude Code"]);
+  expect(agents.asks.map(({ label }) => label)).toEqual(["Zed"]);
 });
 
 const ON_THE_SHEET = { namespaces: { only: ["a", "b"] }, logs: true };

@@ -231,7 +231,7 @@ impl Core {
             .supervised_by(reporter.clone());
         let approvals = Arc::new(Approvals::new(Arc::clone(&steward), catalog.subscribe()));
         let undos = Arc::<Undos>::default();
-        let agents = Arc::<Agents>::default();
+        let agents = Arc::new(Agents::new(Arc::clone(&policy)));
         let discovery = Arc::new(Cache::new(cache.join("discovery")));
         let core = Arc::new_cyclic(|core| {
             let hub = hub(core.clone());

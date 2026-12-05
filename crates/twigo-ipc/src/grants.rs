@@ -130,13 +130,13 @@ pub enum AgentEvent {
         context: String,
         at: i64,
     },
-    /// A client was made or forgotten, a grant given or withdrawn, a
-    /// grant's last use moved, or a call found a grant whose context moved
-    /// to another cluster, told before that call's ask, so what
-    /// `mcp_clients` answers may have changed.
+    /// A client was made or forgotten, a grant given or withdrawn, or a
+    /// grant's last use moved, so what `mcp_clients` answers may have
+    /// changed.
     Changed,
-    /// The person answered the ask of the client `client` for `context` with
-    /// Not now on a page, so every page puts it away.
+    /// The ask of the client `client` for `context` ended, so every page puts
+    /// it away: the person answered it with Not now on a page, or gave its
+    /// grant, or forgot the client.
     Dismissed { client: String, context: String },
     /// The agent of the client the person named `label` opened `opening`, an
     /// editor of `space`, the space of the context it read, which Twigo found

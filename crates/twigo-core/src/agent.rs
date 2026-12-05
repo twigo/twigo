@@ -1050,12 +1050,12 @@ impl Agent {
         self.core.listed(context).await?;
         let access = self.core.policy.access(context);
         noted.mode = Some(access.mode);
-        let no_grant = |moved| {
-            self.core.agents.asked(id, client.label(), context, moved);
+        let no_grant = |reached| {
+            self.core.agents.asked(id, client.label(), context, reached);
             no_grant(context, &access, RequestClass::Read, verb, target)
         };
         let Some(grant) = client.contexts().get(context).cloned() else {
-            return Err(no_grant(false));
+            return Err(no_grant(None));
         };
         let clients = self
             .core
@@ -1066,7 +1066,7 @@ impl Agent {
         let cluster = clients.cluster().digest();
         noted.cluster = Some(cluster);
         if grant.cluster() != cluster {
-            return Err(no_grant(true));
+            return Err(no_grant(Some(cluster)));
         }
         Ok(Reach {
             header: Header {

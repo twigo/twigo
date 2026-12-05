@@ -11,6 +11,7 @@ import type {
   Space,
 } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
+import { sameData } from "@twigo/utils";
 import { Changes } from "../changes";
 import type { ErrorLike } from "../errors";
 import type { Operations, Outcome } from "../operations/service";
@@ -43,17 +44,9 @@ export interface Connecting {
   readonly failure: ErrorLike | undefined;
 }
 
-function sameNamespaces(a: Namespaces, b: Namespaces): boolean {
-  if (a === "all" || b === "all") return a === b;
-  return (
-    a.only.length === b.only.length &&
-    a.only.every((name, index) => name === b.only[index])
-  );
-}
-
 function sameGrant(a: McpGrant | undefined, b: McpGrant | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
-  return a.logs === b.logs && sameNamespaces(a.namespaces, b.namespaces);
+  return a.logs === b.logs && sameData(a.namespaces, b.namespaces);
 }
 
 export const ASK_LASTS_MS = 10 * 60 * 1000;
@@ -72,10 +65,6 @@ export class Agents {
   #asks: readonly Ask[] = [];
   readonly #expiries = new Map<string, ReturnType<typeof setTimeout>>();
   #reads = 0;
-  /** Reads of the clients under way. */
-  #reading = 0;
-  /** Asks told while the clients were being read: the core tells a change of them before an ask that depends on it, and tells a page as it starts the asks still waiting, before the page has read them, so each is weighed once the reads under way have landed. */
-  #weighing: readonly Ask[] = [];
   #menuOpen = false;
   #sheet: Sheet | undefined;
   #connecting: Connecting | undefined;
@@ -124,30 +113,14 @@ export class Agents {
   }
 
   async watch(): Promise<void> {
-    await this.#weighed(async () => {
-      await this.backend.subscribe("agents_watch", null, (event) => {
-        this.#told(event);
-      });
-      await this.#read();
+    await this.backend.subscribe("agents_watch", null, (event) => {
+      this.#told(event);
     });
+    await this.refresh();
   }
 
   /** Reads the clients again; the answer of an older read never replaces a newer one. */
   async refresh(): Promise<void> {
-    await this.#weighed(() => this.#read());
-  }
-
-  async #weighed(reading: () => Promise<void>): Promise<void> {
-    this.#reading += 1;
-    try {
-      await reading();
-    } finally {
-      this.#reading -= 1;
-      if (this.#reading === 0) this.#weigh();
-    }
-  }
-
-  async #read(): Promise<void> {
     const read = ++this.#reads;
     let clients: readonly McpClient[];
     let unreadable: ErrorLike | undefined;
@@ -166,7 +139,6 @@ export class Agents {
     if (read !== this.#reads) return;
     this.#clients = [...clients].sort((a, b) => b.made - a.made);
     this.#unreadable = unreadable;
-    this.#answered();
     this.#checkSheet();
     this.changes.emit();
   }
@@ -268,19 +240,12 @@ export class Agents {
         void this.refresh();
         break;
       case "dismissed":
-        this.#dismissed(event);
+        this.#drop(askKey(event));
         break;
       case "open":
         this.#opened(event);
         break;
     }
-  }
-
-  /** Not now on any page puts the ask away on every page. */
-  #dismissed(ask: Extract<AgentEvent, { event: "dismissed" }>): void {
-    const key = askKey(ask);
-    this.#weighing = this.#weighing.filter((other) => askKey(other) !== key);
-    this.#drop(key);
   }
 
   #opened({
@@ -297,34 +262,16 @@ export class Agents {
     this.opened.emit();
   }
 
+  /** An ask lasts ten minutes from when the core heard it, however late the page hears it, until the core says it ended. */
   #asked({
     client,
     label,
     context,
     at,
-  }: Extract<AgentEvent, { event: "asked" }>) {
+  }: Extract<AgentEvent, { event: "asked" }>): void {
     const ask: Ask = { client, label, context, at };
-    if (this.#reading > 0) {
-      const key = askKey(ask);
-      this.#weighing = [
-        ...this.#weighing.filter((other) => askKey(other) !== key),
-        ask,
-      ];
-      return;
-    }
-    this.#keep(ask);
-  }
-
-  #weigh(): void {
-    const weighing = this.#weighing;
-    this.#weighing = [];
-    for (const ask of weighing) this.#keep(ask);
-  }
-
-  /** An ask lasts ten minutes from when the core heard it, however late the page hears it. */
-  #keep(ask: Ask): void {
     const lasts = ask.at + ASK_LASTS_MS - Date.now();
-    if (lasts <= 0 || this.#settled(ask)) return;
+    if (lasts <= 0) return;
     const key = askKey(ask);
     clearTimeout(this.#expiries.get(key));
     this.#expiries.set(
@@ -357,23 +304,6 @@ export class Agents {
     );
     if (client === undefined || !sameGrant(sheet.current, held)) {
       this.#sheet = undefined;
-    }
-  }
-
-  /** Whether an ask waits for nothing the person could give: the clients read lack its client, or a grant of its client on its context holds. */
-  #settled({ client, context }: Ask): boolean {
-    const found = this.#clients.find(({ id }) => id === client);
-    return (
-      found === undefined ||
-      found.grants.some(
-        (grant) => grant.context === context && grant.holds === "holds",
-      )
-    );
-  }
-
-  #answered(): void {
-    for (const ask of this.#asks) {
-      if (this.#settled(ask)) this.#drop(askKey(ask));
     }
   }
 }
