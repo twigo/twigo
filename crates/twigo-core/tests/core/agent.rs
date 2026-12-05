@@ -1670,7 +1670,16 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
     gzip.write_all(copy.to_string().as_bytes()).unwrap();
     let applied = STANDARD_NO_PAD.encode(gzip.finish().unwrap());
-    let spellings = [CANARY.to_owned(), STANDARD.encode(CANARY), applied.clone()];
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
+    gzip.write_all(format!("auth:\n  password: {CANARY}\n").as_bytes())
+        .unwrap();
+    let tiller = STANDARD.encode(gzip.finish().unwrap());
+    let spellings = [
+        CANARY.to_owned(),
+        STANDARD.encode(CANARY),
+        applied.clone(),
+        tiller.clone(),
+    ];
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
     record_every_event();
@@ -1749,6 +1758,22 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     cluster
         .fake
         .put("", "secrets", Some("a"), release_secret(&release, None));
+    cluster.fake.put(
+        "",
+        "configmaps",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {
+                "name": "web.v1",
+                "namespace": "a",
+                "uid": "web.v1-uid",
+                "labels": {"NAME": "web", "OWNER": "TILLER", "STATUS": "DEPLOYED", "VERSION": "1"},
+            },
+            "data": {"release": tiller},
+        }),
+    );
     cluster.gitops(CANARY);
     cluster.embedded(CANARY);
     let agent = core.agent(mine, 1);
@@ -1757,6 +1782,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     for (kind, namespace, name) in [
         ("secrets", Some("a"), "s"),
         ("secrets", Some("a"), "sh.helm.release.v1.web.v1"),
+        ("configmaps", Some("a"), "web.v1"),
         ("pods", Some("a"), "p"),
         ("releases.helm.sh", Some("a"), "web"),
         ("helmreleases", Some("a"), "db"),

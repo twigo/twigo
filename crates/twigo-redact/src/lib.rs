@@ -84,10 +84,11 @@ pub fn for_agent(object: Value) -> Value {
 /// annotation of a Secret replaced by its size, as `data`'s are, and its
 /// last-applied one dropped, since an annotation may hold a value in clear
 /// (OpenShift's `openshift.io/token-secret.value` holds a token); of any
-/// other object each annotation of [`COPIES`] replaced by its size; and of
-/// an object whose group is not Kubernetes's own, its last-applied
-/// annotation, which holds it again, dropped, the Helm values it holds
-/// ([`gitops::mask_values`]) and each Secret it holds
+/// other object each annotation of [`COPIES`] replaced by its size; of a
+/// ConfigMap Helm 2 kept a release in, its `release` masked as [`for_view`]
+/// masks Helm 3's; and of an object whose group is not Kubernetes's own, its
+/// last-applied annotation, which holds it again, dropped, the Helm values it
+/// holds ([`gitops::mask_values`]) and each Secret it holds
 /// ([`embedded::mask_secrets`]).
 pub fn mask_for_agent(object: &mut Value) {
     if secret(object) {
@@ -96,6 +97,9 @@ pub fn mask_for_agent(object: &mut Value) {
         return;
     }
     mask_copies(object);
+    if holds_tiller_release(object) {
+        mask_release(object);
+    }
     if foreign(object) {
         drop_last_applied(object);
         gitops::mask_values(object);
@@ -173,15 +177,21 @@ pub fn for_view_as(mut object: Value, release: bool) -> Value {
     if secret(&object) {
         mask_secret(&mut object);
     } else if release && config_map(&object) {
-        if let Some(release) = object
-            .get_mut("data")
-            .and_then(|data| data.get_mut("release"))
-        {
-            *release = Value::String(mask(release.as_str().map_or(0, str::len) as u64));
-        }
-        drop_last_applied(&mut object);
+        mask_release(&mut object);
     }
     object
+}
+
+/// The `release` of a ConfigMap that holds one replaced by its size, and
+/// the last-applied annotation, which holds it again, dropped.
+fn mask_release(config_map: &mut Value) {
+    if let Some(release) = config_map
+        .get_mut("data")
+        .and_then(|data| data.get_mut("release"))
+    {
+        *release = Value::String(mask(release.as_str().map_or(0, str::len) as u64));
+    }
+    drop_last_applied(config_map);
 }
 
 /// Whether `object` is a ConfigMap that Helm's ConfigMap driver keeps a
@@ -189,6 +199,15 @@ pub fn for_view_as(mut object: Value, release: bool) -> Value {
 /// a Secret's would.
 pub fn holds_helm_release(object: &Value) -> bool {
     config_map(object) && object["metadata"]["labels"]["owner"] == "helm"
+}
+
+/// Whether `object` is a ConfigMap that Helm 2's Tiller keeps a release in,
+/// labelled `OWNER: TILLER`, whose `release` holds the release, its values and
+/// manifest among it, gzipped and in base64
+/// ([cfgmaps.go](https://github.com/helm/helm/blob/v2.17.0/pkg/storage/driver/cfgmaps.go#L232-L259),
+/// [util.go](https://github.com/helm/helm/blob/v2.17.0/pkg/storage/driver/util.go#L35-L51)).
+fn holds_tiller_release(object: &Value) -> bool {
+    config_map(object) && object["metadata"]["labels"]["OWNER"] == "TILLER"
 }
 
 fn config_map(object: &Value) -> bool {
@@ -623,6 +642,26 @@ mod tests {
             assert_eq!(masks(&shown), 4, "{kind}");
             assert_eq!(for_view(object.clone()), object, "{kind}");
         }
+    }
+
+    #[test]
+    fn a_config_map_helm_2_kept_a_release_in_shows_an_agent_its_size() {
+        let tiller = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {
+                "name": "web.v1",
+                "namespace": "kube-system",
+                "labels": { "NAME": "web", "OWNER": "TILLER", "STATUS": "DEPLOYED", "VERSION": "1" },
+                "annotations": { LAST_APPLIED: "{\"data\":{\"release\":\"H4sI\"}}" },
+            },
+            "data": { "release": "H4sIAAAAAAAC/w==" },
+        });
+        let shown = for_agent(tiller.clone());
+        assert_eq!(shown["data"], json!({ "release": "<16 bytes>" }));
+        assert_eq!(shown["metadata"]["annotations"], json!({}));
+        assert_eq!(masks(&shown), 1);
+        assert_eq!(for_view(tiller.clone()), tiller);
     }
 
     #[test]
