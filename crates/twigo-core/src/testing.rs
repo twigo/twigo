@@ -1,6 +1,7 @@
 //! What a test starts a core with: [`TestCore`], [`Script`], a server for the
 //! requests the cache's fake does not answer, and [`Cluster`], the fake as a
-//! cluster an agent reads, with [`audited`], which reads the audit log.
+//! cluster an agent reads, with [`audited`], which reads the audit log, and
+//! [`typed`], which reads what an agent's call answered as its type.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -9,11 +10,13 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use twigo_cache::fake::{Fake, Group};
 use twigo_env::{ShellEnv, Status};
-use twigo_ipc::Environment;
+use twigo_ipc::{Environment, IpcError};
 use twigo_keyboard::LayoutWatch;
 use twigo_kube::client::{Clients, Pipe};
 use twigo_policy::ClusterDigest;
@@ -579,4 +582,18 @@ pub fn audited(dir: &Path, event: &str) -> Vec<Value> {
         .map(|line| serde_json::from_str::<Value>(line).expect("a line of the audit log is JSON"))
         .filter(|line| line["event"] == event)
         .collect()
+}
+
+/// What an agent's call answered, read as its type, which must name every
+/// key of it: a key it does not name fails the test, so no test reads past
+/// what the agent receives.
+pub fn typed<T: Serialize + DeserializeOwned>(
+    answered: Result<Value, IpcError>,
+) -> Result<T, IpcError> {
+    answered.map(|read| {
+        let typed: T = serde_json::from_value(read.clone()).expect("an answer reads as its type");
+        let named = serde_json::to_value(&typed).expect("a result type writes as JSON");
+        assert_eq!(named, read, "an answer holds only what its type names");
+        typed
+    })
 }

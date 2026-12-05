@@ -13,7 +13,7 @@ use twigo_log::problems;
 use twigo_policy::ClusterDigest;
 
 use super::*;
-use crate::testing::{Script, TestCore};
+use crate::testing::{Script, TestCore, typed};
 use crate::{Started, Window, Windows};
 
 const TWO: &str = "
@@ -597,8 +597,7 @@ fn gvr(group: &str, version: &str, resource: &str) -> Gvr {
 }
 
 async fn open(core: &Started, client: ClientId, args: OpenArgs) -> Result<OpenResult, IpcError> {
-    let opened = core.agent(client, 1).open(args).await?;
-    Ok(serde_json::from_value(opened).unwrap())
+    typed(core.agent(client, 1).open(args).await)
 }
 
 fn follow(core: &Core, window: &Window) -> mpsc::UnboundedReceiver<AgentEvent> {

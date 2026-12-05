@@ -18,14 +18,13 @@ use bytes::Bytes;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use http::StatusCode;
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::dynamic_filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use twigo_cache::fake::Group;
-use twigo_core::testing::{self, audited};
+use twigo_core::testing::{self, audited, typed};
 use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
@@ -418,10 +417,6 @@ impl Deref for Typed {
     fn deref(&self) -> &Agent {
         &self.0
     }
-}
-
-fn typed<T: DeserializeOwned>(answered: Result<Value, IpcError>) -> Result<T, IpcError> {
-    answered.map(|read| serde_json::from_value(read).unwrap())
 }
 
 impl Typed {
@@ -1651,7 +1646,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     );
     cluster.gitops(CANARY);
     cluster.embedded(CANARY);
-    let agent = agent(&core, mine, 1);
+    let agent = core.agent(mine, 1);
 
     let mut answers = vec![serde_json::to_string(&agent.contexts(ContextsArgs {}).await).unwrap()];
     for (kind, namespace, name) in [
