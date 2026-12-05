@@ -1,4 +1,5 @@
 import type { KubeconfigNames, KubeconfigOffer } from "@twigo/protocol";
+import { listed } from "@twigo/utils";
 
 export interface OfferName {
   readonly name: string;
@@ -32,14 +33,6 @@ const REASON =
 const count = (n: number, noun: string) =>
   n === 1 ? `a ${noun}` : `${String(n)} ${noun}s`;
 
-/** `a, b and c`. */
-function joined(parts: readonly string[]): string {
-  const last = parts[parts.length - 1];
-  return parts.length < 2
-    ? (last ?? "")
-    : `${parts.slice(0, -1).join(", ")} and ${last ?? ""}`;
-}
-
 function nameLines(offer: KubeconfigOffer): OfferName[] {
   const names = [...new Set(SECTIONS.flatMap(({ section }) => offer[section]))];
   return names.map((name) => {
@@ -68,7 +61,7 @@ export function describeOffer(offer: KubeconfigOffer): OfferWords {
   );
   const all = nameLines(offer);
   return {
-    title: `${offer.terminal} in ${offer.context} added ${joined(came)} to its own kubeconfig.`,
+    title: `${offer.terminal} in ${offer.context} added ${listed(came)} to its own kubeconfig.`,
     names: all.slice(0, SHOWN),
     more:
       all.length > SHOWN ? `and ${String(all.length - SHOWN)} more` : undefined,

@@ -1,13 +1,12 @@
 import type { GrantHolds, Namespaces } from "@twigo/protocol";
+import { listed } from "@twigo/utils";
 import type { Ask } from "./service";
 
 function namespacesWords(namespaces: Namespaces): string {
   if (namespaces === "all") return "every namespace";
   const { only } = namespaces;
-  const last = only[only.length - 1];
-  if (last === undefined) return "no namespace";
-  if (only.length === 1) return `the namespace ${last}`;
-  return `the namespaces ${only.slice(0, -1).join(", ")} and ${last}`;
+  if (only.length === 0) return "no namespace";
+  return `the namespace${only.length === 1 ? "" : "s"} ${listed(only)}`;
 }
 
 export function grantLine(
