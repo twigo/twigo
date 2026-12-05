@@ -25,6 +25,8 @@ paths:
   It requires jiff `1`, so the lock holds jiff 0.2.46, which kube-core, k8s-openapi and Twigo use, and 1.1.0, which only rmcp requires (`cargo tree -i jiff@1.1.0`, 2026-12-04).
   rmcp's jiff stays inside it (`time.rs` of 3.12.1, whose functions are `pub(crate)`, is the one non-test use), so the two never meet, and `cargo deny` warns of the duplicate.
 - tokio-tungstenite moves only together with kube-client, which requires `0.30.0` in 5.2.0 for its WebSocket sessions, so the development host shares its tungstenite; axum 0.8.9 would bring a second one, so the host has none.
+- gtk, gdkwayland-sys and gdkx11-sys, which twigo-keyboard builds on Linux, move only together with Tauri's gtk: gtk-sys and gdk-sys link their C library once per graph (`links = "gtk-3"`, `"gdk-3"`).
+  With tauri 2.13, on gtk 0.19, and 0.18 beside it Cargo could not resolve the lock at all (2026-12-05).
 - zbus stays on the major that `tauri-plugin-opener` and `tauri-plugin-single-instance` require, or Linux builds two D-Bus stacks; Dependabot ignores its majors until they move.
 - `cargo deny --locked check` reads `deny.toml` (cargo-deny 0.22.2 in CI): an advisory is fixed by an update of the lock file, and one that no release fixes yet is ignored only with a reason and an `@todo`.
 - Every action is pinned to a commit with its tag in a trailing comment, which Dependabot keeps current; resolve a tag with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, dereferencing an annotated tag to its commit.
