@@ -21,18 +21,29 @@ const IDENTITY: [&str; 4] = [
 /// `fields` as JSONPath, each refused before it is parsed where it is longer
 /// or nests deeper than its bounds, as the parser recurses at each bracket
 /// and parenthesis, or says what would cost more than a walk of the object
-/// for each part of it ([`Shape`]).
+/// for each part of it ([`Shape`]); and all of them where more than one
+/// walks the object at each node, by a filter or a `..`.
 pub(super) fn parse(fields: &[String]) -> Result<Vec<JsonPath>, IpcError> {
     if fields.len() > FIELDS {
         return Err(invalid(format!("ask for at most {FIELDS} fields")));
     }
+    let mut walking = 0;
+    for field in fields {
+        if field.chars().count() > FIELD {
+            return Err(invalid(format!("a field is at most {FIELD} characters")));
+        }
+        let shape = Shape::of(field);
+        shape.bounded()?;
+        walking += usize::from(shape.filters + shape.descendants > 0);
+    }
+    if walking > 1 {
+        return Err(invalid(
+            "at most one field of a call holds a filter `[?…]` or a `..`",
+        ));
+    }
     fields
         .iter()
         .map(|field| {
-            if field.chars().count() > FIELD {
-                return Err(invalid(format!("a field is at most {FIELD} characters")));
-            }
-            Shape::of(field).bounded()?;
             JsonPath::parse(field)
                 .map_err(|error| invalid(format!("{field} is no JSONPath: {error}")))
         })
@@ -43,7 +54,9 @@ pub(super) fn parse(fields: &[String]) -> Result<Vec<JsonPath>, IpcError> {
 /// writes with a backslash. Within its bounds a field costs about a walk of
 /// the object for each of its parts: no comma joins selectors, so none yields
 /// a node twice; one `..` walks the object once; and one filter tests each
-/// node once, with queries from that node, as none starts from the root.
+/// node once, with queries of paths below that node, as none starts from the
+/// root and none is `@` alone, whose comparison reads each node's whole
+/// subtree at every node.
 #[derive(Default)]
 struct Shape {
     /// How deep its brackets and parentheses nest.
@@ -52,6 +65,8 @@ struct Shape {
     descendants: usize,
     /// Each `$` past the first character, a query of a filter from the root.
     roots: usize,
+    /// Each `@` that no segment follows, a query of the node itself.
+    alone: usize,
     commas: usize,
 }
 
@@ -78,6 +93,7 @@ impl Shape {
                 (None, '.') => dot = true,
                 (None, '?') => shape.filters += 1,
                 (None, '$') if at > 0 => shape.roots += 1,
+                (None, '@') if !field[at + 1..].starts_with(['.', '[']) => shape.alone += 1,
                 (None, ',') => shape.commas += 1,
                 (None, _) => {}
             }
@@ -94,6 +110,8 @@ impl Shape {
             "a field holds at most one `..`".to_owned()
         } else if self.roots > 0 {
             "a field's filter reads from `@`, never from `$`".to_owned()
+        } else if self.alone > 0 {
+            "a field's filter reads paths below `@`, such as `@.name`, never `@` alone".to_owned()
         } else if self.commas > 0 {
             "a field selects one thing in each bracket, with no comma: ask for each in a field of \
              its own"
@@ -325,8 +343,27 @@ mod tests {
             "$.a[?count($.b) > 0]",
             "$[*,*][*,*]",
             "$..[?match(@, 'a')]",
+            "$..[?@!=@||@!=@]",
+            "$.args[?@ == 'x']",
+            "$..[?value(@) == value(@.a)]",
+            "$[?length(@)>1]",
         ] {
             assert_eq!(one(field), refused, "{field}");
+        }
+    }
+
+    #[test]
+    fn one_field_of_a_call_at_most_walks_the_object_at_each_node() {
+        let refused = Err(twigo_ipc::ErrorCode::McpInvalidArgument);
+        let plain = vec!["$.spec.*.*[0]".to_owned(); FIELDS - 1];
+        for walking in ["$..[?@.a == @.a]", "$..name", "$.items[?@['a'][0]]"] {
+            let mut fields = plain.clone();
+            fields.push(walking.to_owned());
+            assert_eq!(parsed_on_a_worker_s_stack(fields), Ok(()), "{walking}");
+        }
+        for second in ["$.a[?@.b]", "$..b", "$.c['@'][?@.d]"] {
+            let fields = vec!["$..a".to_owned(), second.to_owned()];
+            assert_eq!(parsed_on_a_worker_s_stack(fields), refused, "{second}");
         }
     }
 }

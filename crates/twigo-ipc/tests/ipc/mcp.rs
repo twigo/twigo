@@ -80,8 +80,8 @@ fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
     );
     let said = fields["description"].as_str().unwrap().replace('\n', " ");
     for bound in [
-        "at most one filter, whose queries start at `@`",
-        "at most one `..`",
+        "at most one of them holds a filter or a `..`, one of each",
+        "never `@` alone",
         "no comma",
         &format!("at most {DEPTH} deep"),
     ] {
