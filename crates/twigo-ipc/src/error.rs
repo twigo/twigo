@@ -406,4 +406,7 @@ error_codes! {
     /// RBAC does not let the person's credential make the request of a
     /// draft's dry run.
     DraftForbidden = "draft.forbidden", Forbidden;
+    /// An edit names an agent's draft of another context or object than its
+    /// own.
+    DraftWrongTarget = "draft.wrong-target", InvalidInput;
 }

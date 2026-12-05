@@ -255,15 +255,6 @@ impl Script {
     }
 }
 
-/// Whether `request` is a dry run of a patch.
-fn dry_run_patch<B>(request: &Request<B>) -> bool {
-    request.method() == Method::PATCH
-        && request
-            .uri()
-            .query()
-            .is_some_and(|query| query.split('&').any(|pair| pair == "dryRun=All"))
-}
-
 const INDEX: &[u8] = include_bytes!("../../twigo-apply/tests/fixtures/openapi/index.json");
 const APPS: &[u8] = include_bytes!("../../twigo-apply/tests/fixtures/openapi/apis-apps-v1.json");
 const KWOK: &[u8] =
@@ -274,8 +265,9 @@ const LOG: &[u8] =
 /// The cache's fake as a cluster an agent reads: it serves the groups the
 /// agent's tests ask for, the OpenAPI documents of `apps` and `kwok.x-k8s.io`,
 /// one log for every container, as the kubelet writes it with timestamps,
-/// and a dry run of a patch, as a merge patch of what it holds, or as
-/// [`Cluster::refuse_dry_runs`] says. It answers no other write.
+/// and a patch, dry run or not, as a merge patch of what it holds, which it
+/// keeps as it was, or as [`Cluster::refuse_patches`] says. It answers no
+/// other write.
 pub struct Cluster {
     pub fake: Fake,
     pub stall: Arc<Stall>,
@@ -364,8 +356,8 @@ impl Cluster {
         *self.log.lock().expect("log lock") = log.into();
     }
 
-    /// Has every dry run from now on answer `code` with the Status `status`.
-    pub fn refuse_dry_runs(&self, code: StatusCode, status: Value) {
+    /// Has every patch from now on answer `code` with the Status `status`.
+    pub fn refuse_patches(&self, code: StatusCode, status: Value) {
         *self.refused.lock().expect("refused lock") = Some((code, status));
     }
 
@@ -409,7 +401,7 @@ impl Cluster {
                                 .push((tokio::time::Instant::now(), sent));
                             let refusal = refused.lock().expect("refused lock").clone();
                             let (code, body) = match refusal {
-                                _ if !dry_run_patch(&request) => {
+                                _ if request.method() != Method::PATCH => {
                                     (StatusCode::METHOD_NOT_ALLOWED, json!({}))
                                 }
                                 Some(refusal) => refusal,

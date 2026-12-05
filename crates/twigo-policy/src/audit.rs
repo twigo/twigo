@@ -75,6 +75,9 @@ pub(crate) enum Entry<'a> {
         target: &'a str,
         mode: Mode,
         friction: &'a Friction,
+        /// The agent's draft it applies, none for the person's own edit.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        proposed: Option<&'a Proposal>,
     },
     /// What became of a process's ask through the policy proxy: `once`,
     /// `lasting`, `denied`, `nobody` when no window could ask, or `withdrawn`.
@@ -316,6 +319,19 @@ pub struct McpCall<'a> {
     pub draft: Option<DraftId>,
 }
 
+/// The draft of an MCP client's that a command a person confirmed applies,
+/// as a `confirmed` line names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Proposal {
+    pub client: ClientId,
+    /// What the person named the client.
+    #[serde(serialize_with = "cut::<NAME, _>")]
+    pub label: String,
+    pub draft: DraftId,
+    /// Whether the person changed the draft's object before applying it.
+    pub changed: bool,
+}
+
 /// A kind, a namespace or an object an MCP client's call names, and what
 /// its `access` check asks of it.
 #[derive(Debug, Serialize)]
@@ -357,7 +373,8 @@ const WORD: usize = 64;
 /// a kind's, whose plural and group a custom resource's definition joins in
 /// such a name
 /// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go#L78-L81)),
-/// and a context's, which nothing bounds.
+/// and a context's, which nothing bounds; and of an MCP client's label in a
+/// `confirmed` line, which nothing bounds where the person names it.
 const NAME: usize = 253;
 
 /// The most characters an `mcp` line keeps of a namespace an agent sends,
@@ -374,8 +391,11 @@ fn bounded<const MOST: usize>(text: &str) -> Cow<'_, str> {
     Cow::Owned(text.chars().take(MOST - 1).chain(['…']).collect())
 }
 
-fn cut<const MOST: usize, S: Serializer>(text: &&str, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&bounded::<MOST>(text))
+fn cut<const MOST: usize, S: Serializer>(
+    text: &impl AsRef<str>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&bounded::<MOST>(text.as_ref()))
 }
 
 fn cut_some<const MOST: usize, S: Serializer>(
@@ -620,7 +640,8 @@ impl Audit {
     }
 
     /// A person confirmed `command` on `target` in `context`, whose mode was
-    /// `mode`, through `friction`: what it returns records how it ended.
+    /// `mode`, through `friction`, applying the agent's draft `proposed`
+    /// where it names one: what it returns records how it ended.
     pub fn confirmed(
         &self,
         context: &str,
@@ -628,6 +649,7 @@ impl Audit {
         target: &str,
         mode: Mode,
         friction: &Friction,
+        proposed: Option<&Proposal>,
     ) -> Confirmed {
         self.record(&Entry::Confirmed {
             context,
@@ -635,6 +657,7 @@ impl Audit {
             target,
             mode,
             friction,
+            proposed,
         });
         Confirmed {
             audit: self.clone(),
@@ -736,6 +759,7 @@ mod tests {
                 "configmaps/m in a",
                 Mode::ReadWrite,
                 &Friction::Confirm,
+                None,
             )
         };
         drop(confirmed());
@@ -763,6 +787,40 @@ mod tests {
                 line.to_owned(),
                 ended(r#""outcome":"done","message":"Deleted config map m""#),
             ]
+        );
+    }
+
+    #[test]
+    fn a_confirmed_line_names_the_agent_s_draft_it_applies_with_the_label_bounded() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("audit.jsonl");
+        let audit = Audit::open(&path);
+        let proposal = Proposal {
+            client: ClientId::mint(),
+            label: "a".repeat(300),
+            draft: DraftId::new([7; 16]),
+            changed: true,
+        };
+
+        drop(audit.confirmed(
+            "kind-a",
+            "apply",
+            "deployments/web in a",
+            Mode::ReadWrite,
+            &Friction::AtOnce,
+            Some(&proposal),
+        ));
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        let line: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!(
+            line["proposed"],
+            serde_json::json!({
+                "client": proposal.client.to_string(),
+                "label": format!("{}…", "a".repeat(NAME - 1)),
+                "draft": "07".repeat(16),
+                "changed": true,
+            })
         );
     }
 

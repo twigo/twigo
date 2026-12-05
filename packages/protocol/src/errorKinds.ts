@@ -168,4 +168,5 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "draft.test-failed": "conflict",
   "draft.invalid-patch": "invalidInput",
   "draft.forbidden": "forbidden",
+  "draft.wrong-target": "invalidInput",
 };

@@ -18,7 +18,8 @@ use twigo_policy::{
 };
 
 use super::{
-    Acts, Bus, ContextClients, Finished, OnContext, Planned, Previewed, Progress, Run, RunCx,
+    Acts, Bus, ContextClients, Finished, FromPreview, OnContext, Planned, Previewed, Progress, Run,
+    RunCx,
 };
 use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
@@ -507,7 +508,11 @@ async fn a_plan_stands_on_the_cluster_of_the_preview_or_the_undo_it_was_made_fro
     let mut cx = kit.bus.plan(&window);
     cx.take_preview(preview).unwrap();
     let mut planned_from = planned(Risk::Reviewed, &runs);
-    on_context(&mut planned_from).previewed = Some((object, started));
+    on_context(&mut planned_from).previewed = Some(FromPreview {
+        object,
+        started,
+        proposed: None,
+    });
     let from_preview = kit.bus.keep(cx, planned_from).unwrap();
 
     let action = kit.undos.started("kind-a");
@@ -1448,7 +1453,11 @@ fn plan_started(
     runs: &Runs,
 ) -> Result<twigo_ipc::Plan, IpcError> {
     let mut planned = planned(Risk::Reviewed, runs);
-    on_context(&mut planned).previewed = Some((object.clone(), started));
+    on_context(&mut planned).previewed = Some(FromPreview {
+        object: object.clone(),
+        started,
+        proposed: None,
+    });
     bus.keep(bus.plan(window), planned)
 }
 

@@ -17,8 +17,9 @@ use twigo_ipc::mcp::{
     OpenArgs, OpenResult, OpenView, VALUE,
 };
 use twigo_ipc::{
-    AgentEvent, ApplyConflict, ApplyStrategy, BlockReason, Draft, DraftId, DraftOpened, ErrorCode,
-    Gvr, IpcError, McpClientContext, Namespaces, OpenDraft, Opening,
+    AgentEvent, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Draft,
+    DraftId, DraftOpened, Environment, ErrorCode, Execute, Gvr, IpcError, McpClientContext,
+    Namespaces, OpenDraft, Opening, OperationEvent, Plan, PlanRequest, PreviewId,
 };
 use twigo_policy::{ClientId, Steward};
 
@@ -29,7 +30,7 @@ struct World {
     data: tempfile::TempDir,
     core: Started,
     windows: Windows,
-    _window: Arc<Window>,
+    window: Arc<Window>,
     heard: UnboundedReceiver<AgentEvent>,
     mine: ClientId,
 }
@@ -52,7 +53,7 @@ impl World {
             data,
             core,
             windows,
-            _window: window,
+            window,
             heard,
             mine,
         }
@@ -110,6 +111,75 @@ impl World {
     fn sent(&self) -> Vec<String> {
         self.cluster.sent()
     }
+
+    fn writable(&self) {
+        self.core
+            .policy()
+            .set_environment("kind-a", Some(Environment::Local))
+            .unwrap();
+    }
+
+    async fn opened(&self, id: DraftId) -> DraftOpened {
+        self.core.draft_open(OpenDraft { id }).await.unwrap()
+    }
+
+    async fn preview(&self, request: ApplyRequest) -> Result<ApplyPreviewed, IpcError> {
+        self.core.apply_preview(&self.window, request).await
+    }
+
+    async fn plan(&self, preview: PreviewId) -> Plan {
+        let request = PlanRequest::Apply {
+            space: "kind-a".to_owned(),
+            preview,
+        };
+        self.core.command_plan(&self.window, request).await.unwrap()
+    }
+
+    async fn run(&self, plan: &Plan) -> OperationEvent {
+        let (send, mut events) = unbounded_channel();
+        let execute = Execute {
+            plan: plan.id,
+            typed: None,
+        };
+        self.core
+            .command_execute(&self.window, execute, move |event| send.send(event).is_ok())
+            .await
+            .unwrap();
+        let ended = async {
+            loop {
+                match events.recv().await.unwrap() {
+                    OperationEvent::Running { .. } => {}
+                    ended => return ended,
+                }
+            }
+        };
+        tokio::time::timeout(WAIT, ended).await.unwrap()
+    }
+}
+
+fn applying(opened: &DraftOpened, edited: Value, draft: DraftId) -> ApplyRequest {
+    ApplyRequest {
+        space: opened.space.clone(),
+        opened: opened.opened.clone(),
+        edited,
+        force: false,
+        drop: Vec::new(),
+        draft: Some(draft),
+    }
+}
+
+fn ready(answer: Result<ApplyPreviewed, IpcError>) -> PreviewId {
+    match answer {
+        Ok(ApplyPreviewed::Ready { id, .. }) => id,
+        answer => panic!("{answer:?}"),
+    }
+}
+
+fn proposed(world: &World) -> Vec<Value> {
+    audited(world.data.path(), "confirmed")
+        .into_iter()
+        .map(|line| line["proposed"].clone())
+        .collect()
 }
 
 fn update(kind: &str, name: &str, patch: Value) -> DiffArgs {
@@ -154,6 +224,18 @@ fn replicas(count: u32) -> DiffArgs {
         "web",
         json!([{"op": "replace", "path": "/spec/replicas", "value": count}]),
     )
+}
+
+fn status(code: u16, reason: &str, causes: Value) -> Value {
+    json!({
+        "kind": "Status",
+        "apiVersion": "v1",
+        "status": "Failure",
+        "message": "the server's own words",
+        "reason": reason,
+        "details": {"causes": causes},
+        "code": code,
+    })
 }
 
 fn dry_runs(sent: &[String]) -> usize {
@@ -609,19 +691,8 @@ async fn a_change_that_would_show_a_masked_value_is_refused() {
 #[tokio::test]
 async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     let mut world = World::new(Namespaces::All).await;
-    let status = |code: u16, reason: &str, causes: Value| {
-        json!({
-            "kind": "Status",
-            "apiVersion": "v1",
-            "status": "Failure",
-            "message": "the server's own words",
-            "reason": reason,
-            "details": {"causes": causes},
-            "code": code,
-        })
-    };
 
-    world.cluster.refuse_dry_runs(
+    world.cluster.refuse_patches(
         StatusCode::CONFLICT,
         status(
             409,
@@ -643,7 +714,7 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     assert!(world.core.draft(draft).is_some());
     assert_eq!(ids(&world.told()), [("drafted", draft)]);
 
-    world.cluster.refuse_dry_runs(
+    world.cluster.refuse_patches(
         StatusCode::UNPROCESSABLE_ENTITY,
         status(
             422,
@@ -661,7 +732,7 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
         }
     );
 
-    world.cluster.refuse_dry_runs(
+    world.cluster.refuse_patches(
         StatusCode::UNPROCESSABLE_ENTITY,
         status(
             422,
@@ -678,14 +749,14 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
 
     world
         .cluster
-        .refuse_dry_runs(StatusCode::CONFLICT, status(409, "Conflict", json!([])));
+        .refuse_patches(StatusCode::CONFLICT, status(409, "Conflict", json!([])));
     let stale = world.diff(replicas(4)).await.unwrap_err();
     assert_eq!(stale.code, ErrorCode::ActionObjectChanged);
     assert!(!stale.message.contains("the server's own words"));
 
     world
         .cluster
-        .refuse_dry_runs(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
+        .refuse_patches(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
     let forbidden = world.diff(replicas(4)).await.unwrap_err();
     assert_eq!(forbidden.code, ErrorCode::DraftForbidden);
     assert!(!forbidden.message.contains("the server's own words"));
@@ -895,4 +966,132 @@ async fn a_page_opens_any_client_s_draft_in_its_context_s_space_the_same_until_i
     );
     world.core.end_draft(updated);
     assert_eq!(open(updated).await.unwrap_err().code, ErrorCode::DraftGone);
+}
+
+#[tokio::test]
+async fn a_draft_applied_as_the_agent_made_it_or_as_the_person_changed_it_names_it_and_ends() {
+    let mut world = World::new(Namespaces::All).await;
+    world.writable();
+    let untouched = world.draft(replicas(3)).await;
+    let opened = world.opened(untouched).await;
+    let text = serde_saphyr::to_string(&opened.edited).unwrap();
+    let through_yaml: Value = serde_saphyr::from_str(&text).unwrap();
+    world.told();
+
+    let preview = ready(
+        world
+            .preview(applying(&opened, through_yaml, untouched))
+            .await,
+    );
+    let ran = world.run(&world.plan(preview).await).await;
+
+    assert!(matches!(ran, OperationEvent::Done { .. }), "{ran:?}");
+    assert_eq!(ids(&world.told()), [("ended", untouched)]);
+    assert_eq!(world.core.draft(untouched), None);
+    let changed = world.draft(replicas(4)).await;
+    let opened = world.opened(changed).await;
+    let mut edited = opened.edited.clone();
+    edited["metadata"]["labels"] = json!({"by": "person"});
+    world.told();
+    let preview = ready(world.preview(applying(&opened, edited, changed)).await);
+    let ran = world.run(&world.plan(preview).await).await;
+    assert!(matches!(ran, OperationEvent::Done { .. }), "{ran:?}");
+    assert_eq!(ids(&world.told()), [("ended", changed)]);
+    let named = |draft: DraftId, changed: bool| {
+        json!({
+            "client": world.mine.to_string(),
+            "label": "mine",
+            "draft": draft.to_string(),
+            "changed": changed,
+        })
+    };
+    assert_eq!(
+        proposed(&world),
+        [named(untouched, false), named(changed, true)]
+    );
+    let sent = world.sent();
+    let applies: Vec<&String> = writes(&sent)
+        .into_iter()
+        .filter(|line| line.starts_with("PATCH "))
+        .collect();
+    assert_eq!(applies.len(), 2, "{sent:?}");
+}
+
+#[tokio::test]
+async fn a_draft_stays_when_its_plan_is_cancelled_or_its_run_fails() {
+    let mut world = World::new(Namespaces::All).await;
+    world.writable();
+    let id = world.draft(replicas(3)).await;
+    let opened = world.opened(id).await;
+    world.told();
+
+    let preview = ready(
+        world
+            .preview(applying(&opened, opened.edited.clone(), id))
+            .await,
+    );
+    let cancelled = world.plan(preview).await;
+    world.core.command_cancel(&world.window, cancelled.id);
+    let preview = ready(
+        world
+            .preview(applying(&opened, opened.edited.clone(), id))
+            .await,
+    );
+    let plan = world.plan(preview).await;
+    world.cluster.refuse_patches(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        status(422, "Invalid", json!([])),
+    );
+    let ran = world.run(&plan).await;
+
+    assert!(matches!(ran, OperationEvent::Failed { .. }), "{ran:?}");
+    assert_eq!(world.told(), []);
+    assert!(world.core.draft(id).is_some());
+    let ended: Vec<Value> = audited(world.data.path(), "ended")
+        .into_iter()
+        .map(|line| line["outcome"].clone())
+        .collect();
+    assert_eq!(ended, [json!("failed")]);
+    assert_eq!(proposed(&world)[0]["draft"], json!(id.to_string()));
+}
+
+#[tokio::test]
+async fn a_preview_of_a_draft_that_ended_or_is_of_another_context_or_object_is_refused() {
+    let world = World::new(Namespaces::All).await;
+    let update = world.draft(replicas(3)).await;
+    let create = world.draft(create(config_map("a", "settings"))).await;
+    let updated = world.opened(update).await;
+    let created = world.opened(create).await;
+    world.core.space_open("kind-b").await.unwrap();
+    let mut elsewhere = applying(&updated, updated.edited.clone(), update);
+    elsewhere.space = "kind-b".to_owned();
+    let mut other = applying(&updated, updated.edited.clone(), update);
+    other.opened.as_mut().unwrap().target.name = "api".to_owned();
+    let mut renamed = created.edited.clone();
+    renamed["metadata"]["name"] = json!("other");
+    let as_new = ApplyRequest {
+        opened: None,
+        ..applying(&updated, updated.edited.clone(), update)
+    };
+    let mut ended = applying(&created, created.edited.clone(), create);
+    ended.edited["data"]["k"] = json!("w");
+    world.sent();
+
+    let refused = [
+        world.preview(elsewhere).await,
+        world.preview(other).await,
+        world.preview(applying(&created, renamed, create)).await,
+        world.preview(as_new).await,
+    ];
+    world.core.end_draft(create);
+    let gone = world.preview(ended).await;
+
+    let codes: Vec<ErrorCode> = refused
+        .into_iter()
+        .map(|answer| answer.unwrap_err().code)
+        .collect();
+    assert_eq!(codes, [ErrorCode::DraftWrongTarget; 4]);
+    assert_eq!(gone.unwrap_err().code, ErrorCode::DraftGone);
+    let sent = world.sent();
+    assert_eq!(dry_runs(&sent), 0, "{sent:?}");
 }

@@ -62,14 +62,19 @@ pub(crate) async fn post(admin: &kube::Client, path: &str, body: &Value) -> Valu
         .unwrap()
 }
 
-async fn read(admin: &kube::Client, path: &str) -> Value {
+pub(crate) async fn read(admin: &kube::Client, path: &str) -> Value {
     admin
         .request(http::Request::get(path).body(Vec::new()).unwrap())
         .await
         .unwrap()
 }
 
-async fn merge_patch(admin: &kube::Client, path: &str, body: &Value, manager: &str) -> Value {
+pub(crate) async fn merge_patch(
+    admin: &kube::Client,
+    path: &str,
+    body: &Value,
+    manager: &str,
+) -> Value {
     admin
         .request(
             http::Request::patch(format!("{path}?fieldManager={manager}"))
@@ -118,7 +123,7 @@ fn view(object: &Value) -> Value {
     object
 }
 
-fn rv(object: &Value) -> String {
+pub(crate) fn rv(object: &Value) -> String {
     object["metadata"]["resourceVersion"]
         .as_str()
         .unwrap()
@@ -2410,7 +2415,7 @@ async fn merge_answer(
         .await
 }
 
-fn pod(name: &str, finalizer: Option<&str>) -> Value {
+pub(crate) fn pod(name: &str, finalizer: Option<&str>) -> Value {
     let mut object = json!({
         "apiVersion": "v1",
         "kind": "Pod",

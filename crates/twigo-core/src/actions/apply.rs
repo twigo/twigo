@@ -54,7 +54,7 @@ use twigo_apply::apply::{
 };
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
-    ErrorCode, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
+    DraftId, ErrorCode, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
 };
 use twigo_kinds::{Resource, is_segment};
 use twigo_kube::client::{Clients, Server};
@@ -62,15 +62,15 @@ use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;
 use twigo_kube::openapi;
 use twigo_policy::friction::Risk;
-use twigo_policy::{Actor, Attributes, Connection};
+use twigo_policy::{Actor, Attributes, Connection, Proposal};
 use twigo_redact::{
     Field, entries, for_view_as, holds_helm_release, is_mask, scrub, scrubbed, secret_values,
 };
 
 use super::dependents::{Deleted, dependents};
 use super::{ATTEMPTS, Found, Target, find, get, kind_words, lost, sentence, shell_line, write};
-use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, Previewed, RunCx};
-use crate::{Core, Window};
+use crate::bus::{self, Acts, Finished, FromPreview, OnContext, PlanCx, Planned, Previewed, RunCx};
+use crate::{Core, Window, drafts};
 
 /// What a preview prepared, sent by the plan of its id.
 pub(crate) struct Prepared {
@@ -84,6 +84,8 @@ pub(crate) struct Prepared {
     what: String,
     kubectl: String,
     step: Step,
+    /// The agent's draft the edit applies, which its keeper names.
+    proposed: Option<Proposal>,
 }
 
 impl Prepared {
@@ -750,9 +752,12 @@ pub(crate) async fn preview(
         edited,
         force,
         drop: dropped,
-        draft: _,
+        draft,
     } = request;
     let context = core.context(&space)?;
+    let proposed = draft
+        .map(|id| proposal(core, id, &context, opened.as_ref(), &edited))
+        .transpose()?;
     let object = previewed(&context, opened.as_ref(), &edited);
     let started = core.bus.start_preview(window, &object);
     let opened_target = opened
@@ -785,7 +790,10 @@ pub(crate) async fn preview(
             .resources(),
     };
 
-    let keep = |prepared: Prepared| core.bus.keep_preview(window, started, prepared);
+    let keep = |mut prepared: Prepared| {
+        prepared.proposed = proposed.clone();
+        core.bus.keep_preview(window, started, prepared)
+    };
     let preview = dry_run_edit(
         core,
         Previewing {
@@ -802,6 +810,45 @@ pub(crate) async fn preview(
     )
     .await?;
     Ok(preview.heard())
+}
+
+/// The origin of an edit that applies the agent's draft `id`, refused where
+/// the draft ended, or is of another context than `context` or of another
+/// object than the edit's: for an update its target, for a new object the
+/// manifest's kind, namespace and name. The person changed it where the
+/// object they send is not the draft's as values.
+fn proposal(
+    core: &Core,
+    id: DraftId,
+    context: &str,
+    opened: Option<&OpenedEdit>,
+    edited: &Value,
+) -> Result<Proposal, IpcError> {
+    let kept = core.draft(id).ok_or_else(drafts::gone)?;
+    let same = kept.draft.context == context
+        && match (&kept.opened, opened) {
+            (Some(drafted), Some(opened)) => drafted.target == opened.target,
+            (None, None) => named(&kept.edited) == named(edited),
+            _ => false,
+        };
+    if !same {
+        return Err(IpcError::new(
+            ErrorCode::DraftWrongTarget,
+            "the agent's draft this edit names is of another context or object than the edit",
+        ));
+    }
+    Ok(Proposal {
+        client: kept.client,
+        label: kept.draft.label,
+        draft: id,
+        changed: *edited != kept.edited,
+    })
+}
+
+/// A manifest's kind, namespace and name.
+fn named(manifest: &Value) -> [&Value; 3] {
+    let metadata = &manifest["metadata"];
+    [&manifest["kind"], &metadata["namespace"], &metadata["name"]]
 }
 
 /// Builds and dry-runs `previewing`'s edit with the clients `previewable`
@@ -1171,6 +1218,7 @@ async fn dry_run(
             secrets,
         })),
         target: (*target).clone(),
+        proposed: None,
     };
     let id = attempt.keep.map(|keep| keep(prepared)).transpose()?;
     let (live, result) = sides(
@@ -1366,6 +1414,7 @@ fn recreation(
         ),
         kubectl: format!("{delete} && {printf} | {create}"),
         step: Step::Recreate(Box::new(RecreateStep { uid, body })),
+        proposed: None,
     })
 }
 
@@ -1491,6 +1540,7 @@ fn answer_patch(
             comparable: attempt.comparable_to.clone(),
             secrets,
         })),
+        proposed: None,
     };
     let id = attempt.keep.map(|keep| keep(prepared)).transpose()?;
     Ok(Preview::Ready {
@@ -1520,9 +1570,14 @@ pub(crate) async fn apply(
         writes,
         step,
         object,
+        proposed,
         ..
     } = prepared;
-    let preview_of = (object, started);
+    let preview_of = FromPreview {
+        object,
+        started,
+        proposed,
+    };
     let place = target.place();
     Ok(match step {
         Step::Apply(step) => {
@@ -1558,7 +1613,7 @@ pub(crate) async fn apply(
                     context,
                     space: Some(space),
                     risk: Risk::Reviewed,
-                    previewed: Some(preview_of.clone()),
+                    previewed: Some(preview_of),
                     run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
                 })),
             }
@@ -1586,7 +1641,7 @@ pub(crate) async fn apply(
                     context,
                     space: Some(space),
                     risk: Risk::Reviewed,
-                    previewed: Some(preview_of.clone()),
+                    previewed: Some(preview_of),
                     run: bus::Run::Sends(Box::new(move |cx| Box::pin(run.run(cx)))),
                 })),
             }
@@ -1966,6 +2021,7 @@ impl Prepared {
                 secrets: Vec::new(),
             })),
             object,
+            proposed: None,
         }
     }
 }

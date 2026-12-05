@@ -1,6 +1,7 @@
 //! An agent's `diff` against a kind cluster with kwok: what the server's dry
 //! run answers, as the agent reads it, and what a refusal sends, by the API
-//! server's own count of the requests it served.
+//! server's own count of the requests it served; and the person's open,
+//! preview and apply of the draft, as the window sends them.
 //!
 //! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test live drafts:: -- --ignored
 
@@ -9,18 +10,21 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use twigo_core::testing::{self, typed};
-use twigo_core::{Started, Windows};
+use twigo_core::{Started, Window, Windows};
 use twigo_ipc::mcp::{DiffAction, DiffArgs, DiffOutcome, DiffResult, InvalidField};
-use twigo_ipc::{ApplyConflict, BlockReason, ErrorCode, IpcError, Namespaces};
+use twigo_ipc::{
+    ApplyConflict, ApplyPreviewed, ApplyRequest, BlockReason, DraftId, DraftOpened, ErrorCode,
+    Execute, IpcError, Namespaces, OpenDraft, OperationEvent, PlanRequest, PreviewId,
+};
 use twigo_policy::{ClientId, Steward};
 
-use crate::bus::apply::{deployment, deployments, post, settled};
-use crate::bus::{Cluster, core, eventually};
+use crate::bus::apply::{deployment, deployments, merge_patch, pod, post, read, rv, settled};
+use crate::bus::{Cluster, WAIT, core, eventually, run};
 
 struct Agent {
     core: Started,
-    _windows: Windows,
-    _dir: tempfile::TempDir,
+    windows: Windows,
+    dir: tempfile::TempDir,
     client: ClientId,
     context: String,
 }
@@ -37,11 +41,59 @@ impl Agent {
             .unwrap();
         Self {
             core,
-            _windows: windows,
-            _dir: dir,
+            windows,
+            dir,
             client,
             context: cluster.context.clone(),
         }
+    }
+
+    async fn draft(&self, args: DiffArgs) -> DraftId {
+        match self.diff(args).await.unwrap() {
+            DiffOutcome::Changed { draft, .. } => draft,
+            outcome => panic!("{outcome:?}"),
+        }
+    }
+
+    async fn opened(&self, id: DraftId) -> DraftOpened {
+        self.core.draft_open(OpenDraft { id }).await.unwrap()
+    }
+
+    async fn preview(&self, window: &Window, request: ApplyRequest) -> ApplyPreviewed {
+        self.core.apply_preview(window, request).await.unwrap()
+    }
+
+    async fn planned(&self, window: &Window, preview: PreviewId) -> twigo_ipc::Plan {
+        let request = PlanRequest::Apply {
+            space: self.context.clone(),
+            preview,
+        };
+        self.core.command_plan(window, request).await.unwrap()
+    }
+
+    async fn applied(&self, window: &Window, preview: PreviewId) {
+        let plan = self.planned(window, preview).await;
+        let events = run(&self.core, window, &plan, None).await.unwrap();
+        assert!(
+            matches!(events.last(), Some(OperationEvent::Done { .. })),
+            "{events:?}"
+        );
+    }
+
+    fn proposed(&self) -> Vec<Value> {
+        testing::audited(self.dir.path(), "confirmed")
+            .into_iter()
+            .map(|line| line["proposed"].clone())
+            .collect()
+    }
+
+    fn named(&self, draft: DraftId, changed: bool) -> Value {
+        json!({
+            "client": self.client.to_string(),
+            "label": "agent",
+            "draft": draft.to_string(),
+            "changed": changed,
+        })
     }
 
     async fn diff(&self, args: DiffArgs) -> Result<DiffOutcome, IpcError> {
@@ -74,6 +126,38 @@ impl Agent {
             name: Some(name.to_owned()),
             patch: serde_json::from_value(patch).unwrap(),
         }
+    }
+}
+
+fn applying(opened: &DraftOpened, edited: Value, draft: DraftId) -> ApplyRequest {
+    ApplyRequest {
+        space: opened.space.clone(),
+        opened: opened.opened.clone(),
+        edited,
+        force: false,
+        drop: Vec::new(),
+        draft: Some(draft),
+    }
+}
+
+fn through_yaml(object: &Value) -> Value {
+    serde_saphyr::from_str(&serde_saphyr::to_string(object).unwrap()).unwrap()
+}
+
+fn ready(answer: ApplyPreviewed) -> PreviewId {
+    match answer {
+        ApplyPreviewed::Ready { id, .. } => id,
+        answer => panic!("{answer:?}"),
+    }
+}
+
+fn recreate(answer: ApplyPreviewed) -> PreviewId {
+    match answer {
+        ApplyPreviewed::Immutable {
+            recreate: Some(recreate),
+            ..
+        } => recreate,
+        answer => panic!("{answer:?}"),
     }
 }
 
@@ -370,5 +454,175 @@ async fn a_refused_diff_sends_the_server_no_dry_run_and_outside_the_grant_nothin
     let after = pod_templates(&cluster.admin).await;
     assert_eq!(more(&after, &before, "GET"), 1, "{before:?} {after:?}");
     assert_eq!(dry_runs(&after, &before), 0, "{before:?} {after:?}");
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn the_person_applies_an_agent_s_draft_as_the_window_sends_it_and_the_draft_ends() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("drafts-applied").await;
+    let agent = Agent::new(&cluster, Namespaces::All).await;
+    let window = agent.windows.open("main");
+    let path = format!("{}/web", deployments(&namespace));
+    post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
+    settled(&cluster.admin, &path).await;
+    let draft = agent
+        .draft(agent.update(
+            "deployments",
+            &namespace,
+            "web",
+            json!([{"op": "replace", "path": "/spec/replicas", "value": 3}]),
+        ))
+        .await;
+
+    let opened = agent.opened(draft).await;
+    let edited = through_yaml(&opened.edited);
+    let preview = ready(
+        agent
+            .preview(&window, applying(&opened, edited, draft))
+            .await,
+    );
+    agent.applied(&window, preview).await;
+
+    assert_eq!(opened.space, cluster.context);
+    assert_eq!(read(&cluster.admin, &path).await["spec"]["replicas"], 3);
+    assert_eq!(agent.core.draft(draft), None);
+    assert_eq!(agent.proposed(), [agent.named(draft, false)]);
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_draft_another_writer_overtook_answers_stale_and_keep_mine_applies_it_over_theirs() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("drafts-stale").await;
+    let agent = Agent::new(&cluster, Namespaces::All).await;
+    let window = agent.windows.open("main");
+    let path = format!("{}/web", deployments(&namespace));
+    post(&cluster.admin, &deployments(&namespace), &deployment("web")).await;
+    settled(&cluster.admin, &path).await;
+    let draft = agent
+        .draft(agent.update(
+            "deployments",
+            &namespace,
+            "web",
+            json!([{"op": "replace", "path": "/spec/replicas", "value": 3}]),
+        ))
+        .await;
+    merge_patch(
+        &cluster.admin,
+        &path,
+        &json!({"metadata": {"labels": {"other": "writer"}}}),
+        "other",
+    )
+    .await;
+    let current = read(&cluster.admin, &path).await;
+
+    let opened = agent.opened(draft).await;
+    let stale = agent
+        .preview(&window, applying(&opened, opened.edited.clone(), draft))
+        .await;
+    let mut keep = applying(&opened, opened.edited.clone(), draft);
+    keep.opened.as_mut().unwrap().lock = rv(&current);
+    let preview = ready(agent.preview(&window, keep).await);
+    agent.applied(&window, preview).await;
+
+    assert!(
+        matches!(stale, ApplyPreviewed::Stale { keepable: true, .. }),
+        "{stale:?}"
+    );
+    let after = read(&cluster.admin, &path).await;
+    assert_eq!(after["spec"]["replicas"], 3);
+    assert_eq!(after["metadata"]["labels"]["other"], "writer");
+    assert_eq!(agent.core.draft(draft), None);
+    assert_eq!(agent.proposed(), [agent.named(draft, false)]);
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn the_recreate_of_a_draft_names_it_and_ends_it_once_done_and_a_stopped_one_leaves_it() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("drafts-recreate").await;
+    let agent = Agent::new(&cluster, Namespaces::All).await;
+    let window = agent.windows.open("main");
+    let pods = format!("/api/v1/namespaces/{namespace}/pods");
+    let finalizer = "twigo.test/hold";
+    post(&cluster.admin, &pods, &pod("solo", None)).await;
+    post(&cluster.admin, &pods, &pod("held", Some(finalizer))).await;
+    settled(&cluster.admin, &format!("{pods}/solo")).await;
+    settled(&cluster.admin, &format!("{pods}/held")).await;
+    let label = json!([{"op": "add", "path": "/metadata/labels", "value": {"tier": "web"}}]);
+    let solo = agent
+        .draft(agent.update("pods", &namespace, "solo", label.clone()))
+        .await;
+    let held = agent
+        .draft(agent.update("pods", &namespace, "held", label))
+        .await;
+    let commanded = |opened: &DraftOpened| {
+        let mut edited = opened.edited.clone();
+        edited["spec"]["containers"][0]["command"] = json!(["sh"]);
+        edited
+    };
+
+    let opened = agent.opened(solo).await;
+    let preview = recreate(
+        agent
+            .preview(&window, applying(&opened, commanded(&opened), solo))
+            .await,
+    );
+    agent.applied(&window, preview).await;
+    let opened = agent.opened(held).await;
+    let preview = recreate(
+        agent
+            .preview(&window, applying(&opened, commanded(&opened), held))
+            .await,
+    );
+    let plan = agent.planned(&window, preview).await;
+    let (send, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let execute = Execute {
+        plan: plan.id,
+        typed: None,
+    };
+    agent
+        .core
+        .command_execute(&window, execute, move |event| send.send(event).is_ok())
+        .await
+        .unwrap();
+    let stopped = tokio::time::timeout(WAIT, async {
+        loop {
+            match events.recv().await.unwrap() {
+                OperationEvent::Running { text } if text.starts_with("Waiting") => {
+                    agent.core.command_cancel(&window, plan.id);
+                }
+                OperationEvent::Running { .. } => {}
+                ended => return ended,
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    let recreated = read(&cluster.admin, &format!("{pods}/solo")).await;
+    assert_eq!(recreated["spec"]["containers"][0]["command"], json!(["sh"]));
+    assert_eq!(recreated["metadata"]["labels"]["tier"], "web");
+    assert_eq!(agent.core.draft(solo), None);
+    assert!(
+        matches!(stopped, OperationEvent::Stopped { .. }),
+        "{stopped:?}"
+    );
+    assert!(agent.core.draft(held).is_some());
+    assert_eq!(
+        agent.proposed(),
+        [agent.named(solo, true), agent.named(held, true)]
+    );
+    merge_patch(
+        &cluster.admin,
+        &format!("{pods}/held"),
+        &json!({"metadata": {"finalizers": null}}),
+        "other",
+    )
+    .await;
     cluster.delete(&namespace).await;
 }
