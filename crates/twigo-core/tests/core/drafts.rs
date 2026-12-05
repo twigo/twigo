@@ -1252,6 +1252,41 @@ async fn a_draft_stays_when_its_plan_is_cancelled_or_its_run_fails() {
 }
 
 #[tokio::test]
+async fn a_refused_preview_of_an_ended_draft_leaves_no_older_plan_of_it_to_run() {
+    let world = World::new(Namespaces::All).await;
+    world.writable();
+    let draft = world.draft(replicas(3)).await;
+    let opened = world.opened(draft).await;
+    let preview = ready(
+        world
+            .preview(applying(&opened, opened.edited.clone(), draft))
+            .await,
+    );
+    let plan = world.plan(preview).await;
+    world.core.end_draft(draft);
+
+    let gone = world
+        .preview(applying(&opened, opened.edited.clone(), draft))
+        .await;
+    let run = world
+        .core
+        .command_execute(
+            &world.window,
+            Execute {
+                plan: plan.id,
+                typed: None,
+            },
+            |_| true,
+        )
+        .await;
+
+    assert_eq!(gone.unwrap_err().code, ErrorCode::DraftGone);
+    assert_eq!(run.unwrap_err().code, ErrorCode::BusNotWaiting);
+    assert_eq!(writes(&world.sent()), Vec::<&String>::new());
+    assert_eq!(proposed(&world), Vec::<Value>::new());
+}
+
+#[tokio::test]
 async fn a_preview_of_a_draft_that_ended_or_is_of_another_context_or_object_is_refused() {
     let world = World::new(Namespaces::All).await;
     let update = world.draft(replicas(3)).await;

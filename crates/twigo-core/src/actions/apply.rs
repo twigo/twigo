@@ -772,11 +772,11 @@ pub(crate) async fn preview(
         draft,
     } = request;
     let context = core.context(&space)?;
+    let object = previewed(&context, opened.as_ref(), &edited);
+    let started = core.bus.start_preview(window, &object);
     let proposed = draft
         .map(|id| proposal(core, id, &context, opened.as_ref(), &edited))
         .transpose()?;
-    let object = previewed(&context, opened.as_ref(), &edited);
-    let started = core.bus.start_preview(window, &object);
     let opened_target = opened
         .as_ref()
         .map(|opened| Target::in_ref(context.clone(), opened.target.clone()))
