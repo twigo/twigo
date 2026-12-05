@@ -33,9 +33,10 @@ pub const FIELD: usize = 512;
 /// at most one field of a call a filter or a `..`, which the core checks with
 /// this bound.
 pub const DEPTH: usize = 8;
-/// The most characters of a filter, `logs`' `filter` and `open_in_twigo`'s
-/// `text`, which a regex between slashes makes.
-pub const FILTER: usize = 512;
+/// The most characters of a filter: `logs`' `filter`, whose regex's parse
+/// costs time for each, the case folding of a large class most, and
+/// `open_in_twigo`'s `text`, a substring in the same dialect.
+pub const FILTER: usize = 128;
 /// The most characters of `open_in_twigo`'s label selector, which the
 /// window matches against each row of its table.
 pub const SELECTOR: usize = 512;
@@ -337,7 +338,8 @@ pub struct LogsArgs {
     /// every line when not given.
     #[serde(default)]
     pub level: Option<LevelFilter>,
-    /// Only the lines that match, in the syntax of a logs tab's filter.
+    /// Only the lines that match, in the syntax of a logs tab's filter, a
+    /// regex's word boundary written `(?-u:\b)`.
     #[serde(default)]
     #[schemars(length(max = FILTER))]
     pub filter: Option<String>,

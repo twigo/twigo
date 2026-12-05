@@ -32,7 +32,7 @@ use index::{Entry, Group, GroupKey, Tracked};
 use layout::Layout;
 use metrics::Metrics;
 
-pub use filter::TextFilter;
+pub use filter::{DfaFilter, TextFilter};
 pub use labels::Selector;
 pub use layout::{Shape, Spec};
 

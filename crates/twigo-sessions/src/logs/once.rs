@@ -12,7 +12,8 @@
 //!   cri-client v1.37.0); a body that reaches the bytes asked for was cut, and its last line, which
 //!   the cut may have left in pieces, is dropped;
 //! - the bytes of all containers share `BYTES`, 1 MiB, each container taking an equal share;
-//! - the newest `limit` entries of those the level and the filter keep.
+//! - the newest `limit` entries of those the level and the filter keep, which the caller builds,
+//!   so a filter from outside Twigo is a DFA whose search costs the same at each byte.
 //!
 //! [`ReadLogs`]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/cri-client/pkg/logs/logs.go#L316-L333
 //! [`write`]: https://github.com/kubernetes/kubernetes/blob/v1.37.0/staging/src/k8s.io/cri-client/pkg/logs/logs.go#L238-L281
@@ -28,6 +29,7 @@ use twigo_cache::decode::Decode;
 use twigo_cache::meta::MetaDecoder;
 use twigo_cache::object::{Object, ObjectDecoder};
 use twigo_cache::request::{self, Collection, Format, Selectors, field_value};
+use twigo_cache::view::DfaFilter;
 use twigo_ipc::{ErrorCode, IpcError, Level, LevelFilter, LogTarget, LogView};
 use twigo_kinds::{PODS, Reach, Scope};
 use twigo_kube::client::Clients;
@@ -60,7 +62,6 @@ const PARALLEL: usize = 8;
 
 const PAGE: u32 = 500;
 
-#[derive(Debug, Clone)]
 pub struct Once {
     /// A pod, or a workload of the kinds a logs tab follows. Its `space` is the caller's: the
     /// clients already reach a context.
@@ -71,8 +72,8 @@ pub struct Once {
     pub previous: bool,
     pub since: Option<Since>,
     pub level: LevelFilter,
-    /// In the list filter's syntax, as a logs tab's view takes it.
-    pub filter: Option<String>,
+    /// The lines' filter, in the list filter's dialect, as a logs tab's view takes it.
+    pub filter: Option<DfaFilter>,
     /// How many of the newest entries to keep, 1 to [`MAX_LIMIT`].
     pub limit: usize,
 }
@@ -152,7 +153,9 @@ struct Judged {
 /// The bodies a read fetched, whose lines [`Fetched::read`] judges.
 pub struct Fetched {
     bodies: Vec<Body>,
+    /// The level's, as a logs view judges it.
     spec: Spec,
+    filter: Option<DfaFilter>,
     limit: usize,
     /// The lines asked of each container.
     tail_lines: Option<i64>,
@@ -194,7 +197,7 @@ pub async fn read_once(clients: &Clients, ask: Once) -> Result<Fetched, IpcError
     let judges = level != LevelFilter::All || filter.is_some();
     let spec = Spec::new(&LogView {
         level,
-        filter,
+        filter: None,
         search: None,
         range: None,
     })?;
@@ -253,6 +256,7 @@ pub async fn read_once(clients: &Clients, ask: Once) -> Result<Fetched, IpcError
     Ok(Fetched {
         bodies,
         spec,
+        filter,
         limit,
         tail_lines: asks.tail_lines,
         pods: pods.iter().map(|pod| pod.meta.name.to_string()).collect(),
@@ -272,7 +276,7 @@ impl Fetched {
         let mut entries = Vec::new();
         let (mut lines, mut bytes) = (false, false);
         for body in self.bodies {
-            let judged = judge(body, &self.spec, self.tail_lines)?;
+            let judged = judge(body, &self.spec, self.filter.as_ref(), self.tail_lines)?;
             entries.extend(judged.entries);
             lines |= judged.lines;
             bytes |= judged.bytes;
@@ -468,9 +472,14 @@ async fn fetch(
     })
 }
 
-/// The entries of `body` that `spec` keeps, and whether it held more lines than `tail_lines` or was
-/// cut at its bytes.
-fn judge(body: Body, spec: &Spec, tail_lines: Option<i64>) -> Result<Judged, IpcError> {
+/// The entries of `body` that `spec`'s level and `filter` keep, and whether it held more lines than
+/// `tail_lines` or was cut at its bytes.
+fn judge(
+    body: Body,
+    spec: &Spec,
+    filter: Option<&DfaFilter>,
+    tail_lines: Option<i64>,
+) -> Result<Judged, IpcError> {
     let bytes = &body.bytes;
     let whole = match bytes.iter().rposition(|byte| *byte == b'\n') {
         Some(end) if body.cut => &bytes[..=end],
@@ -489,7 +498,9 @@ fn judge(body: Body, spec: &Spec, tail_lines: Option<i64>) -> Result<Judged, Ipc
             return Err(IpcError::new(ErrorCode::LogsStreamFailed, parsed.text));
         };
         let level = level(&parsed.text);
-        if spec.passes(level, &parsed.text) {
+        if spec.passes(level, &parsed.text)
+            && filter.is_none_or(|filter| filter.keeps(&parsed.text))
+        {
             entries.push(Entry {
                 at: jiff::Timestamp::from_nanosecond(i128::from(at))
                     .expect("an i64's nanoseconds are a time"),
@@ -736,7 +747,7 @@ mod tests {
             &fake,
             Once {
                 level: LevelFilter::Warn,
-                filter: Some("!healthz".to_owned()),
+                filter: DfaFilter::build("!healthz").unwrap(),
                 ..Once::new(deployment())
             },
         )
@@ -766,7 +777,7 @@ mod tests {
         let read = read(
             &fake,
             Once {
-                filter: Some("error".to_owned()),
+                filter: DfaFilter::build("error").unwrap(),
                 limit: 2,
                 ..Once::new(deployment())
             },
@@ -1033,13 +1044,6 @@ mod tests {
                     ..Once::new(pod("web-1-a"))
                 },
                 ErrorCode::InternalRequest,
-            ),
-            (
-                Once {
-                    filter: Some("/web-[/".to_owned()),
-                    ..Once::new(pod("web-1-a"))
-                },
-                ErrorCode::FilterInvalidRegex,
             ),
         ] {
             assert_eq!(read(&fake, ask).await.unwrap_err().code, code);

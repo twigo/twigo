@@ -5,6 +5,10 @@
 //! the list an error.
 
 use regex::{Regex, RegexBuilder};
+use regex_automata::Input;
+use regex_automata::dfa::{Automaton, StartKind, dense};
+use regex_automata::nfa::thompson;
+use regex_automata::util::syntax;
 use twigo_ipc::{ErrorCode, IpcError};
 
 use crate::table::Cell;
@@ -22,6 +26,20 @@ const WORD: usize = 16 << 10;
 
 /// The most bytes of the lazy DFA's cache that one search holds.
 const DFA: usize = 512 << 10;
+
+/// The most bytes of the NFA a [`DfaFilter`]'s DFA is built from. With
+/// [`DETERMINIZE`] and [`DENSE`] it bounds the time of a build (ARCHITECTURE
+/// 6.6).
+const NFA: usize = 128 << 10;
+
+/// The most bytes the determinizer holds besides the DFA as it builds one.
+const DETERMINIZE: usize = 256 << 10;
+
+/// The most bytes of a [`DfaFilter`]'s DFA.
+const DENSE: usize = 1 << 20;
+
+/// What a refusal past one of the three bounds suggests.
+const NARROWER: &str = "; a narrower pattern, or ASCII's classes such as (?-u:\\w), builds smaller";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextFilter {
@@ -98,6 +116,85 @@ impl TextFilter {
         });
         hit != self.negated
     }
+}
+
+/// The text filter's dialect, with its regex a dense DFA built whole before
+/// it searches, for a text from outside Twigo, such as an agent's: its search
+/// costs the same at each byte whatever the pattern, and what a pattern costs
+/// is its build, which [`NFA`], [`DETERMINIZE`] and [`DENSE`] bound.
+pub struct DfaFilter {
+    matcher: Dense,
+    negated: bool,
+}
+
+enum Dense {
+    /// In ASCII lower case.
+    Substring(String),
+    Dfa(Box<dense::DFA<Vec<u32>>>),
+}
+
+impl DfaFilter {
+    /// None for text that keeps every line: empty, or a bare `!`.
+    pub fn build(text: &str) -> Result<Option<Self>, IpcError> {
+        let (negated, read) = read(text);
+        let matcher = match read {
+            Read::Regex(pattern) => Dense::Dfa(Box::new(dfa(pattern)?)),
+            Read::Substring(substring) => Dense::Substring(substring.to_ascii_lowercase()),
+            Read::Every => return Ok(None),
+        };
+        Ok(Some(Self { matcher, negated }))
+    }
+
+    /// Whether a line that reads as `text` passes.
+    pub fn keeps(&self, text: &str) -> bool {
+        let hit = match &self.matcher {
+            Dense::Substring(needle) => contains(text, needle),
+            Dense::Dfa(dfa) => dfa
+                .try_search_fwd(&Input::new(text).earliest(true))
+                .expect("a DFA with no quit byte searches any text unanchored")
+                .is_some(),
+        };
+        hit != self.negated
+    }
+}
+
+/// `pattern`'s DFA, case-insensitive and unanchored; refused where it does
+/// not parse, holds a Unicode word boundary, which no DFA has, or builds past
+/// a bound.
+fn dfa(pattern: &str) -> Result<dense::DFA<Vec<u32>>, IpcError> {
+    let refused = |said: String| {
+        IpcError::new(
+            ErrorCode::FilterInvalidRegex,
+            format!("the filter /{pattern}/ {said}"),
+        )
+    };
+    let hir = syntax::parse_with(pattern, &syntax::Config::new().case_insensitive(true))
+        .map_err(|error| refused(format!("is no regex: {error}")))?;
+    if hir.properties().look_set().contains_word_unicode() {
+        return Err(refused(
+            "holds a Unicode \\b, which a DFA cannot search; (?-u:\\b) is ASCII's".to_owned(),
+        ));
+    }
+    let nfa = thompson::Compiler::new()
+        .configure(
+            thompson::Config::new()
+                .nfa_size_limit(Some(NFA))
+                .which_captures(thompson::WhichCaptures::None),
+        )
+        .build_from_hir(&hir)
+        .map_err(|error| match error.size_limit() {
+            Some(_) => refused(format!("builds an NFA past {} KiB{NARROWER}", NFA >> 10)),
+            None => refused(format!("is no regex: {error}")),
+        })?;
+    dense::Builder::new()
+        .configure(
+            dense::Config::new()
+                .start_kind(StartKind::Unanchored)
+                .determinize_size_limit(Some(DETERMINIZE))
+                .dfa_size_limit(Some(DENSE)),
+        )
+        .build_from_nfa(&nfa)
+        .map_err(|error| refused(format!("builds past a bound: {error}{NARROWER}")))
 }
 
 /// What a filter's text says before anything compiles.
@@ -274,6 +371,91 @@ mod tests {
             .map(|case| case.name.as_str())
             .collect();
         assert_eq!(wrong, Vec::<&str>::new());
+    }
+
+    fn dfa(text: &str) -> Result<Option<DfaFilter>, IpcError> {
+        DfaFilter::build(text)
+    }
+
+    #[test]
+    fn a_dfa_filter_keeps_each_text_the_window_s_filter_keeps() {
+        let cases: Cases = serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/text-cases.json"
+        ))
+        .unwrap();
+        let wrong: Vec<(&str, &str)> = cases
+            .cases
+            .iter()
+            .flat_map(|case| {
+                cases
+                    .rows
+                    .iter()
+                    .flat_map(|row| &row.texts)
+                    .map(move |text| (case, text))
+            })
+            .filter(|(case, text)| {
+                let window = TextFilter::parse(&case.text)
+                    .map(|filter| filter.is_none_or(|filter| filter.keeps([text])))
+                    .map_err(|error| error.code);
+                let line = dfa(&case.text)
+                    .map(|filter| filter.is_none_or(|filter| filter.keeps(text)))
+                    .map_err(|error| error.code);
+                window != line
+            })
+            .map(|(case, text)| (case.name.as_str(), text.as_str()))
+            .collect();
+        assert_eq!(wrong, Vec::<(&str, &str)>::new());
+    }
+
+    #[test]
+    fn a_dfa_filter_refuses_a_unicode_word_boundary_and_names_ascii_s() {
+        for text in [
+            r"/\bslow\b/",
+            r"/\b(?-i:[\x00-\x7f]*){142}[\x{E000}-\x{F8FF}]/",
+            r"/(?-i:[a-z0-9.:\/-]*[a-m][a-z0-9.:\/-]{8}[\x{E000}-\x{F8FF}]|\b(?:[\x00-\x7f]?){102}[\x{E000}-\x{F8FF}])/",
+        ] {
+            let refused = dfa(text).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::FilterInvalidRegex, "{text}");
+            assert!(refused.message.contains(r"(?-u:\b)"), "{text}");
+        }
+        let ascii = dfa(r"/(?-u:\b)SLOW(?-u:\b)/").unwrap().unwrap();
+        assert!(ascii.keeps("level=warn slow query"));
+        assert!(!ascii.keeps("level=warn slowly"));
+    }
+
+    #[test]
+    fn a_dfa_filter_past_a_bound_of_its_build_is_refused() {
+        for text in [
+            "/^[a-z]{1000}/",
+            "/(?:a?){400}#/",
+            r"/(?-i:[!#%')+\-/13579;=?ACEGIKMOQSUWY\[\]_acegikmoqsuwy{}]?){60}\w/",
+            r"/(?-i:[\x00-\x7f]?){1817}[\x{E000}-\x{F8FF}]/",
+            r"/(?-i:[a-z0-9.:\/-]*[a-m][a-z0-9.:\/-]{8}[\x{E000}-\x{F8FF}]|(?:[\x00-\x7f]?){1809}[\x{E000}-\x{F8FF}])/",
+        ] {
+            let refused = dfa(text).err().map(|error| error.code);
+            assert_eq!(refused, Some(ErrorCode::FilterInvalidRegex), "{text}");
+        }
+        for (text, kept, dropped) in [
+            (
+                r"/\w+@\w+\.\w+/",
+                "from ops@example.com",
+                "from ops at example",
+            ),
+            (
+                r"/(?-i:[\x00-\x7f]?){300}[\x{E000}-\x{F8FF}]/",
+                "level=info \u{E000}",
+                "level=info",
+            ),
+            (
+                r"/(?-i:[a-z0-9.:\/-]*[a-m][a-z0-9.:\/-]{8}[\x{E000}-\x{F8FF}])/",
+                "web:a12345678\u{E001}",
+                "web:A12345678\u{E001}",
+            ),
+        ] {
+            let filter = dfa(text).unwrap().unwrap();
+            assert!(filter.keeps(kept), "{text} keeps {kept}");
+            assert!(!filter.keeps(dropped), "{text} drops {dropped}");
+        }
     }
 
     #[test]

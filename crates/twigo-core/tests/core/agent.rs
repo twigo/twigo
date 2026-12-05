@@ -1665,6 +1665,61 @@ async fn logs_are_read_once_where_the_grant_reads_logs() {
 }
 
 #[tokio::test]
+async fn a_logs_filter_that_does_not_build_sends_nothing_and_one_that_builds_keeps_its_lines() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), true)
+        .unwrap();
+    cluster.fake.put(
+        "",
+        "pods",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": "p", "namespace": "a", "uid": "p-uid"},
+            "spec": {"containers": [{"name": "app"}]},
+            "status": {"containerStatuses": [{"name": "app", "state": {"running": {}}}]},
+        }),
+    );
+    let agent = core.agent(mine, 1);
+    let filtered = |filter: &str| LogsArgs {
+        filter: Some(filter.to_owned()),
+        ..logs("pods", "p", None)
+    };
+    cluster.sent();
+
+    for filter in [
+        r"/\bslow\b/",
+        r"/(?-i:[\x00-\x7f]?){1817}[\x{E000}-\x{F8FF}]/",
+        "/slow-(/",
+    ] {
+        let refused = agent.logs(filtered(filter)).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::FilterInvalidRegex, "{filter}");
+    }
+    assert_eq!(cluster.sent(), Vec::<String>::new());
+
+    for (filter, kept) in [
+        (r"/(?-u:\b)SLOW$/", vec!["level=warn slow"]),
+        ("!/slow/", vec!["started"]),
+        ("START", vec!["started"]),
+    ] {
+        let read = agent.logs(filtered(filter)).await.unwrap();
+        let texts: Vec<&str> = read
+            .entries
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .collect();
+        assert_eq!(texts, kept, "{filter}");
+    }
+}
+
+#[tokio::test]
 async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     const CANARY: &str = "c4n4ry-73a9e1f2b8d";
     let copy = json!({"spec": {"containers": [{"name": "app", "env": [{"name": "PASSWORD", "value": CANARY}]}]}});

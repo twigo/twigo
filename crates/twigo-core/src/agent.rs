@@ -28,7 +28,7 @@ use twigo_cache::object::{Object, ObjectDecoder};
 use twigo_cache::once;
 use twigo_cache::request::{self, Collection, Format, Selectors, field_value};
 use twigo_cache::table::{Cell, Column, TableDecoder};
-use twigo_cache::view::{Selector, TextFilter};
+use twigo_cache::view::{DfaFilter, Selector, TextFilter};
 use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
@@ -840,6 +840,10 @@ impl Agent {
             }
             (Some(_), Some(_)) => return Err(invalid("give sinceSeconds or sinceTime, not both")),
         };
+        let filter = match args.filter.clone() {
+            Some(text) => self.job(move || DfaFilter::build(&text)).await?,
+            None => None,
+        };
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
             .resource;
@@ -858,7 +862,7 @@ impl Agent {
             previous: args.previous,
             since,
             level: args.level.unwrap_or(LevelFilter::All),
-            filter: args.filter.clone(),
+            filter,
             limit,
         };
         let fetched = logs::read_once(&reach.clients, ask).await?;
@@ -1227,8 +1231,8 @@ fn invalid(message: impl Into<String>) -> IpcError {
     IpcError::new(ErrorCode::McpInvalidArgument, message)
 }
 
-/// Refuses a filter longer than [`FILTER`], as its regex's parser allocates
-/// for each character before the regex's size limit refuses it.
+/// Refuses a filter longer than [`FILTER`], as its regex's parse costs time
+/// for each character before any bound of its build refuses it.
 fn filter(text: Option<&str>) -> Result<(), IpcError> {
     match text {
         Some(text) if text.chars().count() > FILTER => {
