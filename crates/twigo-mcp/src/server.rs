@@ -207,7 +207,7 @@ impl ServerHandler for Handler {
             biased;
             called = called => called,
             () = context.ct.cancelled() => {
-                return Err(McpError::internal_error("the agent cancelled this call", None));
+                return Err(McpError::internal_error("this call was cancelled", None));
             }
         };
         match called {
