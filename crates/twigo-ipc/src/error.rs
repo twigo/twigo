@@ -409,4 +409,7 @@ error_codes! {
     /// An edit names an agent's draft of another context or object than its
     /// own.
     DraftWrongTarget = "draft.wrong-target", InvalidInput;
+    /// A draft that creates an object that exists, which a draft of an
+    /// update changes.
+    DraftExists = "draft.exists", Conflict;
 }

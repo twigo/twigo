@@ -55,6 +55,7 @@ fn said(error: &IpcError) -> String {
         | ErrorCode::DraftTestFailed
         | ErrorCode::DraftInvalidPatch
         | ErrorCode::DraftForbidden
+        | ErrorCode::DraftExists
         | ErrorCode::ActionObjectChanged
         | ErrorCode::ApplyNoObject
         | ErrorCode::ApplyNoNamespace

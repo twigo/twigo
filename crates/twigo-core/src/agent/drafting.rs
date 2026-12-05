@@ -111,7 +111,19 @@ impl Agent {
             },
             async |target| {
                 resolved = Some(target.clone());
-                drafting(clients, target).await
+                let clients = drafting(clients, target).await?;
+                if args.action == DiffAction::Create
+                    && let Found::Object(_) = actions::find_text(&clients, &target.path).await?
+                {
+                    return Err(IpcError::new(
+                        ErrorCode::DraftExists,
+                        format!(
+                            "{} exists: propose an `update` of it, a JSON Patch on it as `get` shows it",
+                            what(&edited)
+                        ),
+                    ));
+                }
+                Ok(clients)
             },
         )
         .await;

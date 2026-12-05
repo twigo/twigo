@@ -376,21 +376,30 @@ async fn a_failure_of_the_cluster_says_its_code_and_none_of_the_cluster_s_words(
 #[tokio::test]
 async fn a_diff_twigo_refuses_says_twigo_s_words() {
     let world = World::new().await;
+    world.pod();
     let client = world.client("mine", Namespaces::All);
     let agent = world.connect(&client.to_string()).await;
-    let secret =
-        json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s", "namespace": "a"}});
+    let manifest = |kind: &str, name: &str| json!({"apiVersion": "v1", "kind": kind, "metadata": {"name": name, "namespace": "a"}});
 
-    let refused = call(
-        &agent,
-        "diff",
-        json!({"context": "kind-a", "action": "create", "manifest": secret}),
-    )
-    .await;
+    for (manifest, refused_as, words_name) in [
+        (manifest("Secret", "s"), "draft.secret", "Secret"),
+        (
+            manifest("Pod", "web-6d8f9c7b5-x2k4p"),
+            "draft.exists",
+            "`update`",
+        ),
+    ] {
+        let refused = call(
+            &agent,
+            "diff",
+            json!({"context": "kind-a", "action": "create", "manifest": manifest}),
+        )
+        .await;
 
-    let (code, words) = refusal(&refused);
-    assert_eq!(code, "draft.secret");
-    assert!(words.contains("Secret"), "{words}");
+        let (code, words) = refusal(&refused);
+        assert_eq!(code, refused_as);
+        assert!(words.contains(words_name), "{words}");
+    }
 }
 
 #[tokio::test]

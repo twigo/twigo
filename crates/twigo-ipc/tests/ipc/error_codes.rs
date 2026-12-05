@@ -250,6 +250,7 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (DraftInvalidPatch, "draft.invalid-patch", InvalidInput),
     (DraftForbidden, "draft.forbidden", Forbidden),
     (DraftWrongTarget, "draft.wrong-target", InvalidInput),
+    (DraftExists, "draft.exists", Conflict),
 ];
 
 #[test]

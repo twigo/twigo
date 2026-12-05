@@ -574,6 +574,15 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
         json!([{"op": "remove", "path": "/spec/replicas"}]),
     );
     elsewhere.context = "kind-b".to_owned();
+    let existing = json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "a"}});
+    world.cluster.refuse_patches(
+        StatusCode::CONFLICT,
+        status(
+            409,
+            "Conflict",
+            json!([{"reason": "FieldManagerConflict", "message": "conflict with \"helm\"", "field": ".data.release"}]),
+        ),
+    );
     world.sent();
 
     for (args, code) in [
@@ -583,6 +592,8 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
         ),
         (create(secret), ErrorCode::DraftSecret),
         (create(release.clone()), ErrorCode::DraftSecret),
+        (create(config_map("a", "web.v1")), ErrorCode::DraftExists),
+        (create(existing), ErrorCode::DraftExists),
         (
             update(
                 "configmaps",
