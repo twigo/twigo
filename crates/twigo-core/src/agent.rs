@@ -8,6 +8,7 @@ mod kinds;
 mod releases;
 mod scan;
 mod schema;
+mod secrets;
 mod work;
 
 use std::borrow::Cow;
@@ -488,55 +489,17 @@ impl Agent {
             selectors: &selectors,
             limit,
         };
-        let (columns, rows, cut) = if secrets(&resource) {
-            let mut decoder = ObjectDecoder::new();
-            let (objects, cut) = self.items(&listing, Format::Object, &mut decoder).await?;
-            let rows: Vec<_> = objects
-                .into_iter()
-                .map(|object| (object.meta, object.cells, Some(object.json)))
-                .collect();
-            (decoder.columns().cloned(), rows, cut)
-        } else {
-            let mut decoder = TableDecoder::new(&resource.name());
-            let (rows, cut) = self.items(&listing, Format::Table, &mut decoder).await?;
-            let rows = rows
-                .into_iter()
-                .map(|row| (row.meta, row.cells, None))
-                .collect();
-            (Decode::columns(&decoder).cloned(), rows, cut)
-        };
-        let (header, kind) = (reach.header, resource.name());
+        let (header, kind) = (reach.header.clone(), resource.name());
+        if secrets(&resource) {
+            return self.listed_secrets(&listing, header, kind, noted).await;
+        }
+        let mut decoder = TableDecoder::new(&resource.name());
+        let (rows, cut) = self.items(&listing, Format::Table, &mut decoder).await?;
+        let columns = Decode::columns(&decoder).cloned();
         let narrow_with = narrowing(resource.namespaced);
         self.work(noted, move |masked| {
             let columns = columns.unwrap_or_else(|| Arc::from([]));
-            let shown: Vec<usize> = (0..columns.len())
-                .filter(|&index| &*columns[index].format != "name")
-                .collect();
-            let mut masks = Vec::new();
-            let mut listed = Vec::with_capacity(rows.len());
-            for (meta, cells, json) in rows {
-                let object = match json {
-                    Some(json) => {
-                        let shown = twigo_redact::for_agent(parsed(json.get())?);
-                        masks.push(twigo_redact::masks(&shown));
-                        Some(object_of(shown))
-                    }
-                    None => None,
-                };
-                listed.push(ListRow {
-                    namespace: meta.namespace.as_deref().map(str::to_owned),
-                    name: meta.name.to_string(),
-                    cells: shown
-                        .iter()
-                        .map(|&index| {
-                            cells
-                                .get(index)
-                                .map_or(Value::Null, |cell| value(cell, &meta))
-                        })
-                        .collect(),
-                    object,
-                });
-            }
+            let shown = shown(&columns);
             let frame = ListResult {
                 header,
                 kind,
@@ -547,53 +510,70 @@ impl Agent {
                 rows: Vec::new(),
                 truncated: cut.then(|| limited(limit, narrow_with)),
             };
+            let rows = rows.iter().map(|row| row_of(&row.meta, &row.cells, &shown));
             let narrow_with = [narrow_with, &["limit"]].concat();
-            let listed = cap::first(masked, frame, "rows", listed, &narrow_with)?;
-            *masked += masks.iter().take(items(&listed, "rows")).sum::<usize>();
-            Ok(listed)
+            cap::first(masked, frame, "rows", rows, &narrow_with)
         })
         .await
     }
 
     /// The first `listing.limit` items of its scopes, one after another, read
-    /// in `format`; and whether items were left unread: once the limit is
-    /// met, the scopes left are asked for one item each, [`PROBES`] at once,
-    /// until one in their order holds any. A probe only counts what its page
-    /// holds, with a decoder of its own.
+    /// in `format`; and whether items were left unread.
     async fn items<D: Decode + Default>(
         &self,
         listing: &Listing<'_>,
         format: Format,
         decoder: &mut D,
     ) -> Result<(Vec<D::Item>, bool), IpcError> {
-        let scoped = listing
+        let mut scoped = self.weighed(listing, format)?.into_iter();
+        let mut items = Vec::new();
+        for (path, clients) in scoped.by_ref() {
+            let collection = Collection {
+                path: &path,
+                format,
+                selectors: listing.selectors,
+            };
+            let left = listing.limit - items.len();
+            let paged = once::paged(&clients, &collection, decoder, left).await?;
+            items.extend(paged.items);
+            if items.len() == listing.limit {
+                let cut = paged.cut || self.hold_any::<D>(scoped, listing, format).await?;
+                return Ok((items, cut));
+            }
+        }
+        Ok((items, false))
+    }
+
+    /// Each scope of `listing` with the clients that list it in `format`,
+    /// weighed against the grant and its first page's request formed before
+    /// any is sent.
+    fn weighed<'r>(
+        &self,
+        listing: &Listing<'r>,
+        format: Format,
+    ) -> Result<Vec<(String, Cow<'r, Clients>)>, IpcError> {
+        listing
             .scopes
             .iter()
             .map(|scope| {
                 let (reach, resource) = (listing.reach, listing.resource);
                 self.scoped(reach, resource, scope, format, listing.selectors)
             })
-            .collect::<Result<Vec<_>, IpcError>>()?;
+            .collect()
+    }
+
+    /// Whether any of the scopes `left` past a list's limit holds an item:
+    /// each asked for one, [`PROBES`] at once, until one in their order holds
+    /// any. A probe only counts what its page holds, with a decoder of its
+    /// own.
+    async fn hold_any<D: Decode + Default>(
+        &self,
+        left: impl Iterator<Item = (String, Cow<'_, Clients>)>,
+        listing: &Listing<'_>,
+        format: Format,
+    ) -> Result<bool, IpcError> {
         let selectors = listing.selectors;
-        let mut scoped = scoped.into_iter();
-        let mut items = Vec::new();
-        for (path, clients) in scoped.by_ref() {
-            let collection = Collection {
-                path: &path,
-                format,
-                selectors,
-            };
-            let left = listing.limit - items.len();
-            let paged = once::paged(&clients, &collection, decoder, left).await?;
-            items.extend(paged.items);
-            if items.len() == listing.limit {
-                if paged.cut {
-                    return Ok((items, true));
-                }
-                break;
-            }
-        }
-        let probes: Vec<_> = scoped
+        let probes: Vec<_> = left
             .map(|(path, clients)| async move {
                 let collection = Collection {
                     path: &path,
@@ -607,10 +587,10 @@ impl Agent {
         let mut probes = futures::stream::iter(probes).buffered(PROBES);
         while let Some(holds) = probes.next().await {
             if holds? {
-                return Ok((items, true));
+                return Ok(true);
             }
         }
-        Ok((items, false))
+        Ok(false)
     }
 
     async fn got(&self, args: &GetArgs, noted: &mut Noted) -> Result<Value, IpcError> {
@@ -1536,14 +1516,6 @@ fn regarding(event: &Value) -> Regarding {
     }
 }
 
-/// A result's part as the JSON object it serializes as.
-fn object_of(value: impl Serialize) -> Map<String, Value> {
-    match serde_json::to_value(value) {
-        Ok(Value::Object(object)) => object,
-        _ => unreachable!("a struct serializes as an object"),
-    }
-}
-
 /// The arguments that narrow a read of a kind.
 fn narrowing(namespaced: bool) -> &'static [&'static str] {
     if namespaced {
@@ -1559,6 +1531,31 @@ fn limited(limit: usize, narrow_with: &[&str]) -> Truncated {
         returned: limit as u32,
         narrow_with: narrow_with.iter().map(|&name| name.to_owned()).collect(),
         cap: None,
+    }
+}
+
+/// Which of `columns` a list shows: all but the name, which each row says.
+fn shown(columns: &[Column]) -> Vec<usize> {
+    (0..columns.len())
+        .filter(|&index| &*columns[index].format != "name")
+        .collect()
+}
+
+/// A list's row of the object of `meta`, with its cells of the columns
+/// `shown`.
+fn row_of(meta: &Meta, cells: &[Cell], shown: &[usize]) -> ListRow {
+    ListRow {
+        namespace: meta.namespace.as_deref().map(str::to_owned),
+        name: meta.name.to_string(),
+        cells: shown
+            .iter()
+            .map(|&index| {
+                cells
+                    .get(index)
+                    .map_or(Value::Null, |cell| value(cell, meta))
+            })
+            .collect(),
+        object: None,
     }
 }
 

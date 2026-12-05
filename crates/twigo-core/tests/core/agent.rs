@@ -3330,6 +3330,7 @@ async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
         }),
     );
     let agent = agent(&core, mine, 1);
+    cluster.sent();
 
     let listed = agent
         .list(ListArgs {
@@ -3342,14 +3343,42 @@ async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
     let kept = listed.rows.len();
     assert!(size <= CAP && 0 < kept && kept < 400, "{size} {kept}");
     assert_eq!(listed.rows[0].name, long(0));
+    let narrow_with = ["namespaces", "labelSelector", "fieldSelector", "limit"].map(str::to_owned);
     assert_eq!(
         listed.truncated,
         Some(Truncated {
             returned: kept as u32,
-            narrow_with: ["namespaces", "labelSelector", "fieldSelector", "limit"]
-                .map(str::to_owned)
-                .to_vec(),
+            narrow_with: narrow_with.to_vec(),
             cap: Some(CAP as u32),
+        })
+    );
+    let asked: usize = cluster
+        .sent()
+        .iter()
+        .filter(|request| request.starts_with("/api/v1/secrets?"))
+        .map(|request| {
+            let limit = request.split("limit=").nth(1).unwrap();
+            limit.split('&').next().unwrap().parse::<usize>().unwrap()
+        })
+        .sum();
+    assert!(
+        kept < asked && asked < kept + 50,
+        "{asked} asked for {kept} kept"
+    );
+    let few = agent
+        .list(ListArgs {
+            limit: Some(3),
+            ..list("kind-a", "secrets", &[])
+        })
+        .await
+        .unwrap();
+    assert_eq!(few.rows.len(), 3);
+    assert_eq!(
+        few.truncated,
+        Some(Truncated {
+            returned: 3,
+            narrow_with: narrow_with[..3].to_vec(),
+            cap: None,
         })
     );
     let fat = agent
@@ -3377,6 +3406,7 @@ async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
         outcomes,
         [
             json!(["list", "answered", kept, 2 * kept, null]),
+            json!(["list", "answered", 3, 6, null]),
             json!(["get", "failed", null, null, "mcp.too-large"]),
         ]
     );

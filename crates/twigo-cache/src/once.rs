@@ -7,7 +7,7 @@
 //!
 //! [`paged`] reads a collection once in pages with clients it is given, with no hub and no watch,
 //! [`paged_in`] decodes each page as a job of a caller's [`Jobs`], and [`named`] reads one object
-//! of a collection by name that way.
+//! of a collection by name that way, and [`page_in`] one page of a collection.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -127,10 +127,34 @@ async fn pages<P: Pages>(
 ) -> Result<Paged<P::Item>, IpcError> {
     let clock: upstream::Clock = Arc::new(Timestamp::now);
     let read = upstream::pages(clients, &clock, collection, pages, most).await;
-    read.map_err(|unread| match unread {
+    read.map_err(unread)
+}
+
+/// A page of at most `limit` items of a collection from `token`, read once
+/// with `clients` and decoded by `decoder` as a job of `jobs`, for a caller
+/// that decides after each page whether to read the next.
+pub async fn page_in<D: Decode + Default>(
+    clients: &Clients,
+    collection: &Collection<'_>,
+    decoder: &mut D,
+    limit: u32,
+    token: Option<&str>,
+    jobs: &impl Jobs,
+) -> Result<Page<D::Item>, IpcError> {
+    let clock: upstream::Clock = Arc::new(Timestamp::now);
+    let (body, received) = upstream::page(clients, &clock, collection, limit, token)
+        .await
+        .map_err(unread)?;
+    let page = InJobs { decoder, jobs }.page(body, received).await;
+    page.map_err(|error| upstream::undecodable(&error))
+}
+
+/// A read's failure as [`twigo_kube::errors::request`] says it.
+fn unread(unread: Unread) -> IpcError {
+    match unread {
         Unread::Request(error) => twigo_kube::errors::request(&error),
         Unread::Undecodable(error) => upstream::undecodable(&error),
-    })
+    }
 }
 
 /// The object named `name` of the collection at `path`, read once in `format` with `clients` as a

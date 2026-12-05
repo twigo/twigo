@@ -977,11 +977,7 @@ pub(crate) async fn pages<P: Pages>(
     loop {
         let left = most.saturating_sub(items.len()).max(1);
         let limit = u32::try_from(left).unwrap_or(LIMIT).min(LIMIT);
-        let request = request::list(collection, limit, token.as_deref())
-            .map_err(|error| Unread::Request(kube::Error::HttpError(error)))?;
-        let (body, received) = fetch(clients, request, clock)
-            .await
-            .map_err(Unread::Request)?;
+        let (body, received) = page(clients, clock, collection, limit, token.as_deref()).await?;
         let page = pages
             .page(body, received)
             .await
@@ -998,6 +994,23 @@ pub(crate) async fn pages<P: Pages>(
             None => return Ok(Paged { items, cut: false }),
         }
     }
+}
+
+/// A page of at most `limit` items of a collection from `token`, as
+/// [`pages`] reads each: its body, its gzip undone, and when its response
+/// started.
+pub(crate) async fn page(
+    clients: &Clients,
+    clock: &Clock,
+    collection: &Collection<'_>,
+    limit: u32,
+    token: Option<&str>,
+) -> Result<(Bytes, Timestamp), Unread> {
+    let request = request::list(collection, limit, token)
+        .map_err(|error| Unread::Request(kube::Error::HttpError(error)))?;
+    fetch(clients, request, clock)
+        .await
+        .map_err(Unread::Request)
 }
 
 pub(crate) fn undecodable(error: &DecodeError) -> IpcError {

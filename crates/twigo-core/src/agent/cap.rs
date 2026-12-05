@@ -53,7 +53,7 @@ pub(super) fn first<I: Serialize>(
 ) -> Result<Value, IpcError> {
     let mut fit = Fit::first(frame, field, narrow_with);
     for item in items {
-        if !fit.holds(measured(item)) {
+        if !fit.holds(measured(json(item))) {
             break;
         }
     }
@@ -70,7 +70,7 @@ pub(super) fn newest(
 ) -> Result<Value, IpcError> {
     let mut fit = Fit::new(frame, "entries", Cut::Bounds);
     for entry in entries.rev() {
-        if !fit.holds(measured(entry)) {
+        if !fit.holds(measured(json(entry))) {
             break;
         }
     }
@@ -118,11 +118,18 @@ pub(super) struct Measured {
 }
 
 /// `item` masked and measured.
-pub(super) fn measured(item: impl Serialize) -> Measured {
-    let mut item = json(item);
+pub(super) fn measured(mut item: Value) -> Measured {
     let masks = scan::mask(&mut item);
     let size = size(&item, CAP).unwrap_or(CAP + 1);
     Measured { item, masks, size }
+}
+
+impl Measured {
+    /// It, counting also the masks its item held before the cap's.
+    pub(super) fn counting(mut self, masks: usize) -> Self {
+        self.masks += masks;
+        self
+    }
 }
 
 /// A list result filled from the end it keeps, each item masked and
@@ -174,6 +181,16 @@ impl Fit {
         };
         fit.cut_at = fit.cut_holds().then_some(0);
         fit
+    }
+
+    /// Says in the frame's `truncated` what a read's limit cut, once the read
+    /// knows: none until then, the least it can say, which the items taken
+    /// were weighed with.
+    pub(super) fn limited(&mut self, truncated: Option<Truncated>) {
+        let mut truncated = json(truncated);
+        self.framing += scan::mask(&mut truncated);
+        self.frame["truncated"] = truncated;
+        self.whole = size(&self.frame, usize::MAX).expect("a size without a bound");
     }
 
     /// Takes the next item from the end the result keeps; false once no
@@ -345,7 +362,7 @@ mod tests {
                         Cut::Bounds => Box::new(items.iter().rev()),
                     };
                     for item in walk {
-                        if !fit.holds(measured(item)) {
+                        if !fit.holds(measured(item.clone())) {
                             break;
                         }
                     }

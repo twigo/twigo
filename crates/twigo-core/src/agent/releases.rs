@@ -177,12 +177,16 @@ impl Agent {
         let unread = row.clone();
         let read = self
             .revision(reach, &namespace, &secret, move |stored| {
-                Ok(cap::measured(row(twigo_helm::summary(stored).as_ref())))
+                Ok(cap::measured(cap::json(row(
+                    twigo_helm::summary(stored).as_ref()
+                ))))
             })
             .await?;
         match read {
             Ok(measured) => Ok(measured),
-            Err(error) => Ok(self.run(move || cap::measured(unread(Err(&error)))).await),
+            Err(error) => Ok(self
+                .run(move || cap::measured(cap::json(unread(Err(&error)))))
+                .await),
         }
     }
 
