@@ -2842,6 +2842,48 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
 }
 
 #[tokio::test]
+async fn a_table_s_text_from_an_agent_is_a_substring_and_a_regex_opens_nothing() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let window = windows.open("main");
+    let (send, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    core.follow_agents(&window, move |event| send.send(event).is_ok());
+    let mut opens = || {
+        std::iter::from_fn(|| heard.try_recv().ok())
+            .filter(|event| matches!(event, AgentEvent::Open { .. }))
+            .count()
+    };
+    let agent = core.agent(mine, 1);
+    let table = |text: &str| OpenArgs {
+        view: OpenView::List,
+        namespace: None,
+        name: None,
+        text: Some(text.to_owned()),
+        ..open_pod()
+    };
+    cluster.sent();
+
+    for text in ["/web-\\d/", "!/web/", " /web/ "] {
+        let refused = agent.open(table(text)).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument, "{text}");
+    }
+    assert_eq!(cluster.sent(), Vec::<String>::new());
+    assert_eq!(opens(), 0);
+
+    for text in ["/web", "web/", "!web"] {
+        assert!(agent.open(table(text)).await.unwrap().opened, "{text}");
+    }
+    assert_eq!(opens(), 3);
+}
+
+#[tokio::test]
 async fn a_check_of_helm_releases_asks_about_the_secrets_they_are_read_from() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

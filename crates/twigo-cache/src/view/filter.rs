@@ -47,20 +47,11 @@ impl PartialEq for Matcher {
 }
 
 impl TextFilter {
-    /// None for text that keeps every row: empty, or a bare `!`. Only
-    /// ASCII whitespace around it is trimmed, space, tab, line feed, form
-    /// feed and carriage return, as the webview's `parseText` trims it.
+    /// None for text that keeps every row: empty, or a bare `!`.
     pub fn parse(text: &str) -> Result<Option<Self>, IpcError> {
-        let text = text.trim_ascii();
-        let (negated, rest) = match text.strip_prefix('!') {
-            Some(rest) => (true, rest),
-            None => (false, text),
-        };
-        let matcher = match rest
-            .strip_prefix('/')
-            .and_then(|inner| inner.strip_suffix('/'))
-        {
-            Some(pattern) => {
+        let (negated, read) = read(text);
+        let matcher = match read {
+            Read::Regex(pattern) => {
                 let word = word_unicode(pattern);
                 let size = if word { WORD } else { SIZE };
                 Matcher::Regex(
@@ -87,10 +78,16 @@ impl TextFilter {
                         })?,
                 )
             }
-            None if rest.is_empty() => return Ok(None),
-            None => Matcher::Substring(rest.to_ascii_lowercase()),
+            Read::Substring(substring) => Matcher::Substring(substring.to_ascii_lowercase()),
+            Read::Every => return Ok(None),
         };
         Ok(Some(Self { matcher, negated }))
+    }
+
+    /// Whether `text` is a regex, `/…/` or `!/…/`, read without compiling
+    /// it.
+    pub fn is_regex(text: &str) -> bool {
+        matches!(read(text).1, Read::Regex(_))
     }
 
     /// Whether a row whose shown cells read as `texts` passes.
@@ -101,6 +98,34 @@ impl TextFilter {
         });
         hit != self.negated
     }
+}
+
+/// What a filter's text says before anything compiles.
+enum Read<'a> {
+    /// Empty, or a bare `!`: every row passes.
+    Every,
+    Substring(&'a str),
+    Regex(&'a str),
+}
+
+/// Whether `!` negates `text`, and what the rest says. Only ASCII
+/// whitespace around it is trimmed, space, tab, line feed, form feed and
+/// carriage return, as the webview's `parseText` trims it.
+fn read(text: &str) -> (bool, Read<'_>) {
+    let text = text.trim_ascii();
+    let (negated, rest) = match text.strip_prefix('!') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let read = match rest
+        .strip_prefix('/')
+        .and_then(|inner| inner.strip_suffix('/'))
+    {
+        Some(pattern) => Read::Regex(pattern),
+        None if rest.is_empty() => Read::Every,
+        None => Read::Substring(rest),
+    };
+    (negated, read)
 }
 
 /// Whether `pattern` holds a Unicode word boundary; one that does not

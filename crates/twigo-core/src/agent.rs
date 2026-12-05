@@ -28,7 +28,7 @@ use twigo_cache::object::{Object, ObjectDecoder};
 use twigo_cache::once;
 use twigo_cache::request::{self, Collection, Format, Selectors, field_value};
 use twigo_cache::table::{Cell, Column, TableDecoder};
-use twigo_cache::view::Selector;
+use twigo_cache::view::{Selector, TextFilter};
 use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
@@ -789,6 +789,11 @@ impl Agent {
             )));
         }
         filter(args.text.as_deref())?;
+        if args.text.as_deref().is_some_and(TextFilter::is_regex) {
+            return Err(invalid(
+                "a table's text is a substring, never a regex `/…/`",
+            ));
+        }
         selector(args.label_selector.as_deref())?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?

@@ -81,6 +81,11 @@ fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
             &SELECTOR.into(),
         )
     );
+    let text = open["properties"]["text"]["description"]
+        .as_str()
+        .unwrap()
+        .replace('\n', " ");
+    assert!(text.contains("never a regex"), "{text}");
     let selector = open["properties"]["labelSelector"]["description"]
         .as_str()
         .unwrap()

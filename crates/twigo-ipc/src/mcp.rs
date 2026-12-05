@@ -543,7 +543,8 @@ pub struct OpenArgs {
     #[serde(default)]
     #[schemars(length(max = NAMESPACES))]
     pub namespaces: BTreeSet<String>,
-    /// A table's rows that hold this text.
+    /// A table's rows that hold this text, in any case; a substring, never a
+    /// regex between slashes.
     #[serde(default)]
     #[schemars(length(max = FILTER))]
     pub text: Option<String>,
