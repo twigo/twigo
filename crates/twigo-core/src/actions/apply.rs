@@ -64,7 +64,7 @@ use twigo_kube::discovery::Discovery;
 use twigo_kube::errors;
 use twigo_kube::openapi;
 use twigo_policy::friction::Risk;
-use twigo_policy::{Actor, Attributes, Connection, Proposal};
+use twigo_policy::{Actor, Attributes, ClusterDigest, Connection, Proposal};
 use twigo_redact::{
     Field, entries, for_view_as, holds_helm_release, is_mask, scrub, scrubbed, secret_values,
 };
@@ -75,7 +75,8 @@ use super::{
     sentence, shell_line, write,
 };
 use crate::bus::{self, Acts, Finished, FromPreview, OnContext, PlanCx, Planned, Previewed, RunCx};
-use crate::{Core, Window, drafts};
+use crate::drafts::{self, Kept};
+use crate::{Core, Window};
 
 /// What a preview prepared, sent by the plan of its id.
 pub(crate) struct Prepared {
@@ -774,9 +775,6 @@ pub(crate) async fn preview(
     let context = core.context(&space)?;
     let object = previewed(&context, opened.as_ref(), &edited);
     let started = core.bus.start_preview(window, &object);
-    let proposed = draft
-        .map(|id| proposal(core, id, &context, opened.as_ref(), &edited))
-        .transpose()?;
     let opened_target = opened
         .as_ref()
         .map(|opened| Target::in_ref(context.clone(), opened.target.clone()))
@@ -785,6 +783,19 @@ pub(crate) async fn preview(
         .clients(&context)
         .await
         .map_err(|error| IpcError::from(&error))?;
+    let reaches = clients.cluster().digest();
+    let proposed = draft
+        .map(|id| {
+            proposal(
+                core.draft(id),
+                id,
+                &context,
+                reaches,
+                opened.as_ref(),
+                &edited,
+            )
+        })
+        .transpose()?;
     let mut follower = core.followed(&context).await.follow();
     let followed = loop {
         match follower.next().await {
@@ -830,19 +841,22 @@ pub(crate) async fn preview(
     Ok(preview.heard())
 }
 
-/// The origin of an edit that applies the agent's draft `id`, refused where
-/// the draft ended, or is of another context than `context` or of another
-/// object than the edit's: for an update its target, for a new object the
-/// manifest's kind, namespace and name. The person changed it where the
+/// The origin of an edit that applies the agent's draft `id`, `kept` while
+/// Twigo keeps it, refused where the draft ended, or is of another context
+/// than `context` or of another object than the edit's: for an update its
+/// target, for a new object the manifest's kind, namespace and name; and as
+/// ended where it was made on another cluster than the context `reaches`
+/// now, as the core ends such a draft. The person changed it where the
 /// object they send is not the draft's as values.
 fn proposal(
-    core: &Core,
+    kept: Option<Kept>,
     id: DraftId,
     context: &str,
+    reaches: ClusterDigest,
     opened: Option<&OpenedEdit>,
     edited: &Value,
 ) -> Result<Proposal, IpcError> {
-    let kept = core.draft(id).ok_or_else(drafts::gone)?;
+    let kept = kept.ok_or_else(drafts::gone)?;
     let same = kept.draft.context == context
         && match (&kept.opened, opened) {
             (Some(drafted), Some(opened)) => drafted.target == opened.target,
@@ -854,6 +868,9 @@ fn proposal(
             ErrorCode::DraftWrongTarget,
             "the agent's draft this edit names is of another context or object than the edit",
         ));
+    }
+    if kept.cluster != reaches {
+        return Err(drafts::gone());
     }
     Ok(Proposal {
         client: kept.client,
@@ -2254,11 +2271,13 @@ mod tests {
     use bytes::Bytes;
     use http_body_util::Full;
     use serde_json::json;
-    use twigo_ipc::{ErrorKind, ResourceRef};
+    use twigo_ipc::mcp::DiffAction;
+    use twigo_ipc::{Draft, ErrorKind, Gvr, ResourceRef};
     use twigo_kube::client::{Budgets, Pipe};
     use twigo_redact::HIDDEN;
 
     use super::*;
+    use crate::drafts::Proposed;
 
     /// What a scripted server was asked: each request's method and its body.
     type Seen = Arc<Mutex<Vec<(Method, Value)>>>;
@@ -2409,6 +2428,64 @@ mod tests {
             "web".to_owned(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_draft_made_on_another_cluster_than_its_context_reaches_answers_as_ended() {
+        let made_on = ClusterDigest::of("https://127.0.0.1:6443");
+        let opened = OpenedEdit {
+            target: ResourceRef {
+                gvr: Gvr {
+                    group: "apps".to_owned(),
+                    version: "v1".to_owned(),
+                    resource: "deployments".to_owned(),
+                },
+                namespaced: true,
+                namespace: Some("n".to_owned()),
+                name: "web".to_owned(),
+            },
+            lock: "1".to_owned(),
+            base: json!({}),
+            locked: None,
+        };
+        let id = DraftId::new([1; 16]);
+        let kept = Kept {
+            draft: Draft {
+                id,
+                client: String::new(),
+                label: "mine".to_owned(),
+                context: "kind-a".to_owned(),
+                action: DiffAction::Update,
+                gvr: opened.target.gvr.clone(),
+                namespace: Some("n".to_owned()),
+                name: "web".to_owned(),
+                at: 0,
+            },
+            client: "01".repeat(16).parse().unwrap(),
+            session: 1,
+            cluster: made_on,
+            proposed: Proposed::Patch(Vec::new()),
+            opened: Some(opened.clone()),
+            edited: json!({}),
+        };
+        let proposed = |reaches| {
+            proposal(
+                Some(kept.clone()),
+                id,
+                "kind-a",
+                reaches,
+                Some(&opened),
+                &json!({}),
+            )
+            .map(|proposed| proposed.draft)
+            .map_err(|refused| refused.code)
+        };
+
+        assert_eq!(proposed(made_on), Ok(id));
+        assert_eq!(
+            proposed(ClusterDigest::of("https://elsewhere.invalid:6443")),
+            Err(ErrorCode::DraftGone)
+        );
     }
 
     #[test]

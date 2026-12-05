@@ -4,7 +4,7 @@
 //!
 //! cargo test -p twigo-core --test core drafts::
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use http::StatusCode;
@@ -498,6 +498,46 @@ async fn forgetting_the_client_withdrawing_its_grant_and_moving_the_context_end_
 
     assert_eq!(world.ended().await, draft);
     assert_eq!(world.core.draft(draft), None);
+}
+
+#[tokio::test]
+async fn a_context_that_comes_to_reach_another_cluster_during_the_dry_run_keeps_no_draft() {
+    let mut world = World::new(Namespaces::All).await;
+    let before = testing::digest(&world.core, "kind-a").await;
+    let (entered, entering) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (entered, released) = (Mutex::new(Some(entered)), Mutex::new(released));
+    let fake = world.cluster.fake.clone();
+    world.core.before_agent_work(move |_| {
+        let dry_run = fake
+            .state()
+            .requests
+            .iter()
+            .any(|(_, sent)| sent.starts_with("PATCH "));
+        if dry_run && let Some(entered) = entered.lock().unwrap().take() {
+            entered.send(()).unwrap();
+            released.lock().unwrap().recv().unwrap();
+        }
+    });
+    let moving = async {
+        entering.await.unwrap();
+        let elsewhere = testing::kubeconfig(&[], None).replace("fake.invalid", "elsewhere.invalid");
+        std::fs::write(world.data.path().join("config"), elsewhere).unwrap();
+        let moved = async {
+            while testing::digest(&world.core, "kind-a").await == before {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, moved).await.unwrap();
+        release.send(()).unwrap();
+    };
+
+    let (diffed, ()) = tokio::join!(world.diff(replicas(3)), moving);
+
+    assert_eq!(diffed.unwrap_err().code, ErrorCode::DraftGone);
+    assert_eq!(world.told(), []);
+    let line = audited(world.data.path(), "mcp").pop().unwrap();
+    assert!(line["draft"].is_null(), "{line}");
 }
 
 #[tokio::test]

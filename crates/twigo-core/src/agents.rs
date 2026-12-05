@@ -300,10 +300,14 @@ impl Agents {
 
     /// Keeps `kept` for the person and tells every page, ending first its
     /// client's draft of the same object and its oldest past the most it
-    /// keeps; nothing where the grants, read under the lock that a forget's
-    /// or a withdrawal's end of a draft takes, hold no grant of its client on
-    /// its context given on its cluster. Whether it was kept.
-    pub(crate) fn drafted(&self, kept: Kept) -> bool {
+    /// keeps; nothing where its context `reaches` another cluster now, or
+    /// none, or where the grants, read under the lock that a forget's or a
+    /// withdrawal's end of a draft takes, hold no grant of its client on its
+    /// context given on its cluster. Whether it was kept.
+    pub(crate) fn drafted(&self, kept: Kept, reaches: Option<ClusterDigest>) -> bool {
+        if reaches != Some(kept.cluster) {
+            return false;
+        }
         let mut state = self.state();
         let Ok(Some(held)) = self.policy.client(kept.client) else {
             return false;
