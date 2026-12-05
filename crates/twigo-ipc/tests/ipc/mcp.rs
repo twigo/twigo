@@ -2,7 +2,8 @@ use schemars::{JsonSchema, schema_for};
 use twigo_ipc::mcp::{
     AccessArgs, AccessResult, CHECKS, ContextsArgs, ContextsResult, DEPTH, DescribeArgs,
     DescribeResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs, GetResult, ListArgs,
-    ListResult, LogsArgs, LogsResult, NAMESPACES, OpenArgs, OpenResult, SchemaArgs, SchemaResult,
+    ListResult, LogsArgs, LogsResult, NAMESPACES, OpenArgs, OpenResult, REQUIREMENTS, SELECTOR,
+    SchemaArgs, SchemaResult,
 };
 
 fn root<T: JsonSchema>() -> (String, serde_json::Value) {
@@ -69,14 +70,24 @@ fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
             &logs["properties"]["filter"]["maxLength"],
             &open["properties"]["text"]["maxLength"],
             &open["properties"]["namespaces"]["maxItems"],
+            &open["properties"]["labelSelector"]["maxLength"],
         ),
         (
             &FIELDS.into(),
             &FIELD.into(),
             &FILTER.into(),
             &FILTER.into(),
-            &NAMESPACES.into()
+            &NAMESPACES.into(),
+            &SELECTOR.into(),
         )
+    );
+    let selector = open["properties"]["labelSelector"]["description"]
+        .as_str()
+        .unwrap()
+        .replace('\n', " ");
+    assert!(
+        selector.contains(&format!("at most {REQUIREMENTS} requirements")),
+        "{selector}"
     );
     let said = fields["description"].as_str().unwrap().replace('\n', " ");
     for bound in [

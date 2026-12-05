@@ -29,7 +29,8 @@ use twigo_core::{Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, Answer, CHECKS, ContextsArgs, DescribeArgs, EventsArgs, EventsResult,
     FIELDS, FILTER, GetArgs, GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs,
-    NAMESPACES, OpenArgs, OpenView, Regarding, SchemaArgs, SchemaResult, Truncated,
+    NAMESPACES, OpenArgs, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult,
+    Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -2790,6 +2791,12 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
         ..open_pod()
     };
     let names: Vec<String> = (0..=NAMESPACES).map(|index| format!("n{index}")).collect();
+    let labelled = |selector: String| OpenArgs {
+        label_selector: Some(selector),
+        ..table("x".to_owned(), &[])
+    };
+    let requirements = |count: usize| vec!["!x"; count].join(",");
+    let long = |length: usize| format!("app in ({})", "a,".repeat((length - 9) / 2));
     cluster.sent();
 
     let answers = [
@@ -2804,12 +2811,17 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
         agent.logs(filtered("x".repeat(FILTER + 1))).await.err(),
         agent.open(table("x".repeat(FILTER + 1), &[])).await.err(),
         agent.open(table("x".to_owned(), &names)).await.err(),
+        agent.open(labelled(long(SELECTOR + 2))).await.err(),
+        agent
+            .open(labelled(requirements(REQUIREMENTS + 1)))
+            .await
+            .err(),
     ];
     let codes: Vec<Option<ErrorCode>> = answers
         .iter()
         .map(|answer| answer.as_ref().map(|error| error.code))
         .collect();
-    assert_eq!(codes, [Some(ErrorCode::McpInvalidArgument); 5]);
+    assert_eq!(codes, [Some(ErrorCode::McpInvalidArgument); 7]);
     assert_eq!(cluster.sent(), Vec::<String>::new());
 
     agent
@@ -2819,6 +2831,12 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
     agent.logs(filtered("x".repeat(FILTER))).await.unwrap();
     agent
         .open(table("x".repeat(FILTER), &names[..NAMESPACES]))
+        .await
+        .unwrap();
+    assert!(long(SELECTOR).chars().count() <= SELECTOR);
+    agent.open(labelled(long(SELECTOR))).await.unwrap();
+    agent
+        .open(labelled(requirements(REQUIREMENTS)))
         .await
         .unwrap();
 }

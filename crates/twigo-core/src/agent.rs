@@ -28,13 +28,14 @@ use twigo_cache::object::{Object, ObjectDecoder};
 use twigo_cache::once;
 use twigo_cache::request::{self, Collection, Format, Selectors, field_value};
 use twigo_cache::table::{Cell, Column, TableDecoder};
+use twigo_cache::view::Selector;
 use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, FILTER, GetArgs,
     GetResult, GrantEntry, GrantedNamespaces, Header, LIMIT, ListArgs, ListResult, ListRow,
     LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAMESPACES, OpenArgs, OpenResult, OpenView,
-    Regarding, SchemaArgs, SchemaResult, Truncated,
+    REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, Gvr, IpcError, LevelFilter,
@@ -788,6 +789,7 @@ impl Agent {
             )));
         }
         filter(args.text.as_deref())?;
+        selector(args.label_selector.as_deref())?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
             .resource;
@@ -1227,6 +1229,26 @@ fn filter(text: Option<&str>) -> Result<(), IpcError> {
         Some(text) if text.chars().count() > FILTER => {
             Err(invalid(format!("a filter is at most {FILTER} characters")))
         }
+        _ => Ok(()),
+    }
+}
+
+/// Refuses a label selector longer than [`SELECTOR`] or of more than
+/// [`REQUIREMENTS`] requirements, as the window matches each against every
+/// row of its table; one that does not parse is the window's to refuse.
+fn selector(text: Option<&str>) -> Result<(), IpcError> {
+    let Some(text) = text else {
+        return Ok(());
+    };
+    if text.chars().count() > SELECTOR {
+        return Err(invalid(format!(
+            "a label selector is at most {SELECTOR} characters"
+        )));
+    }
+    match Selector::parse(text) {
+        Ok(selector) if selector.requirements() > REQUIREMENTS => Err(invalid(format!(
+            "a label selector holds at most {REQUIREMENTS} requirements"
+        ))),
         _ => Ok(()),
     }
 }

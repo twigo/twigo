@@ -353,6 +353,11 @@ impl Selector {
         Ok(Self(parser.selector()?))
     }
 
+    /// How many requirements it joins, each matched against every row.
+    pub fn requirements(&self) -> usize {
+        self.0.len()
+    }
+
     pub fn matches(&self, labels: &Labels) -> bool {
         self.0.iter().all(|requirement| {
             let value = label(labels, &requirement.key);

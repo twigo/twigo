@@ -33,6 +33,7 @@ use layout::Layout;
 use metrics::Metrics;
 
 pub use filter::TextFilter;
+pub use labels::Selector;
 pub use layout::{Shape, Spec};
 
 #[cfg(test)]

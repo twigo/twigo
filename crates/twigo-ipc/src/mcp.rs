@@ -36,6 +36,11 @@ pub const DEPTH: usize = 8;
 /// The most characters of a filter, `logs`' `filter` and `open_in_twigo`'s
 /// `text`, which a regex between slashes makes.
 pub const FILTER: usize = 512;
+/// The most characters of `open_in_twigo`'s label selector, which the
+/// window matches against each row of its table.
+pub const SELECTOR: usize = 512;
+/// The most requirements of `open_in_twigo`'s label selector.
+pub const REQUIREMENTS: usize = 20;
 
 /// What every result but `contexts` starts with: the context it read, and
 /// what Twigo knows of it.
@@ -542,8 +547,10 @@ pub struct OpenArgs {
     #[serde(default)]
     #[schemars(length(max = FILTER))]
     pub text: Option<String>,
-    /// A table's rows that a label selector keeps, as kubectl's `-l`.
+    /// A table's rows that a label selector keeps, as kubectl's `-l`, of at
+    /// most 20 requirements.
     #[serde(default)]
+    #[schemars(length(max = SELECTOR))]
     pub label_selector: Option<String>,
     /// A table's rows that are healthy, that warn or that fail.
     #[serde(default)]
