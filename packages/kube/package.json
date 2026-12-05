@@ -19,7 +19,7 @@
     "@xterm/addon-fit": "0.12.0-beta.335",
     "@xterm/addon-unicode11": "0.10.0-beta.333",
     "@xterm/addon-webgl": "0.20.0-beta.332",
-    "@xterm/xterm": "6.1.0-beta.339",
+    "@xterm/xterm": "6.1.0-beta.340",
     "lucide-react": "^1.80.0",
     "monaco-editor": "^0.58.0",
     "monaco-yaml": "^5.5.1",
