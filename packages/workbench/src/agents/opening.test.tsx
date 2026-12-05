@@ -6,7 +6,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { toIpcError } from "@twigo/protocol";
+import { toIpcError, type ApprovalAsk } from "@twigo/protocol";
 import { createFake, space } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
@@ -43,9 +43,14 @@ async function mounted() {
     kind: "session",
     area: "panel",
     title: nameOf,
-    component: ({ uri }) => <p>session {uri}</p>,
+    component: ({ uri }) => <button type="button">session {uri}</button>,
+  });
+  workbench.approvals.registerDetails({
+    component: ({ detail }) => <p>Detail of a {detail.kind}</p>,
+    wide: () => false,
   });
   await act(() => workbench.agents.watch());
+  await act(() => workbench.approvals.watch());
   render(<WorkbenchView workbench={workbench} />);
   const open = (id: string, address: string, label = "Claude Code") => {
     act(() => {
@@ -57,7 +62,43 @@ async function mounted() {
       });
     });
   };
-  return { workbench, open, focused };
+  const raise = async (ask: ApprovalAsk) => {
+    act(() => {
+      fake.stream("approvals_watch").push({ event: "asked", ask });
+    });
+    await screen.findByRole("dialog");
+  };
+  const withdraw = async (id: number) => {
+    act(() => {
+      fake.stream("approvals_watch").push({ event: "withdrawn", id });
+    });
+    await act(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(resolve);
+        }),
+    );
+  };
+  return { workbench, open, focused, raise, withdraw };
+}
+
+type Mounted = Awaited<ReturnType<typeof mounted>>;
+
+function ask(id: number): ApprovalAsk {
+  return {
+    id,
+    context: "staging",
+    process: `Terminal ${String(id)}`,
+    command: null,
+    verb: "patch",
+    class: "write",
+    target: "deployments/web in default",
+    impersonate: null,
+    detail: { kind: "diff", live: {}, result: {}, warnings: [] },
+    typed: false,
+    lastingMinutes: 15,
+    unmarked: false,
+  };
 }
 
 async function keysIn(workbench: Workbench, uri: string, preview = false) {
@@ -221,6 +262,112 @@ test.each([
     });
     await screen.findByText("body of twigo://prod-eu/note/web");
     expect(focused[focused.length - 1]).toBe("twigo://prod-eu/note/web");
+    expect(document.activeElement?.getAttribute("data-note")).toBe(
+      "twigo://prod-eu/note/web",
+    );
+  },
+);
+
+interface GivesBack {
+  readonly before?: (shown: Mounted) => Promise<void>;
+  readonly after?: (shown: Mounted) => Promise<void>;
+  readonly close: (shown: Mounted) => Promise<void> | void;
+}
+
+const GIVE_BACK: readonly [string, GivesBack][] = [
+  [
+    "an approval ask that comes after the open and is withdrawn",
+    {
+      after: ({ raise }) => raise(ask(1)),
+      close: ({ withdraw }) => withdraw(1),
+    },
+  ],
+  [
+    "an approval ask on screen before the open and withdrawn after it",
+    {
+      before: ({ raise }) => raise(ask(1)),
+      close: ({ withdraw }) => withdraw(1),
+    },
+  ],
+  [
+    "quick access left open and closed",
+    {
+      before: async ({ workbench }) => {
+        act(() => {
+          workbench.quickAccess.show(">");
+        });
+        expect(await screen.findByRole("combobox")).toBe(
+          document.activeElement,
+        );
+      },
+      close: ({ workbench }) => {
+        act(() => {
+          workbench.quickAccess.hide();
+        });
+      },
+    },
+  ],
+  [
+    "the panel's last tab closed",
+    {
+      before: async ({ workbench }) => {
+        act(() => {
+          workbench.editors.open("twigo://prod-eu/session/x");
+        });
+        const session = await screen.findByText(
+          "session twigo://prod-eu/session/x",
+        );
+        act(() => {
+          session.focus();
+        });
+      },
+      close: ({ workbench }) => {
+        act(() => {
+          workbench.editors.dismiss("twigo://prod-eu/session/x");
+        });
+        expect(workbench.spaces.state("prod-eu").parts.panel.visible).toBe(
+          false,
+        );
+      },
+    },
+  ],
+];
+
+async function givenBackAfterAnOpen(gives: GivesBack, press?: () => void) {
+  const shown = await mounted();
+  const { workbench, open, focused } = shown;
+  await keysIn(workbench, "twigo://prod-eu/note/mine");
+  await gives.before?.(shown);
+  const before = focused.length;
+  elsewhere();
+  open("prod-eu", "twigo://prod-eu/note/web");
+  await screen.findByText("body of twigo://prod-eu/note/web");
+  expect(workbench.editors.active).toBe("twigo://prod-eu/note/web");
+  await gives.after?.(shown);
+  press?.();
+  await gives.close(shown);
+  return focused.slice(before);
+}
+
+test.each(GIVE_BACK)(
+  "while another app has the focus, %s gives no editor the keys after an agent's open",
+  async (_, gives) => {
+    const focused = await givenBackAfterAnOpen(gives);
+    expect(document.activeElement).toBe(document.body);
+    expect(focused).toEqual([]);
+  },
+);
+
+test.each(GIVE_BACK)(
+  "after the person's first key in the page, %s gives the focus to the active editor, as without an agent's open",
+  async (_, gives) => {
+    const focused = await givenBackAfterAnOpen(gives, () => {
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        code: "ShiftLeft",
+        key: "Shift",
+      });
+    });
+    expect(focused).toEqual(["twigo://prod-eu/note/web"]);
     expect(document.activeElement?.getAttribute("data-note")).toBe(
       "twigo://prod-eu/note/web",
     );

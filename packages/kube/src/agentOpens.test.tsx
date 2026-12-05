@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { ApprovalAsk } from "@twigo/protocol";
 import { context, createFake, space } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
 import type { Workbench } from "@twigo/workbench";
@@ -41,7 +42,7 @@ async function keysInPods() {
     });
     await settle(4);
   };
-  return { workbench, grid, open };
+  return { workbench, fake, grid, open };
 }
 
 async function keysStayIn(workbench: Workbench, grid: HTMLElement) {
@@ -112,6 +113,50 @@ test("while another app has the focus, an agent's open in another space shows it
   expect(shown.querySelectorAll("[role=row]").length).toBeGreaterThan(1);
   await noKeyRuns(workbench);
 });
+
+const ASK: ApprovalAsk = {
+  id: 1,
+  context: "staging",
+  process: "kubectl",
+  command: null,
+  verb: "patch",
+  class: "write",
+  target: "deployments/web in default",
+  impersonate: null,
+  detail: { kind: "diff", live: {}, result: {}, warnings: [] },
+  typed: false,
+  lastingMinutes: 15,
+  unmarked: false,
+};
+
+test.each([
+  ["that comes after an agent's open of a pod and is withdrawn", false],
+  ["on screen before an agent's open of a pod and withdrawn after it", true],
+])(
+  "while another app has the focus, an approval ask %s gives the pod no key: s and j run nothing",
+  async (_, first) => {
+    const { workbench, fake, open } = await keysInPods();
+    await act(() => workbench.approvals.watch());
+    const raise = async () => {
+      act(() => {
+        fake.stream("approvals_watch").push({ event: "asked", ask: ASK });
+      });
+      await settle(2);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    };
+    if (first) await raise();
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await open("prod-eu", "twigo://prod-eu/object//v1/pods/default/web-1");
+    if (!first) await raise();
+    act(() => {
+      fake.stream("approvals_watch").push({ event: "withdrawn", id: 1 });
+    });
+    await settle(4);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("tabpanel", { name: "Overview" })).toBeTruthy();
+    await noKeyRuns(workbench);
+  },
+);
 
 test("an agent's open in another space leaves the space, the list and the keys as they were, and the next key moves the list's row", async () => {
   const { workbench, grid, open } = await keysInPods();
