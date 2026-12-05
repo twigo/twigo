@@ -17,16 +17,15 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use bytes::Bytes;
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use http::{Request, Response, StatusCode};
-use http_body_util::{BodyExt, Full};
+use http::StatusCode;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::dynamic_filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
-use twigo_cache::fake::{Fake, Group};
-use twigo_core::testing::TestCore;
+use twigo_cache::fake::Group;
+use twigo_core::testing;
 use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
@@ -38,91 +37,25 @@ use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
     OpenObject,
 };
-use twigo_kube::client::Pipe;
 use twigo_policy::{ClientId, ClusterDigest, Steward};
 
 const WAIT: Duration = Duration::from_secs(5);
-const INDEX: &[u8] = include_bytes!("../../../twigo-apply/tests/fixtures/openapi/index.json");
-const APPS: &[u8] = include_bytes!("../../../twigo-apply/tests/fixtures/openapi/apis-apps-v1.json");
-const KWOK: &[u8] =
-    include_bytes!("../../../twigo-apply/tests/fixtures/openapi/apis-kwok.x-k8s.io-v1alpha1.json");
-/// What every container's log holds, as the kubelet writes it with
-/// timestamps, unless a test sets `Cluster::log`.
-const LOG: &[u8] =
-    b"2026-12-04T10:00:00.000000000Z started\n2026-12-04T10:00:01.000000000Z level=warn slow\n";
 
 struct Cluster {
-    fake: Fake,
+    cluster: testing::Cluster,
     dir: tempfile::TempDir,
-    log: Arc<Mutex<Bytes>>,
+}
+
+impl Deref for Cluster {
+    type Target = testing::Cluster;
+
+    fn deref(&self) -> &testing::Cluster {
+        &self.cluster
+    }
 }
 
 impl Cluster {
     fn new() -> Self {
-        let fake = Fake::default();
-        {
-            let mut state = fake.state();
-            for (group, version, resources) in [
-                (
-                    "",
-                    "v1",
-                    vec![
-                        ("pods", "Pod", true),
-                        ("nodes", "Node", false),
-                        ("secrets", "Secret", true),
-                        ("configmaps", "ConfigMap", true),
-                        ("namespaces", "Namespace", false),
-                    ],
-                ),
-                (
-                    "apps",
-                    "v1",
-                    vec![
-                        ("deployments", "Deployment", true),
-                        ("replicasets", "ReplicaSet", true),
-                    ],
-                ),
-                ("events.k8s.io", "v1", vec![("events", "Event", true)]),
-                (
-                    "helm.toolkit.fluxcd.io",
-                    "v2",
-                    vec![("helmreleases", "HelmRelease", true)],
-                ),
-                (
-                    "argoproj.io",
-                    "v1alpha1",
-                    vec![("applications", "Application", true)],
-                ),
-                (
-                    "helm.cattle.io",
-                    "v1",
-                    vec![
-                        ("helmcharts", "HelmChart", true),
-                        ("helmchartconfigs", "HelmChartConfig", true),
-                    ],
-                ),
-                (
-                    "kwok.x-k8s.io",
-                    "v1alpha1",
-                    vec![("stages", "Stage", false)],
-                ),
-            ] {
-                state.served.insert(
-                    group.to_owned(),
-                    Group {
-                        version: version.to_owned(),
-                        stale: false,
-                        resources: resources
-                            .into_iter()
-                            .map(|(plural, kind, namespaced)| {
-                                (plural.to_owned(), kind.to_owned(), namespaced)
-                            })
-                            .collect(),
-                        verbs: vec!["get", "list", "watch"],
-                    },
-                );
-            }
-        }
         let dir = tempfile::tempdir().unwrap();
         let plugin = dir.path().join("plugin");
         std::fs::write(
@@ -135,37 +68,13 @@ impl Cluster {
         .unwrap();
         std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
         Self {
-            fake,
+            cluster: testing::Cluster::default(),
             dir,
-            log: Arc::new(Mutex::new(Bytes::from_static(LOG))),
         }
     }
 
     fn kubeconfig(&self) -> String {
-        format!(
-            "
-clusters:
-- name: fake
-  cluster: {{ server: 'https://fake.invalid' }}
-users:
-- name: nobody
-  user: {{}}
-- name: plugin
-  user:
-    exec:
-      apiVersion: client.authentication.k8s.io/v1
-      interactiveMode: Never
-      command: '{}'
-contexts:
-- name: kind-a
-  context: {{ cluster: fake, user: nobody }}
-- name: kind-b
-  context: {{ cluster: fake, user: nobody }}
-- name: kind-p
-  context: {{ cluster: fake, user: plugin }}
-",
-            self.dir.path().join("plugin").display()
-        )
+        testing::kubeconfig(&[], Some(&self.dir.path().join("plugin")))
     }
 
     fn runs(&self) -> usize {
@@ -175,114 +84,11 @@ contexts:
     }
 
     async fn core(&self, data: &Path) -> (Started, Windows) {
-        let (fake, log) = (self.fake.clone(), Arc::clone(&self.log));
-        let pipe = Pipe::new(tower::service_fn(
-            move |request: Request<kube::client::Body>| {
-                let (fake, log) = (fake.clone(), Arc::clone(&log));
-                async move {
-                    let path = request.uri().path();
-                    let document = match path {
-                        "/openapi/v3" => Bytes::from_static(INDEX),
-                        "/openapi/v3/apis/apps/v1" => Bytes::from_static(APPS),
-                        "/openapi/v3/apis/kwok.x-k8s.io/v1alpha1" => Bytes::from_static(KWOK),
-                        _ if path.ends_with("/log") => {
-                            let sent = (tokio::time::Instant::now(), request.uri().to_string());
-                            fake.state().requests.push(sent);
-                            log.lock().unwrap().clone()
-                        }
-                        _ => return fake.answer(request).await,
-                    };
-                    Ok(Response::new(Full::new(document).boxed_unsync()))
-                }
-            },
-        ));
-        let (core, windows) = TestCore::new(data)
-            .kubeconfig(&self.kubeconfig())
-            .serving(pipe)
-            .start();
-        core.catalog().contexts().await;
-        (core, windows)
-    }
-
-    fn sent(&self) -> Vec<String> {
-        let mut state = self.fake.state();
-        state
-            .requests
-            .drain(..)
-            .map(|(_, request)| request)
-            .collect()
+        self.cluster.core(&self.kubeconfig(), data).await
     }
 
     fn pod(&self, namespace: &str, name: &str) {
         self.fake.add("pods", Some(namespace), name);
-    }
-
-    fn deployment(&self) {
-        let template = json!({
-            "metadata": {"labels": {"app": "web"}},
-            "spec": {"containers": [{"name": "app", "image": "app:1"}]},
-        });
-        self.fake.put(
-            "apps",
-            "deployments",
-            Some("a"),
-            json!({
-                "apiVersion": "apps/v1",
-                "kind": "Deployment",
-                "metadata": {
-                    "name": "web",
-                    "namespace": "a",
-                    "uid": "web-uid",
-                    "creationTimestamp": "2026-12-01T10:00:00Z",
-                },
-                "spec": {"replicas": 2, "selector": {"matchLabels": {"app": "web"}}, "template": template},
-                "status": {"replicas": 2, "updatedReplicas": 2, "readyReplicas": 1, "availableReplicas": 1},
-            }),
-        );
-        self.fake.put(
-            "apps",
-            "replicasets",
-            Some("a"),
-            json!({
-                "apiVersion": "apps/v1",
-                "kind": "ReplicaSet",
-                "metadata": {
-                    "name": "web-1",
-                    "namespace": "a",
-                    "uid": "web-1-uid",
-                    "annotations": {"deployment.kubernetes.io/revision": "1"},
-                    "ownerReferences": [{
-                        "apiVersion": "apps/v1",
-                        "kind": "Deployment",
-                        "name": "web",
-                        "uid": "web-uid",
-                        "controller": true,
-                    }],
-                },
-                "spec": {"replicas": 2, "selector": {"matchLabels": {"app": "web"}}, "template": template},
-                "status": {"replicas": 2, "readyReplicas": 1},
-            }),
-        );
-    }
-
-    fn event(&self, namespace: &str, regarding: (&str, &str), reason: &str, minute: u32) {
-        let (kind, name) = regarding;
-        self.fake.put(
-            "events.k8s.io",
-            "events",
-            Some(namespace),
-            json!({
-                "apiVersion": "events.k8s.io/v1",
-                "kind": "Event",
-                "metadata": {"name": format!("{name}.{minute}"), "namespace": namespace},
-                "regarding": {"kind": kind, "namespace": namespace, "name": name, "uid": format!("{name}-uid")},
-                "reason": reason,
-                "note": format!("{reason} {name}"),
-                "type": "Normal",
-                "reportingController": "test",
-                "eventTime": format!("2026-12-01T10:{minute:02}:00.000000Z"),
-            }),
-        );
     }
 
     /// Serves a Flux `HelmRelease`, an Argo CD `Application`, a
@@ -603,22 +409,6 @@ fn recorded() -> String {
     String::from_utf8(std::mem::take(&mut *WRITTEN.lock().unwrap())).unwrap()
 }
 
-async fn digest(core: &Started, steward: &Steward) -> ClusterDigest {
-    core.cluster_version("kind-a").await.unwrap();
-    let probe = steward.make_client("probe").unwrap();
-    let listed = agent(core, probe, 1)
-        .contexts(ContextsArgs {})
-        .await
-        .unwrap();
-    steward.forget_client(probe).unwrap();
-    let kind_a = listed.contexts.iter().find(|c| c.name == "kind-a");
-    kind_a
-        .and_then(|c| c.cluster.clone())
-        .unwrap()
-        .parse()
-        .unwrap()
-}
-
 /// A client's reads in a session, each result read as its type.
 struct Typed(Agent);
 
@@ -871,7 +661,7 @@ async fn a_client_the_grants_do_not_hold_is_refused_by_every_read() {
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
     let forgotten = steward.make_client("forgotten").unwrap();
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     steward
         .give(forgotten, "kind-a", digest, Namespaces::All, false)
         .unwrap();
@@ -930,7 +720,7 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     let stranger = steward.make_client("a stranger").unwrap();
     let moved = steward.make_client("moved").unwrap();
@@ -1075,7 +865,7 @@ async fn a_list_reads_each_granted_namespace_and_says_where_its_limit_cut_it() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let some = steward.make_client("some").unwrap();
     let all = steward.make_client("all").unwrap();
     steward
@@ -1217,7 +1007,7 @@ async fn a_get_keeps_the_identity_of_what_it_cuts() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -1281,7 +1071,7 @@ async fn a_secret_shows_its_keys_and_sizes_where_the_grant_reads_and_no_value() 
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a"]), false)
@@ -1448,7 +1238,7 @@ async fn gitops_helm_values_are_masked_in_what_an_agent_gets_and_describes() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -1599,7 +1389,7 @@ async fn logs_are_read_once_where_the_grant_reads_logs() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a"]), false)
@@ -1705,7 +1495,7 @@ async fn a_logs_filter_that_does_not_build_sends_nothing_and_one_that_builds_kee
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a"]), true)
@@ -1776,7 +1566,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     record_every_event();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, true)
@@ -1949,7 +1739,7 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, true)
@@ -2002,8 +1792,9 @@ async fn a_credential_in_any_text_an_agent_reads_is_its_size_counted_as_masked()
             "status": {"containerStatuses": [{"name": "app", "state": {"running": {}}}]},
         }),
     );
-    *cluster.log.lock().unwrap() =
-        Bytes::from_static(b"2026-12-04T10:00:00.000000000Z GET / Authorization: Bearer s3cret\n");
+    cluster.logs(Bytes::from_static(
+        b"2026-12-04T10:00:00.000000000Z GET / Authorization: Bearer s3cret\n",
+    ));
     let agent = agent(&core, mine, 1);
 
     let got = agent
@@ -2137,7 +1928,7 @@ async fn a_page_hears_the_ask_of_a_grant_that_moved_and_each_use_a_call_noted() 
     let data = tempfile::tempdir().unwrap();
     let (core, windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -2200,7 +1991,7 @@ async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a"]), false)
@@ -2376,7 +2167,7 @@ async fn a_list_of_helm_releases_reads_no_revision_past_what_the_cap_keeps() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a"]), false)
@@ -2417,7 +2208,7 @@ async fn a_context_that_needs_a_person_to_sign_in_answers_at_once() {
     let data = tempfile::tempdir().unwrap();
     let (core, windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-p", digest, Namespaces::All, false)
@@ -2459,7 +2250,7 @@ async fn reads_of_secrets_and_helm_releases_answer_at_once_where_a_credential_ne
     let data = tempfile::tempdir().unwrap();
     let (core, windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-p", digest, Namespaces::All, false)
@@ -2525,7 +2316,7 @@ async fn a_describe_says_what_the_object_page_says() {
     let data = tempfile::tempdir().unwrap();
     let (core, windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -2591,7 +2382,7 @@ async fn events_come_newest_first_from_where_the_grant_reads() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a"]), false)
@@ -2661,7 +2452,7 @@ async fn a_node_s_events_are_found_by_its_kind_and_name_from_its_metadata_alone(
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -2690,7 +2481,7 @@ async fn an_agent_keeps_the_discovery_a_server_answers_and_revalidates_it_from_m
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -2716,7 +2507,7 @@ async fn a_schema_comes_from_the_cluster_s_openapi() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -2852,7 +2643,7 @@ async fn access_is_asked_only_where_the_grant_reads_and_never_allowed_unanswered
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a", "c"]), false)
@@ -2940,7 +2731,7 @@ async fn a_list_names_and_an_access_asks_at_most_their_bound_and_past_it_sends_n
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -2994,7 +2785,7 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, true)
@@ -3083,7 +2874,7 @@ async fn a_table_s_text_from_an_agent_is_a_substring_and_a_regex_opens_nothing()
     let data = tempfile::tempdir().unwrap();
     let (core, windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -3125,7 +2916,7 @@ async fn a_check_of_helm_releases_asks_about_the_secrets_they_are_read_from() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a", "c", "d"]), false)
@@ -3194,7 +2985,7 @@ async fn the_audit_log_has_a_line_for_each_call_and_each_refused_request_and_no_
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a"]), false)
@@ -3325,7 +3116,7 @@ async fn a_result_comes_within_the_cap_and_its_audit_line_counts_what_came() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -3444,7 +3235,7 @@ async fn text_past_a_uri_s_limit_answers_an_invalid_argument_and_sends_nothing()
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, true)
@@ -3531,7 +3322,7 @@ async fn a_list_forms_the_request_of_each_namespace_before_it_sends_any() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -3569,7 +3360,7 @@ async fn a_list_weighs_each_namespace_against_the_grant_before_it_sends_any() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, only(&["a"]), false)
@@ -3602,7 +3393,7 @@ async fn a_call_dropped_before_it_ends_is_audited_as_cancelled() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -3643,7 +3434,7 @@ async fn a_call_that_panics_answers_an_internal_panic_and_is_audited() {
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)
@@ -3679,7 +3470,7 @@ async fn an_agent_s_slow_work_leaves_another_client_s_call_and_the_window_answer
     let data = tempfile::tempdir().unwrap();
     let (core, windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let slow = steward.make_client("slow").unwrap();
     let other = steward.make_client("other").unwrap();
     for client in [slow, other] {
@@ -3758,7 +3549,7 @@ async fn an_agent_s_work_runs_one_job_of_a_client_and_two_of_all_at_once_a_cance
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let clients = ["a", "b", "c"].map(|label| steward.make_client(label).unwrap());
     for client in clients {
         steward
@@ -3818,7 +3609,7 @@ async fn a_describe_says_the_release_helm_2_kept_in_a_config_map_masked_at_its_s
     let data = tempfile::tempdir().unwrap();
     let (core, _windows) = cluster.core(data.path()).await;
     let steward = steward(&core);
-    let digest = digest(&core, &steward).await;
+    let digest = testing::digest(&core, "kind-a").await;
     let mine = steward.make_client("mine").unwrap();
     steward
         .give(mine, "kind-a", digest, Namespaces::All, false)

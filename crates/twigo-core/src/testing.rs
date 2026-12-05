@@ -1,17 +1,22 @@
-//! What a test starts a core with: [`TestCore`], and [`Script`], a server
-//! for the requests the cache's fake does not answer.
+//! What a test starts a core with: [`TestCore`], [`Script`], a server for the
+//! requests the cache's fake does not answer, and [`Cluster`], the fake as a
+//! cluster an agent reads.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
+use serde_json::json;
 use tokio::sync::{Notify, watch};
+use twigo_cache::fake::{Fake, Group};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::Environment;
 use twigo_keyboard::LayoutWatch;
 use twigo_kube::client::{Clients, Pipe};
+use twigo_policy::ClusterDigest;
 
 use crate::{Core, Started, Windows};
 
@@ -245,4 +250,323 @@ impl Script {
             .header(http::header::CONTENT_TYPE, content_type)
             .body(Full::new(Bytes::from(body)))?)
     }
+}
+
+const INDEX: &[u8] = include_bytes!("../../twigo-apply/tests/fixtures/openapi/index.json");
+const APPS: &[u8] = include_bytes!("../../twigo-apply/tests/fixtures/openapi/apis-apps-v1.json");
+const KWOK: &[u8] =
+    include_bytes!("../../twigo-apply/tests/fixtures/openapi/apis-kwok.x-k8s.io-v1alpha1.json");
+const LOG: &[u8] =
+    b"2026-12-04T10:00:00.000000000Z started\n2026-12-04T10:00:01.000000000Z level=warn slow\n";
+
+/// The cache's fake as a cluster an agent reads: it serves the groups the
+/// agent's tests ask for, the OpenAPI documents of `apps` and `kwok.x-k8s.io`,
+/// and one log for every container, as the kubelet writes it with timestamps.
+pub struct Cluster {
+    pub fake: Fake,
+    pub stall: Arc<Stall>,
+    log: Arc<Mutex<Bytes>>,
+}
+
+impl Default for Cluster {
+    fn default() -> Self {
+        let fake = Fake::default();
+        {
+            let mut state = fake.state();
+            for (group, version, resources) in [
+                (
+                    "",
+                    "v1",
+                    vec![
+                        ("pods", "Pod", true),
+                        ("nodes", "Node", false),
+                        ("secrets", "Secret", true),
+                        ("configmaps", "ConfigMap", true),
+                        ("namespaces", "Namespace", false),
+                    ],
+                ),
+                (
+                    "apps",
+                    "v1",
+                    vec![
+                        ("deployments", "Deployment", true),
+                        ("replicasets", "ReplicaSet", true),
+                    ],
+                ),
+                ("events.k8s.io", "v1", vec![("events", "Event", true)]),
+                (
+                    "helm.toolkit.fluxcd.io",
+                    "v2",
+                    vec![("helmreleases", "HelmRelease", true)],
+                ),
+                (
+                    "argoproj.io",
+                    "v1alpha1",
+                    vec![("applications", "Application", true)],
+                ),
+                (
+                    "helm.cattle.io",
+                    "v1",
+                    vec![
+                        ("helmcharts", "HelmChart", true),
+                        ("helmchartconfigs", "HelmChartConfig", true),
+                    ],
+                ),
+                (
+                    "kwok.x-k8s.io",
+                    "v1alpha1",
+                    vec![("stages", "Stage", false)],
+                ),
+            ] {
+                state.served.insert(
+                    group.to_owned(),
+                    Group {
+                        version: version.to_owned(),
+                        stale: false,
+                        resources: resources
+                            .into_iter()
+                            .map(|(plural, kind, namespaced)| {
+                                (plural.to_owned(), kind.to_owned(), namespaced)
+                            })
+                            .collect(),
+                        verbs: vec!["get", "list", "watch"],
+                    },
+                );
+            }
+        }
+        Self {
+            fake,
+            stall: Arc::default(),
+            log: Arc::new(Mutex::new(Bytes::from_static(LOG))),
+        }
+    }
+}
+
+impl Cluster {
+    /// What every container's log holds from now on.
+    pub fn logs(&self, log: impl Into<Bytes>) {
+        *self.log.lock().expect("log lock") = log.into();
+    }
+
+    /// A core started over it with `kubeconfig` and its data in `data`, once
+    /// its catalog lists the contexts.
+    pub async fn core(&self, kubeconfig: &str, data: &Path) -> (Started, Windows) {
+        let (fake, log, stall) = (
+            self.fake.clone(),
+            Arc::clone(&self.log),
+            Arc::clone(&self.stall),
+        );
+        let pipe = Pipe::new(tower::service_fn(
+            move |request: Request<kube::client::Body>| {
+                let (fake, log, stall) = (fake.clone(), Arc::clone(&log), Arc::clone(&stall));
+                async move {
+                    let document = match request.uri().path() {
+                        "/openapi/v3" => Bytes::from_static(INDEX),
+                        "/openapi/v3/apis/apps/v1" => Bytes::from_static(APPS),
+                        "/openapi/v3/apis/kwok.x-k8s.io/v1alpha1" => Bytes::from_static(KWOK),
+                        path if path.ends_with("/log") => {
+                            let sent = (tokio::time::Instant::now(), request.uri().to_string());
+                            fake.state().requests.push(sent);
+                            let held = stall.enter();
+                            if held.is_some() {
+                                std::future::pending::<()>().await;
+                            }
+                            log.lock().expect("log lock").clone()
+                        }
+                        _ => return fake.answer(request).await,
+                    };
+                    Ok(Response::new(Full::new(document).boxed_unsync()))
+                }
+            },
+        ));
+        let (core, windows) = TestCore::new(data)
+            .kubeconfig(kubeconfig)
+            .serving(pipe)
+            .start();
+        core.catalog.contexts().await;
+        (core, windows)
+    }
+
+    /// The requests it got since the last call, in order.
+    pub fn sent(&self) -> Vec<String> {
+        self.fake
+            .state()
+            .requests
+            .drain(..)
+            .map(|(_, request)| request)
+            .collect()
+    }
+
+    /// The Deployment `web` and its ReplicaSet, in `a`.
+    pub fn deployment(&self) {
+        let template = json!({
+            "metadata": {"labels": {"app": "web"}},
+            "spec": {"containers": [{"name": "app", "image": "app:1"}]},
+        });
+        self.fake.put(
+            "apps",
+            "deployments",
+            Some("a"),
+            json!({
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {
+                    "name": "web",
+                    "namespace": "a",
+                    "uid": "web-uid",
+                    "creationTimestamp": "2026-12-01T10:00:00Z",
+                },
+                "spec": {"replicas": 2, "selector": {"matchLabels": {"app": "web"}}, "template": template},
+                "status": {"replicas": 2, "updatedReplicas": 2, "readyReplicas": 1, "availableReplicas": 1},
+            }),
+        );
+        self.fake.put(
+            "apps",
+            "replicasets",
+            Some("a"),
+            json!({
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "metadata": {
+                    "name": "web-1",
+                    "namespace": "a",
+                    "uid": "web-1-uid",
+                    "annotations": {"deployment.kubernetes.io/revision": "1"},
+                    "ownerReferences": [{
+                        "apiVersion": "apps/v1",
+                        "kind": "Deployment",
+                        "name": "web",
+                        "uid": "web-uid",
+                        "controller": true,
+                    }],
+                },
+                "spec": {"replicas": 2, "selector": {"matchLabels": {"app": "web"}}, "template": template},
+                "status": {"replicas": 2, "readyReplicas": 1},
+            }),
+        );
+    }
+
+    /// An Event of `reason` about `regarding`, a kind and a name, at minute
+    /// `minute` of an hour.
+    pub fn event(&self, namespace: &str, regarding: (&str, &str), reason: &str, minute: u32) {
+        let (kind, name) = regarding;
+        self.fake.put(
+            "events.k8s.io",
+            "events",
+            Some(namespace),
+            json!({
+                "apiVersion": "events.k8s.io/v1",
+                "kind": "Event",
+                "metadata": {"name": format!("{name}.{minute}"), "namespace": namespace},
+                "regarding": {"kind": kind, "namespace": namespace, "name": name, "uid": format!("{name}-uid")},
+                "reason": reason,
+                "note": format!("{reason} {name}"),
+                "type": "Normal",
+                "reportingController": "test",
+                "eventTime": format!("2026-12-01T10:{minute:02}:00.000000Z"),
+            }),
+        );
+    }
+}
+
+/// Holds the reads of a log from [`Stall::hold`] on, so that a test sees a
+/// call under way and what ends it.
+#[derive(Default)]
+pub struct Stall {
+    on: AtomicBool,
+    began: AtomicUsize,
+    dropped: AtomicUsize,
+}
+
+struct Held<'a>(&'a Stall);
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.dropped.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl Stall {
+    /// Every read of a log that comes now never answers.
+    pub fn hold(&self) {
+        self.on.store(true, Ordering::SeqCst);
+    }
+
+    /// The reads that were held.
+    pub fn began(&self) -> usize {
+        self.began.load(Ordering::SeqCst)
+    }
+
+    /// The held reads whose futures were dropped.
+    pub fn dropped(&self) -> usize {
+        self.dropped.load(Ordering::SeqCst)
+    }
+
+    fn enter(&self) -> Option<Held<'_>> {
+        self.on.load(Ordering::SeqCst).then(|| {
+            self.began.fetch_add(1, Ordering::SeqCst);
+            Held(self)
+        })
+    }
+}
+
+/// A kubeconfig of `kind-a`, `kind-b` and each of `more`, whose contexts
+/// reach [`Cluster`]'s one cluster with no credential, and, with `plugin`,
+/// of `kind-p`, whose credential is that exec plugin's.
+pub fn kubeconfig(more: &[String], plugin: Option<&Path>) -> String {
+    let mut text = String::from(
+        "
+clusters:
+- name: fake
+  cluster: { server: 'https://fake.invalid' }
+users:
+- name: nobody
+  user: {}
+",
+    );
+    if let Some(command) = plugin {
+        text.push_str(&format!(
+            "- name: plugin
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      interactiveMode: Never
+      command: '{}'
+",
+            command.display()
+        ));
+    }
+    text.push_str(
+        "contexts:
+- name: kind-a
+  context: { cluster: fake, user: nobody }
+- name: kind-b
+  context: { cluster: fake, user: nobody }
+",
+    );
+    if plugin.is_some() {
+        text.push_str("- name: kind-p\n  context: { cluster: fake, user: plugin }\n");
+    }
+    for name in more {
+        text.push_str(&format!(
+            "- name: {name}\n  context: {{ cluster: fake, user: nobody }}\n"
+        ));
+    }
+    text
+}
+
+/// The cluster `context` reaches, as the core reads it from the kubeconfig
+/// without building the context's clients.
+pub async fn digest(core: &Core, context: &str) -> ClusterDigest {
+    let catalog = core.catalog.contexts().await;
+    let context = catalog
+        .iter()
+        .find(|found| found.name == context)
+        .expect("the catalog lists the context");
+    core.connections
+        .reached([context], None)
+        .await
+        .remove(&context.name)
+        .flatten()
+        .expect("the context's entries are read")
 }

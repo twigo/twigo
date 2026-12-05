@@ -34,17 +34,10 @@ twigo-panic.workspace = true
 twigo-policy.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
-bytes.workspace = true
-http.workspace = true
-http-body-util.workspace = true
-kube.workspace = true
 rmcp = { workspace = true, features = ["client"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-tower.workspace = true
-twigo-cache = { workspace = true, features = ["test-util"] }
 twigo-core = { workspace = true, features = ["test-util"] }
-twigo-kube = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
 twigo-policy = { workspace = true, features = ["test-util"] }

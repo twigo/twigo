@@ -6453,13 +6453,9 @@ dependencies = [
 name = "twigo-mcp"
 version = "0.1.0"
 dependencies = [
- "bytes",
  "dirs",
  "fastrand",
  "futures",
- "http",
- "http-body-util",
- "kube",
  "libc",
  "nix",
  "rmcp",
@@ -6470,12 +6466,9 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
- "tower",
  "tracing",
- "twigo-cache",
  "twigo-core",
  "twigo-ipc",
- "twigo-kube",
  "twigo-log",
  "twigo-panic",
  "twigo-policy",

@@ -15,8 +15,9 @@ publish.workspace = true
 # `hub` and `connections`, for the tests that wait for or count what those hold, the `catalog`
 # module, whose `sources` an app's test follows, `Core::proxy_process_for_tests`,
 # `Core::before_agent_work`, for the tests that make an agent's work slow, and `testing`, whose
-# cores reach a test's server over twigo-kube's in-memory pipe.
-test-util = ["dep:tower", "twigo-kube/test-util", "twigo-panic/inject"]
+# cores reach a test's server over twigo-kube's in-memory pipe, `Cluster` among them, which
+# serves the cache's fake.
+test-util = ["dep:tower", "twigo-cache/test-util", "twigo-kube/test-util", "twigo-panic/inject"]
 # The tests that need a Kubernetes cluster, which `TWIGO_TEST_KUBECONFIG` names: without the feature
 # their targets are not built.
 live = []
