@@ -3511,6 +3511,68 @@ async fn an_agent_s_slow_work_leaves_another_client_s_call_and_the_window_answer
 }
 
 #[tokio::test]
+async fn a_call_decodes_each_page_it_reads_as_its_client_s_job_before_it_reads_on() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.pod("a", "p");
+    cluster.pod("b", "q");
+    let release = release("a", "web", 1, "deployed");
+    cluster
+        .fake
+        .put("", "secrets", Some("a"), release_secret(&release, None));
+    let sent_by_job = Arc::new(Mutex::new(Vec::new()));
+    core.before_agent_work({
+        let (sent_by_job, fake) = (Arc::clone(&sent_by_job), cluster.fake.clone());
+        move |_| {
+            let sent: Vec<String> = fake
+                .state()
+                .requests
+                .iter()
+                .map(|(_, sent)| sent.clone())
+                .collect();
+            sent_by_job.lock().unwrap().push(sent);
+        }
+    });
+    let agent = agent(&core, mine, 1);
+    let jobs = || std::mem::take(&mut *sent_by_job.lock().unwrap());
+    let asked =
+        |sent: &[String], path: &str| sent.iter().filter(|sent| sent.starts_with(path)).count();
+
+    let listed = agent
+        .list(ListArgs {
+            limit: Some(1),
+            ..list("kind-a", "pods", &["a", "b"])
+        })
+        .await
+        .unwrap();
+    assert!(listed.truncated.is_some(), "b holds a pod past the limit");
+    let probes: Vec<usize> = jobs()
+        .iter()
+        .map(|sent| asked(sent, "/api/v1/namespaces/b/pods"))
+        .collect();
+    assert_eq!(probes, [0, 1, 1], "a's page, b's probe, then the rows");
+
+    agent
+        .get(get("releases.helm.sh", Some("a"), "web", &[]))
+        .await
+        .unwrap();
+    let revision = "/api/v1/namespaces/a/secrets/sh.helm.release.v1.web.v1";
+    let revisions: Vec<usize> = jobs().iter().map(|sent| asked(sent, revision)).collect();
+    assert_eq!(
+        revisions,
+        [0, 0, 1, 1],
+        "the fields, the release's revisions, the newest, then the answer"
+    );
+}
+
+#[tokio::test]
 async fn an_agent_s_work_runs_one_job_of_a_client_and_two_of_all_at_once_a_cancel_included() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

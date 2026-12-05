@@ -535,7 +535,7 @@ impl Agent {
                 selectors: listing.selectors,
             };
             let left = listing.limit - items.len();
-            let paged = once::paged(&clients, &collection, decoder, left).await?;
+            let paged = once::paged_in(&clients, &collection, decoder, left, self).await?;
             items.extend(paged.items);
             if items.len() == listing.limit {
                 let cut = paged.cut || self.hold_any::<D>(scoped, listing, format).await?;
@@ -581,7 +581,8 @@ impl Agent {
                     format,
                     selectors,
                 };
-                let paged = once::paged(&clients, &collection, &mut D::default(), 1).await?;
+                let paged =
+                    once::paged_in(&clients, &collection, &mut D::default(), 1, self).await?;
                 Ok::<_, IpcError>(!paged.items.is_empty())
             })
             .collect();

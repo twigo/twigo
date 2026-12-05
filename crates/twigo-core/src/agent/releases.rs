@@ -118,7 +118,7 @@ impl Agent {
         let selectors = &selectors;
         let listed: Vec<_> = scoped
             .into_iter()
-            .map(|(path, clients)| async move { stored(&clients, &path, selectors).await })
+            .map(|(path, clients)| async move { stored(&clients, &path, selectors, self).await })
             .collect();
         let mut listed = stream::iter(listed).buffered(AT_ONCE);
         let mut newest: BTreeMap<(String, String), Revision> = BTreeMap::new();
@@ -218,7 +218,7 @@ impl Agent {
             Format::Metadata,
             &selectors,
         )?;
-        let newest = stored(&clients, &path, &selectors)
+        let newest = stored(&clients, &path, &selectors, self)
             .await?
             .into_iter()
             .max_by_key(|revision| revision.revision)
@@ -319,18 +319,19 @@ fn stored_by(release: Option<&str>) -> Selectors {
 }
 
 /// Each Secret Helm keeps a revision in that `clients` list at `path` by
-/// `selectors`.
+/// `selectors`, each page decoded as a job of `jobs`.
 async fn stored(
     clients: &Clients,
     path: &str,
     selectors: &Selectors,
+    jobs: &impl Jobs,
 ) -> Result<Vec<Revision>, IpcError> {
     let collection = Collection {
         path,
         format: Format::Metadata,
         selectors,
     };
-    let read = once::paged(clients, &collection, &mut MetaDecoder, usize::MAX).await?;
+    let read = once::paged_in(clients, &collection, &mut MetaDecoder, usize::MAX, jobs).await?;
     Ok(read
         .items
         .into_iter()

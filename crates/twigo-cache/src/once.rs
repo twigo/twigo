@@ -5,9 +5,9 @@
 //! groups. It joins no metrics, so the answer has no CPU and Memory columns, and a sort by either
 //! is by Name, as by any column the list lacks.
 //!
-//! [`paged`] reads a collection once in pages with clients it is given, with no hub and no watch,
-//! [`paged_in`] decodes each page as a job of a caller's [`Jobs`], and [`named`] reads one object
-//! of a collection by name that way, and [`page_in`] one page of a collection.
+//! [`paged_in`] reads a collection once in pages with clients it is given, with no hub and no
+//! watch, each page decoded as a job of a caller's [`Jobs`], [`named`] one object of a collection
+//! by name that way, and [`page_in`] one page of a collection.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,18 +58,6 @@ pub async fn read(hub: &Hub, query: Query, spec: Spec, rows: u32) -> Result<List
     }
 }
 
-/// At most `most` items of a collection, read once in pages with `clients`,
-/// each stamped with the time its page arrived, and whether more were left
-/// unread; a request's failure as [`twigo_kube::errors::request`] says it.
-pub async fn paged<D: Decode>(
-    clients: &Clients,
-    collection: &Collection<'_>,
-    decoder: &mut D,
-    most: usize,
-) -> Result<Paged<D::Item>, IpcError> {
-    pages(clients, collection, decoder, most).await
-}
-
 /// Where a read runs what it makes of the answers it read: an agent's call runs it as its
 /// client's job on the blocking pool, so no parse of a cluster's answer for it holds an async
 /// worker that the window's reads share.
@@ -81,7 +69,9 @@ pub trait Jobs: Sync {
     ) -> impl Future<Output = T> + Send;
 }
 
-/// [`paged`], each page decoded by `decoder` as a job of `jobs`.
+/// At most `most` items of a collection, read once in pages with `clients`, each stamped with the
+/// time its page arrived and decoded by `decoder` as a job of `jobs`, and whether more were left
+/// unread; a request's failure as [`twigo_kube::errors::request`] says it.
 pub async fn paged_in<D: Decode + Default>(
     clients: &Clients,
     collection: &Collection<'_>,
@@ -89,7 +79,10 @@ pub async fn paged_in<D: Decode + Default>(
     most: usize,
     jobs: &impl Jobs,
 ) -> Result<Paged<D::Item>, IpcError> {
-    pages(clients, collection, &mut InJobs { decoder, jobs }, most).await
+    let clock: upstream::Clock = Arc::new(Timestamp::now);
+    let mut pages = InJobs { decoder, jobs };
+    let read = upstream::pages(clients, &clock, collection, &mut pages, most).await;
+    read.map_err(unread)
 }
 
 /// A decoder whose pages are decoded as jobs.
@@ -117,17 +110,6 @@ impl<D: Decode + Default, J: Jobs> Pages for InJobs<'_, D, J> {
         *self.decoder = held;
         page
     }
-}
-
-async fn pages<P: Pages>(
-    clients: &Clients,
-    collection: &Collection<'_>,
-    pages: &mut P,
-    most: usize,
-) -> Result<Paged<P::Item>, IpcError> {
-    let clock: upstream::Clock = Arc::new(Timestamp::now);
-    let read = upstream::pages(clients, &clock, collection, pages, most).await;
-    read.map_err(unread)
 }
 
 /// A page of at most `limit` items of a collection from `token`, read once
