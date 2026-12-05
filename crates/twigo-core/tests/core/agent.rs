@@ -27,9 +27,9 @@ use twigo_cache::fake::{Fake, Group};
 use twigo_core::testing::TestCore;
 use twigo_core::{Started, Windows};
 use twigo_ipc::mcp::{
-    AccessArgs, AccessCheck, Answer, ContextsArgs, DescribeArgs, EventsArgs, EventsResult, GetArgs,
-    GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, OpenArgs, OpenView, Regarding,
-    SchemaArgs, SchemaResult, Truncated,
+    AccessArgs, AccessCheck, Answer, CHECKS, ContextsArgs, DescribeArgs, EventsArgs, EventsResult,
+    GetArgs, GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, NAMESPACES, OpenArgs,
+    OpenView, Regarding, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -2668,6 +2668,60 @@ async fn access_is_asked_only_where_the_grant_reads_and_never_allowed_unanswered
             {"verb": "get", "kind": "pods", "subresource": "log", "namespace": "a", "name": "p"},
             {"verb": "list", "kind": "pods", "namespace": "c"},
         ])
+    );
+}
+
+#[tokio::test]
+async fn a_list_names_and_an_access_asks_at_most_their_bound_and_past_it_sends_nothing() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let agent = core.agent(mine, 1);
+    let names: Vec<String> = (0..=NAMESPACES).map(|index| format!("n{index}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let checks = |count: usize| access(&vec![("get", "pods", Some("a"), None); count]);
+    cluster.sent();
+
+    let over = agent
+        .list(list("kind-a", "pods", &names))
+        .await
+        .unwrap_err();
+    assert_eq!(over.code, ErrorCode::McpInvalidArgument);
+    let over = agent.access(checks(CHECKS + 1)).await.unwrap_err();
+    assert_eq!(over.code, ErrorCode::McpInvalidArgument);
+    assert_eq!(cluster.sent(), Vec::<String>::new());
+
+    agent
+        .list(list("kind-a", "pods", &names[..NAMESPACES]))
+        .await
+        .unwrap();
+    let asked = agent.access(checks(CHECKS)).await.unwrap();
+    assert_eq!(asked.checks.len(), CHECKS);
+
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let lines: Vec<(Value, usize, Value)> = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .map(|line| {
+            let targets = line["targets"].as_array().unwrap().len();
+            (line["tool"].clone(), targets, line["code"].clone())
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (json!("list"), NAMESPACES, json!("mcp.invalid-argument")),
+            (json!("access"), CHECKS, json!("mcp.invalid-argument")),
+            (json!("list"), NAMESPACES, Value::Null),
+            (json!("access"), CHECKS, Value::Null),
+        ]
     );
 }
 

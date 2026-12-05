@@ -17,6 +17,11 @@ use crate::{Environment, Level, LevelFilter, Mode, ObjectEvent};
 pub const LIMIT: u32 = 100;
 /// The most rows or events a read returns.
 pub const MOST: u32 = 500;
+/// The most namespaces a `list` names, each a request of its own.
+pub const NAMESPACES: usize = 50;
+/// The most checks an `access` asks, each a review of its own, two for
+/// Helm releases.
+pub const CHECKS: usize = 50;
 
 /// What every result but `contexts` starts with: the context it read, and
 /// what Twigo knows of it.
@@ -107,6 +112,7 @@ pub struct ListArgs {
     /// the whole cluster under a grant on all namespaces, else each granted
     /// namespace. Give none for a kind that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACES))]
     pub namespaces: Vec<String>,
     /// Lists only the objects whose labels match, as kubectl's `-l`:
     /// `app=web,tier!=cache`.
@@ -437,6 +443,7 @@ pub struct AccessArgs {
     pub context: String,
     /// What to ask whether the person's credential may do, as
     /// `kubectl auth can-i` asks it.
+    #[schemars(length(max = CHECKS))]
     pub checks: Vec<AccessCheck>,
 }
 

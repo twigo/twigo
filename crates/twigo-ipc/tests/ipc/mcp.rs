@@ -1,8 +1,8 @@
 use schemars::{JsonSchema, schema_for};
 use twigo_ipc::mcp::{
-    AccessArgs, AccessResult, ContextsArgs, ContextsResult, DescribeArgs, DescribeResult,
+    AccessArgs, AccessResult, CHECKS, ContextsArgs, ContextsResult, DescribeArgs, DescribeResult,
     EventsArgs, EventsResult, GetArgs, GetResult, ListArgs, ListResult, LogsArgs, LogsResult,
-    OpenArgs, OpenResult, SchemaArgs, SchemaResult,
+    NAMESPACES, OpenArgs, OpenResult, SchemaArgs, SchemaResult,
 };
 
 fn root<T: JsonSchema>() -> (String, serde_json::Value) {
@@ -41,6 +41,19 @@ fn each_tool_s_arguments_and_result_are_an_object_at_the_root() {
             );
         }
     }
+}
+
+#[test]
+fn a_list_names_and_an_access_asks_a_bounded_number() {
+    let list = serde_json::to_value(schema_for!(ListArgs)).unwrap();
+    let access = serde_json::to_value(schema_for!(AccessArgs)).unwrap();
+    assert_eq!(
+        (
+            &list["properties"]["namespaces"]["maxItems"],
+            &access["properties"]["checks"]["maxItems"]
+        ),
+        (&NAMESPACES.into(), &CHECKS.into())
+    );
 }
 
 #[test]

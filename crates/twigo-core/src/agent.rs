@@ -28,11 +28,11 @@ use twigo_cache::request::{Collection, Format, Selectors, field_value};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
-    AccessAnswer, AccessArgs, AccessResult, Answer, ContextEntry, ContextsArgs, ContextsResult,
-    DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, GetArgs, GetResult, GrantEntry,
-    GrantedNamespaces, Header, LIMIT, ListArgs, ListResult, ListRow, LogBound, LogEntry, LogsArgs,
-    LogsResult, MOST, OpenArgs, OpenResult, OpenView, Regarding, SchemaArgs, SchemaResult,
-    Truncated,
+    AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
+    ContextsResult, DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, GetArgs,
+    GetResult, GrantEntry, GrantedNamespaces, Header, LIMIT, ListArgs, ListResult, ListRow,
+    LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAMESPACES, OpenArgs, OpenResult, OpenView,
+    Regarding, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, Gvr, IpcError, LevelFilter,
@@ -166,6 +166,7 @@ impl Agent {
         } else {
             args.namespaces
                 .iter()
+                .take(NAMESPACES)
                 .map(|namespace| target(Some(&args.kind), Some(namespace), None))
                 .collect()
         };
@@ -296,6 +297,7 @@ impl Agent {
         let targets: Vec<McpTarget<'_>> = args
             .checks
             .iter()
+            .take(CHECKS)
             .map(|check| McpTarget {
                 verb: Some(&check.verb),
                 subresource: check.subresource.as_deref(),
@@ -424,6 +426,11 @@ impl Agent {
     }
 
     async fn listed(&self, args: &ListArgs, noted: &mut Noted) -> Result<ListResult, IpcError> {
+        if args.namespaces.len() > NAMESPACES {
+            return Err(invalid(format!(
+                "give at most {NAMESPACES} namespaces, or none for every one the grant reads"
+            )));
+        }
         let reach = self.reach(&args.context, "list", &args.kind, noted).await?;
         let limit = limit(args.limit, MOST)?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
@@ -843,6 +850,9 @@ impl Agent {
         args: &AccessArgs,
         noted: &mut Noted,
     ) -> Result<AccessResult, IpcError> {
+        if args.checks.len() > CHECKS {
+            return Err(invalid(format!("ask at most {CHECKS} checks in one call")));
+        }
         let reach = self
             .reach(&args.context, "create", "selfsubjectaccessreviews", noted)
             .await?;
