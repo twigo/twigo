@@ -2,11 +2,13 @@ import { act, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { context, createFake } from "@twigo/protocol/testing";
 import type { Workbench } from "@twigo/workbench";
+import { ANSWERS, serving } from "../test/edits";
 import { mountKube } from "../test/fake";
 import { settle } from "../test/workbench";
 import { PODS } from "./kinds";
 import {
   diffUri,
+  draftUri,
   execUri,
   listUri,
   logsUri,
@@ -184,4 +186,58 @@ test("a tab of a space that is gone says nothing rather than guess a context", a
       objectUri({ space: "gone", gvr: PODS, namespace: "a", name: "b" }),
     ),
   ).toBeUndefined();
+});
+
+test("a draft's tab and its diff's tab say the path of the object the agent proposes to change, or to make", async () => {
+  const update = draftUri({ space: "prod-eu", id: "a".repeat(32) });
+  const create = draftUri({ space: "prod-eu", id: "b".repeat(32) });
+  const fake = createFake();
+  serving(fake, { api: "{}" });
+  fake.reply("schema_get", "{}");
+  fake.reply("apply_preview", ANSWERS.unchanged);
+  fake.reply("draft_open", ({ id }) =>
+    id === "a".repeat(32)
+      ? {
+          space: "prod-eu",
+          opened: {
+            target: {
+              gvr: DEPLOYMENTS,
+              namespaced: true,
+              namespace: "payments",
+              name: "api",
+            },
+            base: {},
+            lock: "7",
+          },
+          edited: { apiVersion: "apps/v1", kind: "Deployment" },
+          label: "Claude Code",
+        }
+      : {
+          space: "prod-eu",
+          opened: null,
+          edited: {
+            apiVersion: "v1",
+            kind: "ConfigMap",
+            metadata: { name: "fresh", namespace: "checkout" },
+          },
+          label: "Claude Code",
+        },
+  );
+  const workbench = await mountKube(fake);
+  expect(tooltip(workbench, update)).toBeUndefined();
+
+  act(() => {
+    workbench.editors.open(update);
+    workbench.editors.open(create);
+  });
+  await settle();
+  expect(tooltip(workbench, update)).toBe(
+    "prod-eu › payments › Deployment › api",
+  );
+  expect(tooltip(workbench, create)).toBe(
+    "prod-eu › checkout › ConfigMap › fresh",
+  );
+  expect(tooltip(workbench, diffUri({ kind: "apply", editor: create }))).toBe(
+    "prod-eu › checkout › ConfigMap › fresh",
+  );
 });

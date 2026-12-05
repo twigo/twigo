@@ -389,7 +389,7 @@ Each call now answers with its draft, and the status bar says `2 proposed change
 - **A proposal that ended.**
   With a draft's editor open, `Dismiss` it from the menu: the tab keeps its text and says `The proposal by Claude Code ended, so nothing here can be applied`, with no `Apply…`.
 - **A change on the server since the agent read it.**
-  After the draft and before `Open`, run `k -n twigo-smoke scale deployment ticker --replicas=3`: the preview says `Changed on the server since you opened it` and offers `Keep mine`, which previews again on the new version; `Reload` is not offered.
+  After the draft and before `Open`, run `k -n twigo-smoke scale deployment ticker --replicas=3`: the bar says `The object changed after the agent read it`, and the preview `Changed on the server since the agent read it`, with `Keep mine`, which previews again on the new version, and `Dismiss Proposal`, which ends the draft like `Dismiss` in the menu; `Reload` is not offered.
 - **An agent's open.**
   A `tools/call` of `open_in_twigo` with the context, `"view":"draft"` and `"draft":"<id>"`, the id `diff` answered, adds the tab and leaves the one in front where it is.
 

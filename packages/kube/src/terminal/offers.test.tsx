@@ -17,13 +17,12 @@ import { context, createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { Toaster } from "@twigo/ui";
 import { WorkbenchView, type Workbench } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
-import { settle } from "../../test/workbench";
+import { bareTabPaths, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import { terminals, withTerminalLayout } from "../../test/terminal";
 import { terminalUri } from "../uri";
 import { KubeconfigOffers } from "./offers";
 import { presentOffers } from "./presentOffers";
-import { tabPaths } from "../tabPaths";
 import { createTerminalTabs, registerTerminals } from "./register";
 import type { TerminalTabs } from "./tabs";
 
@@ -297,11 +296,7 @@ async function mounted(space = "dev"): Promise<Mounted> {
   terminals(fake);
   const workbench = await testWorkbench(fake);
   const tabs = createTerminalTabs(workbench);
-  registerTerminals(
-    workbench,
-    tabs,
-    tabPaths(workbench, { last: () => undefined }),
-  );
+  registerTerminals(workbench, tabs, bareTabPaths(workbench));
   await act(() => workbench.spaces.open(space));
   act(() => {
     workbench.spaces.select(space);

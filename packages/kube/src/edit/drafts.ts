@@ -15,6 +15,8 @@ import { kindOf, yamlOfObject } from "./object";
 export interface Proposal {
   readonly label: string;
   readonly name: string;
+  /** None for a kind that lives in no namespace. */
+  readonly namespace: string | undefined;
   /** The agent's text, which the copy's is measured against to tell that the person changed it. */
   readonly text: string;
   /** The object an update is of, which a lock on its version holds; none for a new one. */
@@ -139,6 +141,7 @@ export class DraftEdits {
       value: {
         label: opened.label,
         name: nameOf(opened) ?? "Proposal",
+        namespace: namespaceOf(opened),
         text,
         target: opened.opened?.target,
         kind: kindOf(opened.edited),
@@ -153,4 +156,12 @@ function nameOf({ opened, edited }: DraftOpened): string | undefined {
   if (opened !== null) return opened.target.name;
   const { metadata } = edited as { metadata?: { name?: unknown } };
   return typeof metadata?.name === "string" ? metadata.name : undefined;
+}
+
+function namespaceOf({ opened, edited }: DraftOpened): string | undefined {
+  if (opened !== null) return opened.target.namespace ?? undefined;
+  const { metadata } = edited as { metadata?: { namespace?: unknown } };
+  return typeof metadata?.namespace === "string"
+    ? metadata.namespace
+    : undefined;
 }

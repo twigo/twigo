@@ -1294,7 +1294,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   An editor with no `focus` of its own leaves it on its group.
 - **A tab's tooltip.**
   An editor's descriptor gives its tab a `tooltip`: where the editor's subject is, in one order, context › namespace › kind › object, as `prod-eu › payments › Pod › auth-api-7f9c8d6b5-h8lbx`.
-  A list's reads its context, its namespaces or `All namespaces` unless its kind is cluster-scoped, then its title; an object's, a logs tab's and a shell's their object's path, a shell's then its container; a forward's its target's path, then its port; a diff's the path of its object or manifest, or both sides of a comparison with `↔` between; a terminal's and a new manifest's their space's context.
+  A list's reads its context, its namespaces or `All namespaces` unless its kind is cluster-scoped, then its title; an object's, a logs tab's and a shell's their object's path, a shell's then its container; a forward's its target's path, then its port; a draft's the path of the object the agent proposes to change or to make; a diff's the path of its object, manifest or draft, or both sides of a comparison with `↔` between; a terminal's and a new manifest's their space's context.
   The context is the one of the tab's own space, which its URI names, whichever space shows, and the tooltip is asked for each time it opens, so a scope changed meanwhile reads as it is.
   It stays shut while a button is down on the tab, since a press held past its delay starts a drag, takes no pointer, so that it never lies where the tab is dropped, and keeps its delay after such a press.
 - **Reopen Closed Editor.**

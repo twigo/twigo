@@ -23,7 +23,7 @@ import {
   tabsIn,
 } from "@twigo/workbench/testing";
 import german from "../../../../crates/twigo-keyboard/layouts/german.json";
-import { settle } from "../../test/workbench";
+import { bareTabPaths, settle } from "../../test/workbench";
 import { withScreenSize } from "@twigo/ui/testing";
 import {
   ctrlC,
@@ -35,7 +35,6 @@ import {
 } from "../../test/terminal";
 import { terminalUri } from "../uri";
 import { workbenchKey } from "../xterm/keys";
-import { tabPaths } from "../tabPaths";
 import { createTerminalTabs, registerTerminals } from "./register";
 import type { TerminalTab, TerminalTabs } from "./tabs";
 
@@ -85,11 +84,7 @@ async function mounted(
   script?.(fake);
   const workbench = await testWorkbench(fake, platform);
   const tabs = createTerminalTabs(workbench);
-  registerTerminals(
-    workbench,
-    tabs,
-    tabPaths(workbench, { last: () => undefined }),
-  );
+  registerTerminals(workbench, tabs, bareTabPaths(workbench));
   await act(() => workbench.spaces.open(space));
   act(() => {
     workbench.spaces.select(space);
@@ -691,11 +686,7 @@ async function restarted(
   terminals(fake);
   const workbench = await testWorkbench(fake);
   const tabs = createTerminalTabs(workbench);
-  registerTerminals(
-    workbench,
-    tabs,
-    tabPaths(workbench, { last: () => undefined }),
-  );
+  registerTerminals(workbench, tabs, bareTabPaths(workbench));
   withNote(workbench);
   await act(() => workbench.spaces.open("qa"));
   act(() => {

@@ -315,6 +315,12 @@ test("a draft whose object changed since the agent read it offers Keep mine, whi
   expect(button("Reload")).toBeNull();
   expect(button("Compare")).toBeNull();
   expect(screen.getByText(/Keep mine applies the proposal/)).toBeTruthy();
+  expect(
+    screen.getByText("The object changed after the agent read it."),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("Changed on the server since the agent read it"),
+  ).toBeTruthy();
 
   fake.reply("apply_preview", ready());
   const [keepMine] = screen.getAllByRole("button", { name: "Keep mine" });

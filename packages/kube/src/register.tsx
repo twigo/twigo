@@ -54,7 +54,7 @@ export function registerKube(workbench: Workbench): void {
   const services = createServices(workbench);
   const { views, editors, commands, keybindings, quickAccess, menus } =
     workbench;
-  const paths = tabPaths(workbench, services.discovery);
+  const paths = tabPaths(workbench, services.discovery, services.edits.drafts);
 
   quickAccess.register(listProvider(workbench, services.discovery));
   quickAccess.register(namespaceProvider(workbench));
@@ -191,6 +191,7 @@ export function registerKube(workbench: Workbench): void {
     kind: DRAFT_KIND,
     title: (uri) => draftName(uri.href),
     titleEndTells: true,
+    tooltip: (uri) => paths.draft(uri.href),
     icon: ({ className }) => <Bot className={className} />,
     component: ({ uri }) => (
       <DraftEditor

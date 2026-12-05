@@ -185,7 +185,10 @@ function Stale({
   const draft = parseDraftUri(uri) !== undefined;
   return (
     <Panel>
-      <Callout tone="warn" title="Changed on the server since you opened it">
+      <Callout
+        tone="warn"
+        title={`Changed on the server since ${draft ? "the agent read it" : "you opened it"}`}
+      >
         <p>{message}</p>
         <p className="text-xs text-support">
           {keepable &&

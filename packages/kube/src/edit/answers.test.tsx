@@ -85,6 +85,9 @@ test("each answer has its own view, with its own choices", async () => {
 
   await shown(ANSWERS.stale);
   expect(screen.getByText(/the object has been modified/)).toBeTruthy();
+  expect(
+    screen.getByText("Changed on the server since you opened it"),
+  ).toBeTruthy();
   expect(buttons()).toEqual(["Compare", "Reload", "Keep mine", "Dismiss"]);
   cleanup();
 
