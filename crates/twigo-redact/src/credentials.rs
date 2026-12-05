@@ -39,8 +39,10 @@ const FORMATS: [&str; 14] = [
     // quoted as JSON or on a line of its own: Headlamp, L86-L100, within the line.
     r#""(?i:authorization|x-api-key|x-auth-token)"[ \t]*:[ \t]*"([^"\r\n]+)""#,
     r"(?-u:\b)(?i:authorization|x-api-key|x-auth-token)[ \t]*:[ \t]*([^\r\n]+)",
-    // A URL's `user:password`, RFC 3986 section 3.2.1, the user perhaps empty.
-    r"(?-u:\b)[A-Za-z][A-Za-z0-9+.-]*://([^\s:/?#@]*:[^\s/?#@]+)@",
+    // A URL's `user:password`, RFC 3986 section 3.2.1, the user perhaps empty,
+    // to the last `@` before the authority ends at `/`, `?` or `#` (section
+    // 3.2), as Go's `parseAuthority` takes it, go1.25.5 `net/url/url.go` L593.
+    r"(?-u:\b)[A-Za-z][A-Za-z0-9+.-]*://([^\s:/?#]*:[^\s/?#]+)@",
 ];
 
 static FOUND: LazyLock<Regex> =
@@ -153,6 +155,14 @@ mod tests {
                 "redis://:hunter22@cache".to_owned(),
                 "redis://<9 bytes>@cache".to_owned(),
             ),
+            (
+                "postgres://app:p@ssw0rd-x@db:5432/app".to_owned(),
+                "postgres://<14 bytes>@db:5432/app".to_owned(),
+            ),
+            (
+                "https://me@corp.example:token@git.example/x.git".to_owned(),
+                "https://<21 bytes>@git.example/x.git".to_owned(),
+            ),
         ];
         for (text, expected) in cases {
             assert_eq!(masked(&text), (expected, 1), "{text}");
@@ -172,6 +182,7 @@ mod tests {
             "--authorization-mode=Node,RBAC",
             "ssh://git@github.com/twigo/twigo.git",
             "http://10.96.0.1:443/api",
+            "https://me@corp.example:8443/x@y",
             "eyJhbGciOiJSUzI1NiJ9 is a header alone",
             "the PEM block starts with BEGIN CERTIFICATE",
             "<8 bytes>",
