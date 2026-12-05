@@ -262,7 +262,7 @@ async fn a_grant_that_cannot_be_saved_is_refused_and_a_withdrawal_that_cannot_ho
 }
 
 #[tokio::test]
-async fn the_gate_writes_a_grant_s_use_once_it_lets_a_read_out_and_not_again_within_a_minute() {
+async fn the_gate_notes_a_grant_s_use_once_it_lets_a_read_out_and_not_again_within_a_minute() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("grants.json");
     let policy = opened(&path, Audit::off());
@@ -292,13 +292,37 @@ async fn the_gate_writes_a_grant_s_use_once_it_lets_a_read_out_and_not_again_wit
     )
     .await;
     assert_eq!(refused, Some(BlockReason::NoGrant));
-    assert_eq!(used(), serde_json::Value::Null);
+    assert!(policy.uses().is_none());
     assert_eq!(read(&policy, client, "kind-dev", DEV, PODS).await, None);
+    assert_eq!(used(), serde_json::Value::Null, "the gate writes nothing");
+    policy.uses().expect("a use to write").write();
     let first = used();
     assert!(first.is_string(), "{first}");
-    let written = std::fs::read(&path).unwrap();
     assert_eq!(read(&policy, client, "kind-dev", DEV, PODS).await, None);
-    assert_eq!(std::fs::read(&path).unwrap(), written);
+    assert!(policy.uses().is_none());
+}
+
+#[tokio::test]
+async fn a_use_taken_before_a_withdrawal_never_writes_the_grant_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grants.json");
+    let policy = opened(&path, Audit::off());
+    let steward = Steward::of(&policy);
+    let client = steward.make_client("an agent").unwrap();
+    let cluster = ClusterDigest::of(DEV);
+    steward
+        .give(client, "kind-dev", cluster, Namespaces::All, false)
+        .unwrap();
+
+    assert_eq!(read(&policy, client, "kind-dev", DEV, PODS).await, None);
+    let uses = policy.uses().expect("a use to write");
+    steward.withdraw(client, "kind-dev").unwrap();
+    uses.write();
+    let reopened = opened(&path, Audit::off());
+    assert_eq!(
+        read(&reopened, client, "kind-dev", DEV, PODS).await,
+        Some(BlockReason::NoGrant)
+    );
 }
 
 #[tokio::test]

@@ -862,6 +862,16 @@ impl Core {
         self.approvals.answer(window.id(), answer)
     }
 
+    /// Writes the grants' last uses on the blocking pool as `changes` ticks,
+    /// one write at a time, so that the uses noted meanwhile go in the next.
+    async fn write_grant_uses(&self, mut changes: watch::Receiver<u64>) {
+        while changes.changed().await.is_ok() {
+            if let Some(uses) = self.policy.uses() {
+                twigo_panic::blocking(move || uses.write()).await;
+            }
+        }
+    }
+
     /// Retires every connection on wake, and those whose route moved on a
     /// network change, which also tells the sessions of those (ARCHITECTURE
     /// 3.2, 4.6), for as long as the watch lasts.
@@ -887,7 +897,7 @@ impl Core {
     /// variables, tell the state store and the connections which contexts the
     /// sources list, make the terminals' offers anew as the files change, end
     /// the unlocks that run out, tell the pages each change of the agents'
-    /// grants, recheck the forwards when a mode or the catalog changes, and, where `network` is given, retire connections on
+    /// grants and write their last uses, recheck the forwards when a mode or the catalog changes, and, where `network` is given, retire connections on
     /// wake and on a network change. A duty that panics starts again, at most
     /// three times in five minutes; past that, for a thread of the core's
     /// that cannot go on, and for a panic of the supervisor's own task,
@@ -1018,11 +1028,17 @@ impl Core {
         self.duty(&mut supervisor, "unlock expiry", |core| async move {
             core.policy.follow_unlocks().await;
         });
-        // Taken now, so a change made before the duty first runs is told too.
+        // Taken now, so a change made before a duty first runs is followed
+        // too.
         let grants = self.policy.grant_changes();
+        let uses = grants.clone();
         self.duty(&mut supervisor, "agent grants", move |core| {
             let grants = grants.clone();
             async move { core.agents.follow_grants(grants).await }
+        });
+        self.duty(&mut supervisor, "grant uses", move |core| {
+            let uses = uses.clone();
+            async move { core.write_grant_uses(uses).await }
         });
         self.duty(&mut supervisor, "forward modes", |core| async move {
             core.follow_forward_modes().await;

@@ -16,7 +16,7 @@ use twigo_ipc::{
 
 use crate::audit::{By, Entry, GrantChange, Granted};
 use crate::friction::{self, Risk, Unmet};
-use crate::grants::{self, Client, GrantRefused, Grants};
+use crate::grants::{self, Client, GrantRefused, Grants, Uses};
 use crate::protection::{Kept, Unreadable};
 use crate::{
     Actor, Approval, Attributes, Audit, Choices, ClientId, ClusterDigest, Connection, Gate,
@@ -263,8 +263,7 @@ pub struct Policy {
     audit: Audit,
     served: Served,
     /// What the person granted each MCP client, under a lock of its own, so
-    /// that an agent's checks, and the write of a grant's last use, keep off
-    /// everyone else's.
+    /// that an agent's checks keep off everyone else's.
     grants: Mutex<grants::Held>,
 }
 
@@ -667,9 +666,17 @@ impl Policy {
         self.grants().client(client)
     }
 
-    /// Notes that `client`'s grant on `context` let a request out now.
+    /// Notes that `client`'s grant on `context` let a request out now,
+    /// which [`Policy::uses`] writes.
     pub(crate) fn used(&self, client: ClientId, context: &str) {
         self.grants().used(client, context, Timestamp::now());
+    }
+
+    /// The grants' last uses that the file does not hold yet, which the core
+    /// writes on the blocking pool as [`Policy::grant_changes`] ticks, so that
+    /// no decision waits for the write: none where there are none.
+    pub fn uses(&self) -> Option<Uses> {
+        self.grants().uses()
     }
 
     /// Whether the admin's policy file has `context`'s terminals go through

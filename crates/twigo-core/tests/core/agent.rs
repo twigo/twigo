@@ -2118,6 +2118,19 @@ async fn a_page_hears_of_a_grant_that_moved_before_its_ask_and_of_each_use_a_cal
 
     agent.list(list("kind-a", "pods", &[])).await.unwrap();
     assert_eq!(next(&mut heard).await, "changed", "its first use");
+    let used = || {
+        let file = std::fs::read(data.path().join("grants.json")).unwrap();
+        let file: Value = serde_json::from_slice(&file).unwrap();
+        file["clients"][mine.to_string()]["contexts"]["kind-a"]["used"].is_string()
+    };
+    let written = async {
+        while !used() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, written)
+        .await
+        .expect("the grants' file takes the use");
     agent.list(list("kind-a", "pods", &[])).await.unwrap();
     assert!(
         told(&mut heard).is_empty(),

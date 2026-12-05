@@ -2,8 +2,8 @@
 //! `grants.json` in the app-data directory, beside `protection.json`. Only
 //! Rust writes it, atomically and for the person alone, and only the
 //! [`Steward`](crate::Steward) changes it: it makes a client, gives or
-//! withdraws a grant, or forgets a client. A grant's last use is written at
-//! most once a minute.
+//! withdraws a grant, or forgets a client. A grant's last use is noted at
+//! most once a minute, and written off the gate ([`Uses`]).
 //!
 //! A grant is a client's on one context: the cluster its clients reached as
 //! it was given, the namespaces it reads, all or a list, and whether it reads
@@ -35,6 +35,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -234,10 +235,14 @@ impl Grants {
 
     pub(crate) fn open(self) -> Held {
         Held {
-            path: self.path,
+            store: Arc::new(Store {
+                path: self.path,
+                written: Mutex::default(),
+            }),
             unreadable: self.read.is_none(),
             clients: self.read.unwrap_or_default(),
-            stamps: Repeats::default(),
+            generation: 0,
+            unwritten: false,
             changes: watch::Sender::new(0),
         }
     }
@@ -252,14 +257,80 @@ impl Default for Grants {
 
 /// The grants a policy holds, and where it keeps them.
 pub(crate) struct Held {
-    path: Option<PathBuf>,
+    store: Arc<Store>,
     /// The file could not be read as the app started: it holds no grant,
     /// and nothing writes over it.
     unreadable: bool,
     clients: Clients,
+    /// Moves with each change of `clients`, so that no write puts older
+    /// ones over newer.
+    generation: u64,
+    /// Whether a grant's last use moved since the clients were last taken
+    /// to be written.
+    unwritten: bool,
+    changes: watch::Sender<u64>,
+}
+
+/// Where the grants are kept.
+struct Store {
+    path: Option<PathBuf>,
+    written: Mutex<Written>,
+}
+
+#[derive(Default)]
+struct Written {
+    /// [`Held::generation`] of the clients the file holds.
+    generation: u64,
     /// The writes of a grant's last use that failed.
     stamps: Repeats,
-    changes: watch::Sender<u64>,
+}
+
+/// The grants' last uses the file does not hold yet, with the clients as
+/// they were when taken, to be written off the gate, where no decision
+/// waits for the write.
+pub struct Uses {
+    store: Arc<Store>,
+    clients: Clients,
+    generation: u64,
+}
+
+impl Uses {
+    /// Writes the clients as taken, unless the file holds newer ones.
+    pub fn write(self) {
+        let mut written = self.store.written.lock().expect("grants' file lock");
+        if self.generation <= written.generation {
+            return;
+        }
+        match self.store.write(&self.clients) {
+            Ok(()) => {
+                written.generation = self.generation;
+                if let Some(count) = written.stamps.ended() {
+                    tracing::warn!(count, "more writes of a grant's last use failed");
+                }
+            }
+            Err(error) if written.stamps.failed() => {
+                let path = self.store.file();
+                tracing::warn!(%path, %error, "could not write a grant's last use");
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+impl Store {
+    fn write(&self, clients: &Clients) -> io::Result<()> {
+        match &self.path {
+            Some(path) => crate::private::keep(path, &json(clients)),
+            None => Ok(()),
+        }
+    }
+
+    fn file(&self) -> String {
+        self.path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default()
+    }
 }
 
 impl Held {
@@ -269,7 +340,8 @@ impl Held {
         self.changes.subscribe()
     }
 
-    fn changed(&self) {
+    fn changed(&mut self) {
+        self.generation += 1;
         self.changes.send_modify(|count| *count += 1);
     }
 
@@ -303,7 +375,8 @@ impl Held {
     }
 
     /// Notes that `client`'s grant on `context` let a request through at
-    /// `now`, and writes it where the use last written is [`USE`] old.
+    /// `now`, where the use it noted last is [`USE`] old, for [`Held::uses`]
+    /// to write.
     pub(crate) fn used(&mut self, client: ClientId, context: &str, now: Timestamp) {
         let grant = self
             .clients
@@ -319,19 +392,21 @@ impl Held {
             return;
         }
         grant.used = Some(now);
+        self.unwritten = true;
         self.changed();
-        match self.write(&self.clients) {
-            Ok(()) => {
-                if let Some(count) = self.stamps.ended() {
-                    tracing::warn!(count, "more writes of a grant's last use failed");
-                }
-            }
-            Err(error) if self.stamps.failed() => {
-                let path = self.file();
-                tracing::warn!(%path, %error, "could not write a grant's last use");
-            }
-            Err(_) => {}
+    }
+
+    /// The last uses noted since the clients were last taken to be written,
+    /// none where there are none.
+    pub(crate) fn uses(&mut self) -> Option<Uses> {
+        if !std::mem::take(&mut self.unwritten) {
+            return None;
         }
+        Some(Uses {
+            store: Arc::clone(&self.store),
+            clients: self.clients.clone(),
+            generation: self.generation,
+        })
     }
 
     /// Makes a client the person named `label`, at `made`, once the file
@@ -349,7 +424,7 @@ impl Held {
                 contexts,
             },
         );
-        self.save(&next)?;
+        self.save(&next, self.generation + 1)?;
         self.clients = next;
         self.changed();
         Ok(client)
@@ -378,7 +453,7 @@ impl Held {
         };
         made.contexts.insert(context.to_owned(), grant.clone());
         let label = made.label.clone();
-        self.save(&next)?;
+        self.save(&next, self.generation + 1)?;
         self.clients = next;
         self.changed();
         Ok((label, grant))
@@ -404,39 +479,28 @@ impl Held {
 
     /// Writes what it holds, as a withdrawal or a client forgotten left it.
     pub(crate) fn save_held(&self) -> Result<(), GrantRefused> {
-        self.save(&self.clients)
+        self.save(&self.clients, self.generation)
     }
 
-    /// Writes `clients`, which the policy holds only once the file holds
-    /// them; never over a file that could not be read.
-    fn save(&self, clients: &Clients) -> Result<(), GrantRefused> {
+    /// Writes `clients`, of `generation`, which the policy holds only once
+    /// the file holds them; never over a file that could not be read.
+    fn save(&self, clients: &Clients, generation: u64) -> Result<(), GrantRefused> {
         self.writable()?;
-        self.write(clients).map_err(|error| {
-            let path = self.file();
+        let mut written = self.store.written.lock().expect("grants' file lock");
+        self.store.write(clients).map_err(|error| {
+            let path = self.store.file();
             tracing::error!(%path, %error, "could not save the MCP clients' grants");
             GrantRefused::Unsaved(path, error.kind())
-        })
+        })?;
+        written.generation = generation;
+        Ok(())
     }
 
     fn writable(&self) -> Result<(), GrantRefused> {
         match self.unreadable {
-            true => Err(GrantRefused::Unreadable(self.file())),
+            true => Err(GrantRefused::Unreadable(self.store.file())),
             false => Ok(()),
         }
-    }
-
-    fn write(&self, clients: &Clients) -> io::Result<()> {
-        match &self.path {
-            Some(path) => crate::private::keep(path, &json(clients)),
-            None => Ok(()),
-        }
-    }
-
-    fn file(&self) -> String {
-        self.path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_default()
     }
 }
 
@@ -509,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn a_grant_s_use_is_written_at_most_once_a_minute() {
+    fn a_grant_s_use_is_noted_at_most_once_a_minute_and_written_by_what_takes_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("grants.json");
         let mut held = Grants::read(&path).open();
@@ -533,14 +597,19 @@ mod tests {
                 .unwrap()
         };
 
+        let mut used = |context, at| {
+            held.used(client, context, at);
+            held.uses()
+        };
+
         assert_eq!(written(), None);
-        held.used(client, "kind-a", start);
+        let uses = used("kind-a", start).expect("a use to write");
+        assert_eq!(written(), None, "noted, not written");
+        uses.write();
         assert_eq!(written(), Some(start));
-        held.used(client, "kind-a", after(59));
-        assert_eq!(written(), Some(start));
-        held.used(client, "kind-a", after(60));
+        assert!(used("kind-a", after(59)).is_none());
+        used("kind-a", after(60)).unwrap().write();
         assert_eq!(written(), Some(after(60)));
-        held.used(client, "kind-b", after(200));
-        assert_eq!(written(), Some(after(60)));
+        assert!(used("kind-b", after(200)).is_none());
     }
 }
