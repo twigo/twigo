@@ -284,12 +284,19 @@ impl ServerHandler for Handler {
         }
         let called = contain("mcp call", entry.call(&self.agent, &arguments));
         // The call is polled first, so a cancel that arrived before it began
-        // still finds its audit line, which the dropped call writes.
+        // still finds its audit line, which the dropped call writes. rmcp
+        // 3.12.1 drops the answer to a call its agent cancelled (`service.rs`
+        // L1756-L1761, L1600-L1602), so the agent reads this one only where
+        // the server ended as Twigo quit.
         let called = tokio::select! {
             biased;
             called = called => called,
             () = context.ct.cancelled() => {
-                return Err(McpError::internal_error("this call was cancelled", None));
+                return Ok(failed(
+                    ErrorCode::McpNotRunning,
+                    "Twigo closed while this call ran; open Twigo and call again",
+                )
+                .into());
             }
         };
         match called {

@@ -154,5 +154,6 @@ async fn ending_the_server_writes_the_audit_line_of_a_call_under_way_before_it_r
         (1, &json!("logs"), &json!("cancelled"))
     );
     assert_eq!(world.stall.dropped(), 1);
-    assert!(bounded(asked).await.unwrap().is_err());
+    let answered = bounded(asked).await.unwrap().unwrap();
+    assert_eq!(refusal(&answered).0, "mcp.not-running");
 }
