@@ -242,6 +242,34 @@ test("a draft that ends elsewhere keeps its text, says that the proposal ended, 
   expect(close).toHaveBeenCalledWith(APPLY_DIFF);
 });
 
+test("a ready preview still held when the draft ends is no longer applicable", async () => {
+  const { edits, keys } = await drafted();
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  edits.previews.shown(URI);
+  expect(keys()("edit.applicable")).toBe(true);
+
+  edits.drafts.end(URI);
+  expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  expect(keys()("edit.applicable")).toBe(false);
+});
+
+test("an immutable answer still held when the draft ends no longer offers to recreate", async () => {
+  const { edits, keys } = await drafted({
+    answer: ANSWERS.recreate as ApplyPreviewed,
+  });
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({
+      answer: { state: "immutable" },
+    });
+  });
+  expect(keys()("edit.recreate")).toBe(true);
+
+  edits.drafts.end(URI);
+  expect(keys()("edit.recreate")).toBe(false);
+});
+
 test("draft.gone from a preview says the same, and the tab keeps what the person made of the text", async () => {
   const { fake, edits, keys } = await drafted();
   await vi.waitFor(() => {

@@ -68,8 +68,9 @@ export function editKeys(
   uri: string,
 ): Readonly<Record<string, ContextValue>> {
   const proposal = drafts.proposal(uri);
-  // An ended draft keeps its text to be read, and holds no edit that can go.
-  const copy = proposal?.ended ? undefined : copies.get(uri);
+  const ended = proposal?.ended === true;
+  // An ended draft keeps its text to be read, and holds no edit that can go or be applied.
+  const copy = ended ? undefined : copies.get(uri);
   const preview = previews.get(uri);
   const answer = preview?.state === "answered" ? preview.answer : undefined;
   const refused =
@@ -101,12 +102,13 @@ export function editKeys(
       answer?.state === "ready" &&
       preview?.state === "answered" &&
       preview.shown &&
-      preview.subject.text === copies.get(uri)?.text &&
+      preview.subject.text === copy?.text &&
       !planning &&
       !refused,
     "edit.recreate":
       answer?.state === "immutable" &&
       answer.recreate !== null &&
+      !ended &&
       !planning &&
       !refused,
   };
