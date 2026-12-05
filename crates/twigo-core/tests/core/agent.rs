@@ -2099,26 +2099,35 @@ async fn a_page_hears_of_a_grant_that_moved_before_its_ask_and_of_each_use_a_cal
     let window = windows.open("main");
     let (send, mut heard) = tokio::sync::mpsc::unbounded_channel();
     core.follow_agents(&window, move |event| send.send(event).is_ok());
-    let mut told = || {
+    let said = |event| match event {
+        AgentEvent::Changed => "changed".to_owned(),
+        AgentEvent::Asked { context, .. } => format!("asked {context}"),
+        other => format!("{other:?}"),
+    };
+    let next = async |heard: &mut tokio::sync::mpsc::UnboundedReceiver<AgentEvent>| {
+        let next = tokio::time::timeout(WAIT, heard.recv()).await;
+        said(next.unwrap().unwrap())
+    };
+    let told = |heard: &mut tokio::sync::mpsc::UnboundedReceiver<AgentEvent>| {
         std::iter::from_fn(|| heard.try_recv().ok())
-            .map(|event| match event {
-                AgentEvent::Changed => "changed".to_owned(),
-                AgentEvent::Asked { context, .. } => format!("asked {context}"),
-                other => format!("{other:?}"),
-            })
+            .map(said)
             .collect::<Vec<_>>()
     };
     let agent = core.agent(mine, 1);
+    assert_eq!(next(&mut heard).await, "changed", "made and given");
 
     agent.list(list("kind-a", "pods", &[])).await.unwrap();
-    assert_eq!(told(), ["changed"], "its first use");
+    assert_eq!(next(&mut heard).await, "changed", "its first use");
     agent.list(list("kind-a", "pods", &[])).await.unwrap();
-    assert!(told().is_empty(), "no use written within a minute");
+    assert!(
+        told(&mut heard).is_empty(),
+        "no use written within a minute"
+    );
     for _ in 0..2 {
         let refused = agent.list(list("kind-b", "pods", &[])).await.unwrap_err();
         assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant);
     }
-    assert_eq!(told(), ["changed", "asked kind-b"]);
+    assert_eq!(told(&mut heard), ["changed", "asked kind-b"]);
 }
 
 #[tokio::test]

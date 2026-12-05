@@ -3267,7 +3267,7 @@ Best effort:
   Withdraw and Forget act at once (6.4).
 - Clients and grants are kept in `grants.json`, which reads closed (4.8, [decision](decisions/kept-files.md)).
 - The agents page, `twigo:///agents` (4.3), lists the clients newest first, each a card with its name, when it was made, Grant… and Forget, and a table of its grants: the context, the namespaces, whether it reads logs, when it was last used, whether it holds, or the context moved to another cluster or is gone, which the page reads from the kubeconfig without connecting, and Grant… and Withdraw.
-  It reads them again each time the pages hear that the clients changed: a client made or forgotten, a grant given or withdrawn, a call that found a grant's context moved to another cluster, told before its ask (below), and a call whose requests wrote a grant's last use, which `grants.json` keeps once a minute at most (4.8).
+  It reads them again each time the pages hear that the clients changed, which the core tells as the policy says that what it holds changed (`Policy::grant_changes`): a client made or forgotten, a grant given or withdrawn, or a grant's last use, noted once a minute at most (4.8); and when a call found a grant's context moved to another cluster, told before its ask (below).
   Where the page is narrow the columns go, Last used first, then Logs, State and Namespaces, one set for every card, whose `Table` takes the same column template, so that their columns line up whatever their cells hold.
 
 **A call never waits for the person.**

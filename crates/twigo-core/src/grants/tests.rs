@@ -287,6 +287,13 @@ fn heard(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<AgentEvent> {
     std::iter::from_fn(|| events.try_recv().ok()).collect()
 }
 
+async fn next(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> AgentEvent {
+    tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .expect("the page hears what changed")
+        .expect("the page follows")
+}
+
 fn asked(id: &str, context: &str, at: i64) -> AgentEvent {
     AgentEvent::Asked {
         client: id.to_owned(),
@@ -317,7 +324,7 @@ async fn a_page_hears_an_agents_ask_once_a_minute_for_a_context_and_each_change_
 
     let id = core.mcp_client_make("an agent").unwrap();
     let client = client_id(&id).unwrap();
-    assert_eq!(heard(&mut events), [AgentEvent::Changed]);
+    assert_eq!(next(&mut events).await, AgentEvent::Changed);
 
     let before = jiff::Timestamp::now().as_millisecond();
     tokio::time::pause();
@@ -346,15 +353,15 @@ async fn a_page_hears_an_agents_ask_once_a_minute_for_a_context_and_each_change_
     run(&core, &window, grant(&id, "kind-a", Namespaces::All, false))
         .await
         .unwrap();
-    assert_eq!(heard(&mut events), [AgentEvent::Changed]);
+    assert_eq!(next(&mut events).await, AgentEvent::Changed);
     let withdraw = WithdrawMcpGrant {
         client: id.clone(),
         context: "kind-a".to_owned(),
     };
     core.mcp_grant_withdraw(withdraw).unwrap();
-    assert_eq!(heard(&mut events), [AgentEvent::Changed]);
+    assert_eq!(next(&mut events).await, AgentEvent::Changed);
     core.mcp_client_forget(&id).unwrap();
-    assert_eq!(heard(&mut events), [AgentEvent::Changed]);
+    assert_eq!(next(&mut events).await, AgentEvent::Changed);
 }
 
 /// The asks among `events`, by client and context, sorted.
@@ -450,7 +457,7 @@ async fn an_agent_asks_only_for_a_context_the_catalog_lists() {
     let client = client_id(&id).unwrap();
     let main = windows.open("main");
     let mut events = follow(&core, &main);
-    heard(&mut events);
+    assert_eq!(next(&mut events).await, AgentEvent::Changed);
 
     let unlisted = OpenArgs {
         context: "prod-eu (read-only)".to_owned(),

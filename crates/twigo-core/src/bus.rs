@@ -618,7 +618,6 @@ impl Bus {
                     )
                     .map_err(|error| grants::refused(&error))?;
                 self.agents.granted(grant.client, &context);
-                self.agents.changed();
                 done_at_once(send, done);
                 return Ok(());
             }

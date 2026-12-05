@@ -655,6 +655,12 @@ impl Policy {
         self.grants().clients()
     }
 
+    /// Ticks at every change of what [`Policy::clients`] answers: a client
+    /// made or forgotten, a grant given or withdrawn, or a grant's last use.
+    pub fn grant_changes(&self) -> watch::Receiver<u64> {
+        self.grants().changes()
+    }
+
     /// The MCP client `client` and its grants, none where Twigo made no such
     /// client; [`GrantRefused::Unreadable`] as [`Policy::clients`] says.
     pub fn client(&self, client: ClientId) -> Result<Option<Client>, GrantRefused> {

@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 use twigo_ipc::{ErrorCode, IpcError, Namespaces};
 use twigo_log::{Repeats, problems};
 
@@ -237,6 +238,7 @@ impl Grants {
             unreadable: self.read.is_none(),
             clients: self.read.unwrap_or_default(),
             stamps: Repeats::default(),
+            changes: watch::Sender::new(0),
         }
     }
 }
@@ -257,9 +259,20 @@ pub(crate) struct Held {
     clients: Clients,
     /// The writes of a grant's last use that failed.
     stamps: Repeats,
+    changes: watch::Sender<u64>,
 }
 
 impl Held {
+    /// Ticks at every change of what [`Held::clients`] answers: a client made
+    /// or forgotten, a grant given or withdrawn, or a grant's last use.
+    pub(crate) fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn changed(&self) {
+        self.changes.send_modify(|count| *count += 1);
+    }
+
     /// Whether `client`'s grant on `context` covers `attributes`, of
     /// clients that reach `cluster`, none where that is not known.
     pub(crate) fn covers(
@@ -306,6 +319,7 @@ impl Held {
             return;
         }
         grant.used = Some(now);
+        self.changed();
         match self.write(&self.clients) {
             Ok(()) => {
                 if let Some(count) = self.stamps.ended() {
@@ -337,6 +351,7 @@ impl Held {
         );
         self.save(&next)?;
         self.clients = next;
+        self.changed();
         Ok(client)
     }
 
@@ -365,6 +380,7 @@ impl Held {
         let label = made.label.clone();
         self.save(&next)?;
         self.clients = next;
+        self.changed();
         Ok((label, grant))
     }
 
@@ -373,13 +389,17 @@ impl Held {
     pub(crate) fn withdraw(&mut self, client: ClientId, context: &str) -> Option<(String, Grant)> {
         let made = self.clients.get_mut(&client)?;
         let grant = made.contexts.remove(context)?;
-        Some((made.label.clone(), grant))
+        let label = made.label.clone();
+        self.changed();
+        Some((label, grant))
     }
 
     /// Forgets `client` at once, its grants with it, before any save; says
     /// what it was, none where there was no such client.
     pub(crate) fn forget(&mut self, client: ClientId) -> Option<Client> {
-        self.clients.remove(&client)
+        let forgotten = self.clients.remove(&client)?;
+        self.changed();
+        Some(forgotten)
     }
 
     /// Writes what it holds, as a withdrawal or a client forgotten left it.

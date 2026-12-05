@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use tokio::sync::watch;
 use tokio::time::Instant;
 use twigo_ipc::{AgentEvent, Opening, Space};
 use twigo_policy::ClientId;
@@ -73,6 +74,15 @@ impl State {
 }
 
 impl Agents {
+    /// Tells every page each change of the clients and their grants, a
+    /// grant's last use included, that `changes` ticks at, for as long as
+    /// the policy lives.
+    pub(crate) async fn follow_grants(&self, mut changes: watch::Receiver<u64>) {
+        while changes.changed().await.is_ok() {
+            self.state().followers.tell_all(&AgentEvent::Changed);
+        }
+    }
+
     /// `send` gets what `window` hears of the agents from now on, the asks
     /// that still wait for the person first, until it says the page is gone
     /// or the page drops what this returns; none for a page that ended.
@@ -190,12 +200,6 @@ impl Agents {
         pages
             .iter()
             .any(|page| state.followers.tell(page, event.clone()))
-    }
-
-    /// Tells every page that the clients or their grants changed, a grant's
-    /// last use included.
-    pub(crate) fn changed(&self) {
-        self.state().followers.tell_all(&AgentEvent::Changed);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {

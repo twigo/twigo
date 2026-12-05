@@ -68,7 +68,7 @@ use twigo_kube::kubeconfig;
 use twigo_kube::openapi;
 use twigo_netmon::Event;
 use twigo_panic::{Fatal, Reporter, Reports, Supervisor};
-use twigo_policy::{Audit, Change, Grant, Grants, Policy, Protection};
+use twigo_policy::{Audit, Change, Grants, Policy, Protection};
 use twigo_sessions::logs::Session;
 
 use actions::undo::Undos;
@@ -854,20 +854,6 @@ impl Core {
         }
     }
 
-    /// An agent's call on `context` ended whose client's grant there was last
-    /// used `before` as the call reached it: the pages hear that the clients
-    /// changed where a request since wrote a later use, which the grants' file
-    /// keeps once a minute at most.
-    pub(crate) fn agent_used(&self, client: ClientId, context: &str, before: Option<Timestamp>) {
-        let Ok(Some(held)) = self.policy.client(client) else {
-            return;
-        };
-        let used = held.contexts().get(context).and_then(Grant::used);
-        if used.is_some() && used != before {
-            self.agents.changed();
-        }
-    }
-
     /// The person's answer to an ask of `window`'s, refused for one that is
     /// gone or another page's, for a delete's without the context's name
     /// typed, and for one that does not fit the ask; a type given to an
@@ -900,8 +886,8 @@ impl Core {
     /// The duties follow the catalog's sources and the login shell's proxy
     /// variables, tell the state store and the connections which contexts the
     /// sources list, make the terminals' offers anew as the files change, end
-    /// the unlocks that run out, recheck the forwards when a mode or the
-    /// catalog changes, and, where `network` is given, retire connections on
+    /// the unlocks that run out, tell the pages each change of the agents'
+    /// grants, recheck the forwards when a mode or the catalog changes, and, where `network` is given, retire connections on
     /// wake and on a network change. A duty that panics starts again, at most
     /// three times in five minutes; past that, for a thread of the core's
     /// that cannot go on, and for a panic of the supervisor's own task,
@@ -1031,6 +1017,12 @@ impl Core {
         });
         self.duty(&mut supervisor, "unlock expiry", |core| async move {
             core.policy.follow_unlocks().await;
+        });
+        // Taken now, so a change made before the duty first runs is told too.
+        let grants = self.policy.grant_changes();
+        self.duty(&mut supervisor, "agent grants", move |core| {
+            let grants = grants.clone();
+            async move { core.agents.follow_grants(grants).await }
         });
         self.duty(&mut supervisor, "forward modes", |core| async move {
             core.follow_forward_modes().await;

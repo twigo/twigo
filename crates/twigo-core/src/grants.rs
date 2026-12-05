@@ -64,7 +64,6 @@ impl Core {
     pub fn mcp_client_make(&self, label: &str) -> Result<String, IpcError> {
         let made = self.bus.steward().make_client(label);
         let made = made.map_err(|error| refused(&error))?;
-        self.agents.changed();
         Ok(made.to_string())
     }
 
@@ -74,7 +73,6 @@ impl Core {
         let client = client_id(client)?;
         let forgotten = self.bus.steward().forget_client(client);
         self.agents.forgot(client);
-        self.agents.changed();
         forgotten.map_err(|error| refused(&error))
     }
 
@@ -83,7 +81,6 @@ impl Core {
     pub fn mcp_grant_withdraw(&self, request: WithdrawMcpGrant) -> Result<(), IpcError> {
         let client = client_id(&request.client)?;
         let withdrawn = self.bus.steward().withdraw(client, &request.context);
-        self.agents.changed();
         withdrawn.map_err(|error| refused(&error))
     }
 

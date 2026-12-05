@@ -301,6 +301,47 @@ async fn the_gate_writes_a_grant_s_use_once_it_lets_a_read_out_and_not_again_wit
     assert_eq!(std::fs::read(&path).unwrap(), written);
 }
 
+#[tokio::test]
+async fn the_grants_tick_at_each_change_of_a_client_a_grant_or_its_last_use_and_at_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = opened(&dir.path().join("grants.json"), Audit::off());
+    let steward = Steward::of(&policy);
+    let mut changes = policy.grant_changes();
+    let mut ticked = move || {
+        let ticked = changes.has_changed().unwrap();
+        changes.mark_unchanged();
+        ticked
+    };
+    let unknown: ClientId = CLAUDE.parse().unwrap();
+    let cluster = ClusterDigest::of(DEV);
+
+    let client = steward.make_client("an agent").unwrap();
+    assert!(ticked(), "made");
+    let given = steward.give(unknown, "kind-dev", cluster, Namespaces::All, false);
+    assert_eq!(given, Err(GrantRefused::NoClient(unknown)));
+    assert!(!ticked(), "refused");
+    steward
+        .give(client, "kind-dev", cluster, only(&["a"]), false)
+        .unwrap();
+    assert!(ticked(), "given");
+    let elsewhere = "/api/v1/namespaces/b/pods";
+    let got = read(&policy, client, "kind-dev", DEV, elsewhere).await;
+    assert_eq!(got, Some(BlockReason::NoGrant));
+    assert!(!ticked(), "a read refused");
+    assert_eq!(read(&policy, client, "kind-dev", DEV, PODS).await, None);
+    assert!(ticked(), "its first use");
+    assert_eq!(read(&policy, client, "kind-dev", DEV, PODS).await, None);
+    assert!(!ticked(), "a use within a minute");
+    steward.withdraw(client, "kind-dev").unwrap();
+    assert!(ticked(), "withdrawn");
+    steward.withdraw(client, "kind-dev").unwrap();
+    assert!(!ticked(), "nothing to withdraw");
+    steward.forget_client(client).unwrap();
+    assert!(ticked(), "forgotten");
+    steward.forget_client(client).unwrap();
+    assert!(!ticked(), "nothing to forget");
+}
+
 #[test]
 fn the_audit_log_records_each_client_made_or_forgotten_and_each_grant_given_or_withdrawn() {
     let dir = tempfile::tempdir().unwrap();
