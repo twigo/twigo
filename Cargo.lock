@@ -6185,6 +6185,7 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "tempfile",
