@@ -149,6 +149,7 @@ async fn every_text_an_agent_sends_is_cut_to_its_bound_in_its_audit_line() {
             "access",
             json!({"context": big, "checks": [{"verb": big, "kind": big, "subresource": big, "namespace": big, "name": big}]}),
         ),
+        ("diff", with(json!({"action": "update", "patch": []}))),
         (
             "open_in_twigo",
             with(json!({"view": "object", "namespaces": [big], "text": big, "labelSelector": big})),
@@ -186,6 +187,7 @@ async fn every_text_an_agent_sends_is_cut_to_its_bound_in_its_audit_line() {
                 cut(253),
                 [{"verb": cut(64), "kind": cut(253), "subresource": cut(64), "namespace": cut(63), "name": cut(253)}],
             ]),
+            json!(["diff", cut(253), object]),
             json!(["open_in_twigo", cut(253), object]),
             json!([cut(64), cut(253), null]),
             json!(["é".repeat(64), null, null]),

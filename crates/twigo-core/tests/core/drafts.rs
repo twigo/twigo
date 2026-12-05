@@ -13,11 +13,12 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use twigo_core::testing::{self, audited, typed};
 use twigo_core::{Proposed, Started, Window, Windows};
 use twigo_ipc::mcp::{
-    DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NESTING, OPERATIONS, VALUE,
+    DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NESTING, OPERATIONS,
+    OpenArgs, OpenResult, OpenView, VALUE,
 };
 use twigo_ipc::{
     AgentEvent, ApplyConflict, ApplyStrategy, BlockReason, Draft, DraftId, ErrorCode, Gvr,
-    IpcError, McpClientContext, Namespaces,
+    IpcError, McpClientContext, Namespaces, Opening,
 };
 use twigo_policy::{ClientId, Steward};
 
@@ -785,4 +786,56 @@ async fn a_dry_run_the_gate_takes_for_a_write_is_refused_in_twigo_s_words_and_se
             "{sent:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn open_in_twigo_opens_a_draft_this_client_keeps_and_no_other() {
+    let mut world = World::new(Namespaces::All).await;
+    let theirs = World::client(&world.core, "theirs", Namespaces::All).await;
+    let mine = world.draft(replicas(3)).await;
+    let other = match world.diff_as(theirs, replicas(4)).await.unwrap().outcome {
+        DiffOutcome::Changed { draft, .. } => draft,
+        outcome => panic!("{outcome:?}"),
+    };
+    let open = |draft: DraftId| OpenArgs {
+        context: "kind-a".to_owned(),
+        view: OpenView::Draft,
+        kind: None,
+        namespace: None,
+        name: None,
+        revision: None,
+        namespaces: Default::default(),
+        text: None,
+        label_selector: None,
+        health: None,
+        draft: Some(draft),
+    };
+    let agent = world.core.agent(world.mine, 1);
+    while world.heard.try_recv().is_ok() {}
+
+    let opened: OpenResult = typed(agent.open(open(mine)).await).unwrap();
+    let theirs = agent.open(open(other)).await.unwrap_err();
+    world.draft(replicas(5)).await;
+    let ended = agent.open(open(mine)).await.unwrap_err();
+
+    assert!(opened.opened);
+    let heard: Vec<Opening> = std::iter::from_fn(|| world.heard.try_recv().ok())
+        .filter_map(|event| match event {
+            AgentEvent::Open { opening, .. } => Some(opening),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heard, [Opening::Draft { id: mine }]);
+    assert_eq!(theirs.code, ErrorCode::DraftGone);
+    assert_eq!(ended.code, ErrorCode::DraftGone);
+    let lines = audited(world.data.path(), "mcp");
+    let opens: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["tool"] == "open_in_twigo")
+        .map(|line| &line["draft"])
+        .collect();
+    assert_eq!(
+        opens,
+        [&json!(mine.to_string()), &Value::Null, &Value::Null]
+    );
 }

@@ -48,7 +48,24 @@ fn said(error: &IpcError) -> String {
         | ErrorCode::CredentialsUntrusted
         | ErrorCode::CredentialsSignInNeeded
         | ErrorCode::GrantsUnreadable
-        | ErrorCode::FilterInvalidRegex => error.message.clone(),
+        | ErrorCode::FilterInvalidRegex
+        | ErrorCode::DraftGone
+        | ErrorCode::DraftSecret
+        | ErrorCode::DraftMasked
+        | ErrorCode::DraftTestFailed
+        | ErrorCode::DraftInvalidPatch
+        | ErrorCode::DraftForbidden
+        | ErrorCode::ActionObjectChanged
+        | ErrorCode::ApplyNoObject
+        | ErrorCode::ApplyNoNamespace
+        | ErrorCode::ApplyKindNotServed
+        | ErrorCode::ApplyInvalidName
+        | ErrorCode::ApplyWrongTarget
+        | ErrorCode::ApplyInvalidEdit
+        | ErrorCode::ApplyMaskedValue
+        | ErrorCode::ApplyIntegerTooLarge
+        | ErrorCode::ApplyOtherVersion
+        | ErrorCode::OpenapiNoKind => error.message.clone(),
         _ => "Twigo could not read the cluster; the person sees why in Twigo".to_owned(),
     }
 }

@@ -818,12 +818,56 @@ impl Agent {
 
     async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<OpenResult, IpcError> {
         let reach = self.reach(&args.context, noted).await?;
-        if args.view == OpenView::Draft {
+        let opening = if args.view == OpenView::Draft {
+            self.drafted(args, &reach, noted)?
+        } else {
+            self.openable(args, &reach).await?
+        };
+        let label = noted
+            .label
+            .as_deref()
+            .expect("reach notes the client's label");
+        let opened = self.core.show(&args.context, &opening, label).await?;
+        let message = if opened {
+            "opened"
+        } else {
+            "no Twigo window is open"
+        };
+        Ok(OpenResult {
+            opened,
+            message: message.to_owned(),
+        })
+    }
+
+    /// The opening of a draft this client's `diff` kept on the context, on
+    /// the cluster it reaches now.
+    fn drafted(
+        &self,
+        args: &OpenArgs,
+        reach: &Reach,
+        noted: &mut Noted,
+    ) -> Result<Opening, IpcError> {
+        let id = args
+            .draft
+            .ok_or_else(|| invalid("this view needs `draft`, the id `diff` answered"))?;
+        let kept = self.core.agents.draft(id).filter(|kept| {
+            Some(kept.client) == self.client
+                && kept.draft.context == args.context
+                && kept.cluster == reach.clients.cluster().digest()
+        });
+        if kept.is_none() {
             return Err(IpcError::new(
                 ErrorCode::DraftGone,
-                "this agent has no such draft: `diff` keeps one",
+                "this agent has no such draft on this context: it ended, or `diff` kept none",
             ));
         }
+        noted.draft = Some(id);
+        Ok(Opening::Draft { id })
+    }
+
+    /// The opening of what `args` names, once the grant covers each read of
+    /// its editor.
+    async fn openable(&self, args: &OpenArgs, reach: &Reach) -> Result<Opening, IpcError> {
         let kind = args
             .kind
             .as_deref()
@@ -847,20 +891,7 @@ impl Agent {
         for read in opening::reads(&opening)? {
             self.weigh(&reach.clients, &read)?;
         }
-        let label = noted
-            .label
-            .as_deref()
-            .expect("reach notes the client's label");
-        let opened = self.core.show(&args.context, &opening, label).await?;
-        let message = if opened {
-            "opened"
-        } else {
-            "no Twigo window is open"
-        };
-        Ok(OpenResult {
-            opened,
-            message: message.to_owned(),
-        })
+        Ok(opening)
     }
 
     async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<Value, IpcError> {

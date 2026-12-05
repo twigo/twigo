@@ -69,6 +69,7 @@ async fn the_tools_come_in_a_fixed_order_with_the_schemas_hints_and_words_an_age
             "logs",
             "schema",
             "access",
+            "diff",
             "open_in_twigo"
         ]
     );
@@ -264,6 +265,34 @@ async fn every_tool_answers_as_data_and_as_the_same_text() {
     );
     assert_eq!(access["checks"].as_array().unwrap().len(), 1);
 
+    let diffed = data(
+        &call(
+            &agent,
+            "diff",
+            json!({
+                "context": "kind-a", "action": "update", "kind": "deployments", "namespace": "a",
+                "name": "web", "patch": [{"op": "replace", "path": "/spec/replicas", "value": 3}]
+            }),
+        )
+        .await,
+    );
+    assert_eq!(
+        diffed["outcome"]["changes"],
+        json!([{"op": "replace", "path": "/spec/replicas", "value": 3}])
+    );
+    let draft = data(
+        &call(
+            &agent,
+            "open_in_twigo",
+            json!({"context": "kind-a", "view": "draft", "draft": diffed["outcome"]["draft"]}),
+        )
+        .await,
+    );
+    assert_eq!(
+        draft,
+        json!({"opened": false, "message": "no Twigo window is open"})
+    );
+
     let opened = data(
         &call(
             &agent,
@@ -342,6 +371,26 @@ async fn a_failure_of_the_cluster_says_its_code_and_none_of_the_cluster_s_words(
     assert_eq!(missing.0, "server.not-found");
     assert_eq!(refused.0, "server.forbidden");
     assert_eq!(missing.1, refused.1);
+}
+
+#[tokio::test]
+async fn a_diff_twigo_refuses_says_twigo_s_words() {
+    let world = World::new().await;
+    let client = world.client("mine", Namespaces::All);
+    let agent = world.connect(&client.to_string()).await;
+    let secret =
+        json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s", "namespace": "a"}});
+
+    let refused = call(
+        &agent,
+        "diff",
+        json!({"context": "kind-a", "action": "create", "manifest": secret}),
+    )
+    .await;
+
+    let (code, words) = refusal(&refused);
+    assert_eq!(code, "draft.secret");
+    assert!(words.contains("Secret"), "{words}");
 }
 
 #[tokio::test]
@@ -611,14 +660,14 @@ async fn both_protocol_eras_are_served() {
     let info = legacy.peer_info().expect("the server's answer");
     assert_eq!(info.server_info.as_ref().unwrap().name, "twigo");
     assert_ne!(info.protocol_version, ProtocolVersion::V_2026_07_28);
-    assert_eq!(legacy.list_all_tools().await.unwrap().len(), 9);
+    assert_eq!(legacy.list_all_tools().await.unwrap().len(), 10);
     data(&call(&legacy, "contexts", json!({})).await);
 
     let current = world.connect_discovering(&client.to_string()).await;
     let info = current.peer_info().expect("the server's discovery");
     assert_eq!(info.server_info.as_ref().unwrap().name, "twigo");
     assert_eq!(info.protocol_version, ProtocolVersion::V_2026_07_28);
-    assert_eq!(current.list_all_tools().await.unwrap().len(), 9);
+    assert_eq!(current.list_all_tools().await.unwrap().len(), 10);
     data(&call(&current, "contexts", json!({})).await);
 }
 

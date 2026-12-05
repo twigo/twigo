@@ -126,15 +126,14 @@ pub struct GrantEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The kind, as kubectl names it: plural, singular, kind or short name
     /// (`deployments`, `deployment`, `Deployment`, `deploy`), with `.group`
     /// where two groups serve the name (`certificates.cert-manager.io`).
     pub kind: String,
-    /// The namespaces to list; none lists every namespace the grant reads:
-    /// the whole cluster under a grant on all namespaces, else each granted
-    /// namespace. Give none for a kind that lives in no namespace.
+    /// None lists every namespace the grant reads, and a kind that lives in
+    /// no namespace.
     #[serde(default)]
     #[schemars(length(max = NAMESPACES))]
     pub namespaces: Vec<String>,
@@ -203,11 +202,11 @@ pub struct Truncated {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The kind, as `list` takes it.
     pub kind: String,
-    /// The object's namespace; none for a kind that lives in no namespace.
+    /// None for a kind that lives in no namespace.
     #[serde(default)]
     pub namespace: Option<String>,
     pub name: String,
@@ -239,11 +238,11 @@ pub struct GetResult {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DescribeArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The kind, as `list` takes it.
     pub kind: String,
-    /// The object's namespace; none for a kind that lives in no namespace.
+    /// None for a kind that lives in no namespace.
     #[serde(default)]
     pub namespace: Option<String>,
     pub name: String,
@@ -265,7 +264,7 @@ pub struct DescribeResult {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EventsArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The object's kind, as `list` takes it; none for a namespace's events.
     #[serde(default)]
@@ -318,10 +317,10 @@ pub struct Regarding {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LogsArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// A pod, or a Deployment, ReplicaSet, StatefulSet, DaemonSet, Job or
-    /// CronJob, whose newest ten pods are read, as `list` takes the kind.
+    /// CronJob, as `list` takes the kind.
     pub kind: String,
     pub namespace: String,
     pub name: String,
@@ -410,7 +409,7 @@ pub enum LogBound {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SchemaArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The kind, as `list` takes it.
     pub kind: String,
@@ -469,10 +468,8 @@ pub struct SchemaField {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessArgs {
-    /// The context to ask about, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
-    /// What to ask whether the person's credential may do, as
-    /// `kubectl auth can-i` asks it.
     #[schemars(length(max = CHECKS))]
     pub checks: Vec<AccessCheck>,
 }
@@ -531,14 +528,14 @@ pub enum Answer {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenArgs {
-    /// The context, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     pub view: OpenView,
     /// The kind, as `list` takes it; `releases.helm.sh` opens a Helm release,
     /// or the releases' table.
     #[serde(default)]
     pub kind: Option<String>,
-    /// The object's namespace; none for a kind that lives in no namespace.
+    /// None for a kind that lives in no namespace.
     #[serde(default)]
     pub namespace: Option<String>,
     #[serde(default)]
@@ -605,25 +602,20 @@ pub struct OpenResult {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiffArgs {
-    /// The context, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     pub action: DiffAction,
-    /// For `create`: the whole object, with its namespace, at most 256 KiB as
-    /// JSON.
+    /// The whole object, with its namespace.
     #[serde(default)]
     pub manifest: Option<Map<String, Value>>,
-    /// For `update`: the kind, as `list` takes it.
+    /// As `list` takes it.
     #[serde(default)]
     pub kind: Option<String>,
-    /// For `update`: the object's namespace; none for a kind that lives in
-    /// no namespace.
+    /// None for a kind that lives in no namespace.
     #[serde(default)]
     pub namespace: Option<String>,
-    /// For `update`: the object's name.
     #[serde(default)]
     pub name: Option<String>,
-    /// For `update`: JSON Patch operations (RFC 6902) on the object as `get`
-    /// shows it.
     #[serde(default)]
     #[schemars(length(max = OPERATIONS))]
     pub patch: Vec<PatchOperation>,
@@ -642,14 +634,11 @@ pub enum DiffAction {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PatchOperation {
     pub op: PatchOp,
-    /// A JSON Pointer (RFC 6901): `/spec/replicas`.
     #[schemars(length(max = FIELD))]
     pub path: String,
-    /// For `move` and `copy`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = FIELD))]
     pub from: Option<String>,
-    /// For `add`, `replace` and `test`, at most 256 KiB as JSON.
     #[serde(
         default,
         deserialize_with = "present",
