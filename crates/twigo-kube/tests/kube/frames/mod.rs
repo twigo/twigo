@@ -68,7 +68,7 @@ pub async fn serve(refusal: Option<Refusal>) -> Server {
         .signed_by(&key, &ca)
         .unwrap();
     let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .unwrap()

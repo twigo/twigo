@@ -2720,7 +2720,9 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 
 ### 6.3 Transport
 
-- TLS is rustls with ring by default, using the OS trust store when the kubeconfig has no CA.
+- TLS is rustls with aws-lc-rs, its default provider, using the OS trust store when the kubeconfig has no CA.
+  Every client offers the hybrid post-quantum key exchange `X25519MLKEM768` first, which the API servers of Kubernetes 1.33 and later take by default, through Go 1.24's `crypto/tls` ([post-quantum cryptography in Kubernetes](https://kubernetes.io/blog/2025/07/18/pqc-in-k8s/)).
+  kind v1.37.0 (Go 1.26.6) negotiated it with the clients, and X25519 with the same clients on ring, which has no post-quantum group and which rustls 0.23.48 deprecates (a relay reading each ServerHello, 2026-12-05).
   rustls is the only stack, so a cluster that rustls rejects (TLS < 1.2, X.509 v1, CN-only certificates) cannot be reached; a per-context openssl stack would cover them, and is not built.
 - Proxies are picked as kubectl picks them, so a kubeconfig that works there works here.
   - The cluster's `proxy-url` carries every request, to loopback too; client-go accepts http, https and socks5.

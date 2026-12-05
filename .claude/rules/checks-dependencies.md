@@ -28,5 +28,8 @@ paths:
 - gtk, gdkwayland-sys and gdkx11-sys, which twigo-keyboard builds on Linux, move only together with Tauri's gtk: gtk-sys and gdk-sys link their C library once per graph (`links = "gtk-3"`, `"gdk-3"`).
   With tauri 2.13, on gtk 0.19, and 0.18 beside it Cargo could not resolve the lock at all (2026-12-05).
 - zbus stays on the major that `tauri-plugin-opener` and `tauri-plugin-single-instance` require, or Linux builds two D-Bus stacks; Dependabot ignores its majors until they move.
+- TLS takes aws-lc-rs alone: `rustls`, `hyper-rustls`, `tokio-rustls` and `rcgen` name it, and `kube` too, with its default features off, since they name `ring`.
+  A crate that turns `ring` on beside it leaves rustls two providers, and `ClientConfig::builder()`, which kube's `rustls_client_config` calls for every client, then panics, as rustls picks a process default only when exactly one is on (`CryptoProvider::from_crate_features`, rustls 0.23.48).
+  `cargo tree -i ring --target all` finds nothing; `Cargo.lock` still lists ring 0.17.14, which rustls-webpki's weak feature `ring?/alloc` keeps there unbuilt ([cargo#10801](https://github.com/rust-lang/cargo/issues/10801)).
 - `cargo deny --locked check` reads `deny.toml` (cargo-deny 0.22.2 in CI): an advisory is fixed by an update of the lock file, and one that no release fixes yet is ignored only with a reason and an `@todo`.
 - Every action is pinned to a commit with its tag in a trailing comment, which Dependabot keeps current; resolve a tag with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, dereferencing an annotated tag to its commit.

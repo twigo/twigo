@@ -213,7 +213,7 @@ async fn get(client: &Client, uri: Uri) -> Result<(StatusCode, Bytes), Error> {
 
 /// Whether `document` is the one that `hash` names.
 fn names(hash: &str, document: &[u8]) -> bool {
-    let digest = ring::digest::digest(&ring::digest::SHA512, document);
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA512, document);
     let hex: String = digest
         .as_ref()
         .iter()

@@ -1,7 +1,7 @@
 //! Who is asking (ARCHITECTURE 6.4), which the layer knows from the clients
 //! the request came through.
 
-use ring::rand::{SecureRandom, SystemRandom};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
 
 use crate::hex;

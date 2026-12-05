@@ -17,13 +17,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use http::{StatusCode, Uri};
 use jiff::{SignedDuration, Timestamp};
 use kube::config::Kubeconfig;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use ring::digest::{SHA256, digest};
 use secrecy::SecretString;
 use serde::Deserialize;
 use twigo_ipc::{ErrorCode, IpcError};
