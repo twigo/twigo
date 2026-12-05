@@ -1360,13 +1360,15 @@ const NO_GRANT: [Answer; 3] = [Block; 3];
 const ALL_NAMESPACES: [Answer; 3] = [Pass, Block, Block];
 const LOGS: [Answer; 3] = [Pass, Pass, Block];
 
-/// A request of an MCP client's clients, and what each of [`grants`] lets
-/// through in every mode.
+/// A request of an MCP client's clients, who serves the group-version it
+/// dry-runs as the gate kept it, and what each of [`grants`] lets through in
+/// every mode.
 struct McpRow {
     what: &'static str,
     method: Method,
     uri: &'static str,
     accept: Option<&'static str>,
+    served: Option<Server>,
     class: RequestClass,
     answers: [Answer; 3],
 }
@@ -1383,6 +1385,7 @@ fn mcp_row(
         method,
         uri,
         accept: None,
+        served: None,
         class,
         answers,
     }
@@ -1404,8 +1407,13 @@ fn mcp_table() -> Vec<McpRow> {
     let get = Method::GET;
     let post = Method::POST;
     let patch = Method::PATCH;
+    let put = Method::PUT;
     let accepting = |accept, row: McpRow| McpRow {
         accept: Some(accept),
+        ..row
+    };
+    let serving = |server, row: McpRow| McpRow {
+        served: Some(server),
         ..row
     };
     vec![
@@ -1597,6 +1605,96 @@ fn mcp_table() -> Vec<McpRow> {
             ALL_NAMESPACES,
         ),
         mcp_row(
+            "an apply's dry run",
+            patch.clone(),
+            "/apis/apps/v1/namespaces/a/deployments/d?dryRun=All&fieldManager=twigo&fieldValidation=Strict",
+            DryRun,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "a create's dry run in another namespace",
+            post.clone(),
+            "/api/v1/namespaces/b/configmaps?dryRun=All",
+            DryRun,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "a replace's dry run",
+            put.clone(),
+            "/api/v1/namespaces/a/configmaps/m?dryRun=All",
+            DryRun,
+            EVERY_GRANT,
+        ),
+        mcp_row(
+            "a replace's dry run in another namespace",
+            put.clone(),
+            "/api/v1/namespaces/b/configmaps/m?dryRun=All",
+            DryRun,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "a dry run of an object in no namespace",
+            patch.clone(),
+            "/api/v1/nodes/n?dryRun=All&fieldManager=twigo",
+            DryRun,
+            ALL_NAMESPACES,
+        ),
+        mcp_row(
+            "a create's dry run in no namespace",
+            post.clone(),
+            "/apis/storage.k8s.io/v1/storageclasses?dryRun=All",
+            DryRun,
+            ALL_NAMESPACES,
+        ),
+        serving(
+            Server::Itself,
+            mcp_row(
+                "a dry run to a group whose APIService names no service",
+                patch.clone(),
+                "/apis/example.com/v1/namespaces/a/widgets/w?dryRun=All&fieldManager=twigo",
+                DryRun,
+                EVERY_GRANT,
+            ),
+        ),
+        serving(
+            Server::Aggregated,
+            mcp_row(
+                "a dry run to a group an APIService hands to another server",
+                patch.clone(),
+                "/apis/metrics.k8s.io/v1beta1/namespaces/a/pods/p?dryRun=All",
+                Write,
+                NO_GRANT,
+            ),
+        ),
+        mcp_row(
+            "a dry run to a group whose APIService cannot be read",
+            patch.clone(),
+            "/apis/example.com/v1/namespaces/a/widgets/w?dryRun=All&fieldManager=twigo",
+            Write,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "a delete's dry run",
+            Method::DELETE,
+            "/api/v1/namespaces/a/pods/p?dryRun=All",
+            Write,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "a dry run of a scale",
+            patch.clone(),
+            "/apis/apps/v1/namespaces/a/deployments/d/scale?dryRun=All",
+            Write,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "a dry run of a status",
+            put.clone(),
+            "/apis/apps/v1/namespaces/a/deployments/d/status?dryRun=All",
+            Write,
+            NO_GRANT,
+        ),
+        mcp_row(
             "a Secret",
             get.clone(),
             "/api/v1/namespaces/a/secrets/s",
@@ -1617,6 +1715,20 @@ fn mcp_table() -> Vec<McpRow> {
         mcp_row(
             "a dry run of a Secret",
             patch.clone(),
+            "/api/v1/namespaces/a/secrets/s?dryRun=All",
+            SecretRead,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "a create's dry run of a Secret",
+            post.clone(),
+            "/api/v1/namespaces/a/secrets?dryRun=All",
+            SecretRead,
+            NO_GRANT,
+        ),
+        mcp_row(
+            "a replace's dry run of a Secret",
+            put.clone(),
             "/api/v1/namespaces/a/secrets/s?dryRun=All",
             SecretRead,
             NO_GRANT,
@@ -1671,6 +1783,15 @@ async fn an_mcp_client_reads_only_what_its_grant_on_the_context_and_its_cluster_
                     .give(mine, "c", cluster, namespaces.clone(), logs)
                     .unwrap();
                 let gate = policy.gate("c", Actor::Mcp(mine)).reaching(cluster);
+                if let (Some(server), Some((group, version))) =
+                    (row.served, Attributes::dry_run_group(&row.request()))
+                {
+                    for context in ["c", "d"] {
+                        policy
+                            .gate(context, Actor::Mcp(mine))
+                            .keep(&group, &version, server);
+                    }
+                }
                 let attributes = gate.attributes(&row.request());
                 let what = format!("{} under {grant} in {column:?}", row.what);
                 assert_eq!(attributes.class, row.class, "{what}");
