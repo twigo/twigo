@@ -11,7 +11,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 use twigo_ipc::mcp::PatchOperation;
-use twigo_ipc::{AgentEvent, Draft, DraftId, OpenedEdit};
+use twigo_ipc::{
+    AgentEvent, Draft, DraftId, DraftOpened, ErrorCode, IpcError, OpenDraft, OpenedEdit,
+};
 use twigo_policy::{ClientId, ClusterDigest};
 
 use crate::Core;
@@ -122,11 +124,39 @@ impl Core {
         self.agents.draft(id)
     }
 
+    /// What a page opens of the draft `request` names, of any client's, in
+    /// the space of its context, which it opens if the person has none, as an
+    /// agent's open does; the same each time it is asked, `draft.gone` once
+    /// the draft has ended.
+    pub async fn draft_open(&self, request: OpenDraft) -> Result<DraftOpened, IpcError> {
+        let Kept {
+            draft,
+            opened,
+            edited,
+            ..
+        } = self.draft(request.id).ok_or_else(gone)?;
+        let space = self.space_open(&draft.context).await?;
+        Ok(DraftOpened {
+            space: space.id,
+            opened,
+            edited,
+            label: draft.label,
+        })
+    }
+
     /// Ends the draft `id`, which the person applied or dismissed: every page
     /// puts it away. Whether it was kept.
     pub fn end_draft(&self, id: DraftId) -> bool {
         self.agents.end_draft(id)
     }
+}
+
+/// What the person hears of a draft that is no longer kept.
+pub(crate) fn gone() -> IpcError {
+    IpcError::new(
+        ErrorCode::DraftGone,
+        "the agent's draft has ended: it was applied or dismissed, the agent replaced it, its grant went, or its context reaches another cluster",
+    )
 }
 
 #[cfg(test)]

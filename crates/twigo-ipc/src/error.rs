@@ -389,7 +389,8 @@ error_codes! {
     KindUnknown = "kind.unknown", NotFound;
     /// A kind's name that more than one group serves, none of them the core.
     KindAmbiguous = "kind.ambiguous", InvalidInput;
-    /// No draft of this MCP client's by that id: it never was, or it ended.
+    /// No draft by that id, or none of this MCP client's: it never was, or
+    /// it ended.
     DraftGone = "draft.gone", NotFound;
     /// A draft of a Secret, or of a ConfigMap that holds a Helm release,
     /// whose values an agent never reads.

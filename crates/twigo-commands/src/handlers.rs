@@ -8,17 +8,18 @@ use twigo_core::Window;
 use twigo_ipc::command::{
     AccessReview, AgentsWatch, ApplyPreview, ApprovalAnswerSend, ApprovalsWatch, ClusterVersionGet,
     CommandCancel, CommandExecute, CommandPlan, ContextAuthWatch, ContextRelock, ContextSignIn,
-    ContextSignInCancel, ContextsWatch, DiagnosticsLog, ExecReviewGet, ExecTrust, ForwardPortsGet,
-    ForwardRemove, ForwardResume, ForwardStart, ForwardStop, ForwardsWatch, HelmCompare,
-    HelmListSubscribe, HelmReleaseAck, HelmReleaseClose, HelmReleaseOpen, HelmReleaseSetView,
-    KeyboardLayoutWatch, KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck, ListQueryOnce,
-    ListSetView, ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet, LogReveal, LogsAck,
-    LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss,
-    McpClientForget, McpClientMake, McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck,
-    ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue,
-    ReportProblem, ReportSave, ResourcesWatch, SchemaGet, ShellAcknowledge, ShellClose,
-    ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput,
-    ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen,
+    ContextSignInCancel, ContextsWatch, DiagnosticsLog, DraftOpen, ExecReviewGet, ExecTrust,
+    ForwardPortsGet, ForwardRemove, ForwardResume, ForwardStart, ForwardStop, ForwardsWatch,
+    HelmCompare, HelmListSubscribe, HelmReleaseAck, HelmReleaseClose, HelmReleaseOpen,
+    HelmReleaseSetView, KeyboardLayoutWatch, KubeconfigOfferAnswerSend, KubeconfigOffersWatch,
+    ListAck, ListQueryOnce, ListSetView, ListSetWindow, ListSubscribe, ListUnsubscribe,
+    LogLevelSet, LogReveal, LogsAck, LogsClose, LogsDownload, LogsOpen, LogsSetSource, LogsSetView,
+    LogsSetWindow, McpAskDismiss, McpClientForget, McpClientMake, McpClientsGet, McpGrantWithdraw,
+    NamespacesList, ObjectAck, ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues,
+    ProblemsWatch, ReportOpenIssue, ReportProblem, ReportSave, ResourcesWatch, SchemaGet,
+    ShellAcknowledge, ShellClose, ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch,
+    ShellOpen, ShellSendInput, ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet,
+    TerminalCreate, UrlOpen,
 };
 use twigo_ipc::{
     DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
@@ -713,6 +714,21 @@ impl Handler for AgentsWatch {
         cx.core
             .follow_agents(&window, move |event| sink.send(event));
         Answer::Now(Ok(()))
+    }
+}
+
+/// Bound to the page, so that a page that has ended opens no space.
+impl Handler for DraftOpen {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        _: Arc<Window>,
+        request: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move { core.draft_open(request).await })
     }
 }
 

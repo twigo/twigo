@@ -6094,6 +6094,7 @@ dependencies = [
  "twigo-log",
  "twigo-mcp",
  "twigo-panic",
+ "twigo-policy",
 ]
 
 [[package]]

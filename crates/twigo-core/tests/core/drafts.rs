@@ -17,8 +17,8 @@ use twigo_ipc::mcp::{
     OpenArgs, OpenResult, OpenView, VALUE,
 };
 use twigo_ipc::{
-    AgentEvent, ApplyConflict, ApplyStrategy, BlockReason, Draft, DraftId, ErrorCode, Gvr,
-    IpcError, McpClientContext, Namespaces, Opening,
+    AgentEvent, ApplyConflict, ApplyStrategy, BlockReason, Draft, DraftId, DraftOpened, ErrorCode,
+    Gvr, IpcError, McpClientContext, Namespaces, OpenDraft, Opening,
 };
 use twigo_policy::{ClientId, Steward};
 
@@ -838,4 +838,61 @@ async fn open_in_twigo_opens_a_draft_this_client_keeps_and_no_other() {
         opens,
         [&json!(mine.to_string()), &Value::Null, &Value::Null]
     );
+}
+
+#[tokio::test]
+async fn a_page_opens_any_client_s_draft_in_its_context_s_space_the_same_until_it_ends() {
+    let world = World::new(Namespaces::All).await;
+    let theirs = World::client(&world.core, "theirs", Namespaces::All).await;
+    let updated = world.draft(replicas(3)).await;
+    let manifest = config_map("a", "settings");
+    let created = match world.diff_as(theirs, create(manifest.clone())).await {
+        Ok(DiffResult {
+            outcome: DiffOutcome::Changed { draft, .. },
+            ..
+        }) => draft,
+        answered => panic!("{answered:?}"),
+    };
+    let open = |id: DraftId| world.core.draft_open(OpenDraft { id });
+    assert_eq!(world.core.spaces_list(), []);
+
+    let update = open(updated).await.unwrap();
+    let again = open(updated).await.unwrap();
+    let new = open(created).await.unwrap();
+
+    let kept = world.core.draft(updated).unwrap();
+    assert_eq!(
+        update,
+        DraftOpened {
+            space: "kind-a".to_owned(),
+            opened: kept.opened,
+            edited: kept.edited,
+            label: "mine".to_owned(),
+        }
+    );
+    let opened = update.opened.as_ref().unwrap();
+    assert_eq!(opened.target.name, "web");
+    assert_eq!(opened.base["spec"]["replicas"], 2);
+    assert_eq!(opened.lock, opened.base["metadata"]["resourceVersion"]);
+    assert_eq!(update.edited["spec"]["replicas"], 3);
+    assert_eq!(again, update);
+    assert_eq!(
+        new,
+        DraftOpened {
+            space: "kind-a".to_owned(),
+            opened: None,
+            edited: manifest,
+            label: "theirs".to_owned(),
+        }
+    );
+    let spaces = world.core.spaces_list();
+    assert_eq!(
+        spaces
+            .iter()
+            .map(|space| &space.contexts[..])
+            .collect::<Vec<_>>(),
+        [["kind-a".to_owned()]]
+    );
+    world.core.end_draft(updated);
+    assert_eq!(open(updated).await.unwrap_err().code, ErrorCode::DraftGone);
 }
