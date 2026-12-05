@@ -228,9 +228,13 @@ async fn a_closed_connection_ends_its_page_and_so_its_items() {
     let mut page = Page::open(port).await;
 
     shell(&mut page).await;
-    let pid = wait_for(|| std::fs::read_to_string(&pid).ok())
-        .trim()
-        .to_owned();
+    let pid = wait_for(|| {
+        std::fs::read_to_string(&pid)
+            .ok()
+            .filter(|line| line.ends_with('\n'))
+    })
+    .trim()
+    .to_owned();
     assert!(running(&pid));
     page.0.close(None).await.unwrap();
 
