@@ -71,9 +71,7 @@ export class AgentOpens {
       );
       return false;
     }
-    if (this.#address === undefined)
-      throw new Error("no package writes the address of an agent's opening");
-    const uri = this.#address(space.id, opening);
+    const uri = this.#addressOf(space.id, opening);
     if (document.hasFocus()) {
       this.editors.add(uri);
       this.spaces.add(space);
@@ -86,12 +84,25 @@ export class AgentOpens {
     return true;
   }
 
+  /** The person's own open of what an agent made: its editor, active, in the space the core answered, which the window may not list yet. */
+  async go(space: string, context: string, opening: Opening): Promise<void> {
+    const found = this.spaces.get(space) ?? (await this.spaces.open(context));
+    this.spaces.show(found);
+    this.editors.open(this.#addressOf(found.id, opening));
+  }
+
   /** Goes to what the status bar tells of, as the person's own open does. */
   show(): void {
     const told = this.#told;
     if (told === undefined) return;
     this.spaces.show(told.space);
     this.editors.open(told.uri);
+  }
+
+  #addressOf(space: string, opening: Opening): string {
+    if (this.#address === undefined)
+      throw new Error("no package writes the address of an agent's opening");
+    return this.#address(space, opening);
   }
 
   #tell(told: Opened): void {

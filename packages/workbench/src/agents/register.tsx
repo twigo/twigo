@@ -1,18 +1,21 @@
 import { Bot, Plug, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import type { DraftId } from "@twigo/protocol";
 import { pageAddress } from "../editors/address";
 import type { QuickPickItem } from "../quickaccess/registry";
 import type { Workbench } from "../services";
 import {
   CONNECT_AGENT,
   DISMISS_AGENT_ASK,
+  DISMISS_AGENT_DRAFT,
   FORGET_AGENT,
   GRANT_AGENT,
+  OPEN_AGENT_DRAFT,
   OPEN_AGENTS,
   WITHDRAW_AGENT_GRANT,
   type AgentTarget,
 } from "./ids";
 import { AgentsPage } from "./AgentsPage";
-import { useAskEntries, useOpenedEntries } from "./entries";
+import { useAskEntries, useDraftEntries, useOpenedEntries } from "./entries";
 
 function target(args: unknown): AgentTarget {
   if (typeof args === "object" && args !== null && "client" in args) {
@@ -26,6 +29,14 @@ function target(args: unknown): AgentTarget {
   throw new Error("the command needs an agent's client");
 }
 
+function draftOf(args: unknown): DraftId {
+  if (typeof args === "object" && args !== null && "id" in args) {
+    const { id } = args;
+    if (typeof id === "string") return id;
+  }
+  throw new Error("the command needs an agent's draft");
+}
+
 function contexts(workbench: Workbench): readonly QuickPickItem[] {
   return (workbench.catalog.list ?? []).map(({ name }) => ({
     id: name,
@@ -34,7 +45,8 @@ function contexts(workbench: Workbench): readonly QuickPickItem[] {
 }
 
 export function registerAgents(workbench: Workbench): void {
-  const { commands, menus, editors, agents, quickAccess, views } = workbench;
+  const { commands, menus, editors, agents, agentOpens, quickAccess, views } =
+    workbench;
   editors.register({
     id: "workbench.agents",
     kind: "agents",
@@ -106,11 +118,34 @@ export function registerAgents(workbench: Workbench): void {
       await agents.dismiss({ client, context });
     },
   });
+  commands.register({
+    id: OPEN_AGENT_DRAFT,
+    title: "Open",
+    category: "Agents",
+    run: async (args) => {
+      const id = draftOf(args);
+      const draft = agents.draft(id);
+      if (draft === undefined) return;
+      agents.setDraftMenuOpen(false);
+      const { space } = await agents.openDraft(id);
+      await agentOpens.go(space, draft.context, { kind: "draft", id });
+    },
+  });
+  commands.register({
+    id: DISMISS_AGENT_DRAFT,
+    title: "Dismiss",
+    category: "Agents",
+    run: async (args) => {
+      await agents.dismissDraft(draftOf(args));
+    },
+  });
   for (const command of [
     GRANT_AGENT,
     WITHDRAW_AGENT_GRANT,
     FORGET_AGENT,
     DISMISS_AGENT_ASK,
+    OPEN_AGENT_DRAFT,
+    DISMISS_AGENT_DRAFT,
   ]) {
     menus.append("commandPalette", { command, when: "false" });
   }
@@ -134,6 +169,18 @@ export function registerAgents(workbench: Workbench): void {
     alignment: "right",
     priority: 200,
     useEntries: useAskEntries,
+  });
+  menus.append("agents/draft", { command: OPEN_AGENT_DRAFT, group: "1_draft" });
+  menus.append("agents/draft", {
+    command: DISMISS_AGENT_DRAFT,
+    group: "1_draft",
+    order: 1,
+  });
+  views.registerStatusBarItem({
+    id: "agents.drafts",
+    alignment: "right",
+    priority: 195,
+    useEntries: useDraftEntries,
   });
   views.registerStatusBarItem({
     id: "agents.opened",
