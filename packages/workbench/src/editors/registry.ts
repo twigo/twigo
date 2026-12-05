@@ -372,10 +372,12 @@ export class Editors {
    * Leaves the keys out of the editors for an agent's open while another app
    * has the focus (ARCHITECTURE 4.3): until the person presses a key or a
    * pointer button in the page, the registry gives no group and no editor the
-   * focus, whatever asks for it, an open, a close, a space that shows or a
-   * dialog or quick access that gives it back, so a focus that falls to the
-   * page stays there, where no bare key and no key of an editor's or a list's
-   * scope runs.
+   * focus through {@link #focus}, whatever asks for it, an open, a close, a
+   * space that shows or a dialog or quick access that gives it back, so a
+   * focus that falls to the page stays there, where no bare key and no key of
+   * an editor's or a list's scope runs. {@link returnFocus} still gives the
+   * focus back to the element a dialog or quick access took it from, an
+   * editor's too, as the person left the keys there.
    */
   holdKeys(): void {
     if (this.#keysHeld) return;
@@ -657,9 +659,11 @@ export class Editors {
   }
 
   /**
-   * Gives an area's active group the focus, and the editor `uri` its own: the
-   * one place the registry hands the focus to the editors, which it does not
-   * while {@link holdKeys} holds.
+   * Gives an area's active group the focus, and the editor `uri` its own,
+   * which it does not while {@link holdKeys} holds: one of the two places the
+   * registry gives the focus, as the other, {@link returnFocus}, gives it back
+   * to the element it was taken from, held or not, where the person left the
+   * keys.
    */
   #focus(area: Area, uri: string | undefined): void {
     if (this.#keysHeld) return;
