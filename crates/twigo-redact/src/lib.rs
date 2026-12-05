@@ -215,7 +215,7 @@ pub fn masked_release(object: &Value) -> Option<u64> {
 /// manifest among it, gzipped and in base64
 /// ([cfgmaps.go](https://github.com/helm/helm/blob/v2.17.0/pkg/storage/driver/cfgmaps.go#L232-L259),
 /// [util.go](https://github.com/helm/helm/blob/v2.17.0/pkg/storage/driver/util.go#L35-L51)).
-fn holds_tiller_release(object: &Value) -> bool {
+pub fn holds_tiller_release(object: &Value) -> bool {
     config_map(object) && object["metadata"]["labels"]["OWNER"] == "TILLER"
 }
 

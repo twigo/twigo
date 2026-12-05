@@ -23,7 +23,7 @@ use twigo_ipc::{
 };
 use twigo_kinds::Scope;
 use twigo_kube::client::{Clients, Server};
-use twigo_redact::{for_agent, for_view, holds_helm_release, masks};
+use twigo_redact::{for_agent, for_view, holds_helm_release, holds_tiller_release, masks};
 
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
 use crate::actions::{self, Found, Preview, Previewing, Target, dry_run_edit, previewed};
@@ -302,7 +302,7 @@ fn answered(preview: Preview, action: DiffAction) -> Result<Outcome, IpcError> {
             strategy,
             ..
         } => {
-            if holds_helm_release(&live) || holds_helm_release(&result) {
+            if holds_release(&live) || holds_release(&result) {
                 return Err(secret());
             }
             let changed = Changed {
@@ -491,7 +491,13 @@ fn what(edited: &Value) -> String {
 
 /// Whether `object` is a Secret, or a ConfigMap that holds a Helm release.
 fn refused_kind(object: &Value) -> bool {
-    (object["apiVersion"] == "v1" && object["kind"] == "Secret") || holds_helm_release(object)
+    (object["apiVersion"] == "v1" && object["kind"] == "Secret") || holds_release(object)
+}
+
+/// Whether `object` is a ConfigMap that Helm 3 or Helm 2's Tiller keeps a
+/// release in.
+fn holds_release(object: &Value) -> bool {
+    holds_helm_release(object) || holds_tiller_release(object)
 }
 
 fn secret() -> IpcError {
@@ -614,11 +620,10 @@ impl io::Write for Bytes {
 /// from a list that holds such a path, so that each stays at its index and
 /// the paths read name what the operations reach, or where they leave a
 /// value at such a path that the view of the object they make shows, as a
-/// change of a label that marks a Helm release, or of an embedded Secret's
-/// kind, would.
+/// change of an embedded Secret's kind would.
 fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError> {
     let read = parsed(text)?;
-    if holds_helm_release(&read) {
+    if holds_release(&read) {
         return Err(secret());
     }
     let hidden = hidden(&read);
@@ -822,15 +827,55 @@ mod tests {
     }
 
     #[test]
-    fn a_result_that_shows_what_the_live_object_hides_is_refused() {
-        let live = json!({
+    fn a_dry_run_that_holds_a_helm_release_on_either_side_is_refused() {
+        let plain = json!({
             "apiVersion": "v1",
             "kind": "ConfigMap",
-            "metadata": {"name": "web.v1", "labels": {"OWNER": "TILLER"}},
+            "metadata": {"name": "web.v1"},
             "data": {"release": "H4sIAAAA"},
         });
+        let labelled = |labels: Value| {
+            let mut labelled = plain.clone();
+            labelled["metadata"]["labels"] = labels;
+            labelled
+        };
+        let answer = |live: &Value, result: &Value| {
+            answered(
+                Preview::Ready {
+                    id: None,
+                    live: live.clone(),
+                    result: result.clone(),
+                    warnings: Vec::new(),
+                    removals: Vec::new(),
+                    ignored: Vec::new(),
+                    strategy: twigo_ipc::ApplyStrategy::ServerSideApply,
+                },
+                DiffAction::Update,
+            )
+            .err()
+            .map(|refused| refused.code)
+        };
+
+        for release in [
+            labelled(json!({"owner": "helm"})),
+            labelled(json!({"OWNER": "TILLER"})),
+        ] {
+            assert_eq!(answer(&plain, &release), Some(ErrorCode::DraftSecret));
+            assert_eq!(answer(&release, &plain), Some(ErrorCode::DraftSecret));
+        }
+        assert_eq!(answer(&plain, &labelled(json!({"tier": "db"}))), None);
+    }
+
+    #[test]
+    fn a_result_that_shows_what_the_live_object_hides_is_refused() {
+        let live = json!({
+            "apiVersion": "kwok.x-k8s.io/v1alpha1",
+            "kind": "Stage",
+            "metadata": {"name": "db"},
+            "spec": {"objects": [{"apiVersion": "v1", "kind": "Secret", "data": {"password": "c2VjcmV0"}}]},
+        });
         let mut result = live.clone();
-        result["metadata"]["labels"] = json!({});
+        result["spec"]["objects"][0]["kind"] = json!("ConfigMap");
         let answer = |result: Value| {
             changed(
                 Changed {

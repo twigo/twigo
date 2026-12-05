@@ -218,6 +218,31 @@ fn config_map(namespace: &str, name: &str) -> Value {
     })
 }
 
+fn stage(world: &World, objects: Value) {
+    world.cluster.fake.put(
+        "apiregistration.k8s.io",
+        "apiservices",
+        None,
+        json!({
+            "apiVersion": "apiregistration.k8s.io/v1",
+            "kind": "APIService",
+            "metadata": {"name": "v1alpha1.kwok.x-k8s.io"},
+            "spec": {"group": "kwok.x-k8s.io", "version": "v1alpha1", "groupPriorityMinimum": 1000, "versionPriority": 15},
+        }),
+    );
+    world.cluster.fake.put(
+        "kwok.x-k8s.io",
+        "stages",
+        None,
+        json!({
+            "apiVersion": "kwok.x-k8s.io/v1alpha1",
+            "kind": "Stage",
+            "metadata": {"name": "db"},
+            "spec": {"resourceRef": {"apiGroup": "v1", "kind": "Pod"}, "objects": objects},
+        }),
+    );
+}
+
 fn replicas(count: u32) -> DiffArgs {
     update(
         "deployments",
@@ -599,6 +624,14 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
         .cluster
         .fake
         .put("", "configmaps", Some("a"), release.clone());
+    let mut tiller = config_map("a", "db.v1");
+    tiller["metadata"]["labels"] = json!({"OWNER": "TILLER", "NAME": "db"});
+    tiller["data"] = json!({"release": "H4sIAAAAAAAA"});
+    world
+        .cluster
+        .fake
+        .put("", "configmaps", Some("a"), tiller.clone());
+    tiller["metadata"]["name"] = json!("db.v2");
     let secret =
         json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "t", "namespace": "a"}});
     let mut nameless = config_map("a", "c");
@@ -632,6 +665,15 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
         ),
         (create(secret), ErrorCode::DraftSecret),
         (create(release.clone()), ErrorCode::DraftSecret),
+        (create(tiller), ErrorCode::DraftSecret),
+        (
+            update(
+                "configmaps",
+                "db.v1",
+                json!([{"op": "add", "path": "/data/x", "value": "y"}]),
+            ),
+            ErrorCode::DraftSecret,
+        ),
         (create(config_map("a", "web.v1")), ErrorCode::DraftExists),
         (create(existing), ErrorCode::DraftExists),
         (
@@ -732,30 +774,12 @@ async fn an_insert_or_a_removal_in_a_list_that_holds_a_hidden_value_is_refused()
         .cluster
         .fake
         .put("apps", "deployments", Some("a"), web);
-    world.cluster.fake.put(
-        "apiregistration.k8s.io",
-        "apiservices",
-        None,
-        json!({
-            "apiVersion": "apiregistration.k8s.io/v1",
-            "kind": "APIService",
-            "metadata": {"name": "v1alpha1.kwok.x-k8s.io"},
-            "spec": {"group": "kwok.x-k8s.io", "version": "v1alpha1", "groupPriorityMinimum": 1000, "versionPriority": 15},
-        }),
-    );
-    world.cluster.fake.put(
-        "kwok.x-k8s.io",
-        "stages",
-        None,
-        json!({
-            "apiVersion": "kwok.x-k8s.io/v1alpha1",
-            "kind": "Stage",
-            "metadata": {"name": "db"},
-            "spec": {"resourceRef": {"apiGroup": "v1", "kind": "Pod"}, "objects": [
-                {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "c"}, "data": {"k": "v"}},
-                {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"}, "data": {"password": HIDDEN}},
-            ]},
-        }),
+    stage(
+        &world,
+        json!([
+            {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "c"}, "data": {"k": "v"}},
+            {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"}, "data": {"password": HIDDEN}},
+        ]),
     );
     let containers = "/spec/template/spec/containers";
     let header = |at: usize| format!("{containers}/{at}/livenessProbe/httpGet/httpHeaders/0");
@@ -867,18 +891,21 @@ async fn a_diff_answers_the_changes_between_the_objects_as_get_shows_them() {
 #[tokio::test]
 async fn a_change_that_would_show_a_masked_value_is_refused() {
     let world = World::new(Namespaces::All).await;
-    let mut tiller = config_map("a", "web.v1");
-    tiller["metadata"]["labels"] = json!({"OWNER": "TILLER", "NAME": "web"});
-    tiller["data"] = json!({"release": "H4sIAAAAAAAA"});
-    world.cluster.fake.put("", "configmaps", Some("a"), tiller);
+    stage(
+        &world,
+        json!([{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"}, "data": {"password": "c2VjcmV0"}}]),
+    );
     world.sent();
 
     let refused = world
-        .diff(update(
-            "configmaps",
-            "web.v1",
-            json!([{"op": "remove", "path": "/metadata/labels/OWNER"}]),
-        ))
+        .diff(DiffArgs {
+            namespace: None,
+            ..update(
+                "stages",
+                "db",
+                json!([{"op": "replace", "path": "/spec/objects/0/kind", "value": "ConfigMap"}]),
+            )
+        })
         .await
         .unwrap_err();
 
