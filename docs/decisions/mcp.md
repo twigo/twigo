@@ -17,6 +17,11 @@ The section of ARCHITECTURE that came before planned a Streamable HTTP endpoint 
 2. **Secrets.**
    An agent sees a Secret's name, type, keys and the size of each value, never a value.
    Its gate refuses reads of Secrets in every mode, and Twigo makes the masked view itself, of the read it makes, and audits it.
+   Restated on 2026-12-05: masking keeps values out of the model's context, its provider and the agent's transcripts, and is no boundary, as an agent with a shell and the person's kubeconfig reads them itself; the grant and the person's RBAC are the boundary.
+   Guaranteed, held by a test and a bug where broken: a Secret in every shape, read directly or inside another object, a Helm release's storage, the copies of an object in its annotations, last-applied and the known others, and what `describe` says.
+   Best effort, and said so: the values inside other kinds, by the rule of field names and the table of known controllers, where a controller found later is a new row, not a release blocker.
+   A scan of the credential formats whose false positives are rare, over every text an agent receives, is a net under both.
+   The documents name the bypass, the agent's own shell and kubeconfig, and the hard limit, a context whose credential is bound to `view`.
 3. **Grants.**
    A grant is a client's on one context: the namespaces it reads, a list or all, and whether it reads the pods' logs; `events` and `describe` are reads under it.
    Only Twigo's window gives one, and a withdrawal acts at once.
@@ -61,6 +66,9 @@ The window, chosen with the owner on live variants of it:
   Anything that runs as the person reads `~/.kube/config` already, so the socket keeps out other users, and a grant per client bounds what an agent reads by mistake, not what code running as the person can do.
 - An agent's answer can go wherever its other tools reach, so a Secret's value never enters one; keys and sizes are enough to reason about a workload's configuration.
   Twigo masks by what an object is and where it keeps values, a Secret with its annotations, a release and the Helm values of a controller's object, as the window masks Secrets and releases, since masking by the patterns of a value misses what no pattern names ([decision](helm-release-masking.md)).
+  A pattern does name a credential of a known format wherever it stands, in a ConfigMap, an event or a log line, so a scan of those formats catches what the masking by shape cannot reach; it keeps to formats whose false positives are rare, as a mask on a name or a digest would cost the agent the object (ARCHITECTURE 6.6).
+- Masking is no boundary: an agent whose client runs a shell reads with kubectl whatever the person's credential reads, and RBAC names kinds, not fields, so `view` keeps Secrets out but lets a custom resource's values in.
+  What masking does is keep values out of what the model, its provider and the transcripts hold for what goes through Twigo, which is why the documents say where it stops.
   Of a release's manifest an agent reads only which objects it makes: a chart may render any value into any object, so no scrub of its text holds them all, and the objects themselves are reads under the grant.
 - No list of kinds holds every controller that keeps Helm values, so an object whose group is not Kubernetes's own has each field named `values` or `valuesContent` under its `spec` masked, and a table names where known controllers keep them elsewhere (ARCHITECTURE 6.6).
   That masks fields of those names that hold no Helm values too, such as the `values` that an Argo CD `ApplicationSet`'s generators pass to its template ([applicationset_types.go](https://github.com/argoproj/argo-cd/blob/v3.6.4/pkg/apis/application/v1alpha1/applicationset_types.go#L396-L397)): a name cannot tell them apart, a value let out costs more than a field an agent cannot read, and the person sees every object as stored in Twigo.
@@ -78,9 +86,11 @@ The window, chosen with the owner on live variants of it:
 - A context that moved to another cluster leaves its grants on the page as moved, reading nothing until they are given again.
 - While `grants.json` cannot be read, no agent reads through Twigo ([decision](kept-files.md)).
 - A session is one `twigo mcp` process, whose number each of its connections names, so a `twigo mcp` that reconnects after Twigo restarts goes on in its session.
-- Every call is one audit line as it ends: one the agent cancels says `cancelled`, and one the MCP server refuses before the core, of a tool it does not serve, over the rate limit, with arguments that fit no schema, with protocol metadata that rmcp refuses, with params that fit no call, or of a client that is no id, says `failed` with its code and names the context its arguments carry; each text the agent sent is cut to a bound in the line (ARCHITECTURE 6.4).
+- Every call is one audit line as it ends: one the agent cancels says `cancelled`, and one the MCP server refuses before the core, of a tool it does not serve, over the rate limit, with arguments that fit no schema, with protocol metadata that rmcp refuses, with params that fit no call, or of a client that is no id, says `failed` with its code and names the context its arguments carry; each text the agent sent is cut to a bound in the line (ARCHITECTURE 6.4), and a line names at most 50 targets, as a `list` names at most 50 namespaces and an `access` asks at most 50 checks.
 - The core keeps an agent's ask ten minutes from when it heard it, so a page that starts within them shows it for the rest of them; a Not now on one page puts it away on every page.
-- A grant on a namespace trusts the agent with what the namespace's objects hold, but for what Twigo masks: a value written into a ConfigMap or a container's `env`, a field of any name of a kind Twigo knows nothing of, a Secret written as text, as in a patch or a file a Fleet bundle carries, and text that a controller writes in a status or a description, such as Helm's error text, which can quote a value, reach the agent as they stand.
+- A grant on a namespace trusts the agent with what the namespace's objects hold, but for what Twigo masks and the scan finds: a value written into a ConfigMap or a container's `env`, a field of any name of a kind Twigo knows nothing of, a Secret or Helm values written as text, as in a patch, a file a Fleet bundle carries or an `ApplicationSet`'s `templatePatch`, a Helm-based operator's custom resource, whose `spec` is its release's values, and text that a controller writes in a status or a description, such as Helm's error text, which can quote a value, reach the agent as they stand.
+- A credential of a format the scan reads reaches the agent as its size wherever it stands, and one of any other format as it stands.
+- An agent with a shell reads what Twigo masks through the person's own kubeconfig, unless its client's deny rules or sandbox keep it out; a context whose credential is bound to `view` is the hard limit for Secrets.
 - Windows has no MCP until a socket of its own is built for it.
 - A test runs the launch command of Claude Code's snippet against the development host; no test runs an agent.
 
@@ -89,6 +99,6 @@ The window, chosen with the owner on live variants of it:
 - `crates/twigo-mcp/`: the socket's place (`endpoint.rs`, `directory.rs`), the listener (`listen.rs`, `preamble.rs`), the shim (`shim.rs`, `said.rs`, `away.rs`), the server and its tools (`server.rs`, `tools.rs`, `slim.rs`, `answer.rs`, `limit.rs`), the binary an agent's launch names (`binary.rs`) and the snippets (`snippets.rs`).
 - `crates/twigo-core/src/agent.rs` and `crates/twigo-core/src/agent/`: what each tool reads and the cap on its result (`cap.rs`); `grants.rs`, `agents.rs`, `opening.rs` and `actions/grant.rs` beside them.
 - `crates/twigo-policy/src/actor.rs`, `grants.rs`, `approval.rs` (`Masked`) and `audit.rs` (`mcp`, `grant`); the MCP client's rows in `crates/twigo-policy/tests/policy/gate.rs`.
-- `crates/twigo-redact/src/lib.rs` (`for_agent`) and `gitops.rs`; `crates/twigo-sessions/src/logs/once.rs`.
+- `crates/twigo-redact/src/lib.rs` (`for_agent`), `gitops.rs` and `credentials.rs`, which `crates/twigo-core/src/agent/scan.rs` runs over every text of an answer; `crates/twigo-sessions/src/logs/once.rs`.
 - `crates/twigo-ipc/src/mcp.rs` and `grants.rs`; the cap on rmcp's log in `crates/twigo-log/src/lib.rs`.
 - `apps/desktop/src-tauri/src/main.rs` and `apps/devhost/src/main.rs`; `packages/workbench/src/agents/`.

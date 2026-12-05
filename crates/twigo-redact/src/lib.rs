@@ -38,7 +38,7 @@ const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 /// and kapp's, the object as compact JSON
 /// ([resource_with_history.go](https://github.com/carvel-dev/kapp/blob/v0.64.2/pkg/kapp/diff/resource_with_history.go#L75-L92)),
 /// and the diffs of its last change, which kapp v0.20.0 still wrote
-/// ([resource_with_history.go](https://github.com/carvel-dev/kapp/blob/v0.20.0/pkg/kapp/diff/resource_with_history.go#L76-L83)).
+/// ([resource_with_history.go](https://github.com/carvel-dev/kapp/blob/v0.20.0/pkg/kapp/diff/resource_with_history.go#L74-L83)).
 const COPIES: [&str; 4] = [
     "objectset.rio.cattle.io/applied",
     "kapp.k14s.io/original",
