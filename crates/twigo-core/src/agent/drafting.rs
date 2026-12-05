@@ -37,6 +37,12 @@ const MANAGER: usize = 128;
 /// The most characters of a cause's type an answer names.
 const CAUSE: usize = 64;
 
+/// The most bytes of JSON an update's operations may make of the object, as
+/// its read text and what each `add`, `replace` and `copy` puts in: what the
+/// API server takes as a request's body, and lets a JSON patch's copies add
+/// ([config.go](https://github.com/kubernetes/apiserver/blob/v0.37.2/pkg/server/config.go#L458-L474)).
+const OBJECT: usize = 3 << 20;
+
 /// What an update reads and makes, as its client's job made it.
 struct Patched {
     /// The object as read.
@@ -522,19 +528,26 @@ fn bounded(args: &DiffArgs) -> Result<(), IpcError> {
 
 /// Refuses `value` past [`VALUE`] bytes as JSON or [`NESTING`] deep.
 fn fits(what: &str, value: &Value) -> Result<(), IpcError> {
-    let mut bytes = Bytes(0);
-    if serde_json::to_writer(&mut bytes, value).is_err() {
-        return Err(invalid(format!(
-            "{what} is more than {} KiB as JSON",
-            VALUE >> 10
-        )));
-    }
+    sized(what, value)?;
     if deeper(value, NESTING) {
         return Err(invalid(format!(
             "{what} nests arrays and objects more than {NESTING} deep"
         )));
     }
     Ok(())
+}
+
+/// `value`'s size as JSON, refused past [`VALUE`] bytes as soon as it
+/// passes them.
+fn sized(what: &str, value: &Value) -> Result<usize, IpcError> {
+    let mut bytes = Bytes(0);
+    match serde_json::to_writer(&mut bytes, value) {
+        Ok(()) => Ok(bytes.0),
+        Err(_) => Err(invalid(format!(
+            "{what} is more than {} KiB as JSON",
+            VALUE >> 10
+        ))),
+    }
 }
 
 /// Whether `value` nests arrays and objects more than `most` deep.
@@ -565,7 +578,9 @@ impl io::Write for Bytes {
 }
 
 /// The object `text` as read, and as `operations` leave it, applied to it
-/// as read; refused where one names a path at which the agent's view of it,
+/// as read one at a time; refused where one copies more than [`VALUE`] bytes
+/// as JSON, where they would make it more than [`OBJECT`] bytes as JSON,
+/// before they do, where one names a path at which the agent's view of it,
 /// as `get` answers it, differs from it, under one or over one, a `test`
 /// and the `from` of a `move` or a `copy` too, or inserts into or removes
 /// from a list that holds such a path, so that each stays at its index and
@@ -608,19 +623,36 @@ fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError>
         patch.push(parsed);
     }
     let mut patched = read.clone();
-    json_patch::patch(&mut patched, &patch).map_err(|error| {
-        let index = error.operation;
-        match error.kind {
-            PatchErrorKind::TestFailed => IpcError::new(
-                ErrorCode::DraftTestFailed,
-                format!("operation {index} tests a value the object does not hold: read it again with `get`"),
-            ),
-            kind => IpcError::new(
-                ErrorCode::DraftInvalidPatch,
-                format!("operation {index} does not apply to the object as `get` shows it: {kind}"),
-            ),
+    let mut size = text.len();
+    for (index, operation) in patch.iter().enumerate() {
+        size += match operation {
+            Op::Add(add) => sized(&format!("operation {index}'s value"), &add.value)?,
+            Op::Replace(replace) => sized(&format!("operation {index}'s value"), &replace.value)?,
+            Op::Copy(copy) => match copy.from.resolve(&patched) {
+                Ok(source) => sized(&format!("what operation {index} copies"), source)?,
+                Err(_) => 0,
+            },
+            Op::Remove(_) | Op::Move(_) | Op::Test(_) => 0,
+        };
+        if size > OBJECT {
+            return Err(invalid(format!(
+                "the operations up to operation {index} make an object of more than {} MiB as JSON, more than the API server takes",
+                OBJECT >> 20
+            )));
         }
-    })?;
+        json_patch::patch(&mut patched, std::slice::from_ref(operation)).map_err(|error| {
+            match error.kind {
+                PatchErrorKind::TestFailed => IpcError::new(
+                    ErrorCode::DraftTestFailed,
+                    format!("operation {index} tests a value the object does not hold: read it again with `get`"),
+                ),
+                kind => IpcError::new(
+                    ErrorCode::DraftInvalidPatch,
+                    format!("operation {index} does not apply to the object as `get` shows it: {kind}"),
+                ),
+            }
+        })?;
+    }
     if unmasks(&hidden, &patched) {
         return Err(unmasked());
     }

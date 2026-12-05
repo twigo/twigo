@@ -958,6 +958,44 @@ async fn arguments_past_their_bounds_are_refused_before_anything_is_sent() {
     }
 }
 
+#[tokio::test]
+async fn operations_that_copy_or_grow_past_their_bounds_are_refused_before_their_dry_run() {
+    let world = World::new(Namespaces::All).await;
+    let mut big = world
+        .cluster
+        .fake
+        .object("/apis/apps/v1/namespaces/a/deployments/web")
+        .unwrap();
+    big["metadata"]["name"] = json!("big");
+    big["metadata"]["annotations"] = json!({"big": "z".repeat(VALUE + 1)});
+    world
+        .cluster
+        .fake
+        .put("apps", "deployments", Some("a"), big);
+    let doubling: Vec<Value> = (0..OPERATIONS)
+        .map(|at| json!({"op": "copy", "from": "/spec", "path": format!("/spec/d{at}")}))
+        .collect();
+    let growing: Vec<Value> = std::iter::once(json!({"op": "add", "path": "/metadata/annotations", "value": {"big": "y".repeat(VALUE / 2)}}))
+        .chain((1..OPERATIONS).map(|at| json!({"op": "copy", "from": "/metadata/annotations/big", "path": format!("/metadata/annotations/c{at}")})))
+        .collect();
+    world.sent();
+
+    for args in [
+        replicas_with(doubling),
+        replicas_with(growing),
+        update(
+            "deployments",
+            "big",
+            json!([{"op": "copy", "from": "/metadata/annotations/big", "path": "/metadata/annotations/copy"}]),
+        ),
+    ] {
+        let refused = world.diff(args).await.unwrap_err();
+
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument, "{refused:?}");
+        assert_eq!(dry_runs(&world.sent()), 0);
+    }
+}
+
 fn replicas_with(patch: Vec<Value>) -> DiffArgs {
     update("deployments", "web", Value::Array(patch))
 }
