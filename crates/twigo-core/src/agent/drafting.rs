@@ -443,7 +443,7 @@ fn worded(error: IpcError, action: DiffAction, what: &str) -> IpcError {
             return IpcError::new(
                 ErrorCode::DraftForbidden,
                 format!(
-                    "RBAC does not let the person's credential {verb} {what} there, so Twigo cannot dry-run it"
+                    "the server forbade the dry run that would {verb} {what} there with the person's credential, as RBAC, an admission policy or a quota may, so Twigo cannot dry-run it"
                 ),
             );
         }
