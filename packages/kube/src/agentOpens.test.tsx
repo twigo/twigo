@@ -18,6 +18,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllTimers();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 async function keysInPods() {
@@ -71,6 +72,45 @@ test("an agent's open of a pod in the space whose list has the keys leaves the l
     "twigo://prod-eu/object//v1/pods/default/web-1",
   ]);
   await keysStayIn(workbench, grid);
+});
+
+async function noKeyRuns(workbench: Workbench) {
+  expect(document.activeElement).toBe(document.body);
+  const execute = vi.spyOn(workbench.commands, "execute");
+  for (const [code, key] of [
+    ["KeyS", "s"],
+    ["KeyJ", "j"],
+  ] as const) {
+    fireEvent.keyDown(document.body, { code, key });
+    await settle(2);
+  }
+  expect(execute).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(document.body);
+}
+
+test("while another app has the focus, an agent's open of a pod in the space whose list has the keys shows the pod and gives it no key: s and j run nothing", async () => {
+  const { workbench, grid, open } = await keysInPods();
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  await open("prod-eu", "twigo://prod-eu/object//v1/pods/default/web-1");
+  expect(workbench.spaces.active?.id).toBe("prod-eu");
+  expect(workbench.editors.active).toBe(
+    "twigo://prod-eu/object//v1/pods/default/web-1",
+  );
+  expect(screen.getByRole("tabpanel", { name: "Overview" })).toBeTruthy();
+  expect(grid.isConnected).toBe(false);
+  await noKeyRuns(workbench);
+});
+
+test("while another app has the focus, an agent's open in another space shows its list and gives it no key: s and j run nothing", async () => {
+  const { workbench, grid, open } = await keysInPods();
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  await open("staging", "twigo://staging/list/v1/pods");
+  expect(workbench.spaces.active?.id).toBe("staging");
+  expect(workbench.editors.active).toBe("twigo://staging/list/v1/pods");
+  const shown = screen.getByRole("grid", { name: "Pods" });
+  expect(shown).not.toBe(grid);
+  expect(shown.querySelectorAll("[role=row]").length).toBeGreaterThan(1);
+  await noKeyRuns(workbench);
 });
 
 test("an agent's open in another space leaves the space, the list and the keys as they were, and the next key moves the list's row", async () => {

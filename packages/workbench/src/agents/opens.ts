@@ -21,7 +21,9 @@ export interface Opened {
  * not active, the space joins the rail, and the status bar tells of the
  * newest until the person goes there, by Show or to its tab, or ten minutes
  * pass. While another app has it, the open goes there as the person's own
- * would, and the keys stay where the person left them in the window.
+ * would, and no editor takes the keys: they stay where the person left them
+ * in the window, or on the page where the open took that away, until the
+ * person presses a key or a pointer button there.
  */
 export class AgentOpens {
   readonly changes = new Changes();
@@ -62,6 +64,7 @@ export class AgentOpens {
       this.spaces.add(space);
       this.#tell({ space, uri, label });
     } else {
+      this.editors.holdKeys();
       this.spaces.show(space);
       this.editors.open(uri, { preserveFocus: true });
     }

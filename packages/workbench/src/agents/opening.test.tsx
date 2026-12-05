@@ -177,6 +177,56 @@ test("while another app has the focus, the open goes to its space and shows its 
   outside.remove();
 });
 
+async function heldByAnOpen() {
+  const shown = await mounted();
+  const { workbench, open, focused } = shown;
+  act(() => {
+    workbench.spaces.select("dev");
+  });
+  await keysIn(workbench, "twigo://dev/note/old");
+  act(() => {
+    workbench.spaces.select("prod-eu");
+  });
+  const mine = await keysIn(workbench, "twigo://prod-eu/note/mine");
+  const before = focused.length;
+  elsewhere();
+  open("prod-eu", "twigo://prod-eu/note/web");
+  await screen.findByText("body of twigo://prod-eu/note/web");
+  expect(workbench.editors.active).toBe("twigo://prod-eu/note/web");
+  expect(mine.isConnected).toBe(false);
+  expect(document.activeElement).toBe(document.body);
+  open("dev", "twigo://dev/note/api");
+  expect(workbench.spaces.active?.id).toBe("dev");
+  await screen.findByText("body of twigo://dev/note/api");
+  expect(workbench.editors.active).toBe("twigo://dev/note/api");
+  expect(document.activeElement).toBe(document.body);
+  expect(focused.slice(before)).toEqual([]);
+  return shown;
+}
+
+test("while another app has the focus, an open that takes the person's editor away shows its own, and neither it nor its space's editor takes the keys", async () => {
+  await heldByAnOpen();
+});
+
+test.each([
+  ["key", () => fireEvent.keyDown(document.body, { code: "KeyA", key: "a" })],
+  ["pointer button", () => fireEvent.pointerDown(document.body)],
+])(
+  "after such an open the person's first %s in the page gives the focus that falls to the editors again",
+  async (_, press) => {
+    const { workbench, focused } = await heldByAnOpen();
+    press();
+    act(() => {
+      workbench.spaces.select("prod-eu");
+    });
+    await screen.findByText("body of twigo://prod-eu/note/web");
+    expect(focused[focused.length - 1]).toBe("twigo://prod-eu/note/web");
+    expect(document.activeElement?.getAttribute("data-note")).toBe(
+      "twigo://prod-eu/note/web",
+    );
+  },
+);
+
 test("each open lets the window's host know, and an address no editor opens is reported and does not", async () => {
   const { workbench, open } = await mounted();
   const opened = vi.fn();

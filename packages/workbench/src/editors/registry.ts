@@ -144,6 +144,7 @@ export class Editors {
   /** The last element outside the panel to hold the focus: where it goes back to when the panel hides. */
   #outside: HTMLElement | undefined;
   #active: string | undefined;
+  #keysHeld = false;
 
   /**
    * `reveal` shows a hidden area before an editor opens in it, `hidePanel`
@@ -368,6 +369,26 @@ export class Editors {
   }
 
   /**
+   * Leaves the keys out of the editors for an agent's open while another app
+   * has the focus (ARCHITECTURE 4.3): until the person presses a key or a
+   * pointer button in the page, an open with `preserveFocus` gives its editor
+   * no focus, and a focus that falls to the page, as an open or a space that
+   * shows takes its element away, stays there, where no bare key and no key
+   * of an editor's or a list's scope runs.
+   */
+  holdKeys(): void {
+    if (this.#keysHeld) return;
+    this.#keysHeld = true;
+    const release = () => {
+      this.#keysHeld = false;
+      window.removeEventListener("keydown", release, true);
+      window.removeEventListener("pointerdown", release, true);
+    };
+    window.addEventListener("keydown", release, true);
+    window.addEventListener("pointerdown", release, true);
+  }
+
+  /**
    * A click on an editor's tab, as VS Code's tab control does on mouse down:
    * the editor shows, its group becomes the active one, and the editor takes
    * the focus through its provider's `focus`. A preview stays one.
@@ -538,9 +559,10 @@ export class Editors {
    * where no key reaches an editor; a group that already took it holds it for
    * nothing but its keys. The active group then takes it, and an editor that
    * can hold it, its own; an area with no editor left gives it to the editor
-   * area.
+   * area. While {@link holdKeys} holds, the focus stays.
    */
   keepFocus(area: Area): void {
+    if (this.#keysHeld) return;
     const focused = document.activeElement;
     if (focused !== document.body && !this.#groupHolds(focused)) return;
     this.#focusIn(this.activeIn(area) === undefined ? "editor" : area);
@@ -608,13 +630,15 @@ export class Editors {
 
   /**
    * What an open does to the focus (see {@link OpenOptions.preserveFocus}). A
-   * field outside the editors, or in the editor opened, keeps it either way.
+   * field outside the editors, or in the editor opened, keeps it either way,
+   * and while {@link holdKeys} holds an open with `preserveFocus` moves none.
    */
   #focusOpened(
     area: Area,
     panel: IDockviewPanel,
     preserveFocus: boolean,
   ): void {
+    if (preserveFocus && this.#keysHeld) return;
     const focused = document.activeElement;
     const content = panel.view.content.element;
     if (
