@@ -19,12 +19,12 @@ workspace = true
 
 [dependencies]
 atomic-write-file.workspace = true
+aws-lc-rs.workspace = true
 form_urlencoded.workspace = true
 glob.workspace = true
 http.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 percent-encoding.workspace = true
-ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

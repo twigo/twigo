@@ -245,8 +245,8 @@ async fn echo(mut socket: TcpStream, head: &str) {
         .unwrap()
         .parse()
         .unwrap();
-    let digest = ring::digest::digest(
-        &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
+    let digest = aws_lc_rs::digest::digest(
+        &aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY,
         format!("{key}{WEBSOCKET_GUID}").as_bytes(),
     );
     let accept = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, digest);

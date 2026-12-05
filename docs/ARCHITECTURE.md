@@ -1619,7 +1619,7 @@ Extensions add commands, not prefixes.
     - a line is the monospace at 13 / 20 (4.9): its source in support, or the brand for a pod that joined after the tab first listed its pods, as a rollout's new ones; its time quiet, the part that changed from the line above in support, in tabular figures; its message in content, and in support where it starts with whitespace, as a stack trace's continuation does; a wrapped line hangs under the start of its message;
     - F, W and T toggle follow, wrap and timestamps while the lines have the focus, ⌘F finds and `/` filters; below 1,100 px the toolbar drops the level counts, narrows its fields and shortens the range's label, and below 800 px, a split panel's group, the filter and the search go to a row of their own under it, which opens once their icons, `/` or ⌘F ask for a field, and while either is set, so a split panel keeps every control.
 - **Exec and attach.**
-  xterm.js 6.1.0-beta.338 with the WebGL addon 0.20.0-beta.331, the fit addon and Unicode 11: VS Code 1.145.2 locks 6.1.0-beta.304, whose `flushSync`, which every resize runs, parsed again the chunks its write queue had parsed and kept, repeating output and acks, until [#6201](https://github.com/xtermjs/xterm.js/pull/6201).
+  xterm.js 6.1.0-beta.340 with the WebGL addon 0.20.0-beta.333, the fit addon and Unicode 11: VS Code 1.145.2 locks 6.1.0-beta.304, whose `flushSync`, which every resize runs, parsed again the chunks its write queue had parsed and kept, repeating output and acks, until [#6201](https://github.com/xtermjs/xterm.js/pull/6201).
   No release has followed 6.0.0 (2025-12-22), which rebuilds a hidden terminal's rows on every scroll: 12,642 DOM mutations in 5 s of `yes` behind another tab, against 0 on 6.1.0-beta.337 (Chromium on the mock, 2026-11-09).
   It falls back to the DOM renderer on context loss, which happens on WebKitGTK.
   WebGL is disposed on hidden tabs.
@@ -2720,7 +2720,9 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 
 ### 6.3 Transport
 
-- TLS is rustls with ring by default, using the OS trust store when the kubeconfig has no CA.
+- TLS is rustls with aws-lc-rs, its default provider, using the OS trust store when the kubeconfig has no CA.
+  Every client offers the hybrid post-quantum key exchange `X25519MLKEM768` first, which the API servers of Kubernetes 1.33 and later take by default, through Go 1.24's `crypto/tls` ([post-quantum cryptography in Kubernetes](https://kubernetes.io/blog/2025/07/18/pqc-in-k8s/)).
+  kind v1.37.0 (Go 1.26.6) negotiated it with the clients, and X25519 with the same clients on ring, which has no post-quantum group and which rustls 0.23.48 deprecates (a relay reading each ServerHello, 2026-12-05).
   rustls is the only stack, so a cluster that rustls rejects (TLS < 1.2, X.509 v1, CN-only certificates) cannot be reached; a per-context openssl stack would cover them, and is not built.
 - Proxies are picked as kubectl picks them, so a kubeconfig that works there works here.
   - The cluster's `proxy-url` carries every request, to loopback too; client-go accepts http, https and socks5.

@@ -7,6 +7,7 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::{Arc, Weak};
 
+use aws_lc_rs::digest::SHA256;
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN, UPGRADE};
 use http::request::Parts;
@@ -14,7 +15,6 @@ use http::{HeaderMap, HeaderValue, Request, Response, Uri};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use percent_encoding::percent_decode_str;
-use ring::digest::SHA256;
 use twigo_ipc::{BlockReason, Mode};
 use twigo_kube::client::Clients;
 use twigo_policy::{Actor, Approval, Attributes};
@@ -362,7 +362,7 @@ fn impersonate(headers: &HeaderMap) -> Option<String> {
 /// same bytes acting as someone else, or read as another kind of patch, are
 /// another request.
 fn repeat(holder: &Holder, parts: &Parts, reach: Option<Reach>, body: &Bytes) -> Digest {
-    let mut digest = ring::digest::Context::new(&SHA256);
+    let mut digest = aws_lc_rs::digest::Context::new(&SHA256);
     digest.update(&holder.digest);
     let (upgrade, method) = match reach {
         Some(Reach::Stream) => ("upgrade", "GET or POST"),
@@ -395,7 +395,7 @@ fn repeat(holder: &Holder, parts: &Parts, reach: Option<Reach>, body: &Bytes) ->
         digest.update(&(part.len() as u64).to_be_bytes());
         digest.update(part);
     }
-    digest.update(ring::digest::digest(&SHA256, body).as_ref());
+    digest.update(aws_lc_rs::digest::digest(&SHA256, body).as_ref());
     digest
         .finish()
         .as_ref()

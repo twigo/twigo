@@ -4,7 +4,7 @@
 //! `twigo_kube`'s `Cluster` says when the clients are built. It outlives a
 //! restart, as a context's `Connection` does not.
 
-use ring::digest::{SHA256, digest};
+use aws_lc_rs::digest::{SHA256, digest};
 
 use crate::hex;
 

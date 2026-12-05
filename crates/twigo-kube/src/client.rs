@@ -125,7 +125,7 @@ impl Cluster {
             _ if config.accept_invalid_certs => "any certificate".to_owned(),
             None => "the system's roots".to_owned(),
             Some(certificates) => {
-                let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+                let mut context = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
                 for certificate in certificates {
                     context.update(&(certificate.len() as u64).to_be_bytes());
                     context.update(certificate);

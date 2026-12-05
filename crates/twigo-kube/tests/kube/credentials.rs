@@ -59,7 +59,7 @@ fn new_ca() -> CertifiedIssuer<'static, KeyPair> {
 
 impl Server {
     async fn start() -> Self {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let ca = new_ca();
         let clients_ca = new_ca();
         let key = KeyPair::generate().unwrap();

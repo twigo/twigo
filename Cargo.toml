@@ -54,6 +54,7 @@ anstyle = "1.0.14"
 anstyle-lossy = "1.1.5"
 anstyle-parse = "1.0.0"
 atomic-write-file = "0.3.1"
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 backon = { version = "1.6.0", default-features = false, features = ["std"] }
 base64 = "0.23.1"
 bytes = "1.12.1"
@@ -64,16 +65,16 @@ fastrand = "2.5.0"
 flate2 = "1.1.10"
 form_urlencoded = "1.2.2"
 futures = "0.3.34"
-gdkwayland-sys = "0.18.2"
-gdkx11-sys = "0.18.2"
+gdkwayland-sys = "0.19.0"
+gdkx11-sys = "0.19.0"
 glob = "0.3.4"
-gtk = "0.18.2"
+gtk = "0.19.0"
 h2 = "0.4.21"
 http = "1.5.0"
 http-body = "1.1.0"
 http-body-util = "0.1.5"
 hyper = "1.13.0"
-hyper-rustls = { version = "0.27.10", default-features = false, features = ["http1", "http2", "ring", "rustls-platform-verifier", "tls12"] }
+hyper-rustls = { version = "0.27.10", default-features = false, features = ["aws-lc-rs", "http1", "http2", "rustls-platform-verifier", "tls12"] }
 hyper-timeout = "0.5.2"
 hyper-util = { version = "0.1.21", features = ["client-legacy", "client-proxy", "http1", "http2", "tokio"] }
 indexset = "0.18.0"
@@ -81,11 +82,11 @@ ipnet = "2.12.2"
 jiff = "0.2.38"
 # The major kube-core requires: its `Patch::Json` takes this crate's `Patch`.
 json-patch = "4.2.0"
-jsonschema = { version = "0.63.1", default-features = false }
+jsonschema = { version = "0.64.1", default-features = false }
 k8s-openapi = { version = "0.29.0", features = ["latest"] }
-kube = "5.0.0"
+kube = { version = "5.0.0", default-features = false, features = ["aws-lc-rs", "client", "rustls-tls"] }
 libc = "0.2.191"
-mach2 = "0.7.0"
+mach2 = "0.8.0"
 netlink-sys = { version = "0.9.0", features = ["tokio_socket"] }
 nix = { version = "0.31.4", features = ["signal", "user"] }
 notify-debouncer-full = "0.8.0"
@@ -97,13 +98,12 @@ open = "5.4.5"
 os_info = { version = "3.15.0", default-features = false }
 percent-encoding = "2.3.2"
 pty-process = { version = "0.5.4", features = ["async"] }
-rcgen = "0.14.10"
+rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 regex = "1.13.1"
 regex-automata = { version = "0.4.19", default-features = false, features = ["dfa-build", "dfa-search", "std", "syntax", "unicode"] }
-ring = "0.17.14"
 # Pinned to the release: it carries the logging that the log's filter caps (`twigo-log`), and a new release is a change to review.
 rmcp = { version = "=3.12.1", default-features = false, features = ["server"] }
-rustls = { version = "0.23.46", default-features = false }
+rustls = { version = "0.23.48", default-features = false }
 # The major rmcp derives its tools' schemas with.
 schemars = "1.2.3"
 secrecy = "0.10.3"
@@ -114,16 +114,16 @@ serde_json_path = "0.7.2"
 serde-saphyr = "2.0.0"
 shlex = "2.0.1"
 subtle = "2.6.1"
-tauri = "2.12.5"
-tauri-build = "2.7.4"
-tauri-plugin-dialog = "2.8.4"
-tauri-plugin-opener = "2.7.2"
+tauri = "2.13.0"
+tauri-build = "2.8.0"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
-tauri-plugin-window-state = "2.5.0"
+tauri-plugin-window-state = "2.5.1"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = "1.54.1"
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
 tokio-tungstenite = "0.30.0"
 tokio-util = "0.7.20"
 tower = { version = "0.5.3", features = ["timeout", "util"] }
