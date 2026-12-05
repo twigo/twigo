@@ -145,8 +145,9 @@ struct RecreateStep {
 /// that ends the preview calls it.
 pub(crate) type Keep<'a> = &'a (dyn Fn(Prepared) -> Result<PreviewId, IpcError> + Send + Sync);
 
-/// What a dry run found: what [`ApplyPreviewed`] tells the page, but for
-/// the ids only a preview that keeps what it prepared has.
+/// What a dry run found: what [`ApplyPreviewed`] tells the page, with the
+/// fields a refusal of fields that cannot change names, and but for the ids
+/// only a preview that keeps what it prepared has.
 #[derive(Debug)]
 pub(crate) enum Preview {
     Unchanged {
@@ -170,6 +171,7 @@ pub(crate) enum Preview {
     },
     Immutable {
         message: String,
+        paths: Vec<String>,
         recreate: Option<PreviewId>,
     },
 }
@@ -198,9 +200,9 @@ impl Preview {
             },
             Self::Conflicts { conflicts } => ApplyPreviewed::Conflicts { conflicts },
             Self::Stale { message, keepable } => ApplyPreviewed::Stale { message, keepable },
-            Self::Immutable { message, recreate } => {
-                ApplyPreviewed::Immutable { message, recreate }
-            }
+            Self::Immutable {
+                message, recreate, ..
+            } => ApplyPreviewed::Immutable { message, recreate },
         }
     }
 }
@@ -224,7 +226,8 @@ pub(crate) struct Previewing<'a> {
 enum Refused {
     Conflicts(Vec<ApplyConflict>),
     Stale(String),
-    Immutable(String),
+    /// Its message, and the fields its causes name.
+    Immutable(String, Vec<String>),
     Other(IpcError),
 }
 
@@ -252,7 +255,10 @@ impl Refused {
             422 if let Some(strict) = strict_refusal(&status.message) => Self::Other(
                 IpcError::new(ErrorCode::ApplyInvalidEdit, scrub(strict, secrets)),
             ),
-            422 if immutable(status) => Self::Immutable(message),
+            422 if immutable(status) => Self::Immutable(
+                message,
+                causes(status).map(|cause| cause.field.clone()).collect(),
+            ),
             500 if invalid_body(&status.message) => {
                 Self::Other(IpcError::new(ErrorCode::ApplyInvalidEdit, message))
             }
@@ -671,7 +677,7 @@ pub(crate) fn sides(live: Value, result: Value, release: bool) -> (Value, Value)
 }
 
 /// The object a preview of this request is of.
-fn previewed(context: &str, opened: Option<&OpenedEdit>, edited: &Value) -> Previewed {
+pub(crate) fn previewed(context: &str, opened: Option<&OpenedEdit>, edited: &Value) -> Previewed {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     match opened {
         Some(opened) => Previewed {
@@ -1243,12 +1249,13 @@ async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<Preview, 
             keepable: true,
         }),
         Refused::Other(error) => Err(error),
-        Refused::Immutable(message) => {
+        Refused::Immutable(message, paths) => {
             let job = target.is("batch", &["jobs"]);
             let pod = target.is("", &["pods"]);
             let (Some(live), Some(keep)) = (live.filter(|_| job || pod), keep) else {
                 return Ok(Preview::Immutable {
                     message,
+                    paths,
                     recreate: None,
                 });
             };
@@ -1257,6 +1264,7 @@ async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<Preview, 
                     message: format!(
                         "{message}. It belongs to {owner}, which would replace it: edit that instead"
                     ),
+                    paths,
                     recreate: None,
                 });
             }
@@ -1269,11 +1277,13 @@ async fn answer_refused(refused: Refused, attempt: &Try<'_>) -> Result<Preview, 
                         "{message}. Nor can it be created from this edit: {}",
                         refused.message
                     ),
+                    paths,
                     recreate: None,
                 });
             }
             Ok(Preview::Immutable {
                 message,
+                paths,
                 recreate: Some(keep(prepared)?),
             })
         }

@@ -22,7 +22,7 @@ use std::path::Path;
 use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 use twigo_ipc::{
-    BlockReason, Blocked, ContextAccess, ErrorCode, Friction, IpcError, Mode, ModeSource,
+    BlockReason, Blocked, ContextAccess, DraftId, ErrorCode, Friction, IpcError, Mode, ModeSource,
     Namespaces, RequestClass,
 };
 use twigo_log::{Failure, Limits, Rotating, problems};
@@ -307,6 +307,13 @@ pub struct McpCall<'a> {
     pub targets: &'a [McpTarget<'a>],
     #[serde(flatten)]
     pub outcome: McpOutcome,
+    /// What the dry run of a `diff` that answered found, in Twigo's word:
+    /// `changed`, `conflicts`, `unchanged`, `invalid` or `immutable`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<&'static str>,
+    /// The draft a `diff` kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<DraftId>,
 }
 
 /// A kind, a namespace or an object an MCP client's call names, and what

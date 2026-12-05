@@ -498,6 +498,19 @@ impl Fake {
     }
 
     /// A `resourceVersion` is set unless the group has none, as `metrics.k8s.io` has not.
+    /// The object at `path`, as it holds it.
+    pub fn object(&self, path: &str) -> Option<Value> {
+        let Target {
+            group,
+            resource,
+            namespace,
+            name,
+            ..
+        } = target(path);
+        let key = (group, resource, namespace, name?);
+        self.state().objects.get(&key).cloned()
+    }
+
     pub fn put(&self, group: &str, resource: &str, namespace: Option<&str>, mut object: Value) {
         let mut state = self.state();
         state.version += 1;

@@ -3,6 +3,7 @@
 //! context covers, and never waiting for a person.
 
 mod cap;
+mod drafting;
 mod fields;
 mod kinds;
 mod releases;
@@ -32,14 +33,14 @@ use twigo_cache::view::{DfaFilter, Selector, TextFilter};
 use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
-    ContextsResult, DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, FILTER, GetArgs,
-    GetResult, GrantEntry, Header, LIMIT, ListArgs, ListResult, ListRow, LogBound, LogEntry,
-    LogsArgs, LogsResult, MOST, NAMESPACES, OpenArgs, OpenResult, OpenView, REQUIREMENTS,
-    Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
+    ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
+    EventsResult, FILTER, GetArgs, GetResult, GrantEntry, Header, LIMIT, ListArgs, ListResult,
+    ListRow, LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAMESPACES, OpenArgs, OpenResult,
+    OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
-    Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, Gvr, IpcError, LevelFilter,
-    ListFilters, LogTarget, Mode, Namespaces, ObjectEvent, Opening, RequestClass,
+    Access, BlockReason, Blocked, ContextAccess, DraftId, ErrorCode, EventList, Gvr, IpcError,
+    LevelFilter, ListFilters, LogTarget, Mode, Namespaces, ObjectEvent, Opening, RequestClass,
 };
 use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
@@ -76,6 +77,8 @@ struct Noted {
     mode: Option<Mode>,
     cluster: Option<ClusterDigest>,
     masked: usize,
+    diff: Option<&'static str>,
+    draft: Option<DraftId>,
 }
 
 /// A call's audit line, written as the call ends, whatever ends it: one
@@ -102,6 +105,8 @@ impl Drop for Line<'_> {
             mode: self.noted.mode,
             targets: self.targets,
             outcome: self.outcome,
+            diff: self.noted.diff,
+            draft: self.noted.draft,
         });
     }
 }
@@ -323,6 +328,36 @@ impl Agent {
             &targets,
             items,
             async |noted| self.reviewed(&args, noted).await,
+        )
+        .await
+    }
+
+    /// Dry-runs the change an agent proposes with its client's clients, and
+    /// keeps it as a draft for the person where the server takes it, or finds
+    /// conflicts that are the person's to answer. A [`DiffResult`]'s JSON.
+    ///
+    /// [`DiffResult`]: twigo_ipc::mcp::DiffResult
+    pub async fn diff(&self, args: DiffArgs) -> Result<Value, IpcError> {
+        let manifest = args.manifest.as_ref();
+        let named = |field: &str| manifest?.get("metadata")?.get(field)?.as_str();
+        let targets = [match args.action {
+            DiffAction::Create => target(
+                manifest.and_then(|manifest| manifest.get("kind")?.as_str()),
+                named("namespace"),
+                named("name"),
+            ),
+            DiffAction::Update => target(
+                args.kind.as_deref(),
+                args.namespace.as_deref(),
+                args.name.as_deref(),
+            ),
+        }];
+        self.call(
+            "diff",
+            Some(&args.context),
+            &targets,
+            |_| 1,
+            async |noted| self.diffed(&args, noted).await,
         )
         .await
     }

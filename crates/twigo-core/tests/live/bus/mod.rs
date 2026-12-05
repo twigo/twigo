@@ -5,7 +5,7 @@
 //! TWIGO_TEST_KUBECONFIG=… cargo test -p twigo-core --features live --test live bus:: -- --ignored
 
 mod actions;
-mod apply;
+pub(crate) mod apply;
 mod deletes;
 mod helm;
 mod shell;

@@ -28,9 +28,9 @@ use twigo_core::testing::{self, audited, typed};
 use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
-    DescribeArgs, DescribeResult, EventsArgs, EventsResult, FIELDS, FILTER, GetArgs, GetResult,
-    ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAMESPACES, OpenArgs, OpenResult,
-    OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
+    DescribeArgs, DescribeResult, DiffAction, DiffArgs, EventsArgs, EventsResult, FIELDS, FILTER,
+    GetArgs, GetResult, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAMESPACES, OpenArgs,
+    OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -1688,6 +1688,50 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     let namespace = agent.events(events(None, Some("a"), None)).await;
     let schema = agent.schema(schema("deployments")).await;
     answers.push(serde_json::to_string(&(namespace, schema)).unwrap());
+    cluster.fake.put(
+        "apiregistration.k8s.io",
+        "apiservices",
+        None,
+        json!({
+            "apiVersion": "apiregistration.k8s.io/v1",
+            "kind": "APIService",
+            "metadata": {"name": "v1alpha1.kwok.x-k8s.io"},
+            "spec": {"group": "kwok.x-k8s.io", "version": "v1alpha1", "groupPriorityMinimum": 1000, "versionPriority": 15},
+        }),
+    );
+    cluster.fake.put(
+        "kwok.x-k8s.io",
+        "stages",
+        None,
+        json!({
+            "apiVersion": "kwok.x-k8s.io/v1alpha1",
+            "kind": "Stage",
+            "metadata": {"name": "db", "uid": "db-stage-uid", "annotations": {"kapp.k14s.io/original": copy.to_string()}},
+            "spec": {"resourceRef": {"apiGroup": "v1", "kind": "Pod"}, "values": {"password": CANARY}},
+        }),
+    );
+    let stage = |patch: Value| DiffArgs {
+        context: "kind-a".to_owned(),
+        action: DiffAction::Update,
+        manifest: None,
+        kind: Some("stages".to_owned()),
+        namespace: None,
+        name: Some("db".to_owned()),
+        patch: serde_json::from_value(patch).unwrap(),
+    };
+    let changed = agent
+        .diff(stage(
+            json!([{"op": "add", "path": "/metadata/labels", "value": {"tier": "db"}}]),
+        ))
+        .await;
+    let copied = agent
+        .diff(stage(
+            json!([{"op": "copy", "from": "/spec/values/password", "path": "/metadata/labels"}]),
+        ))
+        .await;
+    assert_eq!(changed.as_ref().unwrap()["outcome"]["type"], "changed");
+    assert_eq!(copied.as_ref().unwrap_err().code, ErrorCode::DraftMasked);
+    answers.push(serde_json::to_string(&(changed, copied)).unwrap());
     let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
 
     tracing::trace!(planted = CANARY, "the canary's own line");

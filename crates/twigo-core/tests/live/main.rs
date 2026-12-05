@@ -2,6 +2,7 @@
 
 mod bus;
 mod cluster;
+mod drafts;
 mod helm;
 mod metrics;
 mod objects;

@@ -1,0 +1,781 @@
+//! An agent's `diff` (ARCHITECTURE 6.6): the change it proposes, dry-run by
+//! the apply engine with its client's own clients, and kept as a draft for
+//! the person where the server takes it. An update is a JSON Patch on the
+//! object as `get` shows it, applied to the object as read, and refused where
+//! it names a path that view masks, drops or cuts, so that nothing the agent
+//! cannot read reaches its answer, nor the object it proposes. No text a
+//! server or a webhook wrote reaches the agent: its answer holds field paths,
+//! cause types and field managers, bounded, and a count of warnings.
+
+use std::io;
+use std::sync::Arc;
+
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use jiff::Timestamp;
+use json_patch::PatchErrorKind;
+use serde_json::{Value, json};
+use twigo_ipc::mcp::{
+    DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NESTING, OPERATIONS,
+    PatchOp, PatchOperation, VALUE,
+};
+use twigo_ipc::{
+    ApplyConflict, Draft, DraftId, ErrorCode, Gvr, IpcError, OpenedEdit, RequestClass, ResourceRef,
+};
+use twigo_kinds::Scope;
+use twigo_kube::client::{Clients, Server};
+use twigo_redact::{for_agent, for_view, holds_helm_release};
+
+use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
+use crate::actions::{self, Found, Preview, Previewing, Target, dry_run_edit, previewed};
+use crate::drafts::{Kept, Proposed};
+
+/// The most characters of a field manager an answer names, as Kubernetes
+/// bounds one
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/validation/validation.go#L211-L222)).
+const MANAGER: usize = 128;
+
+/// The most characters of a cause's type an answer names.
+const CAUSE: usize = 64;
+
+/// What an update reads and makes, as its client's job made it.
+struct Patched {
+    /// The object as read.
+    read: Value,
+    /// The object with the operations applied.
+    patched: Value,
+}
+
+impl Agent {
+    /// What a `diff` answers: its dry run's outcome, the draft it keeps
+    /// noted for the call's audit line.
+    pub(super) async fn diffed(
+        &self,
+        args: &DiffArgs,
+        noted: &mut Noted,
+    ) -> Result<Value, IpcError> {
+        bounded(args)?;
+        let reach = self.reach(&args.context, noted).await?;
+        let client = self
+            .client
+            .expect("a call that reached a context is of a connected client");
+        if let Some(manifest) = &args.manifest
+            && refused_kind(&Value::Object(manifest.clone()))
+        {
+            return Err(secret());
+        }
+        let served = kinds::served(&self.core, &reach.clients).await?;
+        let releases = releases::served().gvr;
+        let resources: Vec<_> = served
+            .iter()
+            .filter(|resource| resource.gvr != releases)
+            .cloned()
+            .collect();
+        let (opened, edited, proposed) = match (args.action, &args.manifest) {
+            (DiffAction::Create, Some(manifest)) => (
+                None,
+                Value::Object(manifest.clone()),
+                Proposed::Manifest(manifest.clone()),
+            ),
+            (DiffAction::Create, None) => {
+                return Err(invalid("a create takes `manifest`, the whole object"));
+            }
+            (DiffAction::Update, _) => {
+                let (opened, edited) = self.updated(&reach, &served, args, noted).await?;
+                (Some(opened), edited, Proposed::Patch(args.patch.clone()))
+            }
+        };
+        let context = &args.context;
+        let target = opened
+            .as_ref()
+            .map(|opened| Target::in_ref(context.clone(), opened.target.clone()))
+            .transpose()?;
+        let clients = &reach.clients;
+        let mut resolved = None;
+        let previewed = dry_run_edit(
+            &self.core,
+            Previewing {
+                context: context.clone(),
+                object: previewed(context, opened.as_ref(), &edited),
+                resources: &resources,
+                opened: target.zip(opened.clone()),
+                edited: edited.clone(),
+                force: false,
+                dropped: Vec::new(),
+                keep: None,
+            },
+            async |target| {
+                resolved = Some(target.clone());
+                drafting(clients, target).await
+            },
+        )
+        .await;
+        let outcome = match previewed {
+            Ok(preview) => answered(preview, args.action)?,
+            Err(error) if error.code == ErrorCode::ServerInvalid => {
+                Outcome::Done(DiffOutcome::Invalid {
+                    causes: refused_fields(&error),
+                })
+            }
+            Err(error) => return Err(worded(error, args.action, &edited)),
+        };
+        let draft = matches!(outcome, Outcome::Changed(_) | Outcome::Conflicts(_))
+            .then(|| DraftId::new(random()));
+        let header = reach.header.clone();
+        let narrow_with = match args.action {
+            DiffAction::Create => "manifest",
+            DiffAction::Update => "patch",
+        };
+        let (answer, found) = self
+            .work(noted, move |masked| {
+                let outcome = match (outcome, draft) {
+                    (Outcome::Changed(answer), Some(id)) => changed(*answer, id)?,
+                    (Outcome::Conflicts(conflicts), Some(id)) => DiffOutcome::Conflicts {
+                        conflicts,
+                        draft: id,
+                    },
+                    (Outcome::Done(outcome), None) => outcome,
+                    _ => unreachable!("a draft is minted for each outcome that keeps one"),
+                };
+                let found = found(&outcome);
+                let result = cap::json(DiffResult { header, outcome });
+                cap::whole(masked, result, &[narrow_with]).map(|answer| (answer, found))
+            })
+            .await?;
+        if let Some(id) = draft {
+            let target = resolved.expect("a dry run goes with the clients of its target");
+            let resource = target.resource;
+            let kept = Kept {
+                draft: Draft {
+                    id,
+                    client: client.to_string(),
+                    label: noted.label.clone().unwrap_or_default(),
+                    context: context.clone(),
+                    action: args.action,
+                    gvr: Gvr {
+                        group: resource.group,
+                        version: resource.version,
+                        resource: resource.resource,
+                    },
+                    namespace: target.namespace,
+                    name: target.name,
+                    at: Timestamp::now().as_millisecond(),
+                },
+                client,
+                session: self.session,
+                cluster: clients.cluster().digest(),
+                proposed,
+                opened,
+                edited,
+            };
+            if !self.core.agents.drafted(kept) {
+                return Err(IpcError::new(
+                    ErrorCode::DraftGone,
+                    "the person withdrew this agent's grant while Twigo dry-ran the change, so Twigo keeps no draft of it",
+                ));
+            }
+        }
+        noted.diff = Some(found);
+        noted.draft = draft;
+        Ok(answer)
+    }
+
+    /// The object an update edits, as the window would open it, and as the
+    /// operations leave it, as the window would show it; refused where it is
+    /// a Secret, holds a Helm release or the operations name a path the
+    /// agent reads masked, or not at all.
+    async fn updated(
+        &self,
+        reach: &Reach,
+        served: &[twigo_ipc::Resource],
+        args: &DiffArgs,
+        noted: &mut Noted,
+    ) -> Result<(OpenedEdit, Value), IpcError> {
+        let (Some(kind), Some(name)) = (&args.kind, &args.name) else {
+            return Err(invalid("an update takes `kind`, `name` and `patch`"));
+        };
+        if args.patch.is_empty() {
+            return Err(invalid("an update takes `kind`, `name` and `patch`"));
+        }
+        let resource = kinds::pick(served, kind)?.resource;
+        if releases::are(&resource) {
+            return Err(invalid("`diff` changes no Helm release"));
+        }
+        if secrets(&resource) {
+            return Err(secret());
+        }
+        let namespace = match scope(&resource, args.namespace.as_deref())? {
+            Scope::Namespace(namespace) => Some(namespace),
+            Scope::Cluster => None,
+        };
+        let path = resource.object_path(namespace.as_deref(), name)?;
+        let text = match actions::find_text(&reach.clients, &path).await? {
+            Found::Object(text) => text,
+            Found::Missing(error) => return Err(error),
+        };
+        let operations = args.patch.clone();
+        let Patched { read, patched } =
+            self.work(noted, move |_| patch(&text, &operations)).await?;
+        let opened = OpenedEdit {
+            target: ResourceRef {
+                gvr: Gvr {
+                    group: resource.group.clone(),
+                    version: resource.version.clone(),
+                    resource: resource.resource.clone(),
+                },
+                namespaced: resource.namespaced,
+                namespace,
+                name: name.clone(),
+            },
+            lock: read["metadata"]["resourceVersion"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            base: for_view(read),
+            locked: None,
+        };
+        Ok((opened, for_view(patched)))
+    }
+}
+
+/// What a dry run found, before a draft is kept of it.
+enum Outcome {
+    Changed(Box<Changed>),
+    Conflicts(Vec<ApplyConflict>),
+    /// An answer that keeps no draft.
+    Done(DiffOutcome),
+}
+
+/// Both sides of a change the server took, as the window shows them.
+struct Changed {
+    action: DiffAction,
+    live: Value,
+    result: Value,
+    ignored: Vec<String>,
+    strategy: twigo_ipc::ApplyStrategy,
+    warnings: usize,
+}
+
+/// What `preview` answers the agent.
+fn answered(preview: Preview, action: DiffAction) -> Result<Outcome, IpcError> {
+    Ok(match preview {
+        Preview::Unchanged { ignored } => Outcome::Done(DiffOutcome::Unchanged { ignored }),
+        Preview::Ready {
+            live,
+            result,
+            warnings,
+            ignored,
+            strategy,
+            ..
+        } => {
+            if holds_helm_release(&live) || holds_helm_release(&result) {
+                return Err(secret());
+            }
+            let changed = Changed {
+                action,
+                live,
+                result,
+                ignored,
+                strategy,
+                warnings: warnings.len(),
+            };
+            Outcome::Changed(Box::new(changed))
+        }
+        Preview::Conflicts { conflicts } => {
+            let conflicts = conflicts
+                .into_iter()
+                .map(|conflict| ApplyConflict {
+                    path: printable(&conflict.path, FIELD),
+                    manager: printable(&conflict.manager, MANAGER),
+                })
+                .collect();
+            Outcome::Conflicts(conflicts)
+        }
+        Preview::Stale { .. } => {
+            return Err(IpcError::new(
+                ErrorCode::ActionObjectChanged,
+                "the object changed on the server while Twigo dry-ran this change: call `diff` again",
+            ));
+        }
+        Preview::Immutable { paths, .. } => {
+            let paths = paths.iter().map(|path| printable(path, FIELD)).collect();
+            Outcome::Done(DiffOutcome::Immutable { paths })
+        }
+    })
+}
+
+/// The answer of a change the server took: the operations from the live
+/// object to the dry run's result, each as `get` shows it, a new object's
+/// from `{}`; refused where the result shows what the live object's view
+/// hides.
+fn changed(answer: Changed, draft: DraftId) -> Result<DiffOutcome, IpcError> {
+    let Changed {
+        action,
+        live,
+        result,
+        ignored,
+        strategy,
+        warnings,
+    } = answer;
+    if unmasks(&hidden(&live), &result) {
+        return Err(unmasked());
+    }
+    let live = if live.is_null() {
+        json!({})
+    } else {
+        for_agent(live)
+    };
+    let changes = json_patch::diff(&live, &for_agent(result));
+    let changes = serde_json::to_value(changes)
+        .and_then(serde_json::from_value)
+        .expect("json-patch writes the operations of RFC 6902");
+    Ok(DiffOutcome::Changed {
+        action,
+        changes,
+        ignored,
+        strategy,
+        warnings: u32::try_from(warnings).unwrap_or(u32::MAX),
+        draft,
+    })
+}
+
+/// The fields a server's refusal of the change names, each with its
+/// cause's type, as the agent reads them.
+fn refused_fields(error: &IpcError) -> Vec<InvalidField> {
+    error
+        .server
+        .iter()
+        .flat_map(|status| &status.causes)
+        .map(|cause| InvalidField {
+            path: printable(&cause.field, FIELD),
+            cause: printable(&cause.reason, CAUSE),
+        })
+        .collect()
+}
+
+/// The word of the audit line for what a dry run found.
+fn found(outcome: &DiffOutcome) -> &'static str {
+    match outcome {
+        DiffOutcome::Changed { .. } => "changed",
+        DiffOutcome::Conflicts { .. } => "conflicts",
+        DiffOutcome::Unchanged { .. } => "unchanged",
+        DiffOutcome::Invalid { .. } => "invalid",
+        DiffOutcome::Immutable { .. } => "immutable",
+    }
+}
+
+/// The clients an agent's dry run of `target` goes with: its own, whose gate
+/// lets it out where the grant covers it; refused in Twigo's words, with no
+/// request sent, where the gate takes it for a write, as its group-version is
+/// served by another server, which may not honour a dry run, or Twigo could
+/// not read who serves it.
+async fn drafting(clients: &Clients, target: &Target) -> Result<Arc<Clients>, IpcError> {
+    let probe = http::Request::patch(format!("{}?dryRun=All", target.path))
+        .body(())
+        .expect("an object's path makes a request");
+    let attributes = clients.attributes(&probe).await;
+    if attributes.class != RequestClass::Write {
+        return Ok(Arc::new(clients.clone()));
+    }
+    let twigo_kinds::Resource { group, version, .. } = &target.resource;
+    let why = match clients.server(group, version).await {
+        Some(Server::Aggregated) => format!(
+            "{group}/{version} is served by another server than the cluster's API server, which may not honour a dry run"
+        ),
+        _ => format!(
+            "Twigo could not read whether the cluster's API server serves {group}/{version} itself"
+        ),
+    };
+    let refused = clients
+        .gate()
+        .weigh(&attributes)
+        .expect_err("an agent's gate lets no write through");
+    let mut refused = IpcError::from(*refused);
+    refused.message = format!("{why}, so Twigo dry-runs no change of it for an agent");
+    Err(refused)
+}
+
+/// An error of the engine in Twigo's words alone, as the agent reads it,
+/// which name no more of what it sent than its kind and name, cut to their
+/// bounds, nor any path of the object it may not read.
+fn worded(error: IpcError, action: DiffAction, edited: &Value) -> IpcError {
+    let what = what(edited);
+    let message = match error.code {
+        ErrorCode::ServerForbidden => {
+            let verb = match action {
+                DiffAction::Create => "create",
+                DiffAction::Update => "patch",
+            };
+            return IpcError::new(
+                ErrorCode::DraftForbidden,
+                format!(
+                    "RBAC does not let the person's credential {verb} {what} there, so Twigo cannot dry-run it"
+                ),
+            );
+        }
+        ErrorCode::ApplyInvalidEdit => format!(
+            "the server cannot read the change as {what}: it names a field the kind does not have, or a value of another type"
+        ),
+        ErrorCode::ApplyKindNotServed => {
+            format!("the cluster serves no {what} at the manifest's apiVersion")
+        }
+        ErrorCode::ApplyNoNamespace => {
+            format!("the manifest names no namespace for {what}: add metadata.namespace")
+        }
+        ErrorCode::ApplyInvalidName => {
+            format!("the manifest's name or namespace of {what} can be no name in a request's path")
+        }
+        ErrorCode::ApplyWrongTarget => format!(
+            "the change moves {what} to another apiVersion, kind, name or namespace: an update changes one object, and a create makes another"
+        ),
+        ErrorCode::ApplyMaskedValue => format!(
+            "the change writes a value of {what} that reads as Twigo's mask of one, `<N bytes>`: give it a value"
+        ),
+        ErrorCode::ApplyIntegerTooLarge => format!(
+            "{what} holds an integer too large for Twigo to carry exactly, so Twigo dry-runs no change of it"
+        ),
+        ErrorCode::ApplyOtherVersion => format!(
+            "Twigo applied {what} at another version of its kind, so Twigo dry-runs no change of it for an agent"
+        ),
+        ErrorCode::OpenapiNoKind => {
+            format!("the cluster's OpenAPI has no schema of {what} at the manifest's apiVersion")
+        }
+        _ => return error,
+    };
+    IpcError::new(error.code, message)
+}
+
+/// The object `edited` names, as an error says it.
+fn what(edited: &Value) -> String {
+    let text = |value: &Value| printable(value.as_str().unwrap_or_default(), FIELD);
+    format!(
+        "{} {}",
+        text(&edited["kind"]),
+        text(&edited["metadata"]["name"])
+    )
+}
+
+/// Whether `object` is a Secret, or a ConfigMap that holds a Helm release.
+fn refused_kind(object: &Value) -> bool {
+    (object["apiVersion"] == "v1" && object["kind"] == "Secret") || holds_helm_release(object)
+}
+
+fn secret() -> IpcError {
+    IpcError::new(
+        ErrorCode::DraftSecret,
+        "Twigo keeps no draft of a Secret, or of a ConfigMap that holds a Helm release, whose values an agent never reads",
+    )
+}
+
+/// `text` within `most` characters, of printable ASCII alone.
+fn printable(text: &str, most: usize) -> String {
+    text.chars()
+        .filter(|character| matches!(character, ' '..='~'))
+        .take(most)
+        .collect()
+}
+
+fn random() -> [u8; 16] {
+    let mut bits = [0; 16];
+    SystemRandom::new()
+        .fill(&mut bits)
+        .expect("the OS's random source");
+    bits
+}
+
+/// Refuses arguments past their bounds before anything is parsed or sent.
+fn bounded(args: &DiffArgs) -> Result<(), IpcError> {
+    let update = args.kind.is_some() || args.name.is_some() || args.namespace.is_some();
+    match args.action {
+        DiffAction::Create if update || !args.patch.is_empty() => {
+            return Err(invalid("a create takes `manifest` alone"));
+        }
+        DiffAction::Update if args.manifest.is_some() => {
+            return Err(invalid(
+                "an update takes `kind`, `name` and `patch`, no `manifest`",
+            ));
+        }
+        _ => {}
+    }
+    if args.patch.len() > OPERATIONS {
+        return Err(invalid(format!("give at most {OPERATIONS} operations")));
+    }
+    if let Some(manifest) = &args.manifest {
+        fits("the manifest", &Value::Object(manifest.clone()))?;
+    }
+    for (index, operation) in args.patch.iter().enumerate() {
+        let long = [Some(&operation.path), operation.from.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|pointer| pointer.chars().nth(FIELD).is_some());
+        if long {
+            return Err(invalid(format!(
+                "operation {index} names a path of more than {FIELD} characters"
+            )));
+        }
+        if let Some(value) = &operation.value {
+            fits(&format!("operation {index}'s value"), value)?;
+        }
+    }
+    Ok(())
+}
+
+/// Refuses `value` past [`VALUE`] bytes as JSON or [`NESTING`] deep.
+fn fits(what: &str, value: &Value) -> Result<(), IpcError> {
+    let mut bytes = Bytes(0);
+    if serde_json::to_writer(&mut bytes, value).is_err() {
+        return Err(invalid(format!(
+            "{what} is more than {} KiB as JSON",
+            VALUE >> 10
+        )));
+    }
+    if deeper(value, NESTING) {
+        return Err(invalid(format!(
+            "{what} nests arrays and objects more than {NESTING} deep"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `value` nests arrays and objects more than `most` deep.
+fn deeper(value: &Value, most: usize) -> bool {
+    let inner: Box<dyn Iterator<Item = &Value>> = match value {
+        Value::Array(items) => Box::new(items.iter()),
+        Value::Object(fields) => Box::new(fields.values()),
+        _ => return false,
+    };
+    most == 0 || inner.into_iter().any(|value| deeper(value, most - 1))
+}
+
+/// Counts the bytes written to it, and fails past [`VALUE`].
+struct Bytes(usize);
+
+impl io::Write for Bytes {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 += bytes.len();
+        if self.0 > VALUE {
+            return Err(io::Error::other("past the bound"));
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The object `text` as read, and as `operations` leave it, applied to it
+/// as read; refused where one names a path at which the agent's view of it,
+/// as `get` answers it, differs from it, under one or over one, a `test`
+/// and the `from` of a `move` or a `copy` too, or where they leave a value
+/// at such a path that the view of the object they make shows, as a change
+/// of a label that marks a Helm release, or of an embedded Secret's kind,
+/// would.
+fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError> {
+    let read = parsed(text)?;
+    if holds_helm_release(&read) {
+        return Err(secret());
+    }
+    let hidden = hidden(&read);
+    let mut patch = Vec::with_capacity(operations.len());
+    for (index, operation) in operations.iter().enumerate() {
+        let parsed = parsed_operation(index, operation)?;
+        let pointers = [Some(parsed.path()), from(&parsed)];
+        for pointer in pointers.into_iter().flatten() {
+            let tokens: Vec<String> = pointer
+                .tokens()
+                .map(|token| token.decoded().into_owned())
+                .collect();
+            let near = |path: &Vec<String>| path.starts_with(&tokens) || tokens.starts_with(path);
+            if hidden.iter().any(near) {
+                return Err(IpcError::new(
+                    ErrorCode::DraftMasked,
+                    format!(
+                        "operation {index} names a path where the object holds what this agent reads masked or not at all, or a path under or over one"
+                    ),
+                ));
+            }
+        }
+        patch.push(parsed);
+    }
+    let mut patched = read.clone();
+    json_patch::patch(&mut patched, &patch).map_err(|error| {
+        let index = error.operation;
+        match error.kind {
+            PatchErrorKind::TestFailed => IpcError::new(
+                ErrorCode::DraftTestFailed,
+                format!("operation {index} tests a value the object does not hold: read it again with `get`"),
+            ),
+            kind => IpcError::new(
+                ErrorCode::DraftInvalidPatch,
+                format!("operation {index} does not apply to the object as `get` shows it: {kind}"),
+            ),
+        }
+    })?;
+    if unmasks(&hidden, &patched) {
+        return Err(unmasked());
+    }
+    Ok(Patched { read, patched })
+}
+
+fn unmasked() -> IpcError {
+    IpcError::new(
+        ErrorCode::DraftMasked,
+        "the change would show what this agent reads masked or not at all, in the object it makes",
+    )
+}
+
+/// The paths, as their tokens, at which the agent's view of `object`, as
+/// `get` answers it, differs from it.
+fn hidden(object: &Value) -> Vec<Vec<String>> {
+    let mut hidden = Vec::new();
+    if object.is_null() {
+        return hidden;
+    }
+    let mut view = for_agent(object.clone());
+    scan::mask(&mut view);
+    differing(object, &view, &mut Vec::new(), &mut hidden);
+    hidden
+}
+
+/// Whether `object` holds a value at one of the paths `hidden` that its
+/// view shows, as no path its view hides is that path or over it.
+fn unmasks(hidden: &[Vec<String>], object: &Value) -> bool {
+    let still = self::hidden(object);
+    hidden
+        .iter()
+        .any(|path| at(object, path).is_some() && !still.iter().any(|kept| path.starts_with(kept)))
+}
+
+/// The value at `path` in `value`.
+fn at<'a>(value: &'a Value, path: &[String]) -> Option<&'a Value> {
+    path.iter().try_fold(value, |value, token| match value {
+        Value::Object(fields) => fields.get(token),
+        Value::Array(items) => items.get(token.parse::<usize>().ok()?),
+        _ => None,
+    })
+}
+
+/// `operation` as json-patch reads it, or why it is no operation of RFC 6902.
+fn parsed_operation(
+    index: usize,
+    operation: &PatchOperation,
+) -> Result<json_patch::PatchOperation, IpcError> {
+    let needs = match operation.op {
+        PatchOp::Add | PatchOp::Replace | PatchOp::Test => (operation.value.is_some(), "`value`"),
+        PatchOp::Move | PatchOp::Copy => (operation.from.is_some(), "`from`"),
+        PatchOp::Remove => (true, ""),
+    };
+    if !needs.0 {
+        return Err(invalid(format!("operation {index} needs {}", needs.1)));
+    }
+    let wire = serde_json::to_value(operation).expect("an operation serializes");
+    serde_json::from_value(wire).map_err(|_| {
+        invalid(format!(
+            "operation {index} names a path that is no JSON Pointer (RFC 6901)"
+        ))
+    })
+}
+
+fn from(operation: &json_patch::PatchOperation) -> Option<&json_patch::jsonptr::Pointer> {
+    match operation {
+        json_patch::PatchOperation::Move(operation) => Some(&operation.from),
+        json_patch::PatchOperation::Copy(operation) => Some(&operation.from),
+        _ => None,
+    }
+}
+
+/// Adds to `hidden` each path, as its tokens, where `view` differs from
+/// `object`: a field one has and the other lacks, a value that differs, or
+/// a list whose length differs, whose indices then mean other items.
+fn differing(object: &Value, view: &Value, at: &mut Vec<String>, hidden: &mut Vec<Vec<String>>) {
+    match (object, view) {
+        (Value::Object(object), Value::Object(view)) => {
+            for key in object
+                .keys()
+                .chain(view.keys().filter(|key| !object.contains_key(*key)))
+            {
+                at.push(key.clone());
+                match (object.get(key), view.get(key)) {
+                    (Some(object), Some(view)) => differing(object, view, at, hidden),
+                    _ => hidden.push(at.clone()),
+                }
+                at.pop();
+            }
+        }
+        (Value::Array(object), Value::Array(view)) if object.len() == view.len() => {
+            for (index, (object, view)) in object.iter().zip(view).enumerate() {
+                at.push(index.to_string());
+                differing(object, view, at, hidden);
+                at.pop();
+            }
+        }
+        _ if object == view => {}
+        _ => hidden.push(at.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_nested_past_the_bound_is_refused() {
+        let mut value = json!(1);
+        for _ in 0..NESTING {
+            value = json!([value]);
+        }
+        assert!(!deeper(&value, NESTING));
+        assert!(deeper(&json!([value]), NESTING));
+    }
+
+    #[test]
+    fn a_text_is_cut_to_printable_ascii() {
+        assert_eq!(printable("a\u{1b}[31mb\nc é", 4), "a[31");
+        assert_eq!(printable("f:spec\u{0}", FIELD), "f:spec");
+    }
+
+    #[test]
+    fn a_result_that_shows_what_the_live_object_hides_is_refused() {
+        let live = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": "web.v1", "labels": {"OWNER": "TILLER"}},
+            "data": {"release": "H4sIAAAA"},
+        });
+        let mut result = live.clone();
+        result["metadata"]["labels"] = json!({});
+        let answer = |result: Value| {
+            changed(
+                Changed {
+                    action: DiffAction::Update,
+                    live: live.clone(),
+                    result,
+                    ignored: Vec::new(),
+                    strategy: twigo_ipc::ApplyStrategy::ServerSideApply,
+                    warnings: 0,
+                },
+                DraftId::new([1; 16]),
+            )
+        };
+
+        assert_eq!(answer(result).unwrap_err().code, ErrorCode::DraftMasked);
+        let mut labelled = live.clone();
+        labelled["metadata"]["labels"]["tier"] = json!("db");
+        assert!(answer(labelled).is_ok());
+    }
+
+    #[test]
+    fn a_list_whose_length_differs_is_hidden_whole() {
+        let mut hidden = Vec::new();
+        differing(
+            &json!({"a": [1, 2], "b": {"c": "x", "d": 1}}),
+            &json!({"a": [1], "b": {"c": "<1 bytes>", "d": 1}}),
+            &mut Vec::new(),
+            &mut hidden,
+        );
+        assert_eq!(
+            hidden,
+            [vec!["a".to_owned()], vec!["b".to_owned(), "c".to_owned()]]
+        );
+    }
+}

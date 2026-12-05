@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use http::{Request, Response};
+use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -255,6 +255,15 @@ impl Script {
     }
 }
 
+/// Whether `request` is a dry run of a patch.
+fn dry_run_patch<B>(request: &Request<B>) -> bool {
+    request.method() == Method::PATCH
+        && request
+            .uri()
+            .query()
+            .is_some_and(|query| query.split('&').any(|pair| pair == "dryRun=All"))
+}
+
 const INDEX: &[u8] = include_bytes!("../../twigo-apply/tests/fixtures/openapi/index.json");
 const APPS: &[u8] = include_bytes!("../../twigo-apply/tests/fixtures/openapi/apis-apps-v1.json");
 const KWOK: &[u8] =
@@ -264,11 +273,14 @@ const LOG: &[u8] =
 
 /// The cache's fake as a cluster an agent reads: it serves the groups the
 /// agent's tests ask for, the OpenAPI documents of `apps` and `kwok.x-k8s.io`,
-/// and one log for every container, as the kubelet writes it with timestamps.
+/// one log for every container, as the kubelet writes it with timestamps,
+/// and a dry run of a patch, as a merge patch of what it holds, or as
+/// [`Cluster::refuse_dry_runs`] says. It answers no other write.
 pub struct Cluster {
     pub fake: Fake,
     pub stall: Arc<Stall>,
     log: Arc<Mutex<Bytes>>,
+    refused: Arc<Mutex<Option<(StatusCode, Value)>>>,
 }
 
 impl Default for Cluster {
@@ -341,6 +353,7 @@ impl Default for Cluster {
             fake,
             stall: Arc::default(),
             log: Arc::new(Mutex::new(Bytes::from_static(LOG))),
+            refused: Arc::default(),
         }
     }
 }
@@ -351,17 +364,28 @@ impl Cluster {
         *self.log.lock().expect("log lock") = log.into();
     }
 
+    /// Has every dry run from now on answer `code` with the Status `status`.
+    pub fn refuse_dry_runs(&self, code: StatusCode, status: Value) {
+        *self.refused.lock().expect("refused lock") = Some((code, status));
+    }
+
     /// A core started over it with `kubeconfig` and its data in `data`, once
     /// its catalog lists the contexts.
     pub async fn core(&self, kubeconfig: &str, data: &Path) -> (Started, Windows) {
-        let (fake, log, stall) = (
+        let (fake, log, stall, refused) = (
             self.fake.clone(),
             Arc::clone(&self.log),
             Arc::clone(&self.stall),
+            Arc::clone(&self.refused),
         );
         let pipe = Pipe::new(tower::service_fn(
             move |request: Request<kube::client::Body>| {
-                let (fake, log, stall) = (fake.clone(), Arc::clone(&log), Arc::clone(&stall));
+                let (fake, log, stall, refused) = (
+                    fake.clone(),
+                    Arc::clone(&log),
+                    Arc::clone(&stall),
+                    Arc::clone(&refused),
+                );
                 async move {
                     let document = match request.uri().path() {
                         "/openapi/v3" => Bytes::from_static(INDEX),
@@ -375,6 +399,33 @@ impl Cluster {
                                 std::future::pending::<()>().await;
                             }
                             log.lock().expect("log lock").clone()
+                        }
+                        path if request.method() != Method::GET
+                            && !path.ends_with("selfsubjectaccessreviews") =>
+                        {
+                            let sent = format!("{} {}", request.method(), request.uri());
+                            fake.state()
+                                .requests
+                                .push((tokio::time::Instant::now(), sent));
+                            let refusal = refused.lock().expect("refused lock").clone();
+                            let (code, body) = match refusal {
+                                _ if !dry_run_patch(&request) => {
+                                    (StatusCode::METHOD_NOT_ALLOWED, json!({}))
+                                }
+                                Some(refusal) => refusal,
+                                None => {
+                                    let held = fake.object(path);
+                                    let body = request.into_body().collect().await?.to_bytes();
+                                    let patch: Value = serde_json::from_slice(&body)?;
+                                    let mut result = held.unwrap_or_else(|| json!({}));
+                                    json_patch::merge(&mut result, &patch);
+                                    (StatusCode::OK, result)
+                                }
+                            };
+                            let body = Bytes::from(serde_json::to_vec(&body)?);
+                            let mut response = Response::new(Full::new(body).boxed_unsync());
+                            *response.status_mut() = code;
+                            return Ok(response);
                         }
                         _ => return fake.answer(request).await,
                     };
@@ -390,7 +441,8 @@ impl Cluster {
         (core, windows)
     }
 
-    /// The requests it got since the last call, in order.
+    /// The requests it got since the last call, in order: each its URI,
+    /// with its method before it where it may write.
     pub fn sent(&self) -> Vec<String> {
         self.fake
             .state()

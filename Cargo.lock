@@ -6114,6 +6114,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jiff 0.2.46",
+ "json-patch 4.2.0",
  "k8s-openapi",
  "kube",
  "notify-debouncer-full",

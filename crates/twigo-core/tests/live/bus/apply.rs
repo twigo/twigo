@@ -21,11 +21,11 @@ use super::{Cluster, core, core_over, eventually, kubectl, line, reference, run}
 const FLOW_SCHEMAS: &str = "/apis/flowcontrol.apiserver.k8s.io/v1/flowschemas";
 const STAGES: &str = "/apis/kwok.x-k8s.io/v1alpha1/stages";
 
-fn deployments(namespace: &str) -> String {
+pub(crate) fn deployments(namespace: &str) -> String {
     format!("/apis/apps/v1/namespaces/{namespace}/deployments")
 }
 
-fn deployment(name: &str) -> Value {
+pub(crate) fn deployment(name: &str) -> Value {
     json!({
         "apiVersion": "apps/v1",
         "kind": "Deployment",
@@ -49,7 +49,7 @@ fn deployment(name: &str) -> Value {
     })
 }
 
-async fn post(admin: &kube::Client, path: &str, body: &Value) -> Value {
+pub(crate) async fn post(admin: &kube::Client, path: &str, body: &Value) -> Value {
     let uri = format!("{path}?fieldManager=other");
     admin
         .request(
@@ -93,7 +93,7 @@ async fn server_apply(admin: &kube::Client, path: &str, body: &Value, manager: &
         .unwrap()
 }
 
-async fn settled(admin: &kube::Client, path: &str) -> Value {
+pub(crate) async fn settled(admin: &kube::Client, path: &str) -> Value {
     let mut last = read(admin, path).await;
     let mut steady = 0;
     tokio::time::timeout(super::WAIT, async {

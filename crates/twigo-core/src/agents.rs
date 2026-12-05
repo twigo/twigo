@@ -2,8 +2,8 @@
 //! an agent that asked to read a context it has no grant on, which a page
 //! offers to grant, and the end of that ask, which the core alone says, each
 //! change of the clients and their grants, their last uses among them, so
-//! that a page's list of them reads them again, and what an agent opens in
-//! Twigo's window.
+//! that a page's list of them reads them again, what an agent opens in
+//! Twigo's window, and each draft an agent's `diff` keeps and its end.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -12,12 +12,13 @@ use std::time::Duration;
 use jiff::Timestamp;
 use tokio::sync::watch;
 use tokio::time::Instant;
-use twigo_ipc::{AgentEvent, Opening, Space};
+use twigo_ipc::{AgentEvent, DraftId, Opening, Space};
 use twigo_kube::client::ProxyEnv;
 use twigo_policy::{ClientId, ClusterDigest, Policy};
 
 use crate::catalog::Contexts;
 use crate::connections::Connections;
+use crate::drafts::{Drafts, Kept};
 use crate::windows::{Followers, Unfollow, WindowId};
 
 /// How long the pages hear no second ask of one client for one context.
@@ -37,6 +38,7 @@ struct State {
     followers: Followers<AgentEvent>,
     /// Each client's last ask of a context, for ten minutes.
     asks: HashMap<(ClientId, String), Ask>,
+    drafts: Drafts,
 }
 
 struct Ask {
@@ -266,6 +268,35 @@ impl Agents {
             ask.waits = false;
         }
         state.end(client, context);
+    }
+
+    /// Keeps `kept` for the person and tells every page, ending first its
+    /// client's draft of the same object and its oldest past the most it
+    /// keeps; nothing where the grants hold no grant of its client on its
+    /// context given on its cluster. Whether it was kept.
+    pub(crate) fn drafted(&self, kept: Kept) -> bool {
+        let mut state = self.state();
+        let Ok(Some(held)) = self.policy.client(kept.client) else {
+            return false;
+        };
+        let holds = held
+            .contexts()
+            .get(&kept.draft.context)
+            .is_some_and(|grant| grant.cluster() == kept.cluster);
+        if !holds {
+            return false;
+        }
+        let draft = kept.draft.clone();
+        for id in state.drafts.keep(kept) {
+            state.followers.tell_all(&AgentEvent::DraftEnded { id });
+        }
+        state.followers.tell_all(&AgentEvent::Drafted { draft });
+        true
+    }
+
+    /// The draft `id`, while it is kept.
+    pub(crate) fn draft(&self, id: DraftId) -> Option<Kept> {
+        self.state().drafts.get(id).cloned()
     }
 
     /// Ends every ask of `client`, which the person forgot: every page puts

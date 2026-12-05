@@ -1,0 +1,686 @@
+//! An agent's `diff` over the cache's fake API server, which answers a dry
+//! run of a patch and notes every request it sees: what a refusal sends is
+//! proven by what the server saw.
+//!
+//! cargo test -p twigo-core --test core drafts::
+
+use std::sync::Arc;
+
+use http::StatusCode;
+use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use twigo_core::testing::{self, audited, typed};
+use twigo_core::{Proposed, Started, Window, Windows};
+use twigo_ipc::mcp::{
+    DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NESTING, OPERATIONS, VALUE,
+};
+use twigo_ipc::{
+    AgentEvent, ApplyConflict, ApplyStrategy, BlockReason, Draft, DraftId, ErrorCode, Gvr,
+    IpcError, Namespaces,
+};
+use twigo_policy::{ClientId, Steward};
+
+struct World {
+    cluster: testing::Cluster,
+    data: tempfile::TempDir,
+    core: Started,
+    _windows: Windows,
+    _window: Arc<Window>,
+    heard: UnboundedReceiver<AgentEvent>,
+    mine: ClientId,
+}
+
+impl World {
+    async fn new(namespaces: Namespaces) -> Self {
+        let cluster = testing::Cluster::default();
+        cluster.deployment();
+        let data = tempfile::tempdir().unwrap();
+        let (core, windows) = cluster
+            .core(&testing::kubeconfig(&[], None), data.path())
+            .await;
+        let mine = Self::client(&core, "mine", namespaces).await;
+        let window = windows.open("main");
+        let (send, heard) = unbounded_channel();
+        core.follow_agents(&window, move |event| send.send(event).is_ok());
+        cluster.sent();
+        Self {
+            cluster,
+            data,
+            core,
+            _windows: windows,
+            _window: window,
+            heard,
+            mine,
+        }
+    }
+
+    async fn client(core: &Started, label: &str, namespaces: Namespaces) -> ClientId {
+        let steward = Steward::of(core.policy());
+        let digest = testing::digest(core, "kind-a").await;
+        let client = steward.make_client(label).unwrap();
+        steward
+            .give(client, "kind-a", digest, namespaces, false)
+            .unwrap();
+        client
+    }
+
+    async fn diff(&self, args: DiffArgs) -> Result<DiffResult, IpcError> {
+        self.diff_as(self.mine, args).await
+    }
+
+    async fn diff_as(&self, client: ClientId, args: DiffArgs) -> Result<DiffResult, IpcError> {
+        typed(self.core.agent(client, 1).diff(args).await)
+    }
+
+    async fn draft(&self, args: DiffArgs) -> DraftId {
+        match self.diff(args).await.unwrap().outcome {
+            DiffOutcome::Changed { draft, .. } => draft,
+            outcome => panic!("{outcome:?}"),
+        }
+    }
+
+    fn told(&mut self) -> Vec<AgentEvent> {
+        let mut told = Vec::new();
+        while let Ok(event) = self.heard.try_recv() {
+            if matches!(
+                event,
+                AgentEvent::Drafted { .. } | AgentEvent::DraftEnded { .. }
+            ) {
+                told.push(event);
+            }
+        }
+        told
+    }
+
+    fn sent(&self) -> Vec<String> {
+        self.cluster.sent()
+    }
+}
+
+fn update(kind: &str, name: &str, patch: Value) -> DiffArgs {
+    DiffArgs {
+        context: "kind-a".to_owned(),
+        action: DiffAction::Update,
+        manifest: None,
+        kind: Some(kind.to_owned()),
+        namespace: Some("a".to_owned()),
+        name: Some(name.to_owned()),
+        patch: serde_json::from_value(patch).unwrap(),
+    }
+}
+
+fn create(manifest: Value) -> DiffArgs {
+    let Value::Object(manifest) = manifest else {
+        unreachable!()
+    };
+    DiffArgs {
+        context: "kind-a".to_owned(),
+        action: DiffAction::Create,
+        manifest: Some(manifest),
+        kind: None,
+        namespace: None,
+        name: None,
+        patch: Vec::new(),
+    }
+}
+
+fn config_map(namespace: &str, name: &str) -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": name, "namespace": namespace},
+        "data": {"k": "v"},
+    })
+}
+
+fn replicas(count: u32) -> DiffArgs {
+    update(
+        "deployments",
+        "web",
+        json!([{"op": "replace", "path": "/spec/replicas", "value": count}]),
+    )
+}
+
+fn dry_runs(sent: &[String]) -> usize {
+    sent.iter()
+        .filter(|line| line.starts_with("PATCH ") && line.contains("dryRun=All"))
+        .count()
+}
+
+fn writes(sent: &[String]) -> Vec<&String> {
+    sent.iter()
+        .filter(|line| !line.starts_with('/') && !line.contains("dryRun=All"))
+        .collect()
+}
+
+fn ids(told: &[AgentEvent]) -> Vec<(&str, DraftId)> {
+    told.iter()
+        .map(|event| match event {
+            AgentEvent::Drafted { draft } => ("drafted", draft.id),
+            AgentEvent::DraftEnded { id } => ("ended", *id),
+            _ => unreachable!(),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_create_and_an_update_answer_changed_and_keep_a_draft_a_following_page_hears() {
+    let mut world = World::new(Namespaces::All).await;
+    let operations = json!([{"op": "replace", "path": "/spec/replicas", "value": 3}]);
+
+    let updated = world.diff(replicas(3)).await.unwrap();
+
+    let DiffOutcome::Changed {
+        action,
+        changes,
+        ignored,
+        strategy,
+        warnings,
+        draft,
+    } = updated.outcome
+    else {
+        panic!("{:?}", updated.outcome);
+    };
+    assert_eq!(action, DiffAction::Update);
+    assert_eq!(serde_json::to_value(&changes).unwrap(), operations);
+    assert_eq!(
+        (ignored, strategy, warnings),
+        (Vec::new(), ApplyStrategy::ServerSideApply, 0)
+    );
+    let sent = world.sent();
+    assert_eq!(dry_runs(&sent), 1, "{sent:?}");
+    assert_eq!(writes(&sent), Vec::<&String>::new());
+    let told = world.told();
+    let [AgentEvent::Drafted { draft: heard }] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(
+        *heard,
+        Draft {
+            id: draft,
+            client: world.mine.to_string(),
+            label: "mine".to_owned(),
+            context: "kind-a".to_owned(),
+            action: DiffAction::Update,
+            gvr: Gvr {
+                group: "apps".to_owned(),
+                version: "v1".to_owned(),
+                resource: "deployments".to_owned(),
+            },
+            namespace: Some("a".to_owned()),
+            name: "web".to_owned(),
+            at: heard.at,
+        }
+    );
+    let kept = world.core.draft(draft).unwrap();
+    assert_eq!(
+        kept.proposed,
+        Proposed::Patch(serde_json::from_value(operations).unwrap())
+    );
+    let opened = kept.opened.unwrap();
+    assert_eq!(opened.base["spec"]["replicas"], 2);
+    assert_eq!(opened.lock, opened.base["metadata"]["resourceVersion"]);
+    assert_eq!(kept.edited["spec"]["replicas"], 3);
+    assert_eq!(kept.session, 1);
+
+    let manifest = config_map("a", "settings");
+    let created = world.diff(create(manifest.clone())).await.unwrap();
+
+    let DiffOutcome::Changed {
+        action,
+        changes,
+        draft: made,
+        ..
+    } = created.outcome
+    else {
+        panic!("{:?}", created.outcome);
+    };
+    assert_eq!(action, DiffAction::Create);
+    let mut applied = json!({});
+    json_patch::patch(
+        &mut applied,
+        &serde_json::from_value::<json_patch::Patch>(serde_json::to_value(&changes).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(applied, manifest);
+    let sent = world.sent();
+    assert_eq!(dry_runs(&sent), 1, "{sent:?}");
+    assert_eq!(writes(&sent), Vec::<&String>::new());
+    let told = world.told();
+    let [AgentEvent::Drafted { draft: heard }] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(
+        (
+            heard.id,
+            heard.action,
+            &*heard.gvr.resource,
+            heard.namespace.as_deref(),
+            &*heard.name
+        ),
+        (
+            made,
+            DiffAction::Create,
+            "configmaps",
+            Some("a"),
+            "settings"
+        )
+    );
+    let kept = world.core.draft(made).unwrap();
+    assert_eq!(kept.opened, None);
+    assert_eq!(kept.edited, manifest);
+    let lines = audited(world.data.path(), "mcp");
+    let lines: Vec<(&Value, &Value, &Value)> = lines
+        .iter()
+        .map(|line| (&line["tool"], &line["diff"], &line["draft"]))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (&json!("diff"), &json!("changed"), &json!(draft.to_string())),
+            (&json!("diff"), &json!("changed"), &json!(made.to_string())),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_diff_sends_no_dry_run_and_keeps_no_draft() {
+    let mut world = World::new(Namespaces::All).await;
+
+    let answered = world.diff(replicas(2)).await.unwrap();
+
+    assert_eq!(
+        answered.outcome,
+        DiffOutcome::Unchanged {
+            ignored: Vec::new()
+        }
+    );
+    assert_eq!(dry_runs(&world.sent()), 0);
+    assert_eq!(world.told(), []);
+    let line = audited(world.data.path(), "mcp").pop().unwrap();
+    assert_eq!(
+        (&line["diff"], &line["draft"]),
+        (&json!("unchanged"), &Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn a_second_diff_of_one_object_ends_the_first_draft() {
+    let mut world = World::new(Namespaces::All).await;
+    let first = world.draft(replicas(3)).await;
+    let other = world.draft(create(config_map("a", "settings"))).await;
+    world.told();
+
+    let second = world.draft(replicas(4)).await;
+
+    assert_eq!(ids(&world.told()), [("ended", first), ("drafted", second)]);
+    assert_eq!(world.core.draft(first), None);
+    assert!(world.core.draft(other).is_some());
+}
+
+#[tokio::test]
+async fn a_client_s_draft_past_the_twentieth_ends_its_oldest() {
+    let mut world = World::new(Namespaces::All).await;
+    let theirs = World::client(&world.core, "theirs", Namespaces::All).await;
+    let kept = world
+        .diff_as(theirs, create(config_map("a", "theirs")))
+        .await
+        .unwrap();
+    let mut drafts = Vec::new();
+    for index in 0..20 {
+        drafts.push(
+            world
+                .draft(create(config_map("a", &format!("c{index}"))))
+                .await,
+        );
+    }
+    world.told();
+
+    let last = world.draft(create(config_map("a", "c20"))).await;
+
+    assert_eq!(
+        ids(&world.told()),
+        [("ended", drafts[0]), ("drafted", last)]
+    );
+    let DiffOutcome::Changed { draft: theirs, .. } = kept.outcome else {
+        panic!("{:?}", kept.outcome);
+    };
+    assert!(world.core.draft(theirs).is_some());
+    assert!(drafts[1..].iter().all(|id| world.core.draft(*id).is_some()));
+}
+
+#[tokio::test]
+async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
+    let mut world = World::new(Namespaces::Only(["a".to_owned()].into())).await;
+    let copy = "kapp.k14s.io/original";
+    let mut web = world
+        .cluster
+        .fake
+        .object("/apis/apps/v1/namespaces/a/deployments/web")
+        .unwrap();
+    web["metadata"]["annotations"] = json!({copy: "{\"spec\":{\"replicas\":1}}", "team": "x"});
+    world
+        .cluster
+        .fake
+        .put("apps", "deployments", Some("a"), web);
+    world.cluster.fake.put(
+        "",
+        "secrets",
+        Some("a"),
+        json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s", "namespace": "a"}, "data": {"k": "dg=="}}),
+    );
+    let mut release = config_map("a", "web.v1");
+    release["metadata"]["labels"] = json!({"owner": "helm", "name": "web"});
+    world
+        .cluster
+        .fake
+        .put("", "configmaps", Some("a"), release.clone());
+    let secret =
+        json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "t", "namespace": "a"}});
+    let mut nameless = config_map("a", "c");
+    nameless["metadata"]
+        .as_object_mut()
+        .unwrap()
+        .remove("namespace");
+    let masked = format!("/metadata/annotations/{}", copy.replace('/', "~1"));
+    let deployment = |patch: Value| update("deployments", "web", patch);
+    let mut elsewhere = update(
+        "deployments",
+        "web",
+        json!([{"op": "remove", "path": "/spec/replicas"}]),
+    );
+    elsewhere.context = "kind-b".to_owned();
+    world.sent();
+
+    for (args, code) in [
+        (
+            update("secrets", "s", json!([{"op": "remove", "path": "/data/k"}])),
+            ErrorCode::DraftSecret,
+        ),
+        (create(secret), ErrorCode::DraftSecret),
+        (create(release.clone()), ErrorCode::DraftSecret),
+        (
+            update(
+                "configmaps",
+                "web.v1",
+                json!([{"op": "add", "path": "/data/x", "value": "y"}]),
+            ),
+            ErrorCode::DraftSecret,
+        ),
+        (
+            deployment(json!([{"op": "test", "path": masked, "value": "{}"}])),
+            ErrorCode::DraftMasked,
+        ),
+        (
+            deployment(json!([{"op": "copy", "from": masked, "path": "/metadata/labels"}])),
+            ErrorCode::DraftMasked,
+        ),
+        (
+            deployment(json!([{"op": "move", "from": masked, "path": "/metadata/labels"}])),
+            ErrorCode::DraftMasked,
+        ),
+        (
+            deployment(json!([{"op": "add", "path": format!("{masked}/x"), "value": "y"}])),
+            ErrorCode::DraftMasked,
+        ),
+        (
+            deployment(json!([{"op": "replace", "path": "/metadata/annotations", "value": {}}])),
+            ErrorCode::DraftMasked,
+        ),
+        (
+            deployment(json!([{"op": "remove", "path": "/metadata"}])),
+            ErrorCode::DraftMasked,
+        ),
+        (
+            deployment(json!([{"op": "test", "path": "/metadata/annotations/team", "value": "y"}])),
+            ErrorCode::DraftTestFailed,
+        ),
+        (
+            deployment(json!([{"op": "remove", "path": "/spec/paused"}])),
+            ErrorCode::DraftInvalidPatch,
+        ),
+        (
+            deployment(json!([{"op": "replace", "path": "/metadata/name", "value": "api"}])),
+            ErrorCode::ApplyWrongTarget,
+        ),
+        (create(nameless), ErrorCode::ApplyNoNamespace),
+        (create(config_map("b", "c")), ErrorCode::PolicyBlocked),
+        (elsewhere, ErrorCode::PolicyBlocked),
+    ] {
+        let what = format!("{args:?}");
+
+        let refused = world.diff(args).await.unwrap_err();
+
+        assert_eq!(refused.code, code, "{what}: {refused:?}");
+        if let Some(blocked) = refused.blocked {
+            assert_eq!(blocked.reason, BlockReason::NoGrant, "{what}");
+        }
+        let sent = world.sent();
+        assert_eq!(dry_runs(&sent), 0, "{what}: {sent:?}");
+        assert_eq!(writes(&sent), Vec::<&String>::new(), "{what}");
+        assert!(
+            !sent.iter().any(|line| line.contains("/namespaces/b/")
+                || line.contains("/secrets/")
+                || line.contains("/configmaps/c")),
+            "{what}: {sent:?}"
+        );
+    }
+    assert_eq!(world.told(), []);
+    let lines = audited(world.data.path(), "mcp");
+    assert!(
+        lines
+            .iter()
+            .all(|line| line["draft"].is_null() && line["diff"].is_null())
+    );
+    let blocked: Vec<_> = lines
+        .iter()
+        .filter(|line| line["outcome"] == "refused")
+        .map(|line| &line["reason"])
+        .collect();
+    assert_eq!(blocked, [&json!("noGrant"), &json!("noGrant")], "{lines:?}");
+}
+
+#[tokio::test]
+async fn a_change_that_would_show_a_masked_value_is_refused() {
+    let world = World::new(Namespaces::All).await;
+    let mut tiller = config_map("a", "web.v1");
+    tiller["metadata"]["labels"] = json!({"OWNER": "TILLER", "NAME": "web"});
+    tiller["data"] = json!({"release": "H4sIAAAAAAAA"});
+    world.cluster.fake.put("", "configmaps", Some("a"), tiller);
+    world.sent();
+
+    let refused = world
+        .diff(update(
+            "configmaps",
+            "web.v1",
+            json!([{"op": "remove", "path": "/metadata/labels/OWNER"}]),
+        ))
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.code, ErrorCode::DraftMasked);
+    assert_eq!(dry_runs(&world.sent()), 0);
+}
+
+#[tokio::test]
+async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
+    let mut world = World::new(Namespaces::All).await;
+    let status = |code: u16, reason: &str, causes: Value| {
+        json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "message": "the server's own words",
+            "reason": reason,
+            "details": {"causes": causes},
+            "code": code,
+        })
+    };
+
+    world.cluster.refuse_dry_runs(
+        StatusCode::CONFLICT,
+        status(
+            409,
+            "Conflict",
+            json!([{"reason": "FieldManagerConflict", "message": "conflict with \"kube\u{1b}[31m-controller\" using apps/v1", "field": ".spec.replicas"}]),
+        ),
+    );
+    let conflicts = world.diff(replicas(3)).await.unwrap();
+    let DiffOutcome::Conflicts { conflicts, draft } = conflicts.outcome else {
+        panic!("{:?}", conflicts.outcome);
+    };
+    assert_eq!(
+        conflicts,
+        [ApplyConflict {
+            path: ".spec.replicas".to_owned(),
+            manager: "kube[31m-controller".to_owned(),
+        }]
+    );
+    assert!(world.core.draft(draft).is_some());
+    assert_eq!(ids(&world.told()), [("drafted", draft)]);
+
+    world.cluster.refuse_dry_runs(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        status(
+            422,
+            "Invalid",
+            json!([{"reason": "FieldValueNotSupported", "message": "Unsupported value: \"Sometimes\"", "field": "spec.template.spec.containers[0].imagePullPolicy"}]),
+        ),
+    );
+    assert_eq!(
+        world.diff(replicas(4)).await.unwrap().outcome,
+        DiffOutcome::Invalid {
+            causes: vec![InvalidField {
+                path: "spec.template.spec.containers[0].imagePullPolicy".to_owned(),
+                cause: "FieldValueNotSupported".to_owned(),
+            }]
+        }
+    );
+
+    world.cluster.refuse_dry_runs(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        status(
+            422,
+            "Invalid",
+            json!([{"reason": "FieldValueInvalid", "message": "field is immutable", "field": "spec.selector"}]),
+        ),
+    );
+    assert_eq!(
+        world.diff(replicas(4)).await.unwrap().outcome,
+        DiffOutcome::Immutable {
+            paths: vec!["spec.selector".to_owned()]
+        }
+    );
+
+    world
+        .cluster
+        .refuse_dry_runs(StatusCode::CONFLICT, status(409, "Conflict", json!([])));
+    let stale = world.diff(replicas(4)).await.unwrap_err();
+    assert_eq!(stale.code, ErrorCode::ActionObjectChanged);
+    assert!(!stale.message.contains("the server's own words"));
+
+    world
+        .cluster
+        .refuse_dry_runs(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
+    let forbidden = world.diff(replicas(4)).await.unwrap_err();
+    assert_eq!(forbidden.code, ErrorCode::DraftForbidden);
+    assert!(!forbidden.message.contains("the server's own words"));
+
+    assert_eq!(writes(&world.sent()), Vec::<&String>::new());
+    assert_eq!(world.told(), []);
+    let found: Vec<Value> = audited(world.data.path(), "mcp")
+        .iter()
+        .map(|line| line["diff"].clone())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            json!("conflicts"),
+            json!("invalid"),
+            json!("immutable"),
+            Value::Null,
+            Value::Null
+        ]
+    );
+}
+
+#[tokio::test]
+async fn arguments_past_their_bounds_are_refused_before_anything_is_sent() {
+    let world = World::new(Namespaces::All).await;
+    let replace = json!({"op": "replace", "path": "/spec/replicas", "value": 3});
+    let mut nested = json!("x");
+    for _ in 0..NESTING {
+        nested = json!({"a": nested});
+    }
+    let mut deep = config_map("a", "deep");
+    deep["data"] = nested;
+    let mut created = create(config_map("a", "c"));
+    created.kind = Some("configmaps".to_owned());
+    world.sent();
+
+    for args in [
+        replicas_with(vec![replace; OPERATIONS + 1]),
+        replicas_with(vec![
+            json!({"op": "add", "path": format!("/{}", "x".repeat(FIELD)), "value": 1}),
+        ]),
+        replicas_with(vec![
+            json!({"op": "add", "path": "/metadata/labels", "value": {"x": "y".repeat(VALUE)}}),
+        ]),
+        create(deep),
+        created,
+    ] {
+        let refused = world.diff(args).await.unwrap_err();
+
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument, "{refused:?}");
+        assert_eq!(world.sent(), Vec::<String>::new());
+    }
+}
+
+fn replicas_with(patch: Vec<Value>) -> DiffArgs {
+    update("deployments", "web", Value::Array(patch))
+}
+
+#[tokio::test]
+async fn a_dry_run_the_gate_takes_for_a_write_is_refused_in_twigo_s_words_and_sends_nothing() {
+    let world = World::new(Namespaces::All).await;
+    world.cluster.fake.put(
+        "apiregistration.k8s.io",
+        "apiservices",
+        None,
+        json!({
+            "apiVersion": "apiregistration.k8s.io/v1",
+            "kind": "APIService",
+            "metadata": {"name": "v1alpha1.argoproj.io"},
+            "spec": {
+                "group": "argoproj.io", "version": "v1alpha1", "groupPriorityMinimum": 1000,
+                "versionPriority": 15, "service": {"namespace": "argocd", "name": "api"},
+            },
+        }),
+    );
+    let manifest = |api_version: &str, kind: &str| json!({"apiVersion": api_version, "kind": kind, "metadata": {"name": "db", "namespace": "a"}});
+    world.sent();
+
+    for (args, words) in [
+        (
+            create(manifest("argoproj.io/v1alpha1", "Application")),
+            "argoproj.io/v1alpha1 is served by another server than the cluster's API server",
+        ),
+        (
+            create(manifest("helm.toolkit.fluxcd.io/v2", "HelmRelease")),
+            "Twigo could not read whether the cluster's API server serves helm.toolkit.fluxcd.io/v2 itself",
+        ),
+    ] {
+        let refused = world.diff(args).await.unwrap_err();
+
+        assert_eq!(refused.code, ErrorCode::PolicyBlocked);
+        assert_eq!(refused.blocked.unwrap().reason, BlockReason::Agent);
+        assert!(refused.message.starts_with(words), "{}", refused.message);
+        let sent = world.sent();
+        assert!(
+            sent.iter()
+                .all(|line| ["/api", "/apis"].contains(&&**line) || line.contains("/apiservices/")),
+            "{sent:?}"
+        );
+    }
+}
