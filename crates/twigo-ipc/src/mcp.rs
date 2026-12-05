@@ -348,10 +348,10 @@ pub struct LogsResult {
     pub header: Header,
     /// Oldest first.
     pub entries: Vec<LogEntry>,
-    /// The pods read, newest first.
+    /// The pods read, the newest of the target's, by name.
     pub pods: Vec<String>,
-    /// The pods the target has: more than `pods` only where `truncated`
-    /// says `pods`.
+    /// The pods the target has: more than `pods` where `truncated` says
+    /// `pods`, or where a pod went before it was read.
     pub pods_total: u32,
     /// What cut the entries short of what the cluster had; empty when
     /// nothing did.
