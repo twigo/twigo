@@ -33,7 +33,7 @@
 //! ```
 
 use std::collections::BTreeMap;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -43,11 +43,14 @@ use tokio::sync::watch;
 use twigo_ipc::{ErrorCode, IpcError, Namespaces};
 use twigo_log::{Repeats, problems};
 
-use crate::file::unparsed;
+use crate::file;
 use crate::{Attributes, ClientId, ClusterDigest};
 
 /// Bumped when the file's shape changes.
 const VERSION: u32 = 1;
+
+/// The file, as Twigo's words name it.
+const FILE: &str = "Twigo's grants file";
 
 /// How often a grant's last use is written at most, so that a busy agent
 /// does not rewrite the file for each request.
@@ -77,13 +80,6 @@ type Clients = BTreeMap<ClientId, Client>;
 struct File {
     version: u32,
     clients: Clients,
-}
-
-/// The version alone, read first, so that a file of another version says
-/// so rather than where its keys do not read.
-#[derive(Deserialize)]
-struct Version {
-    version: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,12 +199,8 @@ pub struct Grants {
 impl Grants {
     /// Reads the file at `path`: a missing one holds no grant.
     pub fn read(path: &Path) -> Self {
-        let read = match std::fs::read(path) {
-            Ok(bytes) => parse(&bytes),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Clients::new()),
-            Err(error) => Err(error.kind().to_string()),
-        };
-        let read = read
+        let read = file::read_versioned(path, VERSION, FILE)
+            .map(|read: Option<File>| read.map(|kept| kept.clients).unwrap_or_default())
             .inspect_err(|reason| {
                 tracing::error!(path = %path.display(), %reason, "could not read the MCP clients' grants, so no agent reads through Twigo and no grant changes until it starts again");
                 problems::report(IpcError::new(
@@ -326,10 +318,7 @@ impl Store {
     }
 
     fn file(&self) -> String {
-        self.path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_default()
+        file::named(self.path.as_deref())
     }
 }
 
@@ -504,16 +493,6 @@ impl Held {
     }
 }
 
-fn parse(bytes: &[u8]) -> Result<Clients, String> {
-    let unread = |error: serde_json::Error| unparsed(&error, "Twigo's grants file");
-    let Version { version } = serde_json::from_slice(bytes).map_err(unread)?;
-    if version != VERSION {
-        return Err("it is of a version this Twigo does not know".to_owned());
-    }
-    let File { clients, .. } = serde_json::from_slice(bytes).map_err(unread)?;
-    Ok(clients)
-}
-
 fn json(clients: &Clients) -> Vec<u8> {
     serde_json::to_vec_pretty(&File {
         version: VERSION,
@@ -530,7 +509,7 @@ mod tests {
 
     #[test]
     fn the_kept_grants_read_to_their_clients_and_write_back_to_their_bytes() {
-        let clients = parse(KEPT.as_bytes()).unwrap();
+        let File { clients, .. } = file::parse_versioned(KEPT.as_bytes(), VERSION, FILE).unwrap();
         let time = |text: &str| text.parse::<Timestamp>().unwrap();
         let claude: ClientId = "0123456789abcdef0123456789abcdef".parse().unwrap();
         let cursor: ClientId = "fedcba9876543210fedcba9876543210".parse().unwrap();
@@ -588,8 +567,9 @@ mod tests {
         )
         .unwrap();
         let written = || {
-            let clients = parse(&std::fs::read(&path).unwrap()).unwrap();
-            clients[&client].contexts["kind-a"].used
+            let read: File =
+                file::parse_versioned(&std::fs::read(&path).unwrap(), VERSION, FILE).unwrap();
+            read.clients[&client].contexts["kind-a"].used
         };
         let after = |seconds| {
             start
