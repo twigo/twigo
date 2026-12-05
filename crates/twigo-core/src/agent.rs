@@ -41,7 +41,7 @@ use twigo_ipc::{
 use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
 use twigo_panic::contain;
-use twigo_policy::{ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
+use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 
 use crate::objects;
@@ -1022,6 +1022,14 @@ impl Agent {
         if !secrets(resource) {
             return Ok(Cow::Borrowed(&reach.clients));
         }
+        let read = self.covered(reach, path)?;
+        let steward = self.core.bus.steward();
+        Ok(Cow::Owned(reach.clients.masked(steward, &read)))
+    }
+
+    /// The read of `path`, refused as the gate would refuse it where this
+    /// client's grant does not cover it, but before anything is sent.
+    fn covered(&self, reach: &Reach, path: &str) -> Result<Attributes, IpcError> {
         let read = opening::read_of(path)?;
         if !reach.grant.covers(&read) {
             let context = &reach.header.context;
@@ -1035,13 +1043,13 @@ impl Agent {
                 &target,
             ));
         }
-        let steward = self.core.bus.steward();
-        Ok(Cow::Owned(reach.clients.masked(steward, &read)))
+        Ok(read)
     }
 
     /// The path of `resource` in `scope` and the clients that list it in
-    /// `format` by `selectors`, once the request of its first page forms, so
-    /// that a list forms the request of each scope before it sends any.
+    /// `format` by `selectors`, once the grant covers it and the request of
+    /// its first page forms, so that a list weighs and forms the request of
+    /// each scope before it sends any.
     fn scoped<'r>(
         &self,
         reach: &'r Reach,
@@ -1054,6 +1062,7 @@ impl Agent {
             twigo_kinds::segment(namespace)?;
         }
         let path = resource.path(scope);
+        self.covered(reach, &path)?;
         let clients = self.clients_for(reach, resource, &path)?;
         let collection = Collection {
             path: &path,

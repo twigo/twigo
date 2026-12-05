@@ -2994,11 +2994,6 @@ async fn the_audit_log_has_a_line_for_each_call_and_each_refused_request_and_no_
                 json!([{"kind": "configmaps", "namespace": "a", "name": "sh.helm.release.v1.web.v1"}]),
                 json!({"outcome": "answered", "items": 1, "masked": 1}),
             ),
-            json!({
-                "event": "request", "context": "kind-a", "actor": "mcp", "client": mine,
-                "verb": "list", "target": "pods in b", "class": "read", "mode": mode,
-                "blocked": "noGrant",
-            }),
             on(
                 "list",
                 json!([{"kind": "pods", "namespace": "b"}]),
@@ -3232,6 +3227,39 @@ async fn a_list_forms_the_request_of_each_namespace_before_it_sends_any() {
             .await
             .unwrap_err();
         assert_eq!(refused.code, ErrorCode::McpInvalidArgument, "{kind}");
+        let sent = cluster.sent();
+        assert!(
+            sent.iter().all(|request| !request.contains("/namespaces/")),
+            "{kind}: {sent:?}"
+        );
+    }
+    let listed = agent.list(list("kind-a", "pods", &["a"])).await.unwrap();
+    assert_eq!(names(&listed), [(Some("a"), "p")]);
+}
+
+#[tokio::test]
+async fn a_list_weighs_each_namespace_against_the_grant_before_it_sends_any() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), false)
+        .unwrap();
+    cluster.pod("a", "p");
+    cluster.pod("b", "q");
+    let agent = core.agent(mine, 1);
+    cluster.sent();
+
+    for kind in ["pods", "secrets", "releases.helm.sh"] {
+        let refused = agent
+            .list(list("kind-a", kind, &["a", "b"]))
+            .await
+            .unwrap_err();
+        assert_eq!(refused_by_policy(&refused), BlockReason::NoGrant, "{kind}");
+        assert!(refused.blocked.unwrap().target.ends_with(" in b"), "{kind}");
         let sent = cluster.sent();
         assert!(
             sent.iter().all(|request| !request.contains("/namespaces/")),
