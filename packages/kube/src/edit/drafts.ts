@@ -34,6 +34,8 @@ export interface Proposal {
 export class DraftEdits {
   readonly changes = new Changes();
   readonly #drafts = new Map<string, Loaded<Proposal>>();
+  /** Drafts that ended while `draft_open` was in flight, which its answer opens as ended. */
+  readonly #ending = new Set<string>();
 
   constructor(
     private readonly backend: Backend,
@@ -63,6 +65,7 @@ export class DraftEdits {
     try {
       this.#took(uri, await this.backend.invoke("draft_open", { id }));
     } catch (error) {
+      this.#ending.delete(uri);
       this.#drafts.set(uri, { state: "failed", error: toIpcError(error) });
     }
     this.changes.emit();
@@ -71,6 +74,10 @@ export class DraftEdits {
   /** The draft is gone from the core: what is typed stays to be read, and nothing of it can go. */
   end(uri: string): void {
     const draft = this.#drafts.get(uri);
+    if (draft?.state === "loading") {
+      this.#ending.add(uri);
+      return;
+    }
     if (draft?.state !== "ready" || draft.value.ended) return;
     this.#drafts.set(uri, {
       state: "ready",
@@ -116,7 +123,7 @@ export class DraftEdits {
         text,
         target: opened.opened?.target,
         kind: kindOf(opened.edited),
-        ended: false,
+        ended: this.#ending.delete(uri),
         previewed: false,
       },
     });

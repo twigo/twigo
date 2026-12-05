@@ -82,3 +82,17 @@ test("closing the editor of an ended draft lets go of its text, and closing one 
   expect(edits.copies.get(uri(ID))).toBeUndefined();
   expect(edits.drafts.get(uri(ID))).toBeUndefined();
 });
+
+test("an end that comes while draft_open is in flight opens the draft as ended, with its text to read and no preview", async () => {
+  const { fake, edits } = await services();
+  const asking = fake.hold("draft_open");
+  const opening = edits.drafts.open(uri(ID));
+  expect(edits.drafts.editorsOf(ID)).toEqual([uri(ID)]);
+  edits.drafts.end(uri(ID));
+  asking.release(OPENED);
+  await opening;
+
+  expect(edits.drafts.proposal(uri(ID))?.ended).toBe(true);
+  expect(edits.copies.get(uri(ID))).toMatchObject({ space: "dev" });
+  expect(edits.drafts.takePreview(uri(ID))).toBe(false);
+});
