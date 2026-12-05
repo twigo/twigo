@@ -47,7 +47,8 @@ fn said(error: &IpcError) -> String {
         | ErrorCode::KindAmbiguous
         | ErrorCode::CredentialsUntrusted
         | ErrorCode::CredentialsSignInNeeded
-        | ErrorCode::GrantsUnreadable => error.message.clone(),
+        | ErrorCode::GrantsUnreadable
+        | ErrorCode::FilterInvalidRegex => error.message.clone(),
         _ => "Twigo could not read the cluster; the person sees why in Twigo".to_owned(),
     }
 }
@@ -67,5 +68,18 @@ mod tests {
             said,
             json!({"code": "grants.unreadable", "message": "Twigo's own words"})
         );
+    }
+
+    #[test]
+    fn a_filter_that_does_not_build_is_said_in_twigo_s_words() {
+        let error = IpcError::new(
+            ErrorCode::FilterInvalidRegex,
+            "the filter /\\b/ holds a Unicode \\b",
+        );
+        let ContentBlock::Text(text) = &refused(&error).content[0] else {
+            panic!("a text");
+        };
+        let said: serde_json::Value = serde_json::from_str(&text.text).unwrap();
+        assert_eq!(said["message"], error.message);
     }
 }
