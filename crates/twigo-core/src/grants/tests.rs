@@ -229,7 +229,7 @@ async fn a_grant_gives_what_its_plan_said_and_only_on_the_cluster_it_was_planned
     assert_eq!(
         plan.consequences,
         [
-            "an agent reads kind-a: the namespaces a and b, without logs; it never changes anything, and gets Secrets and Helm values masked but everything else as it is."
+            "an agent reads kind-a: the namespaces a and b, without logs; it never changes anything, though it may dry-run a change it proposes, which only you apply, and gets Secrets and Helm values masked but everything else as it is."
         ]
     );
     assert_eq!(plan.command_line, None);
