@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::Space;
+use crate::mcp::Health;
+use crate::{Gvr, Space};
 
 /// The namespaces a grant reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -137,13 +138,70 @@ pub enum AgentEvent {
     /// The person answered the ask of the client `client` for `context` with
     /// Not now on a page, so every page puts it away.
     Dismissed { client: String, context: String },
-    /// The agent of the client the person named `label` opened `address`, an
+    /// The agent of the client the person named `label` opened `opening`, an
     /// editor of `space`, the space of the context it read, which Twigo found
     /// or opened: told to the page that had the focus last, else to one other
     /// page.
     Open {
         space: Space,
-        address: String,
+        opening: Opening,
         label: String,
     },
+}
+
+/// What an agent opens in Twigo's window: the kind of editor and its fields,
+/// which the page writes as the address of that kind (ARCHITECTURE 4.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Opening {
+    /// One object, in no namespace where `namespace` is none.
+    Object {
+        gvr: Gvr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        namespace: Option<String>,
+        name: String,
+    },
+    /// A kind's table.
+    List {
+        gvr: Gvr,
+        #[serde(flatten)]
+        #[ts(flatten)]
+        filters: ListFilters,
+    },
+    /// The logs of a pod, or of a workload's pods.
+    Logs {
+        gvr: Gvr,
+        namespace: String,
+        name: String,
+    },
+    /// One Helm release, at `revision`, else its latest.
+    Helm {
+        namespace: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        revision: Option<u32>,
+    },
+    /// The Helm releases, as a table.
+    HelmList(ListFilters),
+}
+
+/// What a table shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ListFilters {
+    /// Every namespace where empty.
+    #[serde(default)]
+    pub namespaces: BTreeSet<String>,
+    /// The rows whose text holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<String>,
+    /// A label selector, as kubectl's `-l`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub labels: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub health: Option<Health>,
 }

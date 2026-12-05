@@ -1,12 +1,7 @@
-use std::collections::BTreeSet;
-
 use serde::Deserialize;
 use serde_json::Value;
-use twigo_ipc::Gvr;
-use twigo_ipc::mcp::Health;
 
 use super::{compared, list_scope, object_of};
-use crate::opening::{Filters, Target};
 
 #[derive(Deserialize)]
 struct Cases {
@@ -18,7 +13,6 @@ struct Cases {
 struct Case {
     name: String,
     address: String,
-    space: Option<String>,
     kind: String,
     fields: Value,
     shared: Option<Value>,
@@ -75,68 +69,6 @@ fn the_names_a_recent_editor_carries_are_read_as_the_shared_cases_say() {
         assert_eq!(compared(&case.address), editors, "{}", case.name);
         assert_eq!(list_scope(&case.address), namespaces, "{}", case.name);
     }
-}
-
-fn target(kind: &str, fields: &Value) -> Option<Target> {
-    let gvr = || serde_json::from_value::<Gvr>(fields["gvr"].clone()).unwrap();
-    let filters = || Filters {
-        namespaces: fields
-            .get("namespaces")
-            .map(|names| serde_json::from_value(names.clone()).unwrap())
-            .unwrap_or_default(),
-        text: text(fields, "text"),
-        labels: text(fields, "labels"),
-        health: text(fields, "health").map(|health| match health.as_str() {
-            "ok" => Health::Ok,
-            "warn" => Health::Warn,
-            "error" => Health::Error,
-            other => panic!("no health {other}"),
-        }),
-    };
-    Some(match kind {
-        "object" => Target::Object {
-            gvr: gvr(),
-            namespace: text(fields, "namespace"),
-            name: text(fields, "name").unwrap(),
-        },
-        "list" => Target::List {
-            gvr: gvr(),
-            filters: filters(),
-        },
-        "logs" => Target::Logs {
-            gvr: gvr(),
-            namespace: text(fields, "namespace").unwrap(),
-            name: text(fields, "name").unwrap(),
-        },
-        "helm" => Target::Helm {
-            namespace: text(fields, "namespace").unwrap(),
-            name: text(fields, "name").unwrap(),
-            revision: fields
-                .get("revision")
-                .map(|revision| u32::try_from(revision.as_u64().unwrap()).unwrap()),
-        },
-        "helm-list" => Target::HelmList(filters()),
-        _ => return None,
-    })
-}
-
-#[test]
-fn what_an_agent_opens_is_written_as_the_shared_cases_write_its_address() {
-    let mut written = BTreeSet::new();
-    for case in cases().cases {
-        let (Some(space), None) = (&case.space, &case.shared) else {
-            continue;
-        };
-        let Some(target) = target(&case.kind, &case.fields) else {
-            continue;
-        };
-        assert_eq!(target.address(space), case.address, "{}", case.name);
-        written.insert(case.kind);
-    }
-    assert_eq!(
-        written,
-        BTreeSet::from(["helm", "helm-list", "list", "logs", "object"].map(str::to_owned))
-    );
 }
 
 #[test]

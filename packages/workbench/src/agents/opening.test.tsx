@@ -6,7 +6,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { toIpcError, type ApprovalAsk } from "@twigo/protocol";
+import { toIpcError, type ApprovalAsk, type Opening } from "@twigo/protocol";
 import { createFake, space } from "@twigo/protocol/testing";
 import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
@@ -49,15 +49,24 @@ async function mounted() {
     component: ({ detail }) => <p>Detail of a {detail.kind}</p>,
     wide: () => false,
   });
+  workbench.agentOpens.registerAddress((_space, opening) => {
+    if (opening.kind !== "object") throw new Error("the test opens objects");
+    return opening.name;
+  });
   await act(() => workbench.agents.watch());
   await act(() => workbench.approvals.watch());
   render(<WorkbenchView workbench={workbench} />);
   const open = (id: string, address: string, label = "Claude Code") => {
+    const opening: Opening = {
+      kind: "object",
+      gvr: { group: "", version: "v1", resource: "pods" },
+      name: address,
+    };
     act(() => {
       fake.stream("agents_watch").push({
         event: "open",
         space: space(id),
-        address,
+        opening,
         label,
       });
     });

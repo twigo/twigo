@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ApprovalAsk } from "@twigo/protocol";
+import type { ApprovalAsk, Opening } from "@twigo/protocol";
 import { context, createFake, space } from "@twigo/protocol/testing";
 import { withScreenSize } from "@twigo/ui/testing";
 import type { Workbench } from "@twigo/workbench";
@@ -10,6 +10,19 @@ import { openList } from "../test/fake";
 import { settle } from "../test/workbench";
 
 withScreenSize();
+
+const POD: Opening = {
+  kind: "object",
+  gvr: { group: "", version: "v1", resource: "pods" },
+  namespace: "default",
+  name: "web-1",
+};
+
+const PODS: Opening = {
+  kind: "list",
+  gvr: { group: "", version: "v1", resource: "pods" },
+  namespaces: [],
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -31,12 +44,12 @@ async function keysInPods() {
   act(() => {
     grid.focus();
   });
-  const open = async (id: string, address: string) => {
+  const open = async (id: string, opening: Opening) => {
     act(() => {
       fake.stream("agents_watch").push({
         event: "open",
         space: space(id),
-        address,
+        opening,
         label: "Claude Code",
       });
     });
@@ -67,7 +80,7 @@ async function keysStayIn(workbench: Workbench, grid: HTMLElement) {
 
 test("an agent's open of a pod in the space whose list has the keys leaves the list in front with the keys, and the next key moves its row", async () => {
   const { workbench, grid, open } = await keysInPods();
-  await open("prod-eu", "twigo://prod-eu/object//v1/pods/default/web-1");
+  await open("prod-eu", POD);
   expect(tabsIn("editor")).toEqual([
     "twigo://prod-eu/list/v1/pods",
     "twigo://prod-eu/object//v1/pods/default/web-1",
@@ -92,7 +105,7 @@ async function noKeyRuns(workbench: Workbench) {
 test("while another app has the focus, an agent's open of a pod in the space whose list has the keys shows the pod and gives it no key: s and j run nothing", async () => {
   const { workbench, grid, open } = await keysInPods();
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  await open("prod-eu", "twigo://prod-eu/object//v1/pods/default/web-1");
+  await open("prod-eu", POD);
   expect(workbench.spaces.active?.id).toBe("prod-eu");
   expect(workbench.editors.active).toBe(
     "twigo://prod-eu/object//v1/pods/default/web-1",
@@ -105,7 +118,7 @@ test("while another app has the focus, an agent's open of a pod in the space who
 test("while another app has the focus, an agent's open in another space shows its list and gives it no key: s and j run nothing", async () => {
   const { workbench, grid, open } = await keysInPods();
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  await open("staging", "twigo://staging/list/v1/pods");
+  await open("staging", PODS);
   expect(workbench.spaces.active?.id).toBe("staging");
   expect(workbench.editors.active).toBe("twigo://staging/list/v1/pods");
   const shown = screen.getByRole("grid", { name: "Pods" });
@@ -146,7 +159,7 @@ test.each([
     };
     if (first) await raise();
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    await open("prod-eu", "twigo://prod-eu/object//v1/pods/default/web-1");
+    await open("prod-eu", POD);
     if (!first) await raise();
     act(() => {
       fake.stream("approvals_watch").push({ event: "withdrawn", id: 1 });
@@ -160,7 +173,7 @@ test.each([
 
 test("an agent's open in another space leaves the space, the list and the keys as they were, and the next key moves the list's row", async () => {
   const { workbench, grid, open } = await keysInPods();
-  await open("staging", "twigo://staging/list/v1/pods");
+  await open("staging", PODS);
   await keysStayIn(workbench, grid);
   act(() => {
     workbench.spaces.select("staging");

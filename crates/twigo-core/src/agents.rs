@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use tokio::time::Instant;
-use twigo_ipc::{AgentEvent, Space};
+use twigo_ipc::{AgentEvent, Opening, Space};
 use twigo_policy::ClientId;
 
 use crate::windows::{Followers, Unfollow, WindowId};
@@ -163,15 +163,16 @@ impl Agents {
         self.state().asks.retain(|(asking, _), _| *asking != client);
     }
 
-    /// Tells the page of `first`, else one other page, to open what
-    /// `opened` makes: the space it opens and the address of an editor in
-    /// it, for the client the person named `label`; whether a page was told.
-    /// With no page following, `opened` never runs.
+    /// Tells the page of `first`, else one other page, to open `opening` in
+    /// the space that `space` makes, for the client the person named
+    /// `label`; whether a page was told. With no page following, `space`
+    /// never runs.
     pub(crate) fn open(
         &self,
         first: Option<&WindowId>,
         label: &str,
-        opened: impl FnOnce() -> (Space, String),
+        opening: &Opening,
+        space: impl FnOnce() -> Space,
     ) -> bool {
         let mut state = self.state();
         let mut pages = state.followers.pages();
@@ -181,10 +182,9 @@ impl Agents {
         if pages.is_empty() {
             return false;
         }
-        let (space, address) = opened();
         let event = AgentEvent::Open {
-            space,
-            address,
+            space: space(),
+            opening: opening.clone(),
             label: label.to_owned(),
         };
         pages

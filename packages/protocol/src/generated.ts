@@ -35,7 +35,7 @@ title: string, objects: Array<ObjectRef>, };
 /**
  * What a page hears of the agents connected to Twigo.
  */
-export type AgentEvent = { "event": "asked", client: string, label: string, context: string, at: number, } | { "event": "changed" } | { "event": "dismissed", client: string, context: string, } | { "event": "open", space: Space, address: string, label: string, };
+export type AgentEvent = { "event": "asked", client: string, label: string, context: string, at: number, } | { "event": "changed" } | { "event": "dismissed", client: string, context: string, } | { "event": "open", space: Space, opening: Opening, label: string, };
 
 export type AnsiColor = "black" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan" | "white" | "brightBlack" | "brightRed" | "brightGreen" | "brightYellow" | "brightBlue" | "brightMagenta" | "brightCyan" | "brightWhite";
 
@@ -822,6 +822,11 @@ sentence: Array<Span>,
 vitals: Array<Vital>, };
 
 /**
+ * Which rows of a table are kept.
+ */
+export type Health = "ok" | "warn" | "error";
+
+/**
  * A secret-grade part of a revision, which a Reveal shows.
  */
 export type HelmPart = { "kind": "values", 
@@ -1031,6 +1036,23 @@ groups: Array<RowGroup> | null,
  * scopes are asked again.
  */
 metrics: MetricsState | null, };
+
+/**
+ * What a table shows.
+ */
+export type ListFilters = { 
+/**
+ * Every namespace where empty.
+ */
+namespaces: Array<string>, 
+/**
+ * The rows whose text holds it.
+ */
+text?: string, 
+/**
+ * A label selector, as kubectl's `-l`.
+ */
+labels?: string, health?: Health, };
 
 export type ListQuery = { space: string, gvr: Gvr, 
 /**
@@ -1633,6 +1655,24 @@ lock: string,
  * says a later status write changed nothing.
  */
 locked?: unknown, };
+
+/**
+ * What an agent opens in Twigo's window: the kind of editor and its fields,
+ * which the page writes as the address of that kind (ARCHITECTURE 4.3).
+ */
+export type Opening = { "kind": "object", gvr: Gvr, namespace?: string, name: string, } | { "kind": "list", gvr: Gvr, 
+/**
+ * Every namespace where empty.
+ */
+namespaces: Array<string>, 
+/**
+ * The rows whose text holds it.
+ */
+text?: string, 
+/**
+ * A label selector, as kubectl's `-l`.
+ */
+labels?: string, health?: Health, } | { "kind": "logs", gvr: Gvr, namespace: string, name: string, } | { "kind": "helm", namespace: string, name: string, revision?: number, } | { "kind": "helm-list" } & ListFilters;
 
 /**
  * How a running plan goes, over its channel; every kind but `running` is

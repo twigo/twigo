@@ -39,7 +39,7 @@ use twigo_ipc::mcp::{
 };
 use twigo_ipc::{
     Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, Gvr, IpcError, LevelFilter,
-    LogTarget, Mode, Namespaces, ObjectEvent, RequestClass,
+    ListFilters, LogTarget, Mode, Namespaces, ObjectEvent, Opening, RequestClass,
 };
 use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
@@ -49,7 +49,7 @@ use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
 pub(crate) use work::Work;
 
 use crate::objects;
-use crate::opening::{self, Filters, Target};
+use crate::opening;
 use crate::{Core, connections};
 
 /// The reviews of an `access` call that are under way at once.
@@ -795,8 +795,8 @@ impl Agent {
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
             .resource;
-        let target = opening(args, &resource)?;
-        let reads = target.reads()?;
+        let opening = opening(args, &resource)?;
+        let reads = opening::reads(&opening)?;
         if let Some(outside) = reads.iter().find(|read| !reach.grant.covers(read)) {
             let access = self.core.policy.access(&args.context);
             return Err(no_grant(
@@ -811,7 +811,7 @@ impl Agent {
             .label
             .as_deref()
             .expect("reach notes the client's label");
-        let opened = self.core.show(&args.context, &target, label).await?;
+        let opened = self.core.show(&args.context, &opening, label).await?;
         let message = if opened {
             "opened"
         } else {
@@ -1309,7 +1309,7 @@ fn scope(resource: &twigo_kinds::Resource, namespace: Option<&str>) -> Result<Sc
 
 /// What `args` opens of `resource`: a Helm release's views where it is the
 /// releases, else the view `args.view` names.
-fn opening(args: &OpenArgs, resource: &twigo_kinds::Resource) -> Result<Target, IpcError> {
+fn opening(args: &OpenArgs, resource: &twigo_kinds::Resource) -> Result<Opening, IpcError> {
     let gvr = || Gvr {
         group: resource.group.clone(),
         version: resource.version.clone(),
@@ -1320,14 +1320,14 @@ fn opening(args: &OpenArgs, resource: &twigo_kinds::Resource) -> Result<Target, 
             .clone()
             .ok_or_else(|| invalid(format!("this view needs `{name}`")))
     };
-    let filters = || Filters {
+    let filters = || ListFilters {
         namespaces: args.namespaces.clone(),
         text: args.text.clone(),
         labels: args.label_selector.clone(),
         health: args.health,
     };
     Ok(match (args.view, releases::are(resource)) {
-        (OpenView::Object, false) => Target::Object {
+        (OpenView::Object, false) => Opening::Object {
             gvr: gvr(),
             namespace: match scope(resource, args.namespace.as_deref())? {
                 Scope::Namespace(namespace) => Some(namespace),
@@ -1338,21 +1338,21 @@ fn opening(args: &OpenArgs, resource: &twigo_kinds::Resource) -> Result<Target, 
         (OpenView::List, false) if !resource.namespaced && !args.namespaces.is_empty() => {
             return Err(lives_in_none(resource));
         }
-        (OpenView::List, false) => Target::List {
+        (OpenView::List, false) => Opening::List {
             gvr: gvr(),
             filters: filters(),
         },
-        (OpenView::Logs, false) => Target::Logs {
+        (OpenView::Logs, false) => Opening::Logs {
             gvr: gvr(),
             namespace: needed(&args.namespace, "namespace")?,
             name: needed(&args.name, "name")?,
         },
-        (OpenView::Object, true) => Target::Helm {
+        (OpenView::Object, true) => Opening::Helm {
             namespace: needed(&args.namespace, "namespace")?,
             name: needed(&args.name, "name")?,
             revision: args.revision,
         },
-        (OpenView::List, true) => Target::HelmList(filters()),
+        (OpenView::List, true) => Opening::HelmList(filters()),
         (OpenView::Logs, true) => return Err(invalid("a Helm release has no logs")),
     })
 }

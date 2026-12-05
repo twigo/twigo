@@ -26,10 +26,17 @@ test("an agent's open asks for the person's attention once each time and never t
     fake.stream("agents_watch").push({
       event: "open",
       space: space("dev"),
-      address: "twigo://dev/list/v1/pods",
+      opening: {
+        kind: "list",
+        gvr: { group: "", version: "v1", resource: "pods" },
+        namespaces: [],
+      },
       label: "Claude Code",
     });
   };
+  workbench.agentOpens.registerAddress(
+    (space) => `twigo://${space}/list/v1/pods`,
+  );
   workbench.editors.register({
     id: "test.list",
     kind: "list",

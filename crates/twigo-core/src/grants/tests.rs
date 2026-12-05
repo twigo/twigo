@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 use twigo_ipc::mcp::{ContextsArgs, Health, OpenArgs, OpenResult, OpenView};
 use twigo_ipc::{
     AgentEvent, BlockReason, DismissMcpAsk, Environment, ErrorCode, ErrorKind, Execute, Friction,
-    GrantHolds, IpcError, Namespaces, PlanRequest,
+    GrantHolds, Gvr, IpcError, ListFilters, Namespaces, Opening, PlanRequest,
 };
 use twigo_kube::client::Actor;
 use twigo_log::problems;
@@ -533,18 +533,26 @@ fn pod(namespace: &str) -> OpenArgs {
     opening(OpenView::Object, "pods", Some(namespace), Some("p"))
 }
 
-fn opened(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<(String, String, String)> {
+fn opened(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<(String, Opening, String)> {
     heard(events)
         .into_iter()
         .filter_map(|event| match event {
             AgentEvent::Open {
                 space,
-                address,
+                opening,
                 label,
-            } => Some((space.id, address, label)),
+            } => Some((space.id, opening, label)),
             _ => None,
         })
         .collect()
+}
+
+fn gvr(group: &str, version: &str, resource: &str) -> Gvr {
+    Gvr {
+        group: group.to_owned(),
+        version: version.to_owned(),
+        resource: resource.to_owned(),
+    }
 }
 
 async fn open(core: &Started, client: ClientId, args: OpenArgs) -> Result<OpenResult, IpcError> {
@@ -571,7 +579,11 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         Namespaces::Only(["a".to_owned()].into()),
     )
     .await;
-    let address = "twigo://kind-a/object//v1/pods/a/p".to_owned();
+    let pod_a = Opening::Object {
+        gvr: gvr("", "v1", "pods"),
+        namespace: Some("a".to_owned()),
+        name: "p".to_owned(),
+    };
 
     let none = open(&core, client, pod("a")).await.unwrap();
     assert!(!none.opened);
@@ -601,7 +613,7 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
         };
         assert_eq!(
             opened(to),
-            [("kind-a".to_owned(), address.clone(), "an agent".to_owned())]
+            [("kind-a".to_owned(), pod_a.clone(), "an agent".to_owned())]
         );
         assert!(heard(not).is_empty());
     }
@@ -610,7 +622,7 @@ async fn an_agent_opens_only_what_its_grant_reads_in_the_page_that_had_the_focus
     assert!(answer.opened);
     assert_eq!(
         opened(&mut on_side),
-        [("kind-a".to_owned(), address, "an agent".to_owned())]
+        [("kind-a".to_owned(), pod_a, "an agent".to_owned())]
     );
 
     let outside = open(&core, client, pod("b")).await.unwrap_err();
@@ -675,43 +687,61 @@ async fn an_agent_opens_a_kind_by_any_name_kubectl_takes_it_by_and_nothing_by_an
         health: Some(Health::Warn),
         ..opening(OpenView::List, kind, None, None)
     };
-    for (args, address) in [
+    let table = |gvr: Gvr, filters: ListFilters| Opening::List { gvr, filters };
+    let full = || ListFilters {
+        namespaces: ["a", "b"].map(str::to_owned).into(),
+        text: Some("web".to_owned()),
+        labels: Some("app=web".to_owned()),
+        health: Some(Health::Warn),
+    };
+    for (args, expected) in [
         (
             opening(OpenView::Object, "po", Some("a"), Some("p")),
-            "object//v1/pods/a/p",
+            Opening::Object {
+                gvr: gvr("", "v1", "pods"),
+                namespace: Some("a".to_owned()),
+                name: "p".to_owned(),
+            },
         ),
         (
             opening(OpenView::List, "deploy", None, None),
-            "list/apps/v1/deployments",
+            table(gvr("apps", "v1", "deployments"), ListFilters::default()),
         ),
         (
             opening(OpenView::List, "deployments.example.com", None, None),
-            "list/example.com/v1/deployments",
+            table(
+                gvr("example.com", "v1", "deployments"),
+                ListFilters::default(),
+            ),
         ),
-        (release, "helm/a/web?revision=2"),
+        (
+            release,
+            Opening::Helm {
+                namespace: "a".to_owned(),
+                name: "web".to_owned(),
+                revision: Some(2),
+            },
+        ),
         (
             opening(OpenView::List, "releases.helm.sh", None, None),
-            "helm-list",
+            Opening::HelmList(ListFilters::default()),
         ),
-        (
-            filtered("pods"),
-            "list/v1/pods?ns=a%2Cb&q=web&l=app%3Dweb&h=warn",
-        ),
-        (
-            filtered("releases"),
-            "helm-list?ns=a%2Cb&q=web&l=app%3Dweb&h=warn",
-        ),
+        (filtered("pods"), table(gvr("", "v1", "pods"), full())),
+        (filtered("releases"), Opening::HelmList(full())),
         (
             opening(OpenView::Logs, "deploy", Some("a"), Some("web")),
-            "logs/apps/v1/deployments/a/web",
+            Opening::Logs {
+                gvr: gvr("apps", "v1", "deployments"),
+                namespace: "a".to_owned(),
+                name: "web".to_owned(),
+            },
         ),
     ] {
         let what = format!("{:?} {}", args.view, args.kind);
         assert!(open(&core, client, args).await.unwrap().opened, "{what}");
-        let address = format!("twigo://kind-a/{address}");
         assert_eq!(
             opened(&mut events),
-            [("kind-a".to_owned(), address, "an agent".to_owned())],
+            [("kind-a".to_owned(), expected, "an agent".to_owned())],
             "{what}"
         );
     }

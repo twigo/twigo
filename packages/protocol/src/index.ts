@@ -32,6 +32,7 @@ export type {
   McpSnippet,
   Namespaces,
   NoDiff,
+  Opening,
   OpenedEdit,
   PreviewId,
   BlockReason,

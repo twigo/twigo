@@ -7,6 +7,7 @@ import type {
   McpGrant,
   McpSnippet,
   Namespaces,
+  Opening,
   Space,
 } from "@twigo/protocol";
 import { toIpcError } from "@twigo/protocol";
@@ -85,7 +86,7 @@ export class Agents {
     private readonly report: (error: unknown) => void,
     private readonly show: (
       space: Space,
-      address: string,
+      opening: Opening,
       label: string,
     ) => boolean,
   ) {}
@@ -284,11 +285,11 @@ export class Agents {
 
   #opened({
     space,
-    address,
+    opening,
     label,
   }: Extract<AgentEvent, { event: "open" }>): void {
     try {
-      if (!this.show(space, address, label)) return;
+      if (!this.show(space, opening, label)) return;
     } catch (error) {
       this.report(error);
       return;

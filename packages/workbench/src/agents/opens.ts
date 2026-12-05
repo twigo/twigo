@@ -1,10 +1,13 @@
-import type { Space } from "@twigo/protocol";
+import type { Opening, Space } from "@twigo/protocol";
 import { IpcError } from "@twigo/protocol";
 import { Changes } from "../changes";
 import type { Editors } from "../editors/registry";
 import type { Spaces } from "../spaces/store";
 
 export const OPENED_LASTS_MS = 10 * 60 * 1000;
+
+/** The address of the editor that shows an opening, in the space `space`. */
+export type OpeningAddress = (space: string, opening: Opening) => string;
 
 /** What an agent opened while the person worked in the window. */
 export interface Opened {
@@ -28,6 +31,7 @@ export interface Opened {
 export class AgentOpens {
   readonly changes = new Changes();
   #told: Opened | undefined;
+  #address: OpeningAddress | undefined;
   #expiry: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
@@ -47,8 +51,16 @@ export class AgentOpens {
     return this.#told;
   }
 
-  /** Opens `uri` of `space` for the agent the person named `label`; whether it did, which it does not for a space whose context the catalog lacks. */
-  open(space: Space, uri: string, label: string): boolean {
+  /** Says how an opening is written as an address: the workbench knows no kind of editor, so the package that has them does. */
+  registerAddress(address: OpeningAddress): () => void {
+    this.#address = address;
+    return () => {
+      if (this.#address === address) this.#address = undefined;
+    };
+  }
+
+  /** Opens `opening` in `space` for the agent the person named `label`; whether it did, which it does not for a space whose context the catalog lacks. */
+  open(space: Space, opening: Opening, label: string): boolean {
     const lacking = this.spaces.lacking(space);
     if (lacking !== undefined) {
       this.report(
@@ -59,6 +71,9 @@ export class AgentOpens {
       );
       return false;
     }
+    if (this.#address === undefined)
+      throw new Error("no package writes the address of an agent's opening");
+    const uri = this.#address(space.id, opening);
     if (document.hasFocus()) {
       this.editors.add(uri);
       this.spaces.add(space);

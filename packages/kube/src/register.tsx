@@ -43,6 +43,7 @@ import {
   parseObjectUri,
   parseManifestUri,
   MANIFEST_KIND,
+  openedUri,
 } from "./uri";
 
 /** Kubernetes in the workbench, through its registries only (ARCHITECTURE 2.3). */
@@ -74,6 +75,7 @@ export function registerKube(workbench: Workbench): void {
     component: RequestDetail,
     wide: (detail) => detail.kind === "diff",
   });
+  workbench.agentOpens.registerAddress(openedUri);
 
   views.registerContainer({
     id: "kube.explorer",
