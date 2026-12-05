@@ -301,6 +301,48 @@ test("a draft whose object changed since the agent read it offers Keep mine, whi
   });
 });
 
+test("the stale callout's Dismiss Proposal ends the draft at the core, and no Dismiss that only clears the preview is offered beside it", async () => {
+  const live = {
+    ...base,
+    metadata: { ...base.metadata, resourceVersion: "9" },
+    data: { a: "0", b: "2" },
+  };
+  const fake = createFake();
+  fake.reply("draft_dismiss", null);
+  const { edits } = await drafted({
+    fake,
+    live,
+    answer: ANSWERS.stale as ApplyPreviewed,
+  });
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({
+      answer: { state: "stale" },
+    });
+  });
+  expect(
+    screen.getByText(/Dismiss Proposal and ask the agent again/),
+  ).toBeTruthy();
+  expect(button("Dismiss")).toBeNull();
+
+  const dismiss = screen.getAllByRole("button", { name: "Dismiss Proposal" });
+  expect(dismiss).toHaveLength(2);
+  const [, inCallout] = dismiss;
+  if (!inCallout) throw new Error("the callout offers no Dismiss Proposal");
+  fireEvent.click(inCallout);
+  await vi.waitFor(() => {
+    expect(fake.requests("draft_dismiss")).toEqual([{ id: ID }]);
+  });
+  expect(edits.drafts.proposal(URI)?.ended).toBe(false);
+
+  act(() => {
+    fake.stream("agents_watch").push({ event: "draftEnded", id: ID });
+  });
+  expect(edits.drafts.proposal(URI)?.ended).toBe(true);
+  expect(screen.queryAllByRole("button", { name: "Dismiss Proposal" })).toEqual(
+    [],
+  );
+});
+
 test("its tab is titled with the object's name once the draft is open", async () => {
   const { title } = await drafted();
   await screen.findByTestId("yaml");

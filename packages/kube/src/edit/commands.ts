@@ -15,6 +15,7 @@ import {
 import { toIpcError, type ObjectRef, type ResourceRef } from "@twigo/protocol";
 import { notify } from "@twigo/ui";
 import {
+  DISMISS_AGENT_DRAFT,
   notifyError,
   spaceMark,
   type ContextValue,
@@ -547,6 +548,21 @@ export function registerEdits(
       run: (uri) => {
         dropPreview(uri);
         back(uri);
+      },
+    },
+    {
+      id: "k8s.edit.dismissDraft",
+      title: "Dismiss Proposal",
+      icon: X,
+      enablement: "edit.draft",
+      menus: [["edit/changed", "navigation", "edit.draft"]],
+      run: async (uri) => {
+        const id = parseDraftUri(uri)?.id;
+        if (id !== undefined) {
+          await commands.execute(DISMISS_AGENT_DRAFT, keys.lookup(null), {
+            id,
+          });
+        }
       },
     },
     {

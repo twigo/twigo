@@ -191,13 +191,13 @@ function Stale({
           {keepable &&
             `Keep mine applies ${draft ? "the proposal" : "your changes"} on top of the new version. `}
           {draft
-            ? "Dismiss the proposal and ask the agent again to start from the server's version."
+            ? "Dismiss Proposal and ask the agent again to start from the server's version."
             : "Reload takes the server's and drops yours."}
         </p>
         <EditActions
           edits={edits}
           uri={uri}
-          menus={["edit/changed", "edit/answer"]}
+          menus={draft ? ["edit/changed"] : ["edit/changed", "edit/answer"]}
         />
       </Callout>
     </Panel>
