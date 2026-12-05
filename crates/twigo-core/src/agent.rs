@@ -119,22 +119,13 @@ struct Reach {
 }
 
 impl Core {
-    /// The reads of the MCP client `client` in its agent's session
-    /// `session`.
-    pub fn agent(self: &Arc<Self>, client: ClientId, session: u64) -> Agent {
+    /// The reads of the MCP client `client` in its agent's session `session`;
+    /// none where its launch named no client Twigo could make, whose every
+    /// call answers that it is not connected.
+    pub fn agent(self: &Arc<Self>, client: impl Into<Option<ClientId>>, session: u64) -> Agent {
         Agent {
             core: Arc::clone(self),
-            client: Some(client),
-            session,
-        }
-    }
-
-    /// The reads of an agent whose launch named no client Twigo could make,
-    /// in its session `session`: each answers that it is not connected.
-    pub fn stranger(self: &Arc<Self>, session: u64) -> Agent {
-        Agent {
-            core: Arc::clone(self),
-            client: None,
+            client: client.into(),
             session,
         }
     }
@@ -161,6 +152,11 @@ fn argued(error: IpcError) -> IpcError {
 }
 
 impl Agent {
+    /// The client these reads are for, if its launch named one.
+    pub fn client(&self) -> Option<ClientId> {
+        self.client
+    }
+
     /// Every context of the catalog, with what this client may read in it.
     /// Nothing connects to answer: a context's cluster is there once Twigo
     /// built its clients.

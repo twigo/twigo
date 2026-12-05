@@ -65,9 +65,6 @@ pub struct Connection {
     /// The `twigo mcp` process that connected, which keeps the number across
     /// the connections it makes.
     pub session: u64,
-    /// The peer's process id, for the log: the id can be reused by another
-    /// process, so nothing decides by it.
-    pub pid: Option<i32>,
 }
 
 /// The app's end of the MCP socket.
@@ -170,7 +167,6 @@ async fn handshake(mut stream: UnixStream, user: u32) -> Option<Connection> {
             stream,
             client: named.client,
             session: named.session,
-            pid: peer.pid(),
         }),
         Ok(Err(error)) => {
             tracing::warn!(pid = ?peer.pid(), %error, "dropped a connection to the MCP socket, whose preamble was bad");
@@ -234,7 +230,6 @@ mod tests {
 
         assert_eq!(connection.client.as_str(), "k3j9x");
         assert_eq!(connection.session, 7);
-        assert_eq!(connection.pid, Some(std::process::id() as i32));
         let mut rest = [0; 18];
         timeout(
             Duration::from_secs(30),

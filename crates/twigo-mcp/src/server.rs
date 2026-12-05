@@ -127,14 +127,9 @@ impl Server {
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
     {
-        let client = client.parse::<ClientId>().ok();
         let handler = Audited(Handler {
             server: Arc::clone(self),
-            client,
-            agent: match client {
-                Some(id) => self.core.agent(id, session),
-                None => self.core.stranger(session),
-            },
+            agent: self.core.agent(client.parse::<ClientId>().ok(), session),
         });
         tracing::debug!(session, "an MCP connection opened");
         let served = self
@@ -257,7 +252,6 @@ fn named_context(arguments: Option<&JsonObject>) -> Option<&str> {
 
 struct Handler {
     server: Arc<Server>,
-    client: Option<ClientId>,
     agent: Agent,
 }
 
@@ -288,7 +282,7 @@ impl ServerHandler for Handler {
             self.agent
                 .refused(&request.name, context_name, ErrorCode::McpInvalidArgument);
         })?;
-        let Some(client) = self.client else {
+        let Some(client) = self.agent.client() else {
             self.agent
                 .refused(&request.name, context_name, ErrorCode::McpNotConnected);
             return Ok(refused(&IpcError::mcp_not_connected()).into());
