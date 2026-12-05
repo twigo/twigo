@@ -36,6 +36,8 @@ export class DraftEdits {
   readonly #drafts = new Map<string, Loaded<Proposal>>();
   /** Drafts that ended while `draft_open` was in flight, which its answer opens as ended. */
   readonly #ending = new Set<string>();
+  /** Drafts whose editor closed while they were open, their text kept for the editor to come back. */
+  readonly #unshown = new Set<string>();
 
   constructor(
     private readonly backend: Backend,
@@ -59,6 +61,7 @@ export class DraftEdits {
   /** Asks the core for the draft's edit, unless this window has it, and takes it up as the editor's copy. */
   async open(uri: string): Promise<void> {
     const id = parseDraftUri(uri)?.id;
+    this.#unshown.delete(uri);
     if (id === undefined || this.#drafts.has(uri)) return;
     this.#drafts.set(uri, { state: "loading" });
     this.changes.emit();
@@ -71,7 +74,7 @@ export class DraftEdits {
     this.changes.emit();
   }
 
-  /** The draft is gone from the core: what is typed stays to be read, and nothing of it can go. */
+  /** The draft is gone from the core: what is typed stays to be read, and nothing of it can go, unless no editor is left to read it. */
   end(uri: string): void {
     const draft = this.#drafts.get(uri);
     if (draft?.state === "loading") {
@@ -79,6 +82,10 @@ export class DraftEdits {
       return;
     }
     if (draft?.state !== "ready" || draft.value.ended) return;
+    if (this.#unshown.has(uri)) {
+      this.#forget(uri);
+      return;
+    }
     this.#drafts.set(uri, {
       state: "ready",
       value: { ...draft.value, ended: true },
@@ -106,10 +113,14 @@ export class DraftEdits {
 
   /** An ended draft has nothing left to keep when its editor closes, and an open one keeps the person's text for the editor to come back. */
   #closed(uri: string): void {
-    if (this.proposal(uri)?.ended) {
-      this.#drafts.delete(uri);
-      this.copies.drop(uri);
-    }
+    if (this.proposal(uri)?.ended) this.#forget(uri);
+    else if (this.#drafts.has(uri)) this.#unshown.add(uri);
+  }
+
+  #forget(uri: string): void {
+    this.#drafts.delete(uri);
+    this.#unshown.delete(uri);
+    this.copies.drop(uri);
   }
 
   #took(uri: string, opened: DraftOpened): void {

@@ -34,7 +34,7 @@ async function services() {
   const close = (editor: string) => {
     for (const [listener] of onClose.mock.calls) listener(editor);
   };
-  return { fake, edits, close };
+  return { fake, workbench, edits, close };
 }
 
 test("a draft is asked of the core once for as long as the window lives, and its copy is the edit the core opened it with", async () => {
@@ -95,4 +95,23 @@ test("an end that comes while draft_open is in flight opens the draft as ended, 
   expect(edits.drafts.proposal(uri(ID))?.ended).toBe(true);
   expect(edits.copies.get(uri(ID))).toMatchObject({ space: "dev" });
   expect(edits.drafts.takePreview(uri(ID))).toBe(false);
+});
+
+test("a draft that ends after its editor closed lets go of its entry, its text and its mark on the tab, and one that is open again keeps them", async () => {
+  const { workbench, edits, close } = await services();
+  await edits.drafts.open(uri(ID));
+  await edits.drafts.open(uri(OTHER));
+  expect(workbench.editors.isDirty(uri(ID))).toBe(true);
+
+  close(uri(ID));
+  close(uri(OTHER));
+  await edits.drafts.open(uri(OTHER));
+  edits.drafts.end(uri(ID));
+  edits.drafts.end(uri(OTHER));
+
+  expect(edits.drafts.get(uri(ID))).toBeUndefined();
+  expect(edits.copies.get(uri(ID))).toBeUndefined();
+  expect(workbench.editors.isDirty(uri(ID))).toBe(false);
+  expect(edits.drafts.proposal(uri(OTHER))?.ended).toBe(true);
+  expect(edits.copies.get(uri(OTHER))).toBeDefined();
 });
