@@ -694,12 +694,13 @@ impl Agent {
             })
             .await?;
         let events = match &meta.uid {
-            Some(uid) => object_events(&reach.clients, &json, uid, &scope).await,
-            None => EventList::default(),
+            Some(uid) => Some(object_events(&reach.clients, &json, uid, &scope).await),
+            None => None,
         };
         let facts = facts(&reach.clients, twigo_describe::needs(&json)).await;
         let header = reach.header;
         self.work(noted, move |masked| {
+            let events = events.map_or_else(EventList::default, event_list);
             let printed = objects::printed(&columns, &cells);
             let overview = objects::overview(&json, &printed, &events, &facts);
             let withheld = twigo_describe::withheld(&overview);
@@ -1426,11 +1427,20 @@ fn parsed(object: &RawValue) -> Result<Value, IpcError> {
     })
 }
 
-/// The object's events as the object page lists them.
-async fn object_events(clients: &Clients, object: &Value, uid: &str, scope: &Scope) -> EventList {
+/// The object's events, read as the object page reads them.
+async fn object_events(
+    clients: &Clients,
+    object: &Value,
+    uid: &str,
+    scope: &Scope,
+) -> Result<Vec<Value>, IpcError> {
     let path = EVENTS.resource().path(scope);
-    let selector = objects::events_selector(object, uid);
-    match read_all(clients, &path, Some(selector)).await {
+    read_all(clients, &path, Some(objects::events_selector(object, uid))).await
+}
+
+/// The events read as the object page lists them, newest first.
+fn event_list(read: Result<Vec<Value>, IpcError>) -> EventList {
+    match read {
         Ok(read) => {
             let mut events: Vec<ObjectEvent> = read.iter().map(twigo_describe::event).collect();
             twigo_describe::newest_first(&mut events);
