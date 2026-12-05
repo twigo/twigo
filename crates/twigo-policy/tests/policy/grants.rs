@@ -4,8 +4,8 @@ use std::sync::Arc;
 use http::Request;
 use twigo_ipc::{BlockReason, Mode, Namespaces};
 use twigo_policy::{
-    Actor, Audit, ClientId, ClusterDigest, GrantRefused, Grants, Metadata, Policy, PolicyFile,
-    Protection, Steward,
+    Actor, Attributes, Audit, ClientId, ClusterDigest, GrantRefused, Grants, Metadata, Policy,
+    PolicyFile, Protection, Steward,
 };
 
 use super::gate::{Answer, through};
@@ -300,6 +300,51 @@ async fn the_gate_notes_a_grant_s_use_once_it_lets_a_read_out_and_not_again_with
     assert!(first.is_string(), "{first}");
     assert_eq!(read(&policy, client, "kind-dev", DEV, PODS).await, None);
     assert!(policy.uses().is_none());
+}
+
+#[tokio::test]
+async fn weighing_a_read_decides_as_the_gate_with_no_audit_line_and_no_use_noted() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = dir.path().join("audit.jsonl");
+    let policy = opened(&dir.path().join("grants.json"), Audit::open(&audit));
+    let steward = Steward::of(&policy);
+    let client = steward.make_client("an agent").unwrap();
+    steward
+        .give(
+            client,
+            "kind-dev",
+            ClusterDigest::of(DEV),
+            only(&["a"]),
+            false,
+        )
+        .unwrap();
+    let gate = policy
+        .gate("kind-dev", Actor::Mcp(client))
+        .reaching(ClusterDigest::of(DEV));
+    let weighed = |uri: &str| {
+        let read = Attributes::of(&Request::get(uri).body(()).unwrap());
+        gate.weigh(&read).map_err(|refused| refused.reason)
+    };
+    let lines = || std::fs::read_to_string(&audit).unwrap().lines().count();
+    let before = lines();
+
+    assert_eq!(weighed(PODS), Ok(Mode::ReadWrite));
+    let elsewhere = "/api/v1/namespaces/b/pods";
+    assert_eq!(weighed(elsewhere), Err(BlockReason::NoGrant));
+    let other = policy
+        .gate("kind-dev", Actor::Mcp(client))
+        .reaching(ClusterDigest::of("elsewhere"));
+    let pods = Attributes::of(&Request::get(PODS).body(()).unwrap());
+    let refused = other.weigh(&pods).map_err(|refused| refused.reason);
+    assert_eq!(refused, Err(BlockReason::NoGrant));
+    assert_eq!(lines(), before, "no audit line");
+    assert!(policy.uses().is_none(), "no use noted");
+
+    let got = read(&policy, client, "kind-dev", DEV, elsewhere).await;
+    assert_eq!(got, Some(BlockReason::NoGrant));
+    assert_eq!(lines(), before + 1, "the gate's line of its refusal");
+    assert_eq!(read(&policy, client, "kind-dev", DEV, PODS).await, None);
+    assert!(policy.uses().is_some(), "the gate's use");
 }
 
 #[tokio::test]

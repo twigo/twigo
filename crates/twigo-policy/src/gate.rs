@@ -10,6 +10,7 @@ use std::task::{Context, Poll};
 
 use http::Request;
 use tower::{BoxError, Layer, Service};
+use twigo_ipc::{Blocked, Mode};
 
 use crate::{Actor, Approval, Attributes, ClusterDigest, Connection, Policy, Server};
 
@@ -119,6 +120,21 @@ impl Gate {
     pub fn keep(&self, group: &str, version: &str, server: Server) {
         let served = self.policy.served();
         served.keep(&self.context, self.connection, group, version, server);
+    }
+
+    /// What the gate decides of a request of `attributes` of its clients
+    /// with its own approvals, with no audit line and no grant's use noted:
+    /// a check before anything is sent. Says the mode it would let the
+    /// request through in.
+    pub fn weigh(&self, attributes: &Attributes) -> Result<Mode, Box<Blocked>> {
+        self.policy.authorize_built(
+            &self.context,
+            self.connection,
+            self.cluster,
+            attributes,
+            self.actor,
+            self.approvals.iter(),
+        )
     }
 
     /// Whether the request may go on with the approval it carries and the

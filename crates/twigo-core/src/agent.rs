@@ -464,7 +464,7 @@ impl Agent {
                 "give at most {NAMESPACES} namespaces, or none for every one the grant reads"
             )));
         }
-        let reach = self.reach(&args.context, "list", &args.kind, noted).await?;
+        let reach = self.reach(&args.context, noted).await?;
         let limit = limit(args.limit, MOST)?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
@@ -618,7 +618,7 @@ impl Agent {
     }
 
     async fn got(&self, args: &GetArgs, noted: &mut Noted) -> Result<GetResult, IpcError> {
-        let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
+        let reach = self.reach(&args.context, noted).await?;
         let asked = args.fields.clone();
         let fields = self.job(move || fields::parse(&asked)).await?;
         let served = kinds::served(&self.core, &reach.clients).await?;
@@ -663,7 +663,7 @@ impl Agent {
         args: &DescribeArgs,
         noted: &mut Noted,
     ) -> Result<DescribeResult, IpcError> {
-        let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
+        let reach = self.reach(&args.context, noted).await?;
         let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
             .await?
             .resource;
@@ -704,7 +704,7 @@ impl Agent {
         args: &EventsArgs,
         noted: &mut Noted,
     ) -> Result<EventsResult, IpcError> {
-        let reach = self.reach(&args.context, "list", "events", noted).await?;
+        let reach = self.reach(&args.context, noted).await?;
         let limit = limit(args.limit, MOST)?;
         let (scope, selector, narrow_with) = match (&args.kind, &args.name, &args.namespace) {
             (Some(kind), Some(name), namespace) => {
@@ -767,11 +767,7 @@ impl Agent {
     }
 
     async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<OpenResult, IpcError> {
-        let verb = match args.view {
-            OpenView::List => "list",
-            OpenView::Object | OpenView::Logs => "get",
-        };
-        let reach = self.reach(&args.context, verb, &args.kind, noted).await?;
+        let reach = self.reach(&args.context, noted).await?;
         if args.namespaces.len() > NAMESPACES {
             return Err(invalid(format!(
                 "give at most {NAMESPACES} namespaces, or none for every namespace"
@@ -788,16 +784,8 @@ impl Agent {
             .await?
             .resource;
         let opening = opening(args, &resource)?;
-        let reads = opening::reads(&opening)?;
-        if let Some(outside) = reads.iter().find(|read| !reach.grant.covers(read)) {
-            let access = self.core.policy.access(&args.context);
-            return Err(no_grant(
-                &args.context,
-                &access,
-                outside.class,
-                &outside.verb,
-                &outside.target(),
-            ));
+        for read in opening::reads(&opening)? {
+            self.weigh(&reach.clients, &read)?;
         }
         let label = noted
             .label
@@ -816,7 +804,7 @@ impl Agent {
     }
 
     async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<LogsResult, IpcError> {
-        let reach = self.reach(&args.context, "get", "pods/log", noted).await?;
+        let reach = self.reach(&args.context, noted).await?;
         filter(args.filter.as_deref())?;
         let limit = limit(args.limit, MAX_LIMIT as u32)?;
         let since = match (args.since_seconds, &args.since_time) {
@@ -896,7 +884,7 @@ impl Agent {
         args: &SchemaArgs,
         noted: &mut Noted,
     ) -> Result<SchemaResult, IpcError> {
-        let reach = self.reach(&args.context, "get", &args.kind, noted).await?;
+        let reach = self.reach(&args.context, noted).await?;
         let served = kinds::resolve(&self.core, &reach.clients, &args.kind).await?;
         let resource = &served.resource;
         if releases::are(resource) {
@@ -946,9 +934,7 @@ impl Agent {
         if args.checks.len() > CHECKS {
             return Err(invalid(format!("ask at most {CHECKS} checks in one call")));
         }
-        let reach = self
-            .reach(&args.context, "create", "selfsubjectaccessreviews", noted)
-            .await?;
+        let reach = self.reach(&args.context, noted).await?;
         let served = kinds::served(&self.core, &reach.clients).await?;
         let mut asked = Vec::with_capacity(args.checks.len());
         for check in &args.checks {
@@ -1034,28 +1020,30 @@ impl Agent {
         Ok((id, client))
     }
 
-    /// `context` with this client's grant on it and its clients, which
-    /// reach the cluster the grant was given on; else the policy's refusal,
-    /// sent before anything else, naming what the call would `verb` of
-    /// `target`, which asks the person for a grant; `context.not-listed`
-    /// for a context the catalog does not list.
-    async fn reach(
-        &self,
-        context: &str,
-        verb: &str,
-        target: &str,
-        noted: &mut Noted,
-    ) -> Result<Reach, IpcError> {
+    /// `context` with this client's grant on it and its clients, whose gate
+    /// lets through what every grant on the cluster they reach reads, the
+    /// API's discovery; else the gate's refusal, before anything is sent,
+    /// which asks the person for a grant; `context.not-listed` for a context
+    /// the catalog does not list.
+    async fn reach(&self, context: &str, noted: &mut Noted) -> Result<Reach, IpcError> {
         let (id, client) = self.connected(noted)?;
         self.core.listed(context).await?;
         let access = self.core.policy.access(context);
         noted.mode = Some(access.mode);
-        let no_grant = |reached| {
+        let asked = |refused: Box<Blocked>, reached| {
             self.core.agents.asked(id, client.label(), context, reached);
-            no_grant(context, &access, RequestClass::Read, verb, target)
+            IpcError::from(*refused)
         };
+        let discovery = opening::read_of("/api")?;
+        // No clients are built on a context the client holds no grant on, so
+        // one whose clients cannot be built, as its plugin is not trusted,
+        // still asks for a grant: the gate of no clients knows no cluster.
         let Some(grant) = client.contexts().get(context).cloned() else {
-            return Err(no_grant(None));
+            let gate = self.core.policy.gate(context, Actor::Mcp(id));
+            let refused = gate
+                .weigh(&discovery)
+                .expect_err("a gate that knows no cluster lets no read of an MCP client through");
+            return Err(asked(refused, None));
         };
         let clients = self
             .core
@@ -1065,9 +1053,8 @@ impl Agent {
             .actor(Actor::Mcp(id));
         let cluster = clients.cluster().digest();
         noted.cluster = Some(cluster);
-        if grant.cluster() != cluster {
-            return Err(no_grant(Some(cluster)));
-        }
+        let weighed = clients.gate().weigh(&discovery);
+        weighed.map_err(|refused| asked(refused, Some(cluster)))?;
         Ok(Reach {
             header: Header {
                 context: context.to_owned(),
@@ -1098,23 +1085,28 @@ impl Agent {
         Ok(Cow::Owned(reach.clients.masked(steward, &read)))
     }
 
-    /// The read of `path`, refused as the gate would refuse it where this
-    /// client's grant does not cover it, but before anything is sent.
+    /// The read of `path`, refused as the gate would refuse it, but before
+    /// anything is sent.
     fn covered(&self, reach: &Reach, path: &str) -> Result<Attributes, IpcError> {
         let read = opening::read_of(path)?;
-        if !reach.grant.covers(&read) {
-            let context = &reach.header.context;
-            let access = self.core.policy.access(context);
-            let target = read.target();
-            return Err(no_grant(
-                context,
-                &access,
-                RequestClass::Read,
-                &read.verb,
-                &target,
-            ));
-        }
+        self.weigh(&reach.clients, &read)?;
         Ok(read)
+    }
+
+    /// Refuses `read` as the gate of `clients`, this client's own, would,
+    /// with no audit line: a read of Secrets as the clients that
+    /// [`Agent::clients_for`] gives for it would.
+    fn weigh(&self, clients: &Clients, read: &Attributes) -> Result<(), IpcError> {
+        let masked;
+        let gate = if read.class == RequestClass::SecretRead {
+            masked = self.core.bus.steward().masked(clients.gate(), read);
+            &masked
+        } else {
+            clients.gate()
+        };
+        gate.weigh(read)
+            .map(drop)
+            .map_err(|refused| IpcError::from(*refused))
     }
 
     /// The path of `resource` in `scope` and the clients that list it in

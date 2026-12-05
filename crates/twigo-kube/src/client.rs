@@ -460,6 +460,11 @@ impl Clients {
         &self.cluster
     }
 
+    /// What decides each of their requests.
+    pub fn gate(&self) -> &Gate {
+        &self.gate
+    }
+
     /// The context's connection they were built for (`Gate::connection`).
     pub fn connection(&self) -> Option<twigo_policy::Connection> {
         self.gate.connection()

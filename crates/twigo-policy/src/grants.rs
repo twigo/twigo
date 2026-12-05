@@ -149,7 +149,7 @@ impl Grant {
     /// all, but for discovery, the server's version, its OpenAPI and the
     /// reviews of the person's own access, which every grant reads; a pod's
     /// logs only where it says so.
-    pub fn covers(&self, attributes: &Attributes) -> bool {
+    fn covers(&self, attributes: &Attributes) -> bool {
         let reads_logs = attributes.subresource.as_deref() == Some("log");
         let scoped = match (&attributes.namespace, &attributes.resource) {
             (None, Some(_)) if reviews_own_access(&attributes.path) => true,
