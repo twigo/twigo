@@ -3503,3 +3503,62 @@ async fn an_agent_s_work_runs_one_job_of_a_client_and_two_of_all_at_once_a_cance
         "one job of a client, two of all"
     );
 }
+
+#[tokio::test]
+async fn a_describe_says_the_release_helm_2_kept_in_a_config_map_masked_at_its_size() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    let release = STANDARD.encode("a release, gzipped as Helm 2 keeps it");
+    cluster.fake.put(
+        "",
+        "configmaps",
+        Some("a"),
+        json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {
+                "name": "web.v1",
+                "namespace": "a",
+                "uid": "web.v1-uid",
+                "labels": {"NAME": "web", "OWNER": "TILLER", "STATUS": "DEPLOYED", "VERSION": "1"},
+            },
+            "data": {"release": release},
+        }),
+    );
+
+    let described = core
+        .agent(mine, 1)
+        .describe(describe("configmaps", Some("a"), "web.v1"))
+        .await
+        .unwrap();
+    let blocks: Vec<&Value> = described.overview["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|section| section["blocks"].as_array().unwrap())
+        .filter(|block| block["type"] == "data")
+        .collect();
+    assert_eq!(
+        blocks,
+        [&json!({
+            "type": "data",
+            "entries": [{"key": "release", "bytes": release.len(), "binary": false}],
+            "readable": false,
+        })]
+    );
+    let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
+    let masked: Vec<Value> = audit
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["event"] == "mcp" && line["client"] == json!(mine))
+        .map(|line| line["masked"].clone())
+        .collect();
+    assert_eq!(masked, [json!(1)]);
+}

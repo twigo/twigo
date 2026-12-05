@@ -201,6 +201,15 @@ pub fn holds_helm_release(object: &Value) -> bool {
     config_map(object) && object["metadata"]["labels"]["owner"] == "helm"
 }
 
+/// The size of the release that [`mask_for_agent`] masked in a ConfigMap of
+/// Helm 2's, as its mask says it; none for any other object.
+pub fn masked_release(object: &Value) -> Option<u64> {
+    if !holds_tiller_release(object) {
+        return None;
+    }
+    object["data"]["release"].as_str().and_then(masked_size)
+}
+
 /// Whether `object` is a ConfigMap that Helm 2's Tiller keeps a release in,
 /// labelled `OWNER: TILLER`, whose `release` holds the release, its values and
 /// manifest among it, gzipped and in base64
@@ -414,9 +423,15 @@ fn contents(secret: &Value) -> impl Iterator<Item = (Field, &Value)> {
 /// Whether `text` reads as what [`for_view`] puts in place of a Secret's
 /// value, as a mask left where a value should be.
 pub fn is_mask(text: &str) -> bool {
+    masked_size(text).is_some()
+}
+
+/// The size a mask says of what it replaced.
+fn masked_size(text: &str) -> Option<u64> {
     text.strip_prefix('<')
         .and_then(|rest| rest.strip_suffix(" bytes>"))
-        .is_some_and(|size| !size.is_empty() && size.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter(|size| !size.is_empty() && size.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|size| size.parse().ok())
 }
 
 /// How many masks `value` holds at any depth, as an answer to an MCP client

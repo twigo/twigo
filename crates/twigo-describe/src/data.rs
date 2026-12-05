@@ -11,13 +11,17 @@ use crate::{Described, Input, text};
 
 pub(crate) fn config_map(input: &Input<'_>) -> Described {
     let object = input.object;
+    let masked = twigo_redact::masked_release(object);
     let mut entries: Vec<DataEntry> = object["data"]
         .as_object()
         .into_iter()
         .flatten()
         .map(|(key, value)| DataEntry {
             key: key.clone(),
-            bytes: value.as_str().map_or(0, str::len) as u64,
+            bytes: match masked {
+                Some(size) if key == "release" => size,
+                _ => value.as_str().map_or(0, str::len) as u64,
+            },
             binary: false,
         })
         .collect();
@@ -37,7 +41,7 @@ pub(crate) fn config_map(input: &Input<'_>) -> Described {
     let keys = entries.len();
     blocks.push(Block::Data {
         entries,
-        readable: !twigo_redact::holds_helm_release(object),
+        readable: masked.is_none() && !twigo_redact::holds_helm_release(object),
     });
     Described {
         sections: vec![keys_section(keys, blocks)],

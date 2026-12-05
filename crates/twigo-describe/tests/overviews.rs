@@ -187,6 +187,36 @@ fn a_config_map_that_holds_a_helm_release_offers_none_of_its_values_to_read() {
 }
 
 #[test]
+fn a_config_map_helm_2_kept_a_release_in_shows_it_as_stored_and_to_an_agent_masked_at_its_size() {
+    let mut object = recorded()["configmap"].object.clone();
+    object["metadata"]["labels"]["OWNER"] = Value::from("TILLER");
+    object["data"] = serde_json::json!({"release": "H4sIAAAAAAAA"});
+    object.as_object_mut().unwrap().remove("binaryData");
+    let data = |object: &Value| {
+        let overview = describe(Input {
+            object,
+            printed: &[],
+            events: &EventList::default(),
+            facts: &[],
+        });
+        let Block::Data { entries, readable } = &overview.sections[0].blocks[0] else {
+            panic!("the data block");
+        };
+        let sizes: Vec<(String, u64)> = entries
+            .iter()
+            .map(|entry| (entry.key.clone(), entry.bytes))
+            .collect();
+        (sizes, *readable, withheld(&overview))
+    };
+    let release = || vec![("release".to_owned(), 12)];
+    assert_eq!(data(&object), (release(), true, 0));
+    assert_eq!(
+        data(&twigo_redact::for_agent(object.clone())),
+        (release(), false, 1)
+    );
+}
+
+#[test]
 fn a_pod_names_its_controller_and_its_events() {
     let described = described();
     let pod = &described["pod"];
