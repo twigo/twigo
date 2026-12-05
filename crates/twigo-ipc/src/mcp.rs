@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use crate::{Environment, Level, LevelFilter, Mode, Namespaces, ObjectEvent};
+use crate::{
+    ApplyConflict, ApplyStrategy, DraftId, Environment, Level, LevelFilter, Mode, Namespaces,
+    ObjectEvent,
+};
 
 /// How many rows, events or log entries a read returns when its `limit` is
 /// not given.
@@ -43,6 +46,16 @@ pub const FILTER: usize = 128;
 pub const SELECTOR: usize = 512;
 /// The most requirements of `open_in_twigo`'s label selector.
 pub const REQUIREMENTS: usize = 20;
+/// The most operations of a `diff`'s patch.
+pub const OPERATIONS: usize = 100;
+/// The most bytes of a `diff`'s manifest, or of an operation's value, as
+/// JSON.
+pub const VALUE: usize = 256 << 10;
+/// How deep the arrays and objects of a `diff`'s manifest, or of an
+/// operation's value, nest at most: deeper than a Kubernetes object needs,
+/// a CRD's schema among them, and half the 128 that serde_json reads, so
+/// that a value this deep set in an object as deep still reads back.
+pub const NESTING: usize = 64;
 
 /// What every result but `contexts` starts with: the context it read, and
 /// what Twigo knows of it.
@@ -523,7 +536,8 @@ pub struct OpenArgs {
     pub view: OpenView,
     /// The kind, as `list` takes it; `releases.helm.sh` opens a Helm release,
     /// or the releases' table.
-    pub kind: String,
+    #[serde(default)]
+    pub kind: Option<String>,
     /// The object's namespace; none for a kind that lives in no namespace.
     #[serde(default)]
     pub namespace: Option<String>,
@@ -549,6 +563,9 @@ pub struct OpenArgs {
     /// A table's rows that are healthy, that warn or that fail.
     #[serde(default)]
     pub health: Option<Health>,
+    /// The draft's id, as `diff` answered it.
+    #[serde(default)]
+    pub draft: Option<DraftId>,
 }
 
 /// What Twigo's window shows.
@@ -562,6 +579,8 @@ pub enum OpenView {
     List,
     /// The logs of a pod, or of a workload's pods: `namespace` and `name`.
     Logs,
+    /// A draft `diff` kept: `draft`.
+    Draft,
 }
 
 /// Which rows of a table are kept.
@@ -580,4 +599,137 @@ pub struct OpenResult {
     pub opened: bool,
     /// What happened, in words.
     pub message: String,
+}
+
+/// The arguments of `diff`.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffArgs {
+    /// The context, by its name in `contexts`.
+    pub context: String,
+    pub action: DiffAction,
+    /// For `create`: the whole object, with its namespace, at most 256 KiB as
+    /// JSON.
+    #[serde(default)]
+    pub manifest: Option<Map<String, Value>>,
+    /// For `update`: the kind, as `list` takes it.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// For `update`: the object's namespace; none for a kind that lives in
+    /// no namespace.
+    #[serde(default)]
+    pub namespace: Option<String>,
+    /// For `update`: the object's name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// For `update`: JSON Patch operations (RFC 6902) on the object as `get`
+    /// shows it.
+    #[serde(default)]
+    #[schemars(length(max = OPERATIONS))]
+    pub patch: Vec<PatchOperation>,
+}
+
+/// Whether a `diff` makes an object or changes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffAction {
+    Create,
+    Update,
+}
+
+/// One JSON Patch operation (RFC 6902).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchOperation {
+    pub op: PatchOp,
+    /// A JSON Pointer (RFC 6901): `/spec/replicas`.
+    #[schemars(length(max = FIELD))]
+    pub path: String,
+    /// For `move` and `copy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = FIELD))]
+    pub from: Option<String>,
+    /// For `add`, `replace` and `test`, at most 256 KiB as JSON.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<Value>,
+}
+
+/// A value that is there, `null` too, as `Some`: an operation may add or
+/// test a `null`.
+fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PatchOp {
+    Add,
+    Remove,
+    Replace,
+    Move,
+    Copy,
+    Test,
+}
+
+/// What a `diff` found, which changed nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffResult {
+    pub header: Header,
+    pub outcome: DiffOutcome,
+}
+
+/// What the server's dry run of a change answered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DiffOutcome {
+    /// The server would take it: kept as `draft` for the person to see and
+    /// apply in Twigo.
+    Changed {
+        action: DiffAction,
+        /// JSON Patch operations from the object as it is, `{}` for one that
+        /// does not exist, to the object as the server would make it, both as
+        /// `get` shows them: the server's defaults among them.
+        changes: Vec<PatchOperation>,
+        /// What Twigo leaves out of a change: `status`, the server's
+        /// metadata.
+        ignored: Vec<String>,
+        strategy: ApplyStrategy,
+        /// How many warnings the server sent, which the person reads in
+        /// Twigo.
+        warnings: u32,
+        draft: DraftId,
+    },
+    /// Other field managers own fields it sets: kept as `draft`, as only the
+    /// person takes those fields or gives up the change to them.
+    Conflicts {
+        conflicts: Vec<ApplyConflict>,
+        draft: DraftId,
+    },
+    /// It changes nothing, and nothing is kept.
+    Unchanged { ignored: Vec<String> },
+    /// The server refused fields of it, and nothing is kept.
+    Invalid { causes: Vec<InvalidField> },
+    /// It changes fields that cannot change once set, and nothing is kept.
+    Immutable { paths: Vec<String> },
+}
+
+/// A field the server refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvalidField {
+    /// As the server names it: `spec.template.spec.containers[0].imagePullPolicy`.
+    pub path: String,
+    /// Why, as the server's cause type names it: `FieldValueInvalid`,
+    /// `FieldValueRequired`, `FieldValueNotSupported`…
+    #[serde(rename = "type")]
+    pub cause: String,
 }

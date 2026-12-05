@@ -1,9 +1,11 @@
 use schemars::{JsonSchema, schema_for};
+use serde_json::json;
+use twigo_ipc::DraftId;
 use twigo_ipc::mcp::{
     AccessArgs, AccessResult, CHECKS, ContextsArgs, ContextsResult, DEPTH, DescribeArgs,
-    DescribeResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs, GetResult, ListArgs,
-    ListResult, LogsArgs, LogsResult, NAMESPACES, OpenArgs, OpenResult, REQUIREMENTS, SELECTOR,
-    SchemaArgs, SchemaResult,
+    DescribeResult, DiffArgs, DiffResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs,
+    GetResult, ListArgs, ListResult, LogsArgs, LogsResult, NAMESPACES, OPERATIONS, OpenArgs,
+    OpenResult, PatchOperation, REQUIREMENTS, SELECTOR, SchemaArgs, SchemaResult,
 };
 
 fn root<T: JsonSchema>() -> (String, serde_json::Value) {
@@ -32,6 +34,8 @@ fn each_tool_s_arguments_and_result_are_an_object_at_the_root() {
         root::<AccessResult>(),
         root::<OpenArgs>(),
         root::<OpenResult>(),
+        root::<DiffArgs>(),
+        root::<DiffResult>(),
     ];
     for (name, schema) in roots {
         assert_eq!(schema["type"], "object", "{name}");
@@ -62,6 +66,16 @@ fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
     let get = serde_json::to_value(schema_for!(GetArgs)).unwrap();
     let logs = serde_json::to_value(schema_for!(LogsArgs)).unwrap();
     let open = serde_json::to_value(schema_for!(OpenArgs)).unwrap();
+    let diff = serde_json::to_value(schema_for!(DiffArgs)).unwrap();
+    let operation = &diff["$defs"]["PatchOperation"]["properties"];
+    assert_eq!(
+        (
+            &diff["properties"]["patch"]["maxItems"],
+            &operation["path"]["maxLength"],
+            &operation["from"]["maxLength"],
+        ),
+        (&OPERATIONS.into(), &FIELD.into(), &FIELD.into())
+    );
     let fields = &get["properties"]["fields"];
     assert_eq!(
         (
@@ -114,4 +128,33 @@ fn a_read_of_logs_keeps_1_to_1000_entries() {
         (&1.into(), &1000.into()),
         "{limit}"
     );
+}
+
+#[test]
+fn an_operation_tells_a_value_of_null_from_none() {
+    let read = |operation| serde_json::from_value::<PatchOperation>(operation).unwrap();
+    let null = read(json!({"op": "add", "path": "/a", "value": null}));
+    let none = read(json!({"op": "remove", "path": "/a"}));
+    assert_eq!((null.value, none.value), (Some(json!(null)), None));
+}
+
+#[test]
+fn a_draft_s_id_is_32_lowercase_hexadecimal_digits() {
+    let id: DraftId = "0123456789abcdef0123456789abcdef".parse().unwrap();
+    assert_eq!(
+        serde_json::to_value(id).unwrap(),
+        json!("0123456789abcdef0123456789abcdef")
+    );
+    for wrong in [
+        "0123456789ABCDEF0123456789ABCDEF",
+        "0123456789abcdef0123456789abcde",
+        "0123456789abcdef0123456789abcdefa",
+        "0123456789abcdef0123456789abcdeg",
+    ] {
+        assert!(wrong.parse::<DraftId>().is_err(), "{wrong}");
+        assert!(
+            serde_json::from_value::<DraftId>(json!(wrong)).is_err(),
+            "{wrong}"
+        );
+    }
 }

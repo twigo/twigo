@@ -537,7 +537,7 @@ fn open_pod() -> OpenArgs {
     OpenArgs {
         context: "kind-a".to_owned(),
         view: OpenView::Object,
-        kind: "pods".to_owned(),
+        kind: Some("pods".to_owned()),
         namespace: Some("a".to_owned()),
         name: Some("p".to_owned()),
         revision: None,
@@ -545,6 +545,7 @@ fn open_pod() -> OpenArgs {
         text: None,
         label_selector: None,
         health: None,
+        draft: None,
     }
 }
 
@@ -800,7 +801,7 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     }
     let nodes_in_a = OpenArgs {
         view: OpenView::List,
-        kind: "nodes".to_owned(),
+        kind: Some("nodes".to_owned()),
         namespace: None,
         name: None,
         namespaces: ["a".to_owned()].into(),

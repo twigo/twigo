@@ -276,6 +276,8 @@ export function openedUri(space: string, opening: Opening): string {
       return helmUri({ space, ...opening });
     case "helm-list":
       return listUri({ space, gvr: HELM_RELEASES, ...opening });
+    case "draft":
+      throw new Error("a draft has no editor yet");
   }
 }
 

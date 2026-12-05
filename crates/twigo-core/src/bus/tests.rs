@@ -1505,6 +1505,7 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
                 }),
                 force: false,
                 drop: Vec::new(),
+                draft: None,
             },
         )
         .await;
@@ -1566,6 +1567,7 @@ fn manifest(space: &str, api_version: &str, kind: &str) -> twigo_ipc::ApplyReque
         }),
         force: false,
         drop: Vec::new(),
+        draft: None,
     }
 }
 

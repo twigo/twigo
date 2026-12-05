@@ -2,14 +2,17 @@
 //! 6.6): what the window lists and changes, the snippets that connect an
 //! agent to Twigo, and what a page hears of the agents.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::fmt;
+use std::str::FromStr;
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::mcp::Health;
-use crate::{Gvr, Space};
+use crate::mcp::{DiffAction, Health};
+use crate::{Gvr, OpenedEdit, Space};
 
 /// The namespaces a grant reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
@@ -146,6 +149,154 @@ pub enum AgentEvent {
         opening: Opening,
         label: String,
     },
+    /// An agent's `diff` kept `draft` for the person, in place of the draft
+    /// it kept before of the same object, which ended first.
+    Drafted { draft: Draft },
+    /// The draft `id` ended: the person applied or dismissed it, its client
+    /// made another of the same object or more than it keeps, or the client
+    /// was forgotten, its grant on the context withdrawn, or the context
+    /// reaches another cluster than the draft was made on.
+    DraftEnded { id: DraftId },
+}
+
+/// A change an agent proposed with `diff`, which the server's dry run took
+/// and Twigo keeps in memory for the person to see and apply as their own
+/// edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Draft {
+    pub id: DraftId,
+    pub client: String,
+    /// What the person named the client.
+    pub label: String,
+    pub context: String,
+    pub action: DiffAction,
+    pub gvr: Gvr,
+    /// None for a kind that lives in no namespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub namespace: Option<String>,
+    pub name: String,
+    /// When the agent made it, in milliseconds since the epoch.
+    pub at: i64,
+}
+
+/// A draft, by 128 random bits as 32 lowercase hexadecimal digits, which
+/// names nothing else.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, TS)]
+#[ts(type = "string")]
+pub struct DraftId([u8; 16]);
+
+impl DraftId {
+    /// The draft of these random bits.
+    pub fn new(bits: [u8; 16]) -> Self {
+        Self(bits)
+    }
+}
+
+impl fmt::Display for DraftId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+impl fmt::Debug for DraftId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "DraftId({self})")
+    }
+}
+
+/// Text that is not 32 lowercase hexadecimal digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotDraftId;
+
+impl fmt::Display for NotDraftId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not 32 lowercase hexadecimal digits")
+    }
+}
+
+impl FromStr for DraftId {
+    type Err = NotDraftId;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let digits = text.as_bytes();
+        if digits.len() != 32 {
+            return Err(NotDraftId);
+        }
+        let mut bits = [0; 16];
+        for (byte, [high, low]) in bits.iter_mut().zip(digits.as_chunks::<2>().0) {
+            let (Some(high), Some(low)) = (nibble(*high), nibble(*low)) else {
+                return Err(NotDraftId);
+            };
+            *byte = high << 4 | low;
+        }
+        Ok(Self(bits))
+    }
+}
+
+fn nibble(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        _ => None,
+    }
+}
+
+impl Serialize for DraftId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for DraftId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(|_| {
+            serde::de::Error::custom("a draft's id is 32 lowercase hexadecimal digits")
+        })
+    }
+}
+
+impl JsonSchema for DraftId {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "DraftId".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({"type": "string"})
+    }
+}
+
+/// What `draft_open` opens of a draft for the page that asked: the edit
+/// the person applies as their own, of the object as the agent read it, or
+/// none for a new object.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftOpened {
+    pub space: String,
+    pub opened: Option<OpenedEdit>,
+    /// The object as the agent's change leaves it.
+    #[ts(type = "unknown")]
+    pub edited: serde_json::Value,
+    /// What the person named the agent's client.
+    pub label: String,
+}
+
+/// Opens a draft in the page that asks (`draft_open`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct OpenDraft {
+    pub id: DraftId,
+}
+
+/// Ends a draft the person put away (`draft_dismiss`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DismissDraft {
+    pub id: DraftId,
 }
 
 /// What an agent opens in Twigo's window: the kind of editor and its fields,
@@ -184,6 +335,8 @@ pub enum Opening {
     },
     /// The Helm releases, as a table.
     HelmList(ListFilters),
+    /// A draft an agent's `diff` kept, which the page opens by `draft_open`.
+    Draft { id: DraftId },
 }
 
 /// What a table shows.

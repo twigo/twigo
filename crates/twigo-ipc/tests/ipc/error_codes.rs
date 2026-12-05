@@ -243,6 +243,12 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (McpNotRunning, "mcp.not-running", Unavailable),
     (KindUnknown, "kind.unknown", NotFound),
     (KindAmbiguous, "kind.ambiguous", InvalidInput),
+    (DraftGone, "draft.gone", NotFound),
+    (DraftSecret, "draft.secret", Permissions),
+    (DraftMasked, "draft.masked", Permissions),
+    (DraftTestFailed, "draft.test-failed", Conflict),
+    (DraftInvalidPatch, "draft.invalid-patch", InvalidInput),
+    (DraftForbidden, "draft.forbidden", Forbidden),
 ];
 
 #[test]

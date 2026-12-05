@@ -670,6 +670,7 @@ pub(crate) async fn preview(
         edited,
         force,
         drop: dropped,
+        draft: _,
     } = request;
     let context = core.context(&space)?;
     let object = previewed(&context, opened.as_ref(), &edited);

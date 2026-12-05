@@ -245,6 +245,9 @@ export class Agents {
       case "open":
         this.#opened(event);
         break;
+      case "drafted":
+      case "draftEnded":
+        break;
     }
   }
 

@@ -268,7 +268,7 @@ impl Agent {
     /// it nothing it may not read. An [`OpenResult`]'s JSON.
     pub async fn open(&self, args: OpenArgs) -> Result<Value, IpcError> {
         let targets = [target(
-            Some(&args.kind),
+            args.kind.as_deref(),
             args.namespace.as_deref(),
             args.name.as_deref(),
         )];
@@ -783,6 +783,16 @@ impl Agent {
 
     async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<OpenResult, IpcError> {
         let reach = self.reach(&args.context, noted).await?;
+        if args.view == OpenView::Draft {
+            return Err(IpcError::new(
+                ErrorCode::DraftGone,
+                "this agent has no such draft: `diff` keeps one",
+            ));
+        }
+        let kind = args
+            .kind
+            .as_deref()
+            .ok_or_else(|| invalid("this view needs `kind`"))?;
         if args.namespaces.len() > NAMESPACES {
             return Err(invalid(format!(
                 "give at most {NAMESPACES} namespaces, or none for every namespace"
@@ -795,7 +805,7 @@ impl Agent {
             ));
         }
         selector(args.label_selector.as_deref())?;
-        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
+        let resource = kinds::resolve(&self.core, &reach.clients, kind)
             .await?
             .resource;
         let opening = opening(args, &resource)?;
@@ -1450,6 +1460,7 @@ fn opening(args: &OpenArgs, resource: &twigo_kinds::Resource) -> Result<Opening,
         },
         (OpenView::List, true) => Opening::HelmList(filters()),
         (OpenView::Logs, true) => return Err(invalid("a Helm release has no logs")),
+        (OpenView::Draft, _) => unreachable!("a draft opens by its id"),
     })
 }
 
