@@ -22,7 +22,7 @@ pub mod manifest;
 mod scrub;
 pub mod values;
 
-pub use credentials::mask_credentials;
+pub use credentials::{mask_credentials, mask_header};
 pub use held::{Held, Size};
 pub use scrub::{HIDDEN, revealed_text, scrub, scrubbed, scrubbed_text, secret_values};
 

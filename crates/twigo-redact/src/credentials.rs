@@ -6,11 +6,20 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde_json::{Map, Value};
 
 use super::mask;
 
+/// The headers whose value is a credential, as Headlamp's AI assistant masks
+/// them: ai-assistant-0.5.0-alpha, `redactSecrets.ts` L86-L100.
+macro_rules! headers {
+    () => {
+        "authorization|x-api-key|x-auth-token"
+    };
+}
+
 /// The formats, each with one group, the part it masks.
-const FORMATS: [&str; 14] = [
+const FORMATS: [&str; 19] = [
     // A PEM block, to its footer or, cut short, to the text's end: Headlamp's
     // `redactPemBlocks`, ai-assistant-0.5.0-alpha, `redactSecrets.ts` L220-L246.
     r"(-----BEGIN [A-Z0-9 ]{1,64}-----(?s:.*?)(?:-----END [A-Z0-9 ]{1,64}-----|\z))",
@@ -35,10 +44,38 @@ const FORMATS: [&str; 14] = [
     r"(?-u:\b)(sk-(?:(?:proj|svcacct|admin)-)?[0-9A-Za-z_-]{20,}T3BlbkFJ[0-9A-Za-z_-]{20,})",
     // gitleaks `anthropic-api-key` and `anthropic-admin-api-key`.
     r"(?-u:\b)(sk-ant-(?:api|admin)[0-9]{2}-[0-9A-Za-z_-]{20,})",
-    // The value of an `Authorization`, `X-Api-Key` or `X-Auth-Token` header,
-    // quoted as JSON or on a line of its own: Headlamp, L86-L100, within the line.
-    r#""(?i:authorization|x-api-key|x-auth-token)"[ \t]*:[ \t]*"([^"\r\n]+)""#,
-    r"(?-u:\b)(?i:authorization|x-api-key|x-auth-token)[ \t]*:[ \t]*([^\r\n]+)",
+    // The value of one of the `headers!`: its JSON string, alone or first in a
+    // list as Go's `http.Header` marshals it, or as an object's `value` beside
+    // its `name`, as a probe's `httpHeaders` hold it; the same escaped inside
+    // a JSON string; in a Python dict's repr; and after `:` or `=` within the
+    // line, inside its quotes or to the line's end.
+    concat!(
+        r#""(?i:"#,
+        headers!(),
+        r#")"\s*:\s*(?:\[\s*)?"([^"\r\n]+)""#
+    ),
+    concat!(
+        r#""name"\s*:\s*"(?i:"#,
+        headers!(),
+        r#")"\s*,\s*"value"\s*:\s*"([^"\r\n]+)""#
+    ),
+    concat!(
+        r#"\\"(?i:"#,
+        headers!(),
+        r#")\\"[ \t]*:[ \t]*(?:\[[ \t]*)?\\"((?:[^"\\\r\n]|\\[^"\r\n])+)\\""#
+    ),
+    concat!(r"'(?i:", headers!(), r")'\s*:\s*(?:\[\s*)?'([^'\r\n]+)'"),
+    concat!(
+        r"(?-u:\b)(?i:",
+        headers!(),
+        r#")[ \t]*[:=][ \t]*"([^"\r\n]+)""#
+    ),
+    concat!(
+        r"(?-u:\b)(?i:",
+        headers!(),
+        r")[ \t]*[:=][ \t]*'([^'\r\n]+)'"
+    ),
+    concat!(r"(?-u:\b)(?i:", headers!(), r")[ \t]*[:=][ \t]*([^\r\n]+)"),
     // A URL's `user:password`, RFC 3986 section 3.2.1, the user perhaps empty,
     // to the last `@` before the authority ends at `/`, `?` or `#` (section
     // 3.2), as Go's `parseAuthority` takes it, go1.25.5 `net/url/url.go` L593.
@@ -70,6 +107,28 @@ pub fn mask_credentials(text: &mut String) -> usize {
         *text = masked;
     }
     found
+}
+
+/// Masks as its size the string `value` of `object` where its `name` is one
+/// of the `headers!` in any case, as a probe's `httpHeaders` hold a header
+/// (`HTTPHeader`, kubernetes v1.37.2 `staging/src/k8s.io/api/core/v1/types.go`
+/// L2810-L2816), and says how many it masked.
+pub fn mask_header(object: &mut Map<String, Value>) -> usize {
+    let named = object
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|name| {
+            headers!()
+                .split('|')
+                .any(|header| name.eq_ignore_ascii_case(header))
+        });
+    match object.get_mut("value") {
+        Some(Value::String(value)) if named => {
+            *value = mask(value.len() as u64);
+            1
+        }
+        _ => 0,
+    }
 }
 
 #[cfg(test)]
@@ -172,6 +231,76 @@ mod tests {
     }
 
     #[test]
+    fn a_header_s_value_is_masked_in_each_shape_a_log_writes_it() {
+        for (text, expected) in [
+            (
+                r#"{"Authorization":["Bearer t0k"],"Accept":["*/*"]}"#,
+                r#"{"Authorization":["<10 bytes>"],"Accept":["*/*"]}"#,
+            ),
+            (
+                "\"x-api-key\": [\n    \"k3y\"\n  ]",
+                "\"x-api-key\": [\n    \"<3 bytes>\"\n  ]",
+            ),
+            (
+                r#"{"name":"Authorization","value":"Bearer t0k"},{"name":"Accept"}"#,
+                r#"{"name":"Authorization","value":"<10 bytes>"},{"name":"Accept"}"#,
+            ),
+            (
+                r#"msg="{\"Authorization\":\"Bearer t0k\",\"Accept\":\"*/*\"}""#,
+                r#"msg="{\"Authorization\":\"<10 bytes>\",\"Accept\":\"*/*\"}""#,
+            ),
+            (
+                r#"{\"X-Auth-Token\":[\"t0k\\nen\"]}"#,
+                r#"{\"X-Auth-Token\":[\"<8 bytes>\"]}"#,
+            ),
+            (
+                "{'Authorization': 'Bearer t0k', 'Accept': '*/*'}",
+                "{'Authorization': '<10 bytes>', 'Accept': '*/*'}",
+            ),
+            (
+                r#"level=info authorization="Bearer t0k" path=/x"#,
+                r#"level=info authorization="<10 bytes>" path=/x"#,
+            ),
+            (
+                "requests: Authorization='Bearer t0k' sent",
+                "requests: Authorization='<10 bytes>' sent",
+            ),
+            (
+                "GET /x?x-api-key=k3y&page=2\nok",
+                "GET /x?x-api-key=<10 bytes>\nok",
+            ),
+            (
+                "map[Accept:[*/*] Authorization:[Bearer t0k]]",
+                "map[Accept:[*/*] Authorization:<13 bytes>",
+            ),
+        ] {
+            assert_eq!(masked(text), (expected.to_owned(), 1), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_header_s_value_beside_its_name_is_masked_and_no_other_value() {
+        let object = |name: &str, value: Value| {
+            let Value::Object(object) = serde_json::json!({"name": name, "value": value}) else {
+                unreachable!();
+            };
+            object
+        };
+        let mut probe = object("authorization", Value::from("Bearer t0k"));
+        assert_eq!(mask_header(&mut probe), 1);
+        assert_eq!(probe["value"], "<10 bytes>");
+        for mut other in [
+            object("Accept", Value::from("*/*")),
+            object("X-Api-Key", Value::from(1)),
+            object("authorization-mode", Value::from("Webhook")),
+        ] {
+            let before = other.clone();
+            assert_eq!(mask_header(&mut other), 0);
+            assert_eq!(other, before);
+        }
+    }
+
+    #[test]
     fn what_kubernetes_writes_without_a_credential_stays() {
         for text in [
             "sk-learn-worker-7d9f8c6b5-x2k4p",
@@ -179,6 +308,8 @@ mod tests {
             "registry.k8s.io/pause@sha256:7031c1b283388d2c2e09b57badb803c05ebed362dc88d84b480cc47f72a21097",
             "c0a8f1e2-5b3d-4e6f-9a7b-1c2d3e4f5a6b",
             "authorization:\n  mode: Webhook\n  webhook:\n    cacheTTL: 0s",
+            r#"{"authorization":{"mode":"Webhook"},"apiGroups":["authorization.k8s.io"]}"#,
+            r#"{"name":"authorization","verbs":["get"]}"#,
             "--authorization-mode=Node,RBAC",
             "ssh://git@github.com/twigo/twigo.git",
             "http://10.96.0.1:443/api",

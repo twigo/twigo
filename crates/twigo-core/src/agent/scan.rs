@@ -1,5 +1,6 @@
 //! Every text of an answer to an agent, which the cap's reads scan for
-//! credentials (`twigo_redact::mask_credentials`) before they cut it. Each
+//! credentials (`twigo_redact::mask_credentials`, and `mask_header` in each
+//! object) before they cut it. Each
 //! part lists its fields whole, so a field added to an answer is a text to
 //! scan or a value that holds none.
 
@@ -48,7 +49,7 @@ impl Texts for Value {
 
 impl Texts for Map<String, Value> {
     fn mask(&mut self) -> usize {
-        self.values_mut().map(Texts::mask).sum()
+        twigo_redact::mask_header(self) + self.values_mut().map(Texts::mask).sum::<usize>()
     }
 }
 
@@ -440,5 +441,21 @@ mod tests {
             },
             7,
         );
+    }
+
+    #[test]
+    fn a_header_s_value_beside_its_name_is_masked_in_any_object() {
+        let headers = |value: &str| json!([{"name": "Authorization", "value": value}, {"name": "Accept", "value": "*/*"}]);
+        let probe =
+            |value: &str| json!({"livenessProbe": {"httpGet": {"httpHeaders": headers(value)}}});
+        let mut got = GetResult {
+            header: header(),
+            object: Map::from_iter([(
+                "spec".to_owned(),
+                json!({"containers": [probe("Bearer t0k")]}),
+            )]),
+        };
+        assert_eq!(got.mask(), 3);
+        assert_eq!(got.object["spec"]["containers"][0], probe("<10 bytes>"));
     }
 }
