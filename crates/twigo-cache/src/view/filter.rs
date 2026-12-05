@@ -18,12 +18,6 @@ use crate::table::Cell;
 /// since a search's time grows with it.
 const SIZE: usize = 256 << 10;
 
-/// The most bytes a regex with a Unicode word boundary compiles to: it
-/// leaves the lazy DFA at the first non-ASCII byte (regex-automata 0.4.19,
-/// `hybrid/dfa.rs`), and the engine that searches then pays the compiled
-/// size at each byte.
-const WORD: usize = 16 << 10;
-
 /// The most bytes of the lazy DFA's cache that one search holds.
 const DFA: usize = 512 << 10;
 
@@ -69,33 +63,25 @@ impl TextFilter {
     pub fn parse(text: &str) -> Result<Option<Self>, IpcError> {
         let (negated, read) = read(text);
         let matcher = match read {
-            Read::Regex(pattern) => {
-                let word = word_unicode(pattern);
-                let size = if word { WORD } else { SIZE };
-                Matcher::Regex(
-                    RegexBuilder::new(pattern)
-                        .case_insensitive(true)
-                        .size_limit(size)
-                        .dfa_size_limit(DFA)
-                        .build()
-                        .map_err(|error| {
-                            let said = match error {
-                                regex::Error::CompiledTooBig(_) if word => format!(
-                                    "compiles past {} KiB with a Unicode \\b; (?-u:\\b) is ASCII's",
-                                    size >> 10
-                                ),
-                                regex::Error::CompiledTooBig(_) => {
-                                    format!("compiles past {} KiB", size >> 10)
-                                }
-                                error => format!("is no regex: {error}"),
-                            };
-                            IpcError::new(
-                                ErrorCode::FilterInvalidRegex,
-                                format!("the filter /{pattern}/ {said}"),
-                            )
-                        })?,
-                )
-            }
+            Read::Regex(pattern) => Matcher::Regex(
+                RegexBuilder::new(pattern)
+                    .case_insensitive(true)
+                    .size_limit(SIZE)
+                    .dfa_size_limit(DFA)
+                    .build()
+                    .map_err(|error| {
+                        let said = match error {
+                            regex::Error::CompiledTooBig(_) => {
+                                format!("compiles past {} KiB", SIZE >> 10)
+                            }
+                            error => format!("is no regex: {error}"),
+                        };
+                        IpcError::new(
+                            ErrorCode::FilterInvalidRegex,
+                            format!("the filter /{pattern}/ {said}"),
+                        )
+                    })?,
+            ),
             Read::Substring(substring) => Matcher::Substring(substring.to_ascii_lowercase()),
             Read::Every => return Ok(None),
         };
@@ -225,16 +211,6 @@ fn read(text: &str) -> (bool, Read<'_>) {
     (negated, read)
 }
 
-/// Whether `pattern` holds a Unicode word boundary; one that does not
-/// parse is left to `RegexBuilder` to refuse.
-fn word_unicode(pattern: &str) -> bool {
-    regex_syntax::ParserBuilder::new()
-        .case_insensitive(true)
-        .build()
-        .parse(pattern)
-        .is_ok_and(|hir| hir.properties().look_set().contains_word_unicode())
-}
-
 /// `haystack` holds `needle`, which is in ASCII lower case, in any case of
 /// ASCII letters.
 fn contains(haystack: &str, needle: &str) -> bool {
@@ -309,10 +285,8 @@ mod tests {
     }
 
     #[test]
-    fn a_regex_with_a_unicode_word_boundary_compiles_within_less() {
-        let error = TextFilter::parse(r"/(?:\b[a-z0-9]*[^a-z0-9]*){1,10}#/").unwrap_err();
-        assert_eq!(error.code, ErrorCode::FilterInvalidRegex);
-        assert!(TextFilter::parse(r"/(?:(?-u:\b)[a-z0-9]*[^a-z0-9]*){1,10}#/").is_ok());
+    fn a_person_s_regex_reads_a_unicode_word_boundary_within_its_size() {
+        assert!(TextFilter::parse(r"/(?:\b[a-z0-9]*[^a-z0-9]*){1,10}#/").is_ok());
         assert!(keeps(r"/\bпомилка\b/", &["сталася помилка: ой"]));
         assert!(!keeps(r"/\bпомилка\b/", &["непомилка"]));
     }

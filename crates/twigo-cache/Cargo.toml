@@ -33,7 +33,6 @@ k8s-openapi.workspace = true
 kube.workspace = true
 regex.workspace = true
 regex-automata.workspace = true
-regex-syntax.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -100,7 +100,6 @@ pty-process = { version = "0.5.4", features = ["async"] }
 rcgen = "0.14.10"
 regex = "1.13.1"
 regex-automata = { version = "0.4.19", default-features = false, features = ["dfa-build", "dfa-search", "std", "syntax", "unicode"] }
-regex-syntax = "0.8.12"
 ring = "0.17.14"
 # Pinned to the release: it carries the logging that the log's filter caps (`twigo-log`), and a new release is a change to review.
 rmcp = { version = "=3.12.1", default-features = false, features = ["server"] }
