@@ -25,12 +25,12 @@ use std::time::Duration;
 use futures::{AsyncReadExt, StreamExt, TryStreamExt, stream};
 use kube::api::LogParams;
 use serde_json::Value;
-use twigo_cache::decode::Decode;
 use twigo_cache::meta::MetaDecoder;
 use twigo_cache::object::{Object, ObjectDecoder};
-use twigo_cache::request::{self, Collection, Format, Selectors, field_value};
+use twigo_cache::once;
+use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_cache::view::DfaFilter;
-use twigo_ipc::{ErrorCode, IpcError, Level, LevelFilter, LogTarget, LogView};
+use twigo_ipc::{ErrorCode, IpcError, Level, LevelFilter, LogTarget};
 use twigo_kinds::{PODS, Reach, Scope};
 use twigo_kube::client::Clients;
 use twigo_kube::errors;
@@ -40,10 +40,8 @@ use crate::logs::line;
 use crate::logs::plan::containers;
 use crate::logs::stream::readable;
 use crate::logs::target::target;
-use crate::logs::view::Spec;
+use crate::logs::view::keeps_level;
 use crate::pods::{Target, controlled_pods, selector_of};
-
-pub const DEFAULT_LIMIT: usize = 100;
 
 /// The most entries a read returns, and the most lines of a container it judges when the level or
 /// the filter drops some.
@@ -60,8 +58,6 @@ const BYTES: usize = 1 << 20;
 /// hold at once (`Budgets::default`), so a read leaves the rest to its other requests.
 const PARALLEL: usize = 8;
 
-const PAGE: u32 = 500;
-
 pub struct Once {
     /// A pod, or a workload of the kinds a logs tab follows. Its `space` is the caller's: the
     /// clients already reach a context.
@@ -76,20 +72,6 @@ pub struct Once {
     pub filter: Option<DfaFilter>,
     /// How many of the newest entries to keep, 1 to [`MAX_LIMIT`].
     pub limit: usize,
-}
-
-impl Once {
-    pub fn new(target: LogTarget) -> Self {
-        Self {
-            target,
-            container: None,
-            previous: false,
-            since: None,
-            level: LevelFilter::All,
-            filter: None,
-            limit: DEFAULT_LIMIT,
-        }
-    }
 }
 
 /// Where the lines start, in whole seconds as the API server takes them.
@@ -153,8 +135,7 @@ struct Judged {
 /// The bodies a read fetched, whose lines [`Fetched::read`] judges.
 pub struct Fetched {
     bodies: Vec<Body>,
-    /// The level's, as a logs view judges it.
-    spec: Spec,
+    level: LevelFilter,
     filter: Option<DfaFilter>,
     limit: usize,
     /// The lines asked of each container.
@@ -195,23 +176,8 @@ pub async fn read_once(clients: &Clients, ask: Once) -> Result<Fetched, IpcError
         ));
     }
     let judges = level != LevelFilter::All || filter.is_some();
-    let spec = Spec::new(&LogView {
-        level,
-        filter: None,
-        search: None,
-        range: None,
-    })?;
     let target = target(&asked)?;
-    let mut pods = pods_of(clients, &target).await?;
-    let pods_total = pods.len();
-    pods.sort_by(|a, b| {
-        b.meta
-            .created
-            .cmp(&a.meta.created)
-            .then_with(|| a.meta.name.cmp(&b.meta.name))
-    });
-    pods.truncate(MAX_PODS);
-    pods.sort_by(|a, b| a.meta.name.cmp(&b.meta.name));
+    let (pods, pods_total) = pods_of(clients, &target).await?;
 
     let wanted = wanted(&pods, container.as_deref(), previous);
     let busy: Vec<&Wanted> = wanted.iter().filter(|wanted| !wanted.idle).collect();
@@ -255,7 +221,7 @@ pub async fn read_once(clients: &Clients, ask: Once) -> Result<Fetched, IpcError
         .await?;
     Ok(Fetched {
         bodies,
-        spec,
+        level,
         filter,
         limit,
         tail_lines: asks.tail_lines,
@@ -276,7 +242,7 @@ impl Fetched {
         let mut entries = Vec::new();
         let (mut lines, mut bytes) = (false, false);
         for body in self.bodies {
-            let judged = judge(body, &self.spec, self.filter.as_ref(), self.tail_lines)?;
+            let judged = judge(body, self.level, self.filter.as_ref(), self.tail_lines)?;
             entries.extend(judged.entries);
             lines |= judged.lines;
             bytes |= judged.bytes;
@@ -313,95 +279,79 @@ fn asked(found: usize, most: Option<i64>) -> bool {
     most.is_some_and(|most| count(found) >= most)
 }
 
-async fn pods_of(clients: &Clients, target: &Target) -> Result<Vec<Arc<Object>>, IpcError> {
+/// The newest [`MAX_PODS`] pods of `target`, in the order of their names, read whole, and how many
+/// it has: a workload's pods are listed as their metadata, and only those kept are read whole. A
+/// pod gone before it is read whole is left out.
+async fn pods_of(clients: &Clients, target: &Target) -> Result<(Vec<Object>, usize), IpcError> {
     let namespace = Scope::Namespace(target.namespace.clone());
-    let named = Selectors {
-        field: Some(format!("metadata.name={}", field_value(&target.name))),
-        label: None,
-    };
-    let object = list(
+    let pods_path = PODS.resource().path(&namespace);
+    let object = once::named(
         clients,
-        &Collection {
-            path: &target.resource.path(&namespace),
-            format: Format::Object,
-            selectors: &named,
-        },
-        ObjectDecoder::new(),
+        &target.resource.path(&namespace),
+        Format::Object,
+        &target.name,
+        &mut ObjectDecoder::new(),
     )
     .await?
-    .into_iter()
-    .next()
     .ok_or_else(|| target.gone())?;
     if target.reach == Reach::Pod {
-        return Ok(vec![Arc::new(object)]);
+        return Ok((vec![object], 1));
     }
     let controlled = match target.reach {
         Reach::Through(kind) => {
-            let rows = list(
-                clients,
-                &Collection {
-                    path: &kind.resource().path(&namespace),
-                    format: Format::Metadata,
-                    selectors: Selectors::NONE,
-                },
-                MetaDecoder,
-            )
-            .await?;
-            Some(rows.into_iter().map(Arc::new).collect::<Vec<_>>())
+            let collection = Collection {
+                path: &kind.resource().path(&namespace),
+                format: Format::Metadata,
+                selectors: Selectors::NONE,
+            };
+            let rows = once::paged(clients, &collection, &mut MetaDecoder, usize::MAX).await?;
+            Some(rows.items.into_iter().map(Arc::new).collect::<Vec<_>>())
         }
         Reach::Pod | Reach::Owns => None,
     };
     let Some(selector) = selector_of(&object, || controlled.clone()).flatten() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     };
     let picked = Selectors {
         field: None,
         label: (!selector.is_empty()).then_some(selector),
     };
-    let pods = list(
-        clients,
-        &Collection {
-            path: &PODS.resource().path(&namespace),
-            format: Format::Object,
-            selectors: &picked,
-        },
-        ObjectDecoder::new(),
-    )
-    .await?;
-    Ok(controlled_pods(
+    let collection = Collection {
+        path: &pods_path,
+        format: Format::Metadata,
+        selectors: &picked,
+    };
+    let listed = once::paged(clients, &collection, &mut MetaDecoder, usize::MAX).await?;
+    let mut pods = controlled_pods(
         &object,
         controlled.as_deref(),
-        pods.into_iter().map(Arc::new).collect(),
-    ))
+        listed.items.into_iter().map(Arc::new).collect(),
+    );
+    let total = pods.len();
+    pods.sort_by(|a, b| {
+        b.meta
+            .created
+            .cmp(&a.meta.created)
+            .then_with(|| a.meta.name.cmp(&b.meta.name))
+    });
+    pods.truncate(MAX_PODS);
+    pods.sort_by(|a, b| a.meta.name.cmp(&b.meta.name));
+    let names: Vec<Box<str>> = pods.iter().map(|pod| pod.meta.name.clone()).collect();
+    let read: Vec<Option<Object>> = stream::iter(names)
+        .map(|name| whole(clients, &pods_path, name))
+        .buffered(PARALLEL)
+        .try_collect()
+        .await?;
+    Ok((read.into_iter().flatten().collect(), total))
 }
 
-async fn list<D: Decode>(
-    clients: &Clients,
-    collection: &Collection<'_>,
-    mut decoder: D,
-) -> Result<Vec<D::Item>, IpcError> {
-    let mut items = Vec::new();
-    let mut token: Option<Box<str>> = None;
-    loop {
-        let request = request::list(collection, PAGE, token.as_deref())
-            .map_err(|error| errors::request(&kube::Error::HttpError(error)))?;
-        let body = clients
-            .api
-            .request_text(request)
-            .await
-            .map_err(|error| errors::request(&error))?;
-        let page = decoder
-            .decode_list(body.as_bytes(), jiff::Timestamp::now())
-            .map_err(|error| IpcError::new(ErrorCode::AnswerUndecodable, error.to_string()))?;
-        items.extend(page.items);
-        match page.continue_token {
-            Some(next) => token = Some(next),
-            None => return Ok(items),
-        }
-    }
+/// The pod `name` of the collection at `path`, read whole; none where it is gone.
+async fn whole(clients: &Clients, path: &str, name: Box<str>) -> Result<Option<Object>, IpcError> {
+    let mut decoder = ObjectDecoder::new();
+    once::named(clients, path, Format::Object, &name, &mut decoder).await
 }
 
-fn wanted(pods: &[Arc<Object>], named: Option<&str>, previous: bool) -> Vec<Wanted> {
+fn wanted(pods: &[Object], named: Option<&str>, previous: bool) -> Vec<Wanted> {
     pods.iter()
         .filter_map(|pod| {
             let json: Value = serde_json::from_str(pod.json.get()).ok()?;
@@ -472,11 +422,11 @@ async fn fetch(
     })
 }
 
-/// The entries of `body` that `spec`'s level and `filter` keep, and whether it held more lines than
+/// The entries of `body` that `level_filter` and `filter` keep, and whether it held more lines than
 /// `tail_lines` or was cut at its bytes.
 fn judge(
     body: Body,
-    spec: &Spec,
+    level_filter: LevelFilter,
     filter: Option<&DfaFilter>,
     tail_lines: Option<i64>,
 ) -> Result<Judged, IpcError> {
@@ -498,7 +448,7 @@ fn judge(
             return Err(IpcError::new(ErrorCode::LogsStreamFailed, parsed.text));
         };
         let level = level(&parsed.text);
-        if spec.passes(level, &parsed.text)
+        if keeps_level(level_filter, level)
             && filter.is_none_or(|filter| filter.keeps(&parsed.text))
         {
             entries.push(Entry {
@@ -543,6 +493,18 @@ mod tests {
             },
             namespace: NAMESPACE.to_owned(),
             name: name.to_owned(),
+        }
+    }
+
+    fn ask(target: LogTarget) -> Once {
+        Once {
+            target,
+            container: None,
+            previous: false,
+            since: None,
+            level: LevelFilter::All,
+            filter: None,
+            limit: 100,
         }
     }
 
@@ -654,7 +616,7 @@ mod tests {
         write(&fake, "web-1-b", "app", 4, "level=warn b4");
         write(&fake, "stranger", "app", 5, "stranger");
 
-        let read = read(&fake, Once::new(deployment())).await.unwrap();
+        let read = read(&fake, ask(deployment())).await.unwrap();
 
         assert_eq!(texts(&read), ["a1", "b2", "a3", "level=warn b4"]);
         assert_eq!(read.pods, ["web-1-a", "web-1-b"]);
@@ -695,7 +657,7 @@ mod tests {
             &fake,
             Once {
                 limit: 3,
-                ..Once::new(deployment())
+                ..ask(deployment())
             },
         )
         .await
@@ -718,7 +680,7 @@ mod tests {
             &fake,
             Once {
                 limit: 3,
-                ..Once::new(deployment())
+                ..ask(deployment())
             },
         )
         .await
@@ -748,7 +710,7 @@ mod tests {
             Once {
                 level: LevelFilter::Warn,
                 filter: DfaFilter::build("!healthz").unwrap(),
-                ..Once::new(deployment())
+                ..ask(deployment())
             },
         )
         .await
@@ -779,7 +741,7 @@ mod tests {
             Once {
                 filter: DfaFilter::build("error").unwrap(),
                 limit: 2,
-                ..Once::new(deployment())
+                ..ask(deployment())
             },
         )
         .await
@@ -800,7 +762,7 @@ mod tests {
         for at in 1..=12 {
             write(&fake, "web-1-a", "app", at, &line);
         }
-        let read_one = read(&fake, Once::new(deployment())).await.unwrap();
+        let read_one = read(&fake, ask(deployment())).await.unwrap();
         assert_eq!(read_one.entries.len(), 10);
         assert_eq!(read_one.entries[9].at.as_second(), 1_793_700_000 + 10);
         assert_eq!(read_one.truncated, [Bound::Bytes]);
@@ -814,7 +776,7 @@ mod tests {
                 write(&fake, "web-1-a", container, at, &line);
             }
         }
-        let read_two = read(&fake, Once::new(deployment())).await.unwrap();
+        let read_two = read(&fake, ask(deployment())).await.unwrap();
         assert_eq!(read_two.entries.len(), 4);
         assert_eq!(read_two.truncated, [Bound::Bytes]);
         let asked: Vec<_> = fake
@@ -835,7 +797,7 @@ mod tests {
             write(&fake, &name, "app", number, &format!("from {number}"));
         }
 
-        let read = read(&fake, Once::new(deployment())).await.unwrap();
+        let read = read(&fake, ask(deployment())).await.unwrap();
 
         let names: Vec<String> = (2..12).map(|number| format!("web-1-{number:02}")).collect();
         assert_eq!(read.pods, names);
@@ -843,6 +805,8 @@ mod tests {
         assert_eq!(read.truncated, [Bound::Pods]);
         assert_eq!(read.entries.len(), 10);
         assert_eq!(read.entries[0].text, "from 2");
+        assert_eq!(fake.requests("pods?labelSelector="), 1);
+        assert_eq!(fake.requests("pods?includeObject=Object"), 10);
     }
 
     #[tokio::test]
@@ -876,7 +840,7 @@ mod tests {
             write(&fake, &name, "app", 1, job);
         }
 
-        let read = read(&fake, Once::new(target("batch", "cronjobs", "nightly")))
+        let read = read(&fake, ask(target("batch", "cronjobs", "nightly")))
             .await
             .unwrap();
 
@@ -901,7 +865,7 @@ mod tests {
             Once {
                 previous: true,
                 since: Some(Since::At(at)),
-                ..Once::new(pod("web-1-a"))
+                ..ask(pod("web-1-a"))
             },
         )
         .await
@@ -925,7 +889,7 @@ mod tests {
             fake,
             Once {
                 since: Some(Since::Ago(ago)),
-                ..Once::new(pod("web-1-a"))
+                ..ask(pod("web-1-a"))
             },
         )
         .await
@@ -954,7 +918,7 @@ mod tests {
                 )
                 .unwrap();
 
-            let read = read_through(&clients, Once::new(pod("web-1-a"))).await;
+            let read = read_through(&clients, ask(pod("web-1-a"))).await;
 
             if logs {
                 assert_eq!(texts(&read.unwrap()), ["a line"]);
@@ -977,7 +941,7 @@ mod tests {
             json!([{ "name": "app", "state": { "waiting": { "reason": "ContainerCreating" } } }]);
         fake.pod(waiting);
 
-        let first = read(&fake, Once::new(deployment())).await.unwrap();
+        let first = read(&fake, ask(deployment())).await.unwrap();
 
         assert_eq!(texts(&first), ["a1"]);
         assert_eq!(fake.reads().len(), 1);
@@ -1002,7 +966,7 @@ mod tests {
 
         let ask = Once {
             container: Some("sidecar".to_owned()),
-            ..Once::new(deployment())
+            ..ask(deployment())
         };
 
         assert_eq!(
@@ -1016,7 +980,7 @@ mod tests {
             fake,
             Once {
                 previous,
-                ..Once::new(pod(name))
+                ..ask(pod(name))
             },
         )
         .await
@@ -1028,20 +992,20 @@ mod tests {
         fake.pod(pod_json("web-1-a", 1, None, &["app"]));
         for (ask, code) in [
             (
-                Once::new(target("", "services", "web")),
+                ask(target("", "services", "web")),
                 ErrorCode::LogsUnsupportedTarget,
             ),
             (
                 Once {
                     limit: 0,
-                    ..Once::new(pod("web-1-a"))
+                    ..ask(pod("web-1-a"))
                 },
                 ErrorCode::InternalRequest,
             ),
             (
                 Once {
                     limit: MAX_LIMIT + 1,
-                    ..Once::new(pod("web-1-a"))
+                    ..ask(pod("web-1-a"))
                 },
                 ErrorCode::InternalRequest,
             ),
@@ -1050,7 +1014,7 @@ mod tests {
         }
         assert_eq!(fake.requests(""), 0);
 
-        let gone = read(&fake, Once::new(pod("web-2-z"))).await.unwrap_err();
+        let gone = read(&fake, ask(pod("web-2-z"))).await.unwrap_err();
         assert_eq!(gone.code, ErrorCode::TargetGone);
     }
 }

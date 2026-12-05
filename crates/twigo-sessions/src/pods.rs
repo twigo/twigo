@@ -373,11 +373,11 @@ pub(crate) fn selector_of(
 /// The pods among those its selector picked that `object` controls: its
 /// own, or the ones of the ReplicaSets or Jobs among `controlled` that it
 /// controls.
-pub(crate) fn controlled_pods(
+pub(crate) fn controlled_pods<T: Item>(
     object: &Object,
     controlled: Option<&[Arc<Row>]>,
-    pods: Vec<Arc<Object>>,
-) -> Vec<Arc<Object>> {
+    pods: Vec<Arc<T>>,
+) -> Vec<Arc<T>> {
     let Some(uid) = object.meta.uid.as_deref() else {
         return Vec::new();
     };
@@ -390,7 +390,7 @@ pub(crate) fn controlled_pods(
         None => HashSet::from([uid]),
     };
     pods.into_iter()
-        .filter(|pod| controlled_by(&pod.meta, |owner| owners.contains(owner)))
+        .filter(|pod| controlled_by(pod.meta(), |owner| owners.contains(owner)))
         .collect()
 }
 

@@ -5,7 +5,8 @@
 //! groups. It joins no metrics, so the answer has no CPU and Memory columns, and a sort by either
 //! is by Name, as by any column the list lacks.
 //!
-//! [`paged`] reads a collection once in pages with clients it is given, with no hub and no watch.
+//! [`paged`] reads a collection once in pages with clients it is given, with no hub and no watch,
+//! and [`named`] one object of it by name.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +18,7 @@ use twigo_kube::client::Clients;
 
 use crate::decode::Decode;
 use crate::hub::{Hub, Query, Shown};
-use crate::request::Collection;
+use crate::request::{Collection, Format, Selectors, field_value};
 pub use crate::upstream::Paged;
 use crate::upstream::{self, Unread};
 use crate::view::{QueryView, Spec};
@@ -70,4 +71,26 @@ pub async fn paged<D: Decode>(
         Unread::Request(error) => twigo_kube::errors::request(&error),
         Unread::Undecodable(error) => upstream::undecodable(&error),
     })
+}
+
+/// The object named `name` of the collection at `path`, read once in `format` with `clients` as a
+/// list of that name, as kubectl's describe reads one; none where the collection holds none.
+pub async fn named<D: Decode>(
+    clients: &Clients,
+    path: &str,
+    format: Format,
+    name: &str,
+    decoder: &mut D,
+) -> Result<Option<D::Item>, IpcError> {
+    let selectors = Selectors {
+        field: Some(format!("metadata.name={}", field_value(name))),
+        label: None,
+    };
+    let collection = Collection {
+        path,
+        format,
+        selectors: &selectors,
+    };
+    let read = paged(clients, &collection, decoder, 1).await?;
+    Ok(read.items.into_iter().next())
 }

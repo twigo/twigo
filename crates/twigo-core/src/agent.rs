@@ -26,7 +26,7 @@ use twigo_cache::hub::{allows, authorized_in};
 use twigo_cache::meta::Meta;
 use twigo_cache::object::{Object, ObjectDecoder};
 use twigo_cache::once;
-use twigo_cache::request::{self, Collection, Format, Selectors, field_value};
+use twigo_cache::request::{self, Collection, Format, Selectors};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_cache::view::{DfaFilter, Selector, TextFilter};
 use twigo_describe::{Fact, Found, Need};
@@ -1353,19 +1353,16 @@ async fn read_object(
     scope: &Scope,
     name: &str,
 ) -> Result<(Object, Arc<[Column]>), IpcError> {
-    let path = resource.path(scope);
-    let selectors = Selectors {
-        field: Some(format!("metadata.name={}", field_value(name))),
-        label: None,
-    };
-    let collection = Collection {
-        path: &path,
-        format: Format::Object,
-        selectors: &selectors,
-    };
     let mut decoder = ObjectDecoder::new();
-    let read = once::paged(clients, &collection, &mut decoder, 1).await?;
-    let object = read.items.into_iter().next().ok_or_else(|| {
+    let read = once::named(
+        clients,
+        &resource.path(scope),
+        Format::Object,
+        name,
+        &mut decoder,
+    )
+    .await?;
+    let object = read.ok_or_else(|| {
         IpcError::new(
             ErrorCode::ServerNotFound,
             format!("{} {name} not found", resource.name()),
