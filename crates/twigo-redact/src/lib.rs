@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::alphabet;
 use base64::engine::GeneralPurpose;
 use base64::engine::general_purpose::PAD;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use twigo_ipc::{ErrorCode, IpcError};
 
 mod embedded;
@@ -103,11 +103,7 @@ pub fn mask_for_agent(object: &mut Value) {
 
 /// Each annotation of `object` that [`COPIES`] names replaced by its size.
 fn mask_copies(object: &mut Value) {
-    if let Some(annotations) = object
-        .get_mut("metadata")
-        .and_then(|metadata| metadata.get_mut("annotations"))
-        .and_then(Value::as_object_mut)
-    {
+    if let Some(annotations) = annotations(object) {
         for copy in COPIES {
             if let Some(value) = annotations.get_mut(copy) {
                 *value = Value::String(mask(text(value).len() as u64));
@@ -118,15 +114,18 @@ fn mask_copies(object: &mut Value) {
 
 /// Each annotation of `object` replaced by its size.
 fn mask_annotations(object: &mut Value) {
-    if let Some(annotations) = object
-        .get_mut("metadata")
-        .and_then(|metadata| metadata.get_mut("annotations"))
-        .and_then(Value::as_object_mut)
-    {
+    if let Some(annotations) = annotations(object) {
         for value in annotations.values_mut() {
             *value = Value::String(mask(text(value).len() as u64));
         }
     }
+}
+
+fn annotations(object: &mut Value) -> Option<&mut Map<String, Value>> {
+    object
+        .get_mut("metadata")
+        .and_then(|metadata| metadata.get_mut("annotations"))
+        .and_then(Value::as_object_mut)
 }
 
 /// Whether `object`'s group is not Kubernetes's own but a controller's,
@@ -230,11 +229,7 @@ fn mask_secret_with(
 }
 
 fn drop_last_applied(object: &mut Value) {
-    if let Some(annotations) = object
-        .get_mut("metadata")
-        .and_then(|metadata| metadata.get_mut("annotations"))
-        .and_then(Value::as_object_mut)
-    {
+    if let Some(annotations) = annotations(object) {
         annotations.remove(LAST_APPLIED);
     }
 }
