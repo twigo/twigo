@@ -6,20 +6,20 @@
 
 use std::collections::BTreeMap;
 
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{StreamExt, stream};
 use serde_json::{Value, json};
 use twigo_cache::meta::MetaDecoder;
 use twigo_cache::once::{self, Jobs};
 use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_helm::{Page, Placed, Stored, Summary};
-use twigo_ipc::mcp::{AccessCheck, ListRow};
+use twigo_ipc::mcp::{AccessCheck, ListResult, ListRow};
 use twigo_ipc::{Access, ErrorCode, IpcError, Namespaces, Resource};
 use twigo_kinds::{SECRETS, Scope};
 use twigo_kube::client::Clients;
 
-use super::{Agent, Reach, invalid};
+use super::{Agent, Noted, Reach, cap, invalid, limited};
 use crate::helm::fetch::{self, AT_ONCE, Failed};
-use crate::helm::{OWNER, UNREADABLE, releases};
+use crate::helm::{OWNER, UNREADABLE, belongs, releases};
 
 /// As a release's object names its kind.
 const KIND: &str = "Release";
@@ -85,22 +85,30 @@ pub(super) fn needs(check: &AccessCheck) -> Result<Vec<Access>, IpcError> {
         .into())
 }
 
-/// The newest revision of a release: its Secret's name and the revision
-/// its labels say, none where they say none.
-struct Newest {
+/// A Secret Helm keeps a revision in: the namespace and the release it
+/// belongs to, its own name, and the revision its labels say, none where it
+/// is no revision of a release but a release of its own, as the window
+/// reads it ([`belongs`]).
+struct Revision {
+    namespace: String,
+    release: String,
     secret: String,
     revision: Option<u32>,
 }
 
 impl Agent {
     /// The releases in `scopes`, the first `limit` by namespace and name,
-    /// each as its newest revision says it, and whether more were left.
+    /// each as its newest revision says it, in the list `frame` with the
+    /// limit's `truncated` where more were left; the revisions are read in
+    /// that order, four at a time, until the cap keeps no more.
     pub(super) async fn releases(
         &self,
         reach: &Reach,
         scopes: &[Scope],
         limit: usize,
-    ) -> Result<(Vec<ListRow>, bool), IpcError> {
+        mut frame: ListResult,
+        noted: &mut Noted,
+    ) -> Result<Value, IpcError> {
         let selectors = stored_by(None);
         let secrets = SECRETS.resource();
         let scoped = scopes
@@ -113,39 +121,69 @@ impl Agent {
             .map(|(path, clients)| async move { stored(&clients, &path, selectors).await })
             .collect();
         let mut listed = stream::iter(listed).buffered(AT_ONCE);
-        let mut newest = BTreeMap::new();
+        let mut newest: BTreeMap<(String, String), Revision> = BTreeMap::new();
         while let Some(listed) = listed.next().await {
-            for (namespace, name, revision) in listed? {
-                let key = (namespace, name.release);
-                let wanted = Newest {
-                    secret: name.secret,
-                    revision,
-                };
+            for revision in listed? {
+                let key = (revision.namespace.clone(), revision.release.clone());
                 match newest.get(&key) {
-                    Some(Newest { revision: held, .. }) if *held >= revision => {}
+                    Some(held) if held.revision >= revision.revision => {}
                     _ => {
-                        newest.insert(key, wanted);
+                        newest.insert(key, revision);
                     }
                 }
             }
         }
-        let cut = newest.len() > limit;
-        let rows = stream::iter(newest.into_iter().take(limit))
-            .map(|((namespace, release), newest)| async move {
-                let summary = self
-                    .revision(reach, &namespace, &newest.secret, twigo_helm::summary)
-                    .await?;
-                Ok::<_, IpcError>(ListRow {
-                    namespace: Some(namespace),
-                    name: release,
-                    cells: cells(newest.revision, summary.as_ref()),
-                    object: None,
-                })
+        frame.truncated = (newest.len() > limit).then(|| limited(limit, &["namespaces"]));
+        let mut fit = self
+            .run(move || cap::Fit::first(frame, "rows", &["namespaces", "limit"]))
+            .await;
+        let rows: Vec<_> = newest
+            .into_values()
+            .take(limit)
+            .map(|newest| self.row(reach, newest))
+            .collect();
+        let mut rows = stream::iter(rows).buffered(AT_ONCE);
+        while let Some(row) = rows.next().await {
+            if !fit.holds(row?) {
+                break;
+            }
+        }
+        let mut masked = 0;
+        let listed = fit.end(&mut masked)?;
+        noted.masked += masked;
+        Ok(listed)
+    }
+
+    /// The row of the release whose newest revision is `newest`, masked and
+    /// measured as the cap takes it: what that revision says, else its
+    /// revision and that it cannot be read.
+    async fn row(&self, reach: &Reach, newest: Revision) -> Result<cap::Measured, IpcError> {
+        let Revision {
+            namespace,
+            release,
+            secret,
+            revision,
+        } = newest;
+        let shown = ListRow {
+            namespace: Some(namespace.clone()),
+            name: release,
+            cells: Vec::new(),
+            object: None,
+        };
+        let row = move |summary: Result<&Summary, &IpcError>| ListRow {
+            cells: cells(revision, summary),
+            ..shown
+        };
+        let unread = row.clone();
+        let read = self
+            .revision(reach, &namespace, &secret, move |stored| {
+                Ok(cap::measured(row(twigo_helm::summary(stored).as_ref())))
             })
-            .buffered(AT_ONCE)
-            .try_collect()
             .await?;
-        Ok((rows, cut))
+        match read {
+            Ok(measured) => Ok(measured),
+            Err(error) => Ok(self.run(move || cap::measured(unread(Err(&error)))).await),
+        }
     }
 
     /// The release `name` of `namespace` as its newest revision holds it:
@@ -179,14 +217,13 @@ impl Agent {
         let newest = stored(&clients, &path, &selectors)
             .await?
             .into_iter()
-            .max_by_key(|(_, _, revision)| *revision)
+            .max_by_key(|revision| revision.revision)
             .ok_or_else(|| {
                 IpcError::new(
                     ErrorCode::ServerNotFound,
                     format!("Helm release {name} not found in {namespace}"),
                 )
             })?;
-        let (_, stored, _) = newest;
         let served = served.to_vec();
         let granted = reach.grant.namespaces().clone();
         let (at, release) = (namespace.to_owned(), name.to_owned());
@@ -194,7 +231,7 @@ impl Agent {
             let page = twigo_helm::page(stored)?;
             Ok(object(&page, &served, &granted, &at, &release))
         };
-        self.revision(reach, namespace, &stored.secret, shown)
+        self.revision(reach, namespace, &newest.secret, shown)
             .await?
     }
 
@@ -278,14 +315,12 @@ fn stored_by(release: Option<&str>) -> Selectors {
 }
 
 /// Each Secret Helm keeps a revision in that `clients` list at `path` by
-/// `selectors`: its namespace, the release and Secret it names, and the
-/// revision its labels say. A Secret without Helm's labels is a release of
-/// its own, named as the Secret, as the window's list shows it.
+/// `selectors`.
 async fn stored(
     clients: &Clients,
     path: &str,
     selectors: &Selectors,
-) -> Result<Vec<(String, Named, Option<u32>)>, IpcError> {
+) -> Result<Vec<Revision>, IpcError> {
     let collection = Collection {
         path,
         format: Format::Metadata,
@@ -296,25 +331,15 @@ async fn stored(
         .items
         .into_iter()
         .map(|row| {
-            let meta = row.meta;
-            let secret = meta.name.to_string();
-            let revision = meta
-                .label("version")
-                .and_then(|version| version.parse().ok());
-            let release = match (meta.label("name"), revision) {
-                (Some(name), Some(_)) => name.to_owned(),
-                _ => secret.clone(),
-            };
-            let namespace = meta.namespace.as_deref().unwrap_or_default().to_owned();
-            (namespace, Named { release, secret }, revision)
+            let (release, revision) = belongs(&row.meta);
+            Revision {
+                namespace: release.namespace.as_deref().unwrap_or_default().to_owned(),
+                release: release.name.into(),
+                secret: row.meta.name.to_string(),
+                revision,
+            }
         })
         .collect())
-}
-
-/// What a Secret of a release names.
-struct Named {
-    release: String,
-    secret: String,
 }
 
 /// A release's cells, in the order of [`COLUMNS`]: what its newest

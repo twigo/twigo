@@ -19,7 +19,7 @@ use twigo_kinds::SECRETS;
 
 pub(crate) use release::{Discovery, Opened, ShownPage};
 use releases::Releases;
-pub(crate) use releases::UNREADABLE;
+pub(crate) use releases::{UNREADABLE, belongs};
 
 /// The seam of a list of releases, as `TWIGO_PANIC` names it.
 const ITEM: &str = "helm releases";

@@ -468,19 +468,14 @@ impl Agent {
             if args.label_selector.is_some() || args.field_selector.is_some() {
                 return Err(invalid("Helm releases take no selector"));
             }
-            let (rows, cut) = self.releases(&reach, &scopes, limit).await?;
             let frame = ListResult {
-                header: reach.header,
+                header: reach.header.clone(),
                 kind: resource.name(),
                 columns: releases::COLUMNS.map(str::to_owned).to_vec(),
                 rows: Vec::new(),
-                truncated: cut.then(|| limited(limit, &["namespaces"])),
+                truncated: None,
             };
-            return self
-                .work(noted, move |masked| {
-                    cap::first(masked, frame, "rows", rows, &["namespaces", "limit"])
-                })
-                .await;
+            return self.releases(&reach, &scopes, limit, frame, noted).await;
         }
         let selectors = Selectors {
             field: args.field_selector.clone(),

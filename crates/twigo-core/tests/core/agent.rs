@@ -2225,6 +2225,12 @@ async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
         Some("a"),
         release_secret(&broken, Some("no release")),
     );
+    let mut loose = release_secret(&release("a", "loose", 4, "failed"), Some("no release"));
+    loose["metadata"]["labels"]
+        .as_object_mut()
+        .unwrap()
+        .remove("name");
+    cluster.fake.put("", "secrets", Some("a"), loose);
     cluster.sent();
     let agent = agent(&core, mine, 1);
 
@@ -2241,20 +2247,23 @@ async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
             "Updated"
         ]
     );
-    assert_eq!(names(&listed), [(Some("a"), "broken"), (Some("a"), "web")]);
     assert_eq!(
-        listed.rows[0].cells,
+        names(&listed),
         [
-            json!(3),
-            json!("unreadable"),
-            Value::Null,
-            Value::Null,
-            Value::Null,
-            Value::Null
+            (Some("a"), "broken"),
+            (Some("a"), "sh.helm.release.v1.loose.v4"),
+            (Some("a"), "web")
         ]
     );
+    let unreadable = |revision: Value| {
+        let mut cells = vec![Value::Null; 6];
+        cells[..2].clone_from_slice(&[revision, json!("unreadable")]);
+        cells
+    };
+    assert_eq!(listed.rows[0].cells, unreadable(json!(3)));
+    assert_eq!(listed.rows[1].cells, unreadable(Value::Null));
     assert_eq!(
-        listed.rows[1].cells,
+        listed.rows[2].cells,
         [
             json!(2),
             json!("deployed"),
@@ -2359,6 +2368,47 @@ async fn helm_releases_list_and_get_as_a_kind_masked_where_the_grant_reads() {
         )
     );
     assert_eq!(got_lines[1]["masked"], json!(0), "cut to its status");
+}
+
+#[tokio::test]
+async fn a_list_of_helm_releases_reads_no_revision_past_what_the_cap_keeps() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = digest(&core, &steward).await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, only(&["a"]), false)
+        .unwrap();
+    for index in 0..500 {
+        let release = release("a", &format!("r{index:03}"), 1, "deployed");
+        cluster
+            .fake
+            .put("", "secrets", Some("a"), release_secret(&release, None));
+    }
+    cluster.sent();
+
+    let listed = agent(&core, mine, 1)
+        .list(ListArgs {
+            limit: Some(500),
+            ..list("kind-a", "releases", &[])
+        })
+        .await
+        .unwrap();
+
+    let kept = listed.rows.len();
+    assert_eq!(listed.rows[kept - 1].name, format!("r{:03}", kept - 1));
+    assert_eq!(listed.truncated.and_then(|cut| cut.cap), Some(40_000));
+    let read = cluster
+        .sent()
+        .iter()
+        .filter(|request| request.contains("/secrets/sh.helm.release"))
+        .count();
+    assert!(
+        kept < read && read <= kept + 5,
+        "{kept} kept of {read} read"
+    );
 }
 
 #[tokio::test]

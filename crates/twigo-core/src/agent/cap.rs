@@ -51,9 +51,9 @@ pub(super) fn first<I: Serialize>(
     items: impl IntoIterator<Item = I>,
     narrow_with: &[&str],
 ) -> Result<Value, IpcError> {
-    let mut fit = Fit::new(frame, field, Cut::count(narrow_with));
+    let mut fit = Fit::first(frame, field, narrow_with);
     for item in items {
-        if !fit.holds(item) {
+        if !fit.holds(measured(item)) {
             break;
         }
     }
@@ -70,7 +70,7 @@ pub(super) fn newest(
 ) -> Result<Value, IpcError> {
     let mut fit = Fit::new(frame, "entries", Cut::Bounds);
     for entry in entries.rev() {
-        if !fit.holds(entry) {
+        if !fit.holds(measured(entry)) {
             break;
         }
     }
@@ -109,9 +109,25 @@ impl Cut {
     }
 }
 
-/// A list result filled from the end it keeps: each item masked and
-/// measured as it comes, and none taken once no more can be kept.
-struct Fit {
+/// An item of a list result as the cap takes it: masked, with the masks
+/// it holds, and measured, past the cap at most.
+pub(super) struct Measured {
+    item: Value,
+    masks: usize,
+    size: usize,
+}
+
+/// `item` masked and measured.
+pub(super) fn measured(item: impl Serialize) -> Measured {
+    let mut item = json(item);
+    let masks = scan::mask(&mut item);
+    let size = size(&item, CAP).unwrap_or(CAP + 1);
+    Measured { item, masks, size }
+}
+
+/// A list result filled from the end it keeps, each item masked and
+/// measured as it comes, which a read stops reading once it takes no more.
+pub(super) struct Fit {
     /// The result without its items, its texts masked.
     frame: Value,
     field: &'static str,
@@ -133,6 +149,13 @@ struct Fit {
 }
 
 impl Fit {
+    /// A result `frame` whose list `field` holds its first items, which the
+    /// cap cuts to the first that fit, its `truncated` then saying how many
+    /// it returned and `narrow_with`.
+    pub(super) fn first(frame: impl Serialize, field: &'static str, narrow_with: &[&str]) -> Self {
+        Self::new(frame, field, Cut::count(narrow_with))
+    }
+
     fn new(frame: impl Serialize, field: &'static str, cut: Cut) -> Self {
         let mut frame = json(frame);
         let framing = scan::mask(&mut frame);
@@ -153,12 +176,10 @@ impl Fit {
         fit
     }
 
-    /// Takes the next item from the end the result keeps, masked; false
-    /// once no item after it can be kept, so its reader reads no more.
-    fn holds(&mut self, item: impl Serialize) -> bool {
-        let mut item = json(item);
-        let masks = scan::mask(&mut item);
-        let size = size(&item, CAP).unwrap_or(CAP + 1);
+    /// Takes the next item from the end the result keeps; false once no
+    /// item after it can be kept, so its reader reads no more.
+    pub(super) fn holds(&mut self, measured: Measured) -> bool {
+        let Measured { item, masks, size } = measured;
         self.joined += size + usize::from(!self.items.is_empty());
         self.items.push((item, masks));
         let cut_holds = self.cut_holds();
@@ -187,7 +208,7 @@ impl Fit {
     /// most that fit where the cap cuts it, which are fewer, as what the cap
     /// writes in `truncated` is longer than what a read writes there;
     /// `mcp.too-large` where not even none of them does.
-    fn end(mut self, masked: &mut usize) -> Result<Value, IpcError> {
+    pub(super) fn end(mut self, masked: &mut usize) -> Result<Value, IpcError> {
         if self.whole + self.joined > CAP {
             let kept = self.cut_at.ok_or_else(|| self.too_large())?;
             self.items.truncate(kept);
@@ -324,7 +345,7 @@ mod tests {
                         Cut::Bounds => Box::new(items.iter().rev()),
                     };
                     for item in walk {
-                        if !fit.holds(item) {
+                        if !fit.holds(measured(item)) {
                             break;
                         }
                     }
