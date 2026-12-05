@@ -372,7 +372,8 @@ EOF
 
 The sleep keeps the shim's stdin open while the dry runs answer.
 Nothing is granted yet, so both calls fail and the status bar raises the quiet entry `Claude Code asks for kind-twigo-review`.
-Open it, choose `Grant…`, keep `Every namespace` and press `Grant`, and run the last command again.
+Open it, choose `Grant…`, keep `Every namespace` and press `Grant`: the plan's confirm asks `Let Claude Code read kind-twigo-review?`, and `Grant` there gives it.
+Run the last command again.
 Each call now answers with its draft, and the status bar says `2 proposed changes`; its tooltip lists both.
 
 - **The entry and its menu.**
@@ -382,6 +383,7 @@ Each call now answers with its draft, and the status bar says `2 proposed change
   `Open` on the Deployment opens a tab `ticker` in the space of the context, with the line `Proposed by Claude Code` over the YAML, `replicas: 2` in the text, and the tab `Apply · ticker`, which shows the live object against the dry run's result.
   Type into the YAML: the line says `Proposed by Claude Code · you changed it` and `Discard Changes` appears, which takes the agent's text back.
   `Apply…` previews again, and `Apply` in the diff applies the change as the person's own edit and closes the tab.
+  On `$base`, which nobody marked, the first write asks what the context is, `What is kind-twigo-review?`, before `Apply` goes on: answer Development.
   Undo: `k -n twigo-smoke scale deployment ticker --replicas=1`.
 - **A new object.**
   `Open` on the ConfigMap shows `proposed` as a manifest of `twigo-smoke` that asks for no target.

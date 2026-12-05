@@ -107,7 +107,9 @@ export function mayHoldSecret(uri: string, text: string): boolean {
  * it goes when the text is the object again, or the person applies it,
  * discards it or takes the server's. Copies live in memory and, a Secret's
  * apart, in their space's state, so they survive a restart; closing the
- * editor keeps them.
+ * editor keeps them. An agent's draft is the exception ({@link propose}): its
+ * copy is made as the draft opens, stays whatever its text says, lives in
+ * memory alone, and goes once the draft has ended and no editor shows it.
  *
  * It also keeps each shown editor's Monaco buffer, so that cursor, scroll and
  * undo outlive the view that shows them, as on a switch between an object's

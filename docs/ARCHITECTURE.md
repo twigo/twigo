@@ -1152,6 +1152,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
 | `diff/apply?editor=<address>`, `diff/server?editor=<address>`, `diff/objects?left=<address>&right=<address>` | Monaco diff: the apply dry-run of an editor's edit, its opened object against the server's now (`diff/server`), Compare with…, any two objects                         | no             |
 | `diff/release?namespace=…&name=…&from=N&to=M&part=…`                                                         | Monaco diff of two revisions of a Helm release: their values, the chart's defaults or their manifests, a masked value that changed marked on both sides                | no             |
 | `manifest/<n>`                                                                                               | New manifest of a space, numbered within it; its first Apply asks for the target context, fills the one namespace it shows and, once applied, opens the object it made | no             |
+| `draft/<id>`                                                                                                 | An agent's proposed change (6.6) as a YAML edit of the object as the agent read it, previewed as it opens and applied as the person's own edit (6.5)                   | no             |
 
 - **Addresses of no space.**
   An address of no space has an empty authority, and its first segment is one of the workbench's own: the app's pages, `twigo:///agents`, which lists the MCP clients and their grants (6.6), and `twigo:///settings`, `twigo:///keybindings` and `twigo:///extension/<id>`, which are later (the settings UI, the keybindings UI and extension details; no editor opens them yet), and `share`.
@@ -1309,8 +1310,10 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   A YAML editor that the user has changed holds a working copy based on the opened `resourceVersion`.
   - The service is keyed by the editor's URI and holds the object as opened (`base`), the `lock` an apply is held to, the object at that lock after "Keep mine" (`locked`) and the text.
     A text that is the object again ends the copy.
+    An agent's draft (6.5) is the exception: its copy is made as the draft opens, stays whatever its text says, and goes once the draft has ended and no editor shows it.
   - A dirty editor pins its tab and marks it, and the live object does not overwrite its text, so the object stays followed on the other views while the copy lives.
   - When the live object changes underneath, the editor shows "changed on server" with Compare, Reload and Keep mine.
+    An agent's draft's editor says the object changed after the agent read it, and offers Keep mine and Dismiss Proposal, which ends the draft, but no Compare or Reload.
     It compares the live object with `locked`, else `base`, without `resourceVersion` and `generation`, and without `status` where the resource has the `status` subresource, so a controller's status write raises nothing.
   - Keep mine sends the old `base`, the new `lock` and `locked` (`OpenedEdit`), since diffing against the new live object would revert the other writer's change.
   - Save runs the apply flow (6.5): the text is parsed with the `yaml` package at version 1.1, set to read what kubectl reads, which is the one dialect, and a text of several documents is refused, since the engine previews one object at a time.
@@ -1340,6 +1343,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
     A status write does not end it, as it moves the `resourceVersion` without changing the object; the object equal to the `result` of the preview that was applied does, so that an apply that changes nothing in the object holds nothing for good; typing or closing the editor does, and it is never written to the state.
     A Secret's text is not held at all: its values are masked to their sizes, so a value rotated to one of the same size would leave the object looking as it was, and the typed plaintext on show.
   - Unsaved working copies survive a restart (backups per space, one key `edits/<URI>` of the space's state for each copy), each written a pause of 300 ms after its last change, so a save writes the one copy that changed, and a copy that ends takes its key away.
+    An agent's draft's copy is no backup's, since the core's draft does not outlive the app.
     A copy that does not read is left out and costs the space's other copies nothing.
     A space's backups are taken up when the space appears and before the first copy is made in it, so one that was hidden when the app started (its context missing from the catalog for a while) keeps them.
     A Secret's never is: not an object of the `secrets` resource, not the text of any editor that mentions a Secret, since a Secret's manifest can be pasted into another object's editor, and not a new manifest that does not parse, or whose kind is empty or any prefix of `Secret` in any case, since the values may be typed before the kind, which is `Sec` on its way to `Secret`.
