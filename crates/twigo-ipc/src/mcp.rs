@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use crate::{Environment, Level, LevelFilter, Mode, ObjectEvent};
+use crate::{Environment, Level, LevelFilter, Mode, Namespaces, ObjectEvent};
 
 /// How many rows, events or log entries a read returns when its `limit` is
 /// not given.
@@ -100,23 +100,13 @@ pub struct ContextEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GrantEntry {
-    pub namespaces: GrantedNamespaces,
+    pub namespaces: Namespaces,
     /// Whether it reads the pods' logs.
     pub logs: bool,
     /// Whether the context names another cluster now than the one the grant
     /// was given on, so every other tool answers that this agent has no
     /// grant there until the person grants it again.
     pub moved: bool,
-}
-
-/// The namespaces a grant reads.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum GrantedNamespaces {
-    /// Every namespace, and the kinds that live in none, such as nodes.
-    All,
-    /// Only these, and no kind that lives in no namespace.
-    Only(Vec<String>),
 }
 
 /// The arguments of `list`.

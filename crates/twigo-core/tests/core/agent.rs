@@ -31,8 +31,8 @@ use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
     DescribeArgs, DescribeResult, EventsArgs, EventsResult, FIELDS, FILTER, GetArgs, GetResult,
-    GrantedNamespaces, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAMESPACES, OpenArgs,
-    OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
+    ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAMESPACES, OpenArgs, OpenResult,
+    OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -825,10 +825,7 @@ async fn contexts_list_this_client_s_grants_and_connect_nowhere() {
     assert_eq!(names, ["kind-a", "kind-b", "kind-p"]);
     let kind_a = &listed.contexts[0];
     let grant = kind_a.grant.as_ref().expect("a grant on kind-a");
-    assert_eq!(
-        grant.namespaces,
-        GrantedNamespaces::Only(vec!["a".to_owned()])
-    );
+    assert_eq!(grant.namespaces, only(&["a"]));
     assert!(grant.logs);
     assert!(grant.moved, "given on another cluster");
     assert_eq!(kind_a.cluster, None, "no clients built yet");

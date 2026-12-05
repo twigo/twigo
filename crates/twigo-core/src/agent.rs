@@ -31,9 +31,9 @@ use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, FILTER, GetArgs,
-    GetResult, GrantEntry, GrantedNamespaces, Header, LIMIT, ListArgs, ListResult, ListRow,
-    LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAMESPACES, OpenArgs, OpenResult, OpenView,
-    REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
+    GetResult, GrantEntry, Header, LIMIT, ListArgs, ListResult, ListRow, LogBound, LogEntry,
+    LogsArgs, LogsResult, MOST, NAMESPACES, OpenArgs, OpenResult, OpenView, REQUIREMENTS,
+    Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, Gvr, IpcError, LevelFilter,
@@ -426,7 +426,11 @@ impl Agent {
                 .and_then(|env| self.core.connections.current(context, env));
             let grant = client.contexts().get(&context.name).map(|grant| {
                 let reached = reached.get(&context.name).copied().flatten();
-                granted(grant, reached != Some(grant.cluster()))
+                GrantEntry {
+                    namespaces: grant.namespaces().clone(),
+                    logs: grant.logs(),
+                    moved: reached != Some(grant.cluster()),
+                }
             });
             contexts.push(ContextEntry {
                 name: context.name.clone(),
@@ -1283,19 +1287,6 @@ fn no_grant(
         verb: verb.to_owned(),
         target: target.to_owned(),
     })
-}
-
-fn granted(grant: &Grant, moved: bool) -> GrantEntry {
-    GrantEntry {
-        namespaces: match grant.namespaces() {
-            Namespaces::All => GrantedNamespaces::All,
-            Namespaces::Only(namespaces) => {
-                GrantedNamespaces::Only(namespaces.iter().cloned().collect())
-            }
-        },
-        logs: grant.logs(),
-        moved,
-    }
 }
 
 /// What an agent's argument says wrong.

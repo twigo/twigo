@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -11,11 +12,12 @@ use crate::mcp::Health;
 use crate::{Gvr, Space};
 
 /// The namespaces a grant reads.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Namespaces {
-    /// Every namespace, and what is in none.
+    /// Every namespace, and the kinds that live in none, such as nodes.
     All,
+    /// Only these, and no kind that lives in no namespace.
     Only(BTreeSet<String>),
 }
 

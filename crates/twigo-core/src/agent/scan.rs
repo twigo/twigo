@@ -19,15 +19,16 @@ pub(super) fn mask(value: &mut Value) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use serde::Serialize;
     use serde_json::{Map, json};
     use twigo_ipc::mcp::{
         AccessAnswer, AccessCheck, AccessResult, Answer, ContextEntry, ContextsResult,
-        DescribeResult, Event, EventsResult, GetResult, GrantEntry, GrantedNamespaces, Header,
-        ListResult, ListRow, LogBound, LogEntry, LogsResult, Regarding, SchemaField, SchemaResult,
-        Truncated,
+        DescribeResult, Event, EventsResult, GetResult, GrantEntry, Header, ListResult, ListRow,
+        LogBound, LogEntry, LogsResult, Regarding, SchemaField, SchemaResult, Truncated,
     };
-    use twigo_ipc::{Level, Mode, ObjectEvent};
+    use twigo_ipc::{Level, Mode, Namespaces, ObjectEvent};
 
     use super::*;
 
@@ -72,7 +73,7 @@ mod tests {
                     mode: Mode::Guarded,
                     cluster: Some(key()),
                     grant: Some(GrantEntry {
-                        namespaces: GrantedNamespaces::Only(vec![key()]),
+                        namespaces: Namespaces::Only(BTreeSet::from([key()])),
                         logs: true,
                         moved: false,
                     }),
