@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use twigo_ipc::{AgentEvent, Opening, Space};
 use twigo_policy::{ClientId, ClusterDigest, Policy};
 
+use crate::catalog::Contexts;
 use crate::windows::{Followers, Unfollow, WindowId};
 
 /// How long the pages hear no second ask of one client for one context.
@@ -92,10 +93,22 @@ impl Agents {
     }
 
     /// Tells every page each change of the clients and their grants, a
-    /// grant's last use included, that `changes` ticks at, for as long as
-    /// the policy lives.
-    pub(crate) async fn follow_grants(&self, mut changes: watch::Receiver<u64>) {
-        while changes.changed().await.is_ok() {
+    /// grant's last use included, that `grants` ticks at, and each change of
+    /// the contexts, which can move a granted context to another cluster or
+    /// back, for as long as the policy and the catalog live.
+    pub(crate) async fn follow_changes(
+        &self,
+        mut grants: watch::Receiver<u64>,
+        mut contexts: watch::Receiver<Option<Arc<Contexts>>>,
+    ) {
+        loop {
+            let changed = tokio::select! {
+                changed = grants.changed() => changed,
+                changed = contexts.changed() => changed,
+            };
+            if changed.is_err() {
+                return;
+            }
             self.state().followers.tell_all(&AgentEvent::Changed);
         }
     }

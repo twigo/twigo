@@ -2060,6 +2060,22 @@ async fn a_call_refused_for_no_grant_tells_a_following_page_once() {
 }
 
 #[tokio::test]
+async fn a_page_hears_a_change_of_the_contexts_which_can_move_a_granted_one() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, windows) = cluster.core(data.path()).await;
+    let window = windows.open("main");
+    let (send, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    core.follow_agents(&window, move |event| send.send(event).is_ok());
+    let moved = cluster
+        .kubeconfig()
+        .replace("fake.invalid", "elsewhere.invalid");
+    std::fs::write(data.path().join("config"), moved).unwrap();
+    let heard = tokio::time::timeout(WAIT, heard.recv()).await.unwrap();
+    assert!(matches!(heard, Some(AgentEvent::Changed)), "{heard:?}");
+}
+
+#[tokio::test]
 async fn a_page_hears_the_ask_of_a_grant_that_moved_and_each_use_a_call_noted() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();

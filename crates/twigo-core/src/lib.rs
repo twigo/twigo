@@ -1032,9 +1032,10 @@ impl Core {
         // too.
         let grants = self.policy.grant_changes();
         let uses = grants.clone();
+        let contexts = self.catalog.subscribe();
         self.duty(&mut supervisor, "agent grants", move |core| {
-            let grants = grants.clone();
-            async move { core.agents.follow_grants(grants).await }
+            let (grants, contexts) = (grants.clone(), contexts.clone());
+            async move { core.agents.follow_changes(grants, contexts).await }
         });
         self.duty(&mut supervisor, "grant uses", move |core| {
             let uses = uses.clone();
