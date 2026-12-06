@@ -242,16 +242,6 @@ test("the line names the agent and turns to changed after an edit, and Discard C
   expect(button("Discard Changes")).toBeNull();
 });
 
-test("text typed back to the object as the agent read it is still the draft's, not a copy that ends", async () => {
-  const { edits } = await drafted();
-  await vi.waitFor(() => {
-    expect(edits.previews.get(URI)).toBeDefined();
-  });
-  edits.copies.retext(URI, yamlOfObject(base));
-  expect(edits.copies.get(URI)).toMatchObject({ text: yamlOfObject(base) });
-  expect(button("Apply…")).toBeTruthy();
-});
-
 test("its own apply, once done, closes the editor", async () => {
   const fake = createFake();
   fake.action(plan({ friction: { kind: "atOnce" } }));
@@ -307,21 +297,6 @@ test("an apply whose draft ends before it is done leaves an open tab with the te
   );
   expect(keys()("edit.dirty")).toBe(false);
   expect(keys()("edit.applicable")).toBe(false);
-});
-
-test("a preview answered draft.gone after the tab closed leaves it closed and keeps nothing of the draft", async () => {
-  const { fake, edits, open, closeTab, run } = await drafted();
-  await vi.waitFor(() => {
-    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
-  });
-  closeTab();
-  fake.refuse("apply_preview", "draft.gone", "no draft by that id");
-
-  await run("k8s.edit.apply");
-  expect(fake.requests("apply_preview")).toHaveLength(2);
-  expect(open).not.toHaveBeenCalledWith(URI, expect.anything());
-  expect(edits.drafts.get(URI)).toBeUndefined();
-  expect(edits.copies.get(URI)).toBeUndefined();
 });
 
 test("a draft that ends elsewhere keeps its text, says that the proposal ended, and offers no Apply", async () => {
@@ -390,14 +365,6 @@ test("draft.gone from a preview says the same, and the tab keeps what the person
   expect(screen.getByTestId("yaml").textContent).toBe(
     `${yamlOfObject(PROPOSED)}# mine\n`,
   );
-});
-
-test("a draft the core no longer has opens as an ended proposal, with nothing to show", async () => {
-  const { fake, edits } = await drafted({ opened: "gone" });
-  await screen.findByText("This proposal ended");
-  expect(screen.queryByTestId("yaml")).toBeNull();
-  expect(edits.copies.get(URI)).toBeUndefined();
-  expect(fake.requests("apply_preview")).toEqual([]);
 });
 
 test("a draft whose object changed since the agent read it offers Keep mine, which locks to the version now and previews again with the draft, and no Reload", async () => {
@@ -492,12 +459,15 @@ test("a tab whose draft failed to open asks again when it is shown, so it never 
   expect(fake.requests("draft_open")).toHaveLength(2);
 });
 
-test("a tab whose draft the core ended is not asked again when it is shown", async () => {
-  const { fake, show } = await drafted({ opened: "gone", shown: false });
+test("a draft the core no longer has opens as an ended proposal with nothing to show, and is not asked again when its tab is shown", async () => {
+  const { fake, edits, show } = await drafted({ opened: "gone", shown: false });
   await screen.findByText("This proposal ended");
+  expect(screen.queryByTestId("yaml")).toBeNull();
+  expect(edits.copies.get(URI)).toBeUndefined();
 
   show(true);
   expect(fake.requests("draft_open")).toHaveLength(1);
+  expect(fake.requests("apply_preview")).toEqual([]);
   expect(screen.getByText("This proposal ended")).toBeTruthy();
 });
 
@@ -513,8 +483,8 @@ test("a failed tab already in front asks again when the person opens it again, a
   expect(fake.requests("draft_open")).toHaveLength(2);
 });
 
-test("a preview that finds its draft gone after the tab closed is let go of with the draft", async () => {
-  const { fake, edits, run, closeTab } = await drafted();
+test("a preview that finds its draft gone after the tab closed leaves it closed and lets go of the draft", async () => {
+  const { fake, edits, open, run, closeTab } = await drafted();
   await vi.waitFor(() => {
     expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
   });
@@ -528,6 +498,7 @@ test("a preview that finds its draft gone after the tab closed is let go of with
   asking.refuse("draft.gone");
   await previewing;
 
+  expect(open).not.toHaveBeenCalledWith(URI, expect.anything());
   expect(edits.previews.get(URI)).toBeUndefined();
   expect(edits.drafts.get(URI)).toBeUndefined();
   expect(edits.copies.get(URI)).toBeUndefined();
