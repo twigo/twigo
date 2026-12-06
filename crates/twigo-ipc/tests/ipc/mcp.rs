@@ -1,6 +1,5 @@
 use schemars::{JsonSchema, schema_for};
 use serde_json::json;
-use twigo_ipc::DraftId;
 use twigo_ipc::mcp::{
     AccessArgs, AccessResult, CHECKS, ContextsArgs, ContextsResult, DEPTH, DescribeArgs,
     DescribeResult, DiffArgs, DiffResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs,
@@ -177,25 +176,4 @@ fn an_operation_tells_a_value_of_null_from_none() {
     let null = read(json!({"op": "add", "path": "/a", "value": null}));
     let none = read(json!({"op": "remove", "path": "/a"}));
     assert_eq!((null.value, none.value), (Some(json!(null)), None));
-}
-
-#[test]
-fn a_draft_s_id_is_32_lowercase_hexadecimal_digits() {
-    let id: DraftId = "0123456789abcdef0123456789abcdef".parse().unwrap();
-    assert_eq!(
-        serde_json::to_value(id).unwrap(),
-        json!("0123456789abcdef0123456789abcdef")
-    );
-    for wrong in [
-        "0123456789ABCDEF0123456789ABCDEF",
-        "0123456789abcdef0123456789abcde",
-        "0123456789abcdef0123456789abcdefa",
-        "0123456789abcdef0123456789abcdeg",
-    ] {
-        assert!(wrong.parse::<DraftId>().is_err(), "{wrong}");
-        assert!(
-            serde_json::from_value::<DraftId>(json!(wrong)).is_err(),
-            "{wrong}"
-        );
-    }
 }

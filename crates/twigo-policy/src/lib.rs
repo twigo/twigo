@@ -14,7 +14,6 @@ mod file;
 pub mod friction;
 mod gate;
 mod grants;
-mod hex;
 mod policy;
 mod private;
 mod protection;
@@ -29,7 +28,6 @@ pub use connection::Connection;
 pub use file::PolicyFile;
 pub use gate::{Gate, GateLayer, Gated, RecheckLayer, Rechecked};
 pub use grants::{Client, Grant, GrantRefused, Grants, Uses};
-pub use hex::NotHex;
 pub use policy::{
     Beneath, Change, Ended, LASTING, Metadata, NotMade, Outlived, PlannedChange, Policy, Refused,
     StartOver, Steward, TypeLock, UNLOCK,

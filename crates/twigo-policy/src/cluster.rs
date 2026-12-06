@@ -6,8 +6,6 @@
 
 use aws_lc_rs::digest::{SHA256, digest};
 
-use crate::hex;
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ClusterDigest([u8; 32]);
 
@@ -19,4 +17,4 @@ impl ClusterDigest {
     }
 }
 
-hex::text!(ClusterDigest);
+twigo_ipc::hex_text!(ClusterDigest);
