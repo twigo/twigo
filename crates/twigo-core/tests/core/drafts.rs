@@ -348,7 +348,7 @@ async fn a_create_and_an_update_answer_changed_and_keep_a_draft_a_following_page
         }
     );
     let kept = world.core.draft(draft).unwrap();
-    let opened = kept.opened.unwrap();
+    let opened = kept.opened.as_ref().unwrap();
     assert_eq!(opened.base["spec"]["replicas"], 2);
     assert_eq!(opened.lock, opened.base["metadata"]["resourceVersion"]);
     assert_eq!(kept.edited["spec"]["replicas"], 3);
@@ -1534,8 +1534,8 @@ async fn a_page_opens_any_client_s_draft_in_its_context_s_space_the_same_until_i
         update,
         DraftOpened {
             space: "kind-a".to_owned(),
-            opened: kept.opened,
-            edited: kept.edited,
+            opened: kept.opened.clone(),
+            edited: kept.edited.clone(),
             label: "mine".to_owned(),
         }
     );
