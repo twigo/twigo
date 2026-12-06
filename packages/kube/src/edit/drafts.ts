@@ -134,6 +134,11 @@ export class DraftEdits {
   }
 
   #took(uri: string, opened: DraftOpened): void {
+    const ended = this.#ending.delete(uri);
+    if (ended && this.#unshown.has(uri)) {
+      this.#forget(uri);
+      return;
+    }
     const text = yamlOfObject(opened.edited);
     this.copies.propose(uri, opened.space, opened.opened, text);
     this.#drafts.set(uri, {
@@ -145,7 +150,7 @@ export class DraftEdits {
         text,
         target: opened.opened?.target,
         kind: kindOf(opened.edited),
-        ended: this.#ending.delete(uri),
+        ended,
         previewed: false,
       },
     });
