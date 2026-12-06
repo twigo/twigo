@@ -19,8 +19,7 @@ mod trigger;
 pub(crate) mod undo;
 
 pub(crate) use apply::{
-    Failed, Live, Prepared, Preview, Previewing, apply, dry_run_edit, preview, previewed, send,
-    sides,
+    Failed, Live, Prepared, Preview, Previewing, apply, dry_run_edit, preview, send, sides,
 };
 pub(crate) use cordon::cordon;
 pub(crate) use delete::delete;

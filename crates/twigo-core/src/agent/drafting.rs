@@ -32,9 +32,7 @@ use twigo_redact::{for_agent, for_view, holds_helm_release, holds_tiller_release
 
 use super::work::Masked;
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
-use crate::actions::{
-    self, Failed, Found, Live, Preview, Previewing, Target, dry_run_edit, previewed,
-};
+use crate::actions::{self, Failed, Found, Live, Preview, Previewing, Target, dry_run_edit};
 use crate::drafts::Kept;
 use paths::Hiding;
 
@@ -109,13 +107,11 @@ impl Agent {
             .transpose()?;
         let clients = &reach.clients;
         let mut resolved = None;
-        let action = previewed(context, opened.as_deref(), &edited);
         let what = what(&edited);
         let previewed = dry_run_edit(
             &self.core,
             Previewing {
                 context: context.clone(),
-                object: action,
                 resources: &resources,
                 opened: target.zip(opened.clone()),
                 edited: Arc::clone(&edited),

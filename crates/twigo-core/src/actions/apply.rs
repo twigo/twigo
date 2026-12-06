@@ -220,7 +220,6 @@ impl Preview {
 /// none where no plan will take it.
 pub(crate) struct Previewing<'a> {
     pub(crate) context: String,
-    pub(crate) object: Previewed,
     pub(crate) resources: &'a [Served],
     /// The object it edits, and its target; none for a manifest.
     pub(crate) opened: Option<(Target, Arc<OpenedEdit>)>,
@@ -756,7 +755,7 @@ pub(crate) fn sides(live: Value, result: Value, release: bool) -> (Value, Value)
 }
 
 /// The object a preview of this request is of.
-pub(crate) fn previewed(context: &str, opened: Option<&OpenedEdit>, edited: &Value) -> Previewed {
+fn previewed(context: &str, opened: Option<&OpenedEdit>, edited: &Value) -> Previewed {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     match opened {
         Some(opened) => Previewed {
@@ -885,7 +884,6 @@ pub(crate) async fn preview(
         core,
         Previewing {
             context,
-            object,
             resources: &resources,
             opened: opened_target.zip(opened.map(Arc::new)),
             edited: Arc::new(edited),
@@ -965,7 +963,6 @@ pub(crate) async fn dry_run_edit(
 ) -> Result<Preview, Failed> {
     let Previewing {
         context,
-        object,
         resources,
         opened,
         edited,
@@ -974,6 +971,11 @@ pub(crate) async fn dry_run_edit(
         dropped,
         keep,
     } = previewing;
+    let object = previewed(
+        &context,
+        opened.as_ref().map(|(_, opened)| opened.as_ref()),
+        &edited,
+    );
     let (target, status_subresource, clients) = checked_target(
         context.clone(),
         resources,
