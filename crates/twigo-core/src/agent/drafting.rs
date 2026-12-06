@@ -20,7 +20,7 @@ use jiff::Timestamp;
 use json_patch::{PatchErrorKind, PatchOperation as Op};
 use serde_json::{Value, json};
 use twigo_ipc::mcp::{
-    DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NESTING, OPERATIONS,
+    DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NAME, NESTING, OPERATIONS,
     PatchOp, PatchOperation, VALUE,
 };
 use twigo_ipc::{
@@ -550,7 +550,7 @@ fn what(edited: &Value) -> String {
 
 /// The object of `kind` named `name`, as an error says it.
 fn named(kind: &str, name: &str) -> String {
-    format!("{} {}", printable(kind, FIELD), printable(name, FIELD))
+    format!("{} {}", printable(kind, NAME), printable(name, NAME))
 }
 
 /// Whether `object` is a ConfigMap that Helm 3 or Helm 2's Tiller keeps a

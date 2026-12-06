@@ -35,8 +35,8 @@ use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
     EventsResult, FILTER, GetArgs, GetResult, GrantEntry, Header, LIMIT, ListArgs, ListResult,
-    ListRow, LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAMESPACES, OpenArgs, OpenResult,
-    OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
+    ListRow, LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAME, NAMESPACE, NAMESPACES, OpenArgs,
+    OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Access, BlockReason, Blocked, ContextAccess, DraftId, ErrorCode, EventList, Gvr, IpcError,
@@ -364,9 +364,10 @@ impl Agent {
 
     /// Runs a call and records its audit line, with the `items` it answers:
     /// the context named in what it answers where it would wait for the
-    /// person to sign in, `mcp.invalid-argument` where it could not form a
-    /// request, `internal.panic` where it panicked, and a line that says it
-    /// was cancelled where its future is dropped before it ends.
+    /// person to sign in, `mcp.invalid-argument` where a target's names are
+    /// past their bounds, before it runs, or it could not form a request,
+    /// `internal.panic` where it panicked, and a line that says it was
+    /// cancelled where its future is dropped before it ends.
     async fn call<T>(
         &self,
         tool: &str,
@@ -383,10 +384,13 @@ impl Agent {
             noted: Noted::default(),
             outcome: McpOutcome::Cancelled,
         };
-        let answered = contain("agent call", run(&mut line.noted))
-            .await
-            .unwrap_or_else(|_| Err(IpcError::panicked("this call")))
-            .map_err(argued);
+        let answered = match names(targets) {
+            Ok(()) => contain("agent call", run(&mut line.noted))
+                .await
+                .unwrap_or_else(|_| Err(IpcError::panicked("this call"))),
+            Err(refused) => Err(refused),
+        }
+        .map_err(argued);
         let answered = match context {
             Some(context) => signing_in(context, answered),
             None => answered,
@@ -817,6 +821,9 @@ impl Agent {
     }
 
     async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<OpenResult, IpcError> {
+        for namespace in &args.namespaces {
+            longer("namespace", Some(namespace), NAMESPACE)?;
+        }
         let reach = self.reach(&args.context, noted).await?;
         let opening = if args.view == OpenView::Draft {
             self.drafted(args, &reach, noted)?
@@ -1398,6 +1405,26 @@ fn no_grant(
 /// What an agent's argument says wrong.
 fn invalid(message: impl Into<String>) -> IpcError {
     IpcError::new(ErrorCode::McpInvalidArgument, message)
+}
+
+/// Refuses a kind, a namespace or a name of `targets` longer than any that
+/// Kubernetes names, before anything looks it up or echoes it.
+fn names(targets: &[McpTarget<'_>]) -> Result<(), IpcError> {
+    for target in targets {
+        longer("kind", target.kind, NAME)?;
+        longer("namespace", target.namespace, NAMESPACE)?;
+        longer("name", target.name, NAME)?;
+    }
+    Ok(())
+}
+
+fn longer(what: &str, text: Option<&str>, most: usize) -> Result<(), IpcError> {
+    match text {
+        Some(text) if text.chars().count() > most => {
+            Err(invalid(format!("a {what} is at most {most} characters")))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Refuses a filter longer than [`FILTER`], as its regex's parse costs time

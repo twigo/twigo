@@ -21,6 +21,17 @@ use crate::{
 pub const LIMIT: u32 = 100;
 /// The most rows or events a read returns.
 pub const MOST: u32 = 500;
+/// The most characters of a kind or of an object's name that a call names,
+/// as Kubernetes bounds most names, a DNS subdomain
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/util/validation/validation.go#L190-L191)),
+/// and joins the plural and group of a custom resource's kind in such a
+/// name
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go#L78-L81)).
+pub const NAME: usize = 253;
+/// The most characters of a namespace that a call names, as Kubernetes
+/// bounds a namespace's name, a DNS label
+/// ([generic.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/api/validation/generic.go#L66-L69)).
+pub const NAMESPACE: usize = 63;
 /// The most namespaces a `list`, or a table `open_in_twigo` opens, names,
 /// each a request of its own.
 pub const NAMESPACES: usize = 50;
@@ -131,11 +142,12 @@ pub struct ListArgs {
     /// The kind, as kubectl names it: plural, singular, kind or short name
     /// (`deployments`, `deployment`, `Deployment`, `deploy`), with `.group`
     /// where two groups serve the name (`certificates.cert-manager.io`).
+    #[schemars(length(max = NAME))]
     pub kind: String,
     /// None lists every namespace the grant reads, and a kind that lives in
     /// no namespace.
     #[serde(default)]
-    #[schemars(length(max = NAMESPACES))]
+    #[schemars(length(max = NAMESPACES), inner(length(max = NAMESPACE)))]
     pub namespaces: Vec<String>,
     /// Lists only the objects whose labels match, as kubectl's `-l`:
     /// `app=web,tier!=cache`.
@@ -145,7 +157,7 @@ pub struct ListArgs {
     /// `--field-selector`: `status.phase=Running`.
     #[serde(default)]
     pub field_selector: Option<String>,
-    /// How many rows to return at most: 100 when not given, 500 at most.
+    /// How many rows to return at most: 100 when not given.
     #[serde(default)]
     #[schemars(range(min = 1, max = 500))]
     pub limit: Option<u32>,
@@ -205,10 +217,13 @@ pub struct GetArgs {
     /// A name from `contexts`.
     pub context: String,
     /// The kind, as `list` takes it.
+    #[schemars(length(max = NAME))]
     pub kind: String,
     /// None for a kind that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
+    #[schemars(length(max = NAME))]
     pub name: String,
     /// JSONPath expressions (RFC 9535) of the parts to return, such as
     /// `$.spec.template.spec.containers[*].image`, with no comma and
@@ -241,10 +256,13 @@ pub struct DescribeArgs {
     /// A name from `contexts`.
     pub context: String,
     /// The kind, as `list` takes it.
+    #[schemars(length(max = NAME))]
     pub kind: String,
     /// None for a kind that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
+    #[schemars(length(max = NAME))]
     pub name: String,
 }
 
@@ -268,15 +286,17 @@ pub struct EventsArgs {
     pub context: String,
     /// The object's kind, as `list` takes it; none for a namespace's events.
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub kind: Option<String>,
     /// The namespace; none only for an object that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
     /// The object's name, given with `kind`.
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub name: Option<String>,
-    /// How many events to return at most, the newest: 100 when not given,
-    /// 500 at most.
+    /// How many events to return at most, the newest: 100 when not given.
     #[serde(default)]
     #[schemars(range(min = 1, max = 500))]
     pub limit: Option<u32>,
@@ -321,11 +341,14 @@ pub struct LogsArgs {
     pub context: String,
     /// A pod, or a Deployment, ReplicaSet, StatefulSet, DaemonSet, Job or
     /// CronJob, as `list` takes the kind.
+    #[schemars(length(max = NAME))]
     pub kind: String,
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: String,
+    #[schemars(length(max = NAME))]
     pub name: String,
     /// The container to read in each pod, an init container too; none reads
-    /// every container of each pod, its init containers left out.
+    /// every container but the init ones.
     #[serde(default)]
     pub container: Option<String>,
     /// Reads each container's previous instance, as after a restart.
@@ -346,8 +369,7 @@ pub struct LogsArgs {
     #[serde(default)]
     #[schemars(length(max = FILTER))]
     pub filter: Option<String>,
-    /// How many entries to return at most, the newest: 100 when not given,
-    /// 1000 at most.
+    /// How many entries to return at most, the newest: 100 when not given.
     #[serde(default)]
     #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<u32>,
@@ -412,6 +434,7 @@ pub struct SchemaArgs {
     /// A name from `contexts`.
     pub context: String,
     /// The kind, as `list` takes it.
+    #[schemars(length(max = NAME))]
     pub kind: String,
     /// The field to read, by its names from the kind's root joined by dots,
     /// an array's items and a map's values read past it:
@@ -481,10 +504,10 @@ pub struct AccessCheck {
     /// As RBAC names it: `get`, `list`, `watch`, `create`, `update`,
     /// `patch`, `delete`.
     pub verb: String,
-    /// The kind, as `list` takes it. For `releases.helm.sh`, asked with
-    /// `get` or `list` and no name, the answer is whether the person may
-    /// list and get the Secrets of the namespace, which reading Helm releases
-    /// needs.
+    /// The kind, as `list` takes it. For `releases.helm.sh` with `get` or
+    /// `list` and no name, it answers whether the person may list and get
+    /// the namespace's Secrets, which Helm releases are read from.
+    #[schemars(length(max = NAME))]
     pub kind: String,
     /// A subresource, such as `log`, `exec` or `scale`.
     #[serde(default)]
@@ -492,9 +515,11 @@ pub struct AccessCheck {
     /// The namespace; none asks about every namespace, or a kind that lives
     /// in none.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
     /// One object by name, for rules that name the objects they allow.
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub name: Option<String>,
 }
 
@@ -534,18 +559,21 @@ pub struct OpenArgs {
     /// The kind, as `list` takes it; `releases.helm.sh` opens a Helm release,
     /// or the releases' table.
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub kind: Option<String>,
     /// None for a kind that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub name: Option<String>,
     /// A Helm release's revision; its latest when not given.
     #[serde(default)]
     pub revision: Option<u32>,
     /// A table's namespaces; every namespace when not given.
     #[serde(default)]
-    #[schemars(length(max = NAMESPACES))]
+    #[schemars(length(max = NAMESPACES), inner(length(max = NAMESPACE)))]
     pub namespaces: BTreeSet<String>,
     /// A table's rows that hold this text, in any case; a substring, never a
     /// regex between slashes.
@@ -610,11 +638,14 @@ pub struct DiffArgs {
     pub manifest: Option<Map<String, Value>>,
     /// As `list` takes it.
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub kind: Option<String>,
     /// None for a kind that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub name: Option<String>,
     #[serde(default)]
     #[schemars(length(max = OPERATIONS))]

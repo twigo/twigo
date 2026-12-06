@@ -13,8 +13,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use twigo_core::testing::{self, audited, typed};
 use twigo_core::{Started, Window, Windows};
 use twigo_ipc::mcp::{
-    DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NESTING, OPERATIONS,
-    OpenArgs, OpenResult, OpenView, VALUE,
+    DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NAME, NAMESPACE, NESTING,
+    OPERATIONS, OpenArgs, OpenResult, OpenView, VALUE,
 };
 use twigo_ipc::{
     AgentEvent, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Draft,
@@ -1205,10 +1205,12 @@ async fn arguments_past_their_bounds_are_refused_before_anything_is_sent() {
     deep["data"] = nested;
     let mut created = create(config_map("a", "c"));
     created.kind = Some("configmaps".to_owned());
+    let mut namespaced = replicas(3);
+    namespaced.namespace = Some("n".repeat(NAMESPACE + 1));
     world.sent();
 
     for args in [
-        replicas_with(vec![replace; OPERATIONS + 1]),
+        replicas_with(vec![replace.clone(); OPERATIONS + 1]),
         replicas_with(vec![
             json!({"op": "add", "path": format!("/{}", "x".repeat(FIELD)), "value": 1}),
         ]),
@@ -1217,10 +1219,19 @@ async fn arguments_past_their_bounds_are_refused_before_anything_is_sent() {
         ]),
         create(deep),
         created,
+        update(&"k".repeat(NAME + 1), "web", json!([replace.clone()])),
+        update(
+            "deployments",
+            &"w".repeat(NAME + 1),
+            json!([replace.clone()]),
+        ),
+        namespaced,
+        create(config_map("a", &"c".repeat(NAME + 1))),
     ] {
         let refused = world.diff(args).await.unwrap_err();
 
         assert_eq!(refused.code, ErrorCode::McpInvalidArgument, "{refused:?}");
+        assert!(refused.message.chars().count() <= NAMESPACE, "{refused:?}");
         assert_eq!(world.sent(), Vec::<String>::new());
     }
 }

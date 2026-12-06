@@ -29,8 +29,9 @@ use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
     DescribeArgs, DescribeResult, DiffAction, DiffArgs, EventsArgs, EventsResult, FIELDS, FILTER,
-    GetArgs, GetResult, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAMESPACES, OpenArgs,
-    OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
+    GetArgs, GetResult, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAME, NAMESPACE,
+    NAMESPACES, OpenArgs, OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs,
+    SchemaResult, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -2878,6 +2879,60 @@ async fn a_list_names_and_an_access_asks_at_most_their_bound_and_past_it_sends_n
             (json!("access"), CHECKS, Value::Null),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_kind_a_namespace_or_a_name_past_its_bound_answers_an_invalid_argument_and_sends_nothing()
+{
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.pod("a", "p");
+    let agent = agent(&core, mine, 1);
+    let (kind, namespace, name) = (
+        "k".repeat(NAME + 1),
+        "n".repeat(NAMESPACE + 1),
+        "p".repeat(NAME + 1),
+    );
+    cluster.sent();
+
+    for args in [
+        get(&kind, Some("a"), "p", &[]),
+        get("pods", Some(&namespace), "p", &[]),
+        get("pods", Some("a"), &name, &[]),
+    ] {
+        let refused = agent.get(args).await.unwrap_err();
+
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+        assert!(refused.message.chars().count() <= NAMESPACE, "{refused:?}");
+        assert_eq!(cluster.sent(), Vec::<String>::new());
+    }
+    let table = OpenArgs {
+        view: OpenView::List,
+        namespace: None,
+        name: None,
+        namespaces: [namespace.clone()].into(),
+        ..open_pod()
+    };
+    let refused = agent.open(table).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+    assert!(refused.message.chars().count() <= NAMESPACE, "{refused:?}");
+    assert_eq!(cluster.sent(), Vec::<String>::new());
+    for args in [
+        get(&kind[..NAME], Some("a"), "p", &[]),
+        get("pods", Some(&namespace[..NAMESPACE]), "p", &[]),
+        get("pods", Some("a"), &name[..NAME], &[]),
+    ] {
+        let answered = agent.get(args).await.unwrap_err();
+
+        assert_ne!(answered.code, ErrorCode::McpInvalidArgument, "{answered:?}");
+    }
 }
 
 #[tokio::test]

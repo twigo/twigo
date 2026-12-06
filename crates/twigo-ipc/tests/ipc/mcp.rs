@@ -4,8 +4,8 @@ use twigo_ipc::DraftId;
 use twigo_ipc::mcp::{
     AccessArgs, AccessResult, CHECKS, ContextsArgs, ContextsResult, DEPTH, DescribeArgs,
     DescribeResult, DiffArgs, DiffResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs,
-    GetResult, ListArgs, ListResult, LogsArgs, LogsResult, NAMESPACES, OPERATIONS, OpenArgs,
-    OpenResult, PatchOperation, REQUIREMENTS, SELECTOR, SchemaArgs, SchemaResult,
+    GetResult, ListArgs, ListResult, LogsArgs, LogsResult, NAME, NAMESPACE, NAMESPACES, OPERATIONS,
+    OpenArgs, OpenResult, PatchOperation, REQUIREMENTS, SELECTOR, SchemaArgs, SchemaResult,
 };
 
 fn root<T: JsonSchema>() -> (String, serde_json::Value) {
@@ -59,6 +59,42 @@ fn a_list_names_and_an_access_asks_a_bounded_number() {
         ),
         (&NAMESPACES.into(), &CHECKS.into())
     );
+}
+
+#[test]
+fn every_kind_namespace_and_name_a_call_names_is_bounded_in_the_schema() {
+    let mut bounds = Vec::new();
+    for (tool, schema) in [
+        root::<ListArgs>(),
+        root::<GetArgs>(),
+        root::<DescribeArgs>(),
+        root::<EventsArgs>(),
+        root::<LogsArgs>(),
+        root::<SchemaArgs>(),
+        root::<AccessArgs>(),
+        root::<OpenArgs>(),
+        root::<DiffArgs>(),
+    ] {
+        let defined = schema["$defs"]
+            .as_object()
+            .into_iter()
+            .flat_map(|defs| defs.values());
+        for object in std::iter::once(&schema).chain(defined) {
+            for (field, property) in object["properties"].as_object().into_iter().flatten() {
+                let (bound, most) = match field.as_str() {
+                    "kind" | "name" => (&property["maxLength"], NAME),
+                    "namespace" => (&property["maxLength"], NAMESPACE),
+                    "namespaces" => (&property["items"]["maxLength"], NAMESPACE),
+                    _ => continue,
+                };
+                bounds.push((format!("{tool} {field}"), bound.clone(), json!(most)));
+            }
+        }
+    }
+    assert_eq!(bounds.len(), 25);
+    for (field, bound, most) in bounds {
+        assert_eq!(bound, most, "{field}");
+    }
 }
 
 #[test]

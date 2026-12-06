@@ -1279,7 +1279,7 @@ async fn an_mcp_client_with_no_grant_sends_nothing_in_any_mode_whatever_approves
 }
 
 #[tokio::test]
-async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped() {
+async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped_its_names_cut() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("audit.jsonl");
     let (policy, _) = Policy::new(
@@ -1303,9 +1303,12 @@ async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped() {
         )
         .unwrap();
     let mcp = policy.gate("c", Actor::Mcp(mine)).reaching(cluster);
+    let (namespace, name) = ("n".repeat(30_000), "p".repeat(30_000));
+    let long = format!("/api/v1/namespaces/{namespace}/pods/{name}");
     for (method, uri, answer) in [
         (Method::GET, "/api/v1/namespaces/b/pods", Pass),
         (Method::GET, PODS, Block),
+        (Method::GET, long.as_str(), Block),
         (
             Method::POST,
             "/api/v1/namespaces/a/configmaps?dryRun=All",
@@ -1334,10 +1337,13 @@ async fn the_audit_log_names_the_mcp_client_whose_request_the_gate_stopped() {
             "mode": "read-write", "blocked": blocked,
         })
     };
+    let cut = |text: &str, most: usize| format!("{}…", &text[..most - 1]);
+    let named = format!("pods/{} in {}", cut(&name, 253), cut(&namespace, 63));
     assert_eq!(
         lines,
         [
             line("list", "pods in a", "read", "noGrant"),
+            line("get", &named, "read", "noGrant"),
             line("create", "configmaps in a", "dryRun", "noGrant"),
             line("create", "configmaps in a", "write", "agent"),
         ]
