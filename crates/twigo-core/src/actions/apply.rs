@@ -56,7 +56,7 @@ use twigo_apply::openapi::{Document, Node};
 use twigo_cache::once::{Here, Jobs};
 use twigo_ipc::{
     Affected, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Discovered,
-    DraftId, ErrorCode, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
+    ErrorCode, IpcError, OpenedEdit, PreviewId, RequestClass, Resource as Served,
 };
 use twigo_kinds::{Resource, is_segment};
 use twigo_kube::client::{Clients, Server};
@@ -837,16 +837,7 @@ pub(crate) async fn preview(
         .map_err(|error| IpcError::from(&error))?;
     let reaches = clients.cluster().digest();
     let proposed = draft
-        .map(|id| {
-            proposal(
-                core.draft(id),
-                id,
-                &context,
-                reaches,
-                opened.as_ref(),
-                &edited,
-            )
-        })
+        .map(|id| proposal(core.draft(id), &context, reaches, opened.as_ref(), &edited))
         .transpose()?;
     let mut follower = core.followed(&context).await.follow();
     let followed = loop {
@@ -897,8 +888,8 @@ pub(crate) async fn preview(
     Ok(preview.heard())
 }
 
-/// The origin of an edit that applies the agent's draft `id`, `kept` while
-/// Twigo keeps it, refused where the draft ended, or is of another context
+/// The origin of an edit that applies an agent's draft, `kept` while Twigo
+/// keeps it, refused where the draft ended, or is of another context
 /// than `context` or of another object than the edit's: for an update its
 /// target, for a new object the manifest's group, kind, namespace and name;
 /// and as ended where it was made on another cluster than the context
@@ -906,7 +897,6 @@ pub(crate) async fn preview(
 /// the object they send is not the draft's as values.
 fn proposal(
     kept: Option<Kept>,
-    id: DraftId,
     context: &str,
     reaches: ClusterDigest,
     opened: Option<&OpenedEdit>,
@@ -931,7 +921,7 @@ fn proposal(
     Ok(Proposal {
         client: kept.client,
         label: kept.draft.label,
-        draft: id,
+        draft: kept.draft.id,
         changed: *edited != kept.edited,
     })
 }
@@ -2320,7 +2310,7 @@ mod tests {
     use bytes::Bytes;
     use http_body_util::Full;
     use serde_json::json;
-    use twigo_ipc::{ErrorKind, Gvr, ResourceRef};
+    use twigo_ipc::{DraftId, ErrorKind, Gvr, ResourceRef};
     use twigo_kube::client::{Budgets, Pipe};
     use twigo_redact::HIDDEN;
 
@@ -2504,7 +2494,6 @@ mod tests {
         let proposed = |reaches| {
             proposal(
                 Some(kept.clone()),
-                id,
                 "kind-a",
                 reaches,
                 Some(&opened),
