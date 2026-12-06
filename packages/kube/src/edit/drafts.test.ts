@@ -130,6 +130,23 @@ test("a draft that ends and whose editor closes while draft_open is in flight is
   expect(workbench.editors.isDirty(uri(ID))).toBe(false);
 });
 
+test("a draft that fails to open after its editor closed is let go of as it fails, and the next editor asks again", async () => {
+  const { fake, edits, close } = await services();
+  const asking = fake.hold("draft_open");
+  const opening = edits.drafts.open(uri(ID));
+  close(uri(ID));
+  asking.refuse("draft.gone");
+  await opening;
+
+  expect(edits.drafts.get(uri(ID))).toBeUndefined();
+  expect(edits.drafts.editorsOf(ID)).toEqual([]);
+
+  fake.reply("draft_open", OPENED);
+  await edits.drafts.open(uri(ID));
+  expect(fake.requests("draft_open")).toHaveLength(2);
+  expect(edits.drafts.proposal(uri(ID))).toBeDefined();
+});
+
 test("a draft that is let go of lets go of the object its editor last saw, and one that is kept keeps it", async () => {
   const { edits, close } = await services();
   await edits.drafts.open(uri(ID));

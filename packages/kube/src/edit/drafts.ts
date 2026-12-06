@@ -77,7 +77,8 @@ export class DraftEdits {
       this.#took(uri, await this.backend.invoke("draft_open", { id }));
     } catch (error) {
       this.#ending.delete(uri);
-      this.#drafts.set(uri, { state: "failed", error: toIpcError(error) });
+      if (this.#unshown.has(uri)) this.#forget(uri);
+      else this.#drafts.set(uri, { state: "failed", error: toIpcError(error) });
     }
     this.changes.emit();
   }
