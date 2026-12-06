@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use twigo_core::testing::{self, audited, typed};
+use twigo_core::testing::{self, applying, audited, proposed, typed};
 use twigo_core::{Started, Window, Windows};
 use twigo_ipc::mcp::{
     DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NAME, NAMESPACE, NESTING,
@@ -160,17 +160,6 @@ impl World {
     }
 }
 
-fn applying(opened: &DraftOpened, edited: Value, draft: DraftId) -> ApplyRequest {
-    ApplyRequest {
-        space: opened.space.clone(),
-        opened: opened.opened.clone(),
-        edited,
-        force: false,
-        drop: Vec::new(),
-        draft: Some(draft),
-    }
-}
-
 fn ready(answer: Result<ApplyPreviewed, IpcError>) -> PreviewId {
     match answer {
         Ok(ApplyPreviewed::Ready { id, .. }) => id,
@@ -178,38 +167,16 @@ fn ready(answer: Result<ApplyPreviewed, IpcError>) -> PreviewId {
     }
 }
 
-fn proposed(world: &World) -> Vec<Value> {
-    audited(world.data.path(), "confirmed")
-        .into_iter()
-        .map(|line| line["proposed"].clone())
-        .collect()
-}
-
 fn update(kind: &str, name: &str, patch: Value) -> DiffArgs {
-    DiffArgs {
-        context: "kind-a".to_owned(),
-        action: DiffAction::Update,
-        manifest: None,
-        kind: Some(kind.to_owned()),
-        namespace: Some("a".to_owned()),
-        name: Some(name.to_owned()),
-        patch: serde_json::from_value(patch).unwrap(),
-    }
+    testing::update("kind-a", kind, Some("a"), name, patch)
 }
 
 fn create(manifest: Value) -> DiffArgs {
-    let Value::Object(manifest) = manifest else {
-        unreachable!()
-    };
-    DiffArgs {
-        context: "kind-a".to_owned(),
-        action: DiffAction::Create,
-        manifest: Some(manifest),
-        kind: None,
-        namespace: None,
-        name: None,
-        patch: Vec::new(),
-    }
+    testing::create("kind-a", manifest)
+}
+
+fn stages(patch: Value) -> DiffArgs {
+    testing::update("kind-a", "stages", None, "db", patch)
 }
 
 fn config_map(namespace: &str, name: &str) -> Value {
@@ -801,17 +768,10 @@ async fn an_insert_or_a_removal_in_a_list_that_holds_a_hidden_value_is_refused()
             {"op": "copy", "from": "/spec/selector", "path": format!("{containers}/0")},
             {"op": "test", "path": format!("{}/value", header(2)), "value": HIDDEN},
         ])),
-        DiffArgs {
-            namespace: None,
-            ..update(
-                "stages",
-                "db",
-                json!([
-                    {"op": "add", "path": "/spec/objects/0", "value": {}},
-                    {"op": "test", "path": "/spec/objects/2/data/password", "value": HIDDEN},
-                ]),
-            )
-        },
+        stages(json!([
+            {"op": "add", "path": "/spec/objects/0", "value": {}},
+            {"op": "test", "path": "/spec/objects/2/data/password", "value": HIDDEN},
+        ])),
     ] {
         let what = format!("{:?}", args.patch);
 
@@ -893,14 +853,9 @@ async fn a_change_that_would_show_a_masked_value_is_refused() {
     world.sent();
 
     let refused = world
-        .diff(DiffArgs {
-            namespace: None,
-            ..update(
-                "stages",
-                "db",
-                json!([{"op": "replace", "path": "/spec/objects/0/kind", "value": "ConfigMap"}]),
-            )
-        })
+        .diff(stages(
+            json!([{"op": "replace", "path": "/spec/objects/0/kind", "value": "ConfigMap"}]),
+        ))
         .await
         .unwrap_err();
 
@@ -918,14 +873,8 @@ async fn a_path_the_server_names_in_what_the_agent_reads_masked_answers_as_the_m
             "manifest": {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"}, "extra": {"copy": "hunter22", "other": "hunter22"}},
         }),
     );
-    let labelled = || DiffArgs {
-        namespace: None,
-        ..update(
-            "stages",
-            "db",
-            json!([{"op": "add", "path": "/metadata/labels", "value": {"tier": "db"}}]),
-        )
-    };
+    let labelled =
+        || stages(json!([{"op": "add", "path": "/metadata/labels", "value": {"tier": "db"}}]));
     let conflict = |field: &str, manager: &str| json!({"reason": "FieldManagerConflict", "message": format!("conflict with \"{manager}\" using kwok.x-k8s.io/v1alpha1"), "field": field});
     let invalid = |field: &str, message: &str| json!({"reason": "FieldValueInvalid", "message": message, "field": field});
     world.cluster.refuse_writes(status(
@@ -1599,7 +1548,7 @@ async fn a_draft_applied_as_the_agent_made_it_or_as_the_person_changed_it_names_
         })
     };
     assert_eq!(
-        proposed(&world),
+        proposed(world.data.path()),
         [named(untouched, false), named(changed, true)]
     );
     let sent = world.sent();
@@ -1642,7 +1591,7 @@ async fn a_refused_preview_of_an_ended_draft_leaves_no_older_plan_of_it_to_run()
     assert_eq!(gone.unwrap_err().code, ErrorCode::DraftGone);
     assert_eq!(run.unwrap_err().code, ErrorCode::BusNotWaiting);
     assert_eq!(writes(&world.sent()), Vec::<&String>::new());
-    assert_eq!(proposed(&world), Vec::<Value>::new());
+    assert_eq!(proposed(world.data.path()), Vec::<Value>::new());
 }
 
 #[tokio::test]

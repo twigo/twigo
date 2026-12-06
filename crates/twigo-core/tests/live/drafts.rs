@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use twigo_core::testing::{self, typed};
+use twigo_core::testing::{self, applying, proposed, typed};
 use twigo_core::{Started, Window, Windows};
-use twigo_ipc::mcp::{DiffAction, DiffArgs, DiffOutcome, DiffResult, InvalidField};
+use twigo_ipc::mcp::{DiffArgs, DiffOutcome, DiffResult, InvalidField};
 use twigo_ipc::{
     ApplyConflict, ApplyPreviewed, ApplyRequest, BlockReason, DraftId, DraftOpened, ErrorCode,
     Execute, IpcError, Namespaces, OperationEvent, PlanRequest, PreviewId,
@@ -80,13 +80,6 @@ impl Agent {
         );
     }
 
-    fn proposed(&self) -> Vec<Value> {
-        testing::audited(self.dir.path(), "confirmed")
-            .into_iter()
-            .map(|line| line["proposed"].clone())
-            .collect()
-    }
-
     fn named(&self, draft: DraftId, changed: bool) -> Value {
         json!({
             "client": self.client.to_string(),
@@ -102,41 +95,11 @@ impl Agent {
     }
 
     fn create(&self, manifest: Value) -> DiffArgs {
-        let Value::Object(manifest) = manifest else {
-            unreachable!()
-        };
-        DiffArgs {
-            context: self.context.clone(),
-            action: DiffAction::Create,
-            manifest: Some(manifest),
-            kind: None,
-            namespace: None,
-            name: None,
-            patch: Vec::new(),
-        }
+        testing::create(&self.context, manifest)
     }
 
     fn update(&self, kind: &str, namespace: &str, name: &str, patch: Value) -> DiffArgs {
-        DiffArgs {
-            context: self.context.clone(),
-            action: DiffAction::Update,
-            manifest: None,
-            kind: Some(kind.to_owned()),
-            namespace: Some(namespace.to_owned()),
-            name: Some(name.to_owned()),
-            patch: serde_json::from_value(patch).unwrap(),
-        }
-    }
-}
-
-fn applying(opened: &DraftOpened, edited: Value, draft: DraftId) -> ApplyRequest {
-    ApplyRequest {
-        space: opened.space.clone(),
-        opened: opened.opened.clone(),
-        edited,
-        force: false,
-        drop: Vec::new(),
-        draft: Some(draft),
+        testing::update(&self.context, kind, Some(namespace), name, patch)
     }
 }
 
@@ -606,7 +569,7 @@ async fn the_person_applies_an_agent_s_draft_as_the_window_sends_it_and_the_draf
         "1"
     );
     assert_eq!(agent.core.draft(draft), None);
-    assert_eq!(agent.proposed(), [agent.named(draft, false)]);
+    assert_eq!(proposed(agent.dir.path()), [agent.named(draft, false)]);
     cluster.delete(&namespace).await;
 }
 
@@ -657,7 +620,7 @@ async fn a_draft_another_writer_overtook_answers_stale_and_keep_mine_applies_it_
     assert_eq!(after["metadata"]["labels"]["by"], "person");
     assert_eq!(after["metadata"]["labels"]["other"], "writer");
     assert_eq!(agent.core.draft(draft), None);
-    assert_eq!(agent.proposed(), [agent.named(draft, true)]);
+    assert_eq!(proposed(agent.dir.path()), [agent.named(draft, true)]);
     cluster.delete(&namespace).await;
 }
 
@@ -735,7 +698,7 @@ async fn the_recreate_of_a_draft_names_it_and_ends_it_once_done_and_a_stopped_on
     );
     assert!(agent.core.draft(held).is_some());
     assert_eq!(
-        agent.proposed(),
+        proposed(agent.dir.path()),
         [agent.named(solo, true), agent.named(held, true)]
     );
     merge_patch(

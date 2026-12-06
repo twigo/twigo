@@ -1,7 +1,10 @@
 //! What a test starts a core with: [`TestCore`], [`Script`], a server for the
 //! requests the cache's fake does not answer, and [`Cluster`], the fake as a
-//! cluster an agent reads, with [`audited`], which reads the audit log, and
-//! [`typed`], which reads what an agent's call answered as its type.
+//! cluster an agent reads, with [`audited`], which reads the audit log,
+//! [`typed`], which reads what an agent's call answered as its type, and the
+//! arguments of an agent's `diff` and the apply of its draft, [`update`],
+//! [`create`] and [`applying`], with [`proposed`], which reads the drafts the
+//! audit log says a person applied.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,7 +20,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use twigo_cache::fake::{Fake, Group};
 use twigo_env::{ShellEnv, Status};
-use twigo_ipc::{Environment, IpcError};
+use twigo_ipc::mcp::{DiffAction, DiffArgs};
+use twigo_ipc::{ApplyRequest, DraftId, DraftOpened, Environment, IpcError};
 use twigo_keyboard::LayoutWatch;
 use twigo_kube::client::{Clients, Pipe};
 use twigo_policy::ClusterDigest;
@@ -669,4 +673,61 @@ pub fn typed<T: Serialize + DeserializeOwned>(
         assert_eq!(named, read, "an answer holds only what its type names");
         typed
     })
+}
+
+/// What `diff` takes to change `kind` `name`, in `namespace` unless the kind
+/// lives in none, of `context` by `patch`, an array of operations.
+pub fn update(
+    context: &str,
+    kind: &str,
+    namespace: Option<&str>,
+    name: &str,
+    patch: Value,
+) -> DiffArgs {
+    DiffArgs {
+        context: context.to_owned(),
+        action: DiffAction::Update,
+        manifest: None,
+        kind: Some(kind.to_owned()),
+        namespace: namespace.map(str::to_owned),
+        name: Some(name.to_owned()),
+        patch: serde_json::from_value(patch).expect("operations of a patch"),
+    }
+}
+
+/// What `diff` takes to make the object `manifest` in `context`.
+pub fn create(context: &str, manifest: Value) -> DiffArgs {
+    let Value::Object(manifest) = manifest else {
+        panic!("a manifest is an object");
+    };
+    DiffArgs {
+        context: context.to_owned(),
+        action: DiffAction::Create,
+        manifest: Some(manifest),
+        kind: None,
+        namespace: None,
+        name: None,
+        patch: Vec::new(),
+    }
+}
+
+/// What a window sends to apply the draft `draft` opened as `opened`, with
+/// the person's `edited`.
+pub fn applying(opened: &DraftOpened, edited: Value, draft: DraftId) -> ApplyRequest {
+    ApplyRequest {
+        space: opened.space.clone(),
+        opened: opened.opened.clone(),
+        edited,
+        force: false,
+        drop: Vec::new(),
+        draft: Some(draft),
+    }
+}
+
+/// What each `confirmed` line of the audit log in `dir` says it proposed.
+pub fn proposed(dir: &Path) -> Vec<Value> {
+    audited(dir, "confirmed")
+        .into_iter()
+        .map(|line| line["proposed"].clone())
+        .collect()
 }

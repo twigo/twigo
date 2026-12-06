@@ -28,10 +28,10 @@ use twigo_core::testing::{self, audited, typed};
 use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
-    DescribeArgs, DescribeResult, DiffAction, DiffArgs, EventsArgs, EventsResult, FIELD, FIELDS,
-    FILTER, GetArgs, GetResult, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAME,
-    NAMESPACE, NAMESPACES, OpenArgs, OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR,
-    SchemaArgs, SchemaResult, TIME, Truncated,
+    DescribeArgs, DescribeResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs,
+    GetResult, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAME, NAMESPACE, NAMESPACES,
+    OpenArgs, OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult,
+    TIME, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -1715,15 +1715,7 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
             },
         }),
     );
-    let stage = |patch: Value| DiffArgs {
-        context: "kind-a".to_owned(),
-        action: DiffAction::Update,
-        manifest: None,
-        kind: Some("stages".to_owned()),
-        namespace: None,
-        name: Some("db".to_owned()),
-        patch: serde_json::from_value(patch).unwrap(),
-    };
+    let stage = |patch: Value| testing::update("kind-a", "stages", None, "db", patch);
     let changed = agent
         .diff(stage(
             json!([{"op": "add", "path": "/metadata/labels", "value": {"tier": "db"}}]),
@@ -3804,17 +3796,9 @@ async fn a_diff_makes_what_it_reads_into_its_answer_as_its_client_s_jobs() {
         }
     });
     let agent = agent(&core, mine, 1);
-    let replicas = |count: u32| DiffArgs {
-        context: "kind-a".to_owned(),
-        action: DiffAction::Update,
-        manifest: None,
-        kind: Some("deployments".to_owned()),
-        namespace: Some("a".to_owned()),
-        name: Some("web".to_owned()),
-        patch: serde_json::from_value(
-            json!([{"op": "replace", "path": "/spec/replicas", "value": count}]),
-        )
-        .unwrap(),
+    let replicas = |count: u32| {
+        let patch = json!([{"op": "replace", "path": "/spec/replicas", "value": count}]);
+        testing::update("kind-a", "deployments", Some("a"), "web", patch)
     };
 
     let changed = agent.diff(replicas(3)).await.unwrap();

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
 use twigo_commands::Table;
 use twigo_core::testing::{self, Cluster, typed};
-use twigo_ipc::mcp::{DiffAction, DiffArgs, DiffOutcome, DiffResult};
+use twigo_ipc::mcp::{DiffOutcome, DiffResult};
 use twigo_ipc::{AgentEvent, ErrorCode, Namespaces};
 use twigo_policy::Steward;
 
@@ -26,18 +26,13 @@ async fn a_page_opens_an_agent_s_draft_by_its_id_until_the_person_dismisses_it()
         .unwrap();
     let diffed = core
         .agent(client, 1)
-        .diff(DiffArgs {
-            context: "kind-a".to_owned(),
-            action: DiffAction::Update,
-            manifest: None,
-            kind: Some("deployments".to_owned()),
-            namespace: Some("a".to_owned()),
-            name: Some("web".to_owned()),
-            patch: serde_json::from_value(
-                json!([{"op": "replace", "path": "/spec/replicas", "value": 3}]),
-            )
-            .unwrap(),
-        })
+        .diff(testing::update(
+            "kind-a",
+            "deployments",
+            Some("a"),
+            "web",
+            json!([{"op": "replace", "path": "/spec/replicas", "value": 3}]),
+        ))
         .await;
     let Ok(DiffResult {
         outcome: DiffOutcome::Changed { draft: id, .. },
