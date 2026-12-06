@@ -209,7 +209,11 @@ test("a draft's tab and its diff's tab say the path of the object the agent prop
             base: {},
             lock: "7",
           },
-          edited: { apiVersion: "apps/v1", kind: "Deployment" },
+          edited: {
+            apiVersion: "apps/v1",
+            kind: "Deployment",
+            metadata: { name: "api", namespace: "payments" },
+          },
           label: "Claude Code",
         }
       : {

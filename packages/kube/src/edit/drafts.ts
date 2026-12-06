@@ -168,12 +168,18 @@ export class DraftEdits {
 
   #took(uri: string, entry: Entry, opened: DraftOpened): void {
     const text = yamlOfObject(opened.edited);
+    const { metadata } = opened.edited as {
+      metadata?: { name?: unknown; namespace?: unknown };
+    };
     entry.loaded = {
       state: "ready",
       value: {
         label: opened.label,
-        name: nameOf(opened) ?? "Proposal",
-        namespace: namespaceOf(opened),
+        name: typeof metadata?.name === "string" ? metadata.name : "Proposal",
+        namespace:
+          typeof metadata?.namespace === "string"
+            ? metadata.namespace
+            : undefined,
         text,
         target: opened.opened?.target,
         kind: kindOf(opened.edited),
@@ -183,18 +189,4 @@ export class DraftEdits {
       this.copies.propose(uri, opened.space, opened.opened, text);
     }
   }
-}
-
-function nameOf({ opened, edited }: DraftOpened): string | undefined {
-  if (opened !== null) return opened.target.name;
-  const { metadata } = edited as { metadata?: { name?: unknown } };
-  return typeof metadata?.name === "string" ? metadata.name : undefined;
-}
-
-function namespaceOf({ opened, edited }: DraftOpened): string | undefined {
-  if (opened !== null) return opened.target.namespace ?? undefined;
-  const { metadata } = edited as { metadata?: { namespace?: unknown } };
-  return typeof metadata?.namespace === "string"
-    ? metadata.namespace
-    : undefined;
 }
