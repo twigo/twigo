@@ -3792,19 +3792,9 @@ async fn a_diff_makes_what_it_reads_into_its_answer_as_its_client_s_jobs() {
     assert_eq!(changed["outcome"]["type"], "changed");
     assert_eq!(
         std::mem::take(&mut *sent_by_job.lock().unwrap()),
-        [
-            (1, 0),
-            (1, 0),
-            (2, 0),
-            (2, 0),
-            (2, 0),
-            (2, 1),
-            (2, 1),
-            (2, 1)
-        ],
-        "the patch and both views of the object read, the schema's kind, the decode of the \
-         object read again, the build, the request, the decode of the dry run's answer, both \
-         sides of it, then the diff"
+        [(1, 0), (1, 0), (1, 0), (1, 0), (1, 1), (1, 1), (1, 1)],
+        "the patch and both views of the object read, the schema's kind, the build, the \
+         request, the decode of the dry run's answer, both sides of it, then the diff"
     );
     cluster.refuse_writes(
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -3825,19 +3815,10 @@ async fn a_diff_makes_what_it_reads_into_its_answer_as_its_client_s_jobs() {
     assert_eq!(invalid["outcome"]["type"], "invalid");
     assert_eq!(
         *sent_by_job.lock().unwrap(),
-        [
-            (1, 0),
-            (1, 0),
-            (2, 0),
-            (2, 0),
-            (2, 0),
-            (2, 1),
-            (2, 1),
-            (2, 1)
-        ],
-        "the patch and both views of the object read, the schema's kind, the decode of the \
-         object read again, the build, the request, the decode of the dry run's refusal, its \
-         scrubbed message and its causes, then the fields it names"
+        [(1, 0), (1, 0), (1, 0), (1, 0), (1, 1), (1, 1), (1, 1)],
+        "the patch and both views of the object read, the schema's kind, the build, the \
+         request, the decode of the dry run's refusal, its scrubbed message and its causes, \
+         then the fields it names"
     );
 }
 

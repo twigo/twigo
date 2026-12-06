@@ -32,7 +32,9 @@ use twigo_redact::{for_agent, for_view, holds_helm_release, holds_tiller_release
 
 use super::work::Masked;
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
-use crate::actions::{self, Failed, Found, Preview, Previewing, Target, dry_run_edit, previewed};
+use crate::actions::{
+    self, Failed, Found, Live, Preview, Previewing, Target, dry_run_edit, previewed,
+};
 use crate::drafts::Kept;
 use paths::Hiding;
 
@@ -87,16 +89,20 @@ impl Agent {
             .filter(|resource| resource.gvr != releases)
             .cloned()
             .collect();
-        let [(opened, edited), (kept_opened, kept_edited)] = match (args.action, &args.manifest) {
-            (DiffAction::Create, Some(manifest)) => {
-                let made = (None, Value::Object(manifest.clone()));
-                [made.clone(), made]
-            }
-            (DiffAction::Create, None) => {
-                return Err(invalid("a create takes `manifest`, the whole object"));
-            }
-            (DiffAction::Update, _) => self.updated(&reach, &served, args, noted).await?,
-        };
+        let (live, [(opened, edited), (kept_opened, kept_edited)]) =
+            match (args.action, &args.manifest) {
+                (DiffAction::Create, Some(manifest)) => {
+                    let made = (None, Value::Object(manifest.clone()));
+                    (Live::New, [made.clone(), made])
+                }
+                (DiffAction::Create, None) => {
+                    return Err(invalid("a create takes `manifest`, the whole object"));
+                }
+                (DiffAction::Update, _) => {
+                    let (read, made) = self.updated(&reach, &served, args, noted).await?;
+                    (Live::Given(read), made)
+                }
+            };
         let context = &args.context;
         let target = opened
             .as_ref()
@@ -114,7 +120,7 @@ impl Agent {
                 resources: &resources,
                 opened: target.zip(opened),
                 edited,
-                creates: args.action == DiffAction::Create,
+                live,
                 force: false,
                 dropped: Vec::new(),
                 keep: None,
@@ -204,8 +210,9 @@ impl Agent {
         Ok(answer)
     }
 
-    /// The object an update edits, as the window would open it, and as the
-    /// operations leave it, as the window would show it, twice, one to
+    /// The object an update edits as read, which its dry run takes as the
+    /// object it reads no second time, and as the window would open it and
+    /// as the operations leave it, as the window would show it, twice, one to
     /// dry-run and one to keep, made as the client's job; refused where it
     /// is a Secret, it or what the operations make of it holds a Helm
     /// release, or the operations name a path the agent reads masked, or not
@@ -216,7 +223,7 @@ impl Agent {
         served: &[twigo_ipc::Resource],
         args: &DiffArgs,
         noted: &mut Noted,
-    ) -> Result<[Made; 2], IpcError> {
+    ) -> Result<(Value, [Made; 2]), IpcError> {
         let (Some(kind), Some(name)) = (&args.kind, &args.name) else {
             return Err(invalid("an update takes `kind`, `name` and `patch`"));
         };
@@ -262,11 +269,11 @@ impl Agent {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned(),
-                base: for_view(read),
+                base: for_view(read.clone()),
                 locked: None,
             };
             let made = (Some(opened), for_view(patched));
-            Ok([made.clone(), made])
+            Ok((read, [made.clone(), made]))
         })
         .await
     }

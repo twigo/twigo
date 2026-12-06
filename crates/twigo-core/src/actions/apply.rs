@@ -225,15 +225,26 @@ pub(crate) struct Previewing<'a> {
     /// The object it edits, and its target; none for a manifest.
     pub(crate) opened: Option<(Target, OpenedEdit)>,
     pub(crate) edited: Value,
-    /// Whether a manifest must make a new object, as an agent's create must,
-    /// which would otherwise apply over what its agent never read: the read
-    /// that finds the object refuses the edit with `draft.exists`, and so
-    /// does the server where it finds one as it dry-runs the create, which
-    /// it sends in place of an apply.
-    pub(crate) creates: bool,
+    pub(crate) live: Live,
     pub(crate) force: bool,
     pub(crate) dropped: Vec<String>,
     pub(crate) keep: Option<Keep<'a>>,
+}
+
+/// How a preview comes by the object as the server holds it.
+pub(crate) enum Live {
+    /// It reads it, as a person's edit does; a manifest makes a new object
+    /// where there is none.
+    Read,
+    /// It reads it, and a manifest must make a new object, as an agent's
+    /// create must, which would otherwise apply over what its agent never
+    /// read: the read that finds the object refuses the edit with
+    /// `draft.exists`, and so does the server where it finds one as it
+    /// dry-runs the create, which it sends in place of an apply.
+    New,
+    /// As its caller read and checked it, which it reads no second time: an
+    /// agent's update.
+    Given(Value),
 }
 
 /// Why [`dry_run_edit`] answered no preview.
@@ -888,7 +899,7 @@ pub(crate) async fn preview(
             resources: &resources,
             opened: opened_target.zip(opened),
             edited,
-            creates: false,
+            live: Live::Read,
             force,
             dropped,
             keep: Some(&keep),
@@ -968,7 +979,7 @@ pub(crate) async fn dry_run_edit(
         resources,
         opened,
         edited,
-        creates,
+        live,
         force,
         dropped,
         keep,
@@ -1015,14 +1026,18 @@ pub(crate) async fn dry_run_edit(
     };
     let edited = Arc::new(edited);
 
-    let mut live = match find_text(&clients, &target.path)
-        .await
-        .map_err(Failed::Read)?
-    {
-        Found::Object(_) if creates => return Err(exists().into()),
-        Found::Object(text) => Some(Arc::new(jobs.run(move || decoded(&text)).await?)),
-        Found::Missing(_) if opened.is_none() => None,
-        Found::Missing(gone) => return Err(Failed::Read(gone)),
+    let creates = matches!(live, Live::New);
+    let mut live = match live {
+        Live::Given(read) => Some(Arc::new(read)),
+        Live::Read | Live::New => match find_text(&clients, &target.path)
+            .await
+            .map_err(Failed::Read)?
+        {
+            Found::Object(_) if creates => return Err(exists().into()),
+            Found::Object(text) => Some(Arc::new(jobs.run(move || decoded(&text)).await?)),
+            Found::Missing(_) if opened.is_none() => None,
+            Found::Missing(gone) => return Err(Failed::Read(gone)),
+        },
     };
     let mut attempt = 0;
     loop {
