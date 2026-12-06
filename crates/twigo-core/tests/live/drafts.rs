@@ -339,6 +339,18 @@ async fn the_server_s_refusals_answer_as_the_agent_reads_them() {
         ))
         .await
         .unwrap();
+    let released = agent
+        .diff(agent.update(
+            "configmaps",
+            &namespace,
+            "owned",
+            json!([
+                {"op": "add", "path": "/metadata/labels", "value": {"owner": "helm"}},
+                {"op": "replace", "path": "/data/a", "value": "2"},
+            ]),
+        ))
+        .await
+        .unwrap_err();
     let invalid = agent
         .diff(agent.update(
             "deployments",
@@ -375,6 +387,7 @@ async fn the_server_s_refusals_answer_as_the_agent_reads_them() {
         }]
     );
     assert!(agent.core.draft(draft).is_some());
+    assert_eq!(released.code, ErrorCode::DraftSecret);
     assert_eq!(
         invalid,
         DiffOutcome::Invalid {

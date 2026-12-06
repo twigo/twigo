@@ -213,8 +213,9 @@ impl Agent {
     /// The object an update edits, as the window would open it, and as the
     /// operations leave it, as the window would show it, twice, one to
     /// dry-run and one to keep, made as the client's job; refused where it
-    /// is a Secret, holds a Helm release or the operations name a path the
-    /// agent reads masked, or not at all.
+    /// is a Secret, it or what the operations make of it holds a Helm
+    /// release, or the operations name a path the agent reads masked, or not
+    /// at all.
     async fn updated(
         &self,
         reach: &Reach,
@@ -651,16 +652,16 @@ impl io::Write for Bytes {
     }
 }
 
-/// The object `text` as read, and as `operations` leave it, applied to it
-/// as read one at a time; refused where one copies more than [`VALUE`] bytes
-/// as JSON, where they would make it more than [`OBJECT`] bytes as JSON,
-/// before they do, where one names a path at which the agent's view of it,
-/// as `get` answers it, differs from it, under one or over one, a `test`
-/// and the `from` of a `move` or a `copy` too, or inserts into or removes
-/// from a list that holds such a path, so that each stays at its index and
-/// the paths read name what the operations reach, or where they leave a
-/// value at such a path that the view of the object they make shows, as a
-/// change of an embedded Secret's kind would.
+/// The object `text` as read, and as `operations` leave it, applied to it as
+/// read one at a time; refused where either holds a Helm release, where one
+/// copies more than [`VALUE`] bytes as JSON, where they would make it more
+/// than [`OBJECT`] bytes as JSON, before they do, where one names a path at
+/// which the agent's view of it, as `get` answers it, differs from it, under
+/// one or over one, a `test` and the `from` of a `move` or a `copy` too, or
+/// inserts into or removes from a list that holds such a path, so that each
+/// stays at its index and the paths read name what the operations reach, or
+/// where they leave a value at such a path that the view of the object they
+/// make shows, as a change of an embedded Secret's kind would.
 fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError> {
     let read = parsed(text)?;
     if holds_release(&read) {
@@ -725,6 +726,9 @@ fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError>
                 ),
             }
         })?;
+    }
+    if holds_release(&patched) {
+        return Err(secret());
     }
     if unmasks(&hidden, &patched) {
         return Err(unmasked());

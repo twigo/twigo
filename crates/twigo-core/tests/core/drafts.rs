@@ -628,6 +628,12 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
         .fake
         .put("", "configmaps", Some("a"), tiller.clone());
     tiller["metadata"]["name"] = json!("db.v2");
+    let mut labelled = config_map("a", "labelled");
+    labelled["metadata"]["labels"] = json!({"tier": "db"});
+    world
+        .cluster
+        .fake
+        .put("", "configmaps", Some("a"), labelled);
     let secret =
         json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "t", "namespace": "a"}});
     let mut nameless = config_map("a", "c");
@@ -667,6 +673,17 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
                 "configmaps",
                 "db.v1",
                 json!([{"op": "add", "path": "/data/x", "value": "y"}]),
+            ),
+            ErrorCode::DraftSecret,
+        ),
+        (
+            update(
+                "configmaps",
+                "labelled",
+                json!([
+                    {"op": "add", "path": "/metadata/labels/owner", "value": "helm"},
+                    {"op": "replace", "path": "/data/k", "value": "w"},
+                ]),
             ),
             ErrorCode::DraftSecret,
         ),
