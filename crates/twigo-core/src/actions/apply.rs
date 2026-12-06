@@ -1071,17 +1071,21 @@ pub(crate) async fn dry_run_edit(
             Try {
                 clients: &clients,
                 jobs,
-                target: &target,
-                object: &object,
-                edited: &edited,
-                live: live.as_ref(),
-                ignored,
-                release,
-                bodiless: secret || release,
-                comparable_to,
-                lock,
                 creates,
                 keep,
+                answering: Answering {
+                    target: target.clone(),
+                    object: object.clone(),
+                    edited: Arc::clone(&edited),
+                    live: live.clone(),
+                    ignored,
+                    release,
+                    bodiless: secret || release,
+                    comparable_to,
+                    lock,
+                    connection: clients.connection(),
+                    keeps: keep.is_some(),
+                },
             },
             config,
             removals,
@@ -1307,52 +1311,26 @@ struct Try<'a, J> {
     clients: &'a Clients,
     /// What runs the work of the try.
     jobs: &'a J,
-    target: &'a Target,
-    object: &'a Previewed,
-    edited: &'a Arc<Value>,
-    live: Option<&'a Arc<Value>>,
-    ignored: Vec<String>,
-    /// The object it opened, the edit or the live object holds a Helm
-    /// release, which the diff's sides mask.
-    release: bool,
-    /// What it sends holds a Secret's values or a Helm release, which its
-    /// kubectl line leaves out.
-    bodiless: bool,
-    comparable_to: Option<Arc<Value>>,
-    lock: Option<String>,
     /// It makes an object that must not exist ([`Live::New`]): a dry-run
     /// create of what it sends follows each answer of its apply.
     creates: bool,
     keep: Option<Keep<'a>>,
-}
-
-impl<J: Jobs> Try<'_, J> {
-    /// What a job that makes its answer takes of it.
-    fn answering(&self) -> Answering {
-        Answering {
-            target: self.target.clone(),
-            object: self.object.clone(),
-            edited: Arc::clone(self.edited),
-            live: self.live.cloned(),
-            ignored: self.ignored.clone(),
-            release: self.release,
-            bodiless: self.bodiless,
-            comparable_to: self.comparable_to.clone(),
-            lock: self.lock.clone(),
-            connection: self.clients.connection(),
-            keeps: self.keep.is_some(),
-        }
-    }
+    answering: Answering,
 }
 
 /// What a job that makes the answer of a try takes of it.
+#[derive(Clone)]
 struct Answering {
     target: Target,
     object: Previewed,
     edited: Arc<Value>,
     live: Option<Arc<Value>>,
     ignored: Vec<String>,
+    /// The object it opened, the edit or the live object holds a Helm
+    /// release, which the diff's sides mask.
     release: bool,
+    /// What it sends holds a Secret's values or a Helm release, which its
+    /// kubectl line leaves out.
     bodiless: bool,
     comparable_to: Option<Arc<Value>>,
     lock: Option<String>,
@@ -1405,13 +1383,8 @@ async fn dry_run(
     force: bool,
     mut secrets: Vec<String>,
 ) -> Result<Preview, IpcError> {
-    let Try {
-        clients,
-        jobs,
-        target,
-        live,
-        ..
-    } = attempt;
+    let Try { clients, jobs, .. } = attempt;
+    let Answering { target, live, .. } = &attempt.answering;
     if let Combined::Only(patch) = combined {
         let (patch, sent) = dry_run_patch(&attempt, patch).await;
         return match sent {
@@ -1469,9 +1442,9 @@ async fn dry_run(
         let request = {
             let (target, live, removals, lock) = (
                 target.clone(),
-                live.cloned(),
+                live.clone(),
                 removals.clone(),
-                attempt.lock.clone(),
+                attempt.answering.lock.clone(),
             );
             jobs.run(move || {
                 let patch = merge_patch(live.as_deref().unwrap_or(&json!({})), &removals)
@@ -1499,7 +1472,9 @@ async fn dry_run(
         }
     }
 
-    let answering = attempt.answering();
+    let Try {
+        keep, answering, ..
+    } = attempt;
     let (prepared, preview) = jobs
         .run(move || {
             let empty = json!({});
@@ -1568,7 +1543,7 @@ async fn dry_run(
             ))
         })
         .await?;
-    kept(attempt.keep, prepared, preview)
+    kept(keep, prepared, preview)
 }
 
 /// The one merge patch in place of an apply or its patch that answered
@@ -1613,14 +1588,18 @@ async fn answer_refused(
         .await;
     let Try {
         clients,
-        target,
-        object,
-        edited,
-        live,
         keep,
+        answering:
+            Answering {
+                target,
+                object,
+                edited,
+                live,
+                ..
+            },
         ..
     } = attempt;
-    let live = live.map(|live| &**live);
+    let live = live.as_deref();
     match refused {
         Refused::Conflicts(conflicts) => Ok(Preview::Conflicts { conflicts }),
         Refused::Stale(message) => Ok(Preview::Stale {
@@ -1842,7 +1821,10 @@ async fn dry_run_patch(
     attempt: &Try<'_, impl Jobs>,
     patch: Value,
 ) -> (Value, Result<(Value, Vec<String>), kube::Error>) {
-    let (target, lock) = (attempt.target.clone(), attempt.lock.clone());
+    let (target, lock) = (
+        attempt.answering.target.clone(),
+        attempt.answering.lock.clone(),
+    );
     let (patch, request) = attempt
         .jobs
         .run(move || {
@@ -1864,7 +1846,7 @@ async fn answer_patch(
     object: Value,
     told: Vec<String>,
 ) -> Result<Preview, IpcError> {
-    let answering = attempt.answering();
+    let answering = attempt.answering.clone();
     let mut secrets = secrets.to_vec();
     let removals: Vec<String> = removals.iter().map(ToString::to_string).collect();
     let (prepared, preview) = attempt
@@ -3156,17 +3138,21 @@ mod tests {
         let attempt = Try {
             clients: &clients,
             jobs: &Here,
-            target: &target,
-            object: &object,
-            edited: &edited,
-            live: None,
-            ignored: Vec::new(),
-            release: false,
-            bodiless: false,
-            comparable_to: None,
-            lock: Some("1".to_owned()),
             creates: false,
             keep: Some(&keep),
+            answering: Answering {
+                target,
+                object,
+                edited,
+                live: None,
+                ignored: Vec::new(),
+                release: false,
+                bodiless: false,
+                comparable_to: None,
+                lock: Some("1".to_owned()),
+                connection: None,
+                keeps: true,
+            },
         };
         let combined = Combined::Fallback {
             patch: json!({ "spec": { "replicas": 2 } }),
@@ -3229,17 +3215,21 @@ mod tests {
             let attempt = Try {
                 clients,
                 jobs: &Here,
-                target: &target,
-                object: &object,
-                edited: &edited,
-                live: None,
-                ignored: Vec::new(),
-                release: false,
-                bodiless: false,
-                comparable_to: None,
-                lock: None,
                 creates: true,
                 keep: None,
+                answering: Answering {
+                    target: target.clone(),
+                    object: object.clone(),
+                    edited: Arc::clone(&edited),
+                    live: None,
+                    ignored: Vec::new(),
+                    release: false,
+                    bodiless: false,
+                    comparable_to: None,
+                    lock: None,
+                    connection: None,
+                    keeps: false,
+                },
             };
             let refused = dry_run(
                 attempt,
