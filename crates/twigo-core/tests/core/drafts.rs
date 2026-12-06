@@ -265,7 +265,7 @@ fn status(code: u16, reason: &str, causes: Value) -> Value {
 
 fn dry_runs(sent: &[String]) -> usize {
     sent.iter()
-        .filter(|line| line.starts_with("PATCH ") && line.contains("dryRun=All"))
+        .filter(|line| !line.starts_with('/') && line.contains("dryRun=All"))
         .count()
 }
 
@@ -655,7 +655,7 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
     );
     elsewhere.context = "kind-b".to_owned();
     let existing = json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "a"}});
-    world.cluster.refuse_patches(
+    world.cluster.refuse_writes(
         StatusCode::CONFLICT,
         status(
             409,
@@ -951,7 +951,7 @@ async fn a_path_the_server_names_in_what_the_agent_reads_masked_answers_as_the_m
     };
     let conflict = |field: &str, manager: &str| json!({"reason": "FieldManagerConflict", "message": format!("conflict with \"{manager}\" using kwok.x-k8s.io/v1alpha1"), "field": field});
     let invalid = |field: &str, message: &str| json!({"reason": "FieldValueInvalid", "message": message, "field": field});
-    world.cluster.refuse_patches(
+    world.cluster.refuse_writes(
         StatusCode::CONFLICT,
         status(
             409,
@@ -967,7 +967,7 @@ async fn a_path_the_server_names_in_what_the_agent_reads_masked_answers_as_the_m
     );
 
     let conflicts = world.diff(labelled()).await.unwrap().outcome;
-    world.cluster.refuse_patches(
+    world.cluster.refuse_writes(
         StatusCode::UNPROCESSABLE_ENTITY,
         status(
             422,
@@ -980,7 +980,7 @@ async fn a_path_the_server_names_in_what_the_agent_reads_masked_answers_as_the_m
         ),
     );
     let refused = world.diff(labelled()).await.unwrap().outcome;
-    world.cluster.refuse_patches(
+    world.cluster.refuse_writes(
         StatusCode::UNPROCESSABLE_ENTITY,
         status(
             422,
@@ -1034,7 +1034,7 @@ async fn a_path_the_server_names_in_what_the_agent_reads_masked_answers_as_the_m
 async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     let mut world = World::new(Namespaces::All).await;
 
-    world.cluster.refuse_patches(
+    world.cluster.refuse_writes(
         StatusCode::CONFLICT,
         status(
             409,
@@ -1056,7 +1056,7 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     assert!(world.core.draft(draft).is_some());
     assert_eq!(ids(&world.told()), [("drafted", draft)]);
 
-    world.cluster.refuse_patches(
+    world.cluster.refuse_writes(
         StatusCode::UNPROCESSABLE_ENTITY,
         status(
             422,
@@ -1074,7 +1074,7 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
         }
     );
 
-    world.cluster.refuse_patches(
+    world.cluster.refuse_writes(
         StatusCode::UNPROCESSABLE_ENTITY,
         status(
             422,
@@ -1091,17 +1091,29 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
 
     world
         .cluster
-        .refuse_patches(StatusCode::CONFLICT, status(409, "Conflict", json!([])));
+        .refuse_writes(StatusCode::CONFLICT, status(409, "Conflict", json!([])));
     let stale = world.diff(replicas(4)).await.unwrap_err();
     assert_eq!(stale.code, ErrorCode::ActionObjectChanged);
     assert!(!stale.message.contains("the server's own words"));
 
     world
         .cluster
-        .refuse_patches(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
+        .refuse_writes(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
     let forbidden = world.diff(replicas(4)).await.unwrap_err();
     assert_eq!(forbidden.code, ErrorCode::DraftForbidden);
     assert!(!forbidden.message.contains("the server's own words"));
+
+    let mut undecodable = status(400, "BadRequest", json!([]));
+    undecodable["message"] = json!(
+        "ConfigMap in version \"v1\" cannot be handled as a ConfigMap: strict decoding error: unknown field \"datum\""
+    );
+    world
+        .cluster
+        .refuse_writes(StatusCode::BAD_REQUEST, undecodable);
+    let mut unknown = config_map("a", "settings");
+    unknown["datum"] = json!({});
+    let invalid = world.diff(create(unknown)).await.unwrap_err();
+    assert_eq!(invalid.code, ErrorCode::ApplyInvalidEdit);
 
     assert_eq!(writes(&world.sent()), Vec::<&String>::new());
     assert_eq!(world.told(), []);
@@ -1116,9 +1128,41 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
             json!("invalid"),
             json!("immutable"),
             Value::Null,
+            Value::Null,
             Value::Null
         ]
     );
+}
+
+#[tokio::test]
+async fn an_object_made_between_a_create_s_read_and_its_dry_run_answers_draft_exists() {
+    let mut world = World::new(Namespaces::All).await;
+    world.cluster.refuse_writes(
+        StatusCode::CONFLICT,
+        status(409, "AlreadyExists", json!([])),
+    );
+
+    let refused = world
+        .diff(create(config_map("a", "settings")))
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.code, ErrorCode::DraftExists);
+    let sent = world.sent();
+    let settings: Vec<&String> = sent
+        .iter()
+        .filter(|line| line.contains("/namespaces/a/configmaps"))
+        .collect();
+    assert_eq!(
+        settings,
+        [
+            "/api/v1/namespaces/a/configmaps/settings",
+            "POST /api/v1/namespaces/a/configmaps?dryRun=All&fieldManager=twigo&fieldValidation=Strict",
+        ],
+    );
+    assert_eq!(world.told(), []);
+    let line = audited(world.data.path(), "mcp").pop().unwrap();
+    assert!(line["draft"].is_null(), "{line}");
 }
 
 #[tokio::test]
@@ -1443,7 +1487,7 @@ async fn a_draft_stays_when_its_plan_is_cancelled_or_its_run_fails() {
             .await,
     );
     let plan = world.plan(preview).await;
-    world.cluster.refuse_patches(
+    world.cluster.refuse_writes(
         StatusCode::UNPROCESSABLE_ENTITY,
         status(422, "Invalid", json!([])),
     );

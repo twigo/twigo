@@ -3751,7 +3751,7 @@ async fn a_diff_makes_what_it_reads_into_its_answer_as_its_client_s_jobs() {
          object read again, the build, the request, the decode of the dry run's answer, both \
          sides of it, then the diff"
     );
-    cluster.refuse_patches(
+    cluster.refuse_writes(
         StatusCode::UNPROCESSABLE_ENTITY,
         json!({
             "kind": "Status",

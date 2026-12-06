@@ -225,9 +225,11 @@ pub(crate) struct Previewing<'a> {
     /// The object it edits, and its target; none for a manifest.
     pub(crate) opened: Option<(Target, OpenedEdit)>,
     pub(crate) edited: Value,
-    /// Whether a manifest must make a new object: the read that finds the
-    /// object refuses the edit with `draft.exists`, as an agent's create
-    /// must, which would otherwise apply over what its agent never read.
+    /// Whether a manifest must make a new object, as an agent's create must,
+    /// which would otherwise apply over what its agent never read: the read
+    /// that finds the object refuses the edit with `draft.exists`, and so
+    /// does the server where it finds one as it dry-runs the create, which
+    /// it sends in place of an apply.
     pub(crate) creates: bool,
     pub(crate) force: bool,
     pub(crate) dropped: Vec<String>,
@@ -273,6 +275,13 @@ impl Refused {
         };
         let message = scrub(&status.message, secrets);
         match status.code {
+            400 if undecodable(&status.message) => Self::Other(IpcError::new(
+                ErrorCode::ApplyInvalidEdit,
+                scrub(
+                    strict_refusal(&status.message).unwrap_or(&status.message),
+                    secrets,
+                ),
+            )),
             409 => {
                 let conflicts: Vec<ApplyConflict> = field_conflicts(status)
                     .map(|cause| ApplyConflict {
@@ -349,6 +358,15 @@ fn strict_refusal(message: &str) -> Option<&str> {
 fn invalid_body(message: &str) -> bool {
     message.starts_with("failed to create typed patch object")
         || message.starts_with("failed to convert new object")
+}
+
+/// A create's body the server cannot decode as the kind answers `400`, a
+/// field it does not know among the causes of a strict one
+/// ([`transformDecodeError`]).
+///
+/// [`transformDecodeError`]: https://github.com/kubernetes/apiserver/blob/v0.37.0/pkg/endpoints/handlers/rest.go#L244-L256
+fn undecodable(message: &str) -> bool {
+    message.contains(" cannot be handled as a ")
 }
 
 /// Adds what a dry-run's answer holds, known only after it: a warning may
@@ -998,13 +1016,7 @@ pub(crate) async fn dry_run_edit(
         .await
         .map_err(Failed::Read)?
     {
-        Found::Object(_) if creates => {
-            return Err(IpcError::new(
-                ErrorCode::DraftExists,
-                "the object this edit would make exists",
-            )
-            .into());
-        }
+        Found::Object(_) if creates => return Err(exists().into()),
         Found::Object(text) => Some(Arc::new(jobs.run(move || decoded(&text)).await?)),
         Found::Missing(_) if opened.is_none() => None,
         Found::Missing(gone) => return Err(Failed::Read(gone)),
@@ -1060,6 +1072,7 @@ pub(crate) async fn dry_run_edit(
                 bodiless: secret || release,
                 comparable_to,
                 lock,
+                creates,
                 keep,
             },
             config,
@@ -1299,6 +1312,8 @@ struct Try<'a, J> {
     bodiless: bool,
     comparable_to: Option<Arc<Value>>,
     lock: Option<String>,
+    /// It dry-runs a create of a new object in place of an apply.
+    creates: bool,
     keep: Option<Keep<'a>>,
 }
 
@@ -1401,10 +1416,14 @@ async fn dry_run(
     let mut warnings = Vec::new();
     let (config, answered) = match config {
         Some(config) => {
-            let target = target.clone();
+            let (target, creates) = (target.clone(), attempt.creates);
             let (config, request) = jobs
                 .run(move || {
-                    let request = apply_request(&target, &config, force, true);
+                    let request = if creates {
+                        Ok(create_request(&target, &config, true))
+                    } else {
+                        apply_request(&target, &config, force, true)
+                    };
                     (config, request)
                 })
                 .await;
@@ -1414,6 +1433,7 @@ async fn dry_run(
                     add_answered(&mut secrets, &object);
                     (Some(config), Some(object))
                 }
+                Err(error) if attempt.creates && already_exists(&error) => return Err(exists()),
                 Err(error) => {
                     return match fell_back(&attempt, combined, &error, &secrets).await {
                         Some(answer) => answer,
@@ -1654,11 +1674,21 @@ fn controller_owner(live: &Value) -> Option<String> {
 async fn can_create(clients: &Clients, target: &Target, body: &Value) -> Result<(), IpcError> {
     match send(&clients.api, create_request(target, body, true)).await {
         Ok(_) => Ok(()),
-        Err(kube::Error::Api(status)) if status.code == 409 && status.reason == "AlreadyExists" => {
-            Ok(())
-        }
+        Err(error) if already_exists(&error) => Ok(()),
         Err(error) => Err(errors::request(&error)),
     }
+}
+
+/// The server's refusal of a create, dry run or not, whose object it found.
+fn already_exists(error: &kube::Error) -> bool {
+    matches!(error, kube::Error::Api(status) if status.code == 409 && status.reason == "AlreadyExists")
+}
+
+fn exists() -> IpcError {
+    IpcError::new(
+        ErrorCode::DraftExists,
+        "the object this edit would make exists",
+    )
 }
 
 /// The delete and the create that replace a Pod or a Job whose edit the
@@ -3107,6 +3137,7 @@ mod tests {
             bodiless: false,
             comparable_to: None,
             lock: Some("1".to_owned()),
+            creates: false,
             keep: Some(&keep),
         };
         let combined = Combined::Fallback {

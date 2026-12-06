@@ -196,11 +196,13 @@ fn pod_template(namespace: &str, name: &str) -> Value {
 
 /// The requests of PodTemplates that the API server served, by verb, which
 /// `apiserver_request_total` counts once each one's route function returns
-/// ([`InstrumentRouteFunc`]), a server-side apply as `APPLY` ([`CleanVerb`]);
-/// no other live test reads or writes one.
+/// ([`InstrumentRouteFunc`]), a server-side apply as `APPLY` ([`CleanVerb`])
+/// and a create as `POST` ([`CanonicalVerb`]); no other live test reads or
+/// writes one.
 ///
 /// [`InstrumentRouteFunc`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L611-L627
 /// [`CleanVerb`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L712-L728
+/// [`CanonicalVerb`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L698-L708
 async fn pod_templates(admin: &kube::Client) -> BTreeMap<String, u64> {
     let request = http::Request::get("/metrics").body(Vec::new()).unwrap();
     let metrics = admin.request_text(request).await.unwrap();
@@ -226,7 +228,10 @@ fn more(after: &BTreeMap<String, u64>, before: &BTreeMap<String, u64>, verb: &st
 }
 
 fn dry_runs(after: &BTreeMap<String, u64>, before: &BTreeMap<String, u64>) -> u64 {
-    more(after, before, "APPLY") + more(after, before, "PATCH")
+    ["APPLY", "PATCH", "POST"]
+        .into_iter()
+        .map(|verb| more(after, before, verb))
+        .sum()
 }
 
 #[tokio::test]
@@ -369,6 +374,9 @@ async fn the_server_s_refusals_answer_as_the_agent_reads_them() {
         ))
         .await
         .unwrap();
+    let mut unknown = config_map(&namespace, "unknown", json!({"a": "1"}));
+    unknown["datum"] = json!({});
+    let undecodable = agent.diff(agent.create(unknown)).await.unwrap_err();
 
     assert_eq!(
         unchanged,
@@ -403,6 +411,7 @@ async fn the_server_s_refusals_answer_as_the_agent_reads_them() {
             paths: vec!["data".to_owned()]
         }
     );
+    assert_eq!(undecodable.code, ErrorCode::ApplyInvalidEdit);
     cluster.delete(&namespace).await;
 }
 

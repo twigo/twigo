@@ -265,9 +265,9 @@ const LOG: &[u8] =
 /// The cache's fake as a cluster an agent reads: it serves the groups the
 /// agent's tests ask for, the OpenAPI documents of `apps` and `kwok.x-k8s.io`,
 /// one log for every container, as the kubelet writes it with timestamps,
-/// and a patch, dry run or not, as a merge patch of what it holds, which it
-/// keeps as it was, or as [`Cluster::refuse_patches`] says. It answers no
-/// other write.
+/// a patch, dry run or not, as a merge patch of what it holds, which it
+/// keeps as it was, and a create with its body, which it does not keep, or
+/// each as [`Cluster::refuse_writes`] says. It answers no other write.
 pub struct Cluster {
     pub fake: Fake,
     pub stall: Arc<Stall>,
@@ -356,8 +356,9 @@ impl Cluster {
         *self.log.lock().expect("log lock") = log.into();
     }
 
-    /// Has every patch from now on answer `code` with the Status `status`.
-    pub fn refuse_patches(&self, code: StatusCode, status: Value) {
+    /// Has every patch and create from now on answer `code` with the Status
+    /// `status`.
+    pub fn refuse_writes(&self, code: StatusCode, status: Value) {
         *self.refused.lock().expect("refused lock") = Some((code, status));
     }
 
@@ -401,10 +402,14 @@ impl Cluster {
                                 .push((tokio::time::Instant::now(), sent));
                             let refusal = refused.lock().expect("refused lock").clone();
                             let (code, body) = match refusal {
-                                _ if request.method() != Method::PATCH => {
+                                _ if ![Method::PATCH, Method::POST].contains(request.method()) => {
                                     (StatusCode::METHOD_NOT_ALLOWED, json!({}))
                                 }
                                 Some(refusal) => refusal,
+                                None if request.method() == Method::POST => {
+                                    let body = request.into_body().collect().await?.to_bytes();
+                                    (StatusCode::CREATED, serde_json::from_slice(&body)?)
+                                }
                                 None => {
                                     let held = fake.object(path);
                                     let body = request.into_body().collect().await?.to_bytes();
