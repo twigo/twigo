@@ -4,10 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use twigo_ipc::mcp::DiffAction;
 use twigo_ipc::{
-    BlockReason, Discovered, Draft, DraftId, Environment, ErrorCode, ErrorKind, Execute, Friction,
-    Gvr, IpcError, Mode, ModeSource, Namespaces, OperationEvent, PlanId, PlanRequest, RequestClass,
+    BlockReason, Discovered, DraftId, Environment, ErrorCode, ErrorKind, Execute, Friction,
+    IpcError, Mode, ModeSource, Namespaces, OperationEvent, PlanId, PlanRequest, RequestClass,
     ShellEnd, ShellEvent, ShellKind, ShellMessage, ShellTarget,
 };
 use twigo_kinds::NODES;
@@ -26,7 +25,7 @@ use super::{
 use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
 use crate::agents::Agents;
-use crate::drafts::Kept;
+use crate::drafts::{self, Kept};
 use crate::testing::{Script, TestCore};
 use crate::windows::Pages;
 use crate::{Core, Started, Window, Windows};
@@ -696,26 +695,9 @@ async fn a_draft_s_plan_names_it_in_its_confirmed_line_and_ends_it_only_once_don
         .unwrap();
     let id = DraftId::new([7; 16]);
     let kept = Kept {
-        draft: Draft {
-            id,
-            client: client.to_string(),
-            label: "mine".to_owned(),
-            context: "kind-a".to_owned(),
-            action: DiffAction::Update,
-            gvr: Gvr {
-                group: String::new(),
-                version: "v1".to_owned(),
-                resource: "configmaps".to_owned(),
-            },
-            namespace: Some("a".to_owned()),
-            name: "m".to_owned(),
-            at: 0,
-        },
         client,
-        session: 1,
         cluster,
-        opened: None,
-        edited: json!({}),
+        ..drafts::kept(0, 7, "m")
     };
     assert!(kit.bus.agents.drafted(kept, Some(cluster)));
     let endings: [fn() -> Result<Finished, IpcError>; 3] = [

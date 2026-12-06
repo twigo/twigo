@@ -148,38 +148,37 @@ pub(crate) fn gone() -> IpcError {
     )
 }
 
+/// A draft whose client's and id's bytes are all `client` and `id`, of the
+/// Deployment `name` in `a` on `kind-a`.
+#[cfg(test)]
+pub(crate) fn kept(client: u8, id: u8, name: &str) -> Kept {
+    Kept {
+        draft: Draft {
+            id: DraftId::new([id; 16]),
+            client: String::new(),
+            label: "mine".to_owned(),
+            context: "kind-a".to_owned(),
+            action: twigo_ipc::mcp::DiffAction::Update,
+            gvr: twigo_ipc::Gvr {
+                group: "apps".to_owned(),
+                version: "v1".to_owned(),
+                resource: "deployments".to_owned(),
+            },
+            namespace: Some("a".to_owned()),
+            name: name.to_owned(),
+            at: 0,
+        },
+        client: format!("{client:02x}").repeat(16).parse().unwrap(),
+        session: 1,
+        cluster: ClusterDigest::of("https://127.0.0.1:6443"),
+        opened: None,
+        edited: serde_json::json!({}),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-    use twigo_ipc::Gvr;
-    use twigo_ipc::mcp::DiffAction;
-
     use super::*;
-
-    fn kept(client: u8, id: u8, name: &str) -> Kept {
-        Kept {
-            draft: Draft {
-                id: DraftId::new([id; 16]),
-                client: String::new(),
-                label: "mine".to_owned(),
-                context: "kind-a".to_owned(),
-                action: DiffAction::Update,
-                gvr: Gvr {
-                    group: "apps".to_owned(),
-                    version: "v1".to_owned(),
-                    resource: "deployments".to_owned(),
-                },
-                namespace: Some("a".to_owned()),
-                name: name.to_owned(),
-                at: 0,
-            },
-            client: format!("{client:02x}").repeat(16).parse().unwrap(),
-            session: 1,
-            cluster: ClusterDigest::of("https://127.0.0.1:6443"),
-            opened: None,
-            edited: json!({}),
-        }
-    }
 
     fn ids(drafts: &Drafts) -> Vec<DraftId> {
         drafts.kept.iter().map(|draft| draft.draft.id).collect()

@@ -2393,8 +2393,7 @@ mod tests {
     use bytes::Bytes;
     use http_body_util::Full;
     use serde_json::json;
-    use twigo_ipc::mcp::DiffAction;
-    use twigo_ipc::{Draft, ErrorKind, Gvr, ResourceRef};
+    use twigo_ipc::{ErrorKind, Gvr, ResourceRef};
     use twigo_kube::client::{Budgets, Pipe};
     use twigo_redact::HIDDEN;
 
@@ -2571,22 +2570,9 @@ mod tests {
         };
         let id = DraftId::new([1; 16]);
         let kept = Kept {
-            draft: Draft {
-                id,
-                client: String::new(),
-                label: "mine".to_owned(),
-                context: "kind-a".to_owned(),
-                action: DiffAction::Update,
-                gvr: opened.target.gvr.clone(),
-                namespace: Some("n".to_owned()),
-                name: "web".to_owned(),
-                at: 0,
-            },
-            client: "01".repeat(16).parse().unwrap(),
-            session: 1,
             cluster: made_on,
             opened: Some(opened.clone()),
-            edited: json!({}),
+            ..drafts::kept(1, 1, "web")
         };
         let proposed = |reaches| {
             proposal(
