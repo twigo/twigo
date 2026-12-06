@@ -402,7 +402,8 @@ export function registerEdits(
       title: "Discard Changes",
       icon: Undo2,
       enablement: "edit.edited",
-      menus: [["edit/toolbar", "navigation", "edit.edited"]],
+      // Shown with Apply…, so that its turning on moves nothing in a draft, whose Apply… shows first.
+      menus: [["edit/toolbar", "navigation", "edit.dirty"]],
       run: (uri) => {
         const proposal = drafts.proposal(uri);
         if (proposal) copies.retext(uri, proposal.text);
