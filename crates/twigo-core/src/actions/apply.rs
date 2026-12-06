@@ -238,12 +238,9 @@ pub(crate) enum Live {
     /// It reads it, and a manifest must make a new object, as an agent's
     /// create must, which would otherwise apply over what its agent never
     /// read: the read that finds the object refuses the edit with
-    /// `draft.exists`. Where none is found it dry-runs the apply the
-    /// person's preview of the draft sends, whose answer stands, but that a
-    /// dry-run create of the same object follows each answer the server
-    /// gives that apply: where the server finds the object, it refuses the
-    /// edit with `draft.exists`, whatever the apply answered, and where it
-    /// fails otherwise, it refuses an answer that would keep a draft.
+    /// `draft.exists`, as does the dry-run create that follows its apply
+    /// ([`made_anew`]), whose other failures refuse an answer that would keep
+    /// a draft.
     New,
     /// As its caller read and checked it: an agent's update. As a person's
     /// edit does, it reads it again on a `Stale` answer of a kind with a

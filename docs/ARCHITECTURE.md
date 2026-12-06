@@ -3313,9 +3313,8 @@ Best effort:
 **Drafts.**
 
 - A page that follows the agents hears each draft as `diff` keeps it and as it ends, and those still kept as it starts, oldest first, after the asks; the window lists them in the status bar's quiet entry (4.7), from which the person opens or dismisses one.
-- `draft_open` opens any client's draft for the page that asks, in the space of its context, which it opens where the person has none, as an agent's `open_in_twigo` does.
+- `draft_open` opens any client's draft for the page that asks (6.5), in the space of its context, which it opens where the person has none, as an agent's `open_in_twigo` does.
   It answers the same each time it is asked, as an editor restored after a reload asks again, until the draft ends, and `draft.gone` after.
-- The person applies a draft as their own edit, through the same preview, plan and friction, and may change its text first (6.5).
 - `draft_dismiss` ends a draft at once, and one that has ended already is no error.
 - A draft lives in Twigo's memory alone, with no timer, one for each client and object and at most 20 for each client, the oldest going past them.
   It ends when the plan that applies it is done, when the person dismisses it, when its client makes another of the same object, and when its client is forgotten, its grant on the context withdrawn, the context reaches another cluster or the kubeconfig no longer names it, and every page hears that it ended.
