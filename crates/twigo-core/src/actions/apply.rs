@@ -71,8 +71,8 @@ use twigo_redact::{
 
 use super::dependents::{Deleted, dependents};
 use super::{
-    ATTEMPTS, Found, Here, Target, decoded, find, find_in, find_text, get, kind_words, lost,
-    sentence, shell_line, write,
+    ATTEMPTS, Found, Here, Target, decoded, find, find_text, get, kind_words, lost, sentence,
+    shell_line, write,
 };
 use crate::bus::{self, Acts, Finished, FromPreview, OnContext, PlanCx, Planned, Previewed, RunCx};
 use crate::drafts::{self, Kept};
@@ -225,6 +225,10 @@ pub(crate) struct Previewing<'a> {
     /// The object it edits, and its target; none for a manifest.
     pub(crate) opened: Option<(Target, OpenedEdit)>,
     pub(crate) edited: Value,
+    /// Whether a manifest must make a new object: the read that finds the
+    /// object refuses the edit with `draft.exists`, as an agent's create
+    /// must, which would otherwise apply over what its agent never read.
+    pub(crate) creates: bool,
     pub(crate) force: bool,
     pub(crate) dropped: Vec<String>,
     pub(crate) keep: Option<Keep<'a>>,
@@ -830,6 +834,7 @@ pub(crate) async fn preview(
             resources: &resources,
             opened: opened_target.zip(opened),
             edited,
+            creates: false,
             force,
             dropped,
             keep: Some(&keep),
@@ -909,6 +914,7 @@ pub(crate) async fn dry_run_edit(
         resources,
         opened,
         edited,
+        creates,
         force,
         dropped,
         keep,
@@ -954,8 +960,14 @@ pub(crate) async fn dry_run_edit(
     };
     let edited = Arc::new(edited);
 
-    let mut live = match find_in(&clients, &target.path, jobs).await? {
-        Found::Object(live) => Some(Arc::new(live)),
+    let mut live = match find_text(&clients, &target.path).await? {
+        Found::Object(_) if creates => {
+            return Err(IpcError::new(
+                ErrorCode::DraftExists,
+                "the object this edit would make exists",
+            ));
+        }
+        Found::Object(text) => Some(Arc::new(jobs.run(move || decoded(&text)).await?)),
         Found::Missing(_) if opened.is_none() => None,
         Found::Missing(gone) => return Err(gone),
     };

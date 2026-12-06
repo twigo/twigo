@@ -158,17 +158,8 @@ impl Jobs for Here {
 /// The object at `path`, as JSON, or the server's `404`, which a read of an
 /// object that may be gone tells from a failure.
 pub(crate) async fn find(clients: &Clients, path: &str) -> Result<Found, IpcError> {
-    find_in(clients, path, &Here).await
-}
-
-/// [`find`] with the object decoded as a job of `jobs`.
-pub(crate) async fn find_in(
-    clients: &Clients,
-    path: &str,
-    jobs: &impl Jobs,
-) -> Result<Found, IpcError> {
     Ok(match find_text(clients, path).await? {
-        Found::Object(text) => Found::Object(jobs.run(move || decoded(&text)).await?),
+        Found::Object(text) => Found::Object(decoded(&text)?),
         Found::Missing(error) => Found::Missing(error),
     })
 }

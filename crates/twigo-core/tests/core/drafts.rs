@@ -364,6 +364,11 @@ async fn a_create_and_an_update_answer_changed_and_keep_a_draft_a_following_page
     assert_eq!(applied, manifest);
     let sent = world.sent();
     assert_eq!(dry_runs(&sent), 1, "{sent:?}");
+    let reads = sent
+        .iter()
+        .filter(|line| *line == "/api/v1/namespaces/a/configmaps/settings")
+        .count();
+    assert_eq!(reads, 1, "{sent:?}");
     assert_eq!(writes(&sent), Vec::<&String>::new());
     let told = world.told();
     let [AgentEvent::Drafted { draft: heard }] = &told[..] else {

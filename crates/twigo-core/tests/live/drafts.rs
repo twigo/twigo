@@ -431,7 +431,9 @@ async fn a_refused_diff_sends_the_server_no_dry_run_and_outside_the_grant_nothin
         dry_runs(&pod_templates(&cluster.admin).await, &before) == 1
     })
     .await;
-    let before = pod_templates(&cluster.admin).await;
+    let made = pod_templates(&cluster.admin).await;
+    assert_eq!(more(&made, &before, "GET"), 1, "{before:?} {made:?}");
+    let before = made;
 
     let outside = agent
         .diff(agent.create(pod_template("default", "outside")))

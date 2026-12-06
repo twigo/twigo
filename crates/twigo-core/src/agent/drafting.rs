@@ -113,6 +113,7 @@ impl Agent {
                 resources: &resources,
                 opened: target.zip(opened),
                 edited,
+                creates: args.action == DiffAction::Create,
                 force: false,
                 dropped: Vec::new(),
                 keep: None,
@@ -120,18 +121,7 @@ impl Agent {
             self,
             async |target| {
                 resolved = Some(target.clone());
-                let clients = drafting(clients, target).await?;
-                if args.action == DiffAction::Create
-                    && let Found::Object(_) = actions::find_text(&clients, &target.path).await?
-                {
-                    return Err(IpcError::new(
-                        ErrorCode::DraftExists,
-                        format!(
-                            "{what} exists: propose an `update` of it, a JSON Patch on it as `get` shows it"
-                        ),
-                    ));
-                }
-                Ok(clients)
+                drafting(clients, target).await
             },
         )
         .await;
@@ -488,6 +478,9 @@ fn worded(error: IpcError, action: DiffAction, what: &str) -> IpcError {
                 ),
             );
         }
+        ErrorCode::DraftExists => format!(
+            "{what} exists: propose an `update` of it, a JSON Patch on it as `get` shows it"
+        ),
         ErrorCode::ApplyInvalidEdit => format!(
             "the server cannot read the change as {what}: it names a field the kind does not have, or a value of another type"
         ),
