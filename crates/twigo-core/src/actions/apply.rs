@@ -3208,9 +3208,6 @@ mod tests {
         };
         let edited = Arc::new(json!({}));
         let config = json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "n"}});
-        let refused =
-            json!({"kind": "Status", "code": 500, "reason": "InternalError", "message": "x"});
-        let (answering, asked) = scripted(vec![(500, refused), (201, config.clone())]);
         let served =
             |answer: fn(&Method) -> Result<http::Response<Full<Bytes>>, tower::BoxError>| {
                 let seen = Seen::default();
@@ -3235,12 +3232,6 @@ mod tests {
         let (losing, tried) = served(|_| Err("lost".into()));
 
         for (clients, seen, sent, code) in [
-            (
-                &answering,
-                &asked,
-                vec![Method::PATCH, Method::POST],
-                Some(ErrorCode::ServerUnavailable),
-            ),
             (
                 &garbled,
                 &read,

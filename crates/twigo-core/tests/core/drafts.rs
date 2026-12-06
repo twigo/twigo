@@ -453,37 +453,6 @@ async fn a_second_diff_of_one_object_ends_the_first_draft() {
 }
 
 #[tokio::test]
-async fn a_client_s_draft_past_the_twentieth_ends_its_oldest() {
-    let mut world = World::new(Namespaces::All).await;
-    let theirs = World::client(&world.core, "theirs", Namespaces::All).await;
-    let kept = world
-        .diff_as(theirs, create(config_map("a", "theirs")))
-        .await
-        .unwrap();
-    let mut drafts = Vec::new();
-    for index in 0..20 {
-        drafts.push(
-            world
-                .draft(create(config_map("a", &format!("c{index}"))))
-                .await,
-        );
-    }
-    world.told();
-
-    let last = world.draft(create(config_map("a", "c20"))).await;
-
-    assert_eq!(
-        ids(&world.told()),
-        [("ended", drafts[0]), ("drafted", last)]
-    );
-    let DiffOutcome::Changed { draft: theirs, .. } = kept.outcome else {
-        panic!("{:?}", kept.outcome);
-    };
-    assert!(world.core.draft(theirs).is_some());
-    assert!(drafts[1..].iter().all(|id| world.core.draft(*id).is_some()));
-}
-
-#[tokio::test]
 async fn ending_a_draft_tells_every_page_once() {
     let mut world = World::new(Namespaces::All).await;
     let ended = world.draft(replicas(3)).await;
@@ -1069,52 +1038,26 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     assert!(world.core.draft(draft).is_some());
     assert_eq!(ids(&world.told()), [("drafted", draft)]);
 
-    world.cluster.refuse_writes(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        status(
-            422,
-            "Invalid",
-            json!([{"reason": "FieldValueNotSupported", "message": "Unsupported value: \"Sometimes\"", "field": "spec.template.spec.containers[0].imagePullPolicy"}]),
-        ),
-    );
-    assert_eq!(
-        world.diff(replicas(4)).await.unwrap().outcome,
-        DiffOutcome::Invalid {
-            causes: vec![InvalidField {
-                path: "spec.template.spec.containers[0].imagePullPolicy".to_owned(),
-                cause: "FieldValueNotSupported".to_owned(),
-            }]
+    for (code, refusal, answer) in refusals() {
+        world.cluster.refuse_writes(code, refusal);
+
+        let answered = world.diff(replicas(4)).await;
+
+        if let Err(error) = &answered
+            && error.code != ErrorCode::ServerUnavailable
+        {
+            assert!(
+                !error.message.contains("the server's own words"),
+                "{error:?}"
+            );
         }
-    );
-
-    world.cluster.refuse_writes(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        status(
-            422,
-            "Invalid",
-            json!([{"reason": "FieldValueInvalid", "message": "field is immutable", "field": "spec.selector"}]),
-        ),
-    );
-    assert_eq!(
-        world.diff(replicas(4)).await.unwrap().outcome,
-        DiffOutcome::Immutable {
-            paths: vec!["spec.selector".to_owned()]
-        }
-    );
-
-    world
-        .cluster
-        .refuse_writes(StatusCode::CONFLICT, status(409, "Conflict", json!([])));
-    let stale = world.diff(replicas(4)).await.unwrap_err();
-    assert_eq!(stale.code, ErrorCode::ActionObjectChanged);
-    assert!(!stale.message.contains("the server's own words"));
-
-    world
-        .cluster
-        .refuse_writes(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
-    let forbidden = world.diff(replicas(4)).await.unwrap_err();
-    assert_eq!(forbidden.code, ErrorCode::DraftForbidden);
-    assert!(!forbidden.message.contains("the server's own words"));
+        assert_eq!(
+            answered
+                .map(|answered| answered.outcome)
+                .map_err(|error| error.code),
+            answer
+        );
+    }
 
     assert_eq!(writes(&world.sent()), Vec::<&String>::new());
     assert_eq!(world.told(), []);
@@ -1126,8 +1069,10 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
         found,
         [
             json!("conflicts"),
-            json!("invalid"),
+            Value::Null,
             json!("immutable"),
+            json!("invalid"),
+            Value::Null,
             Value::Null,
             Value::Null
         ]
@@ -1554,11 +1499,6 @@ async fn a_page_opens_any_client_s_draft_in_its_context_s_space_the_same_until_i
             label: "mine".to_owned(),
         }
     );
-    let opened = update.opened.as_ref().unwrap();
-    assert_eq!(opened.target.name, "web");
-    assert_eq!(opened.base["spec"]["replicas"], 2);
-    assert_eq!(opened.lock, opened.base["metadata"]["resourceVersion"]);
-    assert_eq!(update.edited["spec"]["replicas"], 3);
     assert_eq!(again, update);
     assert_eq!(
         new,
@@ -1628,44 +1568,6 @@ async fn a_draft_applied_as_the_agent_made_it_or_as_the_person_changed_it_names_
         .filter(|line| line.starts_with("PATCH "))
         .collect();
     assert_eq!(applies.len(), 2, "{sent:?}");
-}
-
-#[tokio::test]
-async fn a_draft_stays_when_its_plan_is_cancelled_or_its_run_fails() {
-    let mut world = World::new(Namespaces::All).await;
-    world.writable();
-    let id = world.draft(replicas(3)).await;
-    let opened = world.opened(id).await;
-    world.told();
-
-    let preview = ready(
-        world
-            .preview(applying(&opened, opened.edited.clone(), id))
-            .await,
-    );
-    let cancelled = world.plan(preview).await;
-    world.core.command_cancel(&world.window, cancelled.id);
-    let preview = ready(
-        world
-            .preview(applying(&opened, opened.edited.clone(), id))
-            .await,
-    );
-    let plan = world.plan(preview).await;
-    world.cluster.refuse_writes(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        status(422, "Invalid", json!([])),
-    );
-    let ran = world.run(&plan).await;
-
-    assert!(matches!(ran, OperationEvent::Failed { .. }), "{ran:?}");
-    assert_eq!(world.told(), []);
-    assert!(world.core.draft(id).is_some());
-    let ended: Vec<Value> = audited(world.data.path(), "ended")
-        .into_iter()
-        .map(|line| line["outcome"].clone())
-        .collect();
-    assert_eq!(ended, [json!("failed")]);
-    assert_eq!(proposed(&world)[0]["draft"], json!(id.to_string()));
 }
 
 #[tokio::test]

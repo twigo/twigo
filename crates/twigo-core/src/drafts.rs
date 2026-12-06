@@ -202,12 +202,12 @@ mod tests {
     fn a_client_s_draft_past_the_most_ends_its_oldest() {
         let mut drafts = Drafts::default();
         drafts.keep(kept(2, 100, "web"));
-        for index in 0..MOST {
+        for index in 0..20 {
             let id = u8::try_from(index).unwrap();
             assert_eq!(drafts.keep(kept(1, id, &format!("n{index}"))), []);
         }
         assert_eq!(drafts.keep(kept(1, 50, "past")), [DraftId::new([0; 16])]);
-        assert_eq!(ids(&drafts).len(), MOST + 1);
+        assert_eq!(ids(&drafts).len(), 21);
         assert!(drafts.get(DraftId::new([100; 16])).is_some());
     }
 }
