@@ -37,7 +37,6 @@ pub(crate) use shell::{containers, shell};
 pub(crate) use start_over::{start_over, start_over_refused};
 pub(crate) use suspend::suspend;
 pub(crate) use trigger::trigger;
-use twigo_cache::once::Jobs;
 use twigo_ipc::{ErrorCode, IpcError, ObjectRef, ResourceRef};
 use twigo_kinds::Resource;
 use twigo_kube::client::Clients;
@@ -142,18 +141,6 @@ pub(crate) enum Found<T = Value> {
     Object(T),
     /// The server's `404`, as the error it answers with.
     Missing(IpcError),
-}
-
-/// Runs each job where its caller runs, as the window's own work does.
-pub(crate) struct Here;
-
-impl Jobs for Here {
-    fn run<T: Send + 'static>(
-        &self,
-        job: impl FnOnce() -> T + Send + 'static,
-    ) -> impl Future<Output = T> + Send {
-        std::future::ready(job())
-    }
 }
 
 /// The object at `path`, as JSON, or the server's `404`, which a read of an

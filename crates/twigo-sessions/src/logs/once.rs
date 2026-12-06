@@ -492,6 +492,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use serde_json::json;
+    use twigo_cache::once::Here;
     use twigo_ipc::{Gvr, Namespaces};
     use twigo_kube::client::Actor;
     use twigo_policy::{Policy, Steward};
@@ -607,17 +608,6 @@ mod tests {
             .iter()
             .map(|entry| entry.text.as_str())
             .collect()
-    }
-
-    struct Here;
-
-    impl Jobs for Here {
-        fn run<T: Send + 'static>(
-            &self,
-            job: impl FnOnce() -> T + Send + 'static,
-        ) -> impl Future<Output = T> + Send {
-            std::future::ready(job())
-        }
     }
 
     async fn read(fake: &Fake, ask: Once) -> Result<Read, IpcError> {
