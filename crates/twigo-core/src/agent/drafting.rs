@@ -10,6 +10,8 @@
 
 mod paths;
 
+use std::collections::HashSet;
+use std::hash::Hash;
 use std::io;
 use std::sync::Arc;
 
@@ -419,14 +421,12 @@ fn seen(outcome: DiffOutcome, edited: &Value) -> DiffOutcome {
 }
 
 /// `items` in their order, each once.
-fn once<T: PartialEq>(items: impl IntoIterator<Item = T>) -> Vec<T> {
-    let mut once = Vec::new();
-    for item in items {
-        if !once.contains(&item) {
-            once.push(item);
-        }
-    }
-    once
+fn once<T: Eq + Hash + Clone>(items: impl IntoIterator<Item = T>) -> Vec<T> {
+    let mut seen = HashSet::new();
+    items
+        .into_iter()
+        .filter(|item| seen.insert(item.clone()))
+        .collect()
 }
 
 /// The word of the audit line for what a dry run found.

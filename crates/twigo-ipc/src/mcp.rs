@@ -714,7 +714,7 @@ pub enum DiffOutcome {
 }
 
 /// A field the server refused.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InvalidField {
     /// As the server names it, `spec.template.spec.containers[0].imagePullPolicy`,

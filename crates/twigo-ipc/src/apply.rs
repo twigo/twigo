@@ -59,7 +59,7 @@ pub struct ApplyRequest {
 }
 
 /// A field another manager owns that an apply would change.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 pub struct ApplyConflict {
     /// As the server names it: `.spec.replicas`.
     pub path: String,
