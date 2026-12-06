@@ -481,7 +481,7 @@ filtered: boolean, };
  * and Twigo keeps in memory for the person to see and apply as their own
  * edit.
  */
-export type Draft = { id: DraftId, client: string, 
+export type Draft = { id: DraftId, 
 /**
  * What the person named the client.
  */

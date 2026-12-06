@@ -26,8 +26,6 @@ pub struct Kept {
     /// What the pages hear of it.
     pub draft: Draft,
     pub client: ClientId,
-    /// The agent's connection that made it.
-    pub session: u64,
     /// The cluster its context reached when the agent made it.
     pub cluster: ClusterDigest,
     /// The object as the agent read it, as the window shows it, and its
@@ -155,7 +153,6 @@ pub(crate) fn kept(client: u8, id: u8, name: &str) -> Kept {
     Kept {
         draft: Draft {
             id: DraftId::new([id; 16]),
-            client: String::new(),
             label: "mine".to_owned(),
             context: "kind-a".to_owned(),
             action: twigo_ipc::mcp::DiffAction::Update,
@@ -169,7 +166,6 @@ pub(crate) fn kept(client: u8, id: u8, name: &str) -> Kept {
             at: 0,
         },
         client: format!("{client:02x}").repeat(16).parse().unwrap(),
-        session: 1,
         cluster: ClusterDigest::of("https://127.0.0.1:6443"),
         opened: None,
         edited: serde_json::json!({}),

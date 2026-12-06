@@ -165,7 +165,6 @@ pub enum AgentEvent {
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub id: DraftId,
-    pub client: String,
     /// What the person named the client.
     pub label: String,
     pub context: String,

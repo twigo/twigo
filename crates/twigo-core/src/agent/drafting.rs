@@ -173,7 +173,6 @@ impl Agent {
             let kept = Kept {
                 draft: Draft {
                     id,
-                    client: client.to_string(),
                     label: noted.label.clone().unwrap_or_default(),
                     context: context.clone(),
                     action: args.action,
@@ -187,7 +186,6 @@ impl Agent {
                     at: Timestamp::now().as_millisecond(),
                 },
                 client,
-                session: self.session,
                 cluster: clients.cluster().digest(),
                 opened: kept_opened,
                 edited: kept_edited,

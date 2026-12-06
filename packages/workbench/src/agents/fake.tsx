@@ -35,7 +35,6 @@ export function draftId(n: number): DraftId {
 export function draft(n: number, rest: Partial<Omit<Draft, "id">> = {}): Draft {
   return {
     id: draftId(n),
-    client: "a1",
     label: "Claude Code",
     context: "prod-eu",
     action: "update",

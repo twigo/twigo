@@ -157,7 +157,6 @@ test("the tab of a draft and the tab of its diff name the object the agent propo
       event: "drafted",
       draft: {
         id,
-        client: "a1",
         label: "Claude Code",
         context: "prod-eu",
         action: "update",

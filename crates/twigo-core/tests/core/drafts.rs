@@ -335,7 +335,6 @@ async fn a_create_and_an_update_answer_changed_and_keep_a_draft_a_following_page
         *heard,
         Draft {
             id: draft,
-            client: world.mine.to_string(),
             label: "mine".to_owned(),
             context: "kind-a".to_owned(),
             action: DiffAction::Update,
@@ -354,7 +353,6 @@ async fn a_create_and_an_update_answer_changed_and_keep_a_draft_a_following_page
     assert_eq!(opened.base["spec"]["replicas"], 2);
     assert_eq!(opened.lock, opened.base["metadata"]["resourceVersion"]);
     assert_eq!(kept.edited["spec"]["replicas"], 3);
-    assert_eq!(kept.session, 1);
 
     let manifest = config_map("a", "settings");
     let created = world.diff(create(manifest.clone())).await.unwrap();
