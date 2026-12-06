@@ -21,6 +21,7 @@ use std::path::Path;
 
 use jiff::Timestamp;
 use serde::{Serialize, Serializer};
+use twigo_ipc::mcp::{NAME, NAMESPACE};
 use twigo_ipc::{
     BlockReason, Blocked, ContextAccess, DraftId, ErrorCode, Friction, IpcError, Mode, ModeSource,
     Namespaces, RequestClass,
@@ -293,7 +294,8 @@ pub struct McpCall<'a> {
     pub session: u64,
     #[serde(serialize_with = "cut::<WORD, _>")]
     pub tool: &'a str,
-    /// None for a call on no context.
+    /// None for a call on no context; cut to [`NAME`] characters, though
+    /// nothing bounds a context's name.
     #[serde(
         skip_serializing_if = "Option::is_none",
         serialize_with = "cut_some::<NAME, _>"
@@ -324,7 +326,8 @@ pub struct McpCall<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Proposal {
     pub client: ClientId,
-    /// What the person named the client.
+    /// What the person named the client, cut to [`NAME`] characters, though
+    /// nothing bounds it where the person names it.
     #[serde(serialize_with = "cut::<NAME, _>")]
     pub label: String,
     pub draft: DraftId,
@@ -333,7 +336,8 @@ pub struct Proposal {
 }
 
 /// A kind, a namespace or an object an MCP client's call names, and what
-/// its `access` check asks of it.
+/// its `access` check asks of it; a kind and a name cut to [`NAME`]
+/// characters and a namespace to [`NAMESPACE`], the most a call names.
 #[derive(Debug, Serialize)]
 pub struct McpTarget<'a> {
     #[serde(
@@ -366,21 +370,6 @@ pub struct McpTarget<'a> {
 /// The most characters an `mcp` line keeps of a word an agent sends: a
 /// tool's name, a verb or a subresource.
 const WORD: usize = 64;
-
-/// The most characters an `mcp` line keeps of a name an agent sends: an
-/// object's, as Kubernetes bounds most names, a DNS subdomain
-/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/util/validation/validation.go#L190-L191)),
-/// a kind's, whose plural and group a custom resource's definition joins in
-/// such a name
-/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go#L78-L81)),
-/// and a context's, which nothing bounds; and of an MCP client's label in a
-/// `confirmed` line, which nothing bounds where the person names it.
-const NAME: usize = 253;
-
-/// The most characters an `mcp` line keeps of a namespace an agent sends,
-/// as Kubernetes bounds a namespace's name, a DNS label
-/// ([generic.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/api/validation/generic.go#L66-L69)).
-const NAMESPACE: usize = 63;
 
 /// `text` where it holds at most `MOST` characters, else its first ones and
 /// `…`, as many as that.
