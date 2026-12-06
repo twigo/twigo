@@ -486,11 +486,17 @@ async fn an_unknown_tool_is_a_protocol_error_and_arguments_that_fit_no_schema_ar
     let world = World::new().await;
     let client = world.client("mine", Namespaces::All);
     let agent = world.connect(&client.to_string()).await;
+    let long = "x".repeat(100_000);
 
-    let ServiceError::McpError(error) = invalid(&agent, "delete", json!({})).await else {
-        panic!("a protocol error");
-    };
-    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+    for name in ["delete".to_owned(), long.clone()] {
+        let ServiceError::McpError(error) = invalid(&agent, name, json!({})).await else {
+            panic!("a protocol error");
+        };
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(error.message.chars().count() <= 100, "{}", error.message);
+        assert!(!error.message.contains("delete"), "{}", error.message);
+        assert_eq!(error.data, None);
+    }
 
     for (tool, arguments, named) in [
         ("list", json!({"kind": "pods"}), "context"),
@@ -506,7 +512,6 @@ async fn an_unknown_tool_is_a_protocol_error_and_arguments_that_fit_no_schema_ar
         assert!(reason.contains(named), "{tool}: {reason}");
     }
 
-    let long = "x".repeat(100_000);
     let mut unknown = json!({"context": "kind-a", "kind": "pods"});
     unknown[&long] = json!(1);
     for (tool, arguments) in [

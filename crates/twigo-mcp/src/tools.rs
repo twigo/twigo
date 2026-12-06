@@ -168,12 +168,18 @@ pub(crate) fn config() -> ServerConfig {
 
 /// The tool a call names, or the protocol error of a name nobody serves: both
 /// specifications that Twigo speaks make an unknown tool a protocol error,
-/// `-32602`, and an input that fits no schema a tool execution error.
+/// `-32602`, and an input that fits no schema a tool execution error. The
+/// error does not repeat the name, which an agent may send of any length.
 pub(crate) fn named(name: &str) -> Result<&'static Entry, McpError> {
     all()
         .iter()
         .find(|entry| entry.tool.name == name)
-        .ok_or_else(|| McpError::invalid_params(format!("unknown tool {name}"), None))
+        .ok_or_else(|| {
+            McpError::invalid_params(
+                "Twigo serves no tool of that name: `tools/list` lists the ones it serves",
+                None,
+            )
+        })
 }
 
 pub(crate) fn listed() -> Vec<Tool> {
