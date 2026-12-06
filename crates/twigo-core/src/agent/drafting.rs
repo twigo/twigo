@@ -75,7 +75,7 @@ impl Agent {
             .client
             .expect("a call that reached a context is of a connected client");
         if let Some(manifest) = &args.manifest
-            && refused_kind(&Value::Object(manifest.clone()))
+            && holds_release(&Value::Object(manifest.clone()))
         {
             return Err(secret());
         }
@@ -439,10 +439,14 @@ fn found(outcome: &DiffOutcome) -> &'static str {
 
 /// The clients an agent's dry run of `target` goes with: its own, whose gate
 /// lets it out where the grant covers it; refused in Twigo's words, with no
-/// request sent, where the gate takes it for a write, as its group-version is
-/// served by another server, which may not honour a dry run, or Twigo could
-/// not read who serves it.
+/// request sent, where `target` is a Secret, however a manifest spells its
+/// `apiVersion`, or the gate takes the dry run for a write, as its
+/// group-version is served by another server, which may not honour a dry
+/// run, or Twigo could not read who serves it.
 async fn drafting(clients: &Clients, target: &Target) -> Result<Arc<Clients>, IpcError> {
+    if target.is_secret() {
+        return Err(secret());
+    }
     let probe = http::Request::patch(format!("{}?dryRun=All", target.path))
         .body(())
         .expect("an object's path makes a request");
@@ -547,11 +551,6 @@ fn what(edited: &Value) -> String {
 /// The object of `kind` named `name`, as an error says it.
 fn named(kind: &str, name: &str) -> String {
     format!("{} {}", printable(kind, FIELD), printable(name, FIELD))
-}
-
-/// Whether `object` is a Secret, or a ConfigMap that holds a Helm release.
-fn refused_kind(object: &Value) -> bool {
-    (object["apiVersion"] == "v1" && object["kind"] == "Secret") || holds_release(object)
 }
 
 /// Whether `object` is a ConfigMap that Helm 3 or Helm 2's Tiller keeps a

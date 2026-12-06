@@ -641,6 +641,8 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
         .put("", "configmaps", Some("a"), labelled);
     let secret =
         json!({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "t", "namespace": "a"}});
+    let mut spelled = secret.clone();
+    spelled["apiVersion"] = json!("/v1");
     let mut nameless = config_map("a", "c");
     nameless["metadata"]
         .as_object_mut()
@@ -671,6 +673,7 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
             ErrorCode::DraftSecret,
         ),
         (create(secret), ErrorCode::DraftSecret),
+        (create(spelled), ErrorCode::DraftSecret),
         (create(release.clone()), ErrorCode::DraftSecret),
         (create(tiller), ErrorCode::DraftSecret),
         (
@@ -755,7 +758,7 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
         assert_eq!(writes(&sent), Vec::<&String>::new(), "{what}");
         assert!(
             !sent.iter().any(|line| line.contains("/namespaces/b/")
-                || line.contains("/secrets/")
+                || line.contains("/secrets")
                 || line.contains("/configmaps/c")),
             "{what}: {sent:?}"
         );
