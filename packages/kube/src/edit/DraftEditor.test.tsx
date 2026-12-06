@@ -130,9 +130,12 @@ async function drafted({
       { uri: URI },
     );
   const keys = () => editLookup(edits, URI, workbench.keys.lookup(null));
+  const closed = (uri: string) => {
+    for (const [listener] of onClose.mock.calls) listener(uri);
+  };
   const closeTab = () => {
     cleanup();
-    for (const [listener] of onClose.mock.calls) listener(URI);
+    closed(URI);
   };
   const openAgain = () => {
     act(() => {
@@ -148,6 +151,7 @@ async function drafted({
     title,
     run,
     keys,
+    closed,
     closeTab,
     show,
     openAgain,
@@ -527,6 +531,43 @@ test("a preview that finds its draft gone after the tab closed is let go of with
   expect(edits.previews.get(URI)).toBeUndefined();
   expect(edits.drafts.get(URI)).toBeUndefined();
   expect(edits.copies.get(URI)).toBeUndefined();
+});
+
+test("a draft that was gone at a preview with its tab open drops that preview when the tab closes, before the core's event", async () => {
+  const { fake, edits, run, closeTab } = await drafted();
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  fake.refuse("apply_preview", "draft.gone", "no draft by that id");
+
+  await run("k8s.edit.apply");
+  expect(edits.previews.get(URI)).toMatchObject({ state: "failed" });
+  expect(edits.drafts.proposal(URI)?.ended).toBe(true);
+  expect(edits.copies.get(URI)).toBeDefined();
+
+  closeTab();
+  expect(edits.drafts.get(URI)).toBeUndefined();
+  expect(edits.copies.get(URI)).toBeUndefined();
+  expect(edits.previews.get(URI)).toBeUndefined();
+
+  act(() => {
+    fake.stream("agents_watch").push({ event: "draftEnded", id: ID });
+  });
+  expect(edits.previews.get(URI)).toBeUndefined();
+});
+
+test("a tab that is no draft's keeps its preview when it closes", async () => {
+  const { edits, closed } = await drafted();
+  const object = "twigo://dev/object//v1/configmaps/default/settings";
+  await edits.previews.run(object, {
+    space: "dev",
+    opened: null,
+    text: yamlOfObject(PROPOSED),
+  });
+  expect(edits.previews.get(object)).toMatchObject({ state: "answered" });
+
+  closed(object);
+  expect(edits.previews.get(object)).toMatchObject({ state: "answered" });
 });
 
 test("its tab is titled with the object's name once the draft is open", async () => {

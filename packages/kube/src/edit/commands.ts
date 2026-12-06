@@ -655,6 +655,11 @@ export function registerEdits(
   previews.changes.subscribe(follow);
   follow();
 
+  // Runs after the draft service's own listener, which takes the copy of an ended draft away.
+  editors.onClose((uri) => {
+    if (parseDraftUri(uri) && copies.get(uri) === undefined) dropPreview(uri);
+  });
+
   workbench.agents.onDraftEnded((id) => {
     for (const uri of drafts.editorsOf(id)) {
       drafts.end(uri);
