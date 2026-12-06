@@ -18,6 +18,7 @@ import {
   plan,
   type FakeBackend,
 } from "@twigo/protocol/testing";
+import { EditorShownContext } from "@twigo/workbench";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { inWorkbench } from "@twigo/workbench/testing";
 import { ANSWERS, base, ready, serving } from "../../test/edits";
@@ -74,15 +75,19 @@ async function drafted({
   opened = UPDATE,
   live = base,
   answer = ready(),
+  shown = true,
 }: {
   fake?: FakeBackend;
-  opened?: DraftOpened | "gone";
+  opened?: DraftOpened | "gone" | "lost";
   live?: object;
   answer?: ApplyPreviewed;
+  shown?: boolean;
 } = {}) {
   fake.contexts(context("dev"));
   if (opened === "gone") {
     fake.refuse("draft_open", "draft.gone", "no draft by that id");
+  } else if (opened === "lost") {
+    fake.refuse("draft_open", "connect.lost", "the connection dropped");
   } else {
     fake.reply("draft_open", opened);
   }
@@ -105,10 +110,18 @@ async function drafted({
   const title = vi.spyOn(workbench.editors, "setTitle");
   await workbench.agents.watch();
   await discovery.resources("dev");
-  render(<DraftEditor uri={URI} edits={edits} discovery={discovery} />, {
-    wrapper: inWorkbench(workbench),
-  });
-  if (opened !== "gone") await screen.findByTestId("yaml");
+  const editor = (visible: boolean) => (
+    <EditorShownContext.Provider value={visible}>
+      <DraftEditor uri={URI} edits={edits} discovery={discovery} />
+    </EditorShownContext.Provider>
+  );
+  const view = render(editor(shown), { wrapper: inWorkbench(workbench) });
+  const show = (visible: boolean) => {
+    view.rerender(editor(visible));
+  };
+  if (opened !== "gone" && opened !== "lost") {
+    await screen.findByTestId("yaml");
+  }
   const run = (id: string) =>
     workbench.commands.execute(
       id,
@@ -120,7 +133,18 @@ async function drafted({
     cleanup();
     for (const [listener] of onClose.mock.calls) listener(URI);
   };
-  return { fake, workbench, edits, open, close, title, run, keys, closeTab };
+  return {
+    fake,
+    workbench,
+    edits,
+    open,
+    close,
+    title,
+    run,
+    keys,
+    closeTab,
+    show,
+  };
 }
 
 const button = (name: string) => screen.queryByRole("button", { name });
@@ -444,6 +468,26 @@ test("the stale callout's Dismiss Proposal ends the draft at the core, and no Di
   expect(screen.queryAllByRole("button", { name: "Dismiss Proposal" })).toEqual(
     [],
   );
+});
+
+test("a tab whose draft failed to open asks again when it is shown, so it never says it cannot open a proposal that would", async () => {
+  const { fake, show } = await drafted({ opened: "lost", shown: false });
+  await screen.findByText("Cannot open this proposal");
+
+  fake.reply("draft_open", UPDATE);
+  show(true);
+  await screen.findByTestId("yaml");
+  expect(screen.queryByText("Cannot open this proposal")).toBeNull();
+  expect(fake.requests("draft_open")).toHaveLength(2);
+});
+
+test("a tab whose draft the core ended is not asked again when it is shown", async () => {
+  const { fake, show } = await drafted({ opened: "gone", shown: false });
+  await screen.findByText("This proposal ended");
+
+  show(true);
+  expect(fake.requests("draft_open")).toHaveLength(1);
+  expect(screen.getByText("This proposal ended")).toBeTruthy();
 });
 
 test("its tab is titled with the object's name once the draft is open", async () => {

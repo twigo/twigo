@@ -76,6 +76,14 @@ export class DraftEdits {
     this.changes.emit();
   }
 
+  /** Asks again for a draft that failed to open, as an open that shows its editor does, unless the core said it ended. */
+  async retry(uri: string): Promise<void> {
+    const draft = this.#drafts.get(uri);
+    if (draft?.state !== "failed" || draft.error.code === "draft.gone") return;
+    this.#drafts.delete(uri);
+    await this.open(uri);
+  }
+
   /** The draft is gone from the core: what is typed stays to be read, and nothing of it can go, unless no editor is left to read it. */
   end(uri: string): void {
     const draft = this.#drafts.get(uri);
