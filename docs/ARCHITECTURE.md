@@ -3311,7 +3311,7 @@ Best effort:
 - The person applies a draft as their own edit, through the same preview, plan and friction, and may change its text first (6.5).
 - `draft_dismiss` ends a draft at once, and one that has ended already is no error.
 - A draft lives in Twigo's memory alone, with no timer, one for each client and object and at most 20 for each client, the oldest going past them.
-  It ends when the plan that applies it is done, when the person dismisses it, when its client makes another of the same object, and when its client is forgotten, its grant on the context withdrawn or the context reaches another cluster, and every page hears that it ended.
+  It ends when the plan that applies it is done, when the person dismisses it, when its client makes another of the same object, and when its client is forgotten, its grant on the context withdrawn, the context reaches another cluster or the kubeconfig no longer names it, and every page hears that it ended.
 
 **Audit.**
 

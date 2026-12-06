@@ -4,8 +4,8 @@
 //! client and object and at most [`MOST`] for each client, until the person
 //! applies or dismisses one, its client makes another of the same object or
 //! one past the most, or its client is forgotten, its grant on the context
-//! withdrawn or the context reaches another cluster; none waits for the
-//! person.
+//! withdrawn, the context reaches another cluster or the kubeconfig no
+//! longer names it; none waits for the person.
 
 use std::collections::BTreeSet;
 
@@ -155,7 +155,7 @@ impl Core {
 pub(crate) fn gone() -> IpcError {
     IpcError::new(
         ErrorCode::DraftGone,
-        "the agent's draft has ended: it was applied or dismissed, the agent replaced it, its grant went, or its context reaches another cluster",
+        "the agent's draft has ended: it was applied or dismissed, the agent replaced it, its grant went, or its context reaches another cluster or left the kubeconfig",
     )
 }
 
