@@ -154,8 +154,9 @@ pub enum AgentEvent {
     Drafted { draft: Draft },
     /// The draft `id` ended: the person applied or dismissed it, its client
     /// made another of the same object or more than it keeps, or the client
-    /// was forgotten, its grant on the context withdrawn, or the context
-    /// reaches another cluster than the draft was made on.
+    /// was forgotten, its grant on the context withdrawn, the context reaches
+    /// another cluster than the draft was made on, or the kubeconfig no
+    /// longer names the context.
     DraftEnded { id: DraftId },
 }
 
