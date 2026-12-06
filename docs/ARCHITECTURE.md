@@ -1342,6 +1342,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - When the plan of an apply is done the copy ends, but its text stays the editor's until the live object differs from the one the copy was based on, or locked to, compared as "changed on server" is, so that the editor never shows the object as it was while the new one comes by its watch.
     A status write does not end it, as it moves the `resourceVersion` without changing the object; the object equal to the `result` of the preview that was applied does, so that an apply that changes nothing in the object holds nothing for good; typing or closing the editor does, and it is never written to the state.
     A Secret's text is not held at all: its values are masked to their sizes, so a value rotated to one of the same size would leave the object looking as it was, and the typed plaintext on show.
+    An agent's draft's editor closes instead, as the apply ended its draft, unless the person typed while the plan ran: that text stays to be read, and nothing of it can be applied.
   - Unsaved working copies survive a restart (backups per space, one key `edits/<URI>` of the space's state for each copy), each written a pause of 300 ms after its last change, so a save writes the one copy that changed, and a copy that ends takes its key away.
     An agent's draft's copy is no backup's, since the core's draft does not outlive the app.
     A copy that does not read is left out and costs the space's other copies nothing.
