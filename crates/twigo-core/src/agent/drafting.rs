@@ -27,12 +27,15 @@ use twigo_ipc::{
     ApplyConflict, Draft, DraftId, ErrorCode, Gvr, IpcError, OpenedEdit, RequestClass, ResourceRef,
 };
 use twigo_kinds::Scope;
-use twigo_kube::client::{Clients, Server};
+use twigo_kube::client::Clients;
 use twigo_redact::{for_agent, for_view, holds_helm_release, holds_tiller_release, masks};
 
 use super::work::Masked;
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
-use crate::actions::{self, Failed, Found, Live, Preview, Previewing, Target, dry_run_edit};
+use crate::actions::{
+    self, Failed, Found, Live, Preview, Previewing, Target, dry_run_edit, dry_run_probe,
+    unsure_server,
+};
 use crate::drafts::Kept;
 use paths::Hiding;
 
@@ -450,22 +453,11 @@ async fn drafting(clients: &Clients, target: &Target) -> Result<Arc<Clients>, Ip
     if target.is_secret() {
         return Err(secret());
     }
-    let probe = http::Request::patch(format!("{}?dryRun=All", target.path))
-        .body(())
-        .expect("an object's path makes a request");
-    let attributes = clients.attributes(&probe).await;
+    let attributes = clients.attributes(&dry_run_probe(target)).await;
     if attributes.class != RequestClass::Write {
         return Ok(Arc::new(clients.clone()));
     }
-    let twigo_kinds::Resource { group, version, .. } = &target.resource;
-    let why = match clients.server(group, version).await {
-        Some(Server::Aggregated) => format!(
-            "{group}/{version} is served by another server than the cluster's API server, which may not honour a dry run"
-        ),
-        _ => format!(
-            "Twigo could not read whether the cluster's API server serves {group}/{version} itself"
-        ),
-    };
+    let why = unsure_server(clients, &target.resource);
     let refused = clients
         .gate()
         .weigh(&attributes)

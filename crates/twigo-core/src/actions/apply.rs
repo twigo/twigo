@@ -1230,9 +1230,7 @@ async fn previewing(
     clients: &Arc<Clients>,
     target: &Target,
 ) -> Result<Arc<Clients>, IpcError> {
-    let probe = http::Request::patch(format!("{}?dryRun=All", target.path))
-        .body(())
-        .expect("an object's path makes a request");
+    let probe = dry_run_probe(target);
     let attributes = clients.attributes(&probe).await;
     let write = Attributes::of(&probe);
     if write.class != RequestClass::Write {
@@ -1244,15 +1242,7 @@ async fn previewing(
     if attributes.class != RequestClass::Write {
         return Ok(Arc::clone(clients));
     }
-    let Resource { group, version, .. } = &target.resource;
-    let why = match clients.server(group, version).await {
-        Some(Server::Aggregated) => format!(
-            "{group}/{version} is served by another server than the cluster's API server, which may not honour a dry run"
-        ),
-        _ => format!(
-            "Twigo could not read whether the cluster's API server serves {group}/{version} itself"
-        ),
-    };
+    let why = unsure_server(clients, &target.resource);
     let context = &target.context;
     let message = match blocked.reason {
         BlockReason::Unmarked => format!(
@@ -1266,6 +1256,28 @@ async fn previewing(
     let mut refused = IpcError::new(ErrorCode::PolicyBlocked, message);
     refused.blocked = Some(blocked);
     Err(refused)
+}
+
+/// A dry run of an edit of `target`, as the gate weighs it, with no body.
+pub(crate) fn dry_run_probe(target: &Target) -> http::Request<()> {
+    http::Request::patch(format!("{}?dryRun=All", target.path))
+        .body(())
+        .expect("an object's path makes a request")
+}
+
+/// Why the gate of `clients` takes a dry run to `resource` for a write, by
+/// who serves its group-version as `Clients::attributes` kept it for the
+/// gate: another server than the cluster's API server, or none it could read.
+pub(crate) fn unsure_server(clients: &Clients, resource: &Resource) -> String {
+    let Resource { group, version, .. } = resource;
+    match clients.gate().served(group, version) {
+        Some(Server::Aggregated) => format!(
+            "{group}/{version} is served by another server than the cluster's API server, which may not honour a dry run"
+        ),
+        _ => format!(
+            "Twigo could not read whether the cluster's API server serves {group}/{version} itself"
+        ),
+    }
 }
 
 /// The object once more, decoded and compared as a job of `jobs`, when only
