@@ -12,7 +12,7 @@ import {
   useResources,
   type Discovery,
 } from "../discovery";
-import { objectQuery, useObject } from "../object/useObject";
+import { useObject } from "../object/useObject";
 import { parseDraftUri } from "../uri";
 import { useVisible } from "../useVisible";
 import { editLookup, type EditServices } from "./services";
@@ -42,17 +42,7 @@ export function DraftEditor({
   const visible = useVisible();
   const resources = useResources(discovery, copy?.space ?? "");
   const target = proposal && !proposal.ended ? proposal.target : undefined;
-  const query =
-    target &&
-    objectQuery(
-      {
-        space: copy?.space ?? "",
-        gvr: target.gvr,
-        ...(target.namespace !== null && { namespace: target.namespace }),
-        name: target.name,
-      },
-      resources,
-    );
+  const query = target && copy && { space: copy.space, ...target };
   const { snapshot } = useObject(
     backend,
     frames,
@@ -72,8 +62,8 @@ export function DraftEditor({
     if (live !== undefined) copies.see(uri, live, statusLocked);
   }, [copies, uri, live, statusLocked]);
   useEffect(() => {
-    if (id !== undefined) void drafts.open(uri);
-  }, [drafts, uri, id]);
+    void drafts.open(uri);
+  }, [drafts, uri]);
   useEffect(() => {
     if (shown) void drafts.open(uri);
   }, [drafts, uri, shown]);
