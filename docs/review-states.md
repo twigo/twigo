@@ -398,7 +398,6 @@ A case that needs a draft the steps before have used up runs the shim's command 
 - **An agent's open.**
   Run the shim's command again and send a shim the handshake and a `tools/call` of `open_in_twigo` with the context, `"view":"draft"` and `"draft":"<id>"`, the id that run answered for the Deployment: it adds the tab and leaves the one in front where it is.
 
-This recipe was written from the code and has not been run: the page's wording above is the code's, not a page's.
 Take the grant back at the end: the Agents page's `Withdraw` and `Forget`.
 
 ## Shells

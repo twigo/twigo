@@ -109,7 +109,8 @@ export function mayHoldSecret(uri: string, text: string): boolean {
  * apart, in their space's state, so they survive a restart; closing the
  * editor keeps them. An agent's draft is the exception ({@link propose}): its
  * copy is made as the draft opens, stays whatever its text says, lives in
- * memory alone, and goes once the draft has ended and no editor shows it.
+ * memory alone, since the core's draft does not outlive the app, and goes once
+ * the draft has ended and no editor shows it.
  *
  * It also keeps each shown editor's Monaco buffer, so that cursor, scroll and
  * undo outlive the view that shows them, as on a switch between an object's
@@ -211,10 +212,6 @@ export class WorkingCopies {
     });
   }
 
-  /**
-   * The copy of an agent's draft: its text and the edit the core opened it
-   * with, kept in memory only, since the core's draft does not outlive the app.
-   */
   propose(
     uri: string,
     space: string,

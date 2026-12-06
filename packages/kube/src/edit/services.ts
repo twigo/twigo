@@ -78,13 +78,11 @@ export function editKeys(
   const planning = preview?.state === "answered" && preview.planning;
   return {
     "edit.object": parseAddress(uri)?.kind === OBJECT_KIND,
-    // The editor holds an agent's draft that the core still keeps.
     "edit.draft": proposal !== undefined && !proposal.ended,
     "edit.new": parseAddress(uri)?.kind === MANIFEST_KIND,
     "edit.dirty": copy !== undefined,
     // The text differs from what the editor opened with, the live object or the agent's text.
     "edit.edited": copy !== undefined && copy.text !== proposal?.text,
-    // The edit is of an object that exists, which Keep mine locks to the version on the server.
     "edit.based": copy?.base !== undefined,
     "edit.answered": answer !== undefined,
     "edit.conflicts": answer?.state === "conflicts",
