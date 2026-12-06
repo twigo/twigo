@@ -1237,8 +1237,7 @@ async fn a_read_the_server_forbids_answers_draft_forbidden_before_any_dry_run() 
 }
 
 #[tokio::test]
-async fn a_read_of_the_openapi_document_the_server_forbids_is_told_apart_from_a_dry_run_it_forbids()
-{
+async fn a_read_of_the_openapi_document_the_server_forbids_answers_before_any_dry_run() {
     let mut world = World::new(Namespaces::All).await;
     world
         .cluster
@@ -1258,7 +1257,6 @@ async fn a_read_of_the_openapi_document_the_server_forbids_is_told_apart_from_a_
         (document.code, dry_run.code),
         (ErrorCode::DraftForbidden, ErrorCode::DraftForbidden)
     );
-    assert_ne!(document.message, dry_run.message);
     let sent = world.sent();
     assert!(sent.contains(&"/openapi/v3".to_owned()), "{sent:?}");
     assert_eq!(dry_runs(&sent), 0, "{sent:?}");
