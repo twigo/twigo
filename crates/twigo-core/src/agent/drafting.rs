@@ -31,7 +31,7 @@ use twigo_kube::client::{Clients, Server};
 use twigo_redact::{for_agent, for_view, holds_helm_release, holds_tiller_release, masks};
 
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
-use crate::actions::{self, Found, Preview, Previewing, Target, dry_run_edit, previewed};
+use crate::actions::{self, Failed, Found, Preview, Previewing, Target, dry_run_edit, previewed};
 use crate::drafts::Kept;
 use paths::Hiding;
 
@@ -127,12 +127,12 @@ impl Agent {
         .await;
         let outcome = match previewed {
             Ok(preview) => answered(preview, args.action)?,
-            Err(error) if error.code == ErrorCode::ServerInvalid => {
+            Err(Failed::Other(error)) if error.code == ErrorCode::ServerInvalid => {
                 Outcome::Done(DiffOutcome::Invalid {
                     causes: refused_fields(&error),
                 })
             }
-            Err(error) => return Err(worded(error, args.action, &what)),
+            Err(failed) => return Err(worded(failed, args.action, &what)),
         };
         let draft = matches!(outcome, Outcome::Changed(_) | Outcome::Conflicts(_))
             .then(|| DraftId::new(random()));
@@ -221,7 +221,7 @@ impl Agent {
         if args.patch.is_empty() {
             return Err(invalid("an update takes `kind`, `name` and `patch`"));
         }
-        let resource = kinds::pick(served, kind)?.resource;
+        let kinds::Served { resource, kind } = kinds::pick(served, kind)?;
         if releases::are(&resource) {
             return Err(invalid("`diff` changes no Helm release"));
         }
@@ -233,9 +233,13 @@ impl Agent {
             Scope::Cluster => None,
         };
         let path = resource.object_path(namespace.as_deref(), name)?;
-        let text = match actions::find_text(&reach.clients, &path).await? {
-            Found::Object(text) => text,
-            Found::Missing(error) => return Err(error),
+        let text = match actions::find_text(&reach.clients, &path).await {
+            Ok(Found::Object(text)) => text,
+            Ok(Found::Missing(error)) => return Err(error),
+            Err(error) if error.code == ErrorCode::ServerForbidden => {
+                return Err(unreadable(&named(&kind, name)));
+            }
+            Err(error) => return Err(error),
         };
         let operations = args.patch.clone();
         let target = ResourceRef {
@@ -464,7 +468,13 @@ async fn drafting(clients: &Clients, target: &Target) -> Result<Arc<Clients>, Ip
 /// An error of the engine in Twigo's words alone, as the agent reads it,
 /// which name no more of what it sent than its kind and name, cut to their
 /// bounds, nor any path of the object it may not read.
-fn worded(error: IpcError, action: DiffAction, what: &str) -> IpcError {
+fn worded(failed: Failed, action: DiffAction, what: &str) -> IpcError {
+    let error = match failed {
+        Failed::Read(error) if error.code == ErrorCode::ServerForbidden => {
+            return unreadable(what);
+        }
+        Failed::Read(error) | Failed::Other(error) => error,
+    };
     let message = match error.code {
         ErrorCode::ServerForbidden => {
             let verb = match action {
@@ -513,14 +523,27 @@ fn worded(error: IpcError, action: DiffAction, what: &str) -> IpcError {
     IpcError::new(error.code, message)
 }
 
+/// The server's `403` to the read of the object a draft changes, `what`.
+fn unreadable(what: &str) -> IpcError {
+    IpcError::new(
+        ErrorCode::DraftForbidden,
+        format!(
+            "the server forbade reading {what} with the person's credential, so Twigo cannot dry-run a change of it"
+        ),
+    )
+}
+
 /// The object `edited` names, as an error says it.
 fn what(edited: &Value) -> String {
-    let text = |value: &Value| printable(value.as_str().unwrap_or_default(), FIELD);
-    format!(
-        "{} {}",
-        text(&edited["kind"]),
-        text(&edited["metadata"]["name"])
+    named(
+        edited["kind"].as_str().unwrap_or_default(),
+        edited["metadata"]["name"].as_str().unwrap_or_default(),
     )
+}
+
+/// The object of `kind` named `name`, as an error says it.
+fn named(kind: &str, name: &str) -> String {
+    format!("{} {}", printable(kind, FIELD), printable(name, FIELD))
 }
 
 /// Whether `object` is a Secret, or a ConfigMap that holds a Helm release.

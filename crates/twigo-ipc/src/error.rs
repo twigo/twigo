@@ -403,8 +403,9 @@ error_codes! {
     /// Operations of a draft that do not apply to the object: a path that
     /// is not there.
     DraftInvalidPatch = "draft.invalid-patch", InvalidInput;
-    /// The server forbade the request of a draft's dry run with the person's
-    /// credential, as RBAC, an admission policy or a quota may.
+    /// The server forbade a request of a draft's dry run with the person's
+    /// credential, the read of the object as RBAC may, or the dry run itself
+    /// as RBAC, an admission policy or a quota may.
     DraftForbidden = "draft.forbidden", Forbidden;
     /// An edit names an agent's draft of another context or object than its
     /// own.

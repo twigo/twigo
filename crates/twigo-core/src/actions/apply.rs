@@ -234,6 +234,28 @@ pub(crate) struct Previewing<'a> {
     pub(crate) keep: Option<Keep<'a>>,
 }
 
+/// Why [`dry_run_edit`] answered no preview.
+pub(crate) enum Failed {
+    /// Its read of the object failed, which a caller may word apart from a
+    /// dry run the server refused.
+    Read(IpcError),
+    Other(IpcError),
+}
+
+impl From<IpcError> for Failed {
+    fn from(error: IpcError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<Failed> for IpcError {
+    fn from(failed: Failed) -> Self {
+        match failed {
+            Failed::Read(error) | Failed::Other(error) => error,
+        }
+    }
+}
+
 /// A refusal by the server, sorted by what the person can do about it.
 enum Refused {
     Conflicts(Vec<ApplyConflict>),
@@ -907,7 +929,7 @@ pub(crate) async fn dry_run_edit(
     previewing: Previewing<'_>,
     jobs: &impl Jobs,
     previewable: impl AsyncFnOnce(&Target) -> Result<Arc<Clients>, IpcError>,
-) -> Result<Preview, IpcError> {
+) -> Result<Preview, Failed> {
     let Previewing {
         context,
         object,
@@ -952,7 +974,8 @@ pub(crate) async fn dry_run_edit(
                     "the cluster's OpenAPI for {group}/{version} has no kind {}",
                     schema.kind
                 ),
-            ));
+            )
+            .into());
         }
         Some(schema)
     } else {
@@ -960,16 +983,20 @@ pub(crate) async fn dry_run_edit(
     };
     let edited = Arc::new(edited);
 
-    let mut live = match find_text(&clients, &target.path).await? {
+    let mut live = match find_text(&clients, &target.path)
+        .await
+        .map_err(Failed::Read)?
+    {
         Found::Object(_) if creates => {
             return Err(IpcError::new(
                 ErrorCode::DraftExists,
                 "the object this edit would make exists",
-            ));
+            )
+            .into());
         }
         Found::Object(text) => Some(Arc::new(jobs.run(move || decoded(&text)).await?)),
         Found::Missing(_) if opened.is_none() => None,
-        Found::Missing(gone) => return Err(gone),
+        Found::Missing(gone) => return Err(Failed::Read(gone)),
     };
     let mut attempt = 0;
     loop {
@@ -1037,7 +1064,10 @@ pub(crate) async fn dry_run_edit(
             && attempt + 1 < ATTEMPTS
         {
             lost(attempt).await;
-            if let Some(now) = read_again(&clients, jobs, &target, read).await? {
+            if let Some(now) = read_again(&clients, jobs, &target, read)
+                .await
+                .map_err(Failed::Read)?
+            {
                 live = Some(Arc::new(now));
                 attempt += 1;
                 continue;

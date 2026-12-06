@@ -1122,6 +1122,31 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
 }
 
 #[tokio::test]
+async fn a_read_the_server_forbids_answers_draft_forbidden_before_any_dry_run() {
+    let mut world = World::new(Namespaces::All).await;
+    for path in [
+        "/apis/apps/v1/namespaces/a/deployments/web",
+        "/api/v1/namespaces/a/configmaps/settings",
+    ] {
+        world.cluster.fake.state().forbidden.insert(path.to_owned());
+    }
+    world.sent();
+
+    let updated = world.diff(replicas(3)).await.unwrap_err();
+    let created = world
+        .diff(create(config_map("a", "settings")))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        (updated.code, created.code),
+        (ErrorCode::DraftForbidden, ErrorCode::DraftForbidden)
+    );
+    assert_eq!(dry_runs(&world.sent()), 0);
+    assert_eq!(world.told(), []);
+}
+
+#[tokio::test]
 async fn arguments_past_their_bounds_are_refused_before_anything_is_sent() {
     let world = World::new(Namespaces::All).await;
     let replace = json!({"op": "replace", "path": "/spec/replicas", "value": 3});
