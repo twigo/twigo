@@ -4,17 +4,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use twigo_ipc::mcp::DiffAction;
 use twigo_ipc::{
-    BlockReason, Discovered, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode,
-    ModeSource, OperationEvent, PlanId, PlanRequest, RequestClass, ShellEnd, ShellEvent, ShellKind,
-    ShellMessage, ShellTarget,
+    BlockReason, Discovered, Draft, DraftId, Environment, ErrorCode, ErrorKind, Execute, Friction,
+    Gvr, IpcError, Mode, ModeSource, Namespaces, OperationEvent, PlanId, PlanRequest, RequestClass,
+    ShellEnd, ShellEvent, ShellKind, ShellMessage, ShellTarget,
 };
 use twigo_kinds::NODES;
 use twigo_kube::client::{Clients, Options};
 use twigo_log::problems;
 use twigo_policy::friction::Risk;
 use twigo_policy::{
-    Actor, Attributes, Audit, Connection, Grants, Metadata, Policy, PolicyFile, Protection,
+    Actor, Attributes, Audit, ClusterDigest, Connection, Grants, Metadata, Policy, PolicyFile,
+    Proposal, Protection,
 };
 
 use super::{
@@ -24,6 +26,7 @@ use super::{
 use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
 use crate::agents::Agents;
+use crate::drafts::{Kept, Proposed};
 use crate::testing::{Script, TestCore};
 use crate::windows::Pages;
 use crate::{Core, Started, Window, Windows};
@@ -678,6 +681,95 @@ async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes(
             ended(r#""outcome":"failed","codes":["server.invalid"]"#),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_draft_s_plan_names_it_in_its_confirmed_line_and_ends_it_only_once_done() {
+    let kit = Kit::new();
+    let window = kit.page();
+    let runs = Runs::default();
+    let cluster = ClusterDigest::of("https://fake.invalid");
+    let steward = kit.bus.steward();
+    let client = steward.make_client("mine").unwrap();
+    steward
+        .give(client, "kind-a", cluster, Namespaces::All, false)
+        .unwrap();
+    let id = DraftId::new([7; 16]);
+    let kept = Kept {
+        draft: Draft {
+            id,
+            client: client.to_string(),
+            label: "mine".to_owned(),
+            context: "kind-a".to_owned(),
+            action: DiffAction::Update,
+            gvr: Gvr {
+                group: String::new(),
+                version: "v1".to_owned(),
+                resource: "configmaps".to_owned(),
+            },
+            namespace: Some("a".to_owned()),
+            name: "m".to_owned(),
+            at: 0,
+        },
+        client,
+        session: 1,
+        cluster,
+        proposed: Proposed::Patch(Vec::new()),
+        opened: None,
+        edited: json!({}),
+    };
+    assert!(kit.bus.agents.drafted(kept, Some(cluster)));
+    let endings: [fn() -> Result<Finished, IpcError>; 3] = [
+        || Err(IpcError::new(ErrorCode::ServerInvalid, "invalid")),
+        || {
+            Ok(Finished::stopped(
+                "Stopped waiting for config map m".to_owned(),
+            ))
+        },
+        || Ok(Finished::Done("Patched config map m".to_owned())),
+    ];
+    let mut kept_after = Vec::new();
+
+    for (ran, ending) in endings.into_iter().enumerate() {
+        let object = previewed("m");
+        let started = kit.bus.start_preview(&window, &object);
+        let mut planned = planned(Risk::Lasting, &runs);
+        let on = on_context(&mut planned);
+        on.previewed = Some(FromPreview {
+            object,
+            started,
+            proposed: Some(Proposal {
+                client,
+                label: "mine".to_owned(),
+                draft: id,
+                changed: ran == 1,
+            }),
+        });
+        on.run = Run::Sends(Box::new(move |_: RunCx| Box::pin(async move { ending() })));
+        let plan = kit.bus.keep(kit.bus.plan(&window), planned).unwrap();
+        kit.execute(&window, plan.id, None).unwrap();
+        until("the run's end is logged", || {
+            kit.audit()
+                .iter()
+                .filter(|line| line["event"] == "ended")
+                .count()
+                == ran + 1
+        })
+        .await;
+        kept_after.push(kit.bus.agents.draft(id).is_some());
+    }
+
+    assert_eq!(kept_after, [true, true, false]);
+    let confirmed = |changed: bool| {
+        format!(
+            r#"{{"event":"confirmed","context":"kind-a","command":"delete","target":"configmaps/m in a","mode":"read-write","friction":{{"kind":"confirm"}},"proposed":{{"client":"{client}","label":"mine","draft":"{id}","changed":{changed}}}}}"#
+        )
+    };
+    let lines: Vec<String> = audit_bytes(kit.dir.path())
+        .into_iter()
+        .filter(|line| line.starts_with(r#"{"event":"confirmed""#))
+        .collect();
+    assert_eq!(lines, [confirmed(false), confirmed(true), confirmed(false)]);
 }
 
 #[test]
