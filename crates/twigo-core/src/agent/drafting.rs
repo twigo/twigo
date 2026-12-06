@@ -195,7 +195,7 @@ impl Agent {
             if !self.core.agents.drafted(kept, reaches) {
                 return Err(IpcError::new(
                     ErrorCode::DraftGone,
-                    "the person withdrew this agent's grant or forgot this agent, or the context came to reach another cluster or none, as when the kubeconfig no longer names it, while Twigo dry-ran the change, so Twigo keeps no draft of it",
+                    "the person withdrew this agent's grant or forgot this agent, Twigo could not read the grants, or the context came to reach another cluster or none, as when the kubeconfig no longer names it, while Twigo dry-ran the change, so Twigo keeps no draft of it",
                 ));
             }
         }
@@ -481,7 +481,15 @@ fn worded(failed: Failed, action: DiffAction, what: &str) -> IpcError {
         Failed::Read(error) if error.code == ErrorCode::ServerForbidden => {
             return unreadable(what);
         }
-        Failed::Read(error) | Failed::Other(error) => error,
+        Failed::Document(error) if error.code == ErrorCode::ServerForbidden => {
+            return IpcError::new(
+                ErrorCode::DraftForbidden,
+                format!(
+                    "the server forbade reading the cluster's OpenAPI document with the person's credential, so Twigo cannot dry-run a change of {what}"
+                ),
+            );
+        }
+        Failed::Read(error) | Failed::Document(error) | Failed::Other(error) => error,
     };
     let message = match error.code {
         ErrorCode::ServerForbidden => {

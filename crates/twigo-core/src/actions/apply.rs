@@ -241,6 +241,9 @@ pub(crate) enum Failed {
     /// Its read of the object failed, which a caller may word apart from a
     /// dry run the server refused.
     Read(IpcError),
+    /// Its read of the cluster's OpenAPI document failed, which a caller
+    /// may word apart in the same way.
+    Document(IpcError),
     Other(IpcError),
 }
 
@@ -253,7 +256,7 @@ impl From<IpcError> for Failed {
 impl From<Failed> for IpcError {
     fn from(failed: Failed) -> Self {
         match failed {
-            Failed::Read(error) | Failed::Other(error) => error,
+            Failed::Read(error) | Failed::Document(error) | Failed::Other(error) => error,
         }
     }
 }
@@ -988,7 +991,7 @@ pub(crate) async fn dry_run_edit(
         let Resource { group, version, .. } = &target.resource;
         let document = openapi::load(&clients.api, &core.openapi, group, version)
             .await
-            .map_err(|error| IpcError::from(&error))?;
+            .map_err(|error| Failed::Document(IpcError::from(&error)))?;
         let schema = Arc::new(Schema {
             document,
             group: group.clone(),

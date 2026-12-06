@@ -404,8 +404,9 @@ error_codes! {
     /// is not there.
     DraftInvalidPatch = "draft.invalid-patch", InvalidInput;
     /// The server forbade a request of a draft's dry run with the person's
-    /// credential, the read of the object as RBAC may, or the dry run itself
-    /// as RBAC, an admission policy or a quota may.
+    /// credential, the read of the object or of the cluster's OpenAPI
+    /// document as RBAC may, or the dry run itself as RBAC, an admission
+    /// policy or a quota may.
     DraftForbidden = "draft.forbidden", Forbidden;
     /// An edit names an agent's draft of another context or object than its
     /// own.

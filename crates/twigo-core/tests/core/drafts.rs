@@ -1194,6 +1194,35 @@ async fn a_read_the_server_forbids_answers_draft_forbidden_before_any_dry_run() 
 }
 
 #[tokio::test]
+async fn a_read_of_the_openapi_document_the_server_forbids_is_told_apart_from_a_dry_run_it_forbids()
+{
+    let mut world = World::new(Namespaces::All).await;
+    world
+        .cluster
+        .refuse_writes(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
+    let dry_run = world.diff(replicas(3)).await.unwrap_err();
+    world
+        .cluster
+        .fake
+        .state()
+        .forbidden
+        .insert("/openapi/v3".to_owned());
+    world.sent();
+
+    let document = world.diff(replicas(4)).await.unwrap_err();
+
+    assert_eq!(
+        (document.code, dry_run.code),
+        (ErrorCode::DraftForbidden, ErrorCode::DraftForbidden)
+    );
+    assert_ne!(document.message, dry_run.message);
+    let sent = world.sent();
+    assert!(sent.contains(&"/openapi/v3".to_owned()), "{sent:?}");
+    assert_eq!(dry_runs(&sent), 0, "{sent:?}");
+    assert_eq!(world.told(), []);
+}
+
+#[tokio::test]
 async fn arguments_past_their_bounds_are_refused_before_anything_is_sent() {
     let world = World::new(Namespaces::All).await;
     let replace = json!({"op": "replace", "path": "/spec/replicas", "value": 3});

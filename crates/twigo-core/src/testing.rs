@@ -263,7 +263,8 @@ const LOG: &[u8] =
     b"2026-12-04T10:00:00.000000000Z started\n2026-12-04T10:00:01.000000000Z level=warn slow\n";
 
 /// The cache's fake as a cluster an agent reads: it serves the groups the
-/// agent's tests ask for, the OpenAPI documents of `apps` and `kwok.x-k8s.io`,
+/// agent's tests ask for, the OpenAPI documents of `apps` and `kwok.x-k8s.io`
+/// where the fake forbids none of their paths,
 /// one log for every container, as the kubelet writes it with timestamps,
 /// a patch, dry run or not, as a merge patch of what it holds, which it
 /// keeps as it was, and a create with its body, which it does not keep, or
@@ -381,6 +382,9 @@ impl Cluster {
                 );
                 async move {
                     let document = match request.uri().path() {
+                        path if fake.state().forbidden.contains(path) => {
+                            return fake.answer(request).await;
+                        }
                         "/openapi/v3" => Bytes::from_static(INDEX),
                         "/openapi/v3/apis/apps/v1" => Bytes::from_static(APPS),
                         "/openapi/v3/apis/kwok.x-k8s.io/v1alpha1" => Bytes::from_static(KWOK),
