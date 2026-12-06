@@ -88,6 +88,7 @@ function Grant({ sheet }: { sheet: Sheet }) {
             context={sheet.context}
             environment={access.environment}
             mode={access.mode}
+            unmarked={access.source.kind === "unmarked"}
           />
         ),
       })}
