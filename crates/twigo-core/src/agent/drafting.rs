@@ -12,7 +12,6 @@ mod paths;
 
 use std::collections::HashSet;
 use std::hash::Hash;
-use std::io;
 use std::sync::Arc;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
@@ -674,14 +673,8 @@ fn fits(what: &str, value: &Value) -> Result<usize, IpcError> {
 /// `value`'s size as JSON, refused past [`VALUE`] bytes as soon as it
 /// passes them.
 fn sized(what: &str, value: &Value) -> Result<usize, IpcError> {
-    let mut bytes = Bytes(0);
-    match serde_json::to_writer(&mut bytes, value) {
-        Ok(()) => Ok(bytes.0),
-        Err(_) => Err(invalid(format!(
-            "{what} is more than {} KiB as JSON",
-            VALUE >> 10
-        ))),
-    }
+    cap::bytes(value, VALUE)
+        .ok_or_else(|| invalid(format!("{what} is more than {} KiB as JSON", VALUE >> 10)))
 }
 
 /// Whether `value` nests arrays and objects more than `most` deep.
@@ -692,23 +685,6 @@ fn deeper(value: &Value, most: usize) -> bool {
         _ => return false,
     };
     most == 0 || inner.into_iter().any(|value| deeper(value, most - 1))
-}
-
-/// Counts the bytes written to it, and fails past [`VALUE`].
-struct Bytes(usize);
-
-impl io::Write for Bytes {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 += bytes.len();
-        if self.0 > VALUE {
-            return Err(io::Error::other("past the bound"));
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 /// The object `text` as read, and as `operations` leave it, applied to it as

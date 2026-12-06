@@ -269,22 +269,42 @@ fn too_large(narrow_with: &[&str]) -> IpcError {
 /// Its characters as JSON, none where they are past `most`: the writer
 /// stops there.
 fn size(value: &Value, most: usize) -> Option<usize> {
-    let mut counted = Counted { chars: 0, most };
-    serde_json::to_writer(&mut counted, value).ok()?;
-    Some(counted.chars)
+    counted(value, most, false)
 }
 
-/// Counts the characters of the UTF-8 written to it, each the one byte that
-/// does not continue a character, and fails once they are past `most`.
+/// Its bytes as JSON, none where they are past `most`: the writer stops
+/// there.
+pub(super) fn bytes(value: &Value, most: usize) -> Option<usize> {
+    counted(value, most, true)
+}
+
+fn counted(value: &Value, most: usize, bytes: bool) -> Option<usize> {
+    let mut counted = Counted {
+        count: 0,
+        most,
+        bytes,
+    };
+    serde_json::to_writer(&mut counted, value).ok()?;
+    Some(counted.count)
+}
+
+/// Counts the bytes of the UTF-8 written to it, or its characters, each the
+/// one byte that does not continue a character, and fails once they are
+/// past `most`.
 struct Counted {
-    chars: usize,
+    count: usize,
     most: usize,
+    bytes: bool,
 }
 
 impl io::Write for Counted {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.chars += bytes.iter().filter(|&&byte| byte & 0xC0 != 0x80).count();
-        if self.chars > self.most {
+        self.count += if self.bytes {
+            bytes.len()
+        } else {
+            bytes.iter().filter(|&&byte| byte & 0xC0 != 0x80).count()
+        };
+        if self.count > self.most {
             return Err(io::Error::other("past the cap"));
         }
         Ok(bytes.len())
@@ -424,6 +444,14 @@ mod tests {
         let items = (0..1_000).map(|_| Seen(&seen));
         let read = first(&mut 0, &frame, "items", items, &[]).unwrap();
         assert_eq!(seen.get(), read["items"].as_array().unwrap().len() + 1);
+    }
+
+    #[test]
+    fn a_value_s_bytes_count_each_byte_of_a_character_and_its_size_the_character_once() {
+        let value = json!("ü€");
+
+        assert_eq!((bytes(&value, 7), bytes(&value, 6)), (Some(7), None));
+        assert_eq!((size(&value, 4), size(&value, 3)), (Some(4), None));
     }
 
     #[test]
