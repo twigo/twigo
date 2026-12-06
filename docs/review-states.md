@@ -364,7 +364,7 @@ Write the handshake and the two calls in the second shell, where `$base` is the 
 cat > $TWIGO_BENCH_DIR/draft.jsonl <<EOF
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"review","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"diff","arguments":{"context":"$base","action":"update","kind":"deployments","namespace":"twigo-smoke","name":"ticker","patch":[{"op":"replace","path":"/spec/replicas","value":2}]}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"diff","arguments":{"context":"$base","action":"update","kind":"deployments","namespace":"twigo-smoke","name":"ticker","patch":[{"op":"add","path":"/metadata/labels","value":{"tier":"proposed"}}]}}}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"diff","arguments":{"context":"$base","action":"create","manifest":{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"proposed","namespace":"twigo-smoke"},"data":{"greeting":"hello"}}}}}
 EOF
 { cat $TWIGO_BENCH_DIR/draft.jsonl; sleep 5; } | <binary> mcp --client <id>
@@ -380,11 +380,11 @@ Each call now answers with its draft, and the status bar says `2 proposed change
   The menu lists `Claude Code: update deployments ticker` and `Claude Code: create configmaps proposed`, each with its context, its namespace and the time, and `Open` and `Dismiss`.
   The entry is quiet: nothing else on the page moves.
 - **The editor.**
-  `Open` on the Deployment opens a tab `ticker` in the space of the context, with the line `Proposed by Claude Code` over the YAML, `replicas: 2` in the text, and the tab `Apply · ticker`, which shows the live object against the dry run's result.
+  `Open` on the Deployment opens a tab `ticker` in the space of the context, with the line `Proposed by Claude Code` over the YAML, `tier: proposed` under `labels` in its metadata, and the tab `Apply · ticker`, which shows the live object against the dry run's result: the same object with the label added.
   Type into the YAML: the line says `Proposed by Claude Code · you changed it` and `Discard Changes` appears, which takes the agent's text back.
   `Apply…` previews again, and `Apply` in the diff applies the change as the person's own edit and closes the tab.
   On `$base`, which nobody marked, the first write asks what the context is, `What is kind-twigo-review?`, before `Apply` goes on: answer Development.
-  Undo: `k -n twigo-smoke scale deployment ticker --replicas=1`.
+  Undo: `k -n twigo-smoke label deployment ticker tier-`.
 - **A new object.**
   `Open` on the ConfigMap shows `proposed` as a manifest of `twigo-smoke` that asks for no target.
   Undo after an apply: `k -n twigo-smoke delete configmap proposed`.
