@@ -384,7 +384,7 @@ A case that needs a draft the steps before have used up runs the shim's command 
   The entry is quiet: nothing else on the page moves.
 - **The editor.**
   `Open` on the Deployment opens a tab `ticker` in the space of the context, with the line `Proposed by Claude Code` over the YAML, `tier: proposed` under `labels` in its metadata, and in front of it the tab `Apply · ticker`, which shows the live object against the dry run's result: the same object with the label added.
-  Type into the YAML: the line says `Proposed by Claude Code · you changed it` and `Discard Changes` appears, which takes the agent's text back and closes the `Apply` tab.
+  Type into the YAML: the line says `Proposed by Claude Code · you changed it` and `Discard Changes`, dimmed beside `Apply…` until then, turns on with nothing in the bar moving; it takes the agent's text back and closes the `Apply` tab.
   `Apply…` previews again, and `Apply` in the diff applies the change as the person's own edit, closes the tab and ends the draft.
   On `$base`, which nobody marked, the first write asks what the context is, `What is kind-twigo-review?`, before `Apply` goes on: answer Development.
   Undo: `k -n twigo-smoke label deployment ticker tier-`.

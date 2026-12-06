@@ -220,13 +220,13 @@ test("a new object's draft is sent as a create to the space it is in, and asks n
   expect(button("Change Target Context…")).toBeNull();
 });
 
-test("the line names the agent and turns to changed after an edit, and Discard Changes takes the agent's text back", async () => {
+test("the line names the agent and turns to changed after an edit, and Discard Changes, there from the start, turns on with it and takes the agent's text back", async () => {
   const { edits } = await drafted();
   await vi.waitFor(() => {
     expect(edits.previews.get(URI)).toBeDefined();
   });
   expect(screen.getByText("Proposed by Claude Code")).toBeTruthy();
-  expect(button("Discard Changes")).toBeNull();
+  expect(button("Discard Changes")?.hasAttribute("disabled")).toBe(true);
 
   fireEvent.click(screen.getByRole("button", { name: "type" }));
   expect(
@@ -235,11 +235,12 @@ test("the line names the agent and turns to changed after an edit, and Discard C
   expect(screen.getByTestId("yaml").textContent).toBe(
     `${yamlOfObject(PROPOSED)}# mine\n`,
   );
+  expect(button("Discard Changes")?.hasAttribute("disabled")).toBe(false);
 
   fireEvent.click(screen.getByRole("button", { name: "Discard Changes" }));
   expect(screen.getByText("Proposed by Claude Code")).toBeTruthy();
   expect(screen.getByTestId("yaml").textContent).toBe(yamlOfObject(PROPOSED));
-  expect(button("Discard Changes")).toBeNull();
+  expect(button("Discard Changes")?.hasAttribute("disabled")).toBe(true);
 });
 
 test("its own apply, once done, closes the editor", async () => {
