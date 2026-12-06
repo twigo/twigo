@@ -29,9 +29,9 @@ export interface Proposal {
 
 /**
  * The agent's drafts the window has opened as editors, by the editor's URI
- * (ARCHITECTURE 4.3): what `draft_open` answered, asked once for as long as
- * the window lives, and whether the draft has ended since. The text the person
- * works on is the editor's working copy.
+ * (ARCHITECTURE 4.3): what `draft_open` answered, asked once while the window
+ * keeps it, and whether the draft has ended since. The text the person works
+ * on is the editor's working copy.
  */
 export class DraftEdits {
   readonly changes = new Changes();

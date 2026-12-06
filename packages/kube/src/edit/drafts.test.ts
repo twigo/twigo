@@ -37,7 +37,7 @@ async function services() {
   return { fake, workbench, edits, close };
 }
 
-test("a draft is asked of the core once for as long as the window lives, and its copy is the edit the core opened it with", async () => {
+test("a draft is asked of the core once while the window keeps it, and its copy is the edit the core opened it with", async () => {
   const { fake, edits } = await services();
   await Promise.all([edits.drafts.open(uri(ID)), edits.drafts.open(uri(ID))]);
   await edits.drafts.open(uri(ID));
