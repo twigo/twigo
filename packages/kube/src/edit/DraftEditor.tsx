@@ -75,7 +75,7 @@ export function DraftEditor({
     if (id !== undefined) void drafts.open(uri);
   }, [drafts, uri, id]);
   useEffect(() => {
-    if (shown) void drafts.retry(uri);
+    if (shown) void drafts.open(uri);
   }, [drafts, uri, shown]);
   const name = proposal?.name;
   useEffect(() => {
