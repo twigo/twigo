@@ -346,19 +346,31 @@ fn changed(answer: Changed, draft: DraftId, masked: &mut usize) -> Result<DiffOu
         strategy,
         warnings,
     } = answer;
-    if unmasks(&hidden(&live), &result) {
-        return Err(unmasked());
-    }
-    let live = if live.is_null() {
-        json!({})
+    let (live, hidden) = if live.is_null() {
+        (json!({}), Vec::new())
     } else {
-        view(live)
+        let shown = view(live.clone());
+        let hidden = hidden(&live, &shown);
+        (shown, hidden)
     };
-    let changes = serde_json::to_value(json_patch::diff(&live, &view(result)))
-        .expect("json-patch writes the operations of RFC 6902");
-    *masked += masks(&changes);
-    let changes =
-        serde_json::from_value(changes).expect("json-patch writes the operations of RFC 6902");
+    let result = if hidden.is_empty() {
+        view(result)
+    } else {
+        let shown = view(result.clone());
+        if unmasks(&hidden, &result, &shown) {
+            return Err(unmasked());
+        }
+        shown
+    };
+    let changes = json_patch::diff(&live, &result)
+        .0
+        .into_iter()
+        .map(|operation| {
+            let operation = wire(operation);
+            *masked += operation.value.as_ref().map_or(0, masks);
+            operation
+        })
+        .collect();
     Ok(DiffOutcome::Changed {
         action,
         changes,
@@ -367,6 +379,24 @@ fn changed(answer: Changed, draft: DraftId, masked: &mut usize) -> Result<DiffOu
         warnings: u32::try_from(warnings).unwrap_or(u32::MAX),
         draft,
     })
+}
+
+/// `operation` as the agent reads it, its fields moved.
+fn wire(operation: Op) -> PatchOperation {
+    let (op, path, from, value) = match operation {
+        Op::Add(add) => (PatchOp::Add, add.path, None, Some(add.value)),
+        Op::Remove(remove) => (PatchOp::Remove, remove.path, None, None),
+        Op::Replace(replace) => (PatchOp::Replace, replace.path, None, Some(replace.value)),
+        Op::Move(moved) => (PatchOp::Move, moved.path, Some(moved.from), None),
+        Op::Copy(copy) => (PatchOp::Copy, copy.path, Some(copy.from), None),
+        Op::Test(test) => (PatchOp::Test, test.path, None, Some(test.value)),
+    };
+    PatchOperation {
+        op,
+        path: path.as_str().to_owned(),
+        from: from.map(|from| from.as_str().to_owned()),
+        value,
+    }
 }
 
 /// The fields a server's refusal of the change names, each with its
@@ -390,7 +420,7 @@ fn refused_fields(error: IpcError, _: &Masked) -> Vec<InvalidField> {
 /// that move, remove or show one; each text cut to its bound, and each
 /// conflict, field or path named once.
 fn seen(outcome: DiffOutcome, edited: &Value) -> DiffOutcome {
-    let hiding = || Hiding::new(edited, hidden(edited));
+    let hiding = || Hiding::new(edited, hidden(edited, &view(edited.clone())));
     let shown = |hiding: &Hiding<'_>, path: &str| printable(&hiding.path(path), FIELD);
     match outcome {
         DiffOutcome::Conflicts { conflicts, draft } => {
@@ -688,7 +718,7 @@ fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError>
     if holds_release(&read) {
         return Err(secret());
     }
-    let hidden = hidden(&read);
+    let hidden = hidden(&read, &view(read.clone()));
     let mut patch = Vec::with_capacity(operations.len());
     for (index, operation) in operations.iter().enumerate() {
         let parsed = parsed_operation(index, operation)?;
@@ -751,7 +781,7 @@ fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError>
     if holds_release(&patched) {
         return Err(secret());
     }
-    if unmasks(&hidden, &patched) {
+    if !hidden.is_empty() && unmasks(&hidden, &patched, &view(patched.clone())) {
         return Err(unmasked());
     }
     Ok(Patched { read, patched })
@@ -764,14 +794,11 @@ fn unmasked() -> IpcError {
     )
 }
 
-/// The paths, as their tokens, at which the agent's view of `object`, as
-/// `get` answers it, differs from it.
-fn hidden(object: &Value) -> Vec<Vec<String>> {
+/// The paths, as their tokens, at which `view`, the agent's view of
+/// `object` as `get` answers it ([`view`]), differs from it.
+fn hidden(object: &Value, view: &Value) -> Vec<Vec<String>> {
     let mut hidden = Vec::new();
-    if object.is_null() {
-        return hidden;
-    }
-    differing(object, &view(object.clone()), &mut Vec::new(), &mut hidden);
+    differing(object, view, &mut Vec::new(), &mut hidden);
     hidden
 }
 
@@ -784,9 +811,9 @@ fn view(object: Value) -> Value {
 }
 
 /// Whether `object` holds a value at one of the paths `hidden` that its
-/// view shows, as no path its view hides is that path or over it.
-fn unmasks(hidden: &[Vec<String>], object: &Value) -> bool {
-    let still = self::hidden(object);
+/// view, `view`, shows, as no path the view hides is that path or over it.
+fn unmasks(hidden: &[Vec<String>], object: &Value, view: &Value) -> bool {
+    let still = self::hidden(object, view);
     hidden
         .iter()
         .any(|path| at(object, path).is_some() && !still.iter().any(|kept| path.starts_with(kept)))
