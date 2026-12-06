@@ -70,15 +70,10 @@ impl Drafts {
 
     /// Ends the drafts `ends` says end; their ids, oldest first.
     pub(crate) fn end_where(&mut self, ends: impl Fn(&Kept) -> bool) -> Vec<DraftId> {
-        let mut ended = Vec::new();
-        self.kept.retain(|draft| {
-            let end = ends(draft);
-            if end {
-                ended.push(draft.draft.id);
-            }
-            !end
-        });
-        ended
+        self.kept
+            .extract_if(.., |draft| ends(draft))
+            .map(|draft| draft.draft.id)
+            .collect()
     }
 
     pub(crate) fn get(&self, id: DraftId) -> Option<&Arc<Kept>> {
