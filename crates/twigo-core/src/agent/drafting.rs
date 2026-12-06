@@ -30,7 +30,7 @@ use twigo_redact::{for_agent, for_view, holds_helm_release, holds_tiller_release
 
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
 use crate::actions::{self, Found, Preview, Previewing, Target, dry_run_edit, previewed};
-use crate::drafts::{Kept, Proposed};
+use crate::drafts::Kept;
 use paths::Hiding;
 
 /// The most characters of a field manager an answer names, as Kubernetes
@@ -84,20 +84,16 @@ impl Agent {
             .filter(|resource| resource.gvr != releases)
             .cloned()
             .collect();
-        let ([(opened, edited), (kept_opened, kept_edited)], proposed) =
-            match (args.action, &args.manifest) {
-                (DiffAction::Create, Some(manifest)) => {
-                    let made = (None, Value::Object(manifest.clone()));
-                    ([made.clone(), made], Proposed::Manifest(manifest.clone()))
-                }
-                (DiffAction::Create, None) => {
-                    return Err(invalid("a create takes `manifest`, the whole object"));
-                }
-                (DiffAction::Update, _) => (
-                    self.updated(&reach, &served, args, noted).await?,
-                    Proposed::Patch(args.patch.clone()),
-                ),
-            };
+        let [(opened, edited), (kept_opened, kept_edited)] = match (args.action, &args.manifest) {
+            (DiffAction::Create, Some(manifest)) => {
+                let made = (None, Value::Object(manifest.clone()));
+                [made.clone(), made]
+            }
+            (DiffAction::Create, None) => {
+                return Err(invalid("a create takes `manifest`, the whole object"));
+            }
+            (DiffAction::Update, _) => self.updated(&reach, &served, args, noted).await?,
+        };
         let context = &args.context;
         let target = opened
             .as_ref()
@@ -193,7 +189,6 @@ impl Agent {
                 client,
                 session: self.session,
                 cluster: clients.cluster().digest(),
-                proposed,
                 opened: kept_opened,
                 edited: kept_edited,
             };

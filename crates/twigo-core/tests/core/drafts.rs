@@ -11,7 +11,7 @@ use http::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use twigo_core::testing::{self, audited, typed};
-use twigo_core::{Proposed, Started, Window, Windows};
+use twigo_core::{Started, Window, Windows};
 use twigo_ipc::mcp::{
     DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NESTING, OPERATIONS,
     OpenArgs, OpenResult, OpenView, VALUE,
@@ -335,10 +335,6 @@ async fn a_create_and_an_update_answer_changed_and_keep_a_draft_a_following_page
         }
     );
     let kept = world.core.draft(draft).unwrap();
-    assert_eq!(
-        kept.proposed,
-        Proposed::Patch(serde_json::from_value(operations).unwrap())
-    );
     let opened = kept.opened.unwrap();
     assert_eq!(opened.base["spec"]["replicas"], 2);
     assert_eq!(opened.lock, opened.base["metadata"]["resourceVersion"]);

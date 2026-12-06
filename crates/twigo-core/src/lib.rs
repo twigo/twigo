@@ -79,7 +79,7 @@ use approvals::Approvals;
 use bus::{Bus, ContextClients};
 use catalog::Catalog;
 use connections::Connections;
-pub use drafts::{Kept, Proposed};
+pub use drafts::Kept;
 use forward::Forwards;
 use objects::{Opened, Target};
 use proxy::Proxy;

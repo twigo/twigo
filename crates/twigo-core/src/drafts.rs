@@ -9,8 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{Map, Value};
-use twigo_ipc::mcp::PatchOperation;
+use serde_json::Value;
 use twigo_ipc::{
     AgentEvent, Draft, DraftId, DraftOpened, ErrorCode, IpcError, OpenDraft, OpenedEdit,
 };
@@ -31,21 +30,11 @@ pub struct Kept {
     pub session: u64,
     /// The cluster its context reached when the agent made it.
     pub cluster: ClusterDigest,
-    pub proposed: Proposed,
     /// The object as the agent read it, as the window shows it, and its
     /// `resourceVersion`; none for a new object.
     pub opened: Option<OpenedEdit>,
     /// The object as the change leaves it, as the window shows it.
     pub edited: Value,
-}
-
-/// What the agent sent.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Proposed {
-    /// JSON Patch operations on the object as it read it.
-    Patch(Vec<PatchOperation>),
-    /// A new object, whole.
-    Manifest(Map<String, Value>),
 }
 
 impl Kept {
@@ -187,7 +176,6 @@ mod tests {
             client: format!("{client:02x}").repeat(16).parse().unwrap(),
             session: 1,
             cluster: ClusterDigest::of("https://127.0.0.1:6443"),
-            proposed: Proposed::Patch(Vec::new()),
             opened: None,
             edited: json!({}),
         }

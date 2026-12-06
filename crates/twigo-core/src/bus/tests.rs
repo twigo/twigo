@@ -26,7 +26,7 @@ use super::{
 use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
 use crate::agents::Agents;
-use crate::drafts::{Kept, Proposed};
+use crate::drafts::Kept;
 use crate::testing::{Script, TestCore};
 use crate::windows::Pages;
 use crate::{Core, Started, Window, Windows};
@@ -714,7 +714,6 @@ async fn a_draft_s_plan_names_it_in_its_confirmed_line_and_ends_it_only_once_don
         client,
         session: 1,
         cluster,
-        proposed: Proposed::Patch(Vec::new()),
         opened: None,
         edited: json!({}),
     };

@@ -2281,7 +2281,6 @@ mod tests {
     use twigo_redact::HIDDEN;
 
     use super::*;
-    use crate::drafts::Proposed;
 
     /// What a scripted server was asked: each request's method and its body.
     type Seen = Arc<Mutex<Vec<(Method, Value)>>>;
@@ -2468,7 +2467,6 @@ mod tests {
             client: "01".repeat(16).parse().unwrap(),
             session: 1,
             cluster: made_on,
-            proposed: Proposed::Patch(Vec::new()),
             opened: Some(opened.clone()),
             edited: json!({}),
         };
