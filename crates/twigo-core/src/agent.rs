@@ -342,24 +342,31 @@ impl Agent {
     pub async fn diff(&self, args: DiffArgs) -> Result<Value, IpcError> {
         let manifest = args.manifest.as_ref();
         let named = |field: &str| manifest?.get("metadata")?.get(field)?.as_str();
-        let targets = [match args.action {
-            DiffAction::Create => target(
+        let [kind, namespace, name] = match args.action {
+            DiffAction::Create => [
                 manifest.and_then(|manifest| manifest.get("kind")?.as_str()),
                 named("namespace"),
                 named("name"),
-            ),
-            DiffAction::Update => target(
+            ],
+            DiffAction::Update => [
                 args.kind.as_deref(),
                 args.namespace.as_deref(),
                 args.name.as_deref(),
-            ),
-        }];
+            ],
+        }
+        .map(|text| text.map(str::to_owned));
+        let context = args.context.clone();
+        let targets = [target(
+            kind.as_deref(),
+            namespace.as_deref(),
+            name.as_deref(),
+        )];
         self.call(
             "diff",
-            Some(&args.context),
+            Some(&context),
             &targets,
             |_| 1,
-            async |noted| self.diffed(&args, noted).await,
+            async move |noted| self.diffed(args, noted).await,
         )
         .await
     }

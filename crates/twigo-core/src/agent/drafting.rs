@@ -17,7 +17,11 @@ use std::sync::Arc;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use jiff::Timestamp;
-use json_patch::{PatchErrorKind, PatchOperation as Op};
+use json_patch::jsonptr::PointerBuf;
+use json_patch::{
+    AddOperation, CopyOperation, MoveOperation, PatchErrorKind, PatchOperation as Op,
+    RemoveOperation, ReplaceOperation, TestOperation,
+};
 use serde_json::{Value, json};
 use twigo_ipc::mcp::{
     DiffAction, DiffArgs, DiffOutcome, DiffResult, FIELD, InvalidField, NAME, NESTING, OPERATIONS,
@@ -70,40 +74,33 @@ impl Agent {
     /// noted for the call's audit line.
     pub(super) async fn diffed(
         &self,
-        args: &DiffArgs,
+        mut args: DiffArgs,
         noted: &mut Noted,
     ) -> Result<Value, IpcError> {
-        bounded(args)?;
+        let manifest = args.manifest.take().map(Value::Object);
+        let sizes = bounded(&args, manifest.as_ref())?;
         let reach = self.reach(&args.context, noted).await?;
         let client = self
             .client
             .expect("a call that reached a context is of a connected client");
-        if let Some(manifest) = &args.manifest
-            && holds_release(&Value::Object(manifest.clone()))
-        {
+        if manifest.as_ref().is_some_and(holds_release) {
             return Err(secret());
         }
-        let served = kinds::served(&self.core, &reach.clients).await?;
-        let releases = releases::served().gvr;
-        let resources: Vec<_> = served
-            .iter()
-            .filter(|resource| resource.gvr != releases)
-            .cloned()
-            .collect();
-        let (live, (opened, edited)) = match (args.action, &args.manifest) {
-            (DiffAction::Create, Some(manifest)) => {
-                (Live::New, (None, Value::Object(manifest.clone())))
-            }
+        let mut resources = kinds::served(&self.core, &reach.clients).await?;
+        let (context, action) = (args.context.clone(), args.action);
+        let (live, (opened, edited)) = match (action, manifest) {
+            (DiffAction::Create, Some(manifest)) => (Live::New, (None, manifest)),
             (DiffAction::Create, None) => {
                 return Err(invalid("a create takes `manifest`, the whole object"));
             }
             (DiffAction::Update, _) => {
-                let (read, made) = self.updated(&reach, &served, args, noted).await?;
+                let (read, made) = self.updated(&reach, &resources, args, sizes, noted).await?;
                 (Live::Given(read), made)
             }
         };
+        let releases = releases::served().gvr;
+        resources.retain(|resource| resource.gvr != releases);
         let (opened, edited) = (opened.map(Arc::new), Arc::new(edited));
-        let context = &args.context;
         let target = opened
             .as_ref()
             .map(|opened| Target::in_ref(context.clone(), opened.target.clone()))
@@ -131,11 +128,11 @@ impl Agent {
         )
         .await;
         let outcome = match previewed {
-            Ok(preview) => answered(preview, args.action)?,
+            Ok(preview) => answered(preview, action)?,
             Err(Failed::Other(error)) if error.code == ErrorCode::ServerInvalid => {
                 Outcome::Invalid(Box::new(error))
             }
-            Err(failed) => return Err(worded(failed, args.action, &what)),
+            Err(failed) => return Err(worded(failed, action, &what)),
         };
         let (kept_opened, kept_edited) = (
             opened.map(Arc::unwrap_or_clone),
@@ -144,7 +141,7 @@ impl Agent {
         let draft = matches!(outcome, Outcome::Changed(_) | Outcome::Conflicts(_))
             .then(|| DraftId::new(random()));
         let header = reach.header.clone();
-        let narrow_with = match args.action {
+        let narrow_with = match action {
             DiffAction::Create => "manifest",
             DiffAction::Update => "patch",
         };
@@ -177,7 +174,7 @@ impl Agent {
                     id,
                     label: noted.label.clone().unwrap_or_default(),
                     context: context.clone(),
-                    action: args.action,
+                    action,
                     gvr: Gvr {
                         group: resource.group,
                         version: resource.version,
@@ -194,7 +191,7 @@ impl Agent {
             };
             let reaches = self
                 .core
-                .clients(context)
+                .clients(&context)
                 .await
                 .ok()
                 .map(|clients| clients.cluster().digest());
@@ -210,46 +207,53 @@ impl Agent {
         Ok(answer)
     }
 
-    /// The object an update edits as read, which its dry run takes as the
-    /// object ([`Live::Given`]), and as the window would open it and as the
-    /// operations leave it, as the window would show it, made as the client's
-    /// job; refused where it is a Secret, it or what the operations make of
-    /// it holds a Helm release, or the operations name a path the agent reads
-    /// masked, or not at all.
+    /// The object an update of `args` edits as read, which its dry run takes
+    /// as the object ([`Live::Given`]), and as the window would open it and as
+    /// its operations, whose values are `sizes` bytes as JSON, leave it, as
+    /// the window would show it, made as the client's job; refused where it
+    /// is a Secret, it or what the operations make of it holds a Helm release,
+    /// or the operations name a path the agent reads masked, or not at all.
     async fn updated(
         &self,
         reach: &Reach,
         served: &[twigo_ipc::Resource],
-        args: &DiffArgs,
+        args: DiffArgs,
+        sizes: Vec<usize>,
         noted: &mut Noted,
     ) -> Result<(Value, Made), IpcError> {
-        let (Some(kind), Some(name)) = (&args.kind, &args.name) else {
+        let DiffArgs {
+            kind,
+            namespace,
+            name,
+            patch: operations,
+            ..
+        } = args;
+        let (Some(kind), Some(name)) = (kind, name) else {
             return Err(invalid("an update takes `kind`, `name` and `patch`"));
         };
-        if args.patch.is_empty() {
+        if operations.is_empty() {
             return Err(invalid("an update takes `kind`, `name` and `patch`"));
         }
-        let kinds::Served { resource, kind } = kinds::pick(served, kind)?;
+        let kinds::Served { resource, kind } = kinds::pick(served, &kind)?;
         if releases::are(&resource) {
             return Err(invalid("`diff` changes no Helm release"));
         }
         if secrets(&resource) {
             return Err(secret());
         }
-        let namespace = match scope(&resource, args.namespace.as_deref())? {
+        let namespace = match scope(&resource, namespace.as_deref())? {
             Scope::Namespace(namespace) => Some(namespace),
             Scope::Cluster => None,
         };
-        let path = resource.object_path(namespace.as_deref(), name)?;
+        let path = resource.object_path(namespace.as_deref(), &name)?;
         let text = match actions::find_text(&reach.clients, &path).await {
             Ok(Found::Object(text)) => text,
             Ok(Found::Missing(error)) => return Err(error),
             Err(error) if error.code == ErrorCode::ServerForbidden => {
-                return Err(unreadable(&named(&kind, name)));
+                return Err(unreadable(&named(&kind, &name)));
             }
             Err(error) => return Err(error),
         };
-        let operations = args.patch.clone();
         let target = ResourceRef {
             gvr: Gvr {
                 group: resource.group.clone(),
@@ -258,10 +262,10 @@ impl Agent {
             },
             namespaced: resource.namespaced,
             namespace,
-            name: name.clone(),
+            name,
         };
         self.work(noted, move |_| {
-            let Patched { read, patched } = patch(&text, &operations)?;
+            let Patched { read, patched } = patch(&text, operations, &sizes)?;
             let opened = OpenedEdit {
                 target,
                 lock: read["metadata"]["resourceVersion"]
@@ -615,14 +619,16 @@ fn random() -> [u8; 16] {
     bits
 }
 
-/// Refuses arguments past their bounds before anything is parsed or sent.
-fn bounded(args: &DiffArgs) -> Result<(), IpcError> {
+/// Refuses arguments past their bounds, `manifest` the create's, before
+/// anything is parsed or sent; the size of each operation's value as JSON,
+/// 0 for one with no value.
+fn bounded(args: &DiffArgs, manifest: Option<&Value>) -> Result<Vec<usize>, IpcError> {
     let update = args.kind.is_some() || args.name.is_some() || args.namespace.is_some();
     match args.action {
         DiffAction::Create if update || !args.patch.is_empty() => {
             return Err(invalid("a create takes `manifest` alone"));
         }
-        DiffAction::Update if args.manifest.is_some() => {
+        DiffAction::Update if manifest.is_some() => {
             return Err(invalid(
                 "an update takes `kind`, `name` and `patch`, no `manifest`",
             ));
@@ -632,9 +638,10 @@ fn bounded(args: &DiffArgs) -> Result<(), IpcError> {
     if args.patch.len() > OPERATIONS {
         return Err(invalid(format!("give at most {OPERATIONS} operations")));
     }
-    if let Some(manifest) = &args.manifest {
-        fits("the manifest", &Value::Object(manifest.clone()))?;
+    if let Some(manifest) = manifest {
+        fits("the manifest", manifest)?;
     }
+    let mut sizes = Vec::with_capacity(args.patch.len());
     for (index, operation) in args.patch.iter().enumerate() {
         let long = [Some(&operation.path), operation.from.as_ref()]
             .into_iter()
@@ -645,22 +652,23 @@ fn bounded(args: &DiffArgs) -> Result<(), IpcError> {
                 "operation {index} names a path of more than {FIELD} characters"
             )));
         }
-        if let Some(value) = &operation.value {
-            fits(&format!("operation {index}'s value"), value)?;
-        }
+        sizes.push(match &operation.value {
+            Some(value) => fits(&format!("operation {index}'s value"), value)?,
+            None => 0,
+        });
     }
-    Ok(())
+    Ok(sizes)
 }
 
-/// Refuses `value` past [`VALUE`] bytes as JSON or [`NESTING`] deep.
-fn fits(what: &str, value: &Value) -> Result<(), IpcError> {
-    sized(what, value)?;
+/// `value`'s size as JSON, refused past [`VALUE`] bytes or [`NESTING`] deep.
+fn fits(what: &str, value: &Value) -> Result<usize, IpcError> {
+    let size = sized(what, value)?;
     if deeper(value, NESTING) {
         return Err(invalid(format!(
             "{what} nests arrays and objects more than {NESTING} deep"
         )));
     }
-    Ok(())
+    Ok(size)
 }
 
 /// `value`'s size as JSON, refused past [`VALUE`] bytes as soon as it
@@ -712,15 +720,20 @@ impl io::Write for Bytes {
 /// inserts into or removes from a list that holds such a path, so that each
 /// stays at its index and the paths read name what the operations reach, or
 /// where they leave a value at such a path that the view of the object they
-/// make shows, as a change of an embedded Secret's kind would.
-fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError> {
+/// make shows, as a change of an embedded Secret's kind would. `sizes` are
+/// those of the operations' values as JSON.
+fn patch(
+    text: &str,
+    operations: Vec<PatchOperation>,
+    sizes: &[usize],
+) -> Result<Patched, IpcError> {
     let read = parsed(text)?;
     if holds_release(&read) {
         return Err(secret());
     }
     let hidden = hidden(&read, &view(read.clone()));
     let mut patch = Vec::with_capacity(operations.len());
-    for (index, operation) in operations.iter().enumerate() {
+    for (index, operation) in operations.into_iter().enumerate() {
         let parsed = parsed_operation(index, operation)?;
         let pointers = [
             Some((
@@ -751,8 +764,7 @@ fn patch(text: &str, operations: &[PatchOperation]) -> Result<Patched, IpcError>
     let mut size = text.len();
     for (index, operation) in patch.iter().enumerate() {
         size += match operation {
-            Op::Add(add) => sized(&format!("operation {index}'s value"), &add.value)?,
-            Op::Replace(replace) => sized(&format!("operation {index}'s value"), &replace.value)?,
+            Op::Add(_) | Op::Replace(_) => sizes[index],
             Op::Copy(copy) => match copy.from.resolve(&patched) {
                 Ok(source) => sized(&format!("what operation {index} copies"), source)?,
                 Err(_) => 0,
@@ -842,21 +854,49 @@ fn at<'a>(value: &'a Value, path: &[String]) -> Option<&'a Value> {
     })
 }
 
-/// `operation` as json-patch reads it, or why it is no operation of RFC 6902.
-fn parsed_operation(index: usize, operation: &PatchOperation) -> Result<Op, IpcError> {
-    let needs = match operation.op {
-        PatchOp::Add | PatchOp::Replace | PatchOp::Test => (operation.value.is_some(), "`value`"),
-        PatchOp::Move | PatchOp::Copy => (operation.from.is_some(), "`from`"),
-        PatchOp::Remove => (true, ""),
+/// `operation` as json-patch reads it, its value moved, or why it is no
+/// operation of RFC 6902.
+fn parsed_operation(index: usize, operation: PatchOperation) -> Result<Op, IpcError> {
+    let PatchOperation {
+        op,
+        path,
+        from,
+        value,
+    } = operation;
+    let needs = |what: &str| invalid(format!("operation {index} needs {what}"));
+    let pointer = |text: String| {
+        PointerBuf::parse(text).map_err(|_| {
+            invalid(format!(
+                "operation {index} names a path that is no JSON Pointer (RFC 6901)"
+            ))
+        })
     };
-    if !needs.0 {
-        return Err(invalid(format!("operation {index} needs {}", needs.1)));
-    }
-    let wire = serde_json::to_value(operation).expect("an operation serializes");
-    serde_json::from_value(wire).map_err(|_| {
-        invalid(format!(
-            "operation {index} names a path that is no JSON Pointer (RFC 6901)"
-        ))
+    let given = || value.ok_or_else(|| needs("`value`"));
+    let source = || from.ok_or_else(|| needs("`from`")).and_then(pointer);
+    Ok(match op {
+        PatchOp::Add => Op::Add(AddOperation {
+            value: given()?,
+            path: pointer(path)?,
+        }),
+        PatchOp::Replace => Op::Replace(ReplaceOperation {
+            value: given()?,
+            path: pointer(path)?,
+        }),
+        PatchOp::Test => Op::Test(TestOperation {
+            value: given()?,
+            path: pointer(path)?,
+        }),
+        PatchOp::Move => Op::Move(MoveOperation {
+            from: source()?,
+            path: pointer(path)?,
+        }),
+        PatchOp::Copy => Op::Copy(CopyOperation {
+            from: source()?,
+            path: pointer(path)?,
+        }),
+        PatchOp::Remove => Op::Remove(RemoveOperation {
+            path: pointer(path)?,
+        }),
     })
 }
 
@@ -987,6 +1027,50 @@ mod tests {
         let mut labelled = live.clone();
         labelled["metadata"]["labels"]["tier"] = json!("db");
         assert!(answer(labelled).is_ok());
+    }
+
+    #[test]
+    fn an_operation_reads_as_json_patch_reads_it_and_is_refused_without_what_its_op_needs() {
+        let operation = |op, path: &str, from: Option<&str>, value: Option<Value>| PatchOperation {
+            op,
+            path: path.to_owned(),
+            from: from.map(str::to_owned),
+            value,
+        };
+        for (operation, reads) in [
+            (
+                operation(PatchOp::Add, "/a/0", None, Some(json!({"b": 1}))),
+                true,
+            ),
+            (
+                operation(PatchOp::Replace, "/a~1b", None, Some(json!("c"))),
+                true,
+            ),
+            (operation(PatchOp::Test, "", None, Some(Value::Null)), true),
+            (operation(PatchOp::Move, "/a", Some("/b"), None), true),
+            (operation(PatchOp::Copy, "/a", Some("/b/-"), None), true),
+            (operation(PatchOp::Remove, "/a", None, Some(json!(1))), true),
+            (operation(PatchOp::Add, "/a", None, None), false),
+            (operation(PatchOp::Move, "/a", None, None), false),
+            (
+                operation(PatchOp::Replace, "a", None, Some(json!(1))),
+                false,
+            ),
+            (operation(PatchOp::Copy, "/a", Some("b"), None), false),
+            (operation(PatchOp::Remove, "/a~2", None, None), false),
+        ] {
+            let sent = serde_json::to_value(&operation).unwrap();
+            match parsed_operation(0, operation) {
+                Ok(parsed) => {
+                    assert!(reads, "{sent}");
+                    assert_eq!(parsed, serde_json::from_value::<Op>(sent).unwrap());
+                }
+                Err(refused) => {
+                    assert!(!reads, "{sent}");
+                    assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+                }
+            }
+        }
     }
 
     #[test]
