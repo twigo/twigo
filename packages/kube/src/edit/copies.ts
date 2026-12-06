@@ -397,6 +397,12 @@ export class WorkingCopies {
     this.changes.emit();
   }
 
+  /** The editor's URI is gone for good, as an agent's draft's is once it is let go of: its copy goes, and the object last seen. */
+  forget(uri: string): void {
+    this.drop(uri);
+    this.#seen.delete(uri);
+  }
+
   #set(uri: string, copy: WorkingCopy): void {
     this.#copies.set(uri, copy);
     this.editors.setDirty(uri, true);

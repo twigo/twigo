@@ -138,7 +138,7 @@ export class DraftEdits {
   #forget(uri: string): void {
     this.#drafts.delete(uri);
     this.#unshown.delete(uri);
-    this.copies.drop(uri);
+    this.copies.forget(uri);
   }
 
   #took(uri: string, opened: DraftOpened): void {
