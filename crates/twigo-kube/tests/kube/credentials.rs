@@ -376,6 +376,11 @@ async fn an_agent_s_request_never_waits_for_a_sign_in() {
         twigo_kube::errors::request(&unsigned).code,
         twigo_ipc::ErrorCode::CredentialsSignInNeeded
     );
+    let served = agent.server("example.com", "v1");
+    let served = tokio::time::timeout(std::time::Duration::from_secs(1), served)
+        .await
+        .expect("the read of who serves it does not wait either");
+    assert_eq!(served, None);
     assert_eq!(plugin.runs(), 0);
     assert_eq!(get(&clients).await.unwrap(), "ok");
     assert_eq!(get(&agent).await.unwrap(), "ok");

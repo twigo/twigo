@@ -13,6 +13,7 @@ paths:
 # Agents and the MCP server
 
 - Every read for an agent goes through the client's own clients, which `Agent::reach` makes as `Actor::Mcp` of the context's and whose gate decides each request against the person's grant on the cluster they reach: never the UI's clients, the hub or a read the UI made ([decision](../../docs/decisions/mcp.md)).
+  The one exception is the gate's own input, the APIService that says whether a dry run is one, which the UI's clients read for every actor (`Clients::server`, [ARCHITECTURE 6.4](../../docs/ARCHITECTURE.md#64-read-only-enforcement-twigo-policy)).
   Nothing in an agent's call waits for the person, a sign-in, the approval broker, a dialog or a page: what would wait answers at once in Twigo's words.
 - An agent never reads a Secret's values or annotations, a Helm release's values or manifest, the copies of an object its annotations hold (`COPIES` in `crates/twigo-redact/src/lib.rs`), or the Helm values a controller's object carries, which `twigo_redact::gitops` masks by the fields named `values` and `valuesContent` under the `spec` of every object whose group is not Kubernetes's own, and by its table `KNOWN` where a known controller keeps them elsewhere.
   A controller found later to keep values elsewhere is a row of that table, never a check of its own, and the masking of other kinds' values is best effort: such a find is a row to add, not a bug that holds a release back.

@@ -1341,8 +1341,9 @@ fn replicas_with(patch: Vec<Value>) -> DiffArgs {
 }
 
 #[tokio::test]
-async fn a_dry_run_the_gate_takes_for_a_write_is_refused_in_twigo_s_words_and_sends_nothing() {
-    let world = World::new(Namespaces::All).await;
+async fn a_grant_of_one_namespace_dry_runs_a_custom_resource_in_it_once_the_ui_read_its_apiservice()
+{
+    let mut world = World::new(Namespaces::Only(["a".to_owned()].into())).await;
     world.cluster.fake.put(
         "apiregistration.k8s.io",
         "apiservices",
@@ -1351,36 +1352,108 @@ async fn a_dry_run_the_gate_takes_for_a_write_is_refused_in_twigo_s_words_and_se
             "apiVersion": "apiregistration.k8s.io/v1",
             "kind": "APIService",
             "metadata": {"name": "v1alpha1.argoproj.io"},
-            "spec": {
-                "group": "argoproj.io", "version": "v1alpha1", "groupPriorityMinimum": 1000,
-                "versionPriority": 15, "service": {"namespace": "argocd", "name": "api"},
-            },
+            "spec": {"group": "argoproj.io", "version": "v1alpha1", "groupPriorityMinimum": 1000, "versionPriority": 15},
         }),
     );
-    let manifest = |api_version: &str, kind: &str| json!({"apiVersion": api_version, "kind": kind, "metadata": {"name": "db", "namespace": "a"}});
+    let manifest = json!({
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Application",
+        "metadata": {"name": "db", "namespace": "a"},
+        "spec": {"project": "default"},
+    });
     world.sent();
 
-    for (args, words) in [
-        (
-            create(manifest("argoproj.io/v1alpha1", "Application")),
-            "argoproj.io/v1alpha1 is served by another server than the cluster's API server",
-        ),
-        (
-            create(manifest("helm.toolkit.fluxcd.io/v2", "HelmRelease")),
-            "Twigo could not read whether the cluster's API server serves helm.toolkit.fluxcd.io/v2 itself",
-        ),
-    ] {
-        let refused = world.diff(args).await.unwrap_err();
+    let created = world.diff(create(manifest.clone())).await.unwrap();
 
-        assert_eq!(refused.code, ErrorCode::PolicyBlocked);
-        assert_eq!(refused.blocked.unwrap().reason, BlockReason::Agent);
-        assert!(refused.message.starts_with(words), "{}", refused.message);
-        let sent = world.sent();
-        assert!(
-            sent.iter()
-                .all(|line| ["/api", "/apis"].contains(&&**line) || line.contains("/apiservices/")),
-            "{sent:?}"
-        );
+    let DiffOutcome::Changed { changes, .. } = created.outcome else {
+        panic!("{:?}", created.outcome);
+    };
+    let mut applied = json!({});
+    json_patch::patch(
+        &mut applied,
+        &serde_json::from_value::<json_patch::Patch>(serde_json::to_value(&changes).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(applied, manifest);
+    let sent = world.sent();
+    assert_eq!(dry_runs(&sent), 2, "{sent:?}");
+    assert_eq!(writes(&sent), Vec::<&String>::new());
+    let read = "/apis/apiregistration.k8s.io/v1/apiservices/v1alpha1.argoproj.io";
+    let ui = format!("twigo/{} (ui)", env!("CARGO_PKG_VERSION"));
+    assert_eq!(world.cluster.user_agents(read), [ui]);
+    assert_eq!(world.told().len(), 1);
+}
+
+#[tokio::test]
+async fn a_dry_run_the_gate_takes_for_a_write_is_refused_in_twigo_s_words_and_sends_nothing() {
+    for namespaces in [Namespaces::All, Namespaces::Only(["a".to_owned()].into())] {
+        let world = World::new(namespaces.clone()).await;
+        let api_service = |group: &str, version: &str, service: Option<Value>| {
+            json!({
+                "apiVersion": "apiregistration.k8s.io/v1",
+                "kind": "APIService",
+                "metadata": {"name": format!("{version}.{group}")},
+                "spec": {
+                    "group": group, "version": version, "groupPriorityMinimum": 1000,
+                    "versionPriority": 15, "service": service,
+                },
+            })
+        };
+        let argo = json!({"namespace": "argocd", "name": "api"});
+        for object in [
+            api_service("argoproj.io", "v1alpha1", Some(argo)),
+            api_service("helm.cattle.io", "v1", None),
+        ] {
+            world
+                .cluster
+                .fake
+                .put("apiregistration.k8s.io", "apiservices", None, object);
+        }
+        let forbidden = "/apis/apiregistration.k8s.io/v1/apiservices/v1.helm.cattle.io";
+        world
+            .cluster
+            .fake
+            .state()
+            .forbidden
+            .insert(forbidden.to_owned());
+        let manifest = |api_version: &str, kind: &str| json!({"apiVersion": api_version, "kind": kind, "metadata": {"name": "db", "namespace": "a"}});
+        world.sent();
+
+        for (args, words, read) in [
+            (
+                create(manifest("argoproj.io/v1alpha1", "Application")),
+                "argoproj.io/v1alpha1 is served by another server than the cluster's API server",
+                "v1alpha1.argoproj.io",
+            ),
+            (
+                create(manifest("helm.toolkit.fluxcd.io/v2", "HelmRelease")),
+                "Twigo could not read whether the cluster's API server serves helm.toolkit.fluxcd.io/v2 itself",
+                "v2.helm.toolkit.fluxcd.io",
+            ),
+            (
+                create(manifest("helm.cattle.io/v1", "HelmChart")),
+                "Twigo could not read whether the cluster's API server serves helm.cattle.io/v1 itself",
+                "v1.helm.cattle.io",
+            ),
+        ] {
+            let what = format!("{words} under {namespaces:?}");
+
+            let refused = world.diff(args).await.unwrap_err();
+
+            assert_eq!(refused.code, ErrorCode::PolicyBlocked, "{what}");
+            assert_eq!(refused.blocked.unwrap().reason, BlockReason::Agent);
+            assert!(refused.message.starts_with(words), "{}", refused.message);
+            let sent = world.sent();
+            let read = format!("/apis/apiregistration.k8s.io/v1/apiservices/{read}");
+            assert!(sent.contains(&read), "{what}: {sent:?}");
+            assert!(
+                sent.iter()
+                    .all(|line| ["/api", "/apis"].contains(&&**line)
+                        || line.contains("/apiservices/")),
+                "{what}: {sent:?}"
+            );
+        }
     }
 }
 

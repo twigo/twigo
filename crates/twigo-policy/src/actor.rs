@@ -6,8 +6,10 @@ use twigo_ipc::{BlockReason, Mode, RequestClass};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Actor {
-    /// The webview's views and commands, the hub and discovery. It writes
-    /// only through the clients of a plan a person confirmed.
+    /// The webview's views and commands, the hub and discovery, and the
+    /// gate's read of who serves a group-version, whatever actor's dry run
+    /// asks it. It writes only through the clients of a plan a person
+    /// confirmed.
     Ui,
     /// A terminal, reading Secrets as the user's own shell does.
     Terminal,
