@@ -7,7 +7,8 @@ The recipes were first run on 2026-12-03 and 2026-12-04 on kind 1.37.0 as `bench
 On 2026-12-04 these were run again at `6c8dcb22`, on a new kind 1.37.0, with the page in Chromium 159.0.8154.6 headless (`channel: "chromium"`): each command and undo from a shell that held only `env.sh`, and the page's text compared with the recipe's.
 They are the base's live kubeconfig watch, 5,000 pods, a list still loading, a list connecting, every recipe under Refused and unreachable, Stale and reconnecting, Credential plugins (all but the cases it marks), Modes, an approval from a terminal (`Deny` only), Metrics (forbidden and absent), A panic (`list settle` and `unlock expiry`), and the page without a token, with a wrong one and after the host ends.
 After each of them a list of the cluster's objects and of the kubeconfig copy's contexts, users and clusters was the base's.
-Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run, and An agent's proposed change has not been run at all; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day on this head.
+Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day on this head.
+An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless in both themes, each step's words compared with the page's.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -382,8 +383,8 @@ A case that needs a draft the steps before have used up runs the shim's command 
   The menu lists `Claude Code: update deployments ticker` and `Claude Code: create configmaps proposed`, each with its context, its namespace and the time, and `Open` and `Dismiss`.
   The entry is quiet: nothing else on the page moves.
 - **The editor.**
-  `Open` on the Deployment opens a tab `ticker` in the space of the context, with the line `Proposed by Claude Code` over the YAML, `tier: proposed` under `labels` in its metadata, and the tab `Apply · ticker`, which shows the live object against the dry run's result: the same object with the label added.
-  Type into the YAML: the line says `Proposed by Claude Code · you changed it` and `Discard Changes` appears, which takes the agent's text back.
+  `Open` on the Deployment opens a tab `ticker` in the space of the context, with the line `Proposed by Claude Code` over the YAML, `tier: proposed` under `labels` in its metadata, and in front of it the tab `Apply · ticker`, which shows the live object against the dry run's result: the same object with the label added.
+  Type into the YAML: the line says `Proposed by Claude Code · you changed it` and `Discard Changes` appears, which takes the agent's text back and closes the `Apply` tab.
   `Apply…` previews again, and `Apply` in the diff applies the change as the person's own edit, closes the tab and ends the draft.
   On `$base`, which nobody marked, the first write asks what the context is, `What is kind-twigo-review?`, before `Apply` goes on: answer Development.
   Undo: `k -n twigo-smoke label deployment ticker tier-`.
