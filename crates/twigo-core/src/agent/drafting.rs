@@ -89,20 +89,19 @@ impl Agent {
             .filter(|resource| resource.gvr != releases)
             .cloned()
             .collect();
-        let (live, [(opened, edited), (kept_opened, kept_edited)]) =
-            match (args.action, &args.manifest) {
-                (DiffAction::Create, Some(manifest)) => {
-                    let made = (None, Value::Object(manifest.clone()));
-                    (Live::New, [made.clone(), made])
-                }
-                (DiffAction::Create, None) => {
-                    return Err(invalid("a create takes `manifest`, the whole object"));
-                }
-                (DiffAction::Update, _) => {
-                    let (read, made) = self.updated(&reach, &served, args, noted).await?;
-                    (Live::Given(read), made)
-                }
-            };
+        let (live, (opened, edited)) = match (args.action, &args.manifest) {
+            (DiffAction::Create, Some(manifest)) => {
+                (Live::New, (None, Value::Object(manifest.clone())))
+            }
+            (DiffAction::Create, None) => {
+                return Err(invalid("a create takes `manifest`, the whole object"));
+            }
+            (DiffAction::Update, _) => {
+                let (read, made) = self.updated(&reach, &served, args, noted).await?;
+                (Live::Given(read), made)
+            }
+        };
+        let (opened, edited) = (opened.map(Arc::new), Arc::new(edited));
         let context = &args.context;
         let target = opened
             .as_ref()
@@ -110,7 +109,7 @@ impl Agent {
             .transpose()?;
         let clients = &reach.clients;
         let mut resolved = None;
-        let action = previewed(context, opened.as_ref(), &edited);
+        let action = previewed(context, opened.as_deref(), &edited);
         let what = what(&edited);
         let previewed = dry_run_edit(
             &self.core,
@@ -118,8 +117,8 @@ impl Agent {
                 context: context.clone(),
                 object: action,
                 resources: &resources,
-                opened: target.zip(opened),
-                edited,
+                opened: target.zip(opened.clone()),
+                edited: Arc::clone(&edited),
                 live,
                 force: false,
                 dropped: Vec::new(),
@@ -139,6 +138,10 @@ impl Agent {
             }
             Err(failed) => return Err(worded(failed, args.action, &what)),
         };
+        let (kept_opened, kept_edited) = (
+            opened.map(Arc::unwrap_or_clone),
+            Arc::unwrap_or_clone(edited),
+        );
         let draft = matches!(outcome, Outcome::Changed(_) | Outcome::Conflicts(_))
             .then(|| DraftId::new(random()));
         let header = reach.header.clone();
@@ -212,17 +215,17 @@ impl Agent {
     /// object and the engine reads again on a `Stale` answer of a kind with a
     /// status subresource, going on with that read only where a status write
     /// alone moved it since, and as the window would open it and as the
-    /// operations leave it, as the window would show it, twice, one to
-    /// dry-run and one to keep, made as the client's job; refused where it is
-    /// a Secret, it or what the operations make of it holds a Helm release,
-    /// or the operations name a path the agent reads masked, or not at all.
+    /// operations leave it, as the window would show it, made as the client's
+    /// job; refused where it is a Secret, it or what the operations make of
+    /// it holds a Helm release, or the operations name a path the agent reads
+    /// masked, or not at all.
     async fn updated(
         &self,
         reach: &Reach,
         served: &[twigo_ipc::Resource],
         args: &DiffArgs,
         noted: &mut Noted,
-    ) -> Result<(Value, [Made; 2]), IpcError> {
+    ) -> Result<(Value, Made), IpcError> {
         let (Some(kind), Some(name)) = (&args.kind, &args.name) else {
             return Err(invalid("an update takes `kind`, `name` and `patch`"));
         };
@@ -271,8 +274,7 @@ impl Agent {
                 base: for_view(read.clone()),
                 locked: None,
             };
-            let made = (Some(opened), for_view(patched));
-            Ok((read, [made.clone(), made]))
+            Ok((read, (Some(opened), for_view(patched))))
         })
         .await
     }

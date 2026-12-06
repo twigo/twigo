@@ -223,8 +223,8 @@ pub(crate) struct Previewing<'a> {
     pub(crate) object: Previewed,
     pub(crate) resources: &'a [Served],
     /// The object it edits, and its target; none for a manifest.
-    pub(crate) opened: Option<(Target, OpenedEdit)>,
-    pub(crate) edited: Value,
+    pub(crate) opened: Option<(Target, Arc<OpenedEdit>)>,
+    pub(crate) edited: Arc<Value>,
     pub(crate) live: Live,
     pub(crate) force: bool,
     pub(crate) dropped: Vec<String>,
@@ -887,8 +887,8 @@ pub(crate) async fn preview(
             context,
             object,
             resources: &resources,
-            opened: opened_target.zip(opened),
-            edited,
+            opened: opened_target.zip(opened.map(Arc::new)),
+            edited: Arc::new(edited),
             live: Live::Read,
             force,
             dropped,
@@ -984,7 +984,7 @@ pub(crate) async fn dry_run_edit(
         previewable,
     )
     .await?;
-    let opened = opened.map(|(_, opened)| Arc::new(opened));
+    let opened = opened.map(|(_, opened)| opened);
     let dropped = Arc::new(dropped);
 
     let secret = target.is_secret();
@@ -1014,7 +1014,6 @@ pub(crate) async fn dry_run_edit(
     } else {
         None
     };
-    let edited = Arc::new(edited);
 
     let creates = matches!(live, Live::New);
     let mut live = match live {
