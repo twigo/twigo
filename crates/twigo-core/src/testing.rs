@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use http::header::USER_AGENT;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::Serialize;
@@ -277,8 +276,6 @@ pub struct Cluster {
     pub stall: Arc<Stall>,
     log: Arc<Mutex<Bytes>>,
     refused: Arc<Mutex<HashMap<Method, Value>>>,
-    /// Each request's URI and `User-Agent`, in order.
-    user_agents: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 impl Default for Cluster {
@@ -352,7 +349,6 @@ impl Default for Cluster {
             stall: Arc::default(),
             log: Arc::new(Mutex::new(Bytes::from_static(LOG))),
             refused: Arc::default(),
-            user_agents: Arc::default(),
         }
     }
 }
@@ -383,12 +379,11 @@ impl Cluster {
     /// A core started over it with `kubeconfig` and its data in `data`, once
     /// its catalog lists the contexts.
     pub async fn core(&self, kubeconfig: &str, data: &Path) -> (Started, Windows) {
-        let (fake, log, stall, refused, user_agents) = (
+        let (fake, log, stall, refused) = (
             self.fake.clone(),
             Arc::clone(&self.log),
             Arc::clone(&self.stall),
             Arc::clone(&self.refused),
-            Arc::clone(&self.user_agents),
         );
         let pipe = Pipe::new(tower::service_fn(
             move |request: Request<kube::client::Body>| {
@@ -398,15 +393,6 @@ impl Cluster {
                     Arc::clone(&stall),
                     Arc::clone(&refused),
                 );
-                let user_agent = request
-                    .headers()
-                    .get(USER_AGENT)
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or_default();
-                user_agents
-                    .lock()
-                    .expect("user agents lock")
-                    .push((request.uri().to_string(), user_agent.to_owned()));
                 async move {
                     let document = match request.uri().path() {
                         path if fake.state().forbidden.contains(path) => {
@@ -484,17 +470,6 @@ impl Cluster {
             .requests
             .drain(..)
             .map(|(_, request)| request)
-            .collect()
-    }
-
-    /// The `User-Agent` of each request of `uri`, its path and query, that
-    /// it got.
-    pub fn user_agents(&self, uri: &str) -> Vec<String> {
-        let user_agents = self.user_agents.lock().expect("user agents lock");
-        user_agents
-            .iter()
-            .filter(|(sent, _)| sent == uri)
-            .map(|(_, user_agent)| user_agent.clone())
             .collect()
     }
 

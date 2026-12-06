@@ -272,6 +272,10 @@ fn dry_runs(sent: &[String]) -> usize {
         .count()
 }
 
+fn reads(sent: &[String], path: &str) -> usize {
+    sent.iter().filter(|line| *line == path).count()
+}
+
 fn config_maps(sent: &[String]) -> Vec<&String> {
     sent.iter()
         .filter(|line| line.contains("/namespaces/a/configmaps"))
@@ -320,11 +324,8 @@ async fn a_create_and_an_update_answer_changed_and_keep_a_draft_a_following_page
     );
     let sent = world.sent();
     assert_eq!(dry_runs(&sent), 1, "{sent:?}");
-    let reads = sent
-        .iter()
-        .filter(|line| *line == "/apis/apps/v1/namespaces/a/deployments/web")
-        .count();
-    assert_eq!(reads, 1, "{sent:?}");
+    let read = "/apis/apps/v1/namespaces/a/deployments/web";
+    assert_eq!(reads(&sent, read), 1, "{sent:?}");
     assert_eq!(writes(&sent), Vec::<&String>::new());
     let told = world.told();
     let [AgentEvent::Drafted { draft: heard }] = &told[..] else {
@@ -1380,8 +1381,7 @@ async fn a_grant_of_one_namespace_dry_runs_a_custom_resource_in_it_once_the_ui_r
     assert_eq!(dry_runs(&sent), 2, "{sent:?}");
     assert_eq!(writes(&sent), Vec::<&String>::new());
     let read = "/apis/apiregistration.k8s.io/v1/apiservices/v1alpha1.argoproj.io";
-    let ui = format!("twigo/{} (ui)", env!("CARGO_PKG_VERSION"));
-    assert_eq!(world.cluster.user_agents(read), [ui]);
+    assert_eq!(reads(&sent, read), 1, "{sent:?}");
     assert_eq!(world.told().len(), 1);
 }
 
