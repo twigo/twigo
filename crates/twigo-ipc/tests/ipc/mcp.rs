@@ -1,9 +1,10 @@
 use schemars::{JsonSchema, schema_for};
+use serde_json::json;
 use twigo_ipc::mcp::{
     AccessArgs, AccessResult, CHECKS, ContextsArgs, ContextsResult, DEPTH, DescribeArgs,
-    DescribeResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs, GetResult, ListArgs,
-    ListResult, LogsArgs, LogsResult, NAMESPACES, OpenArgs, OpenResult, REQUIREMENTS, SELECTOR,
-    SchemaArgs, SchemaResult,
+    DescribeResult, DiffArgs, DiffResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs,
+    GetResult, ListArgs, ListResult, LogsArgs, LogsResult, NAME, NAMESPACE, NAMESPACES, OPERATIONS,
+    OpenArgs, OpenResult, PatchOperation, REQUIREMENTS, SELECTOR, SchemaArgs, SchemaResult, TIME,
 };
 
 fn root<T: JsonSchema>() -> (String, serde_json::Value) {
@@ -32,6 +33,8 @@ fn each_tool_s_arguments_and_result_are_an_object_at_the_root() {
         root::<AccessResult>(),
         root::<OpenArgs>(),
         root::<OpenResult>(),
+        root::<DiffArgs>(),
+        root::<DiffResult>(),
     ];
     for (name, schema) in roots {
         assert_eq!(schema["type"], "object", "{name}");
@@ -58,16 +61,65 @@ fn a_list_names_and_an_access_asks_a_bounded_number() {
 }
 
 #[test]
+fn every_kind_namespace_and_name_a_call_names_is_bounded_in_the_schema() {
+    let mut bounds = Vec::new();
+    for (tool, schema) in [
+        root::<ListArgs>(),
+        root::<GetArgs>(),
+        root::<DescribeArgs>(),
+        root::<EventsArgs>(),
+        root::<LogsArgs>(),
+        root::<SchemaArgs>(),
+        root::<AccessArgs>(),
+        root::<OpenArgs>(),
+        root::<DiffArgs>(),
+    ] {
+        let defined = schema["$defs"]
+            .as_object()
+            .into_iter()
+            .flat_map(|defs| defs.values());
+        for object in std::iter::once(&schema).chain(defined) {
+            for (field, property) in object["properties"].as_object().into_iter().flatten() {
+                let (bound, most) = match field.as_str() {
+                    "kind" | "name" => (&property["maxLength"], NAME),
+                    "namespace" => (&property["maxLength"], NAMESPACE),
+                    "namespaces" => (&property["items"]["maxLength"], NAMESPACE),
+                    _ => continue,
+                };
+                bounds.push((format!("{tool} {field}"), bound.clone(), json!(most)));
+            }
+        }
+    }
+    assert_eq!(bounds.len(), 25);
+    for (field, bound, most) in bounds {
+        assert_eq!(bound, most, "{field}");
+    }
+}
+
+#[test]
 fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
     let get = serde_json::to_value(schema_for!(GetArgs)).unwrap();
     let logs = serde_json::to_value(schema_for!(LogsArgs)).unwrap();
+    let schema = serde_json::to_value(schema_for!(SchemaArgs)).unwrap();
     let open = serde_json::to_value(schema_for!(OpenArgs)).unwrap();
+    let diff = serde_json::to_value(schema_for!(DiffArgs)).unwrap();
+    let operation = &diff["$defs"]["PatchOperation"]["properties"];
+    assert_eq!(
+        (
+            &diff["properties"]["patch"]["maxItems"],
+            &operation["path"]["maxLength"],
+            &operation["from"]["maxLength"],
+        ),
+        (&OPERATIONS.into(), &FIELD.into(), &FIELD.into())
+    );
     let fields = &get["properties"]["fields"];
     assert_eq!(
         (
             &fields["maxItems"],
             &fields["items"]["maxLength"],
             &logs["properties"]["filter"]["maxLength"],
+            &logs["properties"]["sinceTime"]["maxLength"],
+            &schema["properties"]["path"]["maxLength"],
             &open["properties"]["text"]["maxLength"],
             &open["properties"]["namespaces"]["maxItems"],
             &open["properties"]["labelSelector"]["maxLength"],
@@ -76,6 +128,8 @@ fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
             &FIELDS.into(),
             &FIELD.into(),
             &FILTER.into(),
+            &TIME.into(),
+            &FIELD.into(),
             &FILTER.into(),
             &NAMESPACES.into(),
             &SELECTOR.into(),
@@ -114,4 +168,12 @@ fn a_read_of_logs_keeps_1_to_1000_entries() {
         (&1.into(), &1000.into()),
         "{limit}"
     );
+}
+
+#[test]
+fn an_operation_tells_a_value_of_null_from_none() {
+    let read = |operation| serde_json::from_value::<PatchOperation>(operation).unwrap();
+    let null = read(json!({"op": "add", "path": "/a", "value": null}));
+    let none = read(json!({"op": "remove", "path": "/a"}));
+    assert_eq!((null.value, none.value), (Some(json!(null)), None));
 }

@@ -229,7 +229,7 @@ async fn a_grant_gives_what_its_plan_said_and_only_on_the_cluster_it_was_planned
     assert_eq!(
         plan.consequences,
         [
-            "an agent reads kind-a: the namespaces a and b, without logs; it never changes anything, and gets Secrets and Helm values masked but everything else as it is."
+            "an agent reads kind-a: the namespaces a and b, without logs; it never changes anything, though it may dry-run a change it proposes, which only you apply, and gets Secrets and Helm values masked but everything else as it is."
         ]
     );
     assert_eq!(plan.command_line, None);
@@ -615,7 +615,7 @@ fn opening(view: OpenView, kind: &str, namespace: Option<&str>, name: Option<&st
     OpenArgs {
         context: "kind-a".to_owned(),
         view,
-        kind: kind.to_owned(),
+        kind: Some(kind.to_owned()),
         namespace: namespace.map(str::to_owned),
         name: name.map(str::to_owned),
         revision: None,
@@ -623,6 +623,7 @@ fn opening(view: OpenView, kind: &str, namespace: Option<&str>, name: Option<&st
         text: None,
         label_selector: None,
         health: None,
+        draft: None,
     }
 }
 
@@ -834,7 +835,7 @@ async fn an_agent_opens_a_kind_by_any_name_kubectl_takes_it_by_and_nothing_by_an
             },
         ),
     ] {
-        let what = format!("{:?} {}", args.view, args.kind);
+        let what = format!("{:?} {:?}", args.view, args.kind);
         assert!(open(&core, client, args).await.unwrap().opened, "{what}");
         assert_eq!(
             opened(&mut events),
@@ -874,7 +875,7 @@ async fn an_agent_opens_a_kind_by_any_name_kubectl_takes_it_by_and_nothing_by_an
         ),
     ] {
         let what = format!(
-            "{:?} {} {:?} {:?}",
+            "{:?} {:?} {:?} {:?}",
             args.view, args.kind, args.namespace, args.name
         );
         let refused = open(&core, client, args).await.unwrap_err();

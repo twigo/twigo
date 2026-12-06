@@ -14,8 +14,8 @@ mod retry;
 mod served;
 mod user_agent;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use hyper::rt::{Read, Write};
@@ -92,11 +92,14 @@ pub struct Clients {
     counter: Counter,
     connections: Connections,
     gate: Gate,
+    /// The UI's `api` client of [`Clients::reader`], once built.
+    reader: OnceLock<Client>,
     stack: Stack,
 }
 
-/// Builds the two kube clients of a gate over the context's shared ones.
-type Stack = Arc<dyn Fn(&Gate) -> (Client, Client) + Send + Sync>;
+/// Builds the two kube clients of a gate over the context's shared ones,
+/// whose requests wait for the person to sign in where told to.
+type Stack = Arc<dyn Fn(&Gate, bool) -> (Client, Client) + Send + Sync>;
 
 /// Which clients these are: every [`Clients`] built takes one of its own, so
 /// what was learnt over clients a rebuild replaced, which may reach another
@@ -213,7 +216,7 @@ where
     A: Connect + Clone + Send + Sync + 'static,
     S: Connect + Clone + Send + Sync + 'static,
 {
-    fn clients(&self, gate: &Gate) -> (Client, Client) {
+    fn clients(&self, gate: &Gate, waits: bool) -> (Client, Client) {
         let config = &self.config;
         let outer = ServiceBuilder::new()
             .layer(gate.layer())
@@ -221,7 +224,7 @@ where
             .option_layer(self.auth.as_ref())
             .option_layer(self.provider.as_ref().map(|provider| {
                 let identity = Arc::clone(&self.identity);
-                AuthLayer::new(provider.clone(), identity, waits(gate.actor()))
+                AuthLayer::new(provider.clone(), identity, waits)
             }))
             .layer(self.headers.clone())
             .layer(UserAgentLayer::of(gate.actor()));
@@ -380,7 +383,7 @@ impl Clients {
         };
         let cluster = Cluster::of(&config);
         let gate = gate.reaching(cluster.digest());
-        let (api, sessions) = shared.clients(&gate);
+        let (api, sessions) = shared.clients(&gate, waits(gate.actor()));
         Ok(Clients {
             api,
             sessions,
@@ -389,20 +392,35 @@ impl Clients {
             counter,
             connections,
             gate,
-            stack: Arc::new(move |gate| shared.clients(gate)),
+            reader: OnceLock::new(),
+            stack: Arc::new(move |gate, waits| shared.clients(gate, waits)),
         })
     }
 
     /// What the gate reads of `request`, once who serves the group-version
-    /// it dry-runs is read as this actor where nothing kept knows it.
+    /// it dry-runs is read with the UI's clients where nothing kept knows it.
     pub async fn attributes<B>(&self, request: &http::Request<B>) -> Attributes {
-        served::attributes(&self.api, &self.gate, request).await
+        served::attributes(self, request).await
     }
 
-    /// Who serves `group/version`, read as this actor where nothing kept
-    /// knows it; none when it cannot be read.
+    /// Who serves `group/version`, read with the UI's clients where nothing
+    /// kept knows it; none when it cannot be read.
     pub async fn server(&self, group: &str, version: &str) -> Option<Server> {
-        served::server(&self.api, &self.gate, group, version).await
+        served::server(self, group, version).await
+    }
+
+    /// The `api` client that reads who serves a group-version for these:
+    /// theirs where they are the UI's, else the UI's of the same context
+    /// over the same connections and stream counter, built at the first read
+    /// that nothing kept answers, whose requests wait for the person to sign
+    /// in only where these would.
+    fn reader(&self) -> &Client {
+        match self.gate.actor() {
+            Actor::Ui => &self.api,
+            actor => self
+                .reader
+                .get_or_init(|| (self.stack)(&self.gate.of(Actor::Ui), waits(actor)).0),
+        }
     }
 
     /// Another actor's clients of this context, over its shared connections
@@ -425,7 +443,7 @@ impl Clients {
     }
 
     fn gated(&self, gate: Gate) -> Self {
-        let (api, sessions) = (self.stack)(&gate);
+        let (api, sessions) = (self.stack)(&gate, waits(gate.actor()));
         Self {
             api,
             sessions,
@@ -434,6 +452,7 @@ impl Clients {
             counter: self.counter.clone(),
             connections: self.connections.clone(),
             gate,
+            reader: OnceLock::new(),
             stack: Arc::clone(&self.stack),
         }
     }

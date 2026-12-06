@@ -2,6 +2,9 @@ import { ShieldCheck } from "lucide-react";
 import type {
   AgentEvent,
   Backend,
+  Draft,
+  DraftId,
+  DraftOpened,
   McpClient,
   McpClientMade,
   McpGrant,
@@ -63,9 +66,13 @@ export class Agents {
   #unreadable: ErrorLike | undefined;
   /** Newest first. */
   #asks: readonly Ask[] = [];
+  /** Newest first. */
+  #drafts: readonly Draft[] = [];
+  readonly #draftEnds = new Set<(id: DraftId) => void>();
   readonly #expiries = new Map<string, ReturnType<typeof setTimeout>>();
   #reads = 0;
   #menuOpen = false;
+  #draftMenuOpen = false;
   #sheet: Sheet | undefined;
   #connecting: Connecting | undefined;
 
@@ -102,6 +109,43 @@ export class Agents {
     if (this.#menuOpen === open) return;
     this.#menuOpen = open;
     this.changes.emit();
+  }
+
+  /** The changes agents proposed that the person has neither applied nor dismissed. */
+  get drafts(): readonly Draft[] {
+    return this.#drafts;
+  }
+
+  draft(id: DraftId): Draft | undefined {
+    return this.#drafts.find((draft) => draft.id === id);
+  }
+
+  /** Whether the menu of the drafts is open; it closes with the last of them. */
+  get draftMenuOpen(): boolean {
+    return this.#draftMenuOpen;
+  }
+
+  setDraftMenuOpen(open: boolean): void {
+    if (this.#draftMenuOpen === open) return;
+    this.#draftMenuOpen = open;
+    this.changes.emit();
+  }
+
+  /** Tells `listener` of each draft the core ends, whether or not the page lists it. */
+  onDraftEnded(listener: (id: DraftId) => void): () => void {
+    this.#draftEnds.add(listener);
+    return () => {
+      this.#draftEnds.delete(listener);
+    };
+  }
+
+  openDraft(id: DraftId): Promise<DraftOpened> {
+    return this.backend.invoke("draft_open", id);
+  }
+
+  /** The core ends the draft and tells every page, this one included. */
+  async dismissDraft(id: DraftId): Promise<void> {
+    await this.backend.invoke("draft_dismiss", id);
   }
 
   get sheet(): Sheet | undefined {
@@ -245,7 +289,31 @@ export class Agents {
       case "open":
         this.#opened(event);
         break;
+      case "drafted":
+        this.#drafted(event.draft);
+        break;
+      case "draftEnded":
+        this.#draftEnded(event.id);
+        break;
     }
+  }
+
+  #drafted(draft: Draft): void {
+    this.#drafts = [
+      ...this.#drafts.filter(({ id }) => id !== draft.id),
+      draft,
+    ].sort((a, b) => b.at - a.at);
+    this.changes.emit();
+  }
+
+  #draftEnded(id: DraftId): void {
+    const drafts = this.#drafts.filter((draft) => draft.id !== id);
+    if (drafts.length !== this.#drafts.length) {
+      this.#drafts = drafts;
+      if (drafts.length === 0) this.#draftMenuOpen = false;
+      this.changes.emit();
+    }
+    for (const listener of this.#draftEnds) listener(id);
   }
 
   #opened({

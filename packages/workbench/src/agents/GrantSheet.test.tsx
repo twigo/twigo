@@ -204,6 +204,18 @@ test("a context no space of the person's is open on is typed too", async () => {
   expect(fake.requests("namespaces_list")).toEqual([]);
 });
 
+test("the sheet says that nobody marked a context, not the mode that holds it until then", async () => {
+  const { workbench } = await withAgents([CLAUDE]);
+  act(() => {
+    workbench.agents.openSheet("a1", "qa");
+  });
+  const dialog = screen.getByRole("dialog", {
+    name: "Let Claude Code read qa?",
+  });
+  expect(dialog.textContent).toContain("Not marked");
+  expect(dialog.textContent).not.toContain("Guarded");
+});
+
 test("the sheet goes from the screen when its client is forgotten in another window", async () => {
   const { workbench, fake } = await withAgents([CLAUDE]);
   open(workbench);

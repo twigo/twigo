@@ -1,10 +1,12 @@
 import { isHelmList, type Forward, type Gvr } from "@twigo/protocol";
 import { scopeWords, type Workbench } from "@twigo/workbench";
 import type { Discovery } from "./discovery";
+import type { DraftEdits } from "./edit/drafts";
 import { portWords } from "./forward/words";
 import { PODS } from "./kinds";
 import {
   parseDiffUri,
+  parseDraftUri,
   parseHelmUri,
   parseExecUri,
   parseListUri,
@@ -27,6 +29,7 @@ export type TabPaths = ReturnType<typeof tabPaths>;
 export function tabPaths(
   { spaces, editors }: Pick<Workbench, "spaces" | "editors">,
   discovery: Pick<Discovery, "last">,
+  drafts: Pick<DraftEdits, "proposal">,
 ) {
   const contextsOf = (space: string) =>
     spaces.list.find((each) => each.id === space)?.contexts;
@@ -68,6 +71,15 @@ export function tabPaths(
   const manifest = (uri: string) => {
     const input = parseManifestUri(uri);
     return input && path(input.space);
+  };
+  const draft = (uri: string) => {
+    const input = parseDraftUri(uri);
+    const proposal = input && drafts.proposal(uri);
+    return (
+      input &&
+      proposal &&
+      path(input.space, proposal.namespace, proposal.kind?.kind, proposal.name)
+    );
   };
 
   return {
@@ -119,6 +131,7 @@ export function tabPaths(
       return input && contextsOf(input.space)?.[0];
     },
     manifest,
+    draft,
     forward: (forward: Forward) =>
       path(
         forward.target.space,
@@ -130,7 +143,8 @@ export function tabPaths(
     diff: (uri: string) => {
       const input = parseDiffUri(uri);
       if (!input) return undefined;
-      const side = (editor: string) => object(editor) ?? manifest(editor);
+      const side = (editor: string) =>
+        object(editor) ?? manifest(editor) ?? draft(editor);
       if (input.kind === "release") {
         return path(
           input.release.space,

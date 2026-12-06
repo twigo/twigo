@@ -25,7 +25,7 @@ use twigo_kube::client::Clients;
 use twigo_policy::friction::{self, Risk, covers};
 use twigo_policy::{
     Actor, Attributes, ClientId, ClusterDigest, Connection, NotMade, PlannedChange, Policy,
-    StartOver, Steward,
+    Proposal, StartOver, Steward,
 };
 
 use crate::actions::undo::{Revert, Undos};
@@ -72,7 +72,7 @@ pub(crate) struct Planned {
 
 impl Planned {
     /// [`OnContext::previewed`], none for what acts on no context.
-    fn previewed(&self) -> Option<&(Previewed, u64)> {
+    fn previewed(&self) -> Option<&FromPreview> {
         match &self.acts {
             Acts::OnContext(on) => on.previewed.as_ref(),
             Acts::StartsOver { .. } => None,
@@ -104,11 +104,21 @@ pub(crate) struct OnContext {
     /// The requests it sends that change the cluster, as they go out, for
     /// the policy to decide on before anything is asked.
     pub writes: Vec<Attributes>,
-    /// The object of the preview it was made from, with what `start_preview`
-    /// answered that preview: a newer preview of it drops the plan, or
-    /// keeps it from being kept at all while it is still being built.
-    pub previewed: Option<(Previewed, u64)>,
+    /// The preview it was made from.
+    pub previewed: Option<FromPreview>,
     pub run: Run,
+}
+
+/// The preview a plan was made from.
+pub(crate) struct FromPreview {
+    /// Its object: a newer preview of it drops the plan, or keeps it from
+    /// being kept at all while it is still being built.
+    pub object: Previewed,
+    /// What `start_preview` answered it.
+    pub started: u64,
+    /// The agent's draft its edit applies, which ends once the plan is
+    /// done; none for the person's own edit.
+    pub proposed: Option<Proposal>,
 }
 
 pub(crate) type Sends = Box<
@@ -306,9 +316,9 @@ enum Entry {
 #[derive(Default)]
 pub(crate) struct Plans {
     entries: HashMap<PlanId, Entry>,
-    /// What each preview prepared, with what `start_preview` answered it,
-    /// until a plan takes it or a newer preview of the same object starts.
-    previews: HashMap<PreviewId, (Prepared, u64)>,
+    /// What each preview prepared, with the preview it came from, until a
+    /// plan takes it or a newer preview of the same object starts.
+    previews: HashMap<PreviewId, (Prepared, FromPreview)>,
     /// The newest preview started of each object, so an older one that
     /// finishes later keeps nothing.
     started: HashMap<Previewed, u64>,
@@ -414,8 +424,8 @@ impl Bus {
             ));
         }
         let plans = &mut page.plans;
-        if let Some((object, started)) = planned.previewed()
-            && plans.started.get(object) != Some(started)
+        if let Some(from) = planned.previewed()
+            && plans.started.get(&from.object) != Some(&from.started)
         {
             return Err(IpcError::new(
                 ErrorCode::BusPreviewReplaced,
@@ -448,16 +458,16 @@ impl Bus {
 
     /// Starts a preview of an object: an older one is good only for the
     /// diff it answered, so it stops being runnable now, whether it is kept
-    /// or a plan made from it waits, whatever this one answers. Returns what
-    /// `keep_preview` asks for.
+    /// or a plan made from it waits, whatever this one answers. Returns the
+    /// `started` of the [`FromPreview`] that `keep_preview` asks for.
     pub(crate) fn start_preview(&self, window: &Window, object: &Previewed) -> u64 {
         let mut page = window.page();
         let plans = &mut page.plans;
         plans.next_started += 1;
         let started = plans.next_started;
-        plans.previews.retain(|_, (kept, _)| kept.object != *object);
+        plans.previews.retain(|_, (_, from)| from.object != *object);
         plans.entries.retain(|_, entry| {
-            !matches!(entry, Entry::Waiting(waiting) if waiting.planned.previewed().is_some_and(|(previewed, _)| previewed == object))
+            !matches!(entry, Entry::Waiting(waiting) if waiting.planned.previewed().is_some_and(|from| from.object == *object))
         });
         plans.started.insert(object.clone(), started);
         started
@@ -471,12 +481,12 @@ impl Bus {
         clients.planned(&self.steward, std::slice::from_ref(write))
     }
 
-    /// Keeps what a preview prepared, unless a newer preview of the object
-    /// has started since.
+    /// Keeps what the preview `from` prepared, unless a newer preview of its
+    /// object has started since.
     pub(crate) fn keep_preview(
         &self,
         window: &Window,
-        started: u64,
+        from: FromPreview,
         prepared: Prepared,
     ) -> Result<PreviewId, IpcError> {
         let id = PreviewId(self.next_preview.fetch_add(1, Ordering::Relaxed) + 1);
@@ -488,25 +498,25 @@ impl Bus {
             ));
         }
         let plans = &mut page.plans;
-        if plans.started.get(&prepared.object) != Some(&started) {
+        if plans.started.get(&from.object) != Some(&from.started) {
             return Err(IpcError::new(
                 ErrorCode::BusPreviewReplaced,
                 "a newer preview of this object replaced this one",
             ));
         }
-        plans.previews.insert(id, (prepared, started));
+        plans.previews.insert(id, (prepared, from));
         Ok(id)
     }
 
-    /// Takes what a preview prepared, so none is applied twice, with what
-    /// `start_preview` answered it, once `allowed` lets it; refused previews
-    /// stay for their page.
+    /// Takes what a preview prepared, so none is applied twice, with the
+    /// preview it came from, once `allowed` lets it; refused previews stay
+    /// for their page.
     fn take_preview(
         &self,
         window: &Window,
         id: PreviewId,
         allowed: impl FnOnce(&Prepared) -> Result<(), IpcError>,
-    ) -> Result<(Prepared, u64), IpcError> {
+    ) -> Result<(Prepared, FromPreview), IpcError> {
         let mut page = window.page();
         let previews = &mut page.plans.previews;
         let Some((prepared, _)) = previews.get(&id) else {
@@ -595,6 +605,7 @@ impl Bus {
             context,
             space,
             writes,
+            previewed,
             run,
             ..
         } = on;
@@ -627,12 +638,14 @@ impl Bus {
 
         let (progress, stop) = Progress::new(send);
         self.run(window, request.plan, stop)?;
+        let proposed = previewed.and_then(|from| from.proposed);
         let confirmed = self.policy.audit().confirmed(
             &context,
             planned.command,
             &planned.target,
             access.mode,
             &planned_friction,
+            proposed.as_ref(),
         );
         let (bus, page) = (Arc::clone(self), window.weak());
         let command = planned.command;
@@ -675,6 +688,9 @@ impl Bus {
                 tracing::info!(%context, command, outcome, %code, "a command ended in error");
             }
             confirmed.ended(outcome, message.as_deref(), &codes);
+            if let Some(proposed) = proposed.filter(|_| outcome == "done") {
+                bus.agents.end_draft(proposed.draft);
+            }
             progress.tell(event);
             if let Some(window) = page.upgrade() {
                 window.page().plans.entries.remove(&request.plan);

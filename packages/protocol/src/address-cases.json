@@ -1,5 +1,5 @@
 {
-  "about": "What an editor address says, as the table of kinds (packages/kube/src/uri.ts) reads it and writes it from the kind's fields, and as Rust's readers of the names a person's recent editors carry (crates/twigo-core/src/state.rs: object_of, compared, list_scope) read it, and as the wire's Opening (crates/twigo-ipc/src/grants.rs), which tells a page what an agent opens in Twigo's window, takes its kind and fields. A case holds the address, the space it is bound to (null for none), its kind, the kind's fields without the space (null for an app page, which is no row of the table), and, for a link from outside the app, the cluster it names and its context hint. TypeScript runs every case both ways and every refused address, and writes the address of every case bound to a space of the kinds an agent opens (object, list, logs, helm, helm-list) from its fields as the page does for an Opening; Rust takes the names from the cases bound to a space and finds none in the others, a shared link among them, which no recent editor is, and reads the fields of the same cases as an Opening and writes them back as they were, a list's namespaces apart, which an Opening always names. An address of the shape `twigo://<space>/<kind>/<rest>` is bound to a space, `twigo:///<page>` is an app page and `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>` is a shared link, whose kind can be shared.",
+  "about": "What an editor address says, as the table of kinds (packages/kube/src/uri.ts) reads it and writes it from the kind's fields, and as Rust's readers of the names a person's recent editors carry (crates/twigo-core/src/state.rs: object_of, compared, list_scope) read it, and as the wire's Opening (crates/twigo-ipc/src/grants.rs), which tells a page what an agent opens in Twigo's window, takes its kind and fields. A case holds the address, the space it is bound to (null for none), its kind, the kind's fields without the space (null for an app page, which is no row of the table), and, for a link from outside the app, the cluster it names and its context hint. TypeScript runs every case both ways and every refused address, and writes the address of every case bound to a space of the kinds an agent opens (object, list, logs, helm, helm-list, draft) from its fields as the page does for an Opening; Rust takes the names from the cases bound to a space and finds none in the others, a shared link among them, which no recent editor is, and reads the fields of the same cases as an Opening and writes them back as they were, a list's namespaces apart, which an Opening always names. An address of the shape `twigo://<space>/<kind>/<rest>` is bound to a space, `twigo:///<page>` is an app page and `twigo:///share/<kind>/<rest>?cluster=<API server>&context=<hint>` is a shared link, whose kind can be shared.",
   "cases": [
     {
       "name": "a pod in a namespace, the core group an empty segment",
@@ -194,6 +194,13 @@
       "space": "prod-eu",
       "kind": "manifest",
       "fields": { "n": 2 }
+    },
+    {
+      "name": "a change an agent proposed, by the id the core gave it",
+      "address": "twigo://prod-eu/draft/0123456789abcdef0123456789abcdef",
+      "space": "prod-eu",
+      "kind": "draft",
+      "fields": { "id": "0123456789abcdef0123456789abcdef" }
     },
     {
       "name": "the dry-run of an object's edit names the editor as a full address",
@@ -396,6 +403,18 @@
       "address": "twigo://prod-eu/manifest/manifest-1"
     },
     {
+      "name": "a draft whose id has a capital",
+      "address": "twigo://prod-eu/draft/0123456789ABCDEF0123456789abcdef"
+    },
+    {
+      "name": "a draft whose id is shorter than 32 digits",
+      "address": "twigo://prod-eu/draft/0123456789abcdef"
+    },
+    {
+      "name": "a draft with a segment too many",
+      "address": "twigo://prod-eu/draft/0123456789abcdef0123456789abcdef/extra"
+    },
+    {
       "name": "a diff of an edit names no editor",
       "address": "twigo://prod-eu/diff/apply"
     },
@@ -430,6 +449,10 @@
     {
       "name": "a shared link to a diff",
       "address": "twigo:///share/diff/apply?editor=twigo%3A%2F%2Fprod-eu%2Fmanifest%2F1&cluster=https%3A%2F%2F10.0.0.1%3A6443"
+    },
+    {
+      "name": "a shared link to a draft, which holds a proposal and no more of the cluster",
+      "address": "twigo:///share/draft/0123456789abcdef0123456789abcdef?cluster=https%3A%2F%2F10.0.0.1%3A6443"
     },
     {
       "name": "a shared link to an app page",

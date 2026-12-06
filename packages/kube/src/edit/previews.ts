@@ -3,6 +3,7 @@ import {
   type ApplyPreviewed,
   type ApplyRequest,
   type Backend,
+  type DraftId,
   type IpcError,
   type OpenedEdit,
 } from "@twigo/protocol";
@@ -13,6 +14,7 @@ export interface Subject {
   readonly space: string;
   readonly opened: OpenedEdit | null;
   readonly text: string;
+  readonly draft?: DraftId;
 }
 
 export interface Failure {
@@ -48,7 +50,9 @@ export type Answered = Extract<Preview, { readonly state: "answered" }>;
 export class Previews {
   readonly changes = new Changes();
   readonly #previews = new Map<string, Preview>();
+  /** The ticket of each editor's newest ask, which an answer must still hold to count; tickets never repeat, so a clear takes the entry away. */
   readonly #asked = new Map<string, number>();
+  #tickets = 0;
 
   constructor(private readonly backend: Backend) {}
 
@@ -62,7 +66,7 @@ export class Previews {
     subject: Subject,
     choices: { force?: boolean; drop?: readonly string[] } = {},
   ): Promise<Preview | undefined> {
-    const asked = (this.#asked.get(editor) ?? 0) + 1;
+    const asked = ++this.#tickets;
     this.#asked.set(editor, asked);
     const parsed = parseManifest(subject.text);
     if (!parsed.ok) {
@@ -79,6 +83,7 @@ export class Previews {
       edited: parsed.object,
       force: choices.force ?? false,
       drop: [...(choices.drop ?? [])],
+      ...(subject.draft !== undefined && { draft: subject.draft }),
     };
     let next: Preview;
     try {
@@ -142,7 +147,7 @@ export class Previews {
   }
 
   clear(editor: string): void {
-    this.#asked.set(editor, (this.#asked.get(editor) ?? 0) + 1);
+    this.#asked.delete(editor);
     if (this.#previews.delete(editor)) this.changes.emit();
   }
 

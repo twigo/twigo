@@ -1,4 +1,4 @@
-import type { GrantHolds, Namespaces } from "@twigo/protocol";
+import type { Draft, GrantHolds, Namespaces } from "@twigo/protocol";
 import { listed } from "@twigo/utils";
 import type { Ask } from "./service";
 
@@ -15,7 +15,7 @@ export function grantLine(
   namespaces: Namespaces,
   logs: boolean,
 ): string {
-  return `${label} reads ${context}: ${scopeLine(namespaces, logs)}; it never changes anything, and gets Secrets and Helm values masked but everything else as it is.`;
+  return `${label} reads ${context}: ${scopeLine(namespaces, logs)}; it never changes anything, though it may dry-run a change it proposes, which only you apply, and gets Secrets and Helm values masked but everything else as it is.`;
 }
 
 export function when(ms: number): string {
@@ -65,6 +65,37 @@ export function asksTooltip(asks: readonly Ask[]): string {
   const text = asksText(asks);
   if (only && !second) return `${text}: asked at ${when(only.at)}`;
   return `${text}: ${asks.map(askLine).join("; ")}`;
+}
+
+export function draftsText(drafts: readonly Pick<Draft, "label">[]): string {
+  const [only, second] = drafts;
+  if (only === undefined) return "";
+  return second === undefined
+    ? `${only.label} proposes a change`
+    : `${String(drafts.length)} proposed changes`;
+}
+
+function draftDoes({ action, gvr, name }: Draft): string {
+  return `${action} ${gvr.resource} ${name}`;
+}
+
+export function draftLine(draft: Draft): string {
+  return `${draft.label}: ${draftDoes(draft)}`;
+}
+
+export function draftWhere({ context, namespace }: Draft): string {
+  return namespace === undefined ? context : `${context} · ${namespace}`;
+}
+
+export function draftsTooltip(drafts: readonly Draft[]): string {
+  const [only, second] = drafts;
+  const text = draftsText(drafts);
+  if (only && !second) {
+    return `${text}: ${draftDoes(only)} in ${only.context} at ${when(only.at)}`;
+  }
+  return `${text}: ${drafts
+    .map((draft) => `${draftLine(draft)} in ${draft.context}`)
+    .join("; ")}`;
 }
 
 export function openedText(label: string, title: string): string {

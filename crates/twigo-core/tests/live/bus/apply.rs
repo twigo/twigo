@@ -21,11 +21,11 @@ use super::{Cluster, core, core_over, eventually, kubectl, line, reference, run}
 const FLOW_SCHEMAS: &str = "/apis/flowcontrol.apiserver.k8s.io/v1/flowschemas";
 const STAGES: &str = "/apis/kwok.x-k8s.io/v1alpha1/stages";
 
-fn deployments(namespace: &str) -> String {
+pub(crate) fn deployments(namespace: &str) -> String {
     format!("/apis/apps/v1/namespaces/{namespace}/deployments")
 }
 
-fn deployment(name: &str) -> Value {
+pub(crate) fn deployment(name: &str) -> Value {
     json!({
         "apiVersion": "apps/v1",
         "kind": "Deployment",
@@ -49,7 +49,7 @@ fn deployment(name: &str) -> Value {
     })
 }
 
-async fn post(admin: &kube::Client, path: &str, body: &Value) -> Value {
+pub(crate) async fn post(admin: &kube::Client, path: &str, body: &Value) -> Value {
     let uri = format!("{path}?fieldManager=other");
     admin
         .request(
@@ -62,14 +62,19 @@ async fn post(admin: &kube::Client, path: &str, body: &Value) -> Value {
         .unwrap()
 }
 
-async fn read(admin: &kube::Client, path: &str) -> Value {
+pub(crate) async fn read(admin: &kube::Client, path: &str) -> Value {
     admin
         .request(http::Request::get(path).body(Vec::new()).unwrap())
         .await
         .unwrap()
 }
 
-async fn merge_patch(admin: &kube::Client, path: &str, body: &Value, manager: &str) -> Value {
+pub(crate) async fn merge_patch(
+    admin: &kube::Client,
+    path: &str,
+    body: &Value,
+    manager: &str,
+) -> Value {
     admin
         .request(
             http::Request::patch(format!("{path}?fieldManager={manager}"))
@@ -93,7 +98,7 @@ async fn server_apply(admin: &kube::Client, path: &str, body: &Value, manager: &
         .unwrap()
 }
 
-async fn settled(admin: &kube::Client, path: &str) -> Value {
+pub(crate) async fn settled(admin: &kube::Client, path: &str) -> Value {
     let mut last = read(admin, path).await;
     let mut steady = 0;
     tokio::time::timeout(super::WAIT, async {
@@ -118,7 +123,7 @@ fn view(object: &Value) -> Value {
     object
 }
 
-fn rv(object: &Value) -> String {
+pub(crate) fn rv(object: &Value) -> String {
     object["metadata"]["resourceVersion"]
         .as_str()
         .unwrap()
@@ -144,6 +149,7 @@ fn edit(
         edited,
         force,
         drop,
+        draft: None,
     }
 }
 
@@ -871,6 +877,7 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
         edited,
         force: false,
         drop: vec![],
+        draft: None,
     };
     let answer = preview(&core, &window, request).await;
     secret_text_free("the preview", &serde_json::to_string(&answer).unwrap());
@@ -911,6 +918,7 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
                 edited,
                 force: false,
                 drop: vec![],
+                draft: None,
             },
         )
         .await
@@ -937,6 +945,7 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
                 edited,
                 force: false,
                 drop: vec![],
+                draft: None,
             },
         )
         .await
@@ -998,6 +1007,7 @@ async fn an_edit_of_a_config_map_that_holds_a_helm_release_names_none_of_it() {
         edited,
         force: false,
         drop: vec![],
+        draft: None,
     };
     let annotated = |key: &str| {
         let mut edited = masked();
@@ -1476,6 +1486,7 @@ async fn a_manifest_without_a_base_is_its_whole_object_and_comes_from_discovery(
             edited: manifest.clone(),
             force: false,
             drop: vec![],
+            draft: None,
         },
     )
     .await;
@@ -1895,6 +1906,7 @@ async fn a_warning_of_the_dry_run_reaches_the_preview() {
             }),
             force: false,
             drop: vec![],
+            draft: None,
         },
     )
     .await;
@@ -2403,7 +2415,7 @@ async fn merge_answer(
         .await
 }
 
-fn pod(name: &str, finalizer: Option<&str>) -> Value {
+pub(crate) fn pod(name: &str, finalizer: Option<&str>) -> Value {
     let mut object = json!({
         "apiVersion": "v1",
         "kind": "Pod",
@@ -2922,6 +2934,7 @@ async fn drop_my_change_clears_a_manifest_s_conflict() {
         edited,
         force: false,
         drop,
+        draft: None,
     };
     let answer = preview(&core, &window, request(vec![], manifest.clone())).await;
     assert_eq!(
@@ -3086,6 +3099,7 @@ async fn an_api_version_written_slash_v1_is_still_a_secret() {
         }),
         force: false,
         drop: vec![],
+        draft: None,
     };
     let refused = core
         .apply_preview(&window, request(json!({ "password": "<12 bytes>" })))
@@ -3137,6 +3151,7 @@ async fn a_warning_that_echoes_what_the_answer_holds_is_scrubbed_and_a_merge_pat
         }),
         force: false,
         drop: vec![],
+        draft: None,
     };
     let mut warned = None;
     let wait = tokio::time::timeout(super::WAIT, async {
@@ -4940,6 +4955,7 @@ async fn a_secret_deleted_after_its_preview_does_not_come_back_with_real_values(
         edited,
         force: false,
         drop: vec![],
+        draft: None,
     };
     let (id, _, _, _) = ready(preview(&core, &window, request).await);
     let secrets = Api::<Secret>::namespaced(cluster.admin.clone(), &namespace);
@@ -5311,6 +5327,7 @@ async fn a_refusal_quoting_a_secret_s_patched_object_shows_none_of_its_values() 
         edited,
         force: false,
         drop: vec![],
+        draft: None,
     };
     let refused = core.apply_preview(&window, request).await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::InvalidInput, "{refused:?}");

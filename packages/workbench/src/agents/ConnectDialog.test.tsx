@@ -23,6 +23,14 @@ const MADE: McpClientMade = {
       text: "claude mcp add twigo -- twigo mcp --client c3",
     },
     {
+      agent: "Claude Desktop",
+      place: {
+        kind: "file",
+        path: "~/Library/Application Support/Claude/claude_desktop_config.json",
+      },
+      text: '{\n  "mcpServers": {\n    "twigo": {\n      "command": "twigo",\n      "args": ["mcp", "--client", "c3"]\n    }\n  }\n}',
+    },
+    {
       agent: "Cursor",
       place: { kind: "file", path: "~/.cursor/mcp.json" },
       text: '{\n  "mcpServers": {\n    "twigo": {\n      "command": "twigo",\n      "args": ["mcp", "--client", "c3"]\n    }\n  }\n}',
@@ -104,6 +112,18 @@ test("a name the person types is the client's label, and the agent picked shows 
   );
 });
 
+test("an agent whose name starts as another's shows its own snippet first", async () => {
+  const { fake } = await connected("Claude Desktop");
+  expect(fake.requests("mcp_client_make")).toEqual([
+    { label: "Claude Desktop" },
+  ]);
+  const tab = dialog().getByRole("tab", { selected: true });
+  expect(tab.textContent).toBe("Claude Desktop");
+  expect(dialog().getByRole("tabpanel").textContent).toContain(
+    "~/Library/Application Support/Claude/claude_desktop_config.json",
+  );
+});
+
 test("there is a tab for each agent, and each shows its snippet whole, as it is to be pasted", async () => {
   await connected("Claude Code");
   const tabs = dialog().getAllByRole("tab");
@@ -126,7 +146,9 @@ test("Copy puts the exact snippet of the tab on the clipboard", async () => {
     fireEvent.click(dialog().getByRole("button", { name: "Copy" }));
     await Promise.resolve();
   });
-  expect(copied).toEqual([MADE.snippets[1]?.text]);
+  expect(copied).toEqual([
+    MADE.snippets.find(({ agent }) => agent === "Cursor")?.text,
+  ]);
   expect(dialog().getByRole("button", { name: "Copied" })).toBeTruthy();
   fireEvent.click(dialog().getByRole("tab", { name: "Codex" }));
   expect(dialog().getByRole("button", { name: "Copy" })).toBeTruthy();

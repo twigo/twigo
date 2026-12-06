@@ -2,11 +2,12 @@
 //! the apply configuration from what Twigo owns plus what the person changed
 //! and dry-runs it, and the plan of its id sends what it prepared.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::ResourceRef;
+use crate::{DraftId, ResourceRef};
 
 /// What a preview prepared, kept in Rust for the page that asked until a
 /// plan takes it (`PlanRequest::Apply`) or the page ends; a newer preview
@@ -51,10 +52,14 @@ pub struct ApplyRequest {
     /// The conflicting paths the person gave up, as [`ApplyConflict`] names
     /// them, which leave the configuration.
     pub drop: Vec<String>,
+    /// The agent's draft this edit applies, which ends once it is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub draft: Option<DraftId>,
 }
 
 /// A field another manager owns that an apply would change.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS, JsonSchema)]
 pub struct ApplyConflict {
     /// As the server names it: `.spec.replicas`.
     pub path: String,
@@ -62,7 +67,7 @@ pub struct ApplyConflict {
 }
 
 /// How an edit that can go is sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ApplyStrategy {
     /// A server-side apply, and a merge patch for what it leaves.

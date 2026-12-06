@@ -19,11 +19,11 @@ import {
   told,
   viewsSent,
 } from "../../test/logs";
+import { bareTabPaths } from "../../test/workbench";
 import { registerKube } from "../register";
 import { registerLogs } from "./register";
 import { LogsToolbar } from "./LogsToolbar";
 import { LogsTabs } from "./state";
-import { tabPaths } from "../tabPaths";
 import { logsUri, parseLogsUri } from "../uri";
 import {
   anchoredMatch,
@@ -420,7 +420,7 @@ async function logsTab(script?: (fake: FakeBackend) => void) {
   script?.(fake);
   const workbench = await testWorkbench(fake);
   const tabs = new LogsTabs(workbench.backend, workbench.frames);
-  registerLogs(workbench, tabs, tabPaths(workbench, { last: () => undefined }));
+  registerLogs(workbench, tabs, bareTabPaths(workbench));
   await act(() => workbench.spaces.open("prod-eu"));
   act(() => {
     workbench.spaces.select("prod-eu");

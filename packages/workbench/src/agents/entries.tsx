@@ -2,7 +2,14 @@ import { Bot } from "lucide-react";
 import { useChanges, useWorkbench } from "../react";
 import type { StatusEntry } from "../views/registry";
 import { AskMenu } from "./AskMenu";
-import { asksText, asksTooltip, openedText } from "./words";
+import { DraftMenu } from "./DraftMenu";
+import {
+  asksText,
+  asksTooltip,
+  draftsText,
+  draftsTooltip,
+  openedText,
+} from "./words";
 
 export function useAskEntries(): readonly StatusEntry[] {
   const { agents } = useWorkbench();
@@ -22,6 +29,29 @@ export function useAskEntries(): readonly StatusEntry[] {
           agents.setMenuOpen(open);
         },
         content: <AskMenu asks={asks} />,
+      },
+    },
+  ];
+}
+
+export function useDraftEntries(): readonly StatusEntry[] {
+  const { agents } = useWorkbench();
+  useChanges(agents.changes);
+  const { drafts, draftMenuOpen } = agents;
+  if (drafts.length === 0) return [];
+  return [
+    {
+      id: "drafts",
+      text: draftsText(drafts),
+      icon: Bot,
+      quiet: true,
+      tooltip: draftsTooltip(drafts),
+      popover: {
+        open: draftMenuOpen,
+        onOpenChange: (open) => {
+          agents.setDraftMenuOpen(open);
+        },
+        content: <DraftMenu drafts={drafts} />,
       },
     },
   ];

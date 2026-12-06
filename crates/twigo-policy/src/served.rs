@@ -1,9 +1,10 @@
 //! Whether kube-apiserver serves a group-version itself (ARCHITECTURE 6.4),
 //! which decides whether a dry run to it is one: an aggregated server may
 //! ignore `dryRun` and perform the write. Its own groups count as its own
-//! without a read; of any other, senders read the APIService as their actor
-//! and keep the answer here, by context and connection, where the gate's
-//! classification and the approval broker find the same answer.
+//! without a read; of any other, senders read the APIService with the UI's
+//! clients, whatever actor sends, and keep the answer here, by context and
+//! connection, where the gate's classification and the approval broker find
+//! the same answer for every actor.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};

@@ -32,7 +32,7 @@ export const hoverIcons = (row: HTMLElement) =>
     .filter((label) => label !== "Row actions" && label !== "Mark row");
 
 export const bareTabPaths = (workbench: Workbench) =>
-  tabPaths(workbench, { last: () => undefined });
+  tabPaths(workbench, { last: () => undefined }, { proposal: () => undefined });
 
 /**
  * Sizes the hidden copies of a header's stages to `width`, so that each

@@ -15,6 +15,7 @@ import {
 import { toIpcError, type ObjectRef, type ResourceRef } from "@twigo/protocol";
 import { notify } from "@twigo/ui";
 import {
+  DISMISS_AGENT_DRAFT,
   notifyError,
   spaceMark,
   type ContextValue,
@@ -24,7 +25,7 @@ import {
 import { sameGvr, type Discovery } from "../discovery";
 import { refUri } from "../object/useObject";
 import type { ObjectTabs } from "../object/tabs";
-import { diffUri, parseObjectUri } from "../uri";
+import { diffUri, parseDraftUri, parseObjectUri } from "../uri";
 import { placementOf } from "./placement";
 import { comparisons } from "./compare";
 import { namespaceEdit } from "./namespace";
@@ -62,7 +63,7 @@ export function registerEdits(
 ): void {
   const { commands, menus, keybindings, editors, keys, quickAccess, spaces } =
     workbench;
-  const { copies, previews } = edits;
+  const { copies, drafts, previews } = edits;
 
   /** The editor a command acts on: a diff's is the editor whose edit it shows. */
   const editorOf = (args: unknown): string | undefined => {
@@ -84,7 +85,7 @@ export function registerEdits(
 
   const reference = (uri: string): ResourceRef | undefined => {
     const input = parseObjectUri(uri);
-    if (!input) return undefined;
+    if (!input) return drafts.proposal(uri)?.target;
     const resources = discovery.get(input.space);
     const known =
       resources.state === "ready"
@@ -147,15 +148,22 @@ export function registerEdits(
   const subjectOf = async (uri: string): Promise<Subject | undefined> => {
     const copy = copies.get(uri);
     if (!copy) return undefined;
+    const draft = parseDraftUri(uri)?.id;
     if (copy.base === undefined) {
       const space = copy.target ?? (await chooseTarget(uri));
       if (space === undefined) return undefined;
       fillNamespace(uri, space);
-      return { space, opened: null, text: copies.get(uri)?.text ?? copy.text };
+      return {
+        space,
+        opened: null,
+        text: copies.get(uri)?.text ?? copy.text,
+        ...(draft !== undefined && { draft }),
+      };
     }
     const target = reference(uri);
     if (!target || copy.lock === undefined) return undefined;
     return {
+      ...(draft !== undefined && { draft }),
       space: copy.space,
       opened: {
         target,
@@ -182,10 +190,13 @@ export function registerEdits(
   /**
    * Shows the editor again. A command the person ran has them there; what
    * follows an answer or a plan comes on its own, when they may be typing in
-   * another editor, so it takes the focus only if the page has it.
+   * another editor, so it takes the focus only if the page has it. A draft's
+   * editor comes back only while a copy is left, which an end that found its
+   * editor closed took away.
    */
   const back = (uri: string, late = false) => {
     if (!inView(uri)) return;
+    if (parseDraftUri(uri) && copies.get(uri) === undefined) return;
     editors.open(uri, { preserveFocus: late });
     if (!late) copies.focus(uri);
   };
@@ -197,7 +208,10 @@ export function registerEdits(
    * another space stays with its editor, whose bar offers to show it.
    */
   const present = (uri: string, result: Preview | undefined) => {
-    if (result === undefined || !inView(uri)) return;
+    if (result === undefined) return;
+    if (result.state === "failed" && result.error?.code === "draft.gone")
+      drafts.end(uri);
+    if (!inView(uri)) return;
     if (parseObjectUri(uri)) tabs.set(uri, "yaml");
     const page =
       result.state === "answered" && placementOf(result.answer) === "page";
@@ -278,12 +292,18 @@ export function registerEdits(
    * discarded, and the object it was based on is then changed on the server.
    * A new manifest applied to another space than its editor's stays too, for
    * the person to apply elsewhere, and the toast says what was made where.
+   * A draft's editor closes, as the core ended the draft with the apply.
    */
   const finish = (uri: string, last: Answered) => {
     const copy = copies.get(uri);
     if (answered(uri)?.answer === last.answer) dropPreview(uri);
+    drafts.end(uri);
     if (copy?.text !== last.subject.text) {
       back(uri, true);
+      return;
+    }
+    if (parseDraftUri(uri)) {
+      editors.close(uri);
       return;
     }
     if (copy.base !== undefined) {
@@ -381,10 +401,12 @@ export function registerEdits(
       id: "k8s.edit.discard",
       title: "Discard Changes",
       icon: Undo2,
-      enablement: "edit.dirty",
-      menus: [["edit/toolbar", "navigation", "edit.dirty"]],
+      enablement: "edit.edited",
+      menus: [["edit/toolbar", "navigation", "edit.edited"]],
       run: (uri) => {
-        copies.drop(uri);
+        const proposal = drafts.proposal(uri);
+        if (proposal) copies.retext(uri, proposal.text);
+        else copies.drop(uri);
         dropPreview(uri);
         back(uri);
       },
@@ -419,7 +441,7 @@ export function registerEdits(
       title: "Compare",
       icon: GitCompare,
       enablement: "edit.object && edit.dirty",
-      menus: [["edit/changed", "navigation"]],
+      menus: [["edit/changed", "navigation", "edit.object"]],
       run: (uri) => {
         editors.open(diffUri({ kind: "server", editor: uri }));
       },
@@ -430,7 +452,7 @@ export function registerEdits(
       icon: RefreshCw,
       enablement: "edit.object && edit.dirty",
       menus: [
-        ["edit/changed", "navigation"],
+        ["edit/changed", "navigation", "edit.object"],
         ["edit/server", "navigation"],
       ],
       run: (uri) => {
@@ -443,7 +465,7 @@ export function registerEdits(
       id: "k8s.edit.keepMine",
       title: "Keep mine",
       icon: GitMerge,
-      enablement: "edit.object && edit.dirty && edit.keepable",
+      enablement: "edit.based && edit.keepable",
       menus: [
         ["edit/changed", "navigation", "edit.keepable"],
         ["edit/server", "navigation", "edit.keepable"],
@@ -531,6 +553,21 @@ export function registerEdits(
       },
     },
     {
+      id: "k8s.edit.dismissDraft",
+      title: "Dismiss Proposal",
+      icon: X,
+      enablement: "edit.draft",
+      menus: [["edit/changed", "navigation", "edit.draft"]],
+      run: async (uri) => {
+        const id = parseDraftUri(uri)?.id;
+        if (id !== undefined) {
+          await commands.execute(DISMISS_AGENT_DRAFT, keys.lookup(null), {
+            id,
+          });
+        }
+      },
+    },
+    {
       id: "k8s.edit.show",
       title: "Show Preview",
       icon: Eye,
@@ -612,6 +649,16 @@ export function registerEdits(
   };
   editors.changes.subscribe(follow);
   copies.changes.subscribe(follow);
+  drafts.changes.subscribe(follow);
   previews.changes.subscribe(follow);
   follow();
+
+  drafts.onForget(dropPreview);
+
+  workbench.agents.onDraftEnded((id) => {
+    for (const uri of drafts.editorsOf(id)) {
+      drafts.end(uri);
+      dropPreview(uri);
+    }
+  });
 }

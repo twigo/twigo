@@ -63,6 +63,11 @@ async fn without_an_app_the_handshake_the_list_and_every_call_are_answered_in_bo
                 ("mcp.not-running".to_owned(), NOT_RUNNING.to_owned())
             );
         }
+        let diff = json!({"context": "kind-a", "action": "create", "manifest": {}});
+        assert_eq!(
+            refusal(&call(&agent, "diff", diff).await),
+            ("mcp.not-running".to_owned(), NOT_RUNNING.to_owned())
+        );
     }
 }
 
@@ -189,7 +194,7 @@ async fn an_app_that_comes_up_mid_session_takes_the_next_call_of_a_client_that_h
 
     let contexts = data(&call(&agent, "contexts", json!({})).await);
     assert_eq!(contexts["contexts"][0]["grant"]["namespaces"], "all");
-    assert_eq!(agent.list_all_tools().await.unwrap().len(), 9);
+    assert_eq!(agent.list_all_tools().await.unwrap().len(), 10);
 }
 
 #[tokio::test]

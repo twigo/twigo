@@ -115,6 +115,7 @@ export class Editors {
   readonly #providers = new Set<EditorProvider>();
   readonly #symbols = new Map<string, readonly EditorSymbol[]>();
   readonly #closed = new Set<(uri: string) => void>();
+  readonly #openedAgain = new Set<(uri: string) => void>();
   readonly #dirty = new Set<string>();
   readonly #apis = new Map<Area, DockviewApi>();
   /** The space each mounted area shows. */
@@ -219,6 +220,18 @@ export class Editors {
   }
 
   /**
+   * Tells `listener` the URI of each {@link open} that reaches an editor
+   * already open, which it only brings to the front, as the status bar's Open
+   * of an agent's draft does when the draft's tab is in front.
+   */
+  onOpenedAgain(listener: (uri: string) => void): () => void {
+    this.#openedAgain.add(listener);
+    return () => {
+      this.#openedAgain.delete(listener);
+    };
+  }
+
+  /**
    * An area's dockview while it is mounted, and the space it shows. What
    * waited for the space opens in it; what waited for another is forgotten,
    * since the person went elsewhere, and reported as closed to whoever kept
@@ -311,6 +324,7 @@ export class Editors {
       this.reveal(open.area);
       open.panel.api.setActive();
       this.#focusOpened(open.area, open.panel, preserveFocus);
+      for (const again of this.#openedAgain) again(uri);
       return;
     }
     const api = this.#apis.get(area);

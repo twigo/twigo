@@ -5,24 +5,27 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use twigo_ipc::{
-    BlockReason, Discovered, Environment, ErrorCode, ErrorKind, Execute, Friction, IpcError, Mode,
-    ModeSource, OperationEvent, PlanId, PlanRequest, RequestClass, ShellEnd, ShellEvent, ShellKind,
-    ShellMessage, ShellTarget,
+    BlockReason, Discovered, DraftId, Environment, ErrorCode, ErrorKind, Execute, Friction,
+    IpcError, Mode, ModeSource, Namespaces, OperationEvent, PlanId, PlanRequest, RequestClass,
+    ShellEnd, ShellEvent, ShellKind, ShellMessage, ShellTarget,
 };
 use twigo_kinds::NODES;
 use twigo_kube::client::{Clients, Options};
 use twigo_log::problems;
 use twigo_policy::friction::Risk;
 use twigo_policy::{
-    Actor, Attributes, Audit, Connection, Grants, Metadata, Policy, PolicyFile, Protection,
+    Actor, Attributes, Audit, ClusterDigest, Connection, Grants, Metadata, Policy, PolicyFile,
+    Proposal, Protection,
 };
 
 use super::{
-    Acts, Bus, ContextClients, Finished, OnContext, Planned, Previewed, Progress, Run, RunCx,
+    Acts, Bus, ContextClients, Finished, FromPreview, OnContext, Planned, Previewed, Progress, Run,
+    RunCx,
 };
 use crate::actions::undo::{Asks, Revert, Unchanged, Undos};
 use crate::actions::{Prepared, STRATEGIC_MERGE_PATCH, Target};
 use crate::agents::Agents;
+use crate::drafts::{self, Kept};
 use crate::testing::{Script, TestCore};
 use crate::windows::Pages;
 use crate::{Core, Started, Window, Windows};
@@ -501,13 +504,16 @@ async fn a_plan_stands_on_the_cluster_of_the_preview_or_the_undo_it_was_made_fro
     let elsewhere = Some(Connection::new(7));
     let object = previewed("m");
     let started = kit.bus.start_preview(&window, &object);
-    let mut prepared = Prepared::of(object.clone());
+    let mut prepared = Prepared::of(&object);
     prepared.connection = elsewhere;
-    let preview = kit.bus.keep_preview(&window, started, prepared).unwrap();
+    let preview = kit
+        .bus
+        .keep_preview(&window, preview_of(&object, started), prepared)
+        .unwrap();
     let mut cx = kit.bus.plan(&window);
-    cx.take_preview(preview).unwrap();
+    let (_, from) = cx.take_preview(preview).unwrap();
     let mut planned_from = planned(Risk::Reviewed, &runs);
-    on_context(&mut planned_from).previewed = Some((object, started));
+    on_context(&mut planned_from).previewed = Some(from);
     let from_preview = kit.bus.keep(cx, planned_from).unwrap();
 
     let action = kit.undos.started("kind-a");
@@ -532,7 +538,7 @@ async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window()
     let window = kit.page();
     let object = previewed("m");
     let started = kit.bus.start_preview(&window, &object);
-    let mut prepared = Prepared::of(object);
+    let mut prepared = Prepared::of(&object);
     prepared.writes = vec![Attributes::action(
         "patch",
         "configmaps",
@@ -540,7 +546,10 @@ async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window()
         Some("a"),
         Some("m"),
     )];
-    let preview = kit.bus.keep_preview(&window, started, prepared).unwrap();
+    let preview = kit
+        .bus
+        .keep_preview(&window, preview_of(&object, started), prepared)
+        .unwrap();
     kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
 
     let refused = kit.bus.plan(&window).take_preview(preview).err();
@@ -675,6 +684,77 @@ async fn the_lines_of_what_a_person_confirmed_and_how_it_ended_keep_their_bytes(
     );
 }
 
+#[tokio::test]
+async fn a_draft_s_plan_names_it_in_its_confirmed_line_and_ends_it_only_once_done() {
+    let kit = Kit::new();
+    let window = kit.page();
+    let runs = Runs::default();
+    let cluster = ClusterDigest::of("https://fake.invalid");
+    let steward = kit.bus.steward();
+    let client = steward.make_client("mine").unwrap();
+    steward
+        .give(client, "kind-a", cluster, Namespaces::All, false)
+        .unwrap();
+    let id = DraftId::new([7; 16]);
+    let kept = Kept {
+        client,
+        cluster,
+        ..drafts::kept(0, 7, "m")
+    };
+    assert!(kit.bus.agents.drafted(kept, Some(cluster)));
+    let endings: [fn() -> Result<Finished, IpcError>; 3] = [
+        || Err(IpcError::new(ErrorCode::ServerInvalid, "invalid")),
+        || {
+            Ok(Finished::stopped(
+                "Stopped waiting for config map m".to_owned(),
+            ))
+        },
+        || Ok(Finished::Done("Patched config map m".to_owned())),
+    ];
+    let mut kept_after = Vec::new();
+
+    for (ran, ending) in endings.into_iter().enumerate() {
+        let object = previewed("m");
+        let started = kit.bus.start_preview(&window, &object);
+        let mut planned = planned(Risk::Lasting, &runs);
+        let on = on_context(&mut planned);
+        on.previewed = Some(FromPreview {
+            object,
+            started,
+            proposed: Some(Proposal {
+                client,
+                label: "mine".to_owned(),
+                draft: id,
+                changed: ran == 1,
+            }),
+        });
+        on.run = Run::Sends(Box::new(move |_: RunCx| Box::pin(async move { ending() })));
+        let plan = kit.bus.keep(kit.bus.plan(&window), planned).unwrap();
+        kit.execute(&window, plan.id, None).unwrap();
+        until("the run's end is logged", || {
+            kit.audit()
+                .iter()
+                .filter(|line| line["event"] == "ended")
+                .count()
+                == ran + 1
+        })
+        .await;
+        kept_after.push(kit.bus.agents.draft(id).is_some());
+    }
+
+    assert_eq!(kept_after, [true, true, false]);
+    let confirmed = |changed: bool| {
+        format!(
+            r#"{{"event":"confirmed","context":"kind-a","command":"delete","target":"configmaps/m in a","mode":"read-write","friction":{{"kind":"confirm"}},"proposed":{{"client":"{client}","label":"mine","draft":"{id}","changed":{changed}}}}}"#
+        )
+    };
+    let lines: Vec<String> = audit_bytes(kit.dir.path())
+        .into_iter()
+        .filter(|line| line.starts_with(r#"{"event":"confirmed""#))
+        .collect();
+    assert_eq!(lines, [confirmed(false), confirmed(true), confirmed(false)]);
+}
+
 #[test]
 fn a_run_dropped_before_it_ended_leaves_its_line_failed() {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -720,7 +800,7 @@ async fn a_preview_asked_for_by_a_page_that_reloaded_is_not_kept() {
     window.end();
     let refused = kit
         .bus
-        .keep_preview(&window, started, Prepared::of(object))
+        .keep_preview(&window, preview_of(&object, started), Prepared::of(&object))
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::WindowGone);
 }
@@ -1448,8 +1528,16 @@ fn plan_started(
     runs: &Runs,
 ) -> Result<twigo_ipc::Plan, IpcError> {
     let mut planned = planned(Risk::Reviewed, runs);
-    on_context(&mut planned).previewed = Some((object.clone(), started));
+    on_context(&mut planned).previewed = Some(preview_of(object, started));
     bus.keep(bus.plan(window), planned)
+}
+
+fn preview_of(object: &Previewed, started: u64) -> FromPreview {
+    FromPreview {
+        object: object.clone(),
+        started,
+        proposed: None,
+    }
 }
 
 fn revert() -> Revert {
@@ -1488,7 +1576,7 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
     let started = core.bus.start_preview(&window, &object);
     let kept = core
         .bus
-        .keep_preview(&window, started, Prepared::of(object.clone()))
+        .keep_preview(&window, preview_of(&object, started), Prepared::of(&object))
         .unwrap();
     let waiting_after = plan_started(&core.bus, &window, &object, started, &runs).unwrap();
 
@@ -1505,6 +1593,7 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
                 }),
                 force: false,
                 drop: Vec::new(),
+                draft: None,
             },
         )
         .await;
@@ -1566,6 +1655,7 @@ fn manifest(space: &str, api_version: &str, kind: &str) -> twigo_ipc::ApplyReque
         }),
         force: false,
         drop: Vec::new(),
+        draft: None,
     }
 }
 

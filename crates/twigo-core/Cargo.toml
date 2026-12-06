@@ -39,6 +39,7 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util.workspace = true
 jiff = { workspace = true, features = ["serde"] }
+json-patch.workspace = true
 k8s-openapi.workspace = true
 kube.workspace = true
 notify-debouncer-full.workspace = true

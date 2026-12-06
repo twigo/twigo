@@ -11,13 +11,27 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use crate::{Environment, Level, LevelFilter, Mode, Namespaces, ObjectEvent};
+use crate::{
+    ApplyConflict, ApplyStrategy, DraftId, Environment, Level, LevelFilter, Mode, Namespaces,
+    ObjectEvent,
+};
 
 /// How many rows, events or log entries a read returns when its `limit` is
 /// not given.
 pub const LIMIT: u32 = 100;
 /// The most rows or events a read returns.
 pub const MOST: u32 = 500;
+/// The most characters of a kind or of an object's name that a call names,
+/// as Kubernetes bounds most names, a DNS subdomain
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/util/validation/validation.go#L190-L191)),
+/// and joins the plural and group of a custom resource's kind in such a
+/// name
+/// ([validation.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation/validation.go#L78-L81)).
+pub const NAME: usize = 253;
+/// The most characters of a namespace that a call names, as Kubernetes
+/// bounds a namespace's name, a DNS label
+/// ([generic.go](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/api/validation/generic.go#L66-L69)).
+pub const NAMESPACE: usize = 63;
 /// The most namespaces a `list`, or a table `open_in_twigo` opens, names,
 /// each a request of its own.
 pub const NAMESPACES: usize = 50;
@@ -26,7 +40,7 @@ pub const NAMESPACES: usize = 50;
 pub const CHECKS: usize = 50;
 /// The most fields a `get` asks for, each parsed as JSONPath.
 pub const FIELDS: usize = 50;
-/// The most characters of a field of `get`.
+/// The most characters of a field of `get`, or of `schema`'s `path`.
 pub const FIELD: usize = 512;
 /// How deep the brackets and parentheses of a field of `get` nest at most,
 /// as the JSONPath parser recurses at each. A field also holds at most one
@@ -38,11 +52,24 @@ pub const DEPTH: usize = 8;
 /// costs time for each, the case folding of a large class most, and
 /// `open_in_twigo`'s `text`, a substring in the same dialect.
 pub const FILTER: usize = 128;
+/// The most characters of `logs`' `sinceTime`: an RFC 3339 time with
+/// nanoseconds and an offset has 35.
+pub const TIME: usize = 64;
 /// The most characters of `open_in_twigo`'s label selector, which the
 /// window matches against each row of its table.
 pub const SELECTOR: usize = 512;
 /// The most requirements of `open_in_twigo`'s label selector.
 pub const REQUIREMENTS: usize = 20;
+/// The most operations of a `diff`'s patch.
+pub const OPERATIONS: usize = 100;
+/// The most bytes of a `diff`'s manifest, or of an operation's value, as
+/// JSON.
+pub const VALUE: usize = 256 << 10;
+/// How deep the arrays and objects of a `diff`'s manifest, or of an
+/// operation's value, nest at most: deeper than a Kubernetes object needs,
+/// a CRD's schema among them, and half the 128 that serde_json reads, so
+/// that a value this deep set in an object as deep still reads back.
+pub const NESTING: usize = 64;
 
 /// What every result but `contexts` starts with: the context it read, and
 /// what Twigo knows of it.
@@ -113,17 +140,17 @@ pub struct GrantEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The kind, as kubectl names it: plural, singular, kind or short name
     /// (`deployments`, `deployment`, `Deployment`, `deploy`), with `.group`
     /// where two groups serve the name (`certificates.cert-manager.io`).
+    #[schemars(length(max = NAME))]
     pub kind: String,
-    /// The namespaces to list; none lists every namespace the grant reads:
-    /// the whole cluster under a grant on all namespaces, else each granted
-    /// namespace. Give none for a kind that lives in no namespace.
+    /// None lists every namespace the grant reads, and a kind that lives in
+    /// no namespace.
     #[serde(default)]
-    #[schemars(length(max = NAMESPACES))]
+    #[schemars(length(max = NAMESPACES), inner(length(max = NAMESPACE)))]
     pub namespaces: Vec<String>,
     /// Lists only the objects whose labels match, as kubectl's `-l`:
     /// `app=web,tier!=cache`.
@@ -133,7 +160,7 @@ pub struct ListArgs {
     /// `--field-selector`: `status.phase=Running`.
     #[serde(default)]
     pub field_selector: Option<String>,
-    /// How many rows to return at most: 100 when not given, 500 at most.
+    /// How many rows to return at most: 100 when not given.
     #[serde(default)]
     #[schemars(range(min = 1, max = 500))]
     pub limit: Option<u32>,
@@ -190,13 +217,16 @@ pub struct Truncated {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The kind, as `list` takes it.
+    #[schemars(length(max = NAME))]
     pub kind: String,
-    /// The object's namespace; none for a kind that lives in no namespace.
+    /// None for a kind that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
+    #[schemars(length(max = NAME))]
     pub name: String,
     /// JSONPath expressions (RFC 9535) of the parts to return, such as
     /// `$.spec.template.spec.containers[*].image`, with no comma and
@@ -226,13 +256,16 @@ pub struct GetResult {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DescribeArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The kind, as `list` takes it.
+    #[schemars(length(max = NAME))]
     pub kind: String,
-    /// The object's namespace; none for a kind that lives in no namespace.
+    /// None for a kind that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
+    #[schemars(length(max = NAME))]
     pub name: String,
 }
 
@@ -252,19 +285,21 @@ pub struct DescribeResult {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EventsArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The object's kind, as `list` takes it; none for a namespace's events.
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub kind: Option<String>,
     /// The namespace; none only for an object that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
     /// The object's name, given with `kind`.
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub name: Option<String>,
-    /// How many events to return at most, the newest: 100 when not given,
-    /// 500 at most.
+    /// How many events to return at most, the newest: 100 when not given.
     #[serde(default)]
     #[schemars(range(min = 1, max = 500))]
     pub limit: Option<u32>,
@@ -305,15 +340,18 @@ pub struct Regarding {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LogsArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// A pod, or a Deployment, ReplicaSet, StatefulSet, DaemonSet, Job or
-    /// CronJob, whose newest ten pods are read, as `list` takes the kind.
+    /// CronJob, as `list` takes the kind.
+    #[schemars(length(max = NAME))]
     pub kind: String,
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: String,
+    #[schemars(length(max = NAME))]
     pub name: String,
     /// The container to read in each pod, an init container too; none reads
-    /// every container of each pod, its init containers left out.
+    /// every container but the init ones.
     #[serde(default)]
     pub container: Option<String>,
     /// Reads each container's previous instance, as after a restart.
@@ -324,6 +362,7 @@ pub struct LogsArgs {
     pub since_seconds: Option<u64>,
     /// Only the lines since this time, RFC 3339; not with `sinceSeconds`.
     #[serde(default)]
+    #[schemars(length(max = TIME))]
     pub since_time: Option<String>,
     /// Only warnings and errors, or only errors, as each line's level reads;
     /// every line when not given.
@@ -334,8 +373,7 @@ pub struct LogsArgs {
     #[serde(default)]
     #[schemars(length(max = FILTER))]
     pub filter: Option<String>,
-    /// How many entries to return at most, the newest: 100 when not given,
-    /// 1000 at most.
+    /// How many entries to return at most, the newest: 100 when not given.
     #[serde(default)]
     #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<u32>,
@@ -397,15 +435,17 @@ pub enum LogBound {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SchemaArgs {
-    /// The context to read, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     /// The kind, as `list` takes it.
+    #[schemars(length(max = NAME))]
     pub kind: String,
     /// The field to read, by its names from the kind's root joined by dots,
     /// an array's items and a map's values read past it:
-    /// `spec.template.spec.containers`; none for the root. Each answer lists one node's own fields, so a longer
-    /// path reads a field that holds fields of its own.
+    /// `spec.template.spec.containers`; none for the root. Each answer lists
+    /// one node's own fields; a longer path reads deeper.
     #[serde(default)]
+    #[schemars(length(max = FIELD))]
     pub path: Option<String>,
 }
 
@@ -456,10 +496,8 @@ pub struct SchemaField {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessArgs {
-    /// The context to ask about, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
-    /// What to ask whether the person's credential may do, as
-    /// `kubectl auth can-i` asks it.
     #[schemars(length(max = CHECKS))]
     pub checks: Vec<AccessCheck>,
 }
@@ -471,10 +509,10 @@ pub struct AccessCheck {
     /// As RBAC names it: `get`, `list`, `watch`, `create`, `update`,
     /// `patch`, `delete`.
     pub verb: String,
-    /// The kind, as `list` takes it. For `releases.helm.sh`, asked with
-    /// `get` or `list` and no name, the answer is whether the person may
-    /// list and get the Secrets of the namespace, which reading Helm releases
-    /// needs.
+    /// The kind, as `list` takes it. For `releases.helm.sh` with `get` or
+    /// `list` and no name, it answers whether the person may list and get
+    /// the namespace's Secrets, which Helm releases are read from.
+    #[schemars(length(max = NAME))]
     pub kind: String,
     /// A subresource, such as `log`, `exec` or `scale`.
     #[serde(default)]
@@ -482,9 +520,11 @@ pub struct AccessCheck {
     /// The namespace; none asks about every namespace, or a kind that lives
     /// in none.
     #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
     /// One object by name, for rules that name the objects they allow.
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub name: Option<String>,
 }
 
@@ -518,23 +558,27 @@ pub enum Answer {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenArgs {
-    /// The context, by its name in `contexts`.
+    /// A name from `contexts`.
     pub context: String,
     pub view: OpenView,
     /// The kind, as `list` takes it; `releases.helm.sh` opens a Helm release,
     /// or the releases' table.
-    pub kind: String,
-    /// The object's namespace; none for a kind that lives in no namespace.
     #[serde(default)]
+    #[schemars(length(max = NAME))]
+    pub kind: Option<String>,
+    /// None for a kind that lives in no namespace.
+    #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
     pub namespace: Option<String>,
     #[serde(default)]
+    #[schemars(length(max = NAME))]
     pub name: Option<String>,
     /// A Helm release's revision; its latest when not given.
     #[serde(default)]
     pub revision: Option<u32>,
     /// A table's namespaces; every namespace when not given.
     #[serde(default)]
-    #[schemars(length(max = NAMESPACES))]
+    #[schemars(length(max = NAMESPACES), inner(length(max = NAMESPACE)))]
     pub namespaces: BTreeSet<String>,
     /// A table's rows that hold this text, in any case; a substring, never a
     /// regex between slashes.
@@ -549,6 +593,9 @@ pub struct OpenArgs {
     /// A table's rows that are healthy, that warn or that fail.
     #[serde(default)]
     pub health: Option<Health>,
+    /// The draft's id, as `diff` answered it.
+    #[serde(default)]
+    pub draft: Option<DraftId>,
 }
 
 /// What Twigo's window shows.
@@ -562,6 +609,8 @@ pub enum OpenView {
     List,
     /// The logs of a pod, or of a workload's pods: `namespace` and `name`.
     Logs,
+    /// A draft `diff` kept: `draft`.
+    Draft,
 }
 
 /// Which rows of a table are kept.
@@ -580,4 +629,135 @@ pub struct OpenResult {
     pub opened: bool,
     /// What happened, in words.
     pub message: String,
+}
+
+/// The arguments of `diff`.
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffArgs {
+    /// A name from `contexts`.
+    pub context: String,
+    pub action: DiffAction,
+    /// The whole object, with its namespace.
+    #[serde(default)]
+    pub manifest: Option<Map<String, Value>>,
+    /// As `list` takes it.
+    #[serde(default)]
+    #[schemars(length(max = NAME))]
+    pub kind: Option<String>,
+    /// None for a kind that lives in no namespace.
+    #[serde(default)]
+    #[schemars(length(max = NAMESPACE))]
+    pub namespace: Option<String>,
+    #[serde(default)]
+    #[schemars(length(max = NAME))]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[schemars(length(max = OPERATIONS))]
+    pub patch: Vec<PatchOperation>,
+}
+
+/// Whether a `diff` makes an object or changes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffAction {
+    Create,
+    Update,
+}
+
+/// One JSON Patch operation (RFC 6902).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchOperation {
+    pub op: PatchOp,
+    #[schemars(length(max = FIELD))]
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = FIELD))]
+    pub from: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<Value>,
+}
+
+/// A value that is there, `null` too, as `Some`: an operation may add or
+/// test a `null`.
+fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PatchOp {
+    Add,
+    Remove,
+    Replace,
+    Move,
+    Copy,
+    Test,
+}
+
+/// What a `diff` found, which changed nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffResult {
+    pub header: Header,
+    pub outcome: DiffOutcome,
+}
+
+/// What the server's dry run of a change answered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DiffOutcome {
+    /// The server would take it: kept as `draft` for the person to see and
+    /// apply in Twigo.
+    Changed {
+        action: DiffAction,
+        /// JSON Patch operations from the object as it is, `{}` for one that
+        /// does not exist, to the object as the server would make it, both as
+        /// `get` shows them: the server's defaults among them.
+        changes: Vec<PatchOperation>,
+        /// What Twigo leaves out of a change: `status`, the server's
+        /// metadata.
+        ignored: Vec<String>,
+        strategy: ApplyStrategy,
+        /// How many warnings the server sent, which the person reads in
+        /// Twigo.
+        warnings: u32,
+        draft: DraftId,
+    },
+    /// Other field managers own fields it sets: kept as `draft`, as only the
+    /// person takes those fields or gives up the change to them. A path
+    /// that reaches a field `get` masks ends there.
+    Conflicts {
+        conflicts: Vec<ApplyConflict>,
+        draft: DraftId,
+    },
+    /// It changes nothing, and nothing is kept.
+    Unchanged { ignored: Vec<String> },
+    /// The server refused fields of it, and nothing is kept.
+    Invalid { causes: Vec<InvalidField> },
+    /// It changes fields that cannot change once set, and nothing is kept;
+    /// a path that reaches a field `get` masks ends there.
+    Immutable { paths: Vec<String> },
+}
+
+/// A field the server refused.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InvalidField {
+    /// As the server names it, `spec.template.spec.containers[0].imagePullPolicy`,
+    /// ending at a field `get` masks that it reaches.
+    pub path: String,
+    /// Why, as the server's cause type names it: `FieldValueInvalid`,
+    /// `FieldValueRequired`, `FieldValueNotSupported`…
+    #[serde(rename = "type")]
+    pub cause: String,
 }

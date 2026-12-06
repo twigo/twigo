@@ -2,8 +2,8 @@
 //! an agent that asked to read a context it has no grant on, which a page
 //! offers to grant, and the end of that ask, which the core alone says, each
 //! change of the clients and their grants, their last uses among them, so
-//! that a page's list of them reads them again, and what an agent opens in
-//! Twigo's window.
+//! that a page's list of them reads them again, what an agent opens in
+//! Twigo's window, and each draft an agent's `diff` keeps and its end.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -12,12 +12,13 @@ use std::time::Duration;
 use jiff::Timestamp;
 use tokio::sync::watch;
 use tokio::time::Instant;
-use twigo_ipc::{AgentEvent, Opening, Space};
+use twigo_ipc::{AgentEvent, DraftId, Opening, Space};
 use twigo_kube::client::ProxyEnv;
 use twigo_policy::{ClientId, ClusterDigest, Policy};
 
 use crate::catalog::Contexts;
 use crate::connections::Connections;
+use crate::drafts::{Drafts, Kept};
 use crate::windows::{Followers, Unfollow, WindowId};
 
 /// How long the pages hear no second ask of one client for one context.
@@ -37,6 +38,7 @@ struct State {
     followers: Followers<AgentEvent>,
     /// Each client's last ask of a context, for ten minutes.
     asks: HashMap<(ClientId, String), Ask>,
+    drafts: Drafts,
 }
 
 struct Ask {
@@ -64,13 +66,24 @@ impl State {
         });
     }
 
-    /// The contexts of the asks that still wait for the person.
+    /// Ends the drafts `ends` says end: every page puts each away.
+    fn end_drafts(&mut self, ends: impl Fn(&Kept) -> bool) {
+        for id in self.drafts.end_where(ends) {
+            self.followers.tell_all(&AgentEvent::DraftEnded { id });
+        }
+    }
+
+    /// The contexts of the asks that still wait for the person, and of the
+    /// drafts.
     fn asked_for(&self) -> BTreeSet<String> {
-        self.asks
-            .iter()
-            .filter(|(_, ask)| ask.waits)
-            .map(|((_, context), _)| context.clone())
-            .collect()
+        let mut contexts = self.drafts.contexts();
+        contexts.extend(
+            self.asks
+                .iter()
+                .filter(|(_, ask)| ask.waits)
+                .map(|((_, context), _)| context.clone()),
+        );
+        contexts
     }
 
     /// The asks that still wait for the person, oldest first, each as the
@@ -107,8 +120,10 @@ impl Agents {
     /// grant's last use included, that `grants` ticks at, and each change of
     /// the contexts, which can move a granted context to another cluster or
     /// back, for as long as the policy and the catalog live; and after each,
-    /// ends the asks that a grant answers again, by the cluster each context
-    /// reaches now, which `connections` and `env` say without connecting.
+    /// ends the asks that a grant answers again and the drafts of a context
+    /// that reaches another cluster, or that the catalog no longer lists, by
+    /// the cluster each context reaches now, which `connections` and `env`
+    /// say without connecting.
     pub(crate) async fn follow_changes(
         &self,
         mut grants: watch::Receiver<u64>,
@@ -131,7 +146,12 @@ impl Agents {
                 .iter()
                 .filter_map(|context| listed.as_ref()?.find(context));
             let env = env.borrow().clone();
-            let reached = connections.reached(named, env.as_ref()).await;
+            let mut reached = connections.reached(named, env.as_ref()).await;
+            if listed.is_some() {
+                for context in asked {
+                    reached.entry(context).or_insert(None);
+                }
+            }
             self.answered(&reached);
         }
     }
@@ -139,6 +159,8 @@ impl Agents {
     /// Ends each ask that still waits whose client's grant on its context was
     /// given on the cluster `reached` says the context reaches: every page
     /// puts it away, as at a grant, and no page that follows later hears it.
+    /// Ends each draft of a context that `reached` says reaches another
+    /// cluster than the draft's, or none.
     pub(crate) fn answered(&self, reached: &HashMap<String, Option<ClusterDigest>>) {
         let mut state = self.state();
         state.expire(Instant::now());
@@ -164,11 +186,17 @@ impl Agents {
         for (client, context) in ended {
             state.end(client, &context);
         }
+        state.end_drafts(|kept| {
+            reached
+                .get(&kept.draft.context)
+                .is_some_and(|&reached| reached != Some(kept.cluster))
+        });
     }
 
     /// `send` gets what `window` hears of the agents from now on, the asks
-    /// that still wait for the person first, until it says the page is gone
-    /// or the page drops what this returns; none for a page that ended.
+    /// that still wait for the person and the drafts kept first, oldest
+    /// first, until it says the page is gone or the page drops what this
+    /// returns; none for a page that ended.
     pub(crate) fn follow(
         self: &Arc<Self>,
         window: &WindowId,
@@ -180,8 +208,10 @@ impl Agents {
         }
         let turn = state.followers.insert(window, Box::new(send));
         state.expire(Instant::now());
-        for ask in state.waiting() {
-            if !state.followers.tell(window, ask) {
+        let mut told = state.waiting();
+        told.extend(state.drafts.told());
+        for event in told {
+            if !state.followers.tell(window, event) {
                 break;
             }
         }
@@ -268,8 +298,54 @@ impl Agents {
         state.end(client, context);
     }
 
-    /// Ends every ask of `client`, which the person forgot: every page puts
-    /// each away.
+    /// Keeps `kept` for the person and tells every page, ending first its
+    /// client's draft of the same object and its oldest past the most it
+    /// keeps; nothing where its context `reaches` another cluster now, or
+    /// none, or where the grants, read under the lock that a forget's or a
+    /// withdrawal's end of a draft takes, hold no grant of its client on its
+    /// context given on its cluster. Whether it was kept.
+    pub(crate) fn drafted(&self, kept: Kept, reaches: Option<ClusterDigest>) -> bool {
+        if reaches != Some(kept.cluster) {
+            return false;
+        }
+        let mut state = self.state();
+        let Ok(Some(held)) = self.policy.client(kept.client) else {
+            return false;
+        };
+        let holds = held
+            .contexts()
+            .get(&kept.draft.context)
+            .is_some_and(|grant| grant.cluster() == kept.cluster);
+        if !holds {
+            return false;
+        }
+        let draft = kept.draft.clone();
+        for id in state.drafts.keep(kept) {
+            state.followers.tell_all(&AgentEvent::DraftEnded { id });
+        }
+        state.followers.tell_all(&AgentEvent::Drafted { draft });
+        true
+    }
+
+    /// The draft `id`, while it is kept.
+    pub(crate) fn draft(&self, id: DraftId) -> Option<Arc<Kept>> {
+        self.state().drafts.get(id).cloned()
+    }
+
+    /// Ends the draft `id`: every page puts it away.
+    pub(crate) fn end_draft(&self, id: DraftId) {
+        self.state().end_drafts(|kept| kept.draft.id == id);
+    }
+
+    /// Ends the drafts of `client` on `context`, whose grant there the
+    /// person withdrew: every page puts each away.
+    pub(crate) fn withdrawn(&self, client: ClientId, context: &str) {
+        self.state()
+            .end_drafts(|kept| kept.client == client && kept.draft.context == context);
+    }
+
+    /// Ends every ask and every draft of `client`, which the person forgot:
+    /// every page puts each away.
     pub(crate) fn forgot(&self, client: ClientId) {
         let mut state = self.state();
         state.expire(Instant::now());
@@ -284,6 +360,7 @@ impl Agents {
         for context in ended {
             state.end(client, &context);
         }
+        state.end_drafts(|kept| kept.client == client);
     }
 
     /// Tells the page of `first`, else one other page, to open `opening` in

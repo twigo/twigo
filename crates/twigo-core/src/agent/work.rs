@@ -4,6 +4,7 @@
 //! agents' calls share.
 
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::Semaphore;
@@ -80,10 +81,44 @@ impl Work {
         .await
     }
 
+    /// What `job` returns, run as `client`'s job, with the masks it counted
+    /// in what it answers.
+    pub(crate) async fn masked<T: Send + 'static>(
+        &self,
+        client: ClientId,
+        job: impl FnOnce(&mut Masked) -> T + Send + 'static,
+    ) -> (T, usize) {
+        self.run(client, move || {
+            let mut masked = Masked(0);
+            let done = job(&mut masked);
+            (done, masked.0)
+        })
+        .await
+    }
+
     /// Runs `before` with its client at the start of each job from now on,
     /// on the job's thread.
     #[cfg(feature = "test-util")]
     pub(crate) fn before(&self, before: Before) {
         *self.before.lock().unwrap_or_else(|held| held.into_inner()) = Some(before);
+    }
+}
+
+/// The masks a client's job counts in what it answers. Only
+/// [`Work::masked`] makes one, as it runs the job, so what takes one runs as
+/// a client's job.
+pub(crate) struct Masked(usize);
+
+impl Deref for Masked {
+    type Target = usize;
+
+    fn deref(&self) -> &usize {
+        &self.0
+    }
+}
+
+impl DerefMut for Masked {
+    fn deref_mut(&mut self) -> &mut usize {
+        &mut self.0
     }
 }

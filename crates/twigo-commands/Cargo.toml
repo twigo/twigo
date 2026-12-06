@@ -28,3 +28,4 @@ twigo-core = { workspace = true, features = ["test-util"] }
 twigo-keyboard = { workspace = true, features = ["test-util"] }
 twigo-log = { workspace = true, features = ["test-util"] }
 twigo-panic = { workspace = true, features = ["inject"] }
+twigo-policy = { workspace = true, features = ["test-util"] }

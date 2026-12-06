@@ -28,9 +28,10 @@ use twigo_core::testing::{self, audited, typed};
 use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
-    DescribeArgs, DescribeResult, EventsArgs, EventsResult, FIELDS, FILTER, GetArgs, GetResult,
-    ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAMESPACES, OpenArgs, OpenResult,
-    OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
+    DescribeArgs, DescribeResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs,
+    GetResult, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAME, NAMESPACE, NAMESPACES,
+    OpenArgs, OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult,
+    TIME, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -537,7 +538,7 @@ fn open_pod() -> OpenArgs {
     OpenArgs {
         context: "kind-a".to_owned(),
         view: OpenView::Object,
-        kind: "pods".to_owned(),
+        kind: Some("pods".to_owned()),
         namespace: Some("a".to_owned()),
         name: Some("p".to_owned()),
         revision: None,
@@ -545,6 +546,7 @@ fn open_pod() -> OpenArgs {
         text: None,
         label_selector: None,
         health: None,
+        draft: None,
     }
 }
 
@@ -800,7 +802,7 @@ async fn a_read_answers_only_what_the_grant_of_this_client_on_this_context_and_c
     }
     let nodes_in_a = OpenArgs {
         view: OpenView::List,
-        kind: "nodes".to_owned(),
+        kind: Some("nodes".to_owned()),
         namespace: None,
         name: None,
         namespaces: ["a".to_owned()].into(),
@@ -1687,6 +1689,53 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     let namespace = agent.events(events(None, Some("a"), None)).await;
     let schema = agent.schema(schema("deployments")).await;
     answers.push(serde_json::to_string(&(namespace, schema)).unwrap());
+    cluster.fake.put(
+        "apiregistration.k8s.io",
+        "apiservices",
+        None,
+        json!({
+            "apiVersion": "apiregistration.k8s.io/v1",
+            "kind": "APIService",
+            "metadata": {"name": "v1alpha1.kwok.x-k8s.io"},
+            "spec": {"group": "kwok.x-k8s.io", "version": "v1alpha1", "groupPriorityMinimum": 1000, "versionPriority": 15},
+        }),
+    );
+    cluster.fake.put(
+        "kwok.x-k8s.io",
+        "stages",
+        None,
+        json!({
+            "apiVersion": "kwok.x-k8s.io/v1alpha1",
+            "kind": "Stage",
+            "metadata": {"name": "db", "uid": "db-stage-uid", "annotations": {"kapp.k14s.io/original": copy.to_string()}},
+            "spec": {
+                "resourceRef": {"apiGroup": "v1", "kind": "Pod"},
+                "values": {"password": CANARY},
+                "headers": [{"name": "Accept"}, {"name": "Authorization", "value": CANARY}],
+            },
+        }),
+    );
+    let stage = |patch: Value| testing::update("kind-a", "stages", None, "db", patch);
+    let changed = agent
+        .diff(stage(
+            json!([{"op": "add", "path": "/metadata/labels", "value": {"tier": "db"}}]),
+        ))
+        .await;
+    let copied = agent
+        .diff(stage(
+            json!([{"op": "copy", "from": "/spec/values/password", "path": "/metadata/labels"}]),
+        ))
+        .await;
+    let shifted = agent
+        .diff(stage(json!([
+            {"op": "add", "path": "/spec/headers/0", "value": {"name": "X-First", "value": "1"}},
+            {"op": "replace", "path": "/spec/headers/2/name", "value": "X-Visible"},
+        ])))
+        .await;
+    assert_eq!(changed.as_ref().unwrap()["outcome"]["type"], "changed");
+    assert_eq!(copied.as_ref().unwrap_err().code, ErrorCode::DraftMasked);
+    assert_eq!(shifted.as_ref().unwrap_err().code, ErrorCode::DraftMasked);
+    answers.push(serde_json::to_string(&(changed, copied, shifted)).unwrap());
     let audit = std::fs::read_to_string(data.path().join("audit.jsonl")).unwrap();
 
     tracing::trace!(planted = CANARY, "the canary's own line");
@@ -2825,6 +2874,60 @@ async fn a_list_names_and_an_access_asks_at_most_their_bound_and_past_it_sends_n
 }
 
 #[tokio::test]
+async fn a_kind_a_namespace_or_a_name_past_its_bound_answers_an_invalid_argument_and_sends_nothing()
+{
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.pod("a", "p");
+    let agent = agent(&core, mine, 1);
+    let (kind, namespace, name) = (
+        "k".repeat(NAME + 1),
+        "n".repeat(NAMESPACE + 1),
+        "p".repeat(NAME + 1),
+    );
+    cluster.sent();
+
+    for args in [
+        get(&kind, Some("a"), "p", &[]),
+        get("pods", Some(&namespace), "p", &[]),
+        get("pods", Some("a"), &name, &[]),
+    ] {
+        let refused = agent.get(args).await.unwrap_err();
+
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+        assert!(refused.message.chars().count() <= NAMESPACE, "{refused:?}");
+        assert_eq!(cluster.sent(), Vec::<String>::new());
+    }
+    let table = OpenArgs {
+        view: OpenView::List,
+        namespace: None,
+        name: None,
+        namespaces: [namespace.clone()].into(),
+        ..open_pod()
+    };
+    let refused = agent.open(table).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+    assert!(refused.message.chars().count() <= NAMESPACE, "{refused:?}");
+    assert_eq!(cluster.sent(), Vec::<String>::new());
+    for args in [
+        get(&kind[..NAME], Some("a"), "p", &[]),
+        get("pods", Some(&namespace[..NAMESPACE]), "p", &[]),
+        get("pods", Some("a"), &name[..NAME], &[]),
+    ] {
+        let answered = agent.get(args).await.unwrap_err();
+
+        assert_ne!(answered.code, ErrorCode::McpInvalidArgument, "{answered:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_sends_nothing() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
@@ -2869,6 +2972,14 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
     };
     let requirements = |count: usize| vec!["!x"; count].join(",");
     let long = |length: usize| format!("app in ({})", "a,".repeat((length - 9) / 2));
+    let since = |time: String| LogsArgs {
+        since_time: Some(time),
+        ..logs("pods", "p", None)
+    };
+    let at = |path: String| SchemaArgs {
+        path: Some(path),
+        ..schema("deployments")
+    };
     cluster.sent();
 
     let answers = [
@@ -2888,13 +2999,35 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
             .open(labelled(requirements(REQUIREMENTS + 1)))
             .await
             .err(),
+        agent
+            .logs(since(format!(
+                "2026-12-04T10:00:00Z[x={}]",
+                "a".repeat(TIME)
+            )))
+            .await
+            .err(),
+        agent.schema(at("x".repeat(FIELD + 1))).await.err(),
     ];
     let codes: Vec<Option<ErrorCode>> = answers
         .iter()
         .map(|answer| answer.as_ref().map(|error| error.code))
         .collect();
-    assert_eq!(codes, [Some(ErrorCode::McpInvalidArgument); 7]);
+    assert_eq!(codes, [Some(ErrorCode::McpInvalidArgument); 9]);
     assert_eq!(cluster.sent(), Vec::<String>::new());
+    for (answer, most) in answers[7..].iter().zip([TIME, FIELD]) {
+        let said = &answer.as_ref().unwrap().message;
+        assert!(said.chars().count() <= most, "{said}");
+    }
+    for (refused, most) in [
+        (agent.logs(since("x".repeat(TIME))).await.unwrap_err(), TIME),
+        (
+            agent.schema(at("x".repeat(FIELD))).await.unwrap_err(),
+            FIELD,
+        ),
+    ] {
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+        assert!(refused.message.chars().count() <= most, "{refused:?}");
+    }
 
     agent
         .get(get("pods", Some("a"), "p", &kinds(FIELDS)))
@@ -3635,6 +3768,68 @@ async fn a_call_decodes_each_page_it_reads_as_its_client_s_job_before_it_reads_o
         revisions,
         [0, 0, 1, 1],
         "the fields, the release's revisions, the newest, then the answer"
+    );
+}
+
+#[tokio::test]
+async fn a_diff_makes_what_it_reads_into_its_answer_as_its_client_s_jobs() {
+    let cluster = Cluster::new();
+    let data = tempfile::tempdir().unwrap();
+    let (core, _windows) = cluster.core(data.path()).await;
+    let steward = steward(&core);
+    let digest = testing::digest(&core, "kind-a").await;
+    let mine = steward.make_client("mine").unwrap();
+    steward
+        .give(mine, "kind-a", digest, Namespaces::All, false)
+        .unwrap();
+    cluster.deployment();
+    let sent_by_job = Arc::new(Mutex::new(Vec::new()));
+    core.before_agent_work({
+        let (sent_by_job, fake) = (Arc::clone(&sent_by_job), cluster.fake.clone());
+        move |_| {
+            let path = "/apis/apps/v1/namespaces/a/deployments/web";
+            let state = fake.state();
+            let sent = state.requests.iter().map(|(_, sent)| sent);
+            let reads = sent.clone().filter(|sent| *sent == path).count();
+            let dry_runs = sent.filter(|sent| sent.starts_with("PATCH ")).count();
+            sent_by_job.lock().unwrap().push((reads, dry_runs));
+        }
+    });
+    let agent = agent(&core, mine, 1);
+    let replicas = |count: u32| {
+        let patch = json!([{"op": "replace", "path": "/spec/replicas", "value": count}]);
+        testing::update("kind-a", "deployments", Some("a"), "web", patch)
+    };
+
+    let changed = agent.diff(replicas(3)).await.unwrap();
+
+    assert_eq!(changed["outcome"]["type"], "changed");
+    assert_eq!(
+        std::mem::take(&mut *sent_by_job.lock().unwrap()),
+        [(1, 0), (1, 0), (1, 0), (1, 0), (1, 1), (1, 1), (1, 1)],
+        "the patch and both views of the object read, the schema's kind, the build, the \
+         request, the decode of the dry run's answer, both sides of it, then the diff"
+    );
+    cluster.refuse_writes(json!({
+        "kind": "Status",
+        "apiVersion": "v1",
+        "status": "Failure",
+        "message": "Deployment.apps \"web\" is invalid",
+        "reason": "Invalid",
+        "details": {"causes": [{"reason": "FieldValueInvalid", "message": "Invalid value", "field": "spec.replicas"}]},
+        "code": 422,
+    }));
+    cluster.sent();
+
+    let invalid = agent.diff(replicas(4)).await.unwrap();
+
+    assert_eq!(invalid["outcome"]["type"], "invalid");
+    assert_eq!(
+        *sent_by_job.lock().unwrap(),
+        [(1, 0), (1, 0), (1, 0), (1, 0), (1, 1), (1, 1), (1, 1)],
+        "the patch and both views of the object read, the schema's kind, the build, the \
+         request, the decode of the dry run's refusal, its scrubbed message and its causes, \
+         then the fields it names"
     );
 }
 

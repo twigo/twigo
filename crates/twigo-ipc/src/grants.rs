@@ -2,14 +2,15 @@
 //! 6.6): what the window lists and changes, the snippets that connect an
 //! agent to Twigo, and what a page hears of the agents.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::mcp::Health;
-use crate::{Gvr, Space};
+use crate::mcp::{DiffAction, Health};
+use crate::{Gvr, OpenedEdit, Space};
 
 /// The namespaces a grant reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
@@ -146,6 +147,80 @@ pub enum AgentEvent {
         opening: Opening,
         label: String,
     },
+    /// An agent's `diff` kept `draft` for the person, in place of the draft
+    /// it kept before of the same object, which ended first.
+    Drafted { draft: Draft },
+    /// The draft `id` ended: the person applied or dismissed it, its client
+    /// made another of the same object or more than it keeps, or the client
+    /// was forgotten, its grant on the context withdrawn, the context reaches
+    /// another cluster than the draft was made on, or the kubeconfig no
+    /// longer names the context.
+    DraftEnded { id: DraftId },
+}
+
+/// A change an agent proposed with `diff`, which the server's dry run took
+/// and Twigo keeps in memory for the person to see and apply as their own
+/// edit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Draft {
+    pub id: DraftId,
+    /// What the person named the client.
+    pub label: String,
+    pub context: String,
+    pub action: DiffAction,
+    pub gvr: Gvr,
+    /// None for a kind that lives in no namespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub namespace: Option<String>,
+    pub name: String,
+    /// When the agent made it, in milliseconds since the epoch.
+    pub at: i64,
+}
+
+/// A draft, by 128 random bits as 32 lowercase hexadecimal digits, which
+/// names nothing else.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, TS)]
+#[ts(type = "string")]
+pub struct DraftId([u8; 16]);
+
+impl DraftId {
+    /// The draft of these random bits.
+    pub fn new(bits: [u8; 16]) -> Self {
+        Self(bits)
+    }
+}
+
+crate::hex_text!(DraftId);
+
+impl JsonSchema for DraftId {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "DraftId".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({"type": "string"})
+    }
+}
+
+/// What `draft_open` opens of a draft for the page that asked: the edit
+/// the person applies as their own, of the object as the agent read it, or
+/// none for a new object.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftOpened {
+    pub space: String,
+    pub opened: Option<OpenedEdit>,
+    /// The object as the agent's change leaves it.
+    #[ts(type = "unknown")]
+    pub edited: serde_json::Value,
+    /// What the person named the agent's client.
+    pub label: String,
 }
 
 /// What an agent opens in Twigo's window: the kind of editor and its fields,
@@ -184,6 +259,8 @@ pub enum Opening {
     },
     /// The Helm releases, as a table.
     HelmList(ListFilters),
+    /// A draft an agent's `diff` kept, which the page opens by `draft_open`.
+    Draft { id: DraftId },
 }
 
 /// What a table shows.

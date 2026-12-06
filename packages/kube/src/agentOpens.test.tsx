@@ -88,6 +88,30 @@ test("an agent's open of a pod in the space whose list has the keys leaves the l
   await keysStayIn(workbench, grid);
 });
 
+test("an agent's open of a draft adds its tab and leaves the list in front with the keys, and nothing is previewed until the person comes to it", async () => {
+  const { workbench, fake, grid, open } = await keysInPods();
+  const id = "0123456789abcdef0123456789abcdef";
+  fake.reply("draft_open", {
+    space: "prod-eu",
+    opened: null,
+    edited: {
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { name: "settings", namespace: "default" },
+    },
+    label: "Claude Code",
+  });
+  fake.reply("schema_get", "{}");
+  await open("prod-eu", { kind: "draft", id });
+  expect(tabsIn("editor")).toEqual([
+    "twigo://prod-eu/list/v1/pods",
+    `twigo://prod-eu/draft/${id}`,
+  ]);
+  await keysStayIn(workbench, grid);
+  expect(fake.requests("draft_open")).toEqual([id]);
+  expect(fake.requests("apply_preview")).toEqual([]);
+});
+
 async function noKeyRuns(workbench: Workbench) {
   expect(document.activeElement).toBe(document.body);
   const execute = vi.spyOn(workbench.commands, "execute");

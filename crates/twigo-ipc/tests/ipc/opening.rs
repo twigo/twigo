@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use twigo_ipc::Opening;
 
-const OPENED: [&str; 5] = ["object", "list", "logs", "helm", "helm-list"];
+const OPENED: [&str; 6] = ["object", "list", "logs", "helm", "helm-list", "draft"];
 
 #[test]
 fn an_opening_is_the_kind_and_the_fields_of_the_shared_cases() {

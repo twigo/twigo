@@ -1,7 +1,7 @@
 //! The tools of the MCP server, one list for every connection and for the
 //! `twigo mcp` that answers while Twigo is not running: each is a read of the
-//! core's `Agent`, with the input and output schemas of the types of
-//! `twigo_ipc::mcp`.
+//! core's `Agent`, or `diff`'s dry run, with the input and output schemas of
+//! the types of `twigo_ipc::mcp`.
 
 use std::sync::LazyLock;
 
@@ -16,9 +16,9 @@ use serde_json::Value;
 use twigo_core::Agent;
 use twigo_ipc::IpcError;
 use twigo_ipc::mcp::{
-    AccessArgs, AccessResult, ContextsArgs, ContextsResult, DescribeArgs, DescribeResult,
-    EventsArgs, EventsResult, GetArgs, GetResult, ListArgs, ListResult, LogsArgs, LogsResult,
-    OpenArgs, OpenResult, SchemaArgs, SchemaResult,
+    AccessArgs, AccessResult, ContextsArgs, ContextsResult, DescribeArgs, DescribeResult, DiffArgs,
+    DiffResult, EventsArgs, EventsResult, GetArgs, GetResult, ListArgs, ListResult, LogsArgs,
+    LogsResult, OpenArgs, OpenResult, SchemaArgs, SchemaResult,
 };
 
 use crate::slim;
@@ -116,11 +116,8 @@ pub(crate) fn all() -> &'static [Entry] {
                 "schema",
                 "Gives one node of a kind's schema from the cluster's own OpenAPI: its type, its \
                  description and its own `fields`, each with its type, description, whether it is \
-                 `required` and whether it is `nested`. Without `path` it is the kind's root; walk \
-                 down a kind by `path`, the field names from the root joined by dots, as \
-                 `spec.template.spec.containers`, where a field of an array's items or of a map's \
-                 values follows the array's or the map's own name. Use it to learn what a field \
-                 of an object means. It does not take `releases.helm.sh`.",
+                 `required` and whether it is `nested`, which `path` walks down. Use it to learn \
+                 what a field of an object means. It does not take `releases.helm.sh`.",
                 true,
                 |agent, args| Box::pin(agent.schema(args)),
             ),
@@ -133,13 +130,21 @@ pub(crate) fn all() -> &'static [Entry] {
                 true,
                 |agent, args| Box::pin(agent.access(args)),
             ),
+            entry::<DiffArgs, DiffResult>(
+                "diff",
+                "Dry-runs a change with the person's credential and changes nothing: Twigo keeps \
+                 a draft, which the person alone applies. `create` takes `manifest`; `update` \
+                 takes `kind`, `name`, `namespace` and `patch`, JSON Patch on the object as `get` \
+                 shows it, never at a masked value. It answers the server's changes, its \
+                 conflicts with other field managers, or the fields it refuses.",
+                true,
+                |agent, args| Box::pin(agent.diff(args)),
+            ),
             entry::<OpenArgs, OpenResult>(
                 "open_in_twigo",
-                "Opens something in Twigo's window for the person, in the context's space: one \
-                 object, a kind's table with its filters, or the logs of a pod or workload, as \
-                 `view` says, the kind as `list` takes it; `releases.helm.sh` opens one Helm \
-                 release or the releases' table. It opens only what this agent may read, and \
-                 tells whether a Twigo window was open to show it.",
+                "Opens what `view` says in Twigo's window for the person, in the context's \
+                 space. It opens only what this agent may read, and tells whether a Twigo window \
+                 was open to show it.",
                 true,
                 |agent, args| Box::pin(agent.open(args)),
             ),
@@ -163,12 +168,18 @@ pub(crate) fn config() -> ServerConfig {
 
 /// The tool a call names, or the protocol error of a name nobody serves: both
 /// specifications that Twigo speaks make an unknown tool a protocol error,
-/// `-32602`, and an input that fits no schema a tool execution error.
+/// `-32602`, and an input that fits no schema a tool execution error. The
+/// error does not repeat the name, which an agent may send of any length.
 pub(crate) fn named(name: &str) -> Result<&'static Entry, McpError> {
     all()
         .iter()
         .find(|entry| entry.tool.name == name)
-        .ok_or_else(|| McpError::invalid_params(format!("unknown tool {name}"), None))
+        .ok_or_else(|| {
+            McpError::invalid_params(
+                "Twigo serves no tool of that name: `tools/list` lists the ones it serves",
+                None,
+            )
+        })
 }
 
 pub(crate) fn listed() -> Vec<Tool> {
@@ -213,6 +224,11 @@ where
     }
 }
 
+/// The most characters of the reason an agent reads for arguments that fit
+/// no schema: serde's words quote whole a string given for another type, and
+/// an unknown field's or variant's name.
+const REASON: usize = 256;
+
 fn read<A: DeserializeOwned>(arguments: &JsonObject) -> Result<A, String> {
-    A::deserialize(arguments).map_err(|error| error.to_string())
+    A::deserialize(arguments).map_err(|error| error.to_string().chars().take(REASON).collect())
 }

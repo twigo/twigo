@@ -64,8 +64,8 @@ impl Core {
         Ok(made.to_string())
     }
 
-    /// Forgets the MCP client `client`, its grants and its asks at once,
-    /// whatever the save of the grants' file does.
+    /// Forgets the MCP client `client`, its grants, its asks and its drafts
+    /// at once, whatever the save of the grants' file does.
     pub fn mcp_client_forget(&self, client: &str) -> Result<(), IpcError> {
         let client = client_id(client)?;
         let forgotten = self.bus.steward().forget_client(client);
@@ -74,10 +74,11 @@ impl Core {
     }
 
     /// Withdraws an MCP client's grant on a context at once, whatever the
-    /// save of the grants' file does.
+    /// save of the grants' file does, and ends its drafts there.
     pub fn mcp_grant_withdraw(&self, request: McpClientContext) -> Result<(), IpcError> {
         let client = client_id(&request.client)?;
         let withdrawn = self.bus.steward().withdraw(client, &request.context);
+        self.agents.withdrawn(client, &request.context);
         withdrawn.map_err(|error| refused(&error))
     }
 

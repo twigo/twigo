@@ -4,12 +4,12 @@
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use twigo_ipc::{BlockReason, Mode, RequestClass};
 
-use crate::hex;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Actor {
-    /// The webview's views and commands, the hub and discovery. It writes
-    /// only through the clients of a plan a person confirmed.
+    /// The webview's views and commands, the hub and discovery, and the
+    /// gate's read of who serves a group-version, whatever actor's dry run
+    /// asks it. It writes only through the clients of a plan a person
+    /// confirmed.
     Ui,
     /// A terminal, reading Secrets as the user's own shell does.
     Terminal,
@@ -35,7 +35,7 @@ impl ClientId {
     }
 }
 
-hex::text!(ClientId);
+twigo_ipc::hex_text!(ClientId);
 
 impl Actor {
     /// As the audit log and the User-Agent name it.
@@ -85,28 +85,6 @@ impl Actor {
             (Actor::Terminal, Write | Exec, Mode::Guarded) if approved() => Ok(()),
             (Actor::Terminal, Write | Exec, Mode::Guarded) => Err(BlockReason::NoApproval),
             (_, _, Mode::ReadOnly) => Err(BlockReason::Mode),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_client_s_id_reads_back_from_its_text_and_from_no_other() {
-        let text = "0123456789abcdef0011223344556677";
-        let id: ClientId = text.parse().unwrap();
-        assert_eq!(id.to_string(), text);
-        for other in [
-            "0123456789ABCDEF0011223344556677",
-            "0123456789abcdef001122334455667",
-            "0123456789abcdef00112233445566778",
-            "0123456789abcdef001122334455667g",
-            "+123456789abcdef0011223344556677",
-            "",
-        ] {
-            assert!(other.parse::<ClientId>().is_err(), "{other}");
         }
     }
 }

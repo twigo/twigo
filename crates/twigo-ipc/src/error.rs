@@ -389,4 +389,29 @@ error_codes! {
     KindUnknown = "kind.unknown", NotFound;
     /// A kind's name that more than one group serves, none of them the core.
     KindAmbiguous = "kind.ambiguous", InvalidInput;
+    /// No draft by that id, or none of this MCP client's: it never was, or
+    /// it ended.
+    DraftGone = "draft.gone", NotFound;
+    /// A draft of a Secret, or of a ConfigMap that holds a Helm release,
+    /// whose values an agent never reads.
+    DraftSecret = "draft.secret", Permissions;
+    /// An operation of a draft on, under or over a value the agent reads
+    /// masked, or not at all.
+    DraftMasked = "draft.masked", Permissions;
+    /// A `test` operation of a draft found another value.
+    DraftTestFailed = "draft.test-failed", Conflict;
+    /// Operations of a draft that do not apply to the object: a path that
+    /// is not there.
+    DraftInvalidPatch = "draft.invalid-patch", InvalidInput;
+    /// The server forbade a request of a draft's dry run with the person's
+    /// credential, the read of the object or of the cluster's OpenAPI
+    /// document as RBAC may, or the dry run itself as RBAC, an admission
+    /// policy or a quota may.
+    DraftForbidden = "draft.forbidden", Forbidden;
+    /// An edit names an agent's draft of another context or object than its
+    /// own.
+    DraftWrongTarget = "draft.wrong-target", InvalidInput;
+    /// A draft that creates an object that exists, which a draft of an
+    /// update changes.
+    DraftExists = "draft.exists", Conflict;
 }

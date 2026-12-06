@@ -18,7 +18,10 @@ mod suspend;
 mod trigger;
 pub(crate) mod undo;
 
-pub(crate) use apply::{Prepared, apply, preview, send, sides};
+pub(crate) use apply::{
+    Failed, Live, Prepared, Preview, Previewing, apply, dry_run_edit, dry_run_probe, preview, send,
+    sides, unsure_server,
+};
 pub(crate) use cordon::cordon;
 pub(crate) use delete::delete;
 pub(crate) use drain::drain;
@@ -144,12 +147,15 @@ pub(crate) enum Found<T = Value> {
 /// object that may be gone tells from a failure.
 pub(crate) async fn find(clients: &Clients, path: &str) -> Result<Found, IpcError> {
     Ok(match find_text(clients, path).await? {
-        Found::Object(text) => Found::Object(
-            serde_json::from_str(&text)
-                .map_err(|error| twigo_kube::errors::request(&kube::Error::SerdeError(error)))?,
-        ),
+        Found::Object(text) => Found::Object(decoded(&text)?),
         Found::Missing(error) => Found::Missing(error),
     })
+}
+
+/// The object a read's `text` holds.
+pub(crate) fn decoded(text: &str) -> Result<Value, IpcError> {
+    serde_json::from_str(text)
+        .map_err(|error| twigo_kube::errors::request(&kube::Error::SerdeError(error)))
 }
 
 /// [`find`] with the object as the server's text, for a caller that parses

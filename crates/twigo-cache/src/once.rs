@@ -69,6 +69,18 @@ pub trait Jobs: Sync {
     ) -> impl Future<Output = T> + Send;
 }
 
+/// Runs each job where its caller runs, as the window's own work does.
+pub struct Here;
+
+impl Jobs for Here {
+    fn run<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> impl Future<Output = T> + Send {
+        std::future::ready(job())
+    }
+}
+
 /// At most `most` items of a collection, read once in pages with `clients`, each stamped with the
 /// time its page arrived and decoded by `decoder` as a job of `jobs`, and whether more were left
 /// unread; a request's failure as [`twigo_kube::errors::request`] says it.

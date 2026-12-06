@@ -65,6 +65,8 @@ pub(crate) fn reads(opening: &Opening) -> Result<Vec<Attributes>, IpcError> {
             vec![read_of(&resource.object_path(Some(namespace), name)?)?]
         }
         Opening::HelmList(filters) => tables(&releases(), filters)?,
+        // What the agent's own diff read, under the grant, to make it.
+        Opening::Draft { .. } => Vec::new(),
     })
 }
 

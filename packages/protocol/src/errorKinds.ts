@@ -162,4 +162,12 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "mcp.not-running": "unavailable",
   "kind.unknown": "notFound",
   "kind.ambiguous": "invalidInput",
+  "draft.gone": "notFound",
+  "draft.secret": "permissions",
+  "draft.masked": "permissions",
+  "draft.test-failed": "conflict",
+  "draft.invalid-patch": "invalidInput",
+  "draft.forbidden": "forbidden",
+  "draft.wrong-target": "invalidInput",
+  "draft.exists": "conflict",
 };

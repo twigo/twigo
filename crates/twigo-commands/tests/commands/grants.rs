@@ -26,7 +26,7 @@ async fn a_client_made_answers_its_snippets_and_is_listed_until_it_is_forgotten(
         "{binary}"
     );
     let snippets = made["snippets"].as_array().unwrap();
-    assert_eq!(snippets.len(), 6);
+    assert_eq!(snippets.len(), 7);
     assert_eq!(
         snippets[0],
         json!({

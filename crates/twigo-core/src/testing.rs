@@ -1,14 +1,18 @@
 //! What a test starts a core with: [`TestCore`], [`Script`], a server for the
 //! requests the cache's fake does not answer, and [`Cluster`], the fake as a
-//! cluster an agent reads, with [`audited`], which reads the audit log, and
-//! [`typed`], which reads what an agent's call answered as its type.
+//! cluster an agent reads, with [`audited`], which reads the audit log,
+//! [`typed`], which reads what an agent's call answered as its type, and the
+//! arguments of an agent's `diff` and the apply of its draft, [`update`],
+//! [`create`] and [`applying`], with [`proposed`], which reads the drafts the
+//! audit log says a person applied.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use http::{Request, Response};
+use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -16,7 +20,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 use twigo_cache::fake::{Fake, Group};
 use twigo_env::{ShellEnv, Status};
-use twigo_ipc::{Environment, IpcError};
+use twigo_ipc::mcp::{DiffAction, DiffArgs};
+use twigo_ipc::{ApplyRequest, DraftId, DraftOpened, Environment, IpcError};
 use twigo_keyboard::LayoutWatch;
 use twigo_kube::client::{Clients, Pipe};
 use twigo_policy::ClusterDigest;
@@ -263,12 +268,18 @@ const LOG: &[u8] =
     b"2026-12-04T10:00:00.000000000Z started\n2026-12-04T10:00:01.000000000Z level=warn slow\n";
 
 /// The cache's fake as a cluster an agent reads: it serves the groups the
-/// agent's tests ask for, the OpenAPI documents of `apps` and `kwok.x-k8s.io`,
-/// and one log for every container, as the kubelet writes it with timestamps.
+/// agent's tests ask for, the OpenAPI documents of `apps` and `kwok.x-k8s.io`
+/// where the fake forbids none of their paths,
+/// one log for every container, as the kubelet writes it with timestamps,
+/// a patch, dry run or not, as a merge patch of what it holds, which it
+/// keeps as it was, and a create with its body, which it does not keep, or
+/// each as [`Cluster::refuse_writes`] and [`Cluster::refuse_creates`] say.
+/// It answers no other write.
 pub struct Cluster {
     pub fake: Fake,
     pub stall: Arc<Stall>,
     log: Arc<Mutex<Bytes>>,
+    refused: Arc<Mutex<HashMap<Method, Value>>>,
 }
 
 impl Default for Cluster {
@@ -341,6 +352,7 @@ impl Default for Cluster {
             fake,
             stall: Arc::default(),
             log: Arc::new(Mutex::new(Bytes::from_static(LOG))),
+            refused: Arc::default(),
         }
     }
 }
@@ -351,19 +363,45 @@ impl Cluster {
         *self.log.lock().expect("log lock") = log.into();
     }
 
+    /// Has every patch and create from now on answer the Status `status`,
+    /// with its code.
+    pub fn refuse_writes(&self, status: Value) {
+        let mut refused = self.refused.lock().expect("refused lock");
+        refused.insert(Method::PATCH, status.clone());
+        refused.insert(Method::POST, status);
+    }
+
+    /// Has every create from now on answer the Status `status`, with its
+    /// code, a patch as before.
+    pub fn refuse_creates(&self, status: Value) {
+        self.refused
+            .lock()
+            .expect("refused lock")
+            .insert(Method::POST, status);
+    }
+
     /// A core started over it with `kubeconfig` and its data in `data`, once
     /// its catalog lists the contexts.
     pub async fn core(&self, kubeconfig: &str, data: &Path) -> (Started, Windows) {
-        let (fake, log, stall) = (
+        let (fake, log, stall, refused) = (
             self.fake.clone(),
             Arc::clone(&self.log),
             Arc::clone(&self.stall),
+            Arc::clone(&self.refused),
         );
         let pipe = Pipe::new(tower::service_fn(
             move |request: Request<kube::client::Body>| {
-                let (fake, log, stall) = (fake.clone(), Arc::clone(&log), Arc::clone(&stall));
+                let (fake, log, stall, refused) = (
+                    fake.clone(),
+                    Arc::clone(&log),
+                    Arc::clone(&stall),
+                    Arc::clone(&refused),
+                );
                 async move {
                     let document = match request.uri().path() {
+                        path if fake.state().forbidden.contains(path) => {
+                            return fake.answer(request).await;
+                        }
                         "/openapi/v3" => Bytes::from_static(INDEX),
                         "/openapi/v3/apis/apps/v1" => Bytes::from_static(APPS),
                         "/openapi/v3/apis/kwok.x-k8s.io/v1alpha1" => Bytes::from_static(KWOK),
@@ -375,6 +413,44 @@ impl Cluster {
                                 std::future::pending::<()>().await;
                             }
                             log.lock().expect("log lock").clone()
+                        }
+                        path if request.method() != Method::GET
+                            && !path.ends_with("selfsubjectaccessreviews") =>
+                        {
+                            let sent = format!("{} {}", request.method(), request.uri());
+                            fake.state()
+                                .requests
+                                .push((tokio::time::Instant::now(), sent));
+                            let refusal = refused
+                                .lock()
+                                .expect("refused lock")
+                                .get(request.method())
+                                .cloned();
+                            let (code, body) = match refusal {
+                                _ if ![Method::PATCH, Method::POST].contains(request.method()) => {
+                                    (StatusCode::METHOD_NOT_ALLOWED, json!({}))
+                                }
+                                Some(status) => {
+                                    let code = status["code"].as_u64().unwrap_or_default();
+                                    (StatusCode::from_u16(u16::try_from(code)?)?, status)
+                                }
+                                None if request.method() == Method::POST => {
+                                    let body = request.into_body().collect().await?.to_bytes();
+                                    (StatusCode::CREATED, serde_json::from_slice(&body)?)
+                                }
+                                None => {
+                                    let held = fake.object(path);
+                                    let body = request.into_body().collect().await?.to_bytes();
+                                    let patch: Value = serde_json::from_slice(&body)?;
+                                    let mut result = held.unwrap_or_else(|| json!({}));
+                                    json_patch::merge(&mut result, &patch);
+                                    (StatusCode::OK, result)
+                                }
+                            };
+                            let body = Bytes::from(serde_json::to_vec(&body)?);
+                            let mut response = Response::new(Full::new(body).boxed_unsync());
+                            *response.status_mut() = code;
+                            return Ok(response);
                         }
                         _ => return fake.answer(request).await,
                     };
@@ -390,7 +466,8 @@ impl Cluster {
         (core, windows)
     }
 
-    /// The requests it got since the last call, in order.
+    /// The requests it got since the last call, in order: each its URI,
+    /// with its method before it where it may write.
     pub fn sent(&self) -> Vec<String> {
         self.fake
             .state()
@@ -596,4 +673,61 @@ pub fn typed<T: Serialize + DeserializeOwned>(
         assert_eq!(named, read, "an answer holds only what its type names");
         typed
     })
+}
+
+/// What `diff` takes to change `kind` `name`, in `namespace` unless the kind
+/// lives in none, of `context` by `patch`, an array of operations.
+pub fn update(
+    context: &str,
+    kind: &str,
+    namespace: Option<&str>,
+    name: &str,
+    patch: Value,
+) -> DiffArgs {
+    DiffArgs {
+        context: context.to_owned(),
+        action: DiffAction::Update,
+        manifest: None,
+        kind: Some(kind.to_owned()),
+        namespace: namespace.map(str::to_owned),
+        name: Some(name.to_owned()),
+        patch: serde_json::from_value(patch).expect("operations of a patch"),
+    }
+}
+
+/// What `diff` takes to make the object `manifest` in `context`.
+pub fn create(context: &str, manifest: Value) -> DiffArgs {
+    let Value::Object(manifest) = manifest else {
+        panic!("a manifest is an object");
+    };
+    DiffArgs {
+        context: context.to_owned(),
+        action: DiffAction::Create,
+        manifest: Some(manifest),
+        kind: None,
+        namespace: None,
+        name: None,
+        patch: Vec::new(),
+    }
+}
+
+/// What a window sends to apply the draft `draft` opened as `opened`, with
+/// the person's `edited`.
+pub fn applying(opened: &DraftOpened, edited: Value, draft: DraftId) -> ApplyRequest {
+    ApplyRequest {
+        space: opened.space.clone(),
+        opened: opened.opened.clone(),
+        edited,
+        force: false,
+        drop: Vec::new(),
+        draft: Some(draft),
+    }
+}
+
+/// What each `confirmed` line of the audit log in `dir` says it proposed.
+pub fn proposed(dir: &Path) -> Vec<Value> {
+    audited(dir, "confirmed")
+        .into_iter()
+        .map(|line| line["proposed"].clone())
+        .collect()
 }

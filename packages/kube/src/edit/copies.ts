@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import type { editor } from "monaco-editor/editor";
+import type { OpenedEdit } from "@twigo/protocol";
 import { Changes, spaceKeys, type StateStore } from "@twigo/workbench";
 import {
   comparable,
@@ -8,7 +9,12 @@ import {
   yamlOfJson,
 } from "./object";
 import { applyEdit, type TextEdit } from "./namespace";
-import { parseObjectUri, parseManifestUri, manifestUri } from "../uri";
+import {
+  manifestUri,
+  parseDraftUri,
+  parseManifestUri,
+  parseObjectUri,
+} from "../uri";
 
 /**
  * An edit that nothing has applied yet (ARCHITECTURE 4.3, "Working copies"):
@@ -101,7 +107,10 @@ export function mayHoldSecret(uri: string, text: string): boolean {
  * it goes when the text is the object again, or the person applies it,
  * discards it or takes the server's. Copies live in memory and, a Secret's
  * apart, in their space's state, so they survive a restart; closing the
- * editor keeps them.
+ * editor keeps them. An agent's draft is the exception ({@link propose}): its
+ * copy is made as the draft opens, stays whatever its text says, lives in
+ * memory alone, since the core's draft does not outlive the app, and goes once
+ * the draft has ended and no editor shows it.
  *
  * It also keeps each shown editor's Monaco buffer, so that cursor, scroll and
  * undo outlive the view that shows them, as on a switch between an object's
@@ -201,6 +210,31 @@ export class WorkingCopies {
       target: undefined,
       text,
     });
+  }
+
+  propose(
+    uri: string,
+    space: string,
+    opened: OpenedEdit | null,
+    text: string,
+  ): void {
+    this.#set(uri, {
+      space,
+      base: opened === null ? undefined : JSON.stringify(opened.base),
+      lock: opened?.lock,
+      locked:
+        opened?.locked === undefined
+          ? undefined
+          : JSON.stringify(opened.locked),
+      target: opened === null ? space : undefined,
+      text,
+    });
+  }
+
+  /** New text for a draft's copy, which stays a copy, whatever the text says. */
+  retext(uri: string, text: string): void {
+    const copy = this.#copies.get(uri);
+    if (copy && copy.text !== text) this.#set(uri, { ...copy, text });
   }
 
   write(uri: string, space: string, text: string): void {
@@ -360,6 +394,12 @@ export class WorkingCopies {
     this.changes.emit();
   }
 
+  /** The editor's URI is gone for good, as an agent's draft's is once it is let go of: its copy goes, and the object last seen. */
+  forget(uri: string): void {
+    this.drop(uri);
+    this.#seen.delete(uri);
+  }
+
   #set(uri: string, copy: WorkingCopy): void {
     this.#copies.set(uri, copy);
     this.editors.setDirty(uri, true);
@@ -369,6 +409,7 @@ export class WorkingCopies {
 
   /** A pause after the last change of a copy, as typing makes one per key. */
   #persist(space: string, uri: string): void {
+    if (parseDraftUri(uri)) return;
     clearTimeout(this.#timers.get(uri));
     this.#timers.set(
       uri,

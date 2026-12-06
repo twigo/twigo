@@ -3,6 +3,7 @@ import { Eye, TriangleAlert } from "lucide-react";
 import { Banner, Skeleton } from "@twigo/ui";
 import { errorOneLine, useChanges } from "@twigo/workbench";
 import { ProblemBanner } from "../ProblemBanner";
+import { parseDraftUri } from "../uri";
 import type { ObjectProblem } from "../viewProblem";
 import { EditActions } from "./actions";
 import { AnswerView, FailedBar } from "./answers";
@@ -110,7 +111,9 @@ export function YamlSurface({
             <EditActions edits={edits} uri={uri} menus={["edit/changed"]} />
           }
         >
-          The object changed after you opened it.
+          {parseDraftUri(uri) === undefined
+            ? "The object changed after you opened it."
+            : "The object changed after the agent read it."}
         </Banner>
       )}
       {failed && <FailedBar failure={failed} />}

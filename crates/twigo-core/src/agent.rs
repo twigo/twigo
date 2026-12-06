@@ -3,6 +3,7 @@
 //! context covers, and never waiting for a person.
 
 mod cap;
+mod drafting;
 mod fields;
 mod kinds;
 mod releases;
@@ -32,20 +33,22 @@ use twigo_cache::view::{DfaFilter, Selector, TextFilter};
 use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
-    ContextsResult, DescribeArgs, DescribeResult, Event, EventsArgs, EventsResult, FILTER, GetArgs,
-    GetResult, GrantEntry, Header, LIMIT, ListArgs, ListResult, ListRow, LogBound, LogEntry,
-    LogsArgs, LogsResult, MOST, NAMESPACES, OpenArgs, OpenResult, OpenView, REQUIREMENTS,
-    Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
+    ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
+    EventsResult, FIELD, FILTER, GetArgs, GetResult, GrantEntry, Header, LIMIT, ListArgs,
+    ListResult, ListRow, LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAME, NAMESPACE,
+    NAMESPACES, OpenArgs, OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs,
+    SchemaResult, TIME, Truncated,
 };
 use twigo_ipc::{
-    Access, BlockReason, Blocked, ContextAccess, ErrorCode, EventList, Gvr, IpcError, LevelFilter,
-    ListFilters, LogTarget, Mode, Namespaces, ObjectEvent, Opening, RequestClass,
+    Access, BlockReason, Blocked, ContextAccess, DraftId, ErrorCode, EventList, Gvr, IpcError,
+    LevelFilter, ListFilters, LogTarget, Mode, Namespaces, ObjectEvent, Opening, RequestClass,
 };
 use twigo_kinds::{EVENTS, Scope};
 use twigo_kube::client::{Actor, Clients};
 use twigo_panic::contain;
 use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
+use work::Masked;
 pub(crate) use work::Work;
 
 use crate::Core;
@@ -76,6 +79,8 @@ struct Noted {
     mode: Option<Mode>,
     cluster: Option<ClusterDigest>,
     masked: usize,
+    diff: Option<&'static str>,
+    draft: Option<DraftId>,
 }
 
 /// A call's audit line, written as the call ends, whatever ends it: one
@@ -102,6 +107,8 @@ impl Drop for Line<'_> {
             mode: self.noted.mode,
             targets: self.targets,
             outcome: self.outcome,
+            diff: self.noted.diff,
+            draft: self.noted.draft,
         });
     }
 }
@@ -268,7 +275,7 @@ impl Agent {
     /// it nothing it may not read. An [`OpenResult`]'s JSON.
     pub async fn open(&self, args: OpenArgs) -> Result<Value, IpcError> {
         let targets = [target(
-            Some(&args.kind),
+            args.kind.as_deref(),
             args.namespace.as_deref(),
             args.name.as_deref(),
         )];
@@ -327,11 +334,49 @@ impl Agent {
         .await
     }
 
+    /// Dry-runs the change an agent proposes with its client's clients, and
+    /// keeps it as a draft for the person where the server takes it, or finds
+    /// conflicts that are the person's to answer. A [`DiffResult`]'s JSON.
+    ///
+    /// [`DiffResult`]: twigo_ipc::mcp::DiffResult
+    pub async fn diff(&self, args: DiffArgs) -> Result<Value, IpcError> {
+        let manifest = args.manifest.as_ref();
+        let named = |field: &str| manifest?.get("metadata")?.get(field)?.as_str();
+        let [kind, namespace, name] = match args.action {
+            DiffAction::Create => [
+                manifest.and_then(|manifest| manifest.get("kind")?.as_str()),
+                named("namespace"),
+                named("name"),
+            ],
+            DiffAction::Update => [
+                args.kind.as_deref(),
+                args.namespace.as_deref(),
+                args.name.as_deref(),
+            ],
+        }
+        .map(|text| text.map(str::to_owned));
+        let context = args.context.clone();
+        let targets = [target(
+            kind.as_deref(),
+            namespace.as_deref(),
+            name.as_deref(),
+        )];
+        self.call(
+            "diff",
+            Some(&context),
+            &targets,
+            |_| 1,
+            async move |noted| self.diffed(args, noted).await,
+        )
+        .await
+    }
+
     /// Runs a call and records its audit line, with the `items` it answers:
     /// the context named in what it answers where it would wait for the
-    /// person to sign in, `mcp.invalid-argument` where it could not form a
-    /// request, `internal.panic` where it panicked, and a line that says it
-    /// was cancelled where its future is dropped before it ends.
+    /// person to sign in, `mcp.invalid-argument` where a target's names are
+    /// past their bounds, before it runs, or it could not form a request,
+    /// `internal.panic` where it panicked, and a line that says it was
+    /// cancelled where its future is dropped before it ends.
     async fn call<T>(
         &self,
         tool: &str,
@@ -348,10 +393,13 @@ impl Agent {
             noted: Noted::default(),
             outcome: McpOutcome::Cancelled,
         };
-        let answered = contain("agent call", run(&mut line.noted))
-            .await
-            .unwrap_or_else(|_| Err(IpcError::panicked("this call")))
-            .map_err(argued);
+        let answered = match names(targets) {
+            Ok(()) => contain("agent call", run(&mut line.noted))
+                .await
+                .unwrap_or_else(|_| Err(IpcError::panicked("this call"))),
+            Err(refused) => Err(refused),
+        }
+        .map_err(argued);
         let answered = match context {
             Some(context) => signing_in(context, answered),
             None => answered,
@@ -395,15 +443,12 @@ impl Agent {
     async fn work<T: Send + 'static>(
         &self,
         noted: &mut Noted,
-        job: impl FnOnce(&mut usize) -> T + Send + 'static,
+        job: impl FnOnce(&mut Masked) -> T + Send + 'static,
     ) -> T {
-        let (done, masked) = self
-            .run(move || {
-                let mut masked = 0;
-                let done = job(&mut masked);
-                (done, masked)
-            })
-            .await;
+        let client = self
+            .client
+            .expect("an agent works only once its client is connected");
+        let (done, masked) = self.core.agent_work.masked(client, job).await;
         noted.masked += masked;
         done
     }
@@ -627,7 +672,7 @@ impl Agent {
                     "the server answered with no object",
                 ));
             };
-            *masked = object.values().map(twigo_redact::masks).sum();
+            **masked = object.values().map(twigo_redact::masks).sum();
             let frame = GetResult {
                 header,
                 object: Map::new(),
@@ -695,7 +740,7 @@ impl Agent {
             let overview = objects::overview(&json, &printed, &events, &facts);
             let withheld = twigo_describe::withheld(&overview);
             let overview = cap::json(overview);
-            *masked = withheld + twigo_redact::masks(&overview);
+            **masked = withheld + twigo_redact::masks(&overview);
             let frame = DescribeResult {
                 header,
                 overview: Map::new(),
@@ -782,26 +827,15 @@ impl Agent {
     }
 
     async fn opened(&self, args: &OpenArgs, noted: &mut Noted) -> Result<OpenResult, IpcError> {
+        for namespace in &args.namespaces {
+            longer("namespace", Some(namespace), NAMESPACE)?;
+        }
         let reach = self.reach(&args.context, noted).await?;
-        if args.namespaces.len() > NAMESPACES {
-            return Err(invalid(format!(
-                "give at most {NAMESPACES} namespaces, or none for every namespace"
-            )));
-        }
-        filter(args.text.as_deref())?;
-        if args.text.as_deref().is_some_and(TextFilter::is_regex) {
-            return Err(invalid(
-                "a table's text is a substring, never a regex `/…/`",
-            ));
-        }
-        selector(args.label_selector.as_deref())?;
-        let resource = kinds::resolve(&self.core, &reach.clients, &args.kind)
-            .await?
-            .resource;
-        let opening = opening(args, &resource)?;
-        for read in opening::reads(&opening)? {
-            self.weigh(&reach.clients, &read)?;
-        }
+        let opening = if args.view == OpenView::Draft {
+            self.drafted(args, &reach, noted)?
+        } else {
+            self.openable(args, &reach).await?
+        };
         let label = noted
             .label
             .as_deref()
@@ -818,18 +852,73 @@ impl Agent {
         })
     }
 
+    /// The opening of a draft this client's `diff` kept on the context, on
+    /// the cluster it reaches now.
+    fn drafted(
+        &self,
+        args: &OpenArgs,
+        reach: &Reach,
+        noted: &mut Noted,
+    ) -> Result<Opening, IpcError> {
+        let id = args
+            .draft
+            .ok_or_else(|| invalid("this view needs `draft`, the id `diff` answered"))?;
+        let kept = self.core.agents.draft(id).filter(|kept| {
+            Some(kept.client) == self.client
+                && kept.draft.context == args.context
+                && kept.cluster == reach.clients.cluster().digest()
+        });
+        if kept.is_none() {
+            return Err(IpcError::new(
+                ErrorCode::DraftGone,
+                "this agent has no such draft on this context: it ended, or `diff` kept none",
+            ));
+        }
+        noted.draft = Some(id);
+        Ok(Opening::Draft { id })
+    }
+
+    /// The opening of what `args` names, once the grant covers each read of
+    /// its editor.
+    async fn openable(&self, args: &OpenArgs, reach: &Reach) -> Result<Opening, IpcError> {
+        let kind = args
+            .kind
+            .as_deref()
+            .ok_or_else(|| invalid("this view needs `kind`"))?;
+        if args.namespaces.len() > NAMESPACES {
+            return Err(invalid(format!(
+                "give at most {NAMESPACES} namespaces, or none for every namespace"
+            )));
+        }
+        filter(args.text.as_deref())?;
+        if args.text.as_deref().is_some_and(TextFilter::is_regex) {
+            return Err(invalid(
+                "a table's text is a substring, never a regex `/…/`",
+            ));
+        }
+        selector(args.label_selector.as_deref())?;
+        let resource = kinds::resolve(&self.core, &reach.clients, kind)
+            .await?
+            .resource;
+        let opening = opening(args, &resource)?;
+        for read in opening::reads(&opening)? {
+            self.weigh(&reach.clients, &read)?;
+        }
+        Ok(opening)
+    }
+
     async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<Value, IpcError> {
+        longer("sinceTime", args.since_time.as_deref(), TIME)?;
         let reach = self.reach(&args.context, noted).await?;
         filter(args.filter.as_deref())?;
         let limit = limit(args.limit, MAX_LIMIT as u32)?;
         let since = match (args.since_seconds, &args.since_time) {
             (None, None) => None,
             (Some(seconds), None) => Some(Since::Ago(Duration::from_secs(seconds))),
-            (None, Some(time)) => {
-                Some(Since::At(time.parse().map_err(|_| {
-                    invalid(format!("sinceTime {time} is no RFC 3339 time"))
-                })?))
-            }
+            (None, Some(time)) => Some(Since::At(
+                time.parse()
+                    .map_err(|_| invalid("sinceTime is no RFC 3339 time"))?,
+            )),
             (Some(_), Some(_)) => return Err(invalid("give sinceSeconds or sinceTime, not both")),
         };
         let filter = match args.filter.clone() {
@@ -890,6 +979,7 @@ impl Agent {
     }
 
     async fn schema_read(&self, args: &SchemaArgs, noted: &mut Noted) -> Result<Value, IpcError> {
+        longer("path", args.path.as_deref(), FIELD)?;
         let reach = self.reach(&args.context, noted).await?;
         let served = kinds::resolve(&self.core, &reach.clients, &args.kind).await?;
         let resource = &served.resource;
@@ -1324,15 +1414,30 @@ fn invalid(message: impl Into<String>) -> IpcError {
     IpcError::new(ErrorCode::McpInvalidArgument, message)
 }
 
-/// Refuses a filter longer than [`FILTER`], as its regex's parse costs time
-/// for each character before any bound of its build refuses it.
-fn filter(text: Option<&str>) -> Result<(), IpcError> {
+/// Refuses a kind, a namespace or a name of `targets` longer than any that
+/// Kubernetes names, before anything looks it up or echoes it.
+fn names(targets: &[McpTarget<'_>]) -> Result<(), IpcError> {
+    for target in targets {
+        longer("kind", target.kind, NAME)?;
+        longer("namespace", target.namespace, NAMESPACE)?;
+        longer("name", target.name, NAME)?;
+    }
+    Ok(())
+}
+
+fn longer(what: &str, text: Option<&str>, most: usize) -> Result<(), IpcError> {
     match text {
-        Some(text) if text.chars().count() > FILTER => {
-            Err(invalid(format!("a filter is at most {FILTER} characters")))
+        Some(text) if text.chars().count() > most => {
+            Err(invalid(format!("a {what} is at most {most} characters")))
         }
         _ => Ok(()),
     }
+}
+
+/// Refuses a filter longer than [`FILTER`], as its regex's parse costs time
+/// for each character before any bound of its build refuses it.
+fn filter(text: Option<&str>) -> Result<(), IpcError> {
+    longer("filter", text, FILTER)
 }
 
 /// Refuses a label selector longer than [`SELECTOR`] or of more than
@@ -1342,11 +1447,7 @@ fn selector(text: Option<&str>) -> Result<(), IpcError> {
     let Some(text) = text else {
         return Ok(());
     };
-    if text.chars().count() > SELECTOR {
-        return Err(invalid(format!(
-            "a label selector is at most {SELECTOR} characters"
-        )));
-    }
+    longer("label selector", Some(text), SELECTOR)?;
     match Selector::parse(text) {
         Ok(selector) if selector.requirements() > REQUIREMENTS => Err(invalid(format!(
             "a label selector holds at most {REQUIREMENTS} requirements"
@@ -1450,6 +1551,7 @@ fn opening(args: &OpenArgs, resource: &twigo_kinds::Resource) -> Result<Opening,
         },
         (OpenView::List, true) => Opening::HelmList(filters()),
         (OpenView::Logs, true) => return Err(invalid("a Helm release has no logs")),
+        (OpenView::Draft, _) => unreachable!("a draft opens by its id"),
     })
 }
 

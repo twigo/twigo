@@ -11,6 +11,7 @@ import {
   useChanges,
   useWorkbench,
 } from "@twigo/workbench";
+import { parseDraftUri } from "../uri";
 import { yamlOfObject } from "./object";
 import type { Failure, Preview } from "./previews";
 import type { EditServices } from "./services";
@@ -181,19 +182,25 @@ function Stale({
   message: string;
   keepable: boolean;
 }) {
+  const draft = parseDraftUri(uri) !== undefined;
   return (
     <Panel>
-      <Callout tone="warn" title="Changed on the server since you opened it">
+      <Callout
+        tone="warn"
+        title={`Changed on the server since ${draft ? "the agent read it" : "you opened it"}`}
+      >
         <p>{message}</p>
         <p className="text-xs text-support">
           {keepable &&
-            "Keep mine applies your changes on top of the new version. "}
-          Reload takes the server&apos;s and drops yours.
+            `Keep mine applies ${draft ? "the proposal" : "your changes"} on top of the new version. `}
+          {draft
+            ? "Dismiss Proposal and ask the agent again to start from the server's version."
+            : "Reload takes the server's and drops yours."}
         </p>
         <EditActions
           edits={edits}
           uri={uri}
-          menus={["edit/changed", "edit/answer"]}
+          menus={draft ? ["edit/changed"] : ["edit/changed", "edit/answer"]}
         />
       </Callout>
     </Panel>

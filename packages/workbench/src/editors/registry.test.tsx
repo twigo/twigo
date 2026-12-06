@@ -822,6 +822,24 @@ test("closing an editor says so, while moving it or switching spaces does not", 
   expect(closed).toEqual(["twigo://prod-eu/note/b"]);
 });
 
+test("an open that reaches an editor already open says so, and one that makes the editor does not", async () => {
+  const { editors } = await mounted();
+  const again: string[] = [];
+  editors.onOpenedAgain((uri) => again.push(uri));
+  act(() => {
+    editors.open("twigo://prod-eu/note/a");
+    editors.open("twigo://prod-eu/note/b");
+  });
+  expect(again).toEqual([]);
+  act(() => {
+    editors.open("twigo://prod-eu/note/a");
+  });
+  act(() => {
+    editors.open("twigo://prod-eu/note/b", { preview: true });
+  });
+  expect(again).toEqual(["twigo://prod-eu/note/a", "twigo://prod-eu/note/b"]);
+});
+
 test("a URI nothing opens, or one that does not parse, fails loudly", async () => {
   const { editors } = await mounted();
   expect(() => {

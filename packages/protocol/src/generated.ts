@@ -35,7 +35,7 @@ title: string, objects: Array<ObjectRef>, };
 /**
  * What a page hears of the agents connected to Twigo.
  */
-export type AgentEvent = { "event": "asked", client: string, label: string, context: string, at: number, } | { "event": "changed" } | { "event": "dismissed", client: string, context: string, } | { "event": "open", space: Space, opening: Opening, label: string, };
+export type AgentEvent = { "event": "asked", client: string, label: string, context: string, at: number, } | { "event": "changed" } | { "event": "dismissed", client: string, context: string, } | { "event": "open", space: Space, opening: Opening, label: string, } | { "event": "drafted", draft: Draft, } | { "event": "draftEnded", id: DraftId, };
 
 export type AnsiColor = "black" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan" | "white" | "brightBlack" | "brightRed" | "brightGreen" | "brightYellow" | "brightBlue" | "brightMagenta" | "brightCyan" | "brightWhite";
 
@@ -108,7 +108,11 @@ force: boolean,
  * The conflicting paths the person gave up, as [`ApplyConflict`] names
  * them, which leave the configuration.
  */
-drop: Array<string>, };
+drop: Array<string>, 
+/**
+ * The agent's draft this edit applies, which ends once it is applied.
+ */
+draft?: DraftId, };
 
 /**
  * How an edit that can go is sent.
@@ -450,6 +454,11 @@ source: string, };
 export type DiagnosticsLevel = "error" | "warn" | "info";
 
 /**
+ * Whether a `diff` makes an object or changes one.
+ */
+export type DiffAction = "create" | "update";
+
+/**
  * A context's resources as discovery last answered, or why it did not.
  * `cluster` names the cluster the context reaches: its URL, its
  * `tls-server-name` and the CAs it is trusted with.
@@ -461,6 +470,46 @@ export type DownloadLogs = { id: SubscriptionId,
  * The lines the view keeps, else every line the buffer holds.
  */
 filtered: boolean, };
+
+/**
+ * A change an agent proposed with `diff`, which the server's dry run took
+ * and Twigo keeps in memory for the person to see and apply as their own
+ * edit.
+ */
+export type Draft = { id: DraftId, 
+/**
+ * What the person named the client.
+ */
+label: string, context: string, action: DiffAction, gvr: Gvr, 
+/**
+ * None for a kind that lives in no namespace.
+ */
+namespace?: string, name: string, 
+/**
+ * When the agent made it, in milliseconds since the epoch.
+ */
+at: number, };
+
+/**
+ * A draft, by 128 random bits as 32 lowercase hexadecimal digits, which
+ * names nothing else.
+ */
+export type DraftId = string;
+
+/**
+ * What `draft_open` opens of a draft for the page that asked: the edit
+ * the person applies as their own, of the object as the agent read it, or
+ * none for a new object.
+ */
+export type DraftOpened = { space: string, opened: OpenedEdit | null, 
+/**
+ * The object as the agent's change leaves it.
+ */
+edited: unknown, 
+/**
+ * What the person named the agent's client.
+ */
+label: string, };
 
 /**
  * A list of objects of one resource, run as any list is: the webview
@@ -498,7 +547,7 @@ export type Environment = "production" | "staging" | "development" | "local";
  * report or an issue may still name it. The test `error_codes` pins
  * every name and kind.
  */
-export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous";
+export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
 
 export type ErrorKind = "invalidInput" | "notFound" | "conflict" | "forbidden" | "unauthorized" | "permissions" | "timeout" | "unavailable" | "internal";
 
@@ -1673,7 +1722,7 @@ text?: string,
 /**
  * A label selector, as kubectl's `-l`.
  */
-labels?: string, health?: Health, } | { "kind": "logs", gvr: Gvr, namespace: string, name: string, } | { "kind": "helm", namespace: string, name: string, revision?: number, } | { "kind": "helm-list" } & ListFilters;
+labels?: string, health?: Health, } | { "kind": "logs", gvr: Gvr, namespace: string, name: string, } | { "kind": "helm", namespace: string, name: string, revision?: number, } | { "kind": "helm-list" } & ListFilters | { "kind": "draft", id: DraftId, };
 
 /**
  * How a running plan goes, over its channel; every kind but `running` is
@@ -2597,6 +2646,8 @@ export type Commands = {
   mcp_grant_withdraw: { request: McpClientContext; response: null; message: null };
   mcp_ask_dismiss: { request: McpClientContext; response: null; message: null };
   agents_watch: { request: null; response: null; message: AgentEvent };
+  draft_open: { request: DraftId; response: DraftOpened; message: null };
+  draft_dismiss: { request: DraftId; response: null; message: null };
 };
 
 export const PAGE_ID_COMMAND = "page_id";

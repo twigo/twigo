@@ -28,9 +28,9 @@ The owner plans to share links to what Twigo shows, and a link has to be recogni
   No kind uses the query keys `cluster` and `context`.
   Twigo is to bind such a link to one of the person's spaces when it opens it; nothing does yet, and the resolver gives a shared link no editor.
 - **Links that come from outside the app are accepted only in the `share/` form, and open views only.**
-  So each kind says whether it can be shared: an object, a list with its filters, a Helm release and the Helm list, and logs can; a terminal, a port-forward, a shell (it would start a session), a new manifest (the person's own text) and the diffs are local, and the table refuses a `share/` address of one of them.
+  So each kind says whether it can be shared: an object, a list with its filters, a Helm release and the Helm list, and logs can; a terminal, a port-forward, a shell (it would start a session), a new manifest (the person's own text), an agent's draft (a proposal that only this window holds) and the diffs are local, and the table refuses a `share/` address of one of them.
 - **One table of kinds**, in `packages/kube/src/uri.ts`: per kind its name, the format and parse of its rest, and whether it can be shared.
-  Kinds are named by what they open: `object`, `list`, `helm`, `helm-list`, `logs`, `exec`, `terminal`, `forward`, `diff` and `manifest`.
+  Kinds are named by what they open: `object`, `list`, `helm`, `helm-list`, `logs`, `exec`, `terminal`, `forward`, `diff`, `manifest` and `draft`.
   A new kind is a row of the table and cases in `packages/protocol/src/address-cases.json`.
 - **A case file that TypeScript and Rust both run.**
   Each case is an address and what it parses to (space or none, kind, the kind's fields, and for a shared link its cluster and context), and the file lists addresses that must not parse.

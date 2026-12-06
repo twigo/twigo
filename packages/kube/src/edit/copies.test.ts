@@ -115,6 +115,47 @@ test("the first change makes a copy based on the opened object, and the object's
   expect(dirty.get(DEPLOYMENT)).toBe(false);
 });
 
+test("a draft's copy is the edit the core opened it with, stays a copy whatever its text says, and never reaches the state", async () => {
+  const draft = `twigo://prod-eu/draft/${"a".repeat(32)}`;
+  const added = `twigo://prod-eu/draft/${"b".repeat(32)}`;
+  const { fake, state, copies, dirty } = await services();
+  copies.propose(
+    draft,
+    "prod-eu",
+    {
+      target: {
+        gvr: { group: "apps", version: "v1", resource: "deployments" },
+        namespaced: true,
+        namespace: "default",
+        name: "web",
+      },
+      base: JSON.parse(base),
+      lock: "10",
+    },
+    "replicas: 2\n",
+  );
+  copies.propose(added, "prod-eu", null, "kind: ConfigMap\n");
+  expect(copies.get(draft)).toEqual({
+    space: "prod-eu",
+    base,
+    lock: "10",
+    locked: undefined,
+    target: undefined,
+    text: "replicas: 2\n",
+  });
+  expect(copies.get(added)).toMatchObject({
+    base: undefined,
+    lock: undefined,
+    target: "prod-eu",
+  });
+  expect(dirty.get(draft)).toBe(true);
+
+  copies.retext(draft, yamlOfJson(base));
+  expect(copies.get(draft)).toMatchObject({ base, text: yamlOfJson(base) });
+  await backedUp(state);
+  expect(written(fake)).toEqual([]);
+});
+
 test("a status write is no change on the server where status is a subresource, and a spec write is", async () => {
   const { copies } = await services();
   copies.edit(DEPLOYMENT, "replicas: 2\n", opened);

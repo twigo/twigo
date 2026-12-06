@@ -43,30 +43,32 @@ pub(super) fn node(root: &Map<String, Value>, path: Option<&str>) -> Result<Node
         fields: Some(root),
     };
     let mut description = text(root, "description");
-    let mut walked = String::new();
-    for name in path.into_iter().flat_map(|path| path.split('.')) {
+    for (index, name) in path
+        .into_iter()
+        .flat_map(|path| path.split('.'))
+        .enumerate()
+    {
+        let at = index + 1;
         let Some(fields) = shape.fields else {
-            return Err(invalid(format!("{walked} holds no fields")));
+            return Err(invalid(format!(
+                "name {at} of `path` reads into a field that holds no fields"
+            )));
         };
         let field = fields
             .get("properties")
             .and_then(|properties| properties.get(name))
             .and_then(Value::as_object)
             .ok_or_else(|| {
-                let at = if walked.is_empty() {
+                let of = if index == 0 {
                     "the kind"
                 } else {
-                    &walked
+                    "the field before it"
                 };
-                invalid(format!("{at} has no field {name:?}"))
+                invalid(format!("name {at} of `path` is no field of {of}"))
             })?;
         let (_, followed) = walk.follow(field);
         description = text(field, "description").or_else(|| text(followed, "description"));
         shape = walk.shape(field);
-        if !walked.is_empty() {
-            walked.push('.');
-        }
-        walked.push_str(name);
     }
     Ok(Node {
         kind: shape.kind,

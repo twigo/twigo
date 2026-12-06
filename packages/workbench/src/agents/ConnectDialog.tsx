@@ -10,6 +10,7 @@ import type { Made } from "./service";
 /** A snippet's agent name starts with the name picked here. */
 const AGENTS = [
   "Claude Code",
+  "Claude Desktop",
   "Cursor",
   "VS Code",
   "Codex",
@@ -58,6 +59,7 @@ function Naming({
   ) : undefined;
   return (
     <ConfirmDialog
+      wide
       question="Connect an agent to Twigo?"
       consequences={[
         "Twigo makes an id for it, which the agent's command carries. It reads nothing until you grant it a context.",
@@ -155,7 +157,7 @@ function SnippetPanel({ snippet }: { snippet: McpSnippet }) {
           ? "Run this once in a terminal."
           : `Add this to ${snippet.place.path}, merged with what the file holds.`}
       </p>
-      <pre className="max-h-[220px] overflow-y-auto rounded-lg bg-row-active p-2 font-mono text-2xs leading-[18px] break-all whitespace-pre-wrap text-content select-text">
+      <pre className="rounded-lg bg-row-active p-2 font-mono text-2xs leading-[18px] break-all whitespace-pre-wrap text-content select-text">
         {snippet.text}
       </pre>
       <div className="flex justify-end">

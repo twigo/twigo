@@ -149,13 +149,14 @@ async fn every_text_an_agent_sends_is_cut_to_its_bound_in_its_audit_line() {
             "access",
             json!({"context": big, "checks": [{"verb": big, "kind": big, "subresource": big, "namespace": big, "name": big}]}),
         ),
+        ("diff", with(json!({"action": "update", "patch": []}))),
         (
             "open_in_twigo",
             with(json!({"view": "object", "namespaces": [big], "text": big, "labelSelector": big})),
         ),
     ] {
         let answered = call(&agent, tool, arguments).await;
-        assert_eq!(refusal(&answered).0, "context.not-listed", "{tool}");
+        assert_eq!(refusal(&answered).0, "mcp.invalid-argument", "{tool}");
     }
     invalid(&agent, big.clone(), json!({"context": big})).await;
     invalid(&agent, "é".repeat(64), json!({})).await;
@@ -186,6 +187,7 @@ async fn every_text_an_agent_sends_is_cut_to_its_bound_in_its_audit_line() {
                 cut(253),
                 [{"verb": cut(64), "kind": cut(253), "subresource": cut(64), "namespace": cut(63), "name": cut(253)}],
             ]),
+            json!(["diff", cut(253), object]),
             json!(["open_in_twigo", cut(253), object]),
             json!([cut(64), cut(253), null]),
             json!(["é".repeat(64), null, null]),
@@ -195,34 +197,36 @@ async fn every_text_an_agent_sends_is_cut_to_its_bound_in_its_audit_line() {
 }
 
 #[tokio::test]
-async fn a_request_the_gate_stops_names_the_namespace_and_name_an_agent_sent_cut_to_their_bounds() {
+async fn a_request_the_gate_stops_names_the_namespace_and_name_an_agent_sent_up_to_their_bounds() {
     let world = World::new().await;
     let client = world.client("long", Namespaces::Only(["a".to_owned()].into()));
     let agent = world.connect(&client.to_string()).await;
-    let namespace = "n".repeat(30_000);
-    let name = "p".repeat(30_000);
+    let namespace = "n".repeat(64);
+    let name = "p".repeat(254);
+    let get = |namespace: &str, name: &str| json!({"context": "kind-a", "kind": "pods", "namespace": namespace, "name": name});
 
-    let read = call(
-        &agent,
-        "get",
-        json!({"context": "kind-a", "kind": "pods", "namespace": namespace, "name": name}),
-    )
-    .await;
+    let read = call(&agent, "get", get(&namespace[..63], &name[..253])).await;
+    let past = [
+        call(&agent, "get", get(&namespace, "p")).await,
+        call(&agent, "get", get("a", &name)).await,
+    ];
 
     assert_eq!(refusal(&read).0, "policy.blocked");
+    for refused in &past {
+        assert_eq!(refusal(refused).0, "mcp.invalid-argument");
+    }
     let targets: Vec<Value> = world
         .lines("request")
         .iter()
         .filter(|line| line["client"] == json!(client))
         .map(|line| line["target"].clone())
         .collect();
-    let cut = |text: &str, most: usize| format!("{}…", &text[..most - 1]);
     assert_eq!(
         targets,
         [json!(format!(
             "pods/{} in {}",
-            cut(&name, 253),
-            cut(&namespace, 63)
+            &name[..253],
+            &namespace[..63]
         ))]
     );
 }

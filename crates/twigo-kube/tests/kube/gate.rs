@@ -233,6 +233,32 @@ async fn an_agent_reads_only_the_cluster_its_clients_reach_where_its_grant_names
 }
 
 #[tokio::test]
+async fn every_actor_s_clients_read_who_serves_a_group_version_as_the_ui() {
+    let server = Server::start().await;
+    let policy = in_mode(Mode::ReadOnly);
+    let clients = server.clients("", &policy, Budgets::default());
+    let steward = Steward::of(&policy);
+    let client = steward.make_client("an agent").unwrap();
+    let a = Namespaces::Only(["a".to_owned()].into());
+    let digest = clients.cluster().digest();
+    steward.give(client, "c", digest, a, false).unwrap();
+    let agent = clients.actor(Actor::Mcp(client));
+    let terminal = clients.actor(Actor::Terminal);
+
+    for (actor, version) in [(&clients, "v1"), (&agent, "v2"), (&terminal, "v3")] {
+        actor.server("example.com", version).await;
+    }
+
+    let read =
+        |version| format!("GET /apis/apiregistration.k8s.io/v1/apiservices/{version}.example.com");
+    assert_eq!(server.seen(), [read("v1"), read("v2"), read("v3")]);
+    let ui = vec![format!("twigo/{} (ui)", env!("CARGO_PKG_VERSION"))];
+    assert_eq!(*server.agents.lock().unwrap(), [ui.clone(), ui.clone(), ui]);
+    let made = policy.client(client).unwrap().unwrap();
+    assert_eq!(made.contexts()["c"].used(), None);
+}
+
+#[tokio::test]
 async fn every_request_says_it_is_twigo_s_and_whose_after_what_it_came_with() {
     let server = Server::start().await;
     let policy = in_mode(Mode::ReadWrite);

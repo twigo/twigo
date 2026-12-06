@@ -16,6 +16,7 @@ mod error;
 mod forward;
 mod grants;
 mod helm;
+pub mod hex;
 mod keyboard;
 mod list;
 mod logs;
@@ -56,8 +57,8 @@ pub use forward::{
     ForwardState, ForwardTarget, ResumeForward, StartForward,
 };
 pub use grants::{
-    AgentEvent, GrantHolds, ListFilters, MakeMcpClient, McpClient, McpClientContext, McpClientMade,
-    McpGrant, McpSnippet, Namespaces, Opening, SnippetPlace,
+    AgentEvent, Draft, DraftId, DraftOpened, GrantHolds, ListFilters, MakeMcpClient, McpClient,
+    McpClientContext, McpClientMade, McpGrant, McpSnippet, Namespaces, Opening, SnippetPlace,
 };
 pub use helm::{
     CompareRevisions, ComparedPart, ComparedRevisions, HelmPart, ManifestSecret, OpenRelease,

@@ -8,6 +8,7 @@ On 2026-12-04 these were run again at `6c8dcb22`, on a new kind 1.37.0, with the
 They are the base's live kubeconfig watch, 5,000 pods, a list still loading, a list connecting, every recipe under Refused and unreachable, Stale and reconnecting, Credential plugins (all but the cases it marks), Modes, an approval from a terminal (`Deny` only), Metrics (forbidden and absent), A panic (`list settle` and `unlock expiry`), and the page without a token, with a wrong one and after the host ends.
 After each of them a list of the cluster's objects and of the kubeconfig copy's contexts, users and clusters was the base's.
 Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day on this head.
+An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless in both themes, each step's words compared with the page's.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -350,6 +351,55 @@ Do not choose it.
 Undo: `k delete pod owned`.
 
 None of these writes anything, so there is nothing else to undo.
+
+## An agent's proposed change
+
+An agent's `diff` dry-runs a change on the cluster and leaves it in the window as a draft: an entry at the right of the status bar, a menu with `Open` and `Dismiss`, and an editor that previews the change.
+An agent does nothing here that a few lines on the shim's stdin do not, so this recipe is the agent.
+
+In the page, run `Connect an Agent…` from the command palette, keep `Claude Code` and press `Connect`.
+The dialog's snippet ends in the launch command after its `--`, the host's binary and the client's id: `<binary> mcp --client <id>`.
+Write the handshake and the two calls in the second shell, where `$base` is the cluster's context:
+
+```sh
+cat > $TWIGO_BENCH_DIR/draft.jsonl <<EOF
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"review","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"diff","arguments":{"context":"$base","action":"update","kind":"deployments","namespace":"twigo-smoke","name":"ticker","patch":[{"op":"add","path":"/metadata/labels","value":{"tier":"proposed"}}]}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"diff","arguments":{"context":"$base","action":"create","manifest":{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"proposed","namespace":"twigo-smoke"},"data":{"greeting":"hello"}}}}}
+EOF
+{ cat $TWIGO_BENCH_DIR/draft.jsonl; sleep 5; } | <binary> mcp --client <id>
+```
+
+The sleep keeps the shim's stdin open while the dry runs answer.
+Nothing is granted yet, so both calls fail and the status bar raises the quiet entry `Claude Code asks for kind-twigo-review`.
+Open it, choose `Grant…`, keep `Every namespace` and press `Grant`: the plan's confirm asks `Let Claude Code read kind-twigo-review?`, and `Grant` there gives it.
+Run the last command again.
+Each call now answers with its draft, and the status bar says `2 proposed changes`; its tooltip lists both.
+A draft ends when the person applies or dismisses it, and a draft of an object the agent already proposed replaces the one before.
+A case that needs a draft the steps before have used up runs the shim's command again first, after the Undos of those steps: a patch over an object that already holds it changes nothing and keeps no draft, and a create of an object that exists is refused.
+
+- **The entry and its menu.**
+  The menu lists `Claude Code: update deployments ticker` and `Claude Code: create configmaps proposed`, each with its context, its namespace and the time, and `Open` and `Dismiss`.
+  The entry is quiet: nothing else on the page moves.
+- **The editor.**
+  `Open` on the Deployment opens a tab `ticker` in the space of the context, with the line `Proposed by Claude Code` over the YAML, `tier: proposed` under `labels` in its metadata, and in front of it the tab `Apply · ticker`, which shows the live object against the dry run's result: the same object with the label added.
+  Type into the YAML: the line says `Proposed by Claude Code · you changed it` and `Discard Changes` appears, which takes the agent's text back and closes the `Apply` tab.
+  `Apply…` previews again, and `Apply` in the diff applies the change as the person's own edit, closes the tab and ends the draft.
+  On `$base`, which nobody marked, the first write asks what the context is, `What is kind-twigo-review?`, before `Apply` goes on: answer Development.
+  Undo: `k -n twigo-smoke label deployment ticker tier-`.
+- **A new object.**
+  `Open` on the ConfigMap, whose draft the editor step left, shows `proposed` as a manifest of `twigo-smoke` that asks for no target.
+  Undo after an apply: `k -n twigo-smoke delete configmap proposed`.
+- **A proposal that ended.**
+  Run the shim's command again, after the Undos above, open the Deployment's draft and `Dismiss` it from the menu: the tab keeps its text and says `The proposal by Claude Code ended, so nothing here can be applied`, with no `Apply…`.
+- **A change on the server since the agent read it.**
+  Run the shim's command again and, before `Open`, run `k -n twigo-smoke scale deployment ticker --replicas=3`: the bar says `The object changed after the agent read it`, and the preview `Changed on the server since the agent read it`, with `Keep mine`, which previews again on the new version, and `Dismiss Proposal`, which ends the draft like `Dismiss` in the menu; `Reload` is not offered.
+  Undo: `k -n twigo-smoke scale deployment ticker --replicas=1`.
+- **An agent's open.**
+  Run the shim's command again and send a shim the handshake and a `tools/call` of `open_in_twigo` with the context, `"view":"draft"` and `"draft":"<id>"`, the id that run answered for the Deployment: it adds the tab and leaves the one in front where it is.
+
+Take the grant back at the end: the Agents page's `Withdraw` and `Forget`.
 
 ## Shells
 
