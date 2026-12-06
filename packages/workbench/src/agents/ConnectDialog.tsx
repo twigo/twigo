@@ -157,7 +157,7 @@ function SnippetPanel({ snippet }: { snippet: McpSnippet }) {
           ? "Run this once in a terminal."
           : `Add this to ${snippet.place.path}, merged with what the file holds.`}
       </p>
-      <pre className="max-h-[220px] overflow-y-auto rounded-lg bg-row-active p-2 font-mono text-2xs leading-[18px] break-all whitespace-pre-wrap text-content select-text">
+      <pre className="rounded-lg bg-row-active p-2 font-mono text-2xs leading-[18px] break-all whitespace-pre-wrap text-content select-text">
         {snippet.text}
       </pre>
       <div className="flex justify-end">
