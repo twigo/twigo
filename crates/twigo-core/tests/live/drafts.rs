@@ -538,10 +538,12 @@ async fn a_draft_another_writer_overtook_answers_stale_and_keep_mine_applies_it_
     let current = read(&cluster.admin, &path).await;
 
     let opened = agent.opened(draft).await;
+    let mut edited = opened.edited.clone();
+    edited["metadata"]["labels"]["by"] = json!("person");
     let stale = agent
-        .preview(&window, applying(&opened, opened.edited.clone(), draft))
+        .preview(&window, applying(&opened, edited.clone(), draft))
         .await;
-    let mut keep = applying(&opened, opened.edited.clone(), draft);
+    let mut keep = applying(&opened, edited, draft);
     keep.opened.as_mut().unwrap().lock = rv(&current);
     let preview = ready(agent.preview(&window, keep).await);
     agent.applied(&window, preview).await;
@@ -552,9 +554,10 @@ async fn a_draft_another_writer_overtook_answers_stale_and_keep_mine_applies_it_
     );
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["annotations"]["mine"], "1");
+    assert_eq!(after["metadata"]["labels"]["by"], "person");
     assert_eq!(after["metadata"]["labels"]["other"], "writer");
     assert_eq!(agent.core.draft(draft), None);
-    assert_eq!(agent.proposed(), [agent.named(draft, false)]);
+    assert_eq!(agent.proposed(), [agent.named(draft, true)]);
     cluster.delete(&namespace).await;
 }
 
