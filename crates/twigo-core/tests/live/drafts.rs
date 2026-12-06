@@ -157,14 +157,20 @@ fn pod_template(namespace: &str, name: &str) -> Value {
     })
 }
 
-/// The requests of `resource` that the API server served, by verb and the
-/// `dryRun` each carried, which `apiserver_request_total` counts once each
-/// one's route function returns ([`InstrumentRouteFunc`]), or a custom
-/// resource's handler ([`InstrumentHandlerFunc`]), a server-side apply as
-/// `APPLY` ([`CleanVerb`]), a create as `POST` ([`CanonicalVerb`]), and a dry
-/// run with `dry_run="All"` ([`cleanDryRun`]). A `DELETE` of a namespace's
-/// collection ([`CleanScope`]) is left out: the namespace controller sends
-/// one for each namespace another test deletes meanwhile.
+/// The requests of `resource` that read or write one object and the API
+/// server served, by verb and the `dryRun` each carried, which
+/// `apiserver_request_total` counts once each one's route function returns
+/// ([`InstrumentRouteFunc`]), or a custom resource's handler
+/// ([`InstrumentHandlerFunc`]): the `GET` of an object ([`CanonicalVerb`]),
+/// a server-side apply as `APPLY` ([`CleanVerb`]), a create as `POST`, a
+/// `PATCH`, a `PUT` or a `DELETE`, and a dry run with `dry_run="All"`
+/// ([`cleanDryRun`]).
+/// What others send of the resource meanwhile is left out: its `LIST` and
+/// `WATCH` ([`CanonicalVerb`], [`CleanVerb`]), and the namespace
+/// controller's `DELETE` of a namespace's collection ([`CleanScope`]) for
+/// each namespace another test deletes.
+/// Only a resource no other live test touches has a count that is its own,
+/// as PodTemplates and kwok's ResourceUsages.
 ///
 /// [`InstrumentRouteFunc`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L611-L627
 /// [`InstrumentHandlerFunc`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_handler.go#L361
@@ -172,7 +178,7 @@ fn pod_template(namespace: &str, name: &str) -> Value {
 /// [`CanonicalVerb`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L698-L708
 /// [`cleanDryRun`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L783-L797
 /// [`CleanScope`]: https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apiserver/pkg/endpoints/metrics/metrics.go#L661-L674
-async fn requests(admin: &kube::Client, resource: &str) -> BTreeMap<(String, String), u64> {
+async fn requests(admin: &kube::Client, resource: &str) -> Served {
     let request = http::Request::get("/metrics").body(Vec::new()).unwrap();
     let metrics = admin.request_text(request).await.unwrap();
     let resource = format!("resource=\"{resource}\"");
@@ -190,34 +196,42 @@ async fn requests(admin: &kube::Client, resource: &str) -> BTreeMap<(String, Str
     for line in metrics
         .lines()
         .filter(|line| line.starts_with("apiserver_request_total{") && line.contains(&resource))
-        .filter(|line| !(label(line, "verb") == "DELETE" && label(line, "scope") == "namespace"))
     {
-        let count = line.rsplit(' ').next().unwrap().parse::<f64>().unwrap() as u64;
-        let key = (label(line, "verb"), label(line, "dry_run"));
-        *served.entry(key).or_default() += count;
+        let verb = label(line, "verb");
+        let collection = verb == "DELETE" && label(line, "scope") == "namespace";
+        if ["GET", "APPLY", "POST", "PATCH", "PUT", "DELETE"].contains(&&*verb) && !collection {
+            let count = line.rsplit(' ').next().unwrap().parse::<f64>().unwrap() as u64;
+            *served.entry((verb, label(line, "dry_run"))).or_default() += count;
+        }
     }
     served
 }
 
-/// The requests of PodTemplates that the API server served, by verb; no
-/// other live test reads or writes one.
-async fn pod_templates(admin: &kube::Client) -> BTreeMap<String, u64> {
-    let mut served = BTreeMap::new();
-    for ((verb, _), count) in requests(admin, "podtemplates").await {
-        *served.entry(verb).or_default() += count;
-    }
+type Served = BTreeMap<(String, String), u64>;
+
+fn since(after: &Served, before: &Served) -> Served {
+    after
+        .iter()
+        .map(|(key, count)| (key.clone(), count - before.get(key).copied().unwrap_or(0)))
+        .filter(|(_, count)| *count > 0)
+        .collect()
+}
+
+fn once(served: &[(&str, &str)]) -> Served {
     served
+        .iter()
+        .map(|(verb, dry_run)| (((*verb).to_owned(), (*dry_run).to_owned()), 1))
+        .collect()
 }
 
-fn more(after: &BTreeMap<String, u64>, before: &BTreeMap<String, u64>, verb: &str) -> u64 {
-    after.get(verb).copied().unwrap_or(0) - before.get(verb).copied().unwrap_or(0)
-}
-
-fn dry_runs(after: &BTreeMap<String, u64>, before: &BTreeMap<String, u64>) -> u64 {
-    ["APPLY", "PATCH", "POST"]
-        .into_iter()
-        .map(|verb| more(after, before, verb))
-        .sum()
+async fn gone(admin: &kube::Client, path: &str) {
+    let read = admin
+        .request_text(http::Request::get(path).body(Vec::new()).unwrap())
+        .await;
+    assert!(
+        matches!(&read, Err(kube::Error::Api(status)) if status.code == 404),
+        "{read:?}"
+    );
 }
 
 #[tokio::test]
@@ -279,17 +293,11 @@ async fn a_create_and_an_update_answer_the_server_s_changes_with_its_defaults_an
         api,
         json!([{"op": "add", "path": "/metadata/labels", "value": {"tier": "api"}}])
     );
-    let missing = cluster
-        .admin
-        .request_text(
-            http::Request::get(format!(
-                "/api/v1/namespaces/{namespace}/configmaps/settings"
-            ))
-            .body(Vec::new())
-            .unwrap(),
-        )
-        .await;
-    assert!(matches!(missing, Err(kube::Error::Api(status)) if status.code == 404));
+    gone(
+        &cluster.admin,
+        &format!("/api/v1/namespaces/{namespace}/configmaps/settings"),
+    )
+    .await;
     cluster.delete(&namespace).await;
 }
 
@@ -423,22 +431,21 @@ async fn a_refused_diff_sends_the_server_no_dry_run_and_outside_the_grant_nothin
         &masked,
     )
     .await;
-    let before = pod_templates(&cluster.admin).await;
+    let served = async || requests(&cluster.admin, "podtemplates").await;
+    let before = served().await;
     changed(
         agent
             .diff(agent.create(pod_template(&namespace, "made")))
             .await,
         &agent,
     );
-    eventually(
-        "the apply's and the create's dry runs are counted",
-        || async { dry_runs(&pod_templates(&cluster.admin).await, &before) == 2 },
-    )
+    let created = once(&[("GET", ""), ("APPLY", "All"), ("POST", "All")]);
+    eventually("the read and the two dry runs are counted", || async {
+        since(&served().await, &before) == created
+    })
     .await;
-    let made = pod_templates(&cluster.admin).await;
-    assert_eq!(more(&made, &before, "GET"), 1, "{before:?} {made:?}");
-    assert_eq!(more(&made, &before, "APPLY"), 1, "{before:?} {made:?}");
-    assert_eq!(more(&made, &before, "POST"), 1, "{before:?} {made:?}");
+    let made = served().await;
+    assert_eq!(since(&made, &before), created, "{before:?} {made:?}");
     let before = made;
 
     let outside = agent
@@ -467,14 +474,14 @@ async fn a_refused_diff_sends_the_server_no_dry_run_and_outside_the_grant_nothin
     assert_eq!(outside.blocked.unwrap().reason, BlockReason::NoGrant);
     assert_eq!(masked.code, ErrorCode::DraftMasked);
     assert_eq!(secret.code, ErrorCode::DraftSecret);
+    let read = once(&[("GET", "")]);
     eventually("the update's read is counted", || async {
-        more(&pod_templates(&cluster.admin).await, &before, "GET") == 1
+        since(&served().await, &before) == read
     })
     .await;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    let after = pod_templates(&cluster.admin).await;
-    assert_eq!(more(&after, &before, "GET"), 1, "{before:?} {after:?}");
-    assert_eq!(dry_runs(&after, &before), 0, "{before:?} {after:?}");
+    let after = served().await;
+    assert_eq!(since(&after, &before), read, "{before:?} {after:?}");
     cluster.delete(&namespace).await;
 }
 
@@ -490,12 +497,8 @@ async fn a_grant_of_one_namespace_dry_runs_a_custom_resource_in_it_and_writes_no
         "metadata": {"name": "made", "namespace": namespace},
         "spec": {"usages": [{"containers": ["app"], "usage": {"cpu": {"value": "1m"}}}]},
     });
-    let sent = async || {
-        let mut sent = requests(&cluster.admin, "resourceusages").await;
-        sent.retain(|(verb, _), _| verb != "LIST" && verb != "WATCH");
-        sent
-    };
-    let before = sent().await;
+    let served = async || requests(&cluster.admin, "resourceusages").await;
+    let before = served().await;
 
     let made = made(&changed(
         agent.diff(agent.create(usage.clone())).await,
@@ -504,34 +507,18 @@ async fn a_grant_of_one_namespace_dry_runs_a_custom_resource_in_it_and_writes_no
 
     assert_eq!(made["spec"], usage["spec"]);
     assert!(made["metadata"]["uid"].is_string(), "{made}");
-    let expected: BTreeMap<_, _> = [("GET", ""), ("APPLY", "All"), ("POST", "All")]
-        .into_iter()
-        .map(|(verb, dry_run)| ((verb.to_owned(), dry_run.to_owned()), 1))
-        .collect();
-    let more = |after: &BTreeMap<(String, String), u64>| -> BTreeMap<_, _> {
-        after
-            .iter()
-            .map(|(key, count)| (key.clone(), count - before.get(key).copied().unwrap_or(0)))
-            .filter(|(_, count)| *count > 0)
-            .collect()
-    };
+    let created = once(&[("GET", ""), ("APPLY", "All"), ("POST", "All")]);
     eventually("the read and the two dry runs are counted", || async {
-        more(&sent().await) == expected
+        since(&served().await, &before) == created
     })
     .await;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(more(&sent().await), expected);
-    let missing = cluster
-        .admin
-        .request_text(
-            http::Request::get(format!(
-                "/apis/kwok.x-k8s.io/v1alpha1/namespaces/{namespace}/resourceusages/made"
-            ))
-            .body(Vec::new())
-            .unwrap(),
-        )
-        .await;
-    assert!(matches!(missing, Err(kube::Error::Api(status)) if status.code == 404));
+    assert_eq!(since(&served().await, &before), created);
+    gone(
+        &cluster.admin,
+        &format!("/apis/kwok.x-k8s.io/v1alpha1/namespaces/{namespace}/resourceusages/made"),
+    )
+    .await;
     cluster.delete(&namespace).await;
 }
 
