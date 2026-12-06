@@ -328,7 +328,7 @@ impl Agents {
     }
 
     /// The draft `id`, while it is kept.
-    pub(crate) fn draft(&self, id: DraftId) -> Option<Kept> {
+    pub(crate) fn draft(&self, id: DraftId) -> Option<Arc<Kept>> {
         self.state().drafts.get(id).cloned()
     }
 

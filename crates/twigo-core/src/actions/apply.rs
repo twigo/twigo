@@ -896,7 +896,7 @@ pub(crate) async fn preview(
 /// `reaches` now, as the core ends such a draft. The person changed it where
 /// the object they send is not the draft's as values.
 fn proposal(
-    kept: Option<Kept>,
+    kept: Option<Arc<Kept>>,
     context: &str,
     reaches: ClusterDigest,
     opened: Option<&OpenedEdit>,
@@ -920,7 +920,7 @@ fn proposal(
     }
     Ok(Proposal {
         client: kept.client,
-        label: kept.draft.label,
+        label: kept.draft.label.clone(),
         draft: kept.draft.id,
         changed: *edited != kept.edited,
     })
@@ -2498,14 +2498,14 @@ mod tests {
             locked: None,
         };
         let id = DraftId::new([1; 16]);
-        let kept = Kept {
+        let kept = Arc::new(Kept {
             cluster: made_on,
             opened: Some(opened.clone()),
             ..drafts::kept(1, 1, "web")
-        };
+        });
         let proposed = |reaches| {
             proposal(
-                Some(kept.clone()),
+                Some(Arc::clone(&kept)),
                 "kind-a",
                 reaches,
                 Some(&opened),

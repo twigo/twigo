@@ -8,6 +8,7 @@
 //! longer names it; none waits for the person.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde_json::Value;
 use twigo_ipc::{AgentEvent, Draft, DraftId, DraftOpened, ErrorCode, IpcError, OpenedEdit};
@@ -19,7 +20,7 @@ use crate::Core;
 pub(crate) const MOST: usize = 20;
 
 /// A draft as Twigo keeps it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Kept {
     /// What the pages hear of it.
     pub draft: Draft,
@@ -49,7 +50,7 @@ impl Kept {
 /// The drafts kept, oldest first.
 #[derive(Default)]
 pub(crate) struct Drafts {
-    kept: Vec<Kept>,
+    kept: Vec<Arc<Kept>>,
 }
 
 impl Drafts {
@@ -63,7 +64,7 @@ impl Drafts {
             let id = oldest.draft.id;
             ended.extend(self.end_where(|draft| draft.draft.id == id));
         }
-        self.kept.push(kept);
+        self.kept.push(Arc::new(kept));
         ended
     }
 
@@ -80,7 +81,7 @@ impl Drafts {
         ended
     }
 
-    pub(crate) fn get(&self, id: DraftId) -> Option<&Kept> {
+    pub(crate) fn get(&self, id: DraftId) -> Option<&Arc<Kept>> {
         self.kept.iter().find(|draft| draft.draft.id == id)
     }
 
@@ -105,7 +106,7 @@ impl Drafts {
 
 impl Core {
     /// The draft `id`, while Twigo keeps it.
-    pub fn draft(&self, id: DraftId) -> Option<Kept> {
+    pub fn draft(&self, id: DraftId) -> Option<Arc<Kept>> {
         self.agents.draft(id)
     }
 
@@ -114,18 +115,13 @@ impl Core {
     /// open does; the same each time it is asked, `draft.gone` once the draft
     /// has ended.
     pub async fn draft_open(&self, id: DraftId) -> Result<DraftOpened, IpcError> {
-        let Kept {
-            draft,
-            opened,
-            edited,
-            ..
-        } = self.draft(id).ok_or_else(gone)?;
-        let space = self.space_open(&draft.context).await?;
+        let kept = self.draft(id).ok_or_else(gone)?;
+        let space = self.space_open(&kept.draft.context).await?;
         Ok(DraftOpened {
             space: space.id,
-            opened,
-            edited,
-            label: draft.label,
+            opened: kept.opened.clone(),
+            edited: kept.edited.clone(),
+            label: kept.draft.label.clone(),
         })
     }
 
