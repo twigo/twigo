@@ -240,9 +240,11 @@ pub(crate) enum Live {
     /// create must, which would otherwise apply over what its agent never
     /// read: the read that finds the object refuses the edit with
     /// `draft.exists`. Where none is found it dry-runs the apply the
-    /// person's preview of the draft sends, whose answer stands; where that
-    /// answer would keep a draft, a dry-run create of the same object then
-    /// refuses the edit with `draft.exists` where the server finds one.
+    /// person's preview of the draft sends, whose answer stands, but that a
+    /// dry-run create of the same object follows each answer the server
+    /// gives that apply: where the server finds the object, it refuses the
+    /// edit with `draft.exists`, whatever the apply answered, and where it
+    /// fails otherwise, it refuses an answer that would keep a draft.
     New,
     /// As its caller read and checked it: an agent's update. It reads it
     /// again only where a status write alone moved it since, as a person's
@@ -1064,19 +1066,6 @@ pub(crate) async fn dry_run_edit(
             Tried::Send(to_send) => *to_send,
             Tried::Answered(answer) => return Ok(answer),
         };
-        let (config, create) = match config {
-            Some(config) if creates => {
-                let target = target.clone();
-                let (config, create) = jobs
-                    .run(move || {
-                        let create = create_request(&target, &config, true);
-                        (config, create)
-                    })
-                    .await;
-                (Some(config), Some(create))
-            }
-            config => (config, None),
-        };
         let answer = dry_run(
             Try {
                 clients: &clients,
@@ -1090,6 +1079,7 @@ pub(crate) async fn dry_run_edit(
                 bodiless: secret || release,
                 comparable_to,
                 lock,
+                creates,
                 keep,
             },
             config,
@@ -1113,11 +1103,6 @@ pub(crate) async fn dry_run_edit(
                 attempt += 1;
                 continue;
             }
-        }
-        if let Some(create) = create
-            && matches!(answer, Preview::Ready { .. } | Preview::Conflicts { .. })
-        {
-            made_anew(&clients, jobs, create).await?;
         }
         return Ok(answer);
     }
@@ -1334,6 +1319,9 @@ struct Try<'a, J> {
     bodiless: bool,
     comparable_to: Option<Arc<Value>>,
     lock: Option<String>,
+    /// It makes an object that must not exist ([`Live::New`]): a dry-run
+    /// create of what it sends follows each answer of its apply.
+    creates: bool,
     keep: Option<Keep<'a>>,
 }
 
@@ -1436,26 +1424,36 @@ async fn dry_run(
     let mut warnings = Vec::new();
     let (config, answered) = match config {
         Some(config) => {
-            let target = target.clone();
-            let (config, request) = jobs
+            let (target, creates) = (target.clone(), attempt.creates);
+            let (config, request, create) = jobs
                 .run(move || {
                     let request = apply_request(&target, &config, force, true);
-                    (config, request)
+                    let create = creates.then(|| create_request(&target, &config, true));
+                    (config, request, create)
                 })
                 .await;
-            match send_in(&clients.api, request?, jobs).await {
-                Ok((object, told)) => {
-                    warnings = told;
-                    add_answered(&mut secrets, &object);
-                    (Some(config), Some(object))
-                }
-                Err(error) => {
-                    return match fell_back(&attempt, combined, &error, &secrets).await {
+            let sent = send_in(&clients.api, request?, jobs).await;
+            let unsure = match create {
+                Some(create) if heard(&sent) => made_anew(clients, jobs, create).await?,
+                _ => None,
+            };
+            let (object, told) = match (sent, unsure) {
+                (Ok(_), Some(unsure)) => return Err(unsure),
+                (Ok(answered), None) => answered,
+                (Err(error), unsure) => {
+                    let answer = match fell_back(&attempt, combined, &error, &secrets).await {
                         Some(answer) => answer,
                         None => answer_refused(error, secrets, &attempt).await,
                     };
+                    return match (answer, unsure) {
+                        (Ok(Preview::Conflicts { .. }), Some(unsure)) => Err(unsure),
+                        (answer, _) => answer,
+                    };
                 }
-            }
+            };
+            warnings = told;
+            add_answered(&mut secrets, &object);
+            (Some(config), Some(object))
         }
         None => (None, None),
     };
@@ -1696,19 +1694,30 @@ async fn can_create(clients: &Clients, target: &Target, body: &Value) -> Result<
 
 /// Refuses with `draft.exists` a new object's edit where the server answers
 /// the dry run of its `create` `409` AlreadyExists, as it does where it finds
-/// the object as it would store it. Sent after the apply's dry run, it finds
-/// any object made before it, and one made after it was not there for that
-/// apply.
+/// the object as it would store it. Else it answers that dry run's failure,
+/// which leaves unknown whether the object exists, or none where the server
+/// would make the object. Sent after each answer of the apply's dry run, it
+/// finds any object made before it, the one that apply answered over among
+/// them, and one made after it was not there for that apply.
 async fn made_anew(
     clients: &Clients,
     jobs: &impl Jobs,
     create: http::Request<Vec<u8>>,
-) -> Result<(), IpcError> {
+) -> Result<Option<IpcError>, IpcError> {
     match send_in(&clients.api, create, jobs).await {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(None),
         Err(error) if already_exists(&error) => Err(exists()),
-        Err(error) => Err(errors::request(&error)),
+        Err(error) => Ok(Some(errors::request(&error))),
     }
+}
+
+/// Whether the server answered what [`send_in`] sent, a refusal and a body
+/// that does not decode among its answers: the gate's refusal and a request
+/// lost on the way got none.
+fn heard(sent: &Result<(Value, Vec<String>), kube::Error>) -> bool {
+    sent.as_ref()
+        .err()
+        .is_none_or(|error| matches!(error, kube::Error::Api(_) | kube::Error::SerdeError(_)))
 }
 
 /// The server's refusal of a create, dry run or not, whose object it found.
@@ -3169,6 +3178,7 @@ mod tests {
             bodiless: false,
             comparable_to: None,
             lock: Some("1".to_owned()),
+            creates: false,
             keep: Some(&keep),
         };
         let combined = Combined::Fallback {
@@ -3183,6 +3193,97 @@ mod tests {
             matches!(answer, Some(Ok(Preview::Stale { keepable: true, .. }))),
             "{answer:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_create_s_apply_the_server_answered_is_followed_by_its_create_and_one_lost_is_not() {
+        let target = deployment_target();
+        let object = Previewed {
+            context: "kind-a".to_owned(),
+            group: "apps".to_owned(),
+            kind: "Deployment".to_owned(),
+            namespace: Some("n".to_owned()),
+            name: "web".to_owned(),
+        };
+        let edited = Arc::new(json!({}));
+        let config = json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "n"}});
+        let refused =
+            json!({"kind": "Status", "code": 500, "reason": "InternalError", "message": "x"});
+        let (answering, asked) = scripted(vec![(500, refused), (201, config.clone())]);
+        let served =
+            |answer: fn(&Method) -> Result<http::Response<Full<Bytes>>, tower::BoxError>| {
+                let seen = Seen::default();
+                let recorded = Arc::clone(&seen);
+                let service = tower::service_fn(move |request: http::Request<Body>| {
+                    let method = request.method().clone();
+                    recorded.lock().unwrap().push((method.clone(), Value::Null));
+                    std::future::ready(answer(&method))
+                });
+                (Clients::over(Pipe::new(service), Budgets::default()), seen)
+            };
+        let (garbled, read) = served(|method| {
+            let (code, body) = match *method {
+                Method::PATCH => (200, "not JSON"),
+                _ => (201, "{}"),
+            };
+            Ok(http::Response::builder()
+                .status(code)
+                .body(Full::new(Bytes::from_static(body.as_bytes())))
+                .unwrap())
+        });
+        let (losing, tried) = served(|_| Err("lost".into()));
+
+        for (clients, seen, sent, code) in [
+            (
+                &answering,
+                &asked,
+                vec![Method::PATCH, Method::POST],
+                Some(ErrorCode::ServerUnavailable),
+            ),
+            (
+                &garbled,
+                &read,
+                vec![Method::PATCH, Method::POST],
+                Some(ErrorCode::AnswerUndecodable),
+            ),
+            (&losing, &tried, vec![Method::PATCH], None),
+        ] {
+            let attempt = Try {
+                clients,
+                jobs: &Here,
+                target: &target,
+                object: &object,
+                edited: &edited,
+                live: None,
+                ignored: Vec::new(),
+                release: false,
+                bodiless: false,
+                comparable_to: None,
+                lock: None,
+                creates: true,
+                keep: None,
+            };
+            let refused = dry_run(
+                attempt,
+                Some(config.clone()),
+                Vec::new(),
+                Combined::None,
+                false,
+                Vec::new(),
+            )
+            .await
+            .unwrap_err();
+            if let Some(code) = code {
+                assert_eq!(refused.code, code, "{refused:?}");
+            }
+            let methods: Vec<Method> = seen
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(method, _)| method.clone())
+                .collect();
+            assert_eq!(methods, sent);
+        }
     }
 
     #[test]

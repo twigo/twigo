@@ -1134,40 +1134,85 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     );
 }
 
-#[tokio::test]
-async fn a_create_whose_apply_the_server_refuses_answers_that_refusal_and_sends_no_create() {
-    let mut world = World::new(Namespaces::All).await;
+fn refusals() -> Vec<(StatusCode, Value, Result<DiffOutcome, ErrorCode>)> {
     let mut duplicated = status(500, "InternalError", json!([]));
     duplicated["message"] = json!(
         "failed to create typed patch object (/v1, Kind=ConfigMap) a/settings: .metadata.ownerReferences: duplicate entries for key [uid=\"1\"]"
     );
-    let mut manifest = config_map("a", "settings");
-    let owner = json!({"apiVersion": "v1", "kind": "ConfigMap", "name": "o", "uid": "1"});
-    manifest["metadata"]["ownerReferences"] = json!([owner, owner]);
-
-    for (code, refusal, answer) in [
+    let cause = |reason: &str, message: &str| json!([{"reason": reason, "message": message, "field": "data.k"}]);
+    vec![
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            duplicated,
-            ErrorCode::ApplyInvalidEdit,
+            StatusCode::CONFLICT,
+            status(409, "Conflict", json!([])),
+            Err(ErrorCode::ActionObjectChanged),
+        ),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            status(
+                422,
+                "Invalid",
+                cause("FieldValueInvalid", "field is immutable"),
+            ),
+            Ok(DiffOutcome::Immutable {
+                paths: vec!["data.k".to_owned()],
+            }),
+        ),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            status(
+                422,
+                "Invalid",
+                cause("FieldValueNotSupported", "Unsupported value"),
+            ),
+            Ok(DiffOutcome::Invalid {
+                causes: vec![InvalidField {
+                    path: "data.k".to_owned(),
+                    cause: "FieldValueNotSupported".to_owned(),
+                }],
+            }),
         ),
         (
             StatusCode::FORBIDDEN,
             status(403, "Forbidden", json!([])),
-            ErrorCode::DraftForbidden,
+            Err(ErrorCode::DraftForbidden),
         ),
         (
-            StatusCode::CONFLICT,
-            status(409, "Conflict", json!([])),
-            ErrorCode::ActionObjectChanged,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            duplicated,
+            Err(ErrorCode::ApplyInvalidEdit),
         ),
-    ] {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            status(500, "InternalError", json!([])),
+            Err(ErrorCode::ServerUnavailable),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_create_whose_apply_the_server_refuses_answers_that_refusal_where_its_create_finds_no_object()
+ {
+    let mut world = World::new(Namespaces::All).await;
+
+    for (code, refusal, answer) in refusals() {
         world.cluster.refuse_writes(code, refusal);
+        world
+            .cluster
+            .refuse_creates(StatusCode::NOT_FOUND, status(404, "NotFound", json!([])));
 
-        let refused = world.diff(create(manifest.clone())).await.unwrap_err();
+        let answered = world.diff(create(config_map("a", "settings"))).await;
 
-        assert_eq!(refused.code, answer);
-        assert_eq!(config_maps(&world.sent()), [READ, APPLY], "{answer:?}");
+        assert_eq!(
+            answered
+                .map(|answered| answered.outcome)
+                .map_err(|error| error.code),
+            answer
+        );
+        assert_eq!(
+            config_maps(&world.sent()),
+            [READ, APPLY, CREATE],
+            "{answer:?}"
+        );
     }
     assert_eq!(world.told(), []);
     let lines = audited(world.data.path(), "mcp");
@@ -1175,6 +1220,34 @@ async fn a_create_whose_apply_the_server_refuses_answers_that_refusal_and_sends_
         lines.iter().all(|line| line["draft"].is_null()),
         "{lines:?}"
     );
+}
+
+#[tokio::test]
+async fn a_create_whose_apply_would_keep_a_draft_answers_a_refusal_of_its_create() {
+    let mut world = World::new(Namespaces::All).await;
+    let conflict = status(
+        409,
+        "Conflict",
+        json!([{"reason": "FieldManagerConflict", "message": "conflict with \"other\"", "field": ".data.k"}]),
+    );
+
+    for applied in [None, Some(conflict)] {
+        if let Some(conflict) = applied {
+            world.cluster.refuse_writes(StatusCode::CONFLICT, conflict);
+        }
+        world
+            .cluster
+            .refuse_creates(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
+
+        let refused = world
+            .diff(create(config_map("a", "settings")))
+            .await
+            .unwrap_err();
+
+        assert_eq!(refused.code, ErrorCode::DraftForbidden);
+        assert_eq!(config_maps(&world.sent()), [READ, APPLY, CREATE]);
+    }
+    assert_eq!(world.told(), []);
 }
 
 #[tokio::test]
@@ -1186,10 +1259,17 @@ async fn an_object_made_after_a_create_s_read_answers_draft_exists_whatever_its_
         "Conflict",
         json!([{"reason": "FieldManagerConflict", "message": "conflict with \"other\"", "field": ".data.k"}]),
     );
+    let applied = [None, Some((StatusCode::CONFLICT, conflict))]
+        .into_iter()
+        .chain(
+            refusals()
+                .into_iter()
+                .map(|(code, refusal, _)| Some((code, refusal))),
+        );
 
-    for applied in [None, Some(conflict)] {
-        if let Some(conflict) = applied {
-            world.cluster.refuse_writes(StatusCode::CONFLICT, conflict);
+    for refused in applied {
+        if let Some((code, refusal)) = refused {
+            world.cluster.refuse_writes(code, refusal);
         }
         world
             .cluster
