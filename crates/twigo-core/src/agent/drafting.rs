@@ -5,7 +5,10 @@
 //! it names a path that view masks, drops or cuts, so that nothing the agent
 //! cannot read reaches its answer, nor the object it proposes. No text a
 //! server or a webhook wrote reaches the agent: its answer holds field paths,
-//! cause types and field managers, bounded, and a count of warnings.
+//! cut where they reach a path that view hides, cause types and field
+//! managers, bounded, and a count of warnings.
+
+mod paths;
 
 use std::io;
 use std::sync::Arc;
@@ -28,6 +31,7 @@ use twigo_redact::{for_agent, for_view, holds_helm_release, holds_tiller_release
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
 use crate::actions::{self, Found, Preview, Previewing, Target, dry_run_edit, previewed};
 use crate::drafts::{Kept, Proposed};
+use paths::Hiding;
 
 /// The most characters of a field manager an answer names, as Kubernetes
 /// bounds one
@@ -149,7 +153,7 @@ impl Agent {
             DiffAction::Create => "manifest",
             DiffAction::Update => "patch",
         };
-        let (answer, found) = self
+        let (answer, found, kept_edited) = self
             .work(noted, move |masked| {
                 let outcome = match (outcome, draft) {
                     (Outcome::Changed(answer), Some(id)) => changed(*answer, id, masked)?,
@@ -160,9 +164,11 @@ impl Agent {
                     (Outcome::Done(outcome), None) => outcome,
                     _ => unreachable!("a draft is minted for each outcome that keeps one"),
                 };
+                let outcome = seen(outcome, &kept_edited);
                 let found = found(&outcome);
                 let result = cap::json(DiffResult { header, outcome });
-                cap::whole(masked, result, &[narrow_with]).map(|answer| (answer, found))
+                cap::whole(masked, result, &[narrow_with])
+                    .map(|answer| (answer, found, kept_edited))
             })
             .await?;
         if let Some(id) = draft {
@@ -315,26 +321,14 @@ fn answered(preview: Preview, action: DiffAction) -> Result<Outcome, IpcError> {
             };
             Outcome::Changed(Box::new(changed))
         }
-        Preview::Conflicts { conflicts } => {
-            let conflicts = conflicts
-                .into_iter()
-                .map(|conflict| ApplyConflict {
-                    path: printable(&conflict.path, FIELD),
-                    manager: printable(&conflict.manager, MANAGER),
-                })
-                .collect();
-            Outcome::Conflicts(conflicts)
-        }
+        Preview::Conflicts { conflicts } => Outcome::Conflicts(conflicts),
         Preview::Stale { .. } => {
             return Err(IpcError::new(
                 ErrorCode::ActionObjectChanged,
                 "the object changed on the server while Twigo dry-ran this change: call `diff` again",
             ));
         }
-        Preview::Immutable { paths, .. } => {
-            let paths = paths.iter().map(|path| printable(path, FIELD)).collect();
-            Outcome::Done(DiffOutcome::Immutable { paths })
-        }
+        Preview::Immutable { paths, .. } => Outcome::Done(DiffOutcome::Immutable { paths }),
     })
 }
 
@@ -375,17 +369,68 @@ fn changed(answer: Changed, draft: DraftId, masked: &mut usize) -> Result<DiffOu
 }
 
 /// The fields a server's refusal of the change names, each with its
-/// cause's type, as the agent reads them.
+/// cause's type.
 fn refused_fields(error: &IpcError) -> Vec<InvalidField> {
     error
         .server
         .iter()
         .flat_map(|status| &status.causes)
         .map(|cause| InvalidField {
-            path: printable(&cause.field, FIELD),
-            cause: printable(&cause.reason, CAUSE),
+            path: cause.field.clone(),
+            cause: cause.reason.clone(),
         })
         .collect()
+}
+
+/// `outcome` as the agent reads it: each path its conflicts, its invalid
+/// fields or its immutable ones name cut where it reaches a path the
+/// agent's view of `edited` hides ([`Hiding::path`]), which holds each one
+/// its view of the object as read hides, as [`patch`] refuses operations
+/// that move, remove or show one; each text cut to its bound, and each
+/// conflict, field or path named once.
+fn seen(outcome: DiffOutcome, edited: &Value) -> DiffOutcome {
+    let hiding = || Hiding::new(edited, hidden(edited));
+    let shown = |hiding: &Hiding<'_>, path: &str| printable(&hiding.path(path), FIELD);
+    match outcome {
+        DiffOutcome::Conflicts { conflicts, draft } => {
+            let hiding = hiding();
+            let conflicts = conflicts.into_iter().map(|conflict| ApplyConflict {
+                path: shown(&hiding, &conflict.path),
+                manager: printable(&conflict.manager, MANAGER),
+            });
+            DiffOutcome::Conflicts {
+                conflicts: once(conflicts),
+                draft,
+            }
+        }
+        DiffOutcome::Invalid { causes } => {
+            let hiding = hiding();
+            let causes = causes.into_iter().map(|cause| InvalidField {
+                path: shown(&hiding, &cause.path),
+                cause: printable(&cause.cause, CAUSE),
+            });
+            DiffOutcome::Invalid {
+                causes: once(causes),
+            }
+        }
+        DiffOutcome::Immutable { paths } => {
+            let hiding = hiding();
+            let paths = paths.iter().map(|path| shown(&hiding, path));
+            DiffOutcome::Immutable { paths: once(paths) }
+        }
+        outcome => outcome,
+    }
+}
+
+/// `items` in their order, each once.
+fn once<T: PartialEq>(items: impl IntoIterator<Item = T>) -> Vec<T> {
+    let mut once = Vec::new();
+    for item in items {
+        if !once.contains(&item) {
+            once.push(item);
+        }
+    }
+    once
 }
 
 /// The word of the audit line for what a dry run found.

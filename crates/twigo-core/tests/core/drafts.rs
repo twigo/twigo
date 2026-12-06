@@ -218,7 +218,7 @@ fn config_map(namespace: &str, name: &str) -> Value {
     })
 }
 
-fn stage(world: &World, objects: Value) {
+fn stage(world: &World, spec: Value) {
     world.cluster.fake.put(
         "apiregistration.k8s.io",
         "apiservices",
@@ -238,7 +238,7 @@ fn stage(world: &World, objects: Value) {
             "apiVersion": "kwok.x-k8s.io/v1alpha1",
             "kind": "Stage",
             "metadata": {"name": "db"},
-            "spec": {"resourceRef": {"apiGroup": "v1", "kind": "Pod"}, "objects": objects},
+            "spec": spec,
         }),
     );
 }
@@ -776,10 +776,10 @@ async fn an_insert_or_a_removal_in_a_list_that_holds_a_hidden_value_is_refused()
         .put("apps", "deployments", Some("a"), web);
     stage(
         &world,
-        json!([
+        json!({"objects": [
             {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "c"}, "data": {"k": "v"}},
             {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"}, "data": {"password": HIDDEN}},
-        ]),
+        ]}),
     );
     let containers = "/spec/template/spec/containers";
     let header = |at: usize| format!("{containers}/{at}/livenessProbe/httpGet/httpHeaders/0");
@@ -893,7 +893,7 @@ async fn a_change_that_would_show_a_masked_value_is_refused() {
     let world = World::new(Namespaces::All).await;
     stage(
         &world,
-        json!([{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"}, "data": {"password": "c2VjcmV0"}}]),
+        json!({"objects": [{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"}, "data": {"password": "c2VjcmV0"}}]}),
     );
     world.sent();
 
@@ -911,6 +911,105 @@ async fn a_change_that_would_show_a_masked_value_is_refused() {
 
     assert_eq!(refused.code, ErrorCode::DraftMasked);
     assert_eq!(dry_runs(&world.sent()), 0);
+}
+
+#[tokio::test]
+async fn a_path_the_server_names_in_what_the_agent_reads_masked_answers_as_the_masked_path_once() {
+    let world = World::new(Namespaces::All).await;
+    stage(
+        &world,
+        json!({
+            "values": {"auth": {"password": "hunter22"}, "hosts": ["hunter22.example"]},
+            "manifest": {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "s"}, "extra": {"copy": "hunter22", "other": "hunter22"}},
+        }),
+    );
+    let labelled = || DiffArgs {
+        namespace: None,
+        ..update(
+            "stages",
+            "db",
+            json!([{"op": "add", "path": "/metadata/labels", "value": {"tier": "db"}}]),
+        )
+    };
+    let conflict = |field: &str, manager: &str| json!({"reason": "FieldManagerConflict", "message": format!("conflict with \"{manager}\" using kwok.x-k8s.io/v1alpha1"), "field": field});
+    let invalid = |field: &str, message: &str| json!({"reason": "FieldValueInvalid", "message": message, "field": field});
+    world.cluster.refuse_patches(
+        StatusCode::CONFLICT,
+        status(
+            409,
+            "Conflict",
+            json!([
+                conflict(".spec.values.auth.password", "flux"),
+                conflict(r#".spec.values.hosts[="hunter22.example"]"#, "flux"),
+                conflict(".spec.manifest.extra.copy", "flux"),
+                conflict(".spec.manifest.extra.other", "flux"),
+                conflict(".metadata.labels.tier", "other"),
+            ]),
+        ),
+    );
+
+    let conflicts = world.diff(labelled()).await.unwrap().outcome;
+    world.cluster.refuse_patches(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        status(
+            422,
+            "Invalid",
+            json!([
+                invalid("spec.manifest.extra.copy", "Invalid value"),
+                invalid("spec.manifest.extra[other]", "Invalid value"),
+                invalid("metadata.labels.tier", "Invalid value"),
+            ]),
+        ),
+    );
+    let refused = world.diff(labelled()).await.unwrap().outcome;
+    world.cluster.refuse_patches(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        status(
+            422,
+            "Invalid",
+            json!([
+                invalid("spec.manifest.extra.copy", "field is immutable"),
+                invalid("spec.values.hosts[0]", "field is immutable"),
+            ]),
+        ),
+    );
+    let immutable = world.diff(labelled()).await.unwrap().outcome;
+
+    let DiffOutcome::Conflicts { conflicts, .. } = conflicts else {
+        panic!("{conflicts:?}");
+    };
+    let named: Vec<(&str, &str)> = conflicts
+        .iter()
+        .map(|conflict| (conflict.path.as_str(), conflict.manager.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (".spec.values.auth.password", "flux"),
+            (".spec.values.hosts[0]", "flux"),
+            (".spec.manifest.extra", "flux"),
+            (".metadata.labels.tier", "other"),
+        ]
+    );
+    let field = |path: &str| InvalidField {
+        path: path.to_owned(),
+        cause: "FieldValueInvalid".to_owned(),
+    };
+    assert_eq!(
+        refused,
+        DiffOutcome::Invalid {
+            causes: vec![field("spec.manifest.extra"), field("metadata.labels.tier")]
+        }
+    );
+    assert_eq!(
+        immutable,
+        DiffOutcome::Immutable {
+            paths: vec![
+                "spec.manifest.extra".to_owned(),
+                "spec.values.hosts[0]".to_owned()
+            ]
+        }
+    );
 }
 
 #[tokio::test]

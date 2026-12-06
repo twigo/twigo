@@ -698,7 +698,8 @@ pub enum DiffOutcome {
         draft: DraftId,
     },
     /// Other field managers own fields it sets: kept as `draft`, as only the
-    /// person takes those fields or gives up the change to them.
+    /// person takes those fields or gives up the change to them. A path
+    /// that reaches a field `get` masks ends there.
     Conflicts {
         conflicts: Vec<ApplyConflict>,
         draft: DraftId,
@@ -707,7 +708,8 @@ pub enum DiffOutcome {
     Unchanged { ignored: Vec<String> },
     /// The server refused fields of it, and nothing is kept.
     Invalid { causes: Vec<InvalidField> },
-    /// It changes fields that cannot change once set, and nothing is kept.
+    /// It changes fields that cannot change once set, and nothing is kept;
+    /// a path that reaches a field `get` masks ends there.
     Immutable { paths: Vec<String> },
 }
 
@@ -715,7 +717,8 @@ pub enum DiffOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InvalidField {
-    /// As the server names it: `spec.template.spec.containers[0].imagePullPolicy`.
+    /// As the server names it, `spec.template.spec.containers[0].imagePullPolicy`,
+    /// ending at a field `get` masks that it reaches.
     pub path: String,
     /// Why, as the server's cause type names it: `FieldValueInvalid`,
     /// `FieldValueRequired`, `FieldValueNotSupported`…
