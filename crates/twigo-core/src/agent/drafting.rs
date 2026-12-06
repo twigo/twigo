@@ -194,7 +194,7 @@ impl Agent {
             if !self.core.agents.drafted(kept, reaches) {
                 return Err(IpcError::new(
                     ErrorCode::DraftGone,
-                    "the person withdrew this agent's grant, or the context came to reach another cluster, while Twigo dry-ran the change, so Twigo keeps no draft of it",
+                    "the person withdrew this agent's grant or forgot this agent, or the context came to reach another cluster or none, as when the kubeconfig no longer names it, while Twigo dry-ran the change, so Twigo keeps no draft of it",
                 ));
             }
         }
