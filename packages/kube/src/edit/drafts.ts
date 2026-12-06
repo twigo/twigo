@@ -46,6 +46,7 @@ interface Entry {
 export class DraftEdits {
   readonly changes = new Changes();
   readonly #entries = new Map<string, Entry>();
+  readonly #forgotten: ((uri: string) => void)[] = [];
 
   constructor(
     private readonly backend: Backend,
@@ -124,6 +125,11 @@ export class DraftEdits {
     );
   }
 
+  /** Tells `listener` the URI of each draft this lets go of, which no editor shows any more. */
+  onForget(listener: (uri: string) => void): void {
+    this.#forgotten.push(listener);
+  }
+
   /** Whether this is the first time the editor asks, for the preview that comes as the draft opens. */
   takePreview(uri: string): boolean {
     const entry = this.#entries.get(uri);
@@ -156,6 +162,7 @@ export class DraftEdits {
       return false;
     this.#entries.delete(uri);
     this.copies.forget(uri);
+    for (const listener of this.#forgotten) listener(uri);
     return true;
   }
 

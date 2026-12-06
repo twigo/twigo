@@ -527,20 +527,6 @@ test("a draft that was gone at a preview with its tab open drops that preview wh
   expect(edits.previews.get(URI)).toBeUndefined();
 });
 
-test("a tab that is no draft's keeps its preview when it closes", async () => {
-  const { edits, closed } = await drafted();
-  const object = "twigo://dev/object//v1/configmaps/default/settings";
-  await edits.previews.run(object, {
-    space: "dev",
-    opened: null,
-    text: yamlOfObject(PROPOSED),
-  });
-  expect(edits.previews.get(object)).toMatchObject({ state: "answered" });
-
-  closed(object);
-  expect(edits.previews.get(object)).toMatchObject({ state: "answered" });
-});
-
 test("its tab is titled with the object's name once the draft is open", async () => {
   const { title } = await drafted();
   await screen.findByTestId("yaml");

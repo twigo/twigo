@@ -209,10 +209,8 @@ export function registerEdits(
    */
   const present = (uri: string, result: Preview | undefined) => {
     if (result === undefined) return;
-    if (result.state === "failed" && result.error?.code === "draft.gone") {
+    if (result.state === "failed" && result.error?.code === "draft.gone")
       drafts.end(uri);
-      if (copies.get(uri) === undefined) dropPreview(uri);
-    }
     if (!inView(uri)) return;
     if (parseObjectUri(uri)) tabs.set(uri, "yaml");
     const page =
@@ -655,10 +653,7 @@ export function registerEdits(
   previews.changes.subscribe(follow);
   follow();
 
-  // Runs after the draft service's own listener, which takes the copy of an ended draft away.
-  editors.onClose((uri) => {
-    if (parseDraftUri(uri) && copies.get(uri) === undefined) dropPreview(uri);
-  });
+  drafts.onForget(dropPreview);
 
   workbench.agents.onDraftEnded((id) => {
     for (const uri of drafts.editorsOf(id)) {
