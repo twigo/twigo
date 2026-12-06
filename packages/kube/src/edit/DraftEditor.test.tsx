@@ -509,6 +509,26 @@ test("a failed tab already in front asks again when the person opens it again, a
   expect(fake.requests("draft_open")).toHaveLength(2);
 });
 
+test("a preview that finds its draft gone after the tab closed is let go of with the draft", async () => {
+  const { fake, edits, run, closeTab } = await drafted();
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+
+  const asking = fake.hold("apply_preview");
+  const previewing = run("k8s.edit.apply");
+  await vi.waitFor(() => {
+    expect(fake.requests("apply_preview")).toHaveLength(2);
+  });
+  closeTab();
+  asking.refuse("draft.gone");
+  await previewing;
+
+  expect(edits.previews.get(URI)).toBeUndefined();
+  expect(edits.drafts.get(URI)).toBeUndefined();
+  expect(edits.copies.get(URI)).toBeUndefined();
+});
+
 test("its tab is titled with the object's name once the draft is open", async () => {
   const { title } = await drafted();
   await screen.findByTestId("yaml");

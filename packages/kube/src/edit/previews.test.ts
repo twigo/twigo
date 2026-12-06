@@ -112,6 +112,21 @@ test("an answer that comes after the preview was cleared is dropped", async () =
   expect(previews.get("a")).toBeUndefined();
 });
 
+test("a preview asked after a clear is not outdated by the answer of one asked before it", async () => {
+  const fake = createFake();
+  const asking = fake.hold("apply_preview");
+  const previews = new Previews(fake);
+  const before = previews.run("a", subject(EDITED));
+  previews.clear("a");
+  const after = previews.run("a", subject(`${EDITED}# after\n`));
+  asking.release(ready());
+  await expect(before).resolves.toBeUndefined();
+  expect(previews.get("a")).toMatchObject({ state: "running" });
+  asking.release(ready());
+  expect(await after).toBe(previews.get("a"));
+  expect(previews.get("a")).toMatchObject({ state: "answered" });
+});
+
 test("an answer that a newer preview came before is nothing to show, and the newer one is kept", async () => {
   const { previews } = previewing();
   const older = previews.run("a", subject(EDITED));

@@ -211,6 +211,7 @@ export function registerEdits(
     if (result === undefined) return;
     if (result.state === "failed" && result.error?.code === "draft.gone") {
       drafts.end(uri);
+      if (copies.get(uri) === undefined) dropPreview(uri);
     }
     if (!inView(uri)) return;
     if (parseObjectUri(uri)) tabs.set(uri, "yaml");
