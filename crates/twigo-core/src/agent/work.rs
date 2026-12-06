@@ -81,8 +81,6 @@ impl Work {
         .await
     }
 
-    /// Runs `before` with its client at the start of each job from now on,
-    /// on the job's thread.
     /// What `job` returns, run as `client`'s job, with the masks it counted
     /// in what it answers.
     pub(crate) async fn masked<T: Send + 'static>(
@@ -98,6 +96,8 @@ impl Work {
         .await
     }
 
+    /// Runs `before` with its client at the start of each job from now on,
+    /// on the job's thread.
     #[cfg(feature = "test-util")]
     pub(crate) fn before(&self, before: Before) {
         *self.before.lock().unwrap_or_else(|held| held.into_inner()) = Some(before);

@@ -244,8 +244,9 @@ pub(crate) enum Live {
     /// answer would keep a draft, a dry-run create of the same object then
     /// refuses the edit with `draft.exists` where the server finds one.
     New,
-    /// As its caller read and checked it, which it reads no second time: an
-    /// agent's update.
+    /// As its caller read and checked it: an agent's update. It reads it
+    /// again only where a status write alone moved it since, as a person's
+    /// edit does.
     Given(Value),
 }
 
