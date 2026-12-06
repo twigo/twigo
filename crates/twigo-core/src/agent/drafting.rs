@@ -30,6 +30,7 @@ use twigo_kinds::Scope;
 use twigo_kube::client::{Clients, Server};
 use twigo_redact::{for_agent, for_view, holds_helm_release, holds_tiller_release, masks};
 
+use super::work::Masked;
 use super::{Agent, Noted, Reach, cap, invalid, kinds, parsed, releases, scan, scope, secrets};
 use crate::actions::{self, Failed, Found, Preview, Previewing, Target, dry_run_edit, previewed};
 use crate::drafts::Kept;
@@ -148,7 +149,7 @@ impl Agent {
                         draft: id,
                     },
                     (Outcome::Invalid(error), None) => DiffOutcome::Invalid {
-                        causes: refused_fields(*error),
+                        causes: refused_fields(*error, masked),
                     },
                     (Outcome::Done(outcome), None) => outcome,
                     _ => unreachable!("a draft is minted for each outcome that keeps one"),
@@ -364,8 +365,8 @@ fn changed(answer: Changed, draft: DraftId, masked: &mut usize) -> Result<DiffOu
 }
 
 /// The fields a server's refusal of the change names, each with its
-/// cause's type.
-fn refused_fields(error: IpcError) -> Vec<InvalidField> {
+/// cause's type, made as the call's job, whose [`Masked`] only it holds.
+fn refused_fields(error: IpcError, _: &Masked) -> Vec<InvalidField> {
     error
         .server
         .into_iter()

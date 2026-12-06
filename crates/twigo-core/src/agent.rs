@@ -47,6 +47,7 @@ use twigo_kube::client::{Actor, Clients};
 use twigo_panic::contain;
 use twigo_policy::{Attributes, ClientId, ClusterDigest, Grant, McpCall, McpOutcome, McpTarget};
 use twigo_sessions::logs::once::{self as logs, Bound, MAX_LIMIT, Once, Since};
+use work::Masked;
 pub(crate) use work::Work;
 
 use crate::Core;
@@ -434,15 +435,12 @@ impl Agent {
     async fn work<T: Send + 'static>(
         &self,
         noted: &mut Noted,
-        job: impl FnOnce(&mut usize) -> T + Send + 'static,
+        job: impl FnOnce(&mut Masked) -> T + Send + 'static,
     ) -> T {
-        let (done, masked) = self
-            .run(move || {
-                let mut masked = 0;
-                let done = job(&mut masked);
-                (done, masked)
-            })
-            .await;
+        let client = self
+            .client
+            .expect("an agent works only once its client is connected");
+        let (done, masked) = self.core.agent_work.masked(client, job).await;
         noted.masked += masked;
         done
     }
@@ -666,7 +664,7 @@ impl Agent {
                     "the server answered with no object",
                 ));
             };
-            *masked = object.values().map(twigo_redact::masks).sum();
+            **masked = object.values().map(twigo_redact::masks).sum();
             let frame = GetResult {
                 header,
                 object: Map::new(),
@@ -734,7 +732,7 @@ impl Agent {
             let overview = objects::overview(&json, &printed, &events, &facts);
             let withheld = twigo_describe::withheld(&overview);
             let overview = cap::json(overview);
-            *masked = withheld + twigo_redact::masks(&overview);
+            **masked = withheld + twigo_redact::masks(&overview);
             let frame = DescribeResult {
                 header,
                 overview: Map::new(),
