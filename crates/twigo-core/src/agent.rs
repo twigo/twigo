@@ -1437,12 +1437,7 @@ fn longer(what: &str, text: Option<&str>, most: usize) -> Result<(), IpcError> {
 /// Refuses a filter longer than [`FILTER`], as its regex's parse costs time
 /// for each character before any bound of its build refuses it.
 fn filter(text: Option<&str>) -> Result<(), IpcError> {
-    match text {
-        Some(text) if text.chars().count() > FILTER => {
-            Err(invalid(format!("a filter is at most {FILTER} characters")))
-        }
-        _ => Ok(()),
-    }
+    longer("filter", text, FILTER)
 }
 
 /// Refuses a label selector longer than [`SELECTOR`] or of more than
@@ -1452,11 +1447,7 @@ fn selector(text: Option<&str>) -> Result<(), IpcError> {
     let Some(text) = text else {
         return Ok(());
     };
-    if text.chars().count() > SELECTOR {
-        return Err(invalid(format!(
-            "a label selector is at most {SELECTOR} characters"
-        )));
-    }
+    longer("label selector", Some(text), SELECTOR)?;
     match Selector::parse(text) {
         Ok(selector) if selector.requirements() > REQUIREMENTS => Err(invalid(format!(
             "a label selector holds at most {REQUIREMENTS} requirements"
