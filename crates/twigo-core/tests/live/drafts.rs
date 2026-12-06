@@ -472,7 +472,7 @@ async fn the_person_applies_an_agent_s_draft_as_the_window_sends_it_and_the_draf
             "deployments",
             &namespace,
             "web",
-            json!([{"op": "replace", "path": "/spec/replicas", "value": 3}]),
+            json!([{"op": "add", "path": "/metadata/annotations/mine", "value": "1"}]),
         ))
         .await;
 
@@ -486,7 +486,10 @@ async fn the_person_applies_an_agent_s_draft_as_the_window_sends_it_and_the_draf
     agent.applied(&window, preview).await;
 
     assert_eq!(opened.space, cluster.context);
-    assert_eq!(read(&cluster.admin, &path).await["spec"]["replicas"], 3);
+    assert_eq!(
+        read(&cluster.admin, &path).await["metadata"]["annotations"]["mine"],
+        "1"
+    );
     assert_eq!(agent.core.draft(draft), None);
     assert_eq!(agent.proposed(), [agent.named(draft, false)]);
     cluster.delete(&namespace).await;
@@ -507,7 +510,7 @@ async fn a_draft_another_writer_overtook_answers_stale_and_keep_mine_applies_it_
             "deployments",
             &namespace,
             "web",
-            json!([{"op": "replace", "path": "/spec/replicas", "value": 3}]),
+            json!([{"op": "add", "path": "/metadata/annotations/mine", "value": "1"}]),
         ))
         .await;
     merge_patch(
@@ -533,7 +536,7 @@ async fn a_draft_another_writer_overtook_answers_stale_and_keep_mine_applies_it_
         "{stale:?}"
     );
     let after = read(&cluster.admin, &path).await;
-    assert_eq!(after["spec"]["replicas"], 3);
+    assert_eq!(after["metadata"]["annotations"]["mine"], "1");
     assert_eq!(after["metadata"]["labels"]["other"], "writer");
     assert_eq!(agent.core.draft(draft), None);
     assert_eq!(agent.proposed(), [agent.named(draft, false)]);
