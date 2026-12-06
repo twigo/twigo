@@ -316,9 +316,9 @@ enum Entry {
 #[derive(Default)]
 pub(crate) struct Plans {
     entries: HashMap<PlanId, Entry>,
-    /// What each preview prepared, with what `start_preview` answered it,
-    /// until a plan takes it or a newer preview of the same object starts.
-    previews: HashMap<PreviewId, (Prepared, u64)>,
+    /// What each preview prepared, with the preview it came from, until a
+    /// plan takes it or a newer preview of the same object starts.
+    previews: HashMap<PreviewId, (Prepared, FromPreview)>,
     /// The newest preview started of each object, so an older one that
     /// finishes later keeps nothing.
     started: HashMap<Previewed, u64>,
@@ -458,14 +458,14 @@ impl Bus {
 
     /// Starts a preview of an object: an older one is good only for the
     /// diff it answered, so it stops being runnable now, whether it is kept
-    /// or a plan made from it waits, whatever this one answers. Returns what
-    /// `keep_preview` asks for.
+    /// or a plan made from it waits, whatever this one answers. Returns the
+    /// `started` of the [`FromPreview`] that `keep_preview` asks for.
     pub(crate) fn start_preview(&self, window: &Window, object: &Previewed) -> u64 {
         let mut page = window.page();
         let plans = &mut page.plans;
         plans.next_started += 1;
         let started = plans.next_started;
-        plans.previews.retain(|_, (kept, _)| kept.object != *object);
+        plans.previews.retain(|_, (_, from)| from.object != *object);
         plans.entries.retain(|_, entry| {
             !matches!(entry, Entry::Waiting(waiting) if waiting.planned.previewed().is_some_and(|from| from.object == *object))
         });
@@ -481,12 +481,12 @@ impl Bus {
         clients.planned(&self.steward, std::slice::from_ref(write))
     }
 
-    /// Keeps what a preview prepared, unless a newer preview of the object
-    /// has started since.
+    /// Keeps what the preview `from` prepared, unless a newer preview of its
+    /// object has started since.
     pub(crate) fn keep_preview(
         &self,
         window: &Window,
-        started: u64,
+        from: FromPreview,
         prepared: Prepared,
     ) -> Result<PreviewId, IpcError> {
         let id = PreviewId(self.next_preview.fetch_add(1, Ordering::Relaxed) + 1);
@@ -498,25 +498,25 @@ impl Bus {
             ));
         }
         let plans = &mut page.plans;
-        if plans.started.get(&prepared.object) != Some(&started) {
+        if plans.started.get(&from.object) != Some(&from.started) {
             return Err(IpcError::new(
                 ErrorCode::BusPreviewReplaced,
                 "a newer preview of this object replaced this one",
             ));
         }
-        plans.previews.insert(id, (prepared, started));
+        plans.previews.insert(id, (prepared, from));
         Ok(id)
     }
 
-    /// Takes what a preview prepared, so none is applied twice, with what
-    /// `start_preview` answered it, once `allowed` lets it; refused previews
-    /// stay for their page.
+    /// Takes what a preview prepared, so none is applied twice, with the
+    /// preview it came from, once `allowed` lets it; refused previews stay
+    /// for their page.
     fn take_preview(
         &self,
         window: &Window,
         id: PreviewId,
         allowed: impl FnOnce(&Prepared) -> Result<(), IpcError>,
-    ) -> Result<(Prepared, u64), IpcError> {
+    ) -> Result<(Prepared, FromPreview), IpcError> {
         let mut page = window.page();
         let previews = &mut page.plans.previews;
         let Some((prepared, _)) = previews.get(&id) else {

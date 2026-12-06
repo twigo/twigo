@@ -81,7 +81,6 @@ use crate::{Core, Window};
 /// What a preview prepared, sent by the plan of its id.
 pub(crate) struct Prepared {
     pub context: String,
-    pub object: Previewed,
     pub writes: Vec<Attributes>,
     /// That of the clients the preview read with, which its plan runs on.
     pub connection: Option<Connection>,
@@ -90,8 +89,6 @@ pub(crate) struct Prepared {
     what: String,
     kubectl: String,
     step: Step,
-    /// The agent's draft the edit applies, which its keeper names.
-    proposed: Option<Proposal>,
 }
 
 impl Prepared {
@@ -873,9 +870,13 @@ pub(crate) async fn preview(
             .resources(),
     };
 
-    let keep = |mut prepared: Prepared| {
-        prepared.proposed = proposed.clone();
-        core.bus.keep_preview(window, started, prepared)
+    let keep = |prepared| {
+        let from = FromPreview {
+            object: object.clone(),
+            started,
+            proposed: proposed.clone(),
+        };
+        core.bus.keep_preview(window, from, prepared)
     };
     let preview = dry_run_edit(
         core,
@@ -968,11 +969,6 @@ pub(crate) async fn dry_run_edit(
         dropped,
         keep,
     } = previewing;
-    let object = previewed(
-        &context,
-        opened.as_ref().map(|(_, opened)| opened.as_ref()),
-        &edited,
-    );
     let (target, status_subresource, clients) = checked_target(
         context.clone(),
         resources,
@@ -1073,7 +1069,6 @@ pub(crate) async fn dry_run_edit(
                 keep,
                 answering: Answering {
                     target: target.clone(),
-                    object: object.clone(),
                     edited: Arc::clone(&edited),
                     live: live.clone(),
                     ignored,
@@ -1319,7 +1314,6 @@ struct Try<'a, J> {
 #[derive(Clone)]
 struct Answering {
     target: Target,
-    object: Previewed,
     edited: Arc<Value>,
     live: Option<Arc<Value>>,
     ignored: Vec<String>,
@@ -1501,7 +1495,6 @@ async fn dry_run(
             }
             let prepared = Prepared {
                 context: target.context.clone(),
-                object: answering.object.clone(),
                 writes,
                 connection: answering.connection,
                 kubectl: line,
@@ -1516,7 +1509,6 @@ async fn dry_run(
                     secrets,
                 })),
                 target: target.clone(),
-                proposed: None,
             };
             let (live, result) = sides(answering.live(), result, answering.release);
             Ok::<_, IpcError>((
@@ -1582,7 +1574,6 @@ async fn answer_refused(
         answering:
             Answering {
                 target,
-                object,
                 edited,
                 live,
                 ..
@@ -1616,7 +1607,7 @@ async fn answer_refused(
                     recreate: None,
                 });
             }
-            let prepared = recreation(target, object, edited, live, clients.connection(), job)?;
+            let prepared = recreation(target, edited, live, clients.connection(), job)?;
             if let Step::Recreate(step) = &prepared.step
                 && let Err(refused) = can_create(clients, target, &step.body).await
             {
@@ -1706,7 +1697,6 @@ fn exists() -> IpcError {
 /// server refused.
 fn recreation(
     target: &Target,
-    object: &Previewed,
     edited: &Value,
     live: &Value,
     connection: Option<Connection>,
@@ -1732,7 +1722,6 @@ fn recreation(
     let create = target.kubectl(&["create", "--field-manager", FIELD_MANAGER, "-f", "-"])?;
     Ok(Prepared {
         context: target.context.clone(),
-        object: object.clone(),
         writes,
         connection,
         target: target.clone(),
@@ -1743,7 +1732,6 @@ fn recreation(
         ),
         kubectl: format!("{delete} && {printf} | {create}"),
         step: Step::Recreate(Box::new(RecreateStep { uid, body })),
-        proposed: None,
     })
 }
 
@@ -1855,7 +1843,6 @@ async fn answer_patch(
             )?;
             let prepared = Prepared {
                 context: target.context.clone(),
-                object: answering.object.clone(),
                 writes: vec![target.attributes(Method::PATCH, None)],
                 connection: answering.connection,
                 target: target.clone(),
@@ -1867,7 +1854,6 @@ async fn answer_patch(
                     comparable: answering.comparable_to.clone(),
                     secrets,
                 })),
-                proposed: None,
             };
             Ok::<_, IpcError>((
                 prepared,
@@ -1892,7 +1878,7 @@ pub(crate) async fn apply(
     space: String,
     preview: PreviewId,
 ) -> Result<Planned, IpcError> {
-    let (prepared, started) = cx.take_preview(preview)?;
+    let (prepared, preview_of) = cx.take_preview(preview)?;
     let (command, audit_target) = prepared.audited();
     let Prepared {
         context,
@@ -1901,15 +1887,8 @@ pub(crate) async fn apply(
         kubectl,
         writes,
         step,
-        object,
-        proposed,
         ..
     } = prepared;
-    let preview_of = FromPreview {
-        object,
-        started,
-        proposed,
-    };
     let place = target.place();
     Ok(match step {
         Step::Apply(step) => {
@@ -2323,7 +2302,7 @@ impl Recreate {
 #[cfg(test)]
 impl Prepared {
     /// Something kept for a preview of `object`, which sends nothing.
-    pub(crate) fn of(object: Previewed) -> Self {
+    pub(crate) fn of(object: &Previewed) -> Self {
         Self {
             context: object.context.clone(),
             writes: Vec::new(),
@@ -2348,8 +2327,6 @@ impl Prepared {
                 comparable: None,
                 secrets: Vec::new(),
             })),
-            object,
-            proposed: None,
         }
     }
 }
@@ -3110,13 +3087,6 @@ mod tests {
     async fn a_status_write_during_the_fallback_answers_as_any_preview_s_409() {
         let target = deployment_target();
         let (clients, _) = scripted(vec![lost_to_a_write()]);
-        let object = Previewed {
-            context: "kind-a".to_owned(),
-            group: "apps".to_owned(),
-            kind: "Deployment".to_owned(),
-            namespace: Some("n".to_owned()),
-            name: "web".to_owned(),
-        };
         let edited = Arc::new(json!({}));
         let keep = |_: Prepared| -> Result<PreviewId, IpcError> {
             panic!("nothing is kept from a lost dry-run")
@@ -3128,7 +3098,6 @@ mod tests {
             keep: Some(&keep),
             answering: Answering {
                 target,
-                object,
                 edited,
                 live: None,
                 ignored: Vec::new(),
@@ -3156,13 +3125,6 @@ mod tests {
     #[tokio::test]
     async fn a_create_s_apply_the_server_answered_is_followed_by_its_create_and_one_lost_is_not() {
         let target = deployment_target();
-        let object = Previewed {
-            context: "kind-a".to_owned(),
-            group: "apps".to_owned(),
-            kind: "Deployment".to_owned(),
-            namespace: Some("n".to_owned()),
-            name: "web".to_owned(),
-        };
         let edited = Arc::new(json!({}));
         let config = json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "n"}});
         let served =
@@ -3204,7 +3166,6 @@ mod tests {
                 keep: None,
                 answering: Answering {
                     target: target.clone(),
-                    object: object.clone(),
                     edited: Arc::clone(&edited),
                     live: None,
                     ignored: Vec::new(),

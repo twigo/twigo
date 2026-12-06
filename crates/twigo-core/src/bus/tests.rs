@@ -504,17 +504,16 @@ async fn a_plan_stands_on_the_cluster_of_the_preview_or_the_undo_it_was_made_fro
     let elsewhere = Some(Connection::new(7));
     let object = previewed("m");
     let started = kit.bus.start_preview(&window, &object);
-    let mut prepared = Prepared::of(object.clone());
+    let mut prepared = Prepared::of(&object);
     prepared.connection = elsewhere;
-    let preview = kit.bus.keep_preview(&window, started, prepared).unwrap();
+    let preview = kit
+        .bus
+        .keep_preview(&window, preview_of(&object, started), prepared)
+        .unwrap();
     let mut cx = kit.bus.plan(&window);
-    cx.take_preview(preview).unwrap();
+    let (_, from) = cx.take_preview(preview).unwrap();
     let mut planned_from = planned(Risk::Reviewed, &runs);
-    on_context(&mut planned_from).previewed = Some(FromPreview {
-        object,
-        started,
-        proposed: None,
-    });
+    on_context(&mut planned_from).previewed = Some(from);
     let from_preview = kit.bus.keep(cx, planned_from).unwrap();
 
     let action = kit.undos.started("kind-a");
@@ -539,7 +538,7 @@ async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window()
     let window = kit.page();
     let object = previewed("m");
     let started = kit.bus.start_preview(&window, &object);
-    let mut prepared = Prepared::of(object);
+    let mut prepared = Prepared::of(&object);
     prepared.writes = vec![Attributes::action(
         "patch",
         "configmaps",
@@ -547,7 +546,10 @@ async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window()
         Some("a"),
         Some("m"),
     )];
-    let preview = kit.bus.keep_preview(&window, started, prepared).unwrap();
+    let preview = kit
+        .bus
+        .keep_preview(&window, preview_of(&object, started), prepared)
+        .unwrap();
     kit.policy.set_mode("kind-a", Some(Mode::ReadOnly)).unwrap();
 
     let refused = kit.bus.plan(&window).take_preview(preview).err();
@@ -798,7 +800,7 @@ async fn a_preview_asked_for_by_a_page_that_reloaded_is_not_kept() {
     window.end();
     let refused = kit
         .bus
-        .keep_preview(&window, started, Prepared::of(object))
+        .keep_preview(&window, preview_of(&object, started), Prepared::of(&object))
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::WindowGone);
 }
@@ -1526,12 +1528,16 @@ fn plan_started(
     runs: &Runs,
 ) -> Result<twigo_ipc::Plan, IpcError> {
     let mut planned = planned(Risk::Reviewed, runs);
-    on_context(&mut planned).previewed = Some(FromPreview {
+    on_context(&mut planned).previewed = Some(preview_of(object, started));
+    bus.keep(bus.plan(window), planned)
+}
+
+fn preview_of(object: &Previewed, started: u64) -> FromPreview {
+    FromPreview {
         object: object.clone(),
         started,
         proposed: None,
-    });
-    bus.keep(bus.plan(window), planned)
+    }
 }
 
 fn revert() -> Revert {
@@ -1570,7 +1576,7 @@ async fn a_manifest_whose_preview_fails_at_discovery_still_ends_the_older_previe
     let started = core.bus.start_preview(&window, &object);
     let kept = core
         .bus
-        .keep_preview(&window, started, Prepared::of(object.clone()))
+        .keep_preview(&window, preview_of(&object, started), Prepared::of(&object))
         .unwrap();
     let waiting_after = plan_started(&core.bus, &window, &object, started, &runs).unwrap();
 
