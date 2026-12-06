@@ -3826,18 +3826,15 @@ async fn a_diff_makes_what_it_reads_into_its_answer_as_its_client_s_jobs() {
         "the patch and both views of the object read, the schema's kind, the build, the \
          request, the decode of the dry run's answer, both sides of it, then the diff"
     );
-    cluster.refuse_writes(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        json!({
-            "kind": "Status",
-            "apiVersion": "v1",
-            "status": "Failure",
-            "message": "Deployment.apps \"web\" is invalid",
-            "reason": "Invalid",
-            "details": {"causes": [{"reason": "FieldValueInvalid", "message": "Invalid value", "field": "spec.replicas"}]},
-            "code": 422,
-        }),
-    );
+    cluster.refuse_writes(json!({
+        "kind": "Status",
+        "apiVersion": "v1",
+        "status": "Failure",
+        "message": "Deployment.apps \"web\" is invalid",
+        "reason": "Invalid",
+        "details": {"causes": [{"reason": "FieldValueInvalid", "message": "Invalid value", "field": "spec.replicas"}]},
+        "code": 422,
+    }));
     cluster.sent();
 
     let invalid = agent.diff(replicas(4)).await.unwrap();

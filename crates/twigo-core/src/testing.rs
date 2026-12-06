@@ -275,7 +275,7 @@ pub struct Cluster {
     pub fake: Fake,
     pub stall: Arc<Stall>,
     log: Arc<Mutex<Bytes>>,
-    refused: Arc<Mutex<HashMap<Method, (StatusCode, Value)>>>,
+    refused: Arc<Mutex<HashMap<Method, Value>>>,
 }
 
 impl Default for Cluster {
@@ -359,21 +359,21 @@ impl Cluster {
         *self.log.lock().expect("log lock") = log.into();
     }
 
-    /// Has every patch and create from now on answer `code` with the Status
-    /// `status`.
-    pub fn refuse_writes(&self, code: StatusCode, status: Value) {
+    /// Has every patch and create from now on answer the Status `status`,
+    /// with its code.
+    pub fn refuse_writes(&self, status: Value) {
         let mut refused = self.refused.lock().expect("refused lock");
-        refused.insert(Method::PATCH, (code, status.clone()));
-        refused.insert(Method::POST, (code, status));
+        refused.insert(Method::PATCH, status.clone());
+        refused.insert(Method::POST, status);
     }
 
-    /// Has every create from now on answer `code` with the Status `status`,
-    /// a patch as before.
-    pub fn refuse_creates(&self, code: StatusCode, status: Value) {
+    /// Has every create from now on answer the Status `status`, with its
+    /// code, a patch as before.
+    pub fn refuse_creates(&self, status: Value) {
         self.refused
             .lock()
             .expect("refused lock")
-            .insert(Method::POST, (code, status));
+            .insert(Method::POST, status);
     }
 
     /// A core started over it with `kubeconfig` and its data in `data`, once
@@ -426,7 +426,10 @@ impl Cluster {
                                 _ if ![Method::PATCH, Method::POST].contains(request.method()) => {
                                     (StatusCode::METHOD_NOT_ALLOWED, json!({}))
                                 }
-                                Some(refusal) => refusal,
+                                Some(status) => {
+                                    let code = status["code"].as_u64().unwrap_or_default();
+                                    (StatusCode::from_u16(u16::try_from(code)?)?, status)
+                                }
                                 None if request.method() == Method::POST => {
                                     let body = request.into_body().collect().await?.to_bytes();
                                     (StatusCode::CREATED, serde_json::from_slice(&body)?)

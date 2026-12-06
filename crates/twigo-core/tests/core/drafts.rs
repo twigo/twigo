@@ -7,7 +7,6 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use http::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use twigo_core::testing::{self, audited, typed};
@@ -634,14 +633,11 @@ async fn a_refused_diff_sends_no_dry_run_and_keeps_no_draft() {
     );
     elsewhere.context = "kind-b".to_owned();
     let existing = json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "a"}});
-    world.cluster.refuse_writes(
-        StatusCode::CONFLICT,
-        status(
-            409,
-            "Conflict",
-            json!([{"reason": "FieldManagerConflict", "message": "conflict with \"helm\"", "field": ".data.release"}]),
-        ),
-    );
+    world.cluster.refuse_writes(status(
+        409,
+        "Conflict",
+        json!([{"reason": "FieldManagerConflict", "message": "conflict with \"helm\"", "field": ".data.release"}]),
+    ));
     world.sent();
 
     for (args, code) in [
@@ -931,46 +927,37 @@ async fn a_path_the_server_names_in_what_the_agent_reads_masked_answers_as_the_m
     };
     let conflict = |field: &str, manager: &str| json!({"reason": "FieldManagerConflict", "message": format!("conflict with \"{manager}\" using kwok.x-k8s.io/v1alpha1"), "field": field});
     let invalid = |field: &str, message: &str| json!({"reason": "FieldValueInvalid", "message": message, "field": field});
-    world.cluster.refuse_writes(
-        StatusCode::CONFLICT,
-        status(
-            409,
-            "Conflict",
-            json!([
-                conflict(".spec.values.auth.password", "flux"),
-                conflict(r#".spec.values.hosts[="hunter22.example"]"#, "flux"),
-                conflict(".spec.manifest.extra.copy", "flux"),
-                conflict(".spec.manifest.extra.other", "flux"),
-                conflict(".metadata.labels.tier", "other"),
-            ]),
-        ),
-    );
+    world.cluster.refuse_writes(status(
+        409,
+        "Conflict",
+        json!([
+            conflict(".spec.values.auth.password", "flux"),
+            conflict(r#".spec.values.hosts[="hunter22.example"]"#, "flux"),
+            conflict(".spec.manifest.extra.copy", "flux"),
+            conflict(".spec.manifest.extra.other", "flux"),
+            conflict(".metadata.labels.tier", "other"),
+        ]),
+    ));
 
     let conflicts = world.diff(labelled()).await.unwrap().outcome;
-    world.cluster.refuse_writes(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        status(
-            422,
-            "Invalid",
-            json!([
-                invalid("spec.manifest.extra.copy", "Invalid value"),
-                invalid("spec.manifest.extra[other]", "Invalid value"),
-                invalid("metadata.labels.tier", "Invalid value"),
-            ]),
-        ),
-    );
+    world.cluster.refuse_writes(status(
+        422,
+        "Invalid",
+        json!([
+            invalid("spec.manifest.extra.copy", "Invalid value"),
+            invalid("spec.manifest.extra[other]", "Invalid value"),
+            invalid("metadata.labels.tier", "Invalid value"),
+        ]),
+    ));
     let refused = world.diff(labelled()).await.unwrap().outcome;
-    world.cluster.refuse_writes(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        status(
-            422,
-            "Invalid",
-            json!([
-                invalid("spec.manifest.extra.copy", "field is immutable"),
-                invalid("spec.values.hosts[0]", "field is immutable"),
-            ]),
-        ),
-    );
+    world.cluster.refuse_writes(status(
+        422,
+        "Invalid",
+        json!([
+            invalid("spec.manifest.extra.copy", "field is immutable"),
+            invalid("spec.values.hosts[0]", "field is immutable"),
+        ]),
+    ));
     let immutable = world.diff(labelled()).await.unwrap().outcome;
 
     let DiffOutcome::Conflicts { conflicts, .. } = conflicts else {
@@ -1014,14 +1001,11 @@ async fn a_path_the_server_names_in_what_the_agent_reads_masked_answers_as_the_m
 async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     let mut world = World::new(Namespaces::All).await;
 
-    world.cluster.refuse_writes(
-        StatusCode::CONFLICT,
-        status(
-            409,
-            "Conflict",
-            json!([{"reason": "FieldManagerConflict", "message": "conflict with \"kube\u{1b}[31m-controller\" using apps/v1", "field": ".spec.replicas"}]),
-        ),
-    );
+    world.cluster.refuse_writes(status(
+        409,
+        "Conflict",
+        json!([{"reason": "FieldManagerConflict", "message": "conflict with \"kube\u{1b}[31m-controller\" using apps/v1", "field": ".spec.replicas"}]),
+    ));
     let conflicts = world.diff(replicas(3)).await.unwrap();
     let DiffOutcome::Conflicts { conflicts, draft } = conflicts.outcome else {
         panic!("{:?}", conflicts.outcome);
@@ -1036,8 +1020,8 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     assert!(world.core.draft(draft).is_some());
     assert_eq!(ids(&world.told()), [("drafted", draft)]);
 
-    for (code, refusal, answer) in refusals() {
-        world.cluster.refuse_writes(code, refusal);
+    for (refusal, answer) in refusals() {
+        world.cluster.refuse_writes(refusal);
 
         let answered = world.diff(replicas(4)).await;
 
@@ -1077,7 +1061,7 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     );
 }
 
-fn refusals() -> Vec<(StatusCode, Value, Result<DiffOutcome, ErrorCode>)> {
+fn refusals() -> Vec<(Value, Result<DiffOutcome, ErrorCode>)> {
     let mut duplicated = status(500, "InternalError", json!([]));
     duplicated["message"] = json!(
         "failed to create typed patch object (/v1, Kind=ConfigMap) a/settings: .metadata.ownerReferences: duplicate entries for key [uid=\"1\"]"
@@ -1085,12 +1069,10 @@ fn refusals() -> Vec<(StatusCode, Value, Result<DiffOutcome, ErrorCode>)> {
     let cause = |reason: &str, message: &str| json!([{"reason": reason, "message": message, "field": "data.k"}]);
     vec![
         (
-            StatusCode::CONFLICT,
             status(409, "Conflict", json!([])),
             Err(ErrorCode::ActionObjectChanged),
         ),
         (
-            StatusCode::UNPROCESSABLE_ENTITY,
             status(
                 422,
                 "Invalid",
@@ -1101,7 +1083,6 @@ fn refusals() -> Vec<(StatusCode, Value, Result<DiffOutcome, ErrorCode>)> {
             }),
         ),
         (
-            StatusCode::UNPROCESSABLE_ENTITY,
             status(
                 422,
                 "Invalid",
@@ -1115,17 +1096,11 @@ fn refusals() -> Vec<(StatusCode, Value, Result<DiffOutcome, ErrorCode>)> {
             }),
         ),
         (
-            StatusCode::FORBIDDEN,
             status(403, "Forbidden", json!([])),
             Err(ErrorCode::DraftForbidden),
         ),
+        (duplicated, Err(ErrorCode::ApplyInvalidEdit)),
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            duplicated,
-            Err(ErrorCode::ApplyInvalidEdit),
-        ),
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
             status(500, "InternalError", json!([])),
             Err(ErrorCode::ServerUnavailable),
         ),
@@ -1137,11 +1112,11 @@ async fn a_create_whose_apply_the_server_refuses_answers_that_refusal_where_its_
  {
     let mut world = World::new(Namespaces::All).await;
 
-    for (code, refusal, answer) in refusals() {
-        world.cluster.refuse_writes(code, refusal);
+    for (refusal, answer) in refusals() {
+        world.cluster.refuse_writes(refusal);
         world
             .cluster
-            .refuse_creates(StatusCode::NOT_FOUND, status(404, "NotFound", json!([])));
+            .refuse_creates(status(404, "NotFound", json!([])));
 
         let answered = world.diff(create(config_map("a", "settings"))).await;
 
@@ -1176,11 +1151,11 @@ async fn a_create_whose_apply_would_keep_a_draft_answers_a_refusal_of_its_create
 
     for applied in [None, Some(conflict)] {
         if let Some(conflict) = applied {
-            world.cluster.refuse_writes(StatusCode::CONFLICT, conflict);
+            world.cluster.refuse_writes(conflict);
         }
         world
             .cluster
-            .refuse_creates(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
+            .refuse_creates(status(403, "Forbidden", json!([])));
 
         let refused = world
             .diff(create(config_map("a", "settings")))
@@ -1202,21 +1177,15 @@ async fn an_object_made_after_a_create_s_read_answers_draft_exists_whatever_its_
         "Conflict",
         json!([{"reason": "FieldManagerConflict", "message": "conflict with \"other\"", "field": ".data.k"}]),
     );
-    let applied = [None, Some((StatusCode::CONFLICT, conflict))]
+    let applied = [None, Some(conflict)]
         .into_iter()
-        .chain(
-            refusals()
-                .into_iter()
-                .map(|(code, refusal, _)| Some((code, refusal))),
-        );
+        .chain(refusals().into_iter().map(|(refusal, _)| Some(refusal)));
 
     for refused in applied {
-        if let Some((code, refusal)) = refused {
-            world.cluster.refuse_writes(code, refusal);
+        if let Some(refusal) = refused {
+            world.cluster.refuse_writes(refusal);
         }
-        world
-            .cluster
-            .refuse_creates(StatusCode::CONFLICT, exists.clone());
+        world.cluster.refuse_creates(exists.clone());
 
         let refused = world
             .diff(create(config_map("a", "settings")))
@@ -1264,7 +1233,7 @@ async fn a_read_of_the_openapi_document_the_server_forbids_answers_before_any_dr
     let mut world = World::new(Namespaces::All).await;
     world
         .cluster
-        .refuse_writes(StatusCode::FORBIDDEN, status(403, "Forbidden", json!([])));
+        .refuse_writes(status(403, "Forbidden", json!([])));
     let dry_run = world.diff(replicas(3)).await.unwrap_err();
     world
         .cluster
