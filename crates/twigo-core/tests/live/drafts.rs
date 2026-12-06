@@ -377,6 +377,13 @@ async fn the_server_s_refusals_answer_as_the_agent_reads_them() {
     let mut unknown = config_map(&namespace, "unknown", json!({"a": "1"}));
     unknown["datum"] = json!({});
     let undecodable = agent.diff(agent.create(unknown)).await.unwrap_err();
+    let twice = json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"name": "twice", "namespace": namespace},
+        "spec": {"containers": [{"name": "app", "image": "fake:1", "env": [{"name": "A", "value": "1"}, {"name": "A", "value": "2"}]}]},
+    });
+    let duplicated = agent.diff(agent.create(twice)).await.unwrap_err();
 
     assert_eq!(
         unchanged,
@@ -412,6 +419,7 @@ async fn the_server_s_refusals_answer_as_the_agent_reads_them() {
         }
     );
     assert_eq!(undecodable.code, ErrorCode::ApplyInvalidEdit);
+    assert_eq!(duplicated.code, ErrorCode::ApplyInvalidEdit);
     cluster.delete(&namespace).await;
 }
 
@@ -436,12 +444,15 @@ async fn a_refused_diff_sends_the_server_no_dry_run_and_outside_the_grant_nothin
             .await,
         &agent,
     );
-    eventually("the dry run is counted", || async {
-        dry_runs(&pod_templates(&cluster.admin).await, &before) == 1
-    })
+    eventually(
+        "the apply's and the create's dry runs are counted",
+        || async { dry_runs(&pod_templates(&cluster.admin).await, &before) == 2 },
+    )
     .await;
     let made = pod_templates(&cluster.admin).await;
     assert_eq!(more(&made, &before, "GET"), 1, "{before:?} {made:?}");
+    assert_eq!(more(&made, &before, "APPLY"), 1, "{before:?} {made:?}");
+    assert_eq!(more(&made, &before, "POST"), 1, "{before:?} {made:?}");
     let before = made;
 
     let outside = agent

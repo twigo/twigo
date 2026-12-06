@@ -515,7 +515,7 @@ fn worded(failed: Failed, action: DiffAction, what: &str) -> IpcError {
             "{what} exists: propose an `update` of it, a JSON Patch on it as `get` shows it"
         ),
         ErrorCode::ApplyInvalidEdit => format!(
-            "the server cannot read the change as {what}: it names a field the kind does not have, or a value of another type"
+            "the server cannot read the change as {what}: it names a field the kind does not have, a value of another type, or one key of a list twice"
         ),
         ErrorCode::ApplyKindNotServed => {
             format!("the cluster serves no {what} at the manifest's apiVersion")

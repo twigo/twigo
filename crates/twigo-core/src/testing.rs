@@ -3,6 +3,7 @@
 //! cluster an agent reads, with [`audited`], which reads the audit log, and
 //! [`typed`], which reads what an agent's call answered as its type.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -268,12 +269,13 @@ const LOG: &[u8] =
 /// one log for every container, as the kubelet writes it with timestamps,
 /// a patch, dry run or not, as a merge patch of what it holds, which it
 /// keeps as it was, and a create with its body, which it does not keep, or
-/// each as [`Cluster::refuse_writes`] says. It answers no other write.
+/// each as [`Cluster::refuse_writes`] and [`Cluster::refuse_creates`] say.
+/// It answers no other write.
 pub struct Cluster {
     pub fake: Fake,
     pub stall: Arc<Stall>,
     log: Arc<Mutex<Bytes>>,
-    refused: Arc<Mutex<Option<(StatusCode, Value)>>>,
+    refused: Arc<Mutex<HashMap<Method, (StatusCode, Value)>>>,
 }
 
 impl Default for Cluster {
@@ -360,7 +362,18 @@ impl Cluster {
     /// Has every patch and create from now on answer `code` with the Status
     /// `status`.
     pub fn refuse_writes(&self, code: StatusCode, status: Value) {
-        *self.refused.lock().expect("refused lock") = Some((code, status));
+        let mut refused = self.refused.lock().expect("refused lock");
+        refused.insert(Method::PATCH, (code, status.clone()));
+        refused.insert(Method::POST, (code, status));
+    }
+
+    /// Has every create from now on answer `code` with the Status `status`,
+    /// a patch as before.
+    pub fn refuse_creates(&self, code: StatusCode, status: Value) {
+        self.refused
+            .lock()
+            .expect("refused lock")
+            .insert(Method::POST, (code, status));
     }
 
     /// A core started over it with `kubeconfig` and its data in `data`, once
@@ -404,7 +417,11 @@ impl Cluster {
                             fake.state()
                                 .requests
                                 .push((tokio::time::Instant::now(), sent));
-                            let refusal = refused.lock().expect("refused lock").clone();
+                            let refusal = refused
+                                .lock()
+                                .expect("refused lock")
+                                .get(request.method())
+                                .cloned();
                             let (code, body) = match refusal {
                                 _ if ![Method::PATCH, Method::POST].contains(request.method()) => {
                                     (StatusCode::METHOD_NOT_ALLOWED, json!({}))

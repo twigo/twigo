@@ -24,6 +24,10 @@ use twigo_ipc::{
 use twigo_policy::{ClientId, Steward};
 
 const WAIT: Duration = Duration::from_secs(5);
+const READ: &str = "/api/v1/namespaces/a/configmaps/settings";
+const APPLY: &str = "PATCH /api/v1/namespaces/a/configmaps/settings?&dryRun=All&fieldManager=twigo&fieldValidation=Strict";
+const CREATE: &str =
+    "POST /api/v1/namespaces/a/configmaps?dryRun=All&fieldManager=twigo&fieldValidation=Strict";
 
 struct World {
     cluster: testing::Cluster,
@@ -269,6 +273,12 @@ fn dry_runs(sent: &[String]) -> usize {
         .count()
 }
 
+fn config_maps(sent: &[String]) -> Vec<&String> {
+    sent.iter()
+        .filter(|line| line.contains("/namespaces/a/configmaps"))
+        .collect()
+}
+
 fn writes(sent: &[String]) -> Vec<&String> {
     sent.iter()
         .filter(|line| !line.starts_with('/') && !line.contains("dryRun=All"))
@@ -368,12 +378,7 @@ async fn a_create_and_an_update_answer_changed_and_keep_a_draft_a_following_page
     .unwrap();
     assert_eq!(applied, manifest);
     let sent = world.sent();
-    assert_eq!(dry_runs(&sent), 1, "{sent:?}");
-    let reads = sent
-        .iter()
-        .filter(|line| *line == "/api/v1/namespaces/a/configmaps/settings")
-        .count();
-    assert_eq!(reads, 1, "{sent:?}");
+    assert_eq!(config_maps(&sent), [READ, APPLY, CREATE]);
     assert_eq!(writes(&sent), Vec::<&String>::new());
     let told = world.told();
     let [AgentEvent::Drafted { draft: heard }] = &told[..] else {
@@ -1111,18 +1116,6 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
     assert_eq!(forbidden.code, ErrorCode::DraftForbidden);
     assert!(!forbidden.message.contains("the server's own words"));
 
-    let mut undecodable = status(400, "BadRequest", json!([]));
-    undecodable["message"] = json!(
-        "ConfigMap in version \"v1\" cannot be handled as a ConfigMap: strict decoding error: unknown field \"datum\""
-    );
-    world
-        .cluster
-        .refuse_writes(StatusCode::BAD_REQUEST, undecodable);
-    let mut unknown = config_map("a", "settings");
-    unknown["datum"] = json!({});
-    let invalid = world.diff(create(unknown)).await.unwrap_err();
-    assert_eq!(invalid.code, ErrorCode::ApplyInvalidEdit);
-
     assert_eq!(writes(&world.sent()), Vec::<&String>::new());
     assert_eq!(world.told(), []);
     let found: Vec<Value> = audited(world.data.path(), "mcp")
@@ -1136,41 +1129,86 @@ async fn a_dry_run_the_server_refuses_answers_in_twigo_s_words() {
             json!("invalid"),
             json!("immutable"),
             Value::Null,
-            Value::Null,
             Value::Null
         ]
     );
 }
 
 #[tokio::test]
-async fn an_object_made_between_a_create_s_read_and_its_dry_run_answers_draft_exists() {
+async fn a_create_whose_apply_the_server_refuses_answers_that_refusal_and_sends_no_create() {
     let mut world = World::new(Namespaces::All).await;
-    world.cluster.refuse_writes(
-        StatusCode::CONFLICT,
-        status(409, "AlreadyExists", json!([])),
+    let mut duplicated = status(500, "InternalError", json!([]));
+    duplicated["message"] = json!(
+        "failed to create typed patch object (/v1, Kind=ConfigMap) a/settings: .metadata.ownerReferences: duplicate entries for key [uid=\"1\"]"
     );
+    let mut manifest = config_map("a", "settings");
+    let owner = json!({"apiVersion": "v1", "kind": "ConfigMap", "name": "o", "uid": "1"});
+    manifest["metadata"]["ownerReferences"] = json!([owner, owner]);
 
-    let refused = world
-        .diff(create(config_map("a", "settings")))
-        .await
-        .unwrap_err();
+    for (code, refusal, answer) in [
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            duplicated,
+            ErrorCode::ApplyInvalidEdit,
+        ),
+        (
+            StatusCode::FORBIDDEN,
+            status(403, "Forbidden", json!([])),
+            ErrorCode::DraftForbidden,
+        ),
+        (
+            StatusCode::CONFLICT,
+            status(409, "Conflict", json!([])),
+            ErrorCode::ActionObjectChanged,
+        ),
+    ] {
+        world.cluster.refuse_writes(code, refusal);
 
-    assert_eq!(refused.code, ErrorCode::DraftExists);
-    let sent = world.sent();
-    let settings: Vec<&String> = sent
-        .iter()
-        .filter(|line| line.contains("/namespaces/a/configmaps"))
-        .collect();
-    assert_eq!(
-        settings,
-        [
-            "/api/v1/namespaces/a/configmaps/settings",
-            "POST /api/v1/namespaces/a/configmaps?dryRun=All&fieldManager=twigo&fieldValidation=Strict",
-        ],
-    );
+        let refused = world.diff(create(manifest.clone())).await.unwrap_err();
+
+        assert_eq!(refused.code, answer);
+        assert_eq!(config_maps(&world.sent()), [READ, APPLY], "{answer:?}");
+    }
     assert_eq!(world.told(), []);
-    let line = audited(world.data.path(), "mcp").pop().unwrap();
-    assert!(line["draft"].is_null(), "{line}");
+    let lines = audited(world.data.path(), "mcp");
+    assert!(
+        lines.iter().all(|line| line["draft"].is_null()),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_object_made_after_a_create_s_read_answers_draft_exists_whatever_its_apply_answered() {
+    let mut world = World::new(Namespaces::All).await;
+    let exists = status(409, "AlreadyExists", json!([]));
+    let conflict = status(
+        409,
+        "Conflict",
+        json!([{"reason": "FieldManagerConflict", "message": "conflict with \"other\"", "field": ".data.k"}]),
+    );
+
+    for applied in [None, Some(conflict)] {
+        if let Some(conflict) = applied {
+            world.cluster.refuse_writes(StatusCode::CONFLICT, conflict);
+        }
+        world
+            .cluster
+            .refuse_creates(StatusCode::CONFLICT, exists.clone());
+
+        let refused = world
+            .diff(create(config_map("a", "settings")))
+            .await
+            .unwrap_err();
+
+        assert_eq!(refused.code, ErrorCode::DraftExists);
+        assert_eq!(config_maps(&world.sent()), [READ, APPLY, CREATE]);
+    }
+    assert_eq!(world.told(), []);
+    let lines = audited(world.data.path(), "mcp");
+    assert!(
+        lines.iter().all(|line| line["draft"].is_null()),
+        "{lines:?}"
+    );
 }
 
 #[tokio::test]

@@ -239,8 +239,10 @@ pub(crate) enum Live {
     /// It reads it, and a manifest must make a new object, as an agent's
     /// create must, which would otherwise apply over what its agent never
     /// read: the read that finds the object refuses the edit with
-    /// `draft.exists`, and so does the server where it finds one as it
-    /// dry-runs the create, which it sends in place of an apply.
+    /// `draft.exists`. Where none is found it dry-runs the apply the
+    /// person's preview of the draft sends, whose answer stands; where that
+    /// answer would keep a draft, a dry-run create of the same object then
+    /// refuses the edit with `draft.exists` where the server finds one.
     New,
     /// As its caller read and checked it, which it reads no second time: an
     /// agent's update.
@@ -289,13 +291,6 @@ impl Refused {
         };
         let message = scrub(&status.message, secrets);
         match status.code {
-            400 if undecodable(&status.message) => Self::Other(IpcError::new(
-                ErrorCode::ApplyInvalidEdit,
-                scrub(
-                    strict_refusal(&status.message).unwrap_or(&status.message),
-                    secrets,
-                ),
-            )),
             409 => {
                 let conflicts: Vec<ApplyConflict> = field_conflicts(status)
                     .map(|cause| ApplyConflict {
@@ -372,15 +367,6 @@ fn strict_refusal(message: &str) -> Option<&str> {
 fn invalid_body(message: &str) -> bool {
     message.starts_with("failed to create typed patch object")
         || message.starts_with("failed to convert new object")
-}
-
-/// A create's body the server cannot decode as the kind answers `400`, a
-/// field it does not know among the causes of a strict one
-/// ([`transformDecodeError`]).
-///
-/// [`transformDecodeError`]: https://github.com/kubernetes/apiserver/blob/v0.37.0/pkg/endpoints/handlers/rest.go#L244-L256
-fn undecodable(message: &str) -> bool {
-    message.contains(" cannot be handled as a ")
 }
 
 /// Adds what a dry-run's answer holds, known only after it: a warning may
@@ -1077,6 +1063,19 @@ pub(crate) async fn dry_run_edit(
             Tried::Send(to_send) => *to_send,
             Tried::Answered(answer) => return Ok(answer),
         };
+        let (config, create) = match config {
+            Some(config) if creates => {
+                let target = target.clone();
+                let (config, create) = jobs
+                    .run(move || {
+                        let create = create_request(&target, &config, true);
+                        (config, create)
+                    })
+                    .await;
+                (Some(config), Some(create))
+            }
+            config => (config, None),
+        };
         let answer = dry_run(
             Try {
                 clients: &clients,
@@ -1090,7 +1089,6 @@ pub(crate) async fn dry_run_edit(
                 bodiless: secret || release,
                 comparable_to,
                 lock,
-                creates,
                 keep,
             },
             config,
@@ -1114,6 +1112,11 @@ pub(crate) async fn dry_run_edit(
                 attempt += 1;
                 continue;
             }
+        }
+        if let Some(create) = create
+            && matches!(answer, Preview::Ready { .. } | Preview::Conflicts { .. })
+        {
+            made_anew(&clients, jobs, create).await?;
         }
         return Ok(answer);
     }
@@ -1330,8 +1333,6 @@ struct Try<'a, J> {
     bodiless: bool,
     comparable_to: Option<Arc<Value>>,
     lock: Option<String>,
-    /// It dry-runs a create of a new object in place of an apply.
-    creates: bool,
     keep: Option<Keep<'a>>,
 }
 
@@ -1434,14 +1435,10 @@ async fn dry_run(
     let mut warnings = Vec::new();
     let (config, answered) = match config {
         Some(config) => {
-            let (target, creates) = (target.clone(), attempt.creates);
+            let target = target.clone();
             let (config, request) = jobs
                 .run(move || {
-                    let request = if creates {
-                        Ok(create_request(&target, &config, true))
-                    } else {
-                        apply_request(&target, &config, force, true)
-                    };
+                    let request = apply_request(&target, &config, force, true);
                     (config, request)
                 })
                 .await;
@@ -1451,7 +1448,6 @@ async fn dry_run(
                     add_answered(&mut secrets, &object);
                     (Some(config), Some(object))
                 }
-                Err(error) if attempt.creates && already_exists(&error) => return Err(exists()),
                 Err(error) => {
                     return match fell_back(&attempt, combined, &error, &secrets).await {
                         Some(answer) => answer,
@@ -1693,6 +1689,23 @@ async fn can_create(clients: &Clients, target: &Target, body: &Value) -> Result<
     match send(&clients.api, create_request(target, body, true)).await {
         Ok(_) => Ok(()),
         Err(error) if already_exists(&error) => Ok(()),
+        Err(error) => Err(errors::request(&error)),
+    }
+}
+
+/// Refuses with `draft.exists` a new object's edit where the server answers
+/// the dry run of its `create` `409` AlreadyExists, as it does where it finds
+/// the object as it would store it. Sent after the apply's dry run, it finds
+/// any object made before it, and one made after it was not there for that
+/// apply.
+async fn made_anew(
+    clients: &Clients,
+    jobs: &impl Jobs,
+    create: http::Request<Vec<u8>>,
+) -> Result<(), IpcError> {
+    match send_in(&clients.api, create, jobs).await {
+        Ok(_) => Ok(()),
+        Err(error) if already_exists(&error) => Err(exists()),
         Err(error) => Err(errors::request(&error)),
     }
 }
@@ -3155,7 +3168,6 @@ mod tests {
             bodiless: false,
             comparable_to: None,
             lock: Some("1".to_owned()),
-            creates: false,
             keep: Some(&keep),
         };
         let combined = Combined::Fallback {
