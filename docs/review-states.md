@@ -375,6 +375,8 @@ Nothing is granted yet, so both calls fail and the status bar raises the quiet e
 Open it, choose `Grant…`, keep `Every namespace` and press `Grant`: the plan's confirm asks `Let Claude Code read kind-twigo-review?`, and `Grant` there gives it.
 Run the last command again.
 Each call now answers with its draft, and the status bar says `2 proposed changes`; its tooltip lists both.
+A draft ends when the person applies or dismisses it, and a draft of an object the agent already proposed replaces the one before.
+A case that needs a draft the steps before have used up runs the shim's command again first, after the Undos of those steps: a patch over an object that already holds it changes nothing and keeps no draft, and a create of an object that exists is refused.
 
 - **The entry and its menu.**
   The menu lists `Claude Code: update deployments ticker` and `Claude Code: create configmaps proposed`, each with its context, its namespace and the time, and `Open` and `Dismiss`.
@@ -382,19 +384,19 @@ Each call now answers with its draft, and the status bar says `2 proposed change
 - **The editor.**
   `Open` on the Deployment opens a tab `ticker` in the space of the context, with the line `Proposed by Claude Code` over the YAML, `tier: proposed` under `labels` in its metadata, and the tab `Apply · ticker`, which shows the live object against the dry run's result: the same object with the label added.
   Type into the YAML: the line says `Proposed by Claude Code · you changed it` and `Discard Changes` appears, which takes the agent's text back.
-  `Apply…` previews again, and `Apply` in the diff applies the change as the person's own edit and closes the tab.
+  `Apply…` previews again, and `Apply` in the diff applies the change as the person's own edit, closes the tab and ends the draft.
   On `$base`, which nobody marked, the first write asks what the context is, `What is kind-twigo-review?`, before `Apply` goes on: answer Development.
   Undo: `k -n twigo-smoke label deployment ticker tier-`.
 - **A new object.**
-  `Open` on the ConfigMap shows `proposed` as a manifest of `twigo-smoke` that asks for no target.
+  `Open` on the ConfigMap, whose draft the editor step left, shows `proposed` as a manifest of `twigo-smoke` that asks for no target.
   Undo after an apply: `k -n twigo-smoke delete configmap proposed`.
 - **A proposal that ended.**
-  With a draft's editor open, `Dismiss` it from the menu: the tab keeps its text and says `The proposal by Claude Code ended, so nothing here can be applied`, with no `Apply…`.
+  Run the shim's command again, after the Undos above, open the Deployment's draft and `Dismiss` it from the menu: the tab keeps its text and says `The proposal by Claude Code ended, so nothing here can be applied`, with no `Apply…`.
 - **A change on the server since the agent read it.**
-  After the draft and before `Open`, run `k -n twigo-smoke scale deployment ticker --replicas=3`: the bar says `The object changed after the agent read it`, and the preview `Changed on the server since the agent read it`, with `Keep mine`, which previews again on the new version, and `Dismiss Proposal`, which ends the draft like `Dismiss` in the menu; `Reload` is not offered.
+  Run the shim's command again and, before `Open`, run `k -n twigo-smoke scale deployment ticker --replicas=3`: the bar says `The object changed after the agent read it`, and the preview `Changed on the server since the agent read it`, with `Keep mine`, which previews again on the new version, and `Dismiss Proposal`, which ends the draft like `Dismiss` in the menu; `Reload` is not offered.
   Undo: `k -n twigo-smoke scale deployment ticker --replicas=1`.
 - **An agent's open.**
-  A `tools/call` of `open_in_twigo` with the context, `"view":"draft"` and `"draft":"<id>"`, the id `diff` answered, adds the tab and leaves the one in front where it is.
+  Run the shim's command again and send a shim the handshake and a `tools/call` of `open_in_twigo` with the context, `"view":"draft"` and `"draft":"<id>"`, the id that run answered for the Deployment: it adds the tab and leaves the one in front where it is.
 
 This recipe was written from the code and has not been run: the page's wording above is the code's, not a page's.
 Take the grant back at the end: the Agents page's `Withdraw` and `Forget`.
