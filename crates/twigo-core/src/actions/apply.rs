@@ -123,7 +123,7 @@ struct ApplyStep {
     removals: Vec<Path>,
     /// The object as read, what the merge patch is made from when no apply
     /// goes first.
-    live: Value,
+    live: Arc<Value>,
     /// The `resourceVersion` the merge patch holds to when no apply goes
     /// first.
     lock: Option<String>,
@@ -1084,7 +1084,6 @@ pub(crate) async fn dry_run_edit(
                     comparable_to,
                     lock,
                     connection: clients.connection(),
-                    keeps: keep.is_some(),
                 },
             },
             config,
@@ -1335,8 +1334,6 @@ struct Answering {
     comparable_to: Option<Arc<Value>>,
     lock: Option<String>,
     connection: Option<Connection>,
-    /// Whether the try keeps what it prepared, which is made only then.
-    keeps: bool,
 }
 
 impl Answering {
@@ -1363,11 +1360,10 @@ impl Answering {
 /// it.
 fn kept(
     keep: Option<Keep<'_>>,
-    prepared: Option<Prepared>,
+    prepared: Prepared,
     mut preview: Preview,
 ) -> Result<Preview, IpcError> {
-    if let (Some(keep), Some(prepared), Preview::Ready { id, .. }) = (keep, prepared, &mut preview)
-    {
+    if let (Some(keep), Preview::Ready { id, .. }) = (keep, &mut preview) {
         *id = Some(keep(prepared)?);
     }
     Ok(preview)
@@ -1498,35 +1494,31 @@ async fn dry_run(
                 &target.resource.name(),
                 answering.bodiless,
             )?;
-            let prepared = if answering.keeps {
-                let mut writes = Vec::new();
-                if config.is_some() {
-                    writes.push(target.attributes(Method::PATCH, None));
-                }
-                if !removals.is_empty() {
-                    writes.push(target.attributes(Method::PATCH, None));
-                }
-                Some(Prepared {
-                    context: target.context.clone(),
-                    object: answering.object.clone(),
-                    writes,
-                    connection: answering.connection,
-                    kubectl: line,
-                    what: answering.what(),
-                    step: Step::Apply(Box::new(ApplyStep {
-                        config,
-                        force,
-                        removals,
-                        live: answering.live(),
-                        lock: answering.lock.clone(),
-                        comparable: answering.comparable_to.clone(),
-                        secrets,
-                    })),
-                    target: target.clone(),
-                    proposed: None,
-                })
-            } else {
-                None
+            let mut writes = Vec::new();
+            if config.is_some() {
+                writes.push(target.attributes(Method::PATCH, None));
+            }
+            if !removals.is_empty() {
+                writes.push(target.attributes(Method::PATCH, None));
+            }
+            let prepared = Prepared {
+                context: target.context.clone(),
+                object: answering.object.clone(),
+                writes,
+                connection: answering.connection,
+                kubectl: line,
+                what: answering.what(),
+                step: Step::Apply(Box::new(ApplyStep {
+                    config,
+                    force,
+                    removals,
+                    live: answering.live.clone().unwrap_or_default(),
+                    lock: answering.lock.clone(),
+                    comparable: answering.comparable_to.clone(),
+                    secrets,
+                })),
+                target: target.clone(),
+                proposed: None,
             };
             let (live, result) = sides(answering.live(), result, answering.release);
             Ok::<_, IpcError>((
@@ -1863,25 +1855,21 @@ async fn answer_patch(
                 EDIT_FIELD_MANAGER,
                 answering.bodiless,
             )?;
-            let prepared = if answering.keeps {
-                Some(Prepared {
-                    context: target.context.clone(),
-                    object: answering.object.clone(),
-                    writes: vec![target.attributes(Method::PATCH, None)],
-                    connection: answering.connection,
-                    target: target.clone(),
-                    what: answering.what(),
-                    kubectl,
-                    step: Step::Patch(Box::new(PatchStep {
-                        patch,
-                        lock: answering.lock.clone(),
-                        comparable: answering.comparable_to.clone(),
-                        secrets,
-                    })),
-                    proposed: None,
-                })
-            } else {
-                None
+            let prepared = Prepared {
+                context: target.context.clone(),
+                object: answering.object.clone(),
+                writes: vec![target.attributes(Method::PATCH, None)],
+                connection: answering.connection,
+                target: target.clone(),
+                what: answering.what(),
+                kubectl,
+                step: Step::Patch(Box::new(PatchStep {
+                    patch,
+                    lock: answering.lock.clone(),
+                    comparable: answering.comparable_to.clone(),
+                    secrets,
+                })),
+                proposed: None,
             };
             Ok::<_, IpcError>((
                 prepared,
@@ -2090,7 +2078,7 @@ impl Run {
                     }
                 }
             }
-            None => (step.live.clone(), step.lock.clone(), false),
+            None => (Value::clone(&step.live), step.lock.clone(), false),
         };
         if step.removals.is_empty() {
             return Ok(Finished::Done(format!("Applied {what}")));
@@ -3151,7 +3139,6 @@ mod tests {
                 comparable_to: None,
                 lock: Some("1".to_owned()),
                 connection: None,
-                keeps: true,
             },
         };
         let combined = Combined::Fallback {
@@ -3228,7 +3215,6 @@ mod tests {
                     comparable_to: None,
                     lock: None,
                     connection: None,
-                    keeps: false,
                 },
             };
             let refused = dry_run(
