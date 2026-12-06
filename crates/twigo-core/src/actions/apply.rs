@@ -1346,6 +1346,20 @@ impl Answering {
     fn live(&self) -> Value {
         self.live.as_deref().cloned().unwrap_or(Value::Null)
     }
+
+    /// What the try prepared: `step`, which sends `writes`, as `kubectl`
+    /// says it.
+    fn prepared(&self, writes: Vec<Attributes>, kubectl: String, step: Step) -> Prepared {
+        Prepared {
+            context: self.target.context.clone(),
+            writes,
+            connection: self.connection,
+            target: self.target.clone(),
+            what: self.what(),
+            kubectl,
+            step,
+        }
+    }
 }
 
 /// `preview`, with the id its keeper gives what it prepared where one keeps
@@ -1493,23 +1507,16 @@ async fn dry_run(
             if !removals.is_empty() {
                 writes.push(target.attributes(Method::PATCH, None));
             }
-            let prepared = Prepared {
-                context: target.context.clone(),
-                writes,
-                connection: answering.connection,
-                kubectl: line,
-                what: answering.what(),
-                step: Step::Apply(Box::new(ApplyStep {
-                    config,
-                    force,
-                    removals,
-                    live: answering.live.clone().unwrap_or_default(),
-                    lock: answering.lock.clone(),
-                    comparable: answering.comparable_to.clone(),
-                    secrets,
-                })),
-                target: target.clone(),
-            };
+            let step = Step::Apply(Box::new(ApplyStep {
+                config,
+                force,
+                removals,
+                live: answering.live.clone().unwrap_or_default(),
+                lock: answering.lock.clone(),
+                comparable: answering.comparable_to.clone(),
+                secrets,
+            }));
+            let prepared = answering.prepared(writes, line, step);
             let (live, result) = sides(answering.live(), result, answering.release);
             Ok::<_, IpcError>((
                 prepared,
@@ -1571,13 +1578,7 @@ async fn answer_refused(
     let Try {
         clients,
         keep,
-        answering:
-            Answering {
-                target,
-                edited,
-                live,
-                ..
-            },
+        answering: Answering { target, live, .. },
         ..
     } = attempt;
     let live = live.as_deref();
@@ -1607,7 +1608,7 @@ async fn answer_refused(
                     recreate: None,
                 });
             }
-            let prepared = recreation(target, edited, live, clients.connection(), job)?;
+            let prepared = recreation(&attempt.answering, live, job)?;
             if let Step::Recreate(step) = &prepared.step
                 && let Err(refused) = can_create(clients, target, &step.body).await
             {
@@ -1694,14 +1695,9 @@ fn exists() -> IpcError {
 }
 
 /// The delete and the create that replace a Pod or a Job whose edit the
-/// server refused.
-fn recreation(
-    target: &Target,
-    edited: &Value,
-    live: &Value,
-    connection: Option<Connection>,
-    job: bool,
-) -> Result<Prepared, IpcError> {
+/// server refused, `live` as read.
+fn recreation(answering: &Answering, live: &Value, job: bool) -> Result<Prepared, IpcError> {
+    let Answering { target, edited, .. } = answering;
     let uid = live["metadata"]["uid"]
         .as_str()
         .ok_or_else(|| {
@@ -1720,19 +1716,11 @@ fn recreation(
     let delete = target.kubectl(&["delete", &kind_name, &target.name])?;
     let printf = shell_line(&["printf", "%s", &body.to_string()])?;
     let create = target.kubectl(&["create", "--field-manager", FIELD_MANAGER, "-f", "-"])?;
-    Ok(Prepared {
-        context: target.context.clone(),
+    Ok(answering.prepared(
         writes,
-        connection,
-        target: target.clone(),
-        what: format!(
-            "{} {}",
-            kind_words(edited["kind"].as_str().unwrap_or(&target.resource.resource)),
-            target.name
-        ),
-        kubectl: format!("{delete} && {printf} | {create}"),
-        step: Step::Recreate(Box::new(RecreateStep { uid, body })),
-    })
+        format!("{delete} && {printf} | {create}"),
+        Step::Recreate(Box::new(RecreateStep { uid, body })),
+    ))
 }
 
 /// The kubectl line of an apply and its merge patch; a bodiless one stops
@@ -1841,20 +1829,14 @@ async fn answer_patch(
                 EDIT_FIELD_MANAGER,
                 answering.bodiless,
             )?;
-            let prepared = Prepared {
-                context: target.context.clone(),
-                writes: vec![target.attributes(Method::PATCH, None)],
-                connection: answering.connection,
-                target: target.clone(),
-                what: answering.what(),
-                kubectl,
-                step: Step::Patch(Box::new(PatchStep {
-                    patch,
-                    lock: answering.lock.clone(),
-                    comparable: answering.comparable_to.clone(),
-                    secrets,
-                })),
-            };
+            let step = Step::Patch(Box::new(PatchStep {
+                patch,
+                lock: answering.lock.clone(),
+                comparable: answering.comparable_to.clone(),
+                secrets,
+            }));
+            let writes = vec![target.attributes(Method::PATCH, None)];
+            let prepared = answering.prepared(writes, kubectl, step);
             Ok::<_, IpcError>((
                 prepared,
                 Preview::Ready {
