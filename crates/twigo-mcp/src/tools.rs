@@ -218,6 +218,11 @@ where
     }
 }
 
+/// The most characters of the reason an agent reads for arguments that fit
+/// no schema: serde's words quote whole a string given for another type, and
+/// an unknown field's or variant's name.
+const REASON: usize = 256;
+
 fn read<A: DeserializeOwned>(arguments: &JsonObject) -> Result<A, String> {
-    A::deserialize(arguments).map_err(|error| error.to_string())
+    A::deserialize(arguments).map_err(|error| error.to_string().chars().take(REASON).collect())
 }

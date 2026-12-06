@@ -28,10 +28,10 @@ use twigo_core::testing::{self, audited, typed};
 use twigo_core::{Agent, Started, Windows};
 use twigo_ipc::mcp::{
     AccessArgs, AccessCheck, AccessResult, Answer, CHECKS, ContextsArgs, ContextsResult,
-    DescribeArgs, DescribeResult, DiffAction, DiffArgs, EventsArgs, EventsResult, FIELDS, FILTER,
-    GetArgs, GetResult, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAME, NAMESPACE,
-    NAMESPACES, OpenArgs, OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs,
-    SchemaResult, Truncated,
+    DescribeArgs, DescribeResult, DiffAction, DiffArgs, EventsArgs, EventsResult, FIELD, FIELDS,
+    FILTER, GetArgs, GetResult, ListArgs, ListResult, LogBound, LogsArgs, LogsResult, NAME,
+    NAMESPACE, NAMESPACES, OpenArgs, OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR,
+    SchemaArgs, SchemaResult, TIME, Truncated,
 };
 use twigo_ipc::{
     Ack, AgentEvent, BlockReason, ErrorCode, Gvr, IpcError, Namespaces, ObjectParts, ObjectQuery,
@@ -2980,6 +2980,14 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
     };
     let requirements = |count: usize| vec!["!x"; count].join(",");
     let long = |length: usize| format!("app in ({})", "a,".repeat((length - 9) / 2));
+    let since = |time: String| LogsArgs {
+        since_time: Some(time),
+        ..logs("pods", "p", None)
+    };
+    let at = |path: String| SchemaArgs {
+        path: Some(path),
+        ..schema("deployments")
+    };
     cluster.sent();
 
     let answers = [
@@ -2999,13 +3007,35 @@ async fn a_text_twigo_parses_past_its_bound_answers_an_invalid_argument_and_send
             .open(labelled(requirements(REQUIREMENTS + 1)))
             .await
             .err(),
+        agent
+            .logs(since(format!(
+                "2026-12-04T10:00:00Z[x={}]",
+                "a".repeat(TIME)
+            )))
+            .await
+            .err(),
+        agent.schema(at("x".repeat(FIELD + 1))).await.err(),
     ];
     let codes: Vec<Option<ErrorCode>> = answers
         .iter()
         .map(|answer| answer.as_ref().map(|error| error.code))
         .collect();
-    assert_eq!(codes, [Some(ErrorCode::McpInvalidArgument); 7]);
+    assert_eq!(codes, [Some(ErrorCode::McpInvalidArgument); 9]);
     assert_eq!(cluster.sent(), Vec::<String>::new());
+    for (answer, most) in answers[7..].iter().zip([TIME, FIELD]) {
+        let said = &answer.as_ref().unwrap().message;
+        assert!(said.chars().count() <= most, "{said}");
+    }
+    for (refused, most) in [
+        (agent.logs(since("x".repeat(TIME))).await.unwrap_err(), TIME),
+        (
+            agent.schema(at("x".repeat(FIELD))).await.unwrap_err(),
+            FIELD,
+        ),
+    ] {
+        assert_eq!(refused.code, ErrorCode::McpInvalidArgument);
+        assert!(refused.message.chars().count() <= most, "{refused:?}");
+    }
 
     agent
         .get(get("pods", Some("a"), "p", &kinds(FIELDS)))

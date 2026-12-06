@@ -34,9 +34,10 @@ use twigo_describe::{Fact, Found, Need};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
-    EventsResult, FILTER, GetArgs, GetResult, GrantEntry, Header, LIMIT, ListArgs, ListResult,
-    ListRow, LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAME, NAMESPACE, NAMESPACES, OpenArgs,
-    OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs, SchemaResult, Truncated,
+    EventsResult, FIELD, FILTER, GetArgs, GetResult, GrantEntry, Header, LIMIT, ListArgs,
+    ListResult, ListRow, LogBound, LogEntry, LogsArgs, LogsResult, MOST, NAME, NAMESPACE,
+    NAMESPACES, OpenArgs, OpenResult, OpenView, REQUIREMENTS, Regarding, SELECTOR, SchemaArgs,
+    SchemaResult, TIME, Truncated,
 };
 use twigo_ipc::{
     Access, BlockReason, Blocked, ContextAccess, DraftId, ErrorCode, EventList, Gvr, IpcError,
@@ -900,17 +901,17 @@ impl Agent {
     }
 
     async fn logs_read(&self, args: &LogsArgs, noted: &mut Noted) -> Result<Value, IpcError> {
+        longer("sinceTime", args.since_time.as_deref(), TIME)?;
         let reach = self.reach(&args.context, noted).await?;
         filter(args.filter.as_deref())?;
         let limit = limit(args.limit, MAX_LIMIT as u32)?;
         let since = match (args.since_seconds, &args.since_time) {
             (None, None) => None,
             (Some(seconds), None) => Some(Since::Ago(Duration::from_secs(seconds))),
-            (None, Some(time)) => {
-                Some(Since::At(time.parse().map_err(|_| {
-                    invalid(format!("sinceTime {time} is no RFC 3339 time"))
-                })?))
-            }
+            (None, Some(time)) => Some(Since::At(
+                time.parse()
+                    .map_err(|_| invalid("sinceTime is no RFC 3339 time"))?,
+            )),
             (Some(_), Some(_)) => return Err(invalid("give sinceSeconds or sinceTime, not both")),
         };
         let filter = match args.filter.clone() {
@@ -971,6 +972,7 @@ impl Agent {
     }
 
     async fn schema_read(&self, args: &SchemaArgs, noted: &mut Noted) -> Result<Value, IpcError> {
+        longer("path", args.path.as_deref(), FIELD)?;
         let reach = self.reach(&args.context, noted).await?;
         let served = kinds::resolve(&self.core, &reach.clients, &args.kind).await?;
         let resource = &served.resource;

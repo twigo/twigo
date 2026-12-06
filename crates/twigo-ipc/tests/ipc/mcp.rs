@@ -5,7 +5,7 @@ use twigo_ipc::mcp::{
     AccessArgs, AccessResult, CHECKS, ContextsArgs, ContextsResult, DEPTH, DescribeArgs,
     DescribeResult, DiffArgs, DiffResult, EventsArgs, EventsResult, FIELD, FIELDS, FILTER, GetArgs,
     GetResult, ListArgs, ListResult, LogsArgs, LogsResult, NAME, NAMESPACE, NAMESPACES, OPERATIONS,
-    OpenArgs, OpenResult, PatchOperation, REQUIREMENTS, SELECTOR, SchemaArgs, SchemaResult,
+    OpenArgs, OpenResult, PatchOperation, REQUIREMENTS, SELECTOR, SchemaArgs, SchemaResult, TIME,
 };
 
 fn root<T: JsonSchema>() -> (String, serde_json::Value) {
@@ -101,6 +101,7 @@ fn every_kind_namespace_and_name_a_call_names_is_bounded_in_the_schema() {
 fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
     let get = serde_json::to_value(schema_for!(GetArgs)).unwrap();
     let logs = serde_json::to_value(schema_for!(LogsArgs)).unwrap();
+    let schema = serde_json::to_value(schema_for!(SchemaArgs)).unwrap();
     let open = serde_json::to_value(schema_for!(OpenArgs)).unwrap();
     let diff = serde_json::to_value(schema_for!(DiffArgs)).unwrap();
     let operation = &diff["$defs"]["PatchOperation"]["properties"];
@@ -118,6 +119,8 @@ fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
             &fields["maxItems"],
             &fields["items"]["maxLength"],
             &logs["properties"]["filter"]["maxLength"],
+            &logs["properties"]["sinceTime"]["maxLength"],
+            &schema["properties"]["path"]["maxLength"],
             &open["properties"]["text"]["maxLength"],
             &open["properties"]["namespaces"]["maxItems"],
             &open["properties"]["labelSelector"]["maxLength"],
@@ -126,6 +129,8 @@ fn what_twigo_parses_of_an_agent_s_text_is_bounded_in_the_schema() {
             &FIELDS.into(),
             &FIELD.into(),
             &FILTER.into(),
+            &TIME.into(),
+            &FIELD.into(),
             &FILTER.into(),
             &NAMESPACES.into(),
             &SELECTOR.into(),

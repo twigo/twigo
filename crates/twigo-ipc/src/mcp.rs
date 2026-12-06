@@ -40,7 +40,7 @@ pub const NAMESPACES: usize = 50;
 pub const CHECKS: usize = 50;
 /// The most fields a `get` asks for, each parsed as JSONPath.
 pub const FIELDS: usize = 50;
-/// The most characters of a field of `get`.
+/// The most characters of a field of `get`, or of `schema`'s `path`.
 pub const FIELD: usize = 512;
 /// How deep the brackets and parentheses of a field of `get` nest at most,
 /// as the JSONPath parser recurses at each. A field also holds at most one
@@ -52,6 +52,9 @@ pub const DEPTH: usize = 8;
 /// costs time for each, the case folding of a large class most, and
 /// `open_in_twigo`'s `text`, a substring in the same dialect.
 pub const FILTER: usize = 128;
+/// The most characters of `logs`' `sinceTime`: an RFC 3339 time with
+/// nanoseconds and an offset has 35.
+pub const TIME: usize = 64;
 /// The most characters of `open_in_twigo`'s label selector, which the
 /// window matches against each row of its table.
 pub const SELECTOR: usize = 512;
@@ -359,6 +362,7 @@ pub struct LogsArgs {
     pub since_seconds: Option<u64>,
     /// Only the lines since this time, RFC 3339; not with `sinceSeconds`.
     #[serde(default)]
+    #[schemars(length(max = TIME))]
     pub since_time: Option<String>,
     /// Only warnings and errors, or only errors, as each line's level reads;
     /// every line when not given.
@@ -438,9 +442,10 @@ pub struct SchemaArgs {
     pub kind: String,
     /// The field to read, by its names from the kind's root joined by dots,
     /// an array's items and a map's values read past it:
-    /// `spec.template.spec.containers`; none for the root. Each answer lists one node's own fields, so a longer
-    /// path reads a field that holds fields of its own.
+    /// `spec.template.spec.containers`; none for the root. Each answer lists
+    /// one node's own fields; a longer path reads deeper.
     #[serde(default)]
+    #[schemars(length(max = FIELD))]
     pub path: Option<String>,
 }
 

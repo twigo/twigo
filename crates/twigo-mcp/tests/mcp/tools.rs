@@ -505,6 +505,22 @@ async fn an_unknown_tool_is_a_protocol_error_and_arguments_that_fit_no_schema_ar
         assert_eq!(code, "mcp.invalid-argument", "{tool}");
         assert!(reason.contains(named), "{tool}: {reason}");
     }
+
+    let long = "x".repeat(100_000);
+    let mut unknown = json!({"context": "kind-a", "kind": "pods"});
+    unknown[&long] = json!(1);
+    for (tool, arguments) in [
+        (
+            "list",
+            json!({"context": "kind-a", "kind": "pods", "limit": long}),
+        ),
+        ("list", unknown),
+        ("open_in_twigo", json!({"context": "kind-a", "view": long})),
+    ] {
+        let (code, reason) = refusal(&call(&agent, tool, arguments).await);
+        assert_eq!(code, "mcp.invalid-argument", "{tool}");
+        assert!(reason.chars().count() <= 256, "{tool}: {reason}");
+    }
 }
 
 #[tokio::test]
