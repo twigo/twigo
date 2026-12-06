@@ -44,10 +44,16 @@ export class DraftEdits {
   constructor(
     private readonly backend: Backend,
     private readonly copies: WorkingCopies,
-    editors: { onClose(listener: (uri: string) => void): void },
+    editors: {
+      onClose(listener: (uri: string) => void): void;
+      onOpenedAgain(listener: (uri: string) => void): void;
+    },
   ) {
     editors.onClose((uri) => {
       this.#closed(uri);
+    });
+    editors.onOpenedAgain((uri) => {
+      void this.retry(uri);
     });
   }
 
@@ -76,7 +82,7 @@ export class DraftEdits {
     this.changes.emit();
   }
 
-  /** Asks again for a draft that failed to open, as an open that shows its editor does, unless the core said it ended. */
+  /** Asks again for a draft that failed to open, as showing its editor or opening it again does, unless the core said it ended. */
   async retry(uri: string): Promise<void> {
     const draft = this.#drafts.get(uri);
     if (draft?.state !== "failed" || draft.error.code === "draft.gone") return;

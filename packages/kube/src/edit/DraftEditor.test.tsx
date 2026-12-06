@@ -98,6 +98,7 @@ async function drafted({
   const workbench = await testWorkbench(fake);
   workbench.spaces.select("dev");
   const onClose = vi.spyOn(workbench.editors, "onClose");
+  const onOpenedAgain = vi.spyOn(workbench.editors, "onOpenedAgain");
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   registerEdits(workbench, { discovery, edits, tabs: new ObjectTabs() });
@@ -133,6 +134,11 @@ async function drafted({
     cleanup();
     for (const [listener] of onClose.mock.calls) listener(URI);
   };
+  const openAgain = () => {
+    act(() => {
+      for (const [listener] of onOpenedAgain.mock.calls) listener(URI);
+    });
+  };
   return {
     fake,
     workbench,
@@ -144,6 +150,7 @@ async function drafted({
     keys,
     closeTab,
     show,
+    openAgain,
   };
 }
 
@@ -488,6 +495,18 @@ test("a tab whose draft the core ended is not asked again when it is shown", asy
   show(true);
   expect(fake.requests("draft_open")).toHaveLength(1);
   expect(screen.getByText("This proposal ended")).toBeTruthy();
+});
+
+test("a failed tab already in front asks again when the person opens it again, as the status bar's Open does", async () => {
+  const { fake, openAgain } = await drafted({ opened: "lost" });
+  await screen.findByText("Cannot open this proposal");
+
+  fake.reply("draft_open", UPDATE);
+  openAgain();
+  await screen.findByTestId("yaml");
+  expect(screen.queryByText("Cannot open this proposal")).toBeNull();
+  expect(screen.getByTestId("yaml").textContent).toBe(yamlOfObject(PROPOSED));
+  expect(fake.requests("draft_open")).toHaveLength(2);
 });
 
 test("its tab is titled with the object's name once the draft is open", async () => {
