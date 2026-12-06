@@ -572,6 +572,17 @@ fn merge_request(
         .map_err(built)
 }
 
+/// A create of `body` in `target`'s collection by Twigo's field manager,
+/// validated strictly, as a dry run where `dry_run` says.
+fn create_request(target: &Target, body: &Value, dry_run: bool) -> http::Request<Vec<u8>> {
+    let dry_run = if dry_run { "dryRun=All&" } else { "" };
+    let path = format!(
+        "{}?{dry_run}fieldManager={FIELD_MANAGER}&fieldValidation=Strict",
+        collection(target)
+    );
+    write(Method::POST, &path, "application/json", body)
+}
+
 /// The one merge patch of an edit, validated as strictly as an apply is:
 /// the server's default would lose a typo with only a warning.
 fn combined_request(
@@ -1641,16 +1652,7 @@ fn controller_owner(live: &Value) -> Option<String> {
 /// quota refuses it, the old object still counting, so it gets no recreate:
 /// a workload lost is worse than the person deleting and creating by hand.
 async fn can_create(clients: &Clients, target: &Target, body: &Value) -> Result<(), IpcError> {
-    let path = format!(
-        "{}?dryRun=All&fieldManager={FIELD_MANAGER}&fieldValidation=Strict",
-        collection(target)
-    );
-    match send(
-        &clients.api,
-        write(Method::POST, &path, "application/json", body),
-    )
-    .await
-    {
+    match send(&clients.api, create_request(target, body, true)).await {
         Ok(_) => Ok(()),
         Err(kube::Error::Api(status)) if status.code == 409 && status.reason == "AlreadyExists" => {
             Ok(())
@@ -2261,11 +2263,7 @@ impl Recreate {
             }
         }
         progress.running(format!("Creating {what}"));
-        let create_path = format!(
-            "{}?fieldManager={FIELD_MANAGER}&fieldValidation=Strict",
-            collection(target)
-        );
-        let request = write(Method::POST, &create_path, "application/json", &step.body);
+        let request = create_request(target, &step.body, false);
         match clients.api.request_text(request).await {
             Ok(_) => Ok(Finished::Done(format!("Recreated {what}"))),
             Err(error) => {
