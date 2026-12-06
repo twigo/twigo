@@ -1,5 +1,8 @@
+#[cfg(unix)]
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// The socket's file name in its directory.
 #[cfg(unix)]
