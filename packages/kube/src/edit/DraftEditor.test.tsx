@@ -92,6 +92,7 @@ async function drafted({
   serving(fake, { settings: JSON.stringify(live) });
   const workbench = await testWorkbench(fake);
   workbench.spaces.select("dev");
+  const onClose = vi.spyOn(workbench.editors, "onClose");
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   registerEdits(workbench, { discovery, edits, tabs: new ObjectTabs() });
@@ -115,10 +116,23 @@ async function drafted({
       { uri: URI },
     );
   const keys = () => editLookup(edits, URI, workbench.keys.lookup(null));
-  return { fake, workbench, edits, open, close, title, run, keys };
+  const closeTab = () => {
+    cleanup();
+    for (const [listener] of onClose.mock.calls) listener(URI);
+  };
+  return { fake, workbench, edits, open, close, title, run, keys, closeTab };
 }
 
 const button = (name: string) => screen.queryByRole("button", { name });
+
+function endsDuringRun(fake: FakeBackend, typing?: () => void) {
+  fake.reply("command_execute", (_request, stream) => {
+    typing?.();
+    fake.stream("agents_watch").push({ event: "draftEnded", id: ID });
+    stream.push({ state: "done", text: "Done", undoUntil: null });
+    return null;
+  });
+}
 
 const APPLY_DIFF = diffUri({ kind: "apply", editor: URI });
 
@@ -218,6 +232,61 @@ test("its own apply, once done, closes the editor", async () => {
     { action: "apply", space: "dev", preview: 1 },
   ]);
   expect(edits.previews.get(URI)).toBeUndefined();
+});
+
+test("an apply whose draft ends before it is done leaves a closed tab closed and keeps nothing of the draft", async () => {
+  const fake = createFake();
+  fake.action(plan({ friction: { kind: "atOnce" } }));
+  const { edits, open, closeTab, run } = await drafted({ fake });
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  closeTab();
+  endsDuringRun(fake);
+
+  await run("k8s.edit.confirm");
+  expect(fake.requests("command_execute")).toHaveLength(1);
+  expect(open).not.toHaveBeenCalledWith(URI, expect.anything());
+  expect(edits.drafts.get(URI)).toBeUndefined();
+  expect(edits.copies.get(URI)).toBeUndefined();
+});
+
+test("an apply whose draft ends before it is done leaves an open tab with the text typed during the run, ended and with nothing to apply", async () => {
+  const fake = createFake();
+  fake.action(plan({ friction: { kind: "atOnce" } }));
+  const { edits, open, close, run, keys } = await drafted({ fake });
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  endsDuringRun(fake, () => {
+    fireEvent.click(screen.getByRole("button", { name: "type" }));
+  });
+
+  await run("k8s.edit.confirm");
+  expect(fake.requests("command_execute")).toHaveLength(1);
+  expect(close).not.toHaveBeenCalledWith(URI);
+  expect(open).toHaveBeenCalledWith(URI, { preserveFocus: true });
+  expect(edits.drafts.proposal(URI)?.ended).toBe(true);
+  expect(screen.getByTestId("yaml").textContent).toBe(
+    `${yamlOfObject(PROPOSED)}# mine\n`,
+  );
+  expect(keys()("edit.dirty")).toBe(false);
+  expect(keys()("edit.applicable")).toBe(false);
+});
+
+test("a preview answered draft.gone after the tab closed leaves it closed and keeps nothing of the draft", async () => {
+  const { fake, edits, open, closeTab, run } = await drafted();
+  await vi.waitFor(() => {
+    expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
+  });
+  closeTab();
+  fake.refuse("apply_preview", "draft.gone", "no draft by that id");
+
+  await run("k8s.edit.apply");
+  expect(fake.requests("apply_preview")).toHaveLength(2);
+  expect(open).not.toHaveBeenCalledWith(URI, expect.anything());
+  expect(edits.drafts.get(URI)).toBeUndefined();
+  expect(edits.copies.get(URI)).toBeUndefined();
 });
 
 test("a draft that ends elsewhere keeps its text, says that the proposal ended, and offers no Apply", async () => {

@@ -190,10 +190,13 @@ export function registerEdits(
   /**
    * Shows the editor again. A command the person ran has them there; what
    * follows an answer or a plan comes on its own, when they may be typing in
-   * another editor, so it takes the focus only if the page has it.
+   * another editor, so it takes the focus only if the page has it. A draft's
+   * editor comes back only while a copy is left, which an end that found its
+   * editor closed took away.
    */
   const back = (uri: string, late = false) => {
     if (!inView(uri)) return;
+    if (parseDraftUri(uri) && copies.get(uri) === undefined) return;
     editors.open(uri, { preserveFocus: late });
     if (!late) copies.focus(uri);
   };
