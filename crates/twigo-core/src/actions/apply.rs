@@ -246,9 +246,10 @@ pub(crate) enum Live {
     /// edit with `draft.exists`, whatever the apply answered, and where it
     /// fails otherwise, it refuses an answer that would keep a draft.
     New,
-    /// As its caller read and checked it: an agent's update. It reads it
-    /// again only where a status write alone moved it since, as a person's
-    /// edit does.
+    /// As its caller read and checked it: an agent's update. As a person's
+    /// edit does, it reads it again on a `Stale` answer of a kind with a
+    /// status subresource, and goes on with that read only where a status
+    /// write alone moved it since.
     Given(Value),
 }
 

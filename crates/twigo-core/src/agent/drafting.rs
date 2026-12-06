@@ -211,12 +211,13 @@ impl Agent {
     }
 
     /// The object an update edits as read, which its dry run takes as the
-    /// object, read again only where a status write alone moved it since,
-    /// and as the window would open it and as the operations leave it, as the
-    /// window would show it, twice, one to dry-run and one to keep, made as
-    /// the client's job; refused where it is a Secret, it or what the
-    /// operations make of it holds a Helm release, or the operations name a
-    /// path the agent reads masked, or not at all.
+    /// object and the engine reads again on a `Stale` answer of a kind with a
+    /// status subresource, going on with that read only where a status write
+    /// alone moved it since, and as the window would open it and as the
+    /// operations leave it, as the window would show it, twice, one to
+    /// dry-run and one to keep, made as the client's job; refused where it is
+    /// a Secret, it or what the operations make of it holds a Helm release,
+    /// or the operations name a path the agent reads masked, or not at all.
     async fn updated(
         &self,
         reach: &Reach,
