@@ -844,10 +844,10 @@ pub(crate) async fn preview(
 /// The origin of an edit that applies the agent's draft `id`, `kept` while
 /// Twigo keeps it, refused where the draft ended, or is of another context
 /// than `context` or of another object than the edit's: for an update its
-/// target, for a new object the manifest's kind, namespace and name; and as
-/// ended where it was made on another cluster than the context `reaches`
-/// now, as the core ends such a draft. The person changed it where the
-/// object they send is not the draft's as values.
+/// target, for a new object the manifest's group, kind, namespace and name;
+/// and as ended where it was made on another cluster than the context
+/// `reaches` now, as the core ends such a draft. The person changed it where
+/// the object they send is not the draft's as values.
 fn proposal(
     kept: Option<Kept>,
     id: DraftId,
@@ -880,10 +880,14 @@ fn proposal(
     })
 }
 
-/// A manifest's kind, namespace and name.
-fn named(manifest: &Value) -> [&Value; 3] {
+/// A manifest's group, kind, namespace and name.
+fn named(manifest: &Value) -> (&str, [&Value; 3]) {
+    let (group, _) = twigo_kinds::group_version(manifest);
     let metadata = &manifest["metadata"];
-    [&manifest["kind"], &metadata["namespace"], &metadata["name"]]
+    (
+        group,
+        [&manifest["kind"], &metadata["namespace"], &metadata["name"]],
+    )
 }
 
 /// Builds and dry-runs `previewing`'s edit with the clients `previewable`

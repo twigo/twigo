@@ -3089,7 +3089,7 @@ Twigo therefore owns credentials, and follows client-go's rules where the plugin
 
 An agent's draft (6.6) opens into this flow as the person's own edit.
 `draft_open` answers its `opened`, the object as the agent's `diff` read it with its `resourceVersion` as the lock, none for a new object, and its `edited`, the object as the agent's change leaves it, both as the window shows an object.
-Each preview of it names the draft in `draft`: the preview refuses one that has ended, or that was made on another cluster than the space's context reaches now, which ends it (6.6), with `draft.gone`, and one of another context or object than the edit with `draft.wrong-target`, the object being the edit's target for an update and the manifest's kind, namespace and name for a new object.
+Each preview of it names the draft in `draft`: the preview refuses one that has ended, or that was made on another cluster than the space's context reaches now, which ends it (6.6), with `draft.gone`, and one of another context or object than the edit with `draft.wrong-target`, the object being the edit's target for an update and the manifest's group, kind, namespace and name for a new object.
 What the preview prepares carries the draft's client, its label, its id and whether the person changed it, the edited object compared as values with the draft's, so an untouched draft that went through the editor's YAML and back counts as unchanged.
 The plan of that preview, a recreate's included, carries it to the `confirmed` line (6.4).
 A plan of a draft's preview that ends `done` ends the draft; one that fails, is cancelled or is stopped leaves it for another try.

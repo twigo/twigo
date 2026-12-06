@@ -1466,6 +1466,8 @@ async fn a_preview_of_a_draft_that_ended_or_is_of_another_context_or_object_is_r
     other.opened.as_mut().unwrap().target.name = "api".to_owned();
     let mut renamed = created.edited.clone();
     renamed["metadata"]["name"] = json!("other");
+    let mut regrouped = created.edited.clone();
+    regrouped["apiVersion"] = json!("example.com/v1");
     let as_new = ApplyRequest {
         opened: None,
         ..applying(&updated, updated.edited.clone(), update)
@@ -1478,6 +1480,7 @@ async fn a_preview_of_a_draft_that_ended_or_is_of_another_context_or_object_is_r
         world.preview(elsewhere).await,
         world.preview(other).await,
         world.preview(applying(&created, renamed, create)).await,
+        world.preview(applying(&created, regrouped, create)).await,
         world.preview(as_new).await,
     ];
     world.core.end_draft(create);
@@ -1487,7 +1490,7 @@ async fn a_preview_of_a_draft_that_ended_or_is_of_another_context_or_object_is_r
         .into_iter()
         .map(|answer| answer.unwrap_err().code)
         .collect();
-    assert_eq!(codes, [ErrorCode::DraftWrongTarget; 4]);
+    assert_eq!(codes, [ErrorCode::DraftWrongTarget; 5]);
     assert_eq!(gone.unwrap_err().code, ErrorCode::DraftGone);
     let sent = world.sent();
     assert_eq!(dry_runs(&sent), 0, "{sent:?}");
