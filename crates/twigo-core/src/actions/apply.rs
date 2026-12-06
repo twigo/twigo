@@ -2479,6 +2479,20 @@ mod tests {
         .unwrap()
     }
 
+    fn answering(lock: Option<&str>) -> Answering {
+        Answering {
+            target: deployment_target(),
+            edited: Arc::new(json!({})),
+            live: None,
+            ignored: Vec::new(),
+            release: false,
+            bodiless: false,
+            comparable_to: None,
+            lock: lock.map(str::to_owned),
+            connection: None,
+        }
+    }
+
     #[test]
     fn a_draft_made_on_another_cluster_than_its_context_reaches_answers_as_ended() {
         let made_on = ClusterDigest::of("https://127.0.0.1:6443");
@@ -3068,9 +3082,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_status_write_during_the_fallback_answers_as_any_preview_s_409() {
-        let target = deployment_target();
         let (clients, _) = scripted(vec![lost_to_a_write()]);
-        let edited = Arc::new(json!({}));
         let keep = |_: Prepared| -> Result<PreviewId, IpcError> {
             panic!("nothing is kept from a lost dry-run")
         };
@@ -3079,17 +3091,7 @@ mod tests {
             jobs: &Here,
             creates: false,
             keep: Some(&keep),
-            answering: Answering {
-                target,
-                edited,
-                live: None,
-                ignored: Vec::new(),
-                release: false,
-                bodiless: false,
-                comparable_to: None,
-                lock: Some("1".to_owned()),
-                connection: None,
-            },
+            answering: answering(Some("1")),
         };
         let combined = Combined::Fallback {
             patch: json!({ "spec": { "replicas": 2 } }),
@@ -3107,8 +3109,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_create_s_apply_the_server_answered_is_followed_by_its_create_and_one_lost_is_not() {
-        let target = deployment_target();
-        let edited = Arc::new(json!({}));
         let config = json!({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "n"}});
         let served =
             |answer: fn(&Method) -> Result<http::Response<Full<Bytes>>, tower::BoxError>| {
@@ -3147,17 +3147,7 @@ mod tests {
                 jobs: &Here,
                 creates: true,
                 keep: None,
-                answering: Answering {
-                    target: target.clone(),
-                    edited: Arc::clone(&edited),
-                    live: None,
-                    ignored: Vec::new(),
-                    release: false,
-                    bodiless: false,
-                    comparable_to: None,
-                    lock: None,
-                    connection: None,
-                },
+                answering: answering(None),
             };
             let refused = dry_run(
                 attempt,
