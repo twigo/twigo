@@ -3719,26 +3719,24 @@ async fn a_diff_makes_what_it_reads_into_its_answer_as_its_client_s_jobs() {
         }
     });
     let agent = agent(&core, mine, 1);
+    let replicas = |count: u32| DiffArgs {
+        context: "kind-a".to_owned(),
+        action: DiffAction::Update,
+        manifest: None,
+        kind: Some("deployments".to_owned()),
+        namespace: Some("a".to_owned()),
+        name: Some("web".to_owned()),
+        patch: serde_json::from_value(
+            json!([{"op": "replace", "path": "/spec/replicas", "value": count}]),
+        )
+        .unwrap(),
+    };
 
-    let changed = agent
-        .diff(DiffArgs {
-            context: "kind-a".to_owned(),
-            action: DiffAction::Update,
-            manifest: None,
-            kind: Some("deployments".to_owned()),
-            namespace: Some("a".to_owned()),
-            name: Some("web".to_owned()),
-            patch: serde_json::from_value(
-                json!([{"op": "replace", "path": "/spec/replicas", "value": 3}]),
-            )
-            .unwrap(),
-        })
-        .await
-        .unwrap();
+    let changed = agent.diff(replicas(3)).await.unwrap();
 
     assert_eq!(changed["outcome"]["type"], "changed");
     assert_eq!(
-        *sent_by_job.lock().unwrap(),
+        std::mem::take(&mut *sent_by_job.lock().unwrap()),
         [
             (1, 0),
             (1, 0),
@@ -3752,6 +3750,39 @@ async fn a_diff_makes_what_it_reads_into_its_answer_as_its_client_s_jobs() {
         "the patch and both views of the object read, the schema's kind, the decode of the \
          object read again, the build, the request, the decode of the dry run's answer, both \
          sides of it, then the diff"
+    );
+    cluster.refuse_patches(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "message": "Deployment.apps \"web\" is invalid",
+            "reason": "Invalid",
+            "details": {"causes": [{"reason": "FieldValueInvalid", "message": "Invalid value", "field": "spec.replicas"}]},
+            "code": 422,
+        }),
+    );
+    cluster.sent();
+
+    let invalid = agent.diff(replicas(4)).await.unwrap();
+
+    assert_eq!(invalid["outcome"]["type"], "invalid");
+    assert_eq!(
+        *sent_by_job.lock().unwrap(),
+        [
+            (1, 0),
+            (1, 0),
+            (2, 0),
+            (2, 0),
+            (2, 0),
+            (2, 1),
+            (2, 1),
+            (2, 1)
+        ],
+        "the patch and both views of the object read, the schema's kind, the decode of the \
+         object read again, the build, the request, the decode of the dry run's refusal, its \
+         scrubbed message and its causes, then the fields it names"
     );
 }
 

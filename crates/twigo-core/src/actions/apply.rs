@@ -1383,7 +1383,7 @@ async fn dry_run(
             Ok((object, told)) => {
                 answer_patch(&attempt, &secrets, patch, &removals, object, told).await
             }
-            Err(error) => answer_refused(Refused::of(&error, &secrets), &attempt).await,
+            Err(error) => answer_refused(error, secrets, &attempt).await,
         };
     }
 
@@ -1406,7 +1406,7 @@ async fn dry_run(
                 Err(error) => {
                     return match fell_back(&attempt, combined, &error, &secrets).await {
                         Some(answer) => answer,
-                        None => answer_refused(Refused::of(&error, &secrets), &attempt).await,
+                        None => answer_refused(error, secrets, &attempt).await,
                     };
                 }
             }
@@ -1448,7 +1448,7 @@ async fn dry_run(
             Err(error) => {
                 return match fell_back(&attempt, combined, &error, &secrets).await {
                     Some(answer) => answer,
-                    None => answer_refused(Refused::of(&error, &secrets), &attempt).await,
+                    None => answer_refused(error, secrets, &attempt).await,
                 };
             }
         }
@@ -1547,19 +1547,25 @@ async fn fell_back(
     let (object, told) = match dry_run {
         Ok(answered) => answered,
         Err(lost) if matches!(&lost, kube::Error::Api(status) if status.code == 409) => {
-            return Some(answer_refused(Refused::of(&lost, secrets), attempt).await);
+            return Some(answer_refused(lost, secrets.to_vec(), attempt).await);
         }
         Err(_) => return None,
     };
     Some(answer_patch(attempt, secrets, patch, &removals, object, told).await)
 }
 
-/// A refused dry-run as the webview hears it, preparing a recreate for a Pod
-/// or a Job with a field that cannot change, when the edit can be created.
+/// A refused dry-run as the webview hears it, its text scrubbed of
+/// `secrets` as a job of the try's, preparing a recreate for a Pod or a Job
+/// with a field that cannot change, when the edit can be created.
 async fn answer_refused(
-    refused: Refused,
+    error: kube::Error,
+    secrets: Vec<String>,
     attempt: &Try<'_, impl Jobs>,
 ) -> Result<Preview, IpcError> {
+    let refused = attempt
+        .jobs
+        .run(move || Refused::of(&error, &secrets))
+        .await;
     let Try {
         clients,
         target,

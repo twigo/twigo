@@ -128,9 +128,7 @@ impl Agent {
         let outcome = match previewed {
             Ok(preview) => answered(preview, args.action)?,
             Err(Failed::Other(error)) if error.code == ErrorCode::ServerInvalid => {
-                Outcome::Done(DiffOutcome::Invalid {
-                    causes: refused_fields(&error),
-                })
+                Outcome::Invalid(Box::new(error))
             }
             Err(failed) => return Err(worded(failed, args.action, &what)),
         };
@@ -148,6 +146,9 @@ impl Agent {
                     (Outcome::Conflicts(conflicts), Some(id)) => DiffOutcome::Conflicts {
                         conflicts,
                         draft: id,
+                    },
+                    (Outcome::Invalid(error), None) => DiffOutcome::Invalid {
+                        causes: refused_fields(*error),
                     },
                     (Outcome::Done(outcome), None) => outcome,
                     _ => unreachable!("a draft is minted for each outcome that keeps one"),
@@ -274,6 +275,8 @@ impl Agent {
 enum Outcome {
     Changed(Box<Changed>),
     Conflicts(Vec<ApplyConflict>),
+    /// The server's refusal of fields it found invalid.
+    Invalid(Box<IpcError>),
     /// An answer that keeps no draft.
     Done(DiffOutcome),
 }
@@ -362,14 +365,14 @@ fn changed(answer: Changed, draft: DraftId, masked: &mut usize) -> Result<DiffOu
 
 /// The fields a server's refusal of the change names, each with its
 /// cause's type.
-fn refused_fields(error: &IpcError) -> Vec<InvalidField> {
+fn refused_fields(error: IpcError) -> Vec<InvalidField> {
     error
         .server
-        .iter()
-        .flat_map(|status| &status.causes)
+        .into_iter()
+        .flat_map(|status| status.causes)
         .map(|cause| InvalidField {
-            path: cause.field.clone(),
-            cause: cause.reason.clone(),
+            path: cause.field,
+            cause: cause.reason,
         })
         .collect()
 }
