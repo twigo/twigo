@@ -108,7 +108,7 @@ test("an agent's open of a draft adds its tab and leaves the list in front with 
     `twigo://prod-eu/draft/${id}`,
   ]);
   await keysStayIn(workbench, grid);
-  expect(fake.requests("draft_open")).toEqual([{ id }]);
+  expect(fake.requests("draft_open")).toEqual([id]);
   expect(fake.requests("apply_preview")).toEqual([]);
 });
 

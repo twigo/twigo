@@ -195,7 +195,7 @@ test("a draft's tab and its diff's tab say the path of the object the agent prop
   serving(fake, { api: "{}" });
   fake.reply("schema_get", "{}");
   fake.reply("apply_preview", ANSWERS.unchanged);
-  fake.reply("draft_open", ({ id }) =>
+  fake.reply("draft_open", (id) =>
     id === "a".repeat(32)
       ? {
           space: "prod-eu",

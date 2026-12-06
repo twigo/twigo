@@ -18,7 +18,7 @@ use twigo_ipc::mcp::{
 use twigo_ipc::{
     AgentEvent, ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, Draft,
     DraftId, DraftOpened, Environment, ErrorCode, Execute, Gvr, IpcError, McpClientContext,
-    Namespaces, OpenDraft, Opening, OperationEvent, Plan, PlanRequest, PreviewId,
+    Namespaces, Opening, OperationEvent, Plan, PlanRequest, PreviewId,
 };
 use twigo_policy::{ClientId, Steward};
 
@@ -123,7 +123,7 @@ impl World {
     }
 
     async fn opened(&self, id: DraftId) -> DraftOpened {
-        self.core.draft_open(OpenDraft { id }).await.unwrap()
+        self.core.draft_open(id).await.unwrap()
     }
 
     async fn preview(&self, request: ApplyRequest) -> Result<ApplyPreviewed, IpcError> {
@@ -1449,7 +1449,7 @@ async fn a_page_opens_any_client_s_draft_in_its_context_s_space_the_same_until_i
         }) => draft,
         answered => panic!("{answered:?}"),
     };
-    let open = |id: DraftId| world.core.draft_open(OpenDraft { id });
+    let open = |id: DraftId| world.core.draft_open(id);
     assert_eq!(world.core.spaces_list(), []);
 
     let update = open(updated).await.unwrap();

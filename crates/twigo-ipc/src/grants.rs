@@ -223,18 +223,6 @@ pub struct DraftOpened {
     pub label: String,
 }
 
-/// Opens a draft in the page that asks (`draft_open`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct OpenDraft {
-    pub id: DraftId,
-}
-
-/// Ends a draft the person put away (`draft_dismiss`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct DismissDraft {
-    pub id: DraftId,
-}
-
 /// What an agent opens in Twigo's window: the kind of editor and its fields,
 /// which the page writes as the address of that kind (ARCHITECTURE 4.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

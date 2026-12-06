@@ -177,7 +177,7 @@ test("it opens with the agent's text and previews it as it opens, and what it se
     expect(edits.previews.get(URI)).toMatchObject({ state: "answered" });
   });
   expect(screen.getByTestId("yaml").textContent).toBe(yamlOfObject(PROPOSED));
-  expect(fake.requests("draft_open")).toEqual([{ id: ID }]);
+  expect(fake.requests("draft_open")).toEqual([ID]);
   expect(fake.requests("apply_preview")).toEqual([
     {
       space: "dev",
@@ -468,7 +468,7 @@ test("the stale callout's Dismiss Proposal ends the draft at the core, and no Di
   if (!inCallout) throw new Error("the callout offers no Dismiss Proposal");
   fireEvent.click(inCallout);
   await vi.waitFor(() => {
-    expect(fake.requests("draft_dismiss")).toEqual([{ id: ID }]);
+    expect(fake.requests("draft_dismiss")).toEqual([ID]);
   });
   expect(edits.drafts.proposal(URI)?.ended).toBe(false);
 

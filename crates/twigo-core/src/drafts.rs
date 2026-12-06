@@ -10,9 +10,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use twigo_ipc::{
-    AgentEvent, Draft, DraftId, DraftOpened, ErrorCode, IpcError, OpenDraft, OpenedEdit,
-};
+use twigo_ipc::{AgentEvent, Draft, DraftId, DraftOpened, ErrorCode, IpcError, OpenedEdit};
 use twigo_policy::{ClientId, ClusterDigest};
 
 use crate::Core;
@@ -111,17 +109,17 @@ impl Core {
         self.agents.draft(id)
     }
 
-    /// What a page opens of the draft `request` names, of any client's, in
-    /// the space of its context, which it opens if the person has none, as an
-    /// agent's open does; the same each time it is asked, `draft.gone` once
-    /// the draft has ended.
-    pub async fn draft_open(&self, request: OpenDraft) -> Result<DraftOpened, IpcError> {
+    /// What a page opens of the draft `id`, of any client's, in the space of
+    /// its context, which it opens if the person has none, as an agent's
+    /// open does; the same each time it is asked, `draft.gone` once the draft
+    /// has ended.
+    pub async fn draft_open(&self, id: DraftId) -> Result<DraftOpened, IpcError> {
         let Kept {
             draft,
             opened,
             edited,
             ..
-        } = self.draft(request.id).ok_or_else(gone)?;
+        } = self.draft(id).ok_or_else(gone)?;
         let space = self.space_open(&draft.context).await?;
         Ok(DraftOpened {
             space: space.id,

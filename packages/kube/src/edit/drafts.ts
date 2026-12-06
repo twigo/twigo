@@ -74,7 +74,7 @@ export class DraftEdits {
     this.#drafts.set(uri, { state: "loading" });
     this.changes.emit();
     try {
-      this.#took(uri, await this.backend.invoke("draft_open", { id }));
+      this.#took(uri, await this.backend.invoke("draft_open", id));
     } catch (error) {
       this.#ending.delete(uri);
       if (this.#unshown.has(uri)) this.#forget(uri);

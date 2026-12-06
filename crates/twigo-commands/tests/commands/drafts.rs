@@ -51,7 +51,7 @@ async fn a_page_opens_an_agent_s_draft_by_its_id_until_the_person_dismisses_it()
     let (send, mut heard) = unbounded_channel();
     core.follow_agents(&window, move |event| send.send(event).is_ok());
     while heard.try_recv().is_ok() {}
-    let draft = json!({"id": id});
+    let draft = json!(id);
     let call = |name: &str, page: bool, request: &Value| {
         let page = if page {
             Ok(Arc::clone(&window))
@@ -63,7 +63,7 @@ async fn a_page_opens_an_agent_s_draft_by_its_id_until_the_person_dismisses_it()
     };
 
     let opened = later(call("draft_open", true, &draft)).await.unwrap();
-    let unknown = json!({"id": "0".repeat(32)});
+    let unknown = json!("0".repeat(32));
     let dismissed = now(call("draft_dismiss", false, &draft));
     let again = now(call("draft_dismiss", false, &draft));
 

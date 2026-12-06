@@ -465,11 +465,6 @@ export type DiffAction = "create" | "update";
  */
 export type Discovered = { "state": "pending", cluster: string, } | { "state": "ready", cluster: string, resources: Array<Resource>, } | { "state": "failed", error: IpcError, };
 
-/**
- * Ends a draft the person put away (`draft_dismiss`).
- */
-export type DismissDraft = { id: DraftId, };
-
 export type DownloadLogs = { id: SubscriptionId, 
 /**
  * The lines the view keeps, else every line the buffer holds.
@@ -1660,11 +1655,6 @@ group: string, version: string, kind: string,
 namespace: string | null, name: string, };
 
 /**
- * Opens a draft in the page that asks (`draft_open`).
- */
-export type OpenDraft = { id: DraftId, };
-
-/**
  * The new issue's form, filled with the ticked facts; with no facts it is
  * the bare template.
  */
@@ -2656,8 +2646,8 @@ export type Commands = {
   mcp_grant_withdraw: { request: McpClientContext; response: null; message: null };
   mcp_ask_dismiss: { request: McpClientContext; response: null; message: null };
   agents_watch: { request: null; response: null; message: AgentEvent };
-  draft_open: { request: OpenDraft; response: DraftOpened; message: null };
-  draft_dismiss: { request: DismissDraft; response: null; message: null };
+  draft_open: { request: DraftId; response: DraftOpened; message: null };
+  draft_dismiss: { request: DraftId; response: null; message: null };
 };
 
 export const PAGE_ID_COMMAND = "page_id";

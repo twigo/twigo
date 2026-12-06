@@ -10,14 +10,14 @@ use ts_rs::TS;
 use crate::{
     AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
     ApplyRequest, ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions,
-    ContextAuth, DiagnosticsEntry, Discovered, DismissDraft, DownloadLogs, DraftOpened, ExecReview,
+    ContextAuth, DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened, ExecReview,
     Execute, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted,
     ForwardTarget, GetValues, IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent,
     ListBatch, ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext,
-    McpClientMade, Message, NewTerminal, NoChannel, ObjectBatch, OpenDraft, OpenIssue, OpenLogs,
-    OpenObject, OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest,
-    ReleaseBatch, ReleaseListQuery, Report, ResumeForward, SaveReport, SchemaQuery, SetLogLevel,
-    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
+    McpClientMade, Message, NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject,
+    OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch,
+    ReleaseListQuery, Report, ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource,
+    SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
     ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize, Space,
     StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
 };
@@ -991,7 +991,7 @@ pub struct DraftOpen;
 
 impl Command for DraftOpen {
     const NAME: &'static str = "draft_open";
-    type Request = OpenDraft;
+    type Request = DraftId;
     type Response = DraftOpened;
     type Message = NoChannel;
 }
@@ -1002,7 +1002,7 @@ pub struct DraftDismiss;
 
 impl Command for DraftDismiss {
     const NAME: &'static str = "draft_dismiss";
-    type Request = DismissDraft;
+    type Request = DraftId;
     type Response = ();
     type Message = NoChannel;
 }

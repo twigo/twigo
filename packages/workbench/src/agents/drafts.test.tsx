@@ -157,7 +157,7 @@ test("Open asks the core for the draft and opens its editor in the space it answ
   fireEvent.click(screen.getByRole("button", { name: CLAUDE }));
   const menu = await screen.findByRole("list", { name: "Proposed changes" });
   await press(menu, ROW, "Open");
-  expect(fake.requests("draft_open")).toEqual([{ id: draftId(1) }]);
+  expect(fake.requests("draft_open")).toEqual([draftId(1)]);
   expect(workbench.spaces.active?.id).toBe("dev");
   expect(open).toHaveBeenCalledWith(`twigo://dev/draft/${draftId(1)}`);
   expect(workbench.agents.draftMenuOpen).toBe(false);
@@ -192,7 +192,7 @@ test("Dismiss asks the core to end the draft, and the entry goes when the core s
   fireEvent.click(screen.getByRole("button", { name: CLAUDE }));
   const menu = await screen.findByRole("list", { name: "Proposed changes" });
   await press(menu, ROW, "Dismiss");
-  expect(fake.requests("draft_dismiss")).toEqual([{ id: draftId(1) }]);
+  expect(fake.requests("draft_dismiss")).toEqual([draftId(1)]);
   expect(workbench.agents.drafts).toHaveLength(1);
   ended(fake, draftId(1));
   expect(workbench.agents.drafts).toEqual([]);

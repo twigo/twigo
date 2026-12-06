@@ -14,7 +14,7 @@ use twigo_core::{Started, Window, Windows};
 use twigo_ipc::mcp::{DiffAction, DiffArgs, DiffOutcome, DiffResult, InvalidField};
 use twigo_ipc::{
     ApplyConflict, ApplyPreviewed, ApplyRequest, BlockReason, DraftId, DraftOpened, ErrorCode,
-    Execute, IpcError, Namespaces, OpenDraft, OperationEvent, PlanRequest, PreviewId,
+    Execute, IpcError, Namespaces, OperationEvent, PlanRequest, PreviewId,
 };
 use twigo_policy::{ClientId, Steward};
 
@@ -56,7 +56,7 @@ impl Agent {
     }
 
     async fn opened(&self, id: DraftId) -> DraftOpened {
-        self.core.draft_open(OpenDraft { id }).await.unwrap()
+        self.core.draft_open(id).await.unwrap()
     }
 
     async fn preview(&self, window: &Window, request: ApplyRequest) -> ApplyPreviewed {

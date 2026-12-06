@@ -741,7 +741,7 @@ impl Handler for DraftDismiss {
         request: Self::Request,
         _: Sink<Self::Message>,
     ) -> Answer<Self::Response> {
-        cx.core.end_draft(request.id);
+        cx.core.end_draft(request);
         Answer::Now(Ok(()))
     }
 }

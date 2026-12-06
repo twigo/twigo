@@ -140,12 +140,12 @@ export class Agents {
   }
 
   openDraft(id: DraftId): Promise<DraftOpened> {
-    return this.backend.invoke("draft_open", { id });
+    return this.backend.invoke("draft_open", id);
   }
 
   /** The core ends the draft and tells every page, this one included. */
   async dismissDraft(id: DraftId): Promise<void> {
-    await this.backend.invoke("draft_dismiss", { id });
+    await this.backend.invoke("draft_dismiss", id);
   }
 
   get sheet(): Sheet | undefined {

@@ -41,7 +41,7 @@ test("a draft is asked of the core once while the window keeps it, and its copy 
   const { fake, edits } = await services();
   await Promise.all([edits.drafts.open(uri(ID)), edits.drafts.open(uri(ID))]);
   await edits.drafts.open(uri(ID));
-  expect(fake.requests("draft_open")).toEqual([{ id: ID }]);
+  expect(fake.requests("draft_open")).toEqual([ID]);
   expect(edits.drafts.proposal(uri(ID))).toMatchObject({
     label: "Claude Code",
     name: "settings",
