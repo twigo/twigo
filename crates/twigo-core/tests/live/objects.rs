@@ -258,6 +258,16 @@ impl Opened {
         batch
     }
 
+    fn ack_arrived(&mut self) {
+        while let Ok(batch) = self.batches.try_recv() {
+            let ack = Ack {
+                id: self.id,
+                seq: batch.seq,
+            };
+            self.window.object_ack(ack).unwrap();
+        }
+    }
+
     /// Batches until one passes `wanted`, within 30 s.
     async fn until(&mut self, wanted: impl Fn(&ObjectBatch) -> bool) -> ObjectBatch {
         tokio::time::timeout(WAIT, async {
@@ -903,6 +913,7 @@ async fn a_workload_s_history_is_followed_while_it_is_shown_and_read_once_alike(
             .unwrap();
         let released = tokio::time::timeout(WAIT, async {
             while core.hub().subscribers(revisions) > 0 {
+                opened.ack_arrived();
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         })
