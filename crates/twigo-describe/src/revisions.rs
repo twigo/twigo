@@ -144,7 +144,11 @@ pub fn number(kind: Workload, revision: &Value) -> Option<u64> {
 /// `pkg/controller/daemon/update.go`, `Match` and `dedupCurHistories`): a
 /// null field or one defaulted since, which a revision an older release
 /// wrote holds or lacks, has it write another revision, and replace every
-/// pod.
+/// pod, but for a StatefulSet's latest revision, which its controller reuses
+/// from Kubernetes 1.34.2 where it matches semantically
+/// (`setMatchesLatestExistingRevision`, gate
+/// `StatefulSetSemanticRevisionComparison`), while Twigo lists its pods all
+/// the same.
 pub fn kept<'a>(
     kind: Workload,
     workload: &Value,

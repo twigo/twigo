@@ -311,7 +311,11 @@ export type ComparedRevisions = { from: string, to: string, };
  * ControllerRevision written before Kubernetes 1.34 holds
  * `creationTimestamp: null`, since its pods would be the same. A
  * StatefulSet's or a DaemonSet's controller, which finds a revision by its
- * bytes, still writes another revision for such a one.
+ * bytes, still writes another revision for such a one, but for a
+ * StatefulSet's latest revision, which its controller reuses from
+ * Kubernetes 1.34.2 where it matches semantically
+ * (`StatefulSetSemanticRevisionComparison`), while a rollback's plan lists
+ * its pods all the same.
  */
 export type ComparedTemplates = { from: unknown, to: unknown, };
 
