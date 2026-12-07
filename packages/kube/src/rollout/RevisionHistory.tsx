@@ -213,17 +213,22 @@ export function RevisionHistory({
 }
 
 function RevisionNumber({ revision }: { revision: Revision }) {
+  const parts = [
+    revision.number > 0 && <span key="number">{revision.number}</span>,
+    revision.earlier.length > 0 && (
+      <span key="earlier" className="text-support">
+        was {revision.earlier.join(", ")}
+      </span>
+    ),
+    revision.current && (
+      <StatusLabel key="current" tone="ok" className="font-semibold">
+        Current
+      </StatusLabel>
+    ),
+  ].filter((part) => part !== false);
   return (
     <span className="flex items-baseline gap-2">
-      {revision.number > 0 && <span>{revision.number}</span>}
-      {revision.earlier.length > 0 && (
-        <span className="text-support">was {revision.earlier.join(", ")}</span>
-      )}
-      {revision.current && (
-        <StatusLabel tone="ok" className="font-semibold">
-          Current
-        </StatusLabel>
-      )}
+      {parts.flatMap((part, at) => (at === 0 ? [part] : [" ", part]))}
     </span>
   );
 }

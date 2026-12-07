@@ -189,7 +189,7 @@ test("the revisions are listed newest first, the one the workload runs marked Cu
   await showHistory();
   expect(screen.getByRole("grid", { name: "Revisions" })).toBeDefined();
   expect(rows().map((each) => cell(each, "revision"))).toEqual([
-    "5was 3Current",
+    "5 was 3 Current",
     "4",
     "2",
   ]);
