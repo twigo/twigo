@@ -510,7 +510,7 @@ test("a window of 600 px or less keeps the list at the toaster's own width, at t
   await settled();
   const list = document.querySelector<HTMLElement>("[data-sonner-toaster]");
   const shown = document.querySelector<HTMLElement>("[data-sonner-toast]");
-  expect(list?.style.getPropertyValue("--width")).toBe("288px");
+  expect(list?.style.getPropertyValue("--width")).toBe("356px");
   expect(list?.style.width).toBe("var(--width)");
   expect(list?.style.left).toBe("auto");
   expect(list?.style.getPropertyValue("--offset-right")).toBe("12px");

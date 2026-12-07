@@ -160,27 +160,31 @@ export function CountdownToast({
   return (
     <div
       role="status"
-      className="relative flex w-[var(--width)] items-center gap-2 overflow-hidden rounded-lg border border-border bg-popover/90 py-2 pr-2 pl-3 font-sans text-xs shadow-lg backdrop-blur-xl"
+      className="relative flex w-[var(--width)] items-start gap-2 overflow-hidden rounded-lg border border-border bg-popover/90 py-2 pr-2 pl-3 font-sans text-xs shadow-lg backdrop-blur-xl"
     >
       <Lead tile={tile} />
-      <Icon aria-hidden className="size-3.5 shrink-0 text-support" />
+      <span className="flex h-5 shrink-0 items-center">
+        <Icon aria-hidden className="size-3.5 text-support" />
+      </span>
       <span className="grid min-w-0 flex-1 gap-0.5 leading-5">
         <span className="break-words text-content">{message}</span>
-        <span className="text-2xs text-support">{detail(shown)}</span>
+        <span className="flex items-center justify-between gap-2">
+          <span className="min-w-0 text-2xs text-support">{detail(shown)}</span>
+          <button
+            type="button"
+            aria-keyshortcuts={action.shortcut}
+            onClick={action.run}
+            className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 font-medium text-content shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:bg-accent focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+          >
+            {action.label}
+            {action.keys && (
+              <Kbd aria-hidden className="rounded-[3px]">
+                {action.keys}
+              </Kbd>
+            )}
+          </button>
+        </span>
       </span>
-      <button
-        type="button"
-        aria-keyshortcuts={action.shortcut}
-        onClick={action.run}
-        className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 font-medium text-content shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:bg-accent focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
-      >
-        {action.label}
-        {action.keys && (
-          <Kbd aria-hidden className="rounded-[3px]">
-            {action.keys}
-          </Kbd>
-        )}
-      </button>
       <span
         aria-hidden
         className="absolute inset-x-0 bottom-0 h-0.5 origin-left animate-countdown bg-brand"
@@ -258,7 +262,7 @@ function secondsLeft(until: number): number {
  */
 /** Under a dialog's z-50, where sonner's own sits over it and its buttons. */
 const LIST = {
-  "--width": "288px",
+  "--width": "356px",
   width: "var(--width)",
   left: "auto",
   zIndex: 40,
