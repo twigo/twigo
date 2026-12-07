@@ -33,6 +33,10 @@ const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 
 const REVISION: &str = "deployment.kubernetes.io/revision";
 
+const REVISION_HASH: &str = "controller-revision-hash";
+
+const TEMPLATE_HASH: &str = "pod-template-hash";
+
 impl Kind {
     fn name(self) -> &'static str {
         match self {
@@ -1414,8 +1418,14 @@ async fn two_pods(cluster: &Cluster, namespace: &str, name: &str, image: &str) {
     revised(cluster, namespace, Kind::StatefulSet, name, 1).await;
 }
 
-/// The names of the workload's pods, sorted, and the revisions they run.
-async fn running(cluster: &Cluster, namespace: &str, name: &str) -> (Vec<String>, Vec<String>) {
+/// The names of the workload's ready pods, sorted, and the revisions they
+/// run, by the label `revision` their controller gives them.
+async fn running(
+    cluster: &Cluster,
+    namespace: &str,
+    name: &str,
+    revision: &str,
+) -> (Vec<String>, Vec<String>) {
     let mut pods: Vec<(String, String)> =
         Api::<k8s_openapi::api::core::v1::Pod>::namespaced(cluster.admin.clone(), namespace)
             .list(&ListParams::default().labels(&format!("app={name}")))
@@ -1433,8 +1443,8 @@ async fn running(cluster: &Cluster, namespace: &str, name: &str) -> (Vec<String>
             })
             .map(|pod| {
                 let labels = pod.metadata.labels.unwrap_or_default();
-                let revision = labels.get("controller-revision-hash").cloned();
-                (pod.metadata.name.unwrap(), revision.unwrap_or_default())
+                let runs = labels.get(revision).cloned();
+                (pod.metadata.name.unwrap(), runs.unwrap_or_default())
             })
             .collect();
     pods.sort();
@@ -1444,7 +1454,7 @@ async fn running(cluster: &Cluster, namespace: &str, name: &str) -> (Vec<String>
 /// Waits until both pods of the StatefulSet run `revision` and are ready.
 async fn run_on(cluster: &Cluster, namespace: &str, name: &str, revision: &str) {
     eventually(&format!("{name}'s pods run {revision}"), || async {
-        running(cluster, namespace, name).await.1 == [revision, revision]
+        running(cluster, namespace, name, REVISION_HASH).await.1 == [revision, revision]
     })
     .await;
 }
@@ -1544,7 +1554,7 @@ async fn a_stateful_set_s_rollback_replaces_the_pods_of_a_revision_its_controlle
         revised(&cluster, &namespace, kind, name, 2).await;
         let path = kind.path(&namespace, name);
         settled(&cluster.admin, &path).await;
-        let (pods, revisions) = running(&cluster, &namespace, name).await;
+        let (pods, revisions) = running(&cluster, &namespace, name, REVISION_HASH).await;
         assert_eq!(revisions, [target.as_str(), target.as_str()], "{name}");
 
         let previewed = preview(
@@ -1606,7 +1616,7 @@ async fn an_undo_to_a_revision_an_older_release_wrote_replaces_its_pods() {
         .unwrap();
     let told = run(&core, &window, &planned, None).await.unwrap();
     assert!(done(&told).1.is_some(), "{told:?}");
-    let (pods, running_on) = running(&cluster, &namespace, "back").await;
+    let (pods, running_on) = running(&cluster, &namespace, "back", REVISION_HASH).await;
     assert_eq!(running_on, [former.as_str(), former.as_str()]);
 
     let back = plan(&core, &window, undo(&cluster)).await.unwrap();
@@ -1620,5 +1630,125 @@ async fn an_undo_to_a_revision_an_older_release_wrote_replaces_its_pods() {
     let mut listed = replaces(&back);
     listed.sort();
     assert_eq!(listed, replaced, "its controller took {taken}");
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_deployment_s_rollback_to_a_twin_keeps_the_pods_of_the_older_one() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-twins").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    let kind = Kind::Deployment;
+    let mut object = manifest(kind, "web", "fake:1");
+    object["spec"]["minReadySeconds"] = json!(3600);
+    object["spec"]["progressDeadlineSeconds"] = json!(7200);
+    object["spec"]["strategy"] = json!({
+        "type": "RollingUpdate",
+        "rollingUpdate": { "maxSurge": 1, "maxUnavailable": 0 },
+    });
+    let api = kind.api(&cluster, &namespace);
+    api.create(
+        &PostParams::default(),
+        &serde_json::from_value(object).unwrap(),
+    )
+    .await
+    .unwrap();
+    revised(&cluster, &namespace, kind, "web", 1).await;
+    set_image(&api, "web", "fake:2").await;
+    revised(&cluster, &namespace, kind, "web", 2).await;
+    eventually("a pod of each revision runs", || async {
+        running(&cluster, &namespace, "web", TEMPLATE_HASH)
+            .await
+            .0
+            .len()
+            == 2
+    })
+    .await;
+    let first = owned(&cluster, &namespace, kind, "web")
+        .await
+        .into_iter()
+        .find(|replica_set| image(replica_set) == "fake:1")
+        .unwrap();
+    let mut template = first["spec"]["template"].clone();
+    template["metadata"]["labels"][TEMPLATE_HASH] = json!("twin");
+    let twin = json!({
+        "apiVersion": "apps/v1",
+        "kind": "ReplicaSet",
+        "metadata": {
+            "name": "web-twin",
+            "labels": { "app": "web", TEMPLATE_HASH: "twin" },
+            "ownerReferences": first["metadata"]["ownerReferences"],
+        },
+        "spec": {
+            "replicas": 0,
+            "selector": { "matchLabels": { "app": "web", TEMPLATE_HASH: "twin" } },
+            "template": template,
+        },
+    });
+    kind.revisions(&cluster, &namespace)
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(twin).unwrap(),
+        )
+        .await
+        .unwrap();
+    let path = kind.path(&namespace, "web");
+    settled(&cluster.admin, &path).await;
+    let (pods, runs) = running(&cluster, &namespace, "web", TEMPLATE_HASH).await;
+    assert!(
+        runs.contains(
+            &first["metadata"]["labels"][TEMPLATE_HASH]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        ),
+        "{runs:?}"
+    );
+
+    let previewed = preview(
+        &core,
+        &window,
+        space,
+        kind.target(&namespace, "web"),
+        "web-twin",
+    )
+    .await
+    .unwrap();
+    let planned = plan(&core, &window, rollback(&cluster, ready(previewed)))
+        .await
+        .unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
+    assert!(
+        matches!(told.last(), Some(OperationEvent::Done { .. })),
+        "{told:?}"
+    );
+    eventually("the controller numbers its new replica set", || async {
+        read(&cluster.admin, &path).await["metadata"]["annotations"][REVISION] == "3"
+    })
+    .await;
+    let taken = owned(&cluster, &namespace, kind, "web")
+        .await
+        .into_iter()
+        .find(|replica_set| replica_set["metadata"]["annotations"][REVISION] == "3")
+        .unwrap();
+    let hash = &taken["metadata"]["labels"][TEMPLATE_HASH];
+    let replaced: Vec<&String> = pods
+        .iter()
+        .zip(&runs)
+        .filter(|(_, runs)| *hash != runs.as_str())
+        .map(|(pod, _)| pod)
+        .collect();
+    let mut listed = replaces(&planned);
+    listed.sort();
+    assert_eq!(
+        listed.iter().collect::<Vec<_>>(),
+        replaced,
+        "its controller took {}",
+        taken["metadata"]["name"]
+    );
     cluster.delete(&namespace).await;
 }

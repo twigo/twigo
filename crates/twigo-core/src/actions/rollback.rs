@@ -517,10 +517,17 @@ pub(crate) async fn plan(
         what: prepared.what.clone(),
     };
     let revision = held.revision(&clients, &prepared.revision.name).await?;
-    let kept = revisions::kept(prepared.kind, &revision.object, &prepared.template);
+    let objects = listed(&clients, &object).await?;
+    let kept = revisions::kept(
+        prepared.kind,
+        &object,
+        &objects,
+        &revision.object,
+        &prepared.template,
+    );
     let (consequences, affected) = said(&clients, &target, prepared.kind, &object, kept).await;
     let number = prepared.revision.number;
-    let kubectl = line(&clients, &target, &object, number).await?;
+    let kubectl = line(&target, &object, &objects, number)?;
     let what = &prepared.what;
     let place = target.place();
     let context = &target.context;
@@ -660,10 +667,17 @@ pub(crate) async fn undoing(
         )
         .await?;
     let target = &revert.target;
-    let kept = revisions::kept(former.kind, &read.object, &former.template);
+    let objects = listed(clients, object).await?;
+    let kept = revisions::kept(
+        former.kind,
+        object,
+        &objects,
+        &read.object,
+        &former.template,
+    );
     let (mut consequences, affected) = said(clients, target, former.kind, object, kept).await;
     let number = read.number;
-    let kubectl = line(clients, target, object, number).await?;
+    let kubectl = line(target, object, &objects, number)?;
     let (what, place, context) = (&revert.what, target.place(), &target.context);
     revert.question = format!("Roll back {what} to revision {number}{place} on {context}?");
     revert.doing = format!("Rolling back {what} to revision {number}");
@@ -685,22 +699,21 @@ pub(crate) async fn undoing(
 }
 
 /// kubectl's line for a rollback of `object` to its revision `number`, none
-/// where kubectl would take another revision for it: `--to-revision 0` is
-/// the one before the newest, and of two revisions of one number kubectl
-/// takes the first it lists (kubectl v0.37.3,
+/// where kubectl would take another of its revisions among `objects` for it:
+/// `--to-revision 0` is the one before the newest, and of two revisions of
+/// one number kubectl takes the first it lists (kubectl v0.37.3,
 /// `pkg/polymorphichelpers/rollback.go`, `deploymentRevision` and
 /// `findHistory`).
-async fn line(
-    clients: &Clients,
+fn line(
     target: &Target,
     object: &Value,
+    objects: &[Value],
     number: u64,
 ) -> Result<Option<String>, IpcError> {
     if number == 0 {
         return Ok(None);
     }
-    let objects = listed(clients, object).await?;
-    let numbered = revisions::revisions(object, &objects)
+    let numbered = revisions::revisions(object, objects)
         .iter()
         .filter(|revision| revision.number == number)
         .count();

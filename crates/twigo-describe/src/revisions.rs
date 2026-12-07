@@ -130,21 +130,33 @@ pub fn number(kind: Workload, revision: &Value) -> Option<u64> {
     }
 }
 
-/// The revision whose pods the workload's controller keeps once a rollback
-/// to `revision` leaves its template `template`, as the server answers it:
-/// a Deployment's ReplicaSet; a StatefulSet's or a DaemonSet's
-/// ControllerRevision only where its data is what the controller writes for
-/// that template, as it compares the two byte for byte (kubernetes v1.37.3,
-/// `pkg/controller/history/controller_history.go`, `EqualRevision`, which
-/// `getStatefulSetRevisions` finds an equal revision by, and
-/// `pkg/controller/daemon/update.go`, `Match`). A null field or one defaulted
+/// The revision whose pods the controller of `workload` keeps once a
+/// rollback to `revision` leaves its template `after`, as the server answers
+/// it (kubernetes v1.37.3). A Deployment's is the oldest of its ReplicaSets
+/// among `objects` whose template is that one, as `FindNewReplicaSet` takes
+/// it (`pkg/controller/deployment/util/deployment_util.go`), which may be an
+/// older twin of `revision` (kubernetes#40415). A StatefulSet's or a
+/// DaemonSet's is its ControllerRevision only where its data is what the
+/// controller writes for that template, as it compares the two byte for
+/// byte (`pkg/controller/history/controller_history.go`, `EqualRevision`,
+/// which `getStatefulSetRevisions` finds an equal revision by, and
+/// `pkg/controller/daemon/update.go`, `Match`): a null field or one defaulted
 /// since, which a revision an older release wrote holds or lacks, has it
 /// write another revision, and replace every pod.
-pub fn kept<'a>(kind: Workload, revision: &'a Value, template: &Value) -> Option<&'a Value> {
+pub fn kept<'a>(
+    kind: Workload,
+    workload: &Value,
+    objects: &'a [Value],
+    revision: &'a Value,
+    after: &Value,
+) -> Option<&'a Value> {
     if kind == Workload::Deployment {
-        return Some(revision);
+        let uid = workload["metadata"]["uid"].as_str().unwrap_or_default();
+        return controlled(objects, uid).into_iter().find(|replica_set| {
+            template(kind, replica_set).is_some_and(|own| same_template(&own, after))
+        });
     }
-    let mut written = template.as_object().cloned().unwrap_or_default();
+    let mut written = after.as_object().cloned().unwrap_or_default();
     written.insert(PATCH_DIRECTIVE.to_owned(), json!("replace"));
     (revision["data"] == json!({ "spec": { "template": written } })).then_some(revision)
 }
@@ -607,16 +619,51 @@ mod tests {
         let mut stored = template("web:1");
         stored["metadata"]["creationTimestamp"] = Value::Null;
         let aged = controller_revision("web-b", 1, stored.clone());
+        let workload = json!({ "metadata": { "uid": "web-uid" } });
+        let objects = [written.clone(), aged.clone()];
         for kind in [Workload::StatefulSet, Workload::DaemonSet] {
-            assert_eq!(kept(kind, &written, &answered), Some(&written), "{kind:?}");
-            assert_eq!(kept(kind, &aged, &answered), None, "{kind:?}");
-            assert_eq!(kept(kind, &aged, &stored), Some(&aged), "{kind:?}");
+            let kept = |revision, after| kept(kind, &workload, &objects, revision, after);
+            assert_eq!(kept(&written, &answered), Some(&written), "{kind:?}");
+            assert_eq!(kept(&aged, &answered), None, "{kind:?}");
+            assert_eq!(kept(&aged, &stored), Some(&aged), "{kind:?}");
         }
-        let replica_set = replica_set("web-1", "1", "2026-12-01T10:00:00Z", stored);
-        assert_eq!(
-            kept(Workload::Deployment, &replica_set, &answered),
-            Some(&replica_set)
-        );
+    }
+
+    #[test]
+    fn a_deployment_keeps_the_oldest_replica_set_of_the_template() {
+        let objects = [
+            replica_set(
+                "web-3",
+                "3",
+                "2026-12-01T12:00:00Z",
+                hashed(template("web:1"), "c"),
+            ),
+            replica_set(
+                "web-1",
+                "1",
+                "2026-12-01T10:00:00Z",
+                hashed(template("web:1"), "a"),
+            ),
+            replica_set(
+                "web-2",
+                "2",
+                "2026-12-01T11:00:00Z",
+                hashed(template("web:2"), "b"),
+            ),
+        ];
+        let deployment = deployment(template("web:2"));
+        let kept = |revision| {
+            kept(
+                Workload::Deployment,
+                &deployment,
+                &objects,
+                revision,
+                &template("web:1"),
+            )
+            .map(|kept| kept["metadata"]["name"].clone())
+        };
+        assert_eq!(kept(&objects[0]), Some(json!("web-1")));
+        assert_eq!(kept(&objects[1]), Some(json!("web-1")));
     }
 
     #[test]
