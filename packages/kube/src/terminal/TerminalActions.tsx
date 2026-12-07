@@ -35,7 +35,7 @@ export function TerminalActions({
   const restartable = ended || words?.restartable === true;
   const base = workbench.keys.lookup(null);
   const lookup: Lookup = (key) =>
-    key === "terminalRestartable" ? restartable : base(key);
+    key === "terminal.restartable" ? restartable : base(key);
   const { label, tone, pulse } = stateOf(status);
   return (
     <div className="flex items-center gap-2">

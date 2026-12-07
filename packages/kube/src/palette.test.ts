@@ -18,19 +18,18 @@ async function withEveryEnablement() {
   workbench.keys.set("resource.selected", true);
   workbench.keys.set("resource.logs", true);
   workbench.keys.set("resource.shell", true);
-  workbench.keys.set("execEnded", true);
-  workbench.keys.set("execTab", true);
-  workbench.keys.set("execOpen", true);
-  workbench.keys.set("terminalRestartable", true);
-  workbench.keys.set("terminalOpen", true);
+  workbench.keys.set("exec.ended", true);
+  workbench.keys.set("exec.open", true);
+  workbench.keys.set("terminal.restartable", true);
+  workbench.keys.set("terminal.open", true);
   workbench.keys.set("logsFocus", true);
-  workbench.keys.set("logLines", true);
+  workbench.keys.set("logs.lines", true);
   workbench.keys.set("logsReopenable", true);
   workbench.keys.set("panelVisible", true);
   workbench.keys.set("panelMaximized", true);
   workbench.keys.set("panelHasEditor", true);
   workbench.keys.set("editor.open", true);
-  workbench.keys.set("editor.type", "kube.list");
+  workbench.keys.set("editor.type", "list");
   workbench.keys.set("space.count", 9);
   workbench.keys.set("context.mode", "read-only");
   workbench.keys.set("context.readOnly", true);
@@ -44,8 +43,8 @@ async function withEveryEnablement() {
   workbench.keys.set("operationUndo", ["dev"]);
   workbench.keys.set("resource.scalable", true);
   workbench.keys.set("list.uri", "twigo://dev/helm-list");
-  workbench.keys.set("helm.revision", 2);
-  workbench.keys.set("helm.previous", 1);
+  workbench.keys.set("helm.revision", "2");
+  workbench.keys.set("helm.previous", "1");
   for (const key of [
     "helm.canReveal",
     "helm.canHide",
@@ -57,14 +56,14 @@ async function withEveryEnablement() {
     workbench.keys.set(key, true);
   for (const key of [
     "resource.forward",
-    "forward",
+    "forward.selected",
     "forward.running",
     "forward.startable",
     "forward.movable",
     "forward.web",
   ])
     workbench.keys.set(key, true);
-  workbench.keys.set("forwards.running", 1);
+  workbench.keys.set("forwards.runningCount", 1);
   for (const key of [...EDIT_KEYS, ...ROLLOUT_KEYS])
     workbench.keys.set(key, true);
   for (const capability of [
@@ -94,7 +93,7 @@ const KINDS = [
   {
     group: "helm.sh",
     kind: "HelmRelease",
-    commands: /^helm\.(release|values?|text)\./,
+    commands: /^k8s\.helm\.(release|values?|text)\./,
   },
 ] as const;
 
@@ -128,8 +127,8 @@ test("every registered command appears in the palette", async () => {
         id !== "workbench.action.dismissAgentAsk" &&
         id !== "workbench.action.openAgentDraft" &&
         id !== "workbench.action.dismissAgentDraft" &&
-        (!/^helm\.revisions?\./.test(id) ||
-          id === "helm.revisions.clearMarks") &&
+        (!/^k8s\.helm\.revisions?\./.test(id) ||
+          id === "k8s.helm.revisions.clearMarks") &&
         (!/^k8s\.rollout\.revisions?\./.test(id) ||
           id === "k8s.rollout.revisions.clearMarks") &&
         (!id.startsWith("k8s.forward.") || id === "k8s.forward.stopAll"),

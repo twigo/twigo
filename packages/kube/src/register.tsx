@@ -114,7 +114,7 @@ export function registerKube(workbench: Workbench): void {
   });
 
   editors.register({
-    id: "kube.list",
+    id: LIST_KIND,
     kind: LIST_KIND,
     title: (uri) => {
       const resource = parseListUri(uri.href)?.gvr.resource ?? uri.href;
@@ -129,7 +129,7 @@ export function registerKube(workbench: Workbench): void {
     },
   });
   editors.register({
-    id: "kube.helm.list",
+    id: HELM_LIST_KIND,
     kind: HELM_LIST_KIND,
     title: () => "Helm Releases",
     tooltip: (uri) => paths.list(uri.href),
@@ -141,7 +141,7 @@ export function registerKube(workbench: Workbench): void {
     },
   });
   editors.register({
-    id: "kube.helm",
+    id: HELM_KIND,
     kind: HELM_KIND,
     title: (uri) => {
       const input = parseHelmUri(uri.href);
@@ -158,7 +158,7 @@ export function registerKube(workbench: Workbench): void {
   const objectTabs = new ObjectTabs();
   const fullPages = new OverviewStates();
   editors.register({
-    id: "kube.object",
+    id: OBJECT_KIND,
     kind: OBJECT_KIND,
     title: (uri) => parseObjectUri(uri.href)?.name ?? uri.href,
     titleEndTells: true,
@@ -189,7 +189,7 @@ export function registerKube(workbench: Workbench): void {
     workbench.agents.draft(parseDraftUri(uri)?.id ?? "")?.name ??
     "Proposal";
   editors.register({
-    id: "kube.draft",
+    id: DRAFT_KIND,
     kind: DRAFT_KIND,
     title: (uri) => draftName(uri.href),
     titleEndTells: true,
@@ -208,7 +208,7 @@ export function registerKube(workbench: Workbench): void {
   });
 
   editors.register({
-    id: "kube.diff",
+    id: DIFF_KIND,
     kind: DIFF_KIND,
     title: (uri) => {
       const input = parseDiffUri(uri.href);
@@ -252,7 +252,7 @@ export function registerKube(workbench: Workbench): void {
   });
 
   editors.register({
-    id: "kube.manifest",
+    id: MANIFEST_KIND,
     kind: MANIFEST_KIND,
     title: (uri) => `Manifest ${String(parseManifestUri(uri.href)?.n ?? "")}`,
     tooltip: (uri) => paths.manifest(uri.href),

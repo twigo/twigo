@@ -2415,7 +2415,7 @@ interface Command extends CommandDescriptor {
   - `list.uri`: the list editor's URI on its scope, so a command on rows acts on that list's selected row or marks, and on nothing where no list is named (4.4)
   - `editor.open`, `editor.type`
   - `detailsOpen`, `listMarked`, `panelVisible`, `panelMaximized`, `shellEnvironment`, `operationCountingDown`
-  - `logsFocus`, `logLines`, `forwardsFocus`, `terminalFocus`: the focus is in a logs tab, its lines, the Port forwards view or a terminal
+  - `logsFocus`, `logs.lines`, `forwardsFocus`, `terminalFocus`: the focus is in a logs tab, its lines, the Port forwards view or a terminal
   - `edit.object`, `edit.new`, `edit.dirty`, `edit.answered`, `edit.conflicts`, `edit.keepable`, `edit.ready`, `edit.unshown`, `edit.policyLocked`, `edit.applicable`, `edit.recreate`: the YAML editor's text and the answer of its dry run, which its toolbar and bars read (4.3, 6.5)
   - `rollout.ready`, `rollout.policyLocked`, `rollout.applicable`: a rollback's tab and the answer of its dry run, which Roll Back reads; `rollout.page`, `rollout.marked`, `rollout.pair`: the marks' holder and the marks, which the page's or the inspector's scope holds while the History view is shown; `rollout.current` and `rollout.older`, which its row menu reads for the row it is built for (4.3)
   - `helm.page`, `helm.tab`, `helm.revision`, `helm.previous`, `helm.marked`, `helm.noCommand` and the `helm.can*` keys: a release page's view, its revisions and marked rows, and what it can reveal or hide (4.3)

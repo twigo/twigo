@@ -26,7 +26,7 @@ export function forwardKeys(
     !startMayPass(state.error.blocked);
   const listens = listensOn(forward).length > 0;
   return {
-    forward: true,
+    "forward.selected": true,
     "forward.running": state.state !== "stopped",
     "forward.startable":
       !locked &&

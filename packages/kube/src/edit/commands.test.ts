@@ -815,7 +815,7 @@ test("a diff tab acts on the edit it shows, ⌘S stays off it, and the palette's
 
   expect(
     JSON.stringify(workbench.keybindings.primary("k8s.edit.apply")?.when),
-  ).toContain('{"op":"!=","key":"editor.type","value":"kube.diff"}');
+  ).toContain('{"op":"!=","key":"editor.type","value":"diff"}');
 });
 
 test("a bar's action gives the focus back to the editor, while an answer and a plan that end come on their own and take it from the page only", async () => {

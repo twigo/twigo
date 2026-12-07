@@ -74,3 +74,55 @@ test("moveView moves one view, then another", async () => {
   });
   expect(quickAccess.session).toBeUndefined();
 });
+
+test("moving a view forgets the placement of a view that no longer exists", async () => {
+  const workbench = await testWorkbench();
+  const { views, quickAccess } = workbench;
+  views.registerContainer({
+    id: "explorer",
+    title: "Explorer",
+    icon: FolderTree,
+    location: "sidebar",
+  });
+  views.registerContainer({
+    id: "forwards",
+    title: "Forwards",
+    icon: Waypoints,
+    location: "secondary",
+  });
+  const gone = views.registerView({
+    id: "gone",
+    title: "gone",
+    container: "explorer",
+    component: () => null,
+  });
+  views.registerView({
+    id: "tree",
+    title: "tree",
+    container: "explorer",
+    component: () => null,
+  });
+  const move = async (view: string) => {
+    const done = workbench.commands.execute(
+      "workbench.action.moveView",
+      workbench.keys.lookup(null),
+    );
+    for (const id of [view, "forwards"]) {
+      const item = await vi.waitFor(() => {
+        const found = quickAccess.session?.pick?.items.find(
+          (candidate) => candidate.id === id,
+        );
+        if (!found) throw new Error(`no pick offers ${id}`);
+        return found;
+      });
+      await act(() => quickAccess.accept(item));
+    }
+    await act(() => done);
+  };
+  await move("gone");
+  gone();
+  await move("tree");
+  expect(workbench.spaces.state("prod-eu").placement).toEqual({
+    tree: "forwards",
+  });
+});

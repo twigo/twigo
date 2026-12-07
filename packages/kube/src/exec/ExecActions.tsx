@@ -24,7 +24,7 @@ export function ExecActions({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
   if (!status) return null;
   const ended = status.state === "ended" || status.state === "restored";
   const base = workbench.keys.lookup(null);
-  const lookup: Lookup = (key) => (key === "execEnded" ? ended : base(key));
+  const lookup: Lookup = (key) => (key === "exec.ended" ? ended : base(key));
   const { label, tone, pulse } = stateOf(status);
   return (
     <div className="flex items-center gap-2">

@@ -49,7 +49,7 @@ export function registerTerminals(
     workbench.report(error);
   });
   editors.register({
-    id: "kube.terminal",
+    id: TERMINAL_KIND,
     kind: TERMINAL_KIND,
     area: "panel",
     title: (uri) => {
@@ -186,7 +186,7 @@ export function registerTerminals(
     title: "Restart Terminal",
     category: "Terminal",
     icon: RotateCcw,
-    enablement: "terminalRestartable",
+    enablement: "terminal.restartable",
     run: async (args) => {
       const parsed = v.safeParse(URI_ARGUMENT, args);
       const uri = parsed.success
@@ -200,13 +200,13 @@ export function registerTerminals(
     command: RESTART_TERMINAL,
     group: "navigation",
     order: 2,
-    when: "terminalRestartable",
+    when: "terminal.restartable",
   });
 
   registerPicks(workbench, tabs, {
     noun: "Terminal",
     prefix: "k8s.terminal",
-    key: "terminalOpen",
+    key: "terminal.open",
     icon: Terminal,
     row: (tab) => ({ label: terminalTitle(tab.input) }),
   });

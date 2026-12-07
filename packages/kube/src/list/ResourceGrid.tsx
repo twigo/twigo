@@ -535,7 +535,7 @@ function Grid({
       onOpen={(_, row) => {
         select(row);
         void commands.execute(
-          isHelmList(gvr) ? "helm.release.open" : "k8s.resource.openEditor",
+          isHelmList(gvr) ? "k8s.helm.release.open" : "k8s.resource.openEditor",
           lookup,
         );
       }}

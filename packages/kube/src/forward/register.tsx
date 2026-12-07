@@ -47,7 +47,7 @@ export function registerForwards(
   });
 
   editors.register({
-    id: "kube.forward",
+    id: FORWARD_KIND,
     kind: FORWARD_KIND,
     title: (uri) => {
       const input = parseForwardUri(uri.href);
@@ -122,7 +122,7 @@ export function registerForwards(
   const countRunning = () => {
     const space = spaces.active?.id;
     keys.set(
-      "forwards.running",
+      "forwards.runningCount",
       space === undefined ? 0 : forwards.running(space).length,
     );
   };

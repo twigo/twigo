@@ -21,7 +21,7 @@ const ARGUMENT = v.object({ id: v.number() });
 
 /** The Port forwards view: the container in the side bar, and its one view. */
 export const FORWARDS_CONTAINER = "kube.forwards";
-export const FORWARDS_VIEW = "kube.forwards.list";
+export const FORWARDS_VIEW = "forwards";
 
 /** Shows the side bar's Port forwards container in the space. */
 export function showForwards(workbench: Workbench): void {
@@ -90,7 +90,7 @@ export function registerForwardActions(
       id: "k8s.forward.openTab",
       title: "Open",
       icon: PanelRight,
-      when: "forward",
+      when: "forward.selected",
       menus: [["view/item", "1_open"]],
       run: ({ id, target }) => {
         editors.open(forwardUri({ space: target.space, id }));
@@ -114,7 +114,7 @@ export function registerForwardActions(
       id: "k8s.forward.copyAddress",
       title: "Copy Address",
       icon: Copy,
-      when: "forward",
+      when: "forward.selected",
       menus: [
         ["editor/title", "navigation"],
         ["view/item", "2_use"],
@@ -171,7 +171,7 @@ export function registerForwardActions(
       id: "k8s.forward.remove",
       title: "Remove",
       icon: Trash2,
-      when: "forward",
+      when: "forward.selected",
       menus: [
         ["editor/title", "navigation"],
         ["view/item", "9_remove"],
@@ -201,7 +201,8 @@ export function registerForwardActions(
       // An item that needs only a forward shows disabled while none is
       // selected, so the first right click on a row has a menu to open, as
       // the resource lists' has.
-      const shown = menu === "view/item" && when === "forward" ? {} : { when };
+      const shown =
+        menu === "view/item" && when === "forward.selected" ? {} : { when };
       menus.append(menu, { command: id, group, order, ...shown });
     }
   });
@@ -211,7 +212,7 @@ export function registerForwardActions(
     title: "Stop All Port Forwards",
     category: "Port Forward",
     icon: Square,
-    enablement: "forwards.running > 0",
+    enablement: "forwards.runningCount > 0",
     run: async (_args, lookup) => {
       const space = workbench.spaces.active?.id;
       const running = space === undefined ? [] : forwards.running(space);

@@ -24,7 +24,7 @@ export function registerLogs(
   });
 
   editors.register({
-    id: "kube.logs",
+    id: LOGS_KIND,
     kind: LOGS_KIND,
     area: "panel",
     title: (uri) => {
@@ -124,7 +124,7 @@ export function registerLogs(
       id,
       title,
       category: "Logs",
-      enablement: "logLines",
+      enablement: "logs.lines",
       run: () => {
         const uri = active();
         if (!uri) return;
@@ -150,7 +150,7 @@ export function registerLogs(
   });
   // Bare keys fire only while the lines have the focus, never in a field.
   keybindings.register("core", [
-    ...toggles.map(({ id, key }) => ({ key, command: id, when: "logLines" })),
+    ...toggles.map(({ id, key }) => ({ key, command: id, when: "logs.lines" })),
     { key: "mod+f", command: "k8s.logs.find", when: "logsFocus" },
   ]);
 }

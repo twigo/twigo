@@ -638,7 +638,7 @@ export function registerEdits(
     {
       key: "mod+s",
       command: "k8s.edit.apply",
-      when: "editorFocus && edit.dirty && editor.type != kube.diff",
+      when: "editorFocus && edit.dirty && editor.type != diff",
     },
   ]);
 

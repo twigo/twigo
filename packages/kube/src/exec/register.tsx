@@ -51,7 +51,7 @@ export function registerExec(
     tabs.closed(uri);
   });
   editors.register({
-    id: "kube.exec",
+    id: EXEC_KIND,
     kind: EXEC_KIND,
     area: "panel",
     title: (uri) => {
@@ -214,7 +214,7 @@ export function registerExec(
     title: "Restart Shell",
     category: "Shell",
     icon: RotateCcw,
-    enablement: "execEnded",
+    enablement: "exec.ended",
     sends: "exec",
     run: async (args) => {
       const uri = uriOf(args);
@@ -226,13 +226,13 @@ export function registerExec(
     command: "k8s.shell.restart",
     group: "navigation",
     order: 2,
-    when: "execEnded",
+    when: "exec.ended",
   });
 
   registerPicks(workbench, tabs, {
     noun: "Shell",
     prefix: "k8s.shell",
-    key: "execOpen",
+    key: "exec.open",
     icon: SquareTerminal,
     row: (tab) => ({
       label: execTitle(tab.input),

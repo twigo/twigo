@@ -56,7 +56,7 @@ export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const width = useWidth(element);
 
-  const register = useListRegistration({ logLines: true });
+  const register = useListRegistration({ "logs.lines": true });
 
   // `/` focuses the filter, as in a list.
   useEffect(() => {

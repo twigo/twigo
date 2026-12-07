@@ -41,7 +41,7 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
   useEffect(() => {
     if (!root) return;
     const scope = keys.scope(root);
-    scope.set("execEnded", ended);
+    scope.set("exec.ended", ended);
     return () => {
       scope.dispose();
     };
@@ -57,7 +57,7 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
 
   const restart = () => {
     const lookup: Lookup = (key) =>
-      key === "execEnded" ? true : keys.lookup(root)(key);
+      key === "exec.ended" ? true : keys.lookup(root)(key);
     void commands.execute(RESTART_SHELL, lookup, { uri });
   };
 

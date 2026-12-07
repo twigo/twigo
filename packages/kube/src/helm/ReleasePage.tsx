@@ -405,11 +405,11 @@ export function ReleasePage({
             group.filter(
               ({ id }) =>
                 !(
-                  id === "helm.revision.compareWithPrevious" &&
+                  id === "k8s.helm.revision.compareWithPrevious" &&
                   previous === undefined
                 ) &&
                 !(
-                  id === "helm.revision.compareWithCurrent" &&
+                  id === "k8s.helm.revision.compareWithCurrent" &&
                   at === snapshot.latest
                 ),
             ),

@@ -50,7 +50,7 @@ export function TerminalEditor({
     if (!root) return;
     const scope = keys.scope(root);
     scope.set("terminalFocus", true);
-    scope.set("terminalRestartable", restartable);
+    scope.set("terminal.restartable", restartable);
     return () => {
       scope.dispose();
     };
@@ -75,7 +75,7 @@ export function TerminalEditor({
 
   const restart = () => {
     const lookup: Lookup = (key) =>
-      key === "terminalRestartable" ? true : keys.lookup(root)(key);
+      key === "terminal.restartable" ? true : keys.lookup(root)(key);
     void commands.execute(RESTART_TERMINAL, lookup, { uri });
   };
 
