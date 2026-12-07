@@ -48,11 +48,15 @@ const GRID_KEYS = { "resource.selected": false, listMarked: false };
  */
 export function RevisionHistory({
   editor,
+  owner,
   history,
   marks,
   onReopen,
 }: {
+  /** The workload's address, which the tabs it opens name. */
   editor: string;
+  /** What holds the marks: the workload's own editor, or the list editor whose inspector shows it. */
+  owner: string;
   history: History;
   marks: RevisionMarks;
   onReopen: () => void;
@@ -66,18 +70,18 @@ export function RevisionHistory({
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const register = useListRegistration(GRID_KEYS, ["peek", "filter"]);
   const { revisions, problem } = history;
-  const marked = marks.listed(editor, revisions);
+  const marked = marks.listed(owner, revisions);
   const pair = marked.length === 2;
   useEffect(() => {
     if (!element) return;
     const scope = workbench.keys.scope(element);
-    scope.set(ROLLOUT_PAGE, editor);
+    scope.set(ROLLOUT_PAGE, owner);
     scope.set(ROLLOUT_MARKED, marked.length > 0);
     scope.set(ROLLOUT_PAIR, pair);
     return () => {
       scope.dispose();
     };
-  }, [workbench.keys, element, editor, marked.length, pair]);
+  }, [workbench.keys, element, owner, marked.length, pair]);
   const lookup = workbench.keys.lookup(element);
   const keyed =
     (keys: Readonly<Record<string, boolean>>): Lookup =>
@@ -142,7 +146,7 @@ export function RevisionHistory({
         }}
         marked={new Set(marked)}
         onMark={(names, on) => {
-          marks.mark(editor, names, on);
+          marks.mark(owner, names, on);
         }}
         menu={
           row === undefined

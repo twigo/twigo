@@ -471,3 +471,66 @@ test("Escape in the inspector's History clears its marks and leaves the inspecto
     screen.queryByRole("complementary", { name: "Deployment details" }),
   ).toBeNull();
 });
+
+const listed = () =>
+  screen
+    .getAllByRole("row")
+    .slice(1)
+    .filter((row) => row.closest("aside") === null);
+
+async function select(index: number) {
+  fireEvent.click(listed()[index] ?? document.body);
+  await act(() => vi.advanceTimersByTimeAsync(DWELL_MS));
+  await settle(6);
+}
+
+test("the inspector's marks are its own: an editor of the same workload closing leaves them, and they go with the object it shows and with the inspector", async () => {
+  const { fake, workbench, inspector } = await openInspector();
+  const push = async () => {
+    act(() => {
+      fake.stream("object_open").push(objectBatch({ history: HISTORY }));
+    });
+    await settle(3);
+  };
+  const marked = () =>
+    inspected(inspector()).filter(
+      (row) =>
+        within(row).queryByRole("checkbox", { name: "Unmark row" }) !== null,
+    ).length;
+  await push();
+  const markFirst = async () => {
+    const [first] = inspected(inspector());
+    if (!first) throw new Error("no revision rows");
+    fireEvent.click(within(first).getByRole("checkbox", { name: "Mark row" }));
+    await settle(2);
+  };
+  await markFirst();
+  expect(marked()).toBe(1);
+
+  const row = listed()[0];
+  const object = `twigo://prod-eu/object/apps/v1/deployments/${row ? cell(row, "Namespace") : ""}/${row ? cell(row, "Name") : ""}`;
+  act(() => {
+    workbench.editors.open(object);
+  });
+  await settle(4);
+  act(() => {
+    workbench.editors.close(object);
+  });
+  await settle(4);
+  expect(marked()).toBe(1);
+
+  await select(1);
+  await push();
+  expect(marked()).toBe(0);
+  await select(0);
+  await push();
+  expect(marked()).toBe(0);
+
+  await markFirst();
+  expect(marked()).toBe(1);
+  fireEvent.click(inspector().getByRole("button", { name: "Close details" }));
+  await settle(3);
+  await select(0);
+  await push();
+  expect(marked()).toBe(0);
+});

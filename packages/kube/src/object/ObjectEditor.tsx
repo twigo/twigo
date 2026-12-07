@@ -326,6 +326,7 @@ function ObjectPage({
               history={(history) => (
                 <RevisionHistory
                   editor={uri}
+                  owner={uri}
                   history={history}
                   marks={marks}
                   onReopen={onReopen}

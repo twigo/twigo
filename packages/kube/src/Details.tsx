@@ -78,7 +78,7 @@ function Panel({
 }) {
   const workbench = useWorkbench();
   const { backend, frames, keys, menus } = workbench;
-  const { discovery, selection, states } = services;
+  const { discovery, marks, selection, states } = services;
   useChanges(states.changes);
   useChanges(menus.changes);
   useChanges(keys.changes);
@@ -102,6 +102,12 @@ function Panel({
       name,
     }),
     [space, group, version, resource, namespaced, namespace, name],
+  );
+  useEffect(
+    () => () => {
+      marks.clear(uri);
+    },
+    [marks, uri, object],
   );
   const [rested, setRested] = useState<ObjectQuery | undefined>(undefined);
   useEffect(() => {
@@ -250,6 +256,7 @@ function Panel({
             history={(history) => (
               <RevisionHistory
                 editor={object}
+                owner={uri}
                 history={history}
                 marks={services.marks}
                 onReopen={onReopen}
