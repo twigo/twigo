@@ -9,6 +9,7 @@ They are the base's live kubeconfig watch, 5,000 pods, a list still loading, a l
 After each of them a list of the cluster's objects and of the kubeconfig copy's contexts, users and clusters was the base's.
 Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day on this head.
 An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless in both themes, each step's words compared with the page's.
+Rollbacks was written on 2026-12-07 before the core answered `revisions_get` and `rollback_preview`, and has not been run.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -352,6 +353,99 @@ Undo: `k delete pod owned`.
 
 None of these writes anything, so there is nothing else to undo.
 
+## Rollbacks
+
+This section was written before the core answered `revisions_get` and `rollback_preview`, so it has not been run on kind: its words are what the webview's tests hold, and the first run on a real cluster should correct them.
+
+Give `ticker` three revisions, each a new ReplicaSet, and wait for each to roll out:
+
+```sh
+k -n twigo-smoke set env deployment/ticker REVIEW=2
+k -n twigo-smoke rollout status deployment/ticker
+k -n twigo-smoke set env deployment/ticker REVIEW=3
+k -n twigo-smoke rollout status deployment/ticker
+```
+
+Open the Deployment (`:deploy twigo-smoke`, its row, "Open in an editor") and its History view.
+The base's `ticker` has the revision 1, so this makes the revisions 2 and 3.
+
+- **The history.**
+  The grid `Revisions` lists 3, 2 and 1, the first with the mark `Current`; the Images column repeats the one image, since only the environment changed, and the Pods column says `1/1` on the current row and `0/0` on the others.
+  The row's menu on 3 offers `Compare with Previous` and `Open Revision`, on 2 also `Roll Back to This Revision…`, and on 1 only `Roll Back to This Revision…` and `Open Revision`.
+  `Open Revision` opens the ReplicaSet of the row.
+  Mark 3 and 1 (Space): the bar says `2 marked` with `Compare` and `Clear Marks`, and `Compare` opens a tab named by the two ReplicaSets with the older on the left.
+  Escape clears the marks.
+- **The rollback's tab.**
+  `Roll Back to This Revision…` on 2 opens `Roll Back · ticker-<hash>` in front of the page: the bar says `Live against rolling back to revision 2, the result of the dry run on kind-twigo-review`, and the diff shows `REVIEW` at `"3"` against `"2"`.
+  Nothing has been written yet.
+  `Roll Back…` from the row's menu in the Deployments list, or from the page's More menu, asks for the revision in quick access, 3 disabled with `Current` and the cursor on 2, and opens the same tab.
+- **A rollback, and its undo.**
+  On `$base`, which nobody marked, the first write asks what the context is, `What is kind-twigo-review?`: answer Development.
+  `Roll Back` in the tab runs at once with an undo in a toast and closes the tab; History now lists 4, which says `was 2`, as the current revision, over 3 and 1.
+  Choose `Undo` in the toast, or undo by hand: `k -n twigo-smoke set env deployment/ticker REVIEW=3`.
+- **Renumbered marks.**
+  Mark 3 and 1, then roll back to 2 as above: the marks stay on the same two ReplicaSets, which have not moved, whatever numbers the rows carry now.
+- **A read-only context.**
+  Mark the contexts as [Modes](#modes) does, open `ticker`'s History in the space of `kind-prod` and the tab of revision 2 from its row's menu: the lock banner says that the dry run and the diff work and that `Roll Back` is refused until the context is unlocked, and `Roll Back` is there.
+  Pressing it raises the toast of Modes, `policy.blocked` with `Unlock for 15 minutes`, and the tab stays as it was.
+  Where the admin's policy file locks the context ([the admin's policy file](#the-admins-policy-file)), the banner says that `Roll Back` is not offered, and the button is not there.
+  Undo: those of Modes.
+- **A paused Deployment.**
+  `k -n twigo-smoke rollout pause deployment/ticker`, then open the tab of any revision: the page says `Cannot roll back` with the server's reason and `action.paused`, no `Preview Again` and no `Roll Back`.
+  Undo: `k -n twigo-smoke rollout resume deployment/ticker`.
+- **A pruned history.**
+  Mark 3 and 1, then `k -n twigo-smoke patch deployment ticker -p '{"spec":{"revisionHistoryLimit":1}}'`: the Deployment controller deletes the ReplicaSets beyond the limit, History loses their rows, and the bar counts the marks of the rows that are left.
+  Undo: `k -n twigo-smoke patch deployment ticker -p '{"spec":{"revisionHistoryLimit":10}}'`, which does not bring the ReplicaSets back; run the three `set env` steps again for more revisions.
+- **A StatefulSet and a DaemonSet.**
+  They live in a namespace of their own, so that the base's counts do not change:
+
+```sh
+k create namespace review-rollout
+k apply -f - <<'EOF'
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: ledger, namespace: review-rollout }
+spec:
+  serviceName: ledger
+  replicas: 1
+  selector: { matchLabels: { app: ledger } }
+  template:
+    metadata: { labels: { app: ledger } }
+    spec:
+      nodeSelector: { node-role.kubernetes.io/control-plane: "" }
+      tolerations: [{ key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }]
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: ledger
+          image: docker.io/kindest/local-path-helper:v20260131-7181c60a
+          imagePullPolicy: Never
+          command: ["sh", "-c", "coproc S { read; }; while true; do read -t 60 -u \"${S[0]}\"; done"]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: { name: agent, namespace: review-rollout }
+spec:
+  selector: { matchLabels: { app: agent } }
+  template:
+    metadata: { labels: { app: agent } }
+    spec:
+      nodeSelector: { node-role.kubernetes.io/control-plane: "" }
+      tolerations: [{ key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule }]
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: agent
+          image: docker.io/kindest/local-path-helper:v20260131-7181c60a
+          imagePullPolicy: Never
+          command: ["sh", "-c", "coproc S { read; }; while true; do read -t 60 -u \"${S[0]}\"; done"]
+EOF
+k -n review-rollout set env statefulset/ledger REVIEW=2
+k -n review-rollout set env daemonset/agent REVIEW=2
+```
+
+Open each in an editor: both have History, with two ControllerRevisions, the second `Current`, and `Open Revision` opens the ControllerRevision's editor.
+A pod has no History view, and neither has a ReplicaSet or a Job.
+Undo: `k delete namespace review-rollout`.
+
 ## An agent's proposed change
 
 An agent's `diff` dry-runs a change on the cluster and leaves it in the window as a draft: an entry at the right of the status bar, a menu with `Open` and `Dismiss`, and an editor that previews the change.
@@ -652,9 +746,10 @@ Undo: close the tabs.
 
 ## States no recipe reaches
 
-| State              | Why, and what it would take                                                                                                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the panic's dialog | It is the app's native sheet, and the host has no window ([A panic](#a-panic)).                                                                                                       |
-| `relisting`        | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list. |
+| State                    | Why, and what it would take                                                                                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the panic's dialog       | It is the app's native sheet, and the host has no window ([A panic](#a-panic)).                                                                                                       |
+| a rollback's `unchanged` | Only an address reaches it, `diff/rollback` for the revision the workload runs: the pick disables the current revision and its row's menu has no `Roll Back to This Revision…`.       |
+| `relisting`              | No recipe found: it follows a watch whose `resourceVersion` the server no longer holds, and a pause and a resume went from `No updates · reconnecting` straight back to a plain list. |
 
 Not tried yet: a person who may list namespaces and read one (`1 of 12 namespaces`), several approvals at once or one withdrawn, a terminal's offer to move a tool's kubeconfig entries, a login shell whose environment times out, `sh` as the terminal's shell, a forward `reconnecting` behind a Deployment, and a Helm release's states.
