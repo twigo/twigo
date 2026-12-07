@@ -1649,6 +1649,68 @@ async fn an_undo_to_a_revision_an_older_release_wrote_replaces_its_pods() {
 
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_stateful_set_s_rollback_to_an_aged_revision_keeps_the_pods_of_its_fresh_twin() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-twin").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    let kind = Kind::StatefulSet;
+    let path = kind.path(&namespace, "db");
+    two_pods(&cluster, &namespace, "db", "fake:1").await;
+    let first = owned(&cluster, &namespace, kind, "db").await[0]["metadata"]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    run_on(&cluster, &namespace, "db", &first).await;
+    let aged = aged(&cluster, &namespace, "db", &first).await;
+    set_image(&kind.api(&cluster, &namespace), "db", "fake:2").await;
+    revised(&cluster, &namespace, kind, "db", 2).await;
+    run_on(&cluster, &namespace, "db", &taken(&cluster, &path).await).await;
+    let back = || async {
+        let previewed = preview(&core, &window, space, kind.target(&namespace, "db"), &aged)
+            .await
+            .unwrap();
+        let planned = plan(&core, &window, rollback(&cluster, ready(previewed)))
+            .await
+            .unwrap();
+        let told = run(&core, &window, &planned, None).await.unwrap();
+        assert!(
+            matches!(told.last(), Some(OperationEvent::Done { .. })),
+            "{told:?}"
+        );
+        planned
+    };
+    back().await;
+    let fresh = taken(&cluster, &path).await;
+    run_on(&cluster, &namespace, "db", &fresh).await;
+    held(&cluster, &namespace, "db").await;
+    set_image(&kind.api(&cluster, &namespace), "db", "fake:3").await;
+    revised(&cluster, &namespace, kind, "db", 4).await;
+    settled(&cluster.admin, &path).await;
+    let (pods, runs) = running(&cluster, &namespace, "db", REVISION_HASH).await;
+    assert_eq!(runs, [fresh.as_str(), fresh.as_str()]);
+    let number = history(&core, space, kind, &namespace, "db")
+        .await
+        .revisions
+        .into_iter()
+        .find(|revision| revision.name == aged)
+        .unwrap()
+        .number;
+
+    let planned = back().await;
+    let taken = taken(&cluster, &path).await;
+    let replaced = if taken == fresh { Vec::new() } else { pods };
+    let mut listed = replaces(&planned);
+    listed.sort();
+    assert_eq!(listed, replaced, "its controller took {taken}");
+    assert_eq!(planned.consequences[0], replacing(&listed, number));
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn a_deployment_s_rollback_to_a_twin_keeps_the_pods_of_the_older_one() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("rollback-twins").await;

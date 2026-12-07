@@ -131,34 +131,39 @@ pub fn number(kind: Workload, revision: &Value) -> Option<u64> {
 }
 
 /// The revision whose pods the controller of `workload` keeps once a
-/// rollback to `revision` leaves its template `after`, as the server answers
-/// it (kubernetes v1.37.3). A Deployment's is the oldest of its ReplicaSets
-/// among `objects` whose template is that one, as `FindNewReplicaSet` takes
-/// it (`pkg/controller/deployment/util/deployment_util.go`), which may be an
-/// older twin of `revision` (kubernetes#40415). A StatefulSet's or a
-/// DaemonSet's is its ControllerRevision only where its data is what the
-/// controller writes for that template, as it compares the two byte for
-/// byte (`pkg/controller/history/controller_history.go`, `EqualRevision`,
-/// which `getStatefulSetRevisions` finds an equal revision by, and
-/// `pkg/controller/daemon/update.go`, `Match`): a null field or one defaulted
-/// since, which a revision an older release wrote holds or lacks, has it
-/// write another revision, and replace every pod.
+/// rollback leaves its template `after`, as the server answers it
+/// (kubernetes v1.37.3): of all its revisions in `objects`, not only the one
+/// the rollback named. A Deployment's is the oldest ReplicaSet whose
+/// template is that one, as `FindNewReplicaSet` takes it
+/// (`pkg/controller/deployment/util/deployment_util.go`), an older twin
+/// included (kubernetes#40415). A StatefulSet's or a DaemonSet's is the
+/// highest-numbered ControllerRevision whose data is what the controller
+/// writes for that template, as it compares the two byte for byte and takes
+/// the last it finds (`pkg/controller/statefulset/stateful_set_control.go`,
+/// `getStatefulSetRevisions` through `FindEqualRevisions`, and
+/// `pkg/controller/daemon/update.go`, `Match` and `dedupCurHistories`): a
+/// null field or one defaulted since, which a revision an older release
+/// wrote holds or lacks, has it write another revision, and replace every
+/// pod.
 pub fn kept<'a>(
     kind: Workload,
     workload: &Value,
     objects: &'a [Value],
-    revision: &'a Value,
     after: &Value,
 ) -> Option<&'a Value> {
+    let uid = workload["metadata"]["uid"].as_str().unwrap_or_default();
+    let mut controlled = controlled(objects, uid).into_iter();
     if kind == Workload::Deployment {
-        let uid = workload["metadata"]["uid"].as_str().unwrap_or_default();
-        return controlled(objects, uid).into_iter().find(|replica_set| {
+        return controlled.find(|replica_set| {
             template(kind, replica_set).is_some_and(|own| same_template(&own, after))
         });
     }
     let mut written = after.as_object().cloned().unwrap_or_default();
     written.insert(PATCH_DIRECTIVE.to_owned(), json!("replace"));
-    (revision["data"] == json!({ "spec": { "template": written } })).then_some(revision)
+    let written = json!({ "spec": { "template": written } });
+    controlled
+        .filter(|revision| revision["data"] == written)
+        .max_by_key(|revision| number(kind, revision))
 }
 
 /// The label selector of a workload's pods, as apimachinery formats one.
@@ -613,19 +618,24 @@ mod tests {
     }
 
     #[test]
-    fn a_controller_revision_is_kept_only_where_its_data_is_what_its_controller_writes() {
-        let answered = template("web:1");
-        let written = controller_revision("web-a", 1, template("web:1"));
+    fn the_controller_revision_kept_is_the_highest_numbered_whose_data_its_controller_writes() {
         let mut stored = template("web:1");
         stored["metadata"]["creationTimestamp"] = Value::Null;
-        let aged = controller_revision("web-b", 1, stored.clone());
         let workload = json!({ "metadata": { "uid": "web-uid" } });
-        let objects = [written.clone(), aged.clone()];
+        let objects = [
+            controller_revision("web-a", 1, stored.clone()),
+            controller_revision("web-b", 2, template("web:2")),
+            controller_revision("web-c", 3, template("web:1")),
+            controller_revision("web-d", 4, template("web:2")),
+        ];
         for kind in [Workload::StatefulSet, Workload::DaemonSet] {
-            let kept = |revision, after| kept(kind, &workload, &objects, revision, after);
-            assert_eq!(kept(&written, &answered), Some(&written), "{kind:?}");
-            assert_eq!(kept(&aged, &answered), None, "{kind:?}");
-            assert_eq!(kept(&aged, &stored), Some(&aged), "{kind:?}");
+            let kept = |after: &Value| {
+                kept(kind, &workload, &objects, after).map(|kept| kept["metadata"]["name"].clone())
+            };
+            assert_eq!(kept(&template("web:1")), Some(json!("web-c")), "{kind:?}");
+            assert_eq!(kept(&stored), Some(json!("web-a")), "{kind:?}");
+            assert_eq!(kept(&template("web:2")), Some(json!("web-d")), "{kind:?}");
+            assert_eq!(kept(&template("web:3")), None, "{kind:?}");
         }
     }
 
@@ -651,19 +661,16 @@ mod tests {
                 hashed(template("web:2"), "b"),
             ),
         ];
-        let deployment = deployment(template("web:2"));
-        let kept = |revision| {
-            kept(
-                Workload::Deployment,
-                &deployment,
-                &objects,
-                revision,
-                &template("web:1"),
-            )
-            .map(|kept| kept["metadata"]["name"].clone())
-        };
-        assert_eq!(kept(&objects[0]), Some(json!("web-1")));
-        assert_eq!(kept(&objects[1]), Some(json!("web-1")));
+        let kept = kept(
+            Workload::Deployment,
+            &deployment(template("web:2")),
+            &objects,
+            &template("web:1"),
+        );
+        assert_eq!(
+            kept.map(|kept| &kept["metadata"]["name"]),
+            Some(&json!("web-1"))
+        );
     }
 
     #[test]

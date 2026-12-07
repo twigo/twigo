@@ -516,15 +516,9 @@ pub(crate) async fn plan(
         uid: prepared.uid.clone(),
         what: prepared.what.clone(),
     };
-    let revision = held.revision(&clients, &prepared.revision.name).await?;
+    held.revision(&clients, &prepared.revision.name).await?;
     let objects = listed(&clients, &object).await?;
-    let kept = revisions::kept(
-        prepared.kind,
-        &object,
-        &objects,
-        &revision.object,
-        &prepared.template,
-    );
+    let kept = revisions::kept(prepared.kind, &object, &objects, &prepared.template);
     let number = prepared.revision.number;
     let (consequences, affected) =
         said(&clients, &target, prepared.kind, &object, kept, number).await;
@@ -669,13 +663,7 @@ pub(crate) async fn undoing(
         .await?;
     let target = &revert.target;
     let objects = listed(clients, object).await?;
-    let kept = revisions::kept(
-        former.kind,
-        object,
-        &objects,
-        &read.object,
-        &former.template,
-    );
+    let kept = revisions::kept(former.kind, object, &objects, &former.template);
     let number = read.number;
     let (mut consequences, affected) =
         said(clients, target, former.kind, object, kept, number).await;
