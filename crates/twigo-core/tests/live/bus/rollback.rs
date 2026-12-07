@@ -29,6 +29,8 @@ const KINDS: [Kind; 3] = [Kind::Deployment, Kind::StatefulSet, Kind::DaemonSet];
 /// The kwok node the tests' pods run on.
 const NODE: &str = "kwok-node-4";
 
+const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
+
 impl Kind {
     fn name(self) -> &'static str {
         match self {
@@ -606,6 +608,11 @@ async fn an_undo_rolls_back_to_the_revision_run_before_unless_the_workload_chang
             kind.name().to_lowercase().replace("set", " set")
         );
         workload(&cluster, &namespace, kind, name, &["fake:1", "fake:2"]).await;
+        let applied = json!({ "metadata": { "annotations": { LAST_APPLIED: "{}" } } });
+        kind.api(&cluster, &namespace)
+            .patch(name, &PatchParams::default(), &Patch::Merge(applied))
+            .await
+            .unwrap();
         let path = kind.path(&namespace, name);
         let rolled_back = async || {
             settled(&cluster.admin, &path).await;
@@ -652,6 +659,13 @@ async fn an_undo_rolls_back_to_the_revision_run_before_unless_the_workload_chang
         );
         assert_eq!(back.friction, Friction::AtOnce);
         assert!(!back.destructive);
+        assert!(
+            back.consequences
+                .iter()
+                .any(|said| said.contains(LAST_APPLIED)),
+            "{kind:?}: {:?}",
+            back.consequences
+        );
         let told = run(&core, &window, &back, None).await.unwrap();
         assert_eq!(
             done(&told),

@@ -448,17 +448,7 @@ pub(crate) async fn plan(
     }
     let object = get(&clients, &target.path).await?;
     as_previewed(&object, &prepared.uid, prepared.generation, &prepared.what)?;
-    let Replacing {
-        mut consequences,
-        affected,
-    } = replacing(&clients, &target, &object).await;
-    consequences.extend(waiting(prepared.kind, &object));
-    consequences.extend(owners(&object));
-    if !object["metadata"]["annotations"][LAST_APPLIED].is_null() {
-        consequences.push(format!(
-            "It was applied with kubectl apply, and the rollback leaves its {LAST_APPLIED} as it is, which the next kubectl apply compares with: apply the earlier configuration file instead to keep the two together."
-        ));
-    }
+    let (consequences, affected) = said(&clients, &target, prepared.kind, &object).await;
     let number = prepared.revision.number;
     let workload = format!("{}/{}", target.resource.name(), target.name);
     let kubectl = target.kubectl(&[
@@ -595,9 +585,9 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
 
 /// The undo's plan of a rollback: the revision the workload ran before,
 /// read again, so no undo runs where it is gone; the patch that rolls back
-/// to it from `object`, kubectl's line with its number now, and the pods
-/// its template replaces. Its diff is the rollback's the other way, which
-/// the person has just seen.
+/// to it from `object`, kubectl's line with its number now, and what a
+/// rollback's plan says of it. Its diff is the rollback's the other way,
+/// which the person has just seen.
 pub(crate) async fn undoing(
     clients: &Clients,
     revert: &mut Revert,
@@ -621,11 +611,7 @@ pub(crate) async fn undoing(
         ));
     }
     let target = &revert.target;
-    let Replacing {
-        mut consequences,
-        affected,
-    } = replacing(clients, target, object).await;
-    consequences.extend(waiting(former.kind, object));
+    let (consequences, affected) = said(clients, target, former.kind, object).await;
     let number = read.number;
     let workload = format!("{}/{}", target.resource.name(), target.name);
     let kubectl = target.kubectl(&[
@@ -642,6 +628,30 @@ pub(crate) async fn undoing(
     revert.kubectl = kubectl;
     revert.patch = patch(former.kind, object, &read);
     Ok((Risk::Reviewed, consequences, affected))
+}
+
+/// What a rollback of `object`, a rollback's or its undo's, does that one
+/// may not expect, and the pods it replaces: what its update strategy does
+/// to them, a StatefulSet that waits on a pod that is not ready, an owner
+/// that puts its template back, and a last-applied configuration it leaves.
+async fn said(
+    clients: &Clients,
+    target: &Target,
+    kind: Workload,
+    object: &Value,
+) -> (Vec<String>, Vec<Affected>) {
+    let Replacing {
+        mut consequences,
+        affected,
+    } = replacing(clients, target, object).await;
+    consequences.extend(waiting(kind, object));
+    consequences.extend(owners(object));
+    if !object["metadata"]["annotations"][LAST_APPLIED].is_null() {
+        consequences.push(format!(
+            "It was applied with kubectl apply, and the rollback leaves its {LAST_APPLIED} as it is, which the next kubectl apply compares with: apply the earlier configuration file instead to keep the two together."
+        ));
+    }
+    (consequences, affected)
 }
 
 /// Refuses `object` once it is not the workload the preview read: another
