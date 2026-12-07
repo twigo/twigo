@@ -1398,3 +1398,227 @@ async fn a_stateful_set_whose_controller_made_no_revision_of_its_template_runs_n
     );
     cluster.delete(&namespace).await;
 }
+
+/// A StatefulSet of two pods on [`NODE`] whose template is `image`.
+async fn two_pods(cluster: &Cluster, namespace: &str, name: &str, image: &str) {
+    let mut object = manifest(Kind::StatefulSet, name, image);
+    object["spec"]["replicas"] = json!(2);
+    Kind::StatefulSet
+        .api(cluster, namespace)
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(object).unwrap(),
+        )
+        .await
+        .unwrap();
+    revised(cluster, namespace, Kind::StatefulSet, name, 1).await;
+}
+
+/// The names of the workload's pods, sorted, and the revisions they run.
+async fn running(cluster: &Cluster, namespace: &str, name: &str) -> (Vec<String>, Vec<String>) {
+    let mut pods: Vec<(String, String)> =
+        Api::<k8s_openapi::api::core::v1::Pod>::namespaced(cluster.admin.clone(), namespace)
+            .list(&ListParams::default().labels(&format!("app={name}")))
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .filter(|pod| {
+                pod.status
+                    .as_ref()
+                    .and_then(|status| status.conditions.as_ref())
+                    .into_iter()
+                    .flatten()
+                    .any(|condition| condition.type_ == "Ready" && condition.status == "True")
+            })
+            .map(|pod| {
+                let labels = pod.metadata.labels.unwrap_or_default();
+                let revision = labels.get("controller-revision-hash").cloned();
+                (pod.metadata.name.unwrap(), revision.unwrap_or_default())
+            })
+            .collect();
+    pods.sort();
+    pods.into_iter().unzip()
+}
+
+/// Waits until both pods of the StatefulSet run `revision` and are ready.
+async fn run_on(cluster: &Cluster, namespace: &str, name: &str, revision: &str) {
+    eventually(&format!("{name}'s pods run {revision}"), || async {
+        running(cluster, namespace, name).await.1 == [revision, revision]
+    })
+    .await;
+}
+
+/// Puts a copy of the StatefulSet's revision `revision` in its place, its
+/// data holding `"creationTimestamp": null` as a controller before
+/// Kubernetes 1.34 wrote it, and waits until its pods run the copy, whose
+/// name it answers.
+async fn aged(cluster: &Cluster, namespace: &str, name: &str, revision: &str) -> String {
+    let kind = Kind::StatefulSet;
+    let revisions = kind.revisions(cluster, namespace);
+    let original = serde_json::to_value(revisions.get(revision).await.unwrap()).unwrap();
+    let mut data = original["data"].clone();
+    data["spec"]["template"]["metadata"]["creationTimestamp"] = Value::Null;
+    let copy = format!("{name}-aged");
+    let object = json!({
+        "apiVersion": "apps/v1",
+        "kind": "ControllerRevision",
+        "metadata": {
+            "name": copy,
+            "labels": { "app": name },
+            "ownerReferences": original["metadata"]["ownerReferences"],
+        },
+        "data": data,
+        "revision": original["revision"],
+    });
+    revisions
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(object).unwrap(),
+        )
+        .await
+        .unwrap();
+    revisions
+        .delete(revision, &Default::default())
+        .await
+        .unwrap();
+    let poke = json!({ "metadata": { "annotations": { "twigo.test/poke": "aged" } } });
+    kind.api(cluster, namespace)
+        .patch(name, &PatchParams::default(), &Patch::Merge(poke))
+        .await
+        .unwrap();
+    run_on(cluster, namespace, name, &copy).await;
+    copy
+}
+
+/// Holds the StatefulSet's pods where they run: none is available for an
+/// hour, so its controller replaces none.
+async fn held(cluster: &Cluster, namespace: &str, name: &str) {
+    let held = json!({ "spec": { "minReadySeconds": 3600 } });
+    Kind::StatefulSet
+        .api(cluster, namespace)
+        .patch(name, &PatchParams::default(), &Patch::Merge(held))
+        .await
+        .unwrap();
+}
+
+/// The revision the StatefulSet's controller took for its template, once it
+/// synced.
+async fn taken(cluster: &Cluster, path: &str) -> String {
+    eventually("the controller syncs", || async {
+        let object = read(&cluster.admin, path).await;
+        object["status"]["observedGeneration"] == object["metadata"]["generation"]
+    })
+    .await;
+    let object = read(&cluster.admin, path).await;
+    object["status"]["updateRevision"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_stateful_set_s_rollback_replaces_the_pods_of_a_revision_its_controller_writes_anew() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-aged").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    let kind = Kind::StatefulSet;
+    for (name, aging) in [("aged", true), ("kept", false)] {
+        two_pods(&cluster, &namespace, name, "fake:1").await;
+        let first = owned(&cluster, &namespace, kind, name).await[0]["metadata"]["name"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        run_on(&cluster, &namespace, name, &first).await;
+        let target = if aging {
+            aged(&cluster, &namespace, name, &first).await
+        } else {
+            first
+        };
+        held(&cluster, &namespace, name).await;
+        set_image(&kind.api(&cluster, &namespace), name, "fake:2").await;
+        revised(&cluster, &namespace, kind, name, 2).await;
+        let path = kind.path(&namespace, name);
+        settled(&cluster.admin, &path).await;
+        let (pods, revisions) = running(&cluster, &namespace, name).await;
+        assert_eq!(revisions, [target.as_str(), target.as_str()], "{name}");
+
+        let previewed = preview(
+            &core,
+            &window,
+            space,
+            kind.target(&namespace, name),
+            &target,
+        )
+        .await
+        .unwrap();
+        let planned = plan(&core, &window, rollback(&cluster, ready(previewed)))
+            .await
+            .unwrap();
+        let told = run(&core, &window, &planned, None).await.unwrap();
+        assert!(done(&told).1.is_some(), "{name}: {told:?}");
+        let taken = taken(&cluster, &path).await;
+        let replaced = if taken == target { Vec::new() } else { pods };
+        let mut listed = replaces(&planned);
+        listed.sort();
+        assert_eq!(listed, replaced, "{name}: its controller took {taken}");
+    }
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn an_undo_to_a_revision_an_older_release_wrote_replaces_its_pods() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("undo-aged").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    let kind = Kind::StatefulSet;
+    two_pods(&cluster, &namespace, "back", "fake:0").await;
+    set_image(&kind.api(&cluster, &namespace), "back", "fake:1").await;
+    revised(&cluster, &namespace, kind, "back", 2).await;
+    let revisions = history(&core, space, kind, &namespace, "back")
+        .await
+        .revisions;
+    run_on(&cluster, &namespace, "back", &revisions[0].name).await;
+    let former = aged(&cluster, &namespace, "back", &revisions[0].name).await;
+    held(&cluster, &namespace, "back").await;
+    let path = kind.path(&namespace, "back");
+    settled(&cluster.admin, &path).await;
+
+    let previewed = preview(
+        &core,
+        &window,
+        space,
+        kind.target(&namespace, "back"),
+        &revisions[1].name,
+    )
+    .await
+    .unwrap();
+    let planned = plan(&core, &window, rollback(&cluster, ready(previewed)))
+        .await
+        .unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
+    assert!(done(&told).1.is_some(), "{told:?}");
+    let (pods, running_on) = running(&cluster, &namespace, "back").await;
+    assert_eq!(running_on, [former.as_str(), former.as_str()]);
+
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+    let told = run(&core, &window, &back, None).await.unwrap();
+    assert!(
+        matches!(told.last(), Some(OperationEvent::Done { .. })),
+        "{told:?}"
+    );
+    let taken = taken(&cluster, &path).await;
+    let replaced = if taken == former { Vec::new() } else { pods };
+    let mut listed = replaces(&back);
+    listed.sort();
+    assert_eq!(listed, replaced, "its controller took {taken}");
+    cluster.delete(&namespace).await;
+}

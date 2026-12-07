@@ -66,12 +66,12 @@ pub(crate) struct Prepared {
     /// The revision it rolls back to.
     revision: Chosen,
     patch: Value,
+    /// The template the dry run answered, which the controller finds its
+    /// revision by.
+    template: Value,
     /// The revision the workload ran at the preview, which its undo rolls
     /// back to; none where none was.
-    current: Option<Chosen>,
-    /// The workload's annotations as the preview read them, which its undo
-    /// is held to.
-    annotations: Value,
+    former: Option<Box<Former>>,
 }
 
 impl Prepared {
@@ -95,7 +95,11 @@ pub(crate) struct Former {
     /// Its number as the undo's plan read it, which its kubectl line names;
     /// the preview's until then.
     number: u64,
-    /// The workload's annotations as the rollback's preview read them.
+    /// The workload's template as the rollback's preview read it, which the
+    /// undo writes back and its controller finds this revision by.
+    template: Value,
+    /// The workload's annotations as the rollback's preview read them, which
+    /// the undo is held to.
     annotations: Value,
 }
 
@@ -362,7 +366,7 @@ pub(crate) async fn preview(
                 number: read.number,
             });
         }
-        let current = current(&clients, &live).await?;
+        let former = former(&clients, held.kind, &live).await?;
         let patch = patch(held.kind, &live, &read);
         let mut locked = patch.clone();
         locked["metadata"]["resourceVersion"] = live["metadata"]["resourceVersion"].clone();
@@ -400,8 +404,8 @@ pub(crate) async fn preview(
             generation: live["metadata"]["generation"].as_i64().unwrap_or_default(),
             revision: read.chosen(),
             patch,
-            current,
-            annotations: live["metadata"]["annotations"].clone(),
+            template: result["spec"]["template"].clone(),
+            former,
         };
         let from = FromPreview {
             object,
@@ -428,16 +432,25 @@ pub(crate) async fn preview(
 }
 
 /// The revision a workload runs, where one of its revisions is its
-/// template.
-async fn current(clients: &Clients, workload: &Value) -> Result<Option<Chosen>, IpcError> {
+/// template, as the undo of a rollback from there returns to it.
+async fn former(
+    clients: &Clients,
+    kind: Workload,
+    workload: &Value,
+) -> Result<Option<Box<Former>>, IpcError> {
     let objects = listed(clients, workload).await?;
     Ok(revisions::revisions(workload, &objects)
         .into_iter()
         .find(|revision| revision.current)
-        .map(|revision| Chosen {
-            name: revision.name,
-            uid: revision.uid,
-            number: revision.number,
+        .map(|revision| {
+            Box::new(Former {
+                kind,
+                name: revision.name,
+                uid: revision.uid,
+                number: revision.number,
+                template: workload["spec"]["template"].clone(),
+                annotations: workload["metadata"]["annotations"].clone(),
+            })
         }))
 }
 
@@ -504,8 +517,8 @@ pub(crate) async fn plan(
         what: prepared.what.clone(),
     };
     let revision = held.revision(&clients, &prepared.revision.name).await?;
-    let (consequences, affected) =
-        said(&clients, &target, prepared.kind, &object, &revision.object).await;
+    let kept = revisions::kept(prepared.kind, &revision.object, &prepared.template);
+    let (consequences, affected) = said(&clients, &target, prepared.kind, &object, kept).await;
     let number = prepared.revision.number;
     let kubectl = line(&clients, &target, &object, number).await?;
     let what = &prepared.what;
@@ -547,8 +560,7 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         generation,
         revision,
         patch,
-        current,
-        annotations,
+        former,
         ..
     } = prepared;
     let held = Held {
@@ -591,7 +603,7 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
     let done = format!("Rolled back {what} to revision {}", revision.number);
     // The controller writes the revision's number through `/status`, which
     // leaves the generation as this write answered it.
-    let (Some(current), Some(generation)) = (current, answer["metadata"]["generation"].as_i64())
+    let (Some(former), Some(generation)) = (former, answer["metadata"]["generation"].as_i64())
     else {
         return Ok(Finished::Done(done));
     };
@@ -604,13 +616,7 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         patch: Value::Null,
         uid,
         unchanged: Unchanged::Generation(generation),
-        asks: Asks::Rollback(Box::new(Former {
-            kind,
-            name: current.name,
-            uid: current.uid,
-            number: current.number,
-            annotations,
-        })),
+        asks: Asks::Rollback(former),
         said: Vec::new(),
         what,
         past: "rolled it back",
@@ -654,8 +660,8 @@ pub(crate) async fn undoing(
         )
         .await?;
     let target = &revert.target;
-    let (mut consequences, affected) =
-        said(clients, target, former.kind, object, &read.object).await;
+    let kept = revisions::kept(former.kind, &read.object, &former.template);
+    let (mut consequences, affected) = said(clients, target, former.kind, object, kept).await;
     let number = read.number;
     let kubectl = line(clients, target, object, number).await?;
     let (what, place, context) = (&revert.what, target.place(), &target.context);
@@ -795,23 +801,23 @@ fn unseen(before: &Value, object: &Value, patch: &Value, number: u64) -> Option<
     ))
 }
 
-/// What a rollback of `object` to `revision`, a rollback's or its undo's,
-/// does that one may not expect, and the pods it replaces, but for those
-/// that run that revision already: what its update strategy does to them,
-/// a StatefulSet that waits on a pod that is not ready, an owner that puts
+/// What a rollback of `object`, a rollback's or its undo's, does that one
+/// may not expect, and the pods it replaces, but for those of the revision
+/// its controller keeps, `kept`: what its update strategy does to them, a
+/// StatefulSet that waits on a pod that is not ready, an owner that puts
 /// its template back, and a last-applied configuration it leaves.
 async fn said(
     clients: &Clients,
     target: &Target,
     kind: Workload,
     object: &Value,
-    revision: &Value,
+    kept: Option<&Value>,
 ) -> (Vec<String>, Vec<Affected>) {
     let Replacing {
         mut consequences,
         mut affected,
     } = replacing(clients, target, object).await;
-    match replaced(clients, target, kind, object, revision).await {
+    match replaced(clients, target, kind, object, kept).await {
         Ok(replaced) => {
             for listed in &mut affected {
                 listed.objects.retain(|pod| replaced.contains(&pod.name));
@@ -836,16 +842,16 @@ async fn said(
     (consequences, affected)
 }
 
-/// The pods of `object` a rollback to `revision` replaces, as one read finds
-/// them: all its selector picks but those that run that revision already,
-/// by the label their controller gives them. A pod the walk of what the
-/// workload owns found and this read does not went meanwhile.
+/// The pods of `object` a rollback replaces, as one read finds them: all
+/// its selector picks but those of the revision its controller keeps,
+/// `kept`, by the label it gives them. A pod the walk of what the workload
+/// owns found and this read does not went meanwhile.
 async fn replaced(
     clients: &Clients,
     target: &Target,
     kind: Workload,
     object: &Value,
-    revision: &Value,
+    kept: Option<&Value>,
 ) -> Result<HashSet<String>, IpcError> {
     let namespace = target.namespace.clone().unwrap_or_default();
     let path = PODS.resource().path(&Scope::Namespace(namespace));
@@ -859,7 +865,7 @@ async fn replaced(
         selectors: &selectors,
     };
     let read = once::paged_in(clients, &collection, &mut MetaDecoder, usize::MAX, &Here).await?;
-    let runs = revisions::pods_label(kind, revision);
+    let runs = kept.and_then(|kept| revisions::pods_label(kind, kept));
     Ok(read
         .items
         .into_iter()

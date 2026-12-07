@@ -4,7 +4,7 @@
 //! controls, each with the pod template a rollback to it writes. Templates
 //! stay raw JSON, so no field newer than Twigo's types is lost.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use twigo_ipc::{Block, Revision, RevisionPods, Section, Value as Shown};
 use twigo_kinds::{CONTROLLER_REVISIONS, REPLICA_SETS};
 
@@ -130,6 +130,25 @@ pub fn number(kind: Workload, revision: &Value) -> Option<u64> {
     }
 }
 
+/// The revision whose pods the workload's controller keeps once a rollback
+/// to `revision` leaves its template `template`, as the server answers it:
+/// a Deployment's ReplicaSet; a StatefulSet's or a DaemonSet's
+/// ControllerRevision only where its data is what the controller writes for
+/// that template, as it compares the two byte for byte (kubernetes v1.37.3,
+/// `pkg/controller/history/controller_history.go`, `EqualRevision`, which
+/// `getStatefulSetRevisions` finds an equal revision by, and
+/// `pkg/controller/daemon/update.go`, `Match`). A null field or one defaulted
+/// since, which a revision an older release wrote holds or lacks, has it
+/// write another revision, and replace every pod.
+pub fn kept<'a>(kind: Workload, revision: &'a Value, template: &Value) -> Option<&'a Value> {
+    if kind == Workload::Deployment {
+        return Some(revision);
+    }
+    let mut written = template.as_object().cloned().unwrap_or_default();
+    written.insert(PATCH_DIRECTIVE.to_owned(), json!("replace"));
+    (revision["data"] == json!({ "spec": { "template": written } })).then_some(revision)
+}
+
 /// The label selector of a workload's pods, as apimachinery formats one.
 pub fn pods_selector(workload: &Value) -> Option<String> {
     crate::show::selector(&workload["spec"]["selector"])
@@ -153,10 +172,12 @@ pub fn pods_label(kind: Workload, revision: &Value) -> Option<(&'static str, &st
     Some((key, value.as_str()?))
 }
 
-/// Whether two pod templates are the same as the controllers compare them:
-/// a Deployment's hash label aside (`EqualIgnoreHash`), and a null field as
-/// a missing one, as a ControllerRevision written before kubernetes 1.34
-/// holds `creationTimestamp: null` where the object since holds none.
+/// Whether two pod templates make the same pods: a Deployment's hash label
+/// aside, as its controller compares them (`EqualIgnoreHash`), and a null
+/// field as a missing one, as a ControllerRevision written before kubernetes
+/// 1.34 holds `creationTimestamp: null` where the object since holds none.
+/// A StatefulSet's and a DaemonSet's controllers find a revision by its
+/// bytes instead, as [`kept`] says.
 pub fn same_template(a: &Value, b: &Value) -> bool {
     normalised(a) == normalised(b)
 }
@@ -577,6 +598,25 @@ mod tests {
         );
         controller_revision["metadata"]["labels"] = json!({ "app": "web" });
         assert_eq!(pods_label(Workload::DaemonSet, &controller_revision), None);
+    }
+
+    #[test]
+    fn a_controller_revision_is_kept_only_where_its_data_is_what_its_controller_writes() {
+        let answered = template("web:1");
+        let written = controller_revision("web-a", 1, template("web:1"));
+        let mut stored = template("web:1");
+        stored["metadata"]["creationTimestamp"] = Value::Null;
+        let aged = controller_revision("web-b", 1, stored.clone());
+        for kind in [Workload::StatefulSet, Workload::DaemonSet] {
+            assert_eq!(kept(kind, &written, &answered), Some(&written), "{kind:?}");
+            assert_eq!(kept(kind, &aged, &answered), None, "{kind:?}");
+            assert_eq!(kept(kind, &aged, &stored), Some(&aged), "{kind:?}");
+        }
+        let replica_set = replica_set("web-1", "1", "2026-12-01T10:00:00Z", stored);
+        assert_eq!(
+            kept(Workload::Deployment, &replica_set, &answered),
+            Some(&replica_set)
+        );
     }
 
     #[test]

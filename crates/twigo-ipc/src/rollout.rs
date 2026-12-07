@@ -118,9 +118,11 @@ pub struct CompareWorkloadRevisions {
 
 /// The two revisions' pod templates, as a rollback would write them: a
 /// ReplicaSet's without its `pod-template-hash` label, a ControllerRevision's
-/// without the `$patch` directive; and without null fields, which the
-/// controllers count as missing ones, as a ControllerRevision written before
-/// Kubernetes 1.34 holds `creationTimestamp: null`.
+/// without the `$patch` directive; and without null fields, as a
+/// ControllerRevision written before Kubernetes 1.34 holds
+/// `creationTimestamp: null`, since its pods would be the same. A
+/// StatefulSet's or a DaemonSet's controller, which finds a revision by its
+/// bytes, still writes another revision for such a one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ComparedTemplates {
     #[ts(type = "unknown")]
