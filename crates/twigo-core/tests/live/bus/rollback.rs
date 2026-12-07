@@ -537,7 +537,7 @@ async fn a_run_writes_nothing_where_the_revision_or_the_workload_changed_since_t
             &namespace,
             kind,
             name,
-            &["fake:1", "fake:2", "fake:3"],
+            &["fake:0", "fake:1", "fake:2", "fake:3"],
         )
         .await;
         let path = kind.path(&namespace, name);
@@ -559,7 +559,30 @@ async fn a_run_writes_nothing_where_the_revision_or_the_workload_changed_since_t
         let revisions = history(&core, space, kind, &namespace, name)
             .await
             .revisions;
-        let (middle, oldest) = (&revisions[1], &revisions[2]);
+        let (middle, oldest, first) = (&revisions[1], &revisions[2], &revisions[3]);
+
+        let before = settled(&cluster.admin, &path).await;
+        let previewed = preview(
+            &core,
+            &window,
+            space,
+            kind.target(&namespace, name),
+            &first.name,
+        )
+        .await
+        .unwrap();
+        kind.revisions(&cluster, &namespace)
+            .delete(&first.name, &Default::default())
+            .await
+            .unwrap();
+        let refused = plan(&core, &window, rollback(&cluster, ready(previewed)))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::ActionRevisionGone, "{kind:?}");
+        assert_eq!(
+            written(&read(&cluster.admin, &path).await),
+            written(&before)
+        );
 
         let gone = planned(&oldest.name).await;
         kind.revisions(&cluster, &namespace)
