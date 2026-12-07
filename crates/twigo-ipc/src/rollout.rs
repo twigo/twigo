@@ -86,8 +86,10 @@ pub struct RollbackRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum RollbackPreviewed {
-    /// The workload's template is the revision's already, and nothing was
-    /// sent.
+    /// The rollback changes nothing, and nothing was written: the
+    /// workload's template is the revision's already, found before anything
+    /// was sent, or the rollback's dry run left the template, and a
+    /// Deployment's annotations, as they are.
     Unchanged { number: u64 },
     /// Both sides of the diff, as the views show objects, and the id its
     /// plan is asked for by.

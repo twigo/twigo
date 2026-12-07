@@ -312,7 +312,8 @@ impl Read {
 /// Dry-runs the rollback of a workload to the revision the request names,
 /// with kubectl's request, and keeps what it prepared for the page; it
 /// answers `Unchanged` and sends nothing where the workload runs that
-/// revision's template already, as kubectl skips it. The workload is read
+/// revision's template already, as kubectl skips it, and `Unchanged` too
+/// where the dry run leaves the workload as it is. The workload is read
 /// again and the whole done over when a write landed between the read and
 /// the dry run, up to [`ATTEMPTS`] times.
 pub(crate) async fn preview(
