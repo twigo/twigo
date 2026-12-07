@@ -18,10 +18,11 @@ import { workloadOf } from "./workload";
 
 const DiffView = lazy(() => import("../edit/DiffView"));
 
-/** The refusals that a new preview may lift, since they say the cluster moved on or another preview took this one's place. */
-const MOVED = [
+/** The refusals that a new preview may lift: the cluster moved on, another preview took this one's place, or a pause that a resume lifts. */
+const RETRYABLE = [
   "action.object-changed",
   "action.revision-gone",
+  "action.paused",
   "bus.preview-replaced",
 ];
 
@@ -73,7 +74,7 @@ export function RollbackDiff({
           icon={CircleAlert}
           title="Cannot roll back"
           error={preview.error}
-          {...(MOVED.includes(preview.error.code) && { action: retry })}
+          {...(RETRYABLE.includes(preview.error.code) && { action: retry })}
         />
       );
     case "replaced":

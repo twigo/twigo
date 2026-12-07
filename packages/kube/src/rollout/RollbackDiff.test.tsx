@@ -396,11 +396,15 @@ test("a workload that already runs the revision's template says so and offers no
 test("a refusal takes the diff's place with its message and code, and one that says the cluster moved on offers Preview Again, which asks anew", async () => {
   const fake = createFake();
   fake.contexts(context("prod-eu", { access: ACCESS.development }));
-  fake.refuse("rollback_preview", "action.paused", "the Deployment is paused");
+  fake.refuse(
+    "rollback_preview",
+    "server.forbidden",
+    "deployments is forbidden",
+  );
   await opened(fake);
   expect(screen.getByText("Cannot roll back")).toBeDefined();
-  expect(screen.getByText(/the Deployment is paused/)).toBeDefined();
-  expect(screen.getByText("action.paused")).toBeDefined();
+  expect(screen.getByText(/deployments is forbidden/)).toBeDefined();
+  expect(screen.getByText("server.forbidden")).toBeDefined();
   expect(screen.queryByRole("button", { name: "Preview Again" })).toBeNull();
   expect(roll()).toBeNull();
   cleanup();
@@ -418,6 +422,22 @@ test("a refusal takes the diff's place with its message and code, and one that s
   fireEvent.click(screen.getByRole("button", { name: "Preview Again" }));
   await settle();
   expect(moved.requests("rollback_preview")).toHaveLength(2);
+  expect(screen.getByTestId("diff")).toBeDefined();
+  expect(roll()).not.toBeNull();
+});
+
+test("a paused Deployment's refusal offers Preview Again, which shows the diff once the pause is lifted", async () => {
+  const fake = createFake();
+  fake.contexts(context("prod-eu", { access: ACCESS.development }));
+  fake.refuse("rollback_preview", "action.paused", "the Deployment is paused");
+  await opened(fake);
+  expect(screen.getByText("action.paused")).toBeDefined();
+  expect(roll()).toBeNull();
+
+  fake.reply("rollback_preview", ready());
+  fireEvent.click(screen.getByRole("button", { name: "Preview Again" }));
+  await settle();
+  expect(fake.requests("rollback_preview")).toHaveLength(2);
   expect(screen.getByTestId("diff")).toBeDefined();
   expect(roll()).not.toBeNull();
 });

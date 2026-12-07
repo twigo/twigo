@@ -404,8 +404,8 @@ Open the Deployment (`:deploy twigo-smoke`, its row, "Open in an editor") and it
   Nothing is written, so the rows are as they were; the contexts go as [Modes](#modes) says.
 - **A paused Deployment.**
   From the same rows, in the space of `$base`.
-  `k -n twigo-smoke rollout pause deployment/ticker`, then open the tab of the row `5 was 3`: the page says `Cannot roll back` with the server's reason and `action.paused`, no `Preview Again` and no `Roll Back`.
-  `k -n twigo-smoke rollout resume deployment/ticker` before the next recipe.
+  `k -n twigo-smoke rollout pause deployment/ticker`, then open the tab of the row `5 was 3`: the page says `Cannot roll back` with the server's reason and `action.paused`, `Preview Again` and no `Roll Back`.
+  `k -n twigo-smoke rollout resume deployment/ticker` before the next recipe, then `Preview Again`: the diff and `Roll Back` show.
 - **A pruned history.**
   From the same rows, with `ticker` resumed.
   Mark the rows `5 was 3` and `1`, then `k -n twigo-smoke patch deployment ticker -p '{"spec":{"revisionHistoryLimit":1}}'`.
