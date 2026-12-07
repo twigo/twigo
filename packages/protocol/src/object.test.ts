@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ObjectParts, ObjectQuery, Overview, Usage } from "./generated";
+import type {
+  History,
+  ObjectParts,
+  ObjectQuery,
+  Overview,
+  Usage,
+} from "./generated";
 import { ObjectView } from "./object";
 import { createFake, drivenFrames, objectBatch } from "./testing";
 
@@ -123,6 +129,39 @@ test("showing the usage part asks for it, and asks again only when it changes", 
     { id: 1, parts: { ...OVERVIEW, usage: true } },
     { id: 1, parts: OVERVIEW },
   ]);
+});
+
+const REVISIONS: History = {
+  revisions: [
+    {
+      name: "ticker-6b9f7d5c84",
+      uid: "2",
+      number: 3,
+      earlier: [1],
+      created: "2026-12-07T10:00:00Z",
+      images: ["ticker:1.2"],
+      restart: false,
+      cause: null,
+      current: true,
+      pods: { ready: 2, desired: 2 },
+    },
+  ],
+  problem: null,
+};
+
+test("a batch's history stays until another comes, and asking for it is asking for a part", async () => {
+  const { fake, view, stream } = await viewing();
+  view.setAsk({ ...OVERVIEW, history: true });
+  view.setAsk({ ...OVERVIEW, history: true });
+  expect(fake.requests("object_set_parts")).toEqual([
+    { id: 1, parts: { ...OVERVIEW, history: true } },
+  ]);
+  stream.push(objectBatch({ overview: DOCUMENT, history: REVISIONS }));
+  stream.push(objectBatch({ manifest: "{}" }));
+  expect(view.getSnapshot().history).toBe(REVISIONS);
+  const next = { ...REVISIONS, revisions: [] };
+  stream.push(objectBatch({ history: next }));
+  expect(view.getSnapshot().history).toBe(next);
 });
 
 test("a deleted object drops its document", async () => {
