@@ -56,6 +56,11 @@ pub enum ProxyWhy {
     Mode,
     /// The admin's policy file says so for its context.
     PolicyFile,
+    /// The person's `terminal.usePolicyProxy` turns it on for its context.
+    Setting,
+    /// `settings.json` could not be read when the terminal started, so every
+    /// terminal goes through the proxy until it can.
+    SettingsUnreadable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]

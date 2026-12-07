@@ -261,6 +261,12 @@ export type ClusterVersion = {
  */
 gitVersion: string, };
 
+/**
+ * The colors of Twigo's windows: light or dark as the system's appearance
+ * is, or always one of them.
+ */
+export type ColorTheme = "system" | "light" | "dark";
+
 export type Column = { name: string, kind: ColumnKind, 
 /**
  * 0 is shown by default; higher only in the wide view.
@@ -567,7 +573,7 @@ export type Environment = "production" | "staging" | "development" | "local";
  * report or an issue may still name it. The test `error_codes` pins
  * every name and kind.
  */
-export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "action.revision-gone" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
+export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "settings.unreadable" | "settings.invalid" | "keybindings.unreadable" | "keybindings.invalid" | "keybindings.unknown-command" | "keybindings.key-invalid" | "keybindings.key-unmapped" | "keybindings.when-invalid" | "keybindings.unknown-context-key" | "user-file.changed" | "user-file.unsaved" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "action.revision-gone" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
 
 export type ErrorKind = "invalidInput" | "notFound" | "conflict" | "forbidden" | "unauthorized" | "permissions" | "timeout" | "unavailable" | "internal";
 
@@ -639,6 +645,19 @@ export type Field = { label: string, value: Value,
  * its section folds such fields behind their count.
  */
 default: boolean, };
+
+/**
+ * Something wrong at a place in `keybindings.json`, which the webview
+ * reports with its own findings. Its words name the place's kind, never the
+ * person's text.
+ */
+export type FileProblem = { span: TextSpan, code: ErrorCode, message: string, };
+
+/**
+ * Names one content of a user file, so a save can say what it was edited
+ * from. Opaque to the page; equal for equal bytes.
+ */
+export type FileVersion = string;
 
 export type Finding = { 
 /**
@@ -798,6 +817,11 @@ export type ForwardState = { "state": "starting" } | { "state": "restored" } | {
  * StatefulSet or DaemonSet.
  */
 export type ForwardTarget = { space: string, gvr: Gvr, namespace: string, name: string, };
+
+/**
+ * What the saved forwards of a space do when Twigo starts.
+ */
+export type ForwardsOnStart = "restore" | "stopped" | "none";
 
 /**
  * What a person goes through before a plan runs, by what it risks and the
@@ -974,6 +998,17 @@ export type KeyMapping = { value: string, withShift: string,
  * With Option on macOS.
  */
 withAltGr: string, withShiftAltGr: string, };
+
+/**
+ * The rules of `keybindings.json`, in the file's order, and what Rust could
+ * not read.
+ */
+export type KeybindingsFile = { 
+/**
+ * The content the rules and the problems are about; none while the
+ * file does not exist.
+ */
+version: FileVersion | null, rules: Array<UserRule>, problems: Array<FileProblem>, };
 
 /**
  * What each key of the active keyboard layout types (ARCHITECTURE 5.2).
@@ -1822,6 +1857,11 @@ unready: Array<PartState>,
 omitted: number, };
 
 /**
+ * A string of a rule with the place it was written.
+ */
+export type Placed<T> = { value: T, span: TextSpan, };
+
+/**
  * What a command will do, for the person to confirm. It runs only by its
  * id, once, on the cluster it was planned for.
  */
@@ -1907,7 +1947,7 @@ export type Printed = { column: string, value: string, };
 /**
  * Why a terminal goes through the policy proxy.
  */
-export type ProxyWhy = "mode" | "policyFile";
+export type ProxyWhy = "mode" | "policyFile" | "setting" | "settingsUnreadable";
 
 export type Related = { owners: Array<RelatedObject>, owned: Array<RelatedObject>, 
 /**
@@ -2298,6 +2338,18 @@ export type RowId = string;
 export type SaveReport = { text: string, };
 
 /**
+ * A save from the app's editor. It writes through a symbolic link to its
+ * end and keeps the file's mode, and is refused when the file on disk is no
+ * longer `base`.
+ */
+export type SaveUserFile = { file: UserFile, text: string, 
+/**
+ * The version the text was edited from; None when the file did not
+ * exist.
+ */
+base: FileVersion | null, };
+
+/**
  * Names a kind of the cluster a space reaches.
  */
 export type SchemaQuery = { space: string, 
@@ -2414,6 +2466,28 @@ end: number,
  * namespaces of the window's rows polled (ARCHITECTURE 3.6).
  */
 metrics: boolean, };
+
+/**
+ * Every setting, declared once: Rust reads the file by it, the JSON Schema
+ * is generated from it, and TypeScript gets it as a type. The wire and file
+ * names are the dotted keys, each key's doc is its description in the
+ * schema, and the keys a `[context:<glob>]` section may set are those of
+ * [`ContextSettings`]. A person's file names them, so once a release has
+ * shipped a key it is never renamed or removed, nor a value it takes: the
+ * test `settings` pins every key.
+ */
+export type Settings = { "workbench.colorTheme": ColorTheme, 
+/**
+ * A list's changed cells flash briefly as they change.
+ */
+"list.flash": boolean, 
+/**
+ * Terminals of read-write contexts go through Twigo's policy proxy too,
+ * so that what they send follows the context's mode. It only adds the
+ * proxy: the policy file and the other modes turn it on whatever this
+ * says.
+ */
+"terminal.usePolicyProxy": boolean, "forwards.onStart": ForwardsOnStart, };
 
 /**
  * How many bytes of output the terminal has parsed since the last ack.
@@ -2574,6 +2648,14 @@ kubeconfigKept: boolean, };
 export type TextRange = { start: number, end: number, };
 
 /**
+ * A span of `keybindings.json`'s text, in UTF-16 code units from its
+ * start, as the editor's model counts (`getPositionAt`). A problem of
+ * `settings.json` says its line and column in its words instead, through
+ * `problems_watch`.
+ */
+export type TextSpan = { start: number, end: number, };
+
+/**
  * A run of text an ANSI escape styled; 256 and true colours come as the
  * nearest of the sixteen.
  */
@@ -2644,6 +2726,42 @@ cpu: Measure, memory: Measure,
  * a node and for a usage that is not ready.
  */
 containers: Array<ContainerUsage>, };
+
+/**
+ * One of the two files a person writes beside Twigo's own. The page never
+ * names a path.
+ */
+export type UserFile = "settings" | "keybindings";
+
+export type UserFileSaved = { version: FileVersion, };
+
+/**
+ * A user file's text as it is on disk, sent again whenever its bytes
+ * change.
+ */
+export type UserFileText = { file: UserFile, 
+/**
+ * None while the file does not exist.
+ */
+text: string | null, 
+/**
+ * None while the file does not exist.
+ */
+version: FileVersion | null, };
+
+/**
+ * A rule of `keybindings.json` whose shape Rust could read. The webview
+ * checks its key, command and `when`, and resolves it at the user's weight.
+ */
+export type UserRule = { 
+/**
+ * The whole rule.
+ */
+span: TextSpan, key: Placed<string>, 
+/**
+ * A leading `-` removes the command's built-in bindings.
+ */
+command: Placed<string>, when: Placed<string> | null, args: unknown, };
 
 export type Value = { "type": "text", text: string, } | { "type": "time", at: string, } | { "type": "link", target: ObjectRef, text: string, } | { "type": "labels", labels: Array<Label>, } | { "type": "list", items: Array<Value>, } | { "type": "code", text: string, } | { "type": "toned", text: string, tone: Tone, } | { "type": "spans", spans: Array<Span>, };
 
@@ -2752,6 +2870,12 @@ export type Commands = {
   state_load: { request: null; response: StateSnapshot; message: null };
   state_set: { request: Array<StateEntry>; response: null; message: null };
   problems_watch: { request: null; response: Array<IpcError>; message: Array<IpcError> };
+  user_file_watch: { request: UserFile; response: null; message: UserFileText };
+  user_file_save: { request: SaveUserFile; response: UserFileSaved; message: null };
+  user_file_reveal: { request: UserFile; response: null; message: null };
+  settings_watch: { request: null; response: null; message: Settings };
+  settings_schema: { request: null; response: string; message: null };
+  keybindings_watch: { request: null; response: null; message: KeybindingsFile };
   shell_environment_watch: { request: null; response: ShellEnvironment; message: ShellEnvironment };
   shell_environment_retry: { request: null; response: null; message: null };
   context_auth_watch: { request: string; response: ContextAuth; message: ContextAuth };

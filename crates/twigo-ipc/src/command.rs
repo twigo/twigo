@@ -13,14 +13,15 @@ use crate::{
     CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ContextAuth, DiagnosticsEntry,
     Discovered, DownloadLogs, DraftId, DraftOpened, ExecReview, Execute, FirstRows, Forward,
     ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, History,
-    IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
-    ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message,
-    NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell,
-    OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report,
-    ResumeForward, RollbackPreviewed, RollbackRequest, SaveReport, SchemaQuery, SetLogLevel,
-    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
-    ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize, Space,
-    StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession, WorkloadRef,
+    IpcError, KeybindingsFile, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch,
+    ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext, McpClientMade,
+    Message, NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease,
+    OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery,
+    Report, ResumeForward, RollbackPreviewed, RollbackRequest, SaveReport, SaveUserFile,
+    SchemaQuery, SetLogLevel, SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView,
+    SetView, SetWindow, Settings, ShellAck, ShellContainers, ShellEnvironment, ShellInput,
+    ShellMessage, ShellPod, ShellResize, Space, StartForward, StateEntry, StateSnapshot,
+    SubscriptionId, TerminalSession, UserFile, UserFileSaved, UserFileText, WorkloadRef,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -121,6 +122,12 @@ macro_rules! commands {
             $crate::command::StateLoad,
             $crate::command::StateSet,
             $crate::command::ProblemsWatch,
+            $crate::command::UserFileWatch,
+            $crate::command::UserFileSave,
+            $crate::command::UserFileReveal,
+            $crate::command::SettingsWatch,
+            $crate::command::SettingsSchema,
+            $crate::command::KeybindingsWatch,
             $crate::command::ShellEnvironmentWatch,
             $crate::command::ShellEnvironmentRetry,
             $crate::command::ContextAuthWatch,
@@ -592,6 +599,78 @@ impl Command for KeyboardLayoutWatch {
     type Request = ();
     type Response = KeyboardLayout;
     type Message = KeyboardLayout;
+}
+
+/// Follows one of the files a person writes beside Twigo's own: sends its
+/// text as it is on disk, then again whenever its bytes change, none while
+/// it does not exist. A later follower of the same page replaces an earlier
+/// one.
+pub struct UserFileWatch;
+
+impl Command for UserFileWatch {
+    const NAME: &'static str = "user_file_watch";
+    type Request = UserFile;
+    type Response = ();
+    type Message = UserFileText;
+}
+
+/// Saves the app's editor's text of a user file, through a symbolic link to
+/// its end and with the file's mode kept; refused as `user-file.changed`
+/// when the file on disk is no longer the one the text was edited from.
+pub struct UserFileSave;
+
+impl Command for UserFileSave {
+    const NAME: &'static str = "user_file_save";
+    type Request = SaveUserFile;
+    type Response = UserFileSaved;
+    type Message = NoChannel;
+}
+
+/// Shows a user file in the system's file manager, or its directory while
+/// the file does not exist.
+pub struct UserFileReveal;
+
+impl Command for UserFileReveal {
+    const NAME: &'static str = "user_file_reveal";
+    type Request = UserFile;
+    type Response = ();
+    type Message = NoChannel;
+}
+
+/// Follows the settings: sends them as `settings.json` sets them, without
+/// its `[context:…]` sections, then again at each change. What is wrong in
+/// the file reaches the person through `problems_watch`. A later follower of
+/// the same page replaces an earlier one.
+pub struct SettingsWatch;
+
+impl Command for SettingsWatch {
+    const NAME: &'static str = "settings_watch";
+    type Request = ();
+    type Response = ();
+    type Message = Settings;
+}
+
+/// The JSON Schema of `settings.json`, as the JSON text that Monaco's JSON
+/// language takes.
+pub struct SettingsSchema;
+
+impl Command for SettingsSchema {
+    const NAME: &'static str = "settings_schema";
+    type Request = ();
+    type Response = String;
+    type Message = NoChannel;
+}
+
+/// Follows the rules of `keybindings.json`: sends those Rust could read, with
+/// what it could not, then again at each change. A later follower of the
+/// same page replaces an earlier one.
+pub struct KeybindingsWatch;
+
+impl Command for KeybindingsWatch {
+    const NAME: &'static str = "keybindings_watch";
+    type Request = ();
+    type Response = ();
+    type Message = KeybindingsFile;
 }
 
 /// Every stored value.

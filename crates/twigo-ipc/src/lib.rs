@@ -26,6 +26,7 @@ mod page;
 mod report;
 mod rollout;
 mod schema;
+mod settings;
 mod shell;
 mod space;
 mod state;
@@ -92,6 +93,10 @@ pub use rollout::{
     RollbackPreviewed, RollbackRequest, WorkloadRef,
 };
 pub use schema::SchemaQuery;
+pub use settings::{
+    ColorTheme, ContextSettings, FileProblem, FileVersion, ForwardsOnStart, KeybindingsFile,
+    Placed, SaveUserFile, Settings, TextSpan, UserFile, UserFileSaved, UserFileText, UserRule,
+};
 pub use shell::{
     OpenShell, ShellAck, ShellContainers, ShellEnd, ShellEvent, ShellInput, ShellKind,
     ShellMessage, ShellPod, ShellResize, ShellTarget,

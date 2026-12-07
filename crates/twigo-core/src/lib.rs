@@ -27,6 +27,7 @@ pub mod objects;
 mod opening;
 mod proxy;
 pub mod report;
+mod settings;
 mod shell_environment;
 mod state;
 mod terminal;
