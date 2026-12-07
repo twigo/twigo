@@ -1,9 +1,10 @@
 /**
  * When-expressions over context keys (ARCHITECTURE 5.1): the subset `==`,
- * `!=`, `&&`, `||`, `!`, `=~`, `in`, `<`, `>` of VS Code's grammar, with its
- * precedence and coercions (src/vs/platform/contextkey/common/contextkey.ts at
- * 1.144.0): `==` is JavaScript's, `<` and `>` parseFloat the key's value, and
- * `=~` tests it as a string.
+ * `!=`, `&&`, `||`, `!`, `=~`, `in`, `not in`, `<`, `<=`, `>`, `>=` of VS
+ * Code's grammar, with its precedence and coercions
+ * (src/vs/platform/contextkey/common/contextkey.ts at 1.144.0): `==` is
+ * JavaScript's, the comparisons parseFloat the key's value, and `=~` tests
+ * it as a string.
  */
 
 export type ContextValue = string | number | boolean | readonly string[];
@@ -15,7 +16,11 @@ export type When =
   | { readonly op: "has"; readonly key: string }
   | { readonly op: "not"; readonly term: When }
   | { readonly op: "==" | "!="; readonly key: string; readonly value: string }
-  | { readonly op: "<" | ">"; readonly key: string; readonly value: number }
+  | {
+      readonly op: "<" | "<=" | ">" | ">=";
+      readonly key: string;
+      readonly value: number;
+    }
   | { readonly op: "=~"; readonly key: string; readonly regex: RegExp }
   | { readonly op: "in"; readonly key: string; readonly list: string }
   | { readonly op: "&&" | "||"; readonly terms: readonly When[] };
@@ -36,7 +41,8 @@ type Token =
   | { kind: "op"; text: Operator; at: number }
   | { kind: "end"; at: number };
 
-type Operator = "(" | ")" | "!" | "&&" | "||" | "==" | "!=" | "=~" | "<" | ">";
+type Operator =
+  "(" | ")" | "!" | "&&" | "||" | "==" | "!=" | "=~" | "<" | "<=" | ">" | ">=";
 
 const OPERATORS: readonly Operator[] = [
   "&&",
@@ -47,6 +53,8 @@ const OPERATORS: readonly Operator[] = [
   "(",
   ")",
   "!",
+  "<=",
+  ">=",
   "<",
   ">",
 ];
@@ -86,7 +94,7 @@ function tokenize(source: string): Token[] {
   return tokens;
 }
 
-/** A regex literal `/…/` or `/…/i` follows `=~`; `\/` escapes a slash. */
+/** A regex literal `/…/`, with flags or without, follows `=~`; `\/` escapes a slash. */
 function regexAfter(source: string, from: number, tokens: Token[]): number {
   let at = from;
   while (/\s/.test(source.charAt(at))) at++;
@@ -182,6 +190,16 @@ export function parseWhen(source: string): When {
       if (list?.kind !== "word") return fail("expected a key after in");
       return { op: "in", key, list: list.text };
     }
+    if (token?.kind === "word" && token.text === "not") {
+      take();
+      const keyword = take();
+      if (keyword?.kind !== "word" || keyword.text !== "in") {
+        return fail("expected in after not", keyword?.at);
+      }
+      const list = take();
+      if (list?.kind !== "word") return fail("expected a key after in");
+      return { op: "not", term: { op: "in", key, list: list.text } };
+    }
     if (token?.kind !== "op") return left;
     switch (token.text) {
       case "==":
@@ -198,7 +216,9 @@ export function parseWhen(source: string): When {
         return holds ? left : { op: "not", term: left };
       }
       case "<":
-      case ">": {
+      case "<=":
+      case ">":
+      case ">=": {
         take();
         const value = take();
         const number = value?.kind === "word" ? Number(value.text) : NaN;
@@ -212,15 +232,16 @@ export function parseWhen(source: string): When {
         const literal = take();
         if (literal?.kind !== "regex") return fail("expected a regex");
         const end = literal.text.lastIndexOf("/");
-        const flags = literal.text.slice(end + 1);
-        if (!/^i?$/.test(flags)) {
-          return fail(`unsupported regex flags "${flags}"`, literal.at);
+        const flags = literal.text.slice(end + 1).replace(/[gy]/g, "");
+        try {
+          return {
+            op: "=~",
+            key,
+            regex: new RegExp(literal.text.slice(1, end), flags),
+          };
+        } catch {
+          return fail("invalid regex", literal.at);
         }
-        return {
-          op: "=~",
-          key,
-          regex: new RegExp(literal.text.slice(1, end), flags),
-        };
       }
       case "(":
       case ")":
@@ -253,7 +274,9 @@ export function keysOf(when: When): string[] {
     case "==":
     case "!=":
     case "<":
+    case "<=":
     case ">":
+    case ">=":
     case "=~":
       return [when.key];
   }
@@ -274,10 +297,13 @@ export function evaluate(when: When, lookup: Lookup): boolean {
     case "!=":
       return !equals(lookup(when.key), when.value);
     case "<":
-    case ">": {
-      const value = Number.parseFloat(String(lookup(when.key)));
-      return when.op === "<" ? value < when.value : value > when.value;
-    }
+      return Number.parseFloat(String(lookup(when.key))) < when.value;
+    case "<=":
+      return Number.parseFloat(String(lookup(when.key))) <= when.value;
+    case ">":
+      return Number.parseFloat(String(lookup(when.key))) > when.value;
+    case ">=":
+      return Number.parseFloat(String(lookup(when.key))) >= when.value;
     case "=~":
       return when.regex.test(String(lookup(when.key)));
     case "in": {

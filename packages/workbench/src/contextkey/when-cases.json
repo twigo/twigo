@@ -1,0 +1,363 @@
+{
+  "about": "What a `when` expression says, as `parseWhen` reads it and `evaluate` answers it. `parse` holds a source and either the tree it parses to, with a regex as its source and flags, or the offset a WhenSyntaxError carries; `evaluate` holds a source and what it holds as of `context`, whose keys a lookup answers and whose absent keys read undefined. TypeScript runs every case, and evaluates each twice, since a regex kept its `g` or `y` flag would answer differently the second time.",
+  "context": {
+    "listFocus": true,
+    "inputFocus": false,
+    "resource.kind": "Pod",
+    "resource.namespace": "kube-system",
+    "selection.count": 2,
+    "zoom": "1.5",
+    "context.name": "prod-eu",
+    "space.contexts": ["prod-eu", "staging"],
+    "empty": ""
+  },
+  "parse": [
+    { "source": "true", "tree": { "op": "true" } },
+    { "source": "false", "tree": { "op": "false" } },
+    { "source": "listFocus", "tree": { "op": "has", "key": "listFocus" } },
+    {
+      "source": "!listFocus",
+      "tree": { "op": "not", "term": { "op": "has", "key": "listFocus" } }
+    },
+    { "source": "!true", "tree": { "op": "not", "term": { "op": "true" } } },
+    {
+      "source": "resource.kind == Pod",
+      "tree": { "op": "==", "key": "resource.kind", "value": "Pod" }
+    },
+    {
+      "source": "resource.kind == 'Pod'",
+      "tree": { "op": "==", "key": "resource.kind", "value": "Pod" }
+    },
+    {
+      "source": "resource.kind == 'two words'",
+      "tree": { "op": "==", "key": "resource.kind", "value": "two words" }
+    },
+    {
+      "source": "resource.kind != Pod",
+      "tree": { "op": "!=", "key": "resource.kind", "value": "Pod" }
+    },
+    {
+      "source": "listFocus == true",
+      "tree": { "op": "has", "key": "listFocus" }
+    },
+    {
+      "source": "listFocus == false",
+      "tree": { "op": "not", "term": { "op": "has", "key": "listFocus" } }
+    },
+    {
+      "source": "listFocus != true",
+      "tree": { "op": "not", "term": { "op": "has", "key": "listFocus" } }
+    },
+    {
+      "source": "listFocus != false",
+      "tree": { "op": "has", "key": "listFocus" }
+    },
+    {
+      "source": "listFocus == 'true'",
+      "tree": { "op": "==", "key": "listFocus", "value": "true" }
+    },
+    {
+      "source": "listFocus != 'false'",
+      "tree": { "op": "!=", "key": "listFocus", "value": "false" }
+    },
+    {
+      "source": "selection.count < 2",
+      "tree": { "op": "<", "key": "selection.count", "value": 2 }
+    },
+    {
+      "source": "selection.count <= 2",
+      "tree": { "op": "<=", "key": "selection.count", "value": 2 }
+    },
+    {
+      "source": "selection.count > 1",
+      "tree": { "op": ">", "key": "selection.count", "value": 1 }
+    },
+    {
+      "source": "selection.count >= 1.5",
+      "tree": { "op": ">=", "key": "selection.count", "value": 1.5 }
+    },
+    {
+      "source": "a =~ /^kube-/",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "^kube-", "flags": "" }
+      }
+    },
+    {
+      "source": "a =~ /^KUBE-/i",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "^KUBE-", "flags": "i" }
+      }
+    },
+    {
+      "source": "a =~ /^kube-/gi",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "^kube-", "flags": "i" }
+      }
+    },
+    {
+      "source": "a =~ /^kube-/y",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "^kube-", "flags": "" }
+      }
+    },
+    {
+      "source": "a =~ /x/ims",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "x", "flags": "ims" }
+      }
+    },
+    {
+      "source": "a =~ /^prod\\/eu$/",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "^prod\\/eu$", "flags": "" }
+      }
+    },
+    {
+      "source": "a =~ /(a|b)&&c/",
+      "tree": {
+        "op": "=~",
+        "key": "a",
+        "regex": { "source": "(a|b)&&c", "flags": "" }
+      }
+    },
+    {
+      "source": "context.name in space.contexts",
+      "tree": { "op": "in", "key": "context.name", "list": "space.contexts" }
+    },
+    {
+      "source": "context.name not in space.contexts",
+      "tree": {
+        "op": "not",
+        "term": { "op": "in", "key": "context.name", "list": "space.contexts" }
+      }
+    },
+    {
+      "source": "a && b",
+      "tree": {
+        "op": "&&",
+        "terms": [
+          { "op": "has", "key": "a" },
+          { "op": "has", "key": "b" }
+        ]
+      }
+    },
+    {
+      "source": "a && b && c",
+      "tree": {
+        "op": "&&",
+        "terms": [
+          { "op": "has", "key": "a" },
+          { "op": "has", "key": "b" },
+          { "op": "has", "key": "c" }
+        ]
+      }
+    },
+    {
+      "source": "a || b",
+      "tree": {
+        "op": "||",
+        "terms": [
+          { "op": "has", "key": "a" },
+          { "op": "has", "key": "b" }
+        ]
+      }
+    },
+    {
+      "source": "a || b && c",
+      "tree": {
+        "op": "||",
+        "terms": [
+          { "op": "has", "key": "a" },
+          {
+            "op": "&&",
+            "terms": [
+              { "op": "has", "key": "b" },
+              { "op": "has", "key": "c" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "source": "a && b || c",
+      "tree": {
+        "op": "||",
+        "terms": [
+          {
+            "op": "&&",
+            "terms": [
+              { "op": "has", "key": "a" },
+              { "op": "has", "key": "b" }
+            ]
+          },
+          { "op": "has", "key": "c" }
+        ]
+      }
+    },
+    {
+      "source": "(a || b) && c",
+      "tree": {
+        "op": "&&",
+        "terms": [
+          {
+            "op": "||",
+            "terms": [
+              { "op": "has", "key": "a" },
+              { "op": "has", "key": "b" }
+            ]
+          },
+          { "op": "has", "key": "c" }
+        ]
+      }
+    },
+    {
+      "source": "!(a || b)",
+      "tree": {
+        "op": "not",
+        "term": {
+          "op": "||",
+          "terms": [
+            { "op": "has", "key": "a" },
+            { "op": "has", "key": "b" }
+          ]
+        }
+      }
+    },
+    {
+      "source": "!a && b",
+      "tree": {
+        "op": "&&",
+        "terms": [
+          { "op": "not", "term": { "op": "has", "key": "a" } },
+          { "op": "has", "key": "b" }
+        ]
+      }
+    },
+    {
+      "source": "a&&b==c&&d>1",
+      "tree": {
+        "op": "&&",
+        "terms": [
+          { "op": "has", "key": "a" },
+          { "op": "==", "key": "b", "value": "c" },
+          { "op": ">", "key": "d", "value": 1 }
+        ]
+      }
+    },
+    {
+      "source": "  a   &&   b  ",
+      "tree": {
+        "op": "&&",
+        "terms": [
+          { "op": "has", "key": "a" },
+          { "op": "has", "key": "b" }
+        ]
+      }
+    },
+    { "source": "", "offset": 0 },
+    { "source": "a &&", "offset": 4 },
+    { "source": "(a", "offset": 2 },
+    { "source": "a)", "offset": 1 },
+    { "source": "!", "offset": 1 },
+    { "source": "!a == b", "offset": 3 },
+    { "source": "a > many", "offset": 4 },
+    { "source": "a >= many", "offset": 5 },
+    { "source": "a <= ", "offset": 5 },
+    { "source": "a ==", "offset": 4 },
+    { "source": "a =~ kube", "offset": 5 },
+    { "source": "a =~ /kube", "offset": 5 },
+    { "source": "a =~ /(/", "offset": 5 },
+    { "source": "a =~ /x/q", "offset": 5 },
+    { "source": "a =~ /x/ii", "offset": 5 },
+    { "source": "a =~ /[/g", "offset": 5 },
+    { "source": "a == 'Pod", "offset": 5 },
+    { "source": "a in", "offset": 4 },
+    { "source": "a not in", "offset": 8 },
+    { "source": "a not b", "offset": 6 },
+    { "source": "a not", "offset": 5 },
+    { "source": "a not in 'x", "offset": 9 },
+    { "source": "a b", "offset": 2 },
+    { "source": "a == b c", "offset": 7 },
+    { "source": "a & b", "offset": 2 },
+    { "source": "a | b", "offset": 2 },
+    { "source": "a = b", "offset": 2 },
+    { "source": "a ~ b", "offset": 2 },
+    { "source": "a =~", "offset": 4 },
+    { "source": "a =~ /x/ b", "offset": 9 }
+  ],
+  "evaluate": [
+    { "source": "true", "holds": true },
+    { "source": "false", "holds": false },
+    { "source": "listFocus", "holds": true },
+    { "source": "inputFocus", "holds": false },
+    { "source": "missing", "holds": false },
+    { "source": "empty", "holds": false },
+    { "source": "!listFocus", "holds": false },
+    { "source": "!missing", "holds": true },
+    { "source": "!true", "holds": false },
+    { "source": "resource.kind == Pod", "holds": true },
+    { "source": "resource.kind == 'Pod'", "holds": true },
+    { "source": "resource.kind != Pod", "holds": false },
+    { "source": "resource.kind == Deployment", "holds": false },
+    { "source": "missing != Pod", "holds": true },
+    { "source": "selection.count == 2", "holds": true },
+    { "source": "selection.count > 1", "holds": true },
+    { "source": "selection.count < 2", "holds": false },
+    { "source": "selection.count <= 2", "holds": true },
+    { "source": "selection.count <= 1", "holds": false },
+    { "source": "selection.count >= 2", "holds": true },
+    { "source": "selection.count >= 3", "holds": false },
+    { "source": "missing > 0", "holds": false },
+    { "source": "missing >= 0", "holds": false },
+    { "source": "missing < 0", "holds": false },
+    { "source": "missing <= 0", "holds": false },
+    { "source": "zoom > 1", "holds": true },
+    { "source": "zoom < 1", "holds": false },
+    { "source": "zoom >= 1.5", "holds": true },
+    { "source": "zoom <= 1.4", "holds": false },
+    { "source": "listFocus > 0", "holds": false },
+    { "source": "listFocus == true", "holds": true },
+    { "source": "listFocus == false", "holds": false },
+    { "source": "inputFocus != true", "holds": true },
+    { "source": "listFocus == 'true'", "holds": false },
+    { "source": "selection.count == 2.0", "holds": true },
+    { "source": "zoom == 1.5", "holds": true },
+    { "source": "space.contexts == 'prod-eu,staging'", "holds": true },
+    { "source": "selection.count =~ /^2$/", "holds": true },
+    { "source": "resource.namespace =~ /^kube-/", "holds": true },
+    { "source": "resource.namespace =~ /^KUBE-/", "holds": false },
+    { "source": "resource.namespace =~ /^KUBE-/i", "holds": true },
+    { "source": "resource.namespace =~ /^KUBE-/gi", "holds": true },
+    { "source": "resource.namespace =~ /^kube-/g", "holds": true },
+    { "source": "resource.namespace =~ /^kube-/y", "holds": true },
+    { "source": "missing =~ /^undefined$/", "holds": true },
+    { "source": "context.name =~ /^prod\\/eu$/", "holds": false },
+    { "source": "context.name in space.contexts", "holds": true },
+    { "source": "resource.kind in space.contexts", "holds": false },
+    { "source": "context.name in missing", "holds": false },
+    { "source": "context.name not in space.contexts", "holds": false },
+    { "source": "resource.kind not in space.contexts", "holds": true },
+    { "source": "context.name not in missing", "holds": true },
+    { "source": "space.contexts", "holds": true },
+    { "source": "true || false && false", "holds": true },
+    { "source": "(true || false) && false", "holds": false },
+    { "source": "!inputFocus && listFocus", "holds": true },
+    { "source": "!(inputFocus || listFocus)", "holds": false },
+    {
+      "source": "listFocus&&resource.kind==Pod&&selection.count>1",
+      "holds": true
+    }
+  ]
+}
