@@ -42,7 +42,6 @@ jiff = { workspace = true, features = ["serde"] }
 json-patch.workspace = true
 k8s-openapi.workspace = true
 kube.workspace = true
-notify-debouncer-full.workspace = true
 percent-encoding.workspace = true
 rcgen.workspace = true
 regex.workspace = true

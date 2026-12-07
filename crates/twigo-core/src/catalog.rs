@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 use twigo_ipc::{CatalogFailure, ErrorCode, IpcError};
-use twigo_kube::kubeconfig::{self, Fingerprint, Sources, Watch};
+use twigo_kube::files::Watch;
+use twigo_kube::kubeconfig::{self, Fingerprint, Sources};
 use twigo_panic::Reporter;
 use twigo_policy::{Metadata, Policy, TypeLock};
 
@@ -278,7 +279,7 @@ impl Catalog {
                 }
             }
         };
-        match Watch::start(sources.clone(), publish.clone(), wrote, on_panic) {
+        match kubeconfig::watch(sources.clone(), publish.clone(), wrote, on_panic) {
             Ok(watch) => *followed = Some(watch),
             Err(error) => {
                 let unseen: Vec<_> = sources

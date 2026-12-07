@@ -19,9 +19,6 @@ use yaml_edit::YamlError;
 const LOCK_TRIES: u32 = 10;
 const LOCK_PAUSE: Duration = Duration::from_millis(50);
 
-/// The most links one path may pass, Linux's `MAXSYMLINKS`: more is a loop.
-const LINKS: usize = 40;
-
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
     #[error("{0} is held by another writer")]
@@ -68,20 +65,6 @@ pub(crate) fn replace(target: &Path, text: &str) -> Result<(), WriteError> {
     }
     twigo_policy::write_whole(options.open(target)?, text.as_bytes())?;
     Ok(())
-}
-
-/// The path the links from `path` end at, each read against the directory
-/// that holds it; `path` itself where it is no link.
-pub(crate) fn linked_end(path: &Path) -> io::Result<PathBuf> {
-    let mut end = path.to_owned();
-    for _ in 0..=LINKS {
-        if !fs::symlink_metadata(&end).is_ok_and(|found| found.is_symlink()) {
-            return Ok(end);
-        }
-        let next = fs::read_link(&end)?;
-        end = end.parent().unwrap_or(Path::new("")).join(next);
-    }
-    Err(nix::errno::Errno::ELOOP.into())
 }
 
 /// kubectl's `<file>.lock`, removed on drop.

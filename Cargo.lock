@@ -6119,7 +6119,6 @@ dependencies = [
  "json-patch 4.2.0",
  "k8s-openapi",
  "kube",
- "notify-debouncer-full",
  "percent-encoding",
  "rcgen",
  "regex",

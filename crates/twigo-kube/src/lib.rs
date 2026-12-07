@@ -5,6 +5,7 @@ pub mod credentials;
 pub mod discovery;
 mod disk;
 pub mod errors;
+pub mod files;
 pub mod kubeconfig;
 pub mod openapi;
 #[cfg(any(test, feature = "test-util"))]

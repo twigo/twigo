@@ -1,0 +1,226 @@
+use std::sync::mpsc::{self, Receiver};
+use std::time::Instant;
+
+use notify_debouncer_full::notify::event::{Flag, ModifyKind, RemoveKind};
+use notify_debouncer_full::notify::{Event, EventKind};
+
+use super::*;
+
+fn event(kind: EventKind, path: &str) -> DebouncedEvent {
+    DebouncedEvent::new(Event::new(kind).add_path(path.into()), Instant::now())
+}
+
+/// A watch of `file` that sends what each read after a change finds there,
+/// None while it does not exist.
+fn follow(file: &Path) -> (Watch, Receiver<Option<String>>) {
+    let (sender, reads) = mpsc::channel();
+    let read = file.to_owned();
+    let watch = Watch::start(
+        "test watch",
+        vec![file.to_owned()],
+        move |reading| {
+            if !reading.first {
+                sender.send(fs::read_to_string(&read).ok()).unwrap();
+            }
+            Read::Taken
+        },
+        || {},
+    )
+    .unwrap();
+    (watch, reads)
+}
+
+/// The next read that finds `text`, within 5 s.
+fn read_until(reads: &Receiver<Option<String>>, text: Option<&str>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match reads.recv_timeout(left) {
+            Ok(read) if read.as_deref() == text => return,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    panic!("no read found {text:?}");
+}
+
+#[test]
+fn a_file_goes_unseen_when_any_directory_it_needs_cannot_be_watched() {
+    let (plain, linked, fine) = (
+        PathBuf::from("/home/.kube/config"),
+        PathBuf::from("/home/.kube/linked"),
+        PathBuf::from("/etc/kube/config"),
+    );
+    let needs = |dirs: &[&str]| -> Vec<(PathBuf, PathBuf)> {
+        dirs.iter()
+            .map(|dir| (PathBuf::from(dir), PathBuf::from(dir).join("entry")))
+            .collect()
+    };
+    let files = [
+        (&plain, needs(&["/home/.kube"])),
+        (&linked, needs(&["/home/.kube", "/data/real"])),
+        (&fine, needs(&["/etc/kube"])),
+    ];
+    let failed = HashMap::from([
+        (PathBuf::from("/home/.kube"), "no space".to_owned()),
+        (PathBuf::from("/other"), "unused".to_owned()),
+    ]);
+    assert_eq!(
+        unseen(&files, &failed),
+        [
+            (plain.clone(), "no space".to_owned()),
+            (linked.clone(), "no space".to_owned()),
+        ]
+    );
+    let target = HashMap::from([(PathBuf::from("/data/real"), "denied".to_owned())]);
+    assert_eq!(
+        unseen(&files, &target),
+        [(linked.clone(), "denied".to_owned())]
+    );
+    assert!(unseen(&files, &HashMap::new()).is_empty());
+}
+
+#[test]
+fn only_changes_of_a_file_or_a_watched_directory_count() {
+    let targets = HashSet::from([PathBuf::from("/home/.kube/config")]);
+    let dirs = HashSet::from([PathBuf::from("/home/.kube")]);
+    let touched = |kind, path| touches(&[event(kind, path)], &targets, &dirs);
+    assert!(touched(
+        EventKind::Modify(ModifyKind::Any),
+        "/home/.kube/config"
+    ));
+    assert!(touched(
+        EventKind::Remove(RemoveKind::Folder),
+        "/home/.kube"
+    ));
+    assert!(!touched(
+        EventKind::Modify(ModifyKind::Any),
+        "/home/.kube/cache"
+    ));
+    let lost = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+    assert!(touches(
+        &[DebouncedEvent::new(lost, Instant::now())],
+        &targets,
+        &dirs
+    ));
+}
+
+#[test]
+fn a_text_that_is_not_whole_is_torn_until_it_reads_the_same_again() {
+    let mut settling = Settling::default();
+    assert_eq!(settling.read("{\"a\": ", false), Read::Torn);
+    assert_eq!(settling.read("{\"a\": 1", false), Read::Torn);
+    assert_eq!(settling.read("{\"a\": 1", false), Read::Taken);
+    assert_eq!(settling.read("{\"a\": 1}", true), Read::Taken);
+    assert_eq!(settling.read("{\"a\": 1", false), Read::Torn);
+}
+
+#[test]
+fn a_torn_read_is_read_again_200_ms_later_with_no_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sender, reads) = mpsc::channel();
+    let _watch = Watch::start(
+        "test watch",
+        vec![dir.path().join("settings.json")],
+        move |reading| {
+            sender.send((Instant::now(), reading.first)).unwrap();
+            if reading.first {
+                Read::Torn
+            } else {
+                Read::Taken
+            }
+        },
+        || {},
+    )
+    .unwrap();
+    let (torn, first) = reads.recv().unwrap();
+    assert!(first);
+    let (again, first) = reads.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(!first);
+    assert!(again.duration_since(torn) >= RETRY, "{:?}", again - torn);
+}
+
+#[test]
+fn a_save_by_rename_is_seen_and_a_file_beside_it_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    fs::write(&file, "{}").unwrap();
+    let (_watch, reads) = follow(&file);
+
+    let temporary = dir.path().join(".settings.json.tmp");
+    fs::write(&temporary, "{\"a\": 1}").unwrap();
+    fs::rename(&temporary, &file).unwrap();
+    read_until(&reads, Some("{\"a\": 1}"));
+    while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
+
+    fs::write(dir.path().join("state.json"), "{}").unwrap();
+    assert!(
+        reads.recv_timeout(Duration::from_secs(1)).is_err(),
+        "a file beside it"
+    );
+}
+
+#[test]
+fn a_file_deleted_and_made_again_is_seen_each_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    fs::write(&file, "{}").unwrap();
+    let (_watch, reads) = follow(&file);
+
+    fs::remove_file(&file).unwrap();
+    read_until(&reads, None);
+    fs::write(&file, "{\"a\": 2}").unwrap();
+    read_until(&reads, Some("{\"a\": 2}"));
+}
+
+#[test]
+fn a_directory_created_later_is_watched() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("io.twigo.ide").join("settings.json");
+    let (_watch, reads) = follow(&file);
+
+    fs::create_dir(dir.path().join("io.twigo.ide")).unwrap();
+    read_until(&reads, None);
+    while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
+    fs::write(&file, "{}").unwrap();
+    read_until(&reads, Some("{}"));
+}
+
+#[test]
+fn a_watched_directory_deleted_and_made_again_is_watched_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("io.twigo.ide");
+    fs::create_dir(&config).unwrap();
+    let file = config.join("settings.json");
+    fs::write(&file, "{}").unwrap();
+    let (_watch, reads) = follow(&file);
+
+    fs::remove_dir_all(&config).unwrap();
+    read_until(&reads, None);
+
+    fs::create_dir(&config).unwrap();
+    while reads.recv_timeout(Duration::from_secs(1)).is_ok() {}
+    fs::write(&file, "{\"a\": 3}").unwrap();
+    read_until(&reads, Some("{\"a\": 3}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_dotfiles_directory_is_followed_to_its_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let dotfiles = dir.path().join("dotfiles");
+    let config = dir.path().join("io.twigo.ide");
+    fs::create_dir(&dotfiles).unwrap();
+    fs::create_dir(&config).unwrap();
+    let target = dotfiles.join("settings.json");
+    fs::write(&target, "{}").unwrap();
+    let link = config.join("settings.json");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let (_watch, reads) = follow(&link);
+
+    fs::write(&target, "{\"a\": 4}").unwrap();
+    read_until(&reads, Some("{\"a\": 4}"));
+    let temporary = dotfiles.join(".settings.json.tmp");
+    fs::write(&temporary, "{\"a\": 5}").unwrap();
+    fs::rename(&temporary, &target).unwrap();
+    read_until(&reads, Some("{\"a\": 5}"));
+}

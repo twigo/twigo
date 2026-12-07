@@ -25,7 +25,7 @@ use crate::credentials::{Exec, ExecError, OidcEntry, OidcError, token_or_basic};
 pub use entries::{Appended, Names, Outcome, Written, append};
 pub use fingerprint::Fingerprint;
 pub use reach::Reach;
-pub use watch::Watch;
+pub use watch::watch;
 pub use write::WriteError;
 
 /// The name of the kubeconfig extension Twigo reads and never writes.

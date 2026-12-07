@@ -13,7 +13,8 @@ use std::sync::Arc;
 use kube::config::{Kubeconfig, KubeconfigError};
 use yaml_edit::{Mapping, Sequence, YamlFile, yaml_eq};
 
-use super::write::{Lock, WriteError, linked_end, replace};
+use super::write::{Lock, WriteError, replace};
+use crate::files::linked_end;
 
 /// What a file that does not exist, or holds nothing, starts as.
 const EMPTY: &str = "apiVersion: v1\nkind: Config\nclusters: []\nusers: []\ncontexts: []\n";
