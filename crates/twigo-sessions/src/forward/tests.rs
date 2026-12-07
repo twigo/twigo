@@ -1378,10 +1378,11 @@ async fn a_404_for_the_pod_that_is_the_target_fails_a_forward_as_gone_and_a_403_
     forward.pods.refuse("web-1", 404);
     let mut client = forward.client();
     let status = forward.state("the forward fails", is_failed).await;
-    assert!(
-        matches!(&status.state, ForwardState::Failed { error } if error.code == ErrorCode::ServerNotFound),
-        "{:?}",
-        status.state
+    assert_eq!(
+        status.state,
+        ForwardState::Failed {
+            error: IpcError::new(ErrorCode::TargetGone, "Pod web-1 is gone")
+        }
     );
     let mut left = Vec::new();
     within("its connection closes", client.read_to_end(&mut left))
@@ -3473,8 +3474,8 @@ async fn a_failed_forward_takes_no_state_from_a_connection_that_reported_as_it_f
     let status = forward.status.borrow().clone();
     assert_eq!(status.state, ForwardState::Failed { error: refusal });
     assert_eq!(
-        said(&status),
-        Some("the upgrade to web-1 was refused with 404"),
+        status.failure,
+        Some(IpcError::new(ErrorCode::TargetGone, "Pod web-1 is gone")),
         "the failure follows its own rule"
     );
 }

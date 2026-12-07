@@ -228,9 +228,7 @@ test("a row's tooltip carries its kind, its ports, its state with the reason, an
   const failed = await tooltip(row(2));
   expect(failed).toContain("Deployment payments-legacy");
   expect(failed).toContain("http 8080 → localhost:8082");
-  expect(failed).toContain(
-    'Failed · deployments.apps "payments-legacy" not found',
-  );
+  expect(failed).toContain("Failed · Deployment payments-legacy is gone");
   expect(failed).not.toContain("Pod ");
 
   resumed(core);

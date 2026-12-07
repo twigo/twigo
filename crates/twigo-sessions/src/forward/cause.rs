@@ -1,7 +1,6 @@
 //! Why a forward fails and what starts it again.
 
 use twigo_ipc::{ErrorCode, IpcError};
-use twigo_kube::errors::{Class, classify, request};
 
 /// An error that fails a forward. Only a watch of the target itself that
 /// finds it missing and a 404 on the upgrade to a pod that is the target say
@@ -31,21 +30,13 @@ pub(super) enum Lift {
 }
 
 impl Cause {
-    /// A watch of the target itself lists nothing.
+    /// A watch of the target itself lists nothing, or the upgrade to the
+    /// pod that is the target answered 404.
     pub(super) fn gone(label: &str, name: &str) -> Self {
         Self {
             error: IpcError::new(ErrorCode::TargetGone, format!("{label} {name} is gone")),
             lift: Lift::Connection,
         }
-    }
-
-    /// The upgrade to the pod answered 404: a pod that is the target is
-    /// gone, and one behind a Service or a workload is avoided in its words.
-    pub(super) fn upgrade(error: &kube::Error) -> Option<Self> {
-        (classify(error) == Class::NotFound).then(|| Self {
-            error: request(error),
-            lift: Lift::Connection,
-        })
     }
 
     pub(super) fn credential(error: IpcError) -> Self {

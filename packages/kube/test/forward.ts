@@ -83,8 +83,8 @@ export function restored(): Forward[] {
       state: {
         state: "failed",
         error: new IpcError(
-          "server.not-found",
-          'deployments.apps "payments-legacy" not found',
+          "target.gone",
+          "Deployment payments-legacy is gone",
         ),
       },
     }),

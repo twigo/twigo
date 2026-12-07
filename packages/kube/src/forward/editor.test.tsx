@@ -352,7 +352,7 @@ test("restored, stopped and failed forwards of an earlier run say so, each in it
   expect(pod()).toBe("None while stopped");
 
   await tab(3);
-  screen.getByText('deployments.apps "payments-legacy" not found');
+  screen.getByText("Deployment payments-legacy is gone");
   expect(pod()).toBe("None");
 });
 
