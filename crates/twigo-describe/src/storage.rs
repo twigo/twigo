@@ -20,6 +20,7 @@ fn pods_need(claim: &Value) -> Need {
         resource: PODS.resource(),
         namespace: text(&claim["metadata"]["namespace"]),
         field_selector: None,
+        label_selector: None,
     }
 }
 

@@ -94,6 +94,7 @@ export type {
   Fact,
   FactId,
   Hidden,
+  History,
   LogVerbosity,
   Report,
   ServerStatus,
@@ -147,13 +148,17 @@ export type {
   Printed,
   ComparedPart,
   ComparedRevisions,
+  ComparedTemplates,
   HelmPart,
   ReleaseBatch,
   ReleaseManifest,
   ReleaseRef,
   Related,
   RelatedObject,
+  Revision,
   RevisionLine,
+  RollbackPreviewed,
+  RollbackRequest,
   ValueStep,
   Section,
   Span,
@@ -188,6 +193,7 @@ export type {
   TerminalSession,
   ValueCount,
   ViewState,
+  WorkloadRef,
 } from "./generated";
 export { HELM_RELEASES, isHelmList } from "./helm";
 export {

@@ -385,11 +385,11 @@ impl Run {
             asks: Asks::Scale(from),
             said: Vec::new(),
             what: what.clone(),
-            past: "scaled",
+            past: "scaled it",
             question: format!("Scale {what}{place} back to {from} on {context}?"),
             doing: format!("Scaling {what} back to {from}"),
             done: format!("Scaled {what} back to {from}"),
-            kubectl,
+            kubectl: Some(kubectl),
         };
         Ok(Finished::Undoable {
             text: done,

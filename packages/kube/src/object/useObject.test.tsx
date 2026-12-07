@@ -29,6 +29,7 @@ const PARTS = {
   events: false,
   related: false,
   usage: false,
+  history: false,
 };
 
 function document(name: string): Overview {

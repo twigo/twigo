@@ -54,10 +54,11 @@ use twigo_cache::view::Spec;
 use twigo_env::{Environment, ShellEnv, Status};
 use twigo_ipc::{
     AccessQuery, AgentEvent, AnswerApproval, ApplyPreviewed, ApplyRequest, ApprovalEvent,
-    ClusterVersion, CompareRevisions, ComparedRevisions, ErrorCode, Execute, FirstRows, IpcError,
-    ListBatch, ListQuery, ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease,
-    OperationEvent, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, SchemaQuery,
-    ShellContainers, ShellPod, SubscriptionId, ViewState,
+    ClusterVersion, CompareRevisions, CompareWorkloadRevisions, ComparedRevisions,
+    ComparedTemplates, ErrorCode, Execute, FirstRows, History, IpcError, ListBatch, ListQuery,
+    ListedRows, LogBatch, ObjectBatch, OpenLogs, OpenObject, OpenRelease, OperationEvent, Plan,
+    PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, RollbackPreviewed, RollbackRequest,
+    SchemaQuery, ShellContainers, ShellPod, SubscriptionId, ViewState, WorkloadRef,
 };
 use twigo_keyboard::LayoutWatch;
 use twigo_kinds::Resource;
@@ -544,6 +545,9 @@ impl Core {
             PlanRequest::Apply { space, preview } => {
                 actions::apply(&mut cx, space, preview).await?
             }
+            PlanRequest::Rollback { space, preview } => {
+                actions::rollback::plan(&mut cx, space, preview).await?
+            }
             PlanRequest::Shell { target, kind } => {
                 actions::shell(self, &mut cx, target, kind).await?
             }
@@ -588,6 +592,30 @@ impl Core {
         request: ApplyRequest,
     ) -> Result<ApplyPreviewed, IpcError> {
         actions::preview(self, window, request).await
+    }
+
+    /// Dry-runs the rollback of a workload to one of its revisions, keeping
+    /// what it prepared for this page; it writes nothing.
+    pub async fn rollback_preview(
+        &self,
+        window: &Window,
+        request: RollbackRequest,
+    ) -> Result<RollbackPreviewed, IpcError> {
+        actions::rollback::preview(self, window, request).await
+    }
+
+    /// A workload's revisions, read once, newest first.
+    pub async fn revisions_get(&self, request: WorkloadRef) -> Result<History, IpcError> {
+        actions::rollback::revisions(self, request).await
+    }
+
+    /// Two revisions of a workload, their pod templates as a rollback would
+    /// write them.
+    pub async fn revisions_compare(
+        &self,
+        request: CompareWorkloadRevisions,
+    ) -> Result<ComparedTemplates, IpcError> {
+        actions::rollback::compare(self, request).await
     }
 
     /// Whether the person may do each check in a space's context, a check

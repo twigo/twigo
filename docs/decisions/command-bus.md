@@ -15,6 +15,8 @@ Decided 2026-11-07 with the command bus (ARCHITECTURE 5.1, 6.4).
 - The kubectl command a dialog shows does what the action does: `crates/twigo-core/tests/live/bus/` runs each on kind.
 - A plan lists the exact objects it acts on and those that follow by reading them, and sends no write before the confirmation (decided 2026-11-08).
 - Scale, cordon and suspend end with what reverts them: for 30 s the space's last action can be put back, from its toast or ⌘Z, refused once anyone else changed the object (decided 2026-11-08).
+  So does a rollback to a revision: its undo rolls back to the revision the workload ran at the preview, by that revision's object, and is refused where that revision is gone (decided 2026-12-07).
+  That undo runs as the rollback does, at once in `read-write`, only while it leaves a Deployment the annotations the rollback's preview read; where it brings back, removes or changes one it names the keys and asks as a lasting change does (decided 2026-12-07).
 - The friction table and `covers` are held by `crates/twigo-policy/tests/cases/friction-cases.json` (decided 2026-11-28).
   A rule the webview copies from Rust is held by a case file that both run, and nothing is copied without one ([ARCHITECTURE 2.3](../ARCHITECTURE.md#23-frontend-packages)).
 - An action's writes add their rows to the gate's table ([decision](policy-gate.md)).
@@ -32,3 +34,5 @@ Reading the objects and what the garbage collector takes with them shows the sam
 
 An undo cannot hold to the resourceVersion its own write left: status moves it within a second (a scale's went 873 to 888 on kind 1.37, 2026-11-08).
 The generation moves only when someone changes the spec, so the undo holds to that, or for a node, which has none, to the field it set, and its write carries the resourceVersion it checked.
+A rollback's undo writes what kubectl's `--to-revision` writes, so a Deployment takes the annotations of the revision's ReplicaSet, which its controller copied from the Deployment and never takes one off: an annotation removed from the Deployment before the rollback comes back with the undo, a change no diff showed, so the undo asks then (kind 1.37, 2026-12-07).
+A rollback's undo holds to the generation the rollback's write answered: the Deployment controller then writes the revision's number to the Deployment through `/status`, which leaves the generation as it was (kind 1.37, 2026-12-07).

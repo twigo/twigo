@@ -574,6 +574,26 @@ async fn a_preview_the_policy_refuses_leaves_one_line_and_stays_for_its_window()
 }
 
 #[tokio::test]
+async fn a_preview_is_taken_only_by_the_plan_of_its_command() {
+    let kit = Kit::new();
+    let window = kit.page();
+    let object = previewed("m");
+    let started = kit.bus.start_preview(&window, &object);
+    let preview = kit
+        .bus
+        .keep_preview(&window, preview_of(&object, started), Prepared::of(&object))
+        .unwrap();
+
+    let other = kit.bus.plan(&window).take_rollback(preview).err();
+    assert_eq!(
+        other.map(|error| error.code),
+        Some(ErrorCode::BusNotWaiting)
+    );
+    assert!(kit.audit().is_empty());
+    assert!(kit.bus.plan(&window).take_preview(preview).is_ok());
+}
+
+#[tokio::test]
 async fn a_reload_drops_the_window_s_plans_and_stops_its_runs() {
     let kit = Kit::new();
     let window = kit.page();
@@ -1559,7 +1579,7 @@ fn revert() -> Revert {
         question: String::new(),
         doing: String::new(),
         done: String::new(),
-        kubectl: String::new(),
+        kubectl: None,
     }
 }
 

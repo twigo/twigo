@@ -29,7 +29,7 @@ use twigo_policy::{
 };
 
 use crate::actions::undo::{Revert, Undos};
-use crate::actions::{self, Prepared};
+use crate::actions::{self, Prepared, rollback};
 use crate::agents::Agents;
 use crate::{Window, errors, grants};
 
@@ -50,6 +50,56 @@ pub(crate) struct Previewed {
     pub kind: String,
     pub namespace: Option<String>,
     pub name: String,
+}
+
+/// What a preview prepared for the plan that takes it.
+pub(crate) enum Kept {
+    Apply(Prepared),
+    Rollback(rollback::Prepared),
+}
+
+impl Kept {
+    pub(crate) fn context(&self) -> &str {
+        match self {
+            Kept::Apply(prepared) => &prepared.context,
+            Kept::Rollback(prepared) => &prepared.context,
+        }
+    }
+
+    pub(crate) fn writes(&self) -> &[Attributes] {
+        match self {
+            Kept::Apply(prepared) => &prepared.writes,
+            Kept::Rollback(prepared) => &prepared.writes,
+        }
+    }
+
+    /// That of the clients the preview read with, which its plan runs on.
+    pub(crate) fn connection(&self) -> Option<Connection> {
+        match self {
+            Kept::Apply(prepared) => prepared.connection,
+            Kept::Rollback(prepared) => prepared.connection,
+        }
+    }
+
+    /// As the audit log names the command that sends it, and its object.
+    pub(crate) fn audited(&self) -> (&'static str, String) {
+        match self {
+            Kept::Apply(prepared) => prepared.audited(),
+            Kept::Rollback(prepared) => prepared.audited(),
+        }
+    }
+}
+
+impl From<Prepared> for Kept {
+    fn from(prepared: Prepared) -> Self {
+        Kept::Apply(prepared)
+    }
+}
+
+impl From<rollback::Prepared> for Kept {
+    fn from(prepared: rollback::Prepared) -> Self {
+        Kept::Rollback(prepared)
+    }
 }
 
 /// What a command will do, as its action planned it.
@@ -318,7 +368,7 @@ pub(crate) struct Plans {
     entries: HashMap<PlanId, Entry>,
     /// What each preview prepared, with the preview it came from, until a
     /// plan takes it or a newer preview of the same object starts.
-    previews: HashMap<PreviewId, (Prepared, FromPreview)>,
+    previews: HashMap<PreviewId, (Kept, FromPreview)>,
     /// The newest preview started of each object, so an older one that
     /// finishes later keeps nothing.
     started: HashMap<Previewed, u64>,
@@ -487,7 +537,7 @@ impl Bus {
         &self,
         window: &Window,
         from: FromPreview,
-        prepared: Prepared,
+        prepared: impl Into<Kept>,
     ) -> Result<PreviewId, IpcError> {
         let id = PreviewId(self.next_preview.fetch_add(1, Ordering::Relaxed) + 1);
         let mut page = window.page();
@@ -504,7 +554,7 @@ impl Bus {
                 "a newer preview of this object replaced this one",
             ));
         }
-        plans.previews.insert(id, (prepared, from));
+        plans.previews.insert(id, (prepared.into(), from));
         Ok(id)
     }
 
@@ -515,14 +565,14 @@ impl Bus {
         &self,
         window: &Window,
         id: PreviewId,
-        allowed: impl FnOnce(&Prepared) -> Result<(), IpcError>,
-    ) -> Result<(Prepared, FromPreview), IpcError> {
+        allowed: impl FnOnce(&Kept) -> Result<(), IpcError>,
+    ) -> Result<(Kept, FromPreview), IpcError> {
         let mut page = window.page();
         let previews = &mut page.plans.previews;
         let Some((prepared, _)) = previews.get(&id) else {
             return Err(IpcError::new(
                 ErrorCode::BusNotWaiting,
-                format!("no preview {} waits to apply", id.0),
+                format!("no preview {} waits for its plan", id.0),
             ));
         };
         allowed(prepared)?;

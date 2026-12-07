@@ -11,6 +11,8 @@ mod grant;
 mod protection;
 mod restart;
 mod reveal;
+pub(crate) mod rollback;
+mod rollout;
 mod scale;
 mod shell;
 mod start_over;
@@ -19,8 +21,8 @@ mod trigger;
 pub(crate) mod undo;
 
 pub(crate) use apply::{
-    Failed, Live, Prepared, Preview, Previewing, apply, dry_run_edit, dry_run_probe, preview, send,
-    sides, unsure_server,
+    Failed, Live, Prepared, Preview, Previewing, apply, dry_run_edit, dry_run_probe, preview,
+    previewing, send, sides, unsure_server,
 };
 pub(crate) use cordon::cordon;
 pub(crate) use delete::delete;

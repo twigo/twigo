@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   isRefused,
+  type History,
   type ObjectRef,
   type ObjectSnapshot,
   type Related,
@@ -14,14 +15,14 @@ import { Manifest } from "../edit/Manifest";
 import { Events, Overview, type OverviewProps } from "./Overview";
 import type { PageStates } from "./pageStates";
 import { keepPlace } from "./place";
-import { OBJECT_TABS, type ObjectTab } from "./tabs";
+import { tabTitle, type ObjectTab } from "./tabs";
 
 /** The one label column of an object's page, which every property list in it reads. */
 export const LABEL_COLUMN = "[--label-column:112px]";
 
 /**
- * One view of an object (ARCHITECTURE 4.3): its Overview, YAML, events or
- * related objects, or why that view cannot show; the editor and the
+ * One view of an object (ARCHITECTURE 4.3): its Overview, YAML, events,
+ * related objects or revisions, or why that view cannot show; the editor and the
  * details both draw an object through it.
  */
 export function ObjectContent({
@@ -37,6 +38,7 @@ export function ObjectContent({
   reveal,
   yaml,
   kept,
+  history,
   onOpen,
   onLogs,
   onEvents,
@@ -63,6 +65,8 @@ export function ObjectContent({
    * or cannot be read: the edit stays reachable, with why in its bar.
    */
   kept?: (problem: ObjectProblem) => ReactNode;
+  /** The History view of a workload, which draws its revisions. */
+  history?: (history: History) => ReactNode;
   onOpen: (target: ObjectRef) => void;
   onLogs?: OverviewProps["onLogs"];
   onEvents: OverviewProps["onEvents"];
@@ -89,12 +93,14 @@ export function ObjectContent({
     <div
       ref={scroller}
       role="tabpanel"
-      aria-label={OBJECT_TABS.find(({ id }) => id === tab)?.title}
+      aria-label={tabTitle(tab)}
       tabIndex={-1}
       className={cn(
         "h-full bg-editor outline-none",
         LABEL_COLUMN,
-        tab === "yaml" ? "overflow-hidden" : "overflow-auto",
+        tab === "yaml" || tab === "history"
+          ? "overflow-hidden"
+          : "overflow-auto",
         (tab === "events" || tab === "related") && "p-3 text-body",
       )}
     >
@@ -144,6 +150,15 @@ export function ObjectContent({
           onReopen={onReopen}
         >
           {snapshot.events && <Events list={snapshot.events} />}
+        </Shown>
+      )}
+      {tab === "history" && (
+        <Shown
+          snapshot={snapshot}
+          has={snapshot.history !== undefined}
+          onReopen={onReopen}
+        >
+          {snapshot.history && history?.(snapshot.history)}
         </Shown>
       )}
       {tab === "related" && (

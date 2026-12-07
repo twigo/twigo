@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace};
 use kube::Api;
@@ -21,18 +21,11 @@ use twigo_ipc::{
     NewTerminal, OpenShell, ProxyWhy, ShellAck, ShellEnd, ShellEvent, ShellInput, ShellMessage,
     TerminalKind, TerminalSession,
 };
+use twigo_kube::testing::unique;
 
 const WAIT: Duration = Duration::from_secs(60);
 const ARN: &str = "arn:aws:eks:eu-west-1:111122223333:cluster/twigo-live";
 const LATER: &str = "arn:aws:eks:eu-west-1:111122223333:cluster/twigo-later";
-
-fn unique() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .subsec_nanos();
-    format!("{nanos}")
-}
 
 struct Live {
     dir: tempfile::TempDir,

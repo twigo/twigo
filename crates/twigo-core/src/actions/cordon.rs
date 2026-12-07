@@ -50,7 +50,7 @@ struct Words {
     verb: &'static str,
     doing: &'static str,
     done: &'static str,
-    /// As `changed since you … it` reads.
+    /// As `changed since you …` reads.
     past: &'static str,
 }
 
@@ -60,14 +60,14 @@ fn words(unschedulable: bool) -> Words {
             verb: "cordon",
             doing: "Cordoning",
             done: "Cordoned",
-            past: "cordoned",
+            past: "cordoned it",
         }
     } else {
         Words {
             verb: "uncordon",
             doing: "Uncordoning",
             done: "Uncordoned",
-            past: "uncordoned",
+            past: "uncordoned it",
         }
     }
 }
@@ -196,7 +196,7 @@ async fn send(
         ),
         doing: format!("{} node {name}", back.doing),
         done: format!("{} node {name}", back.done),
-        kubectl,
+        kubectl: Some(kubectl),
         target,
     };
     Ok(Finished::Undoable {

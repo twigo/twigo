@@ -11,7 +11,6 @@ import { withScreenSize } from "@twigo/ui/testing";
 import { serving } from "../../test/cluster";
 import { openList } from "../../test/fake";
 import { settle } from "../../test/workbench";
-import { OBJECT_TABS } from "./tabs";
 
 vi.mock("../edit/YamlEditor", () => ({ default: () => <div /> }));
 
@@ -42,7 +41,7 @@ test("the details and an editor show the same views, in a row above the object's
   const inspector = within(
     screen.getByRole("complementary", { name: "Pod details" }),
   ).getByRole("tablist", VIEWS);
-  expect(titles(inspector)).toEqual(OBJECT_TABS.map(({ title }) => title));
+  expect(titles(inspector)).toEqual(["Overview", "YAML", "Events", "Related"]);
 
   fireEvent.click(screen.getByRole("button", { name: "Open in an editor" }));
   await settle();

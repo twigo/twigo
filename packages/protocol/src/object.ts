@@ -2,6 +2,7 @@ import type { Backend } from "./backend";
 import type { Frames } from "./frames";
 import type {
   EventList,
+  History,
   ObjectBatch,
   ObjectParts,
   ObjectQuery,
@@ -21,6 +22,8 @@ export interface ObjectSnapshot {
   readonly manifest: string | undefined;
   readonly events: EventList | undefined;
   readonly related: Related | undefined;
+  /** A Deployment's, a StatefulSet's or a DaemonSet's revisions, newest first, while the history part is shown. */
+  readonly history: History | undefined;
   /**
    * What a pod or a node uses, while the usage part is shown and the context
    * serves the Metrics API, with no figure while it `waits` for its first
@@ -36,6 +39,7 @@ export const INITIAL_OBJECT: ObjectSnapshot = {
   manifest: undefined,
   events: undefined,
   related: undefined,
+  history: undefined,
   usage: undefined,
 };
 
@@ -96,6 +100,7 @@ export class ObjectView extends Stream<ObjectBatch, ObjectSnapshot> {
         : undefined,
       events: batch.events ?? previous.events,
       related: batch.related ?? previous.related,
+      history: batch.history ?? previous.history,
       usage: usageAfter(batch, previous.usage),
     };
   }
@@ -116,6 +121,7 @@ function sameParts(a: ObjectParts, b: ObjectParts): boolean {
     a.manifest === b.manifest &&
     a.events === b.events &&
     a.related === b.related &&
-    a.usage === b.usage
+    a.usage === b.usage &&
+    a.history === b.history
   );
 }

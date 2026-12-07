@@ -154,6 +154,21 @@ export function tabPaths(
           `r${String(input.from)} ↔ r${String(input.to)}`,
         );
       }
+      if (input.kind === "rollback" || input.kind === "revisions") {
+        const workload = parseObjectUri(input.editor);
+        return (
+          workload &&
+          objectPath(
+            workload.space,
+            workload.gvr,
+            workload.namespace,
+            workload.name,
+            input.kind === "rollback"
+              ? input.revision
+              : `${input.from} ↔ ${input.to}`,
+          )
+        );
+      }
       if (input.kind !== "objects") return side(input.editor);
       const [left, right] = [side(input.left), side(input.right)];
       return left && right ? `${left} ↔ ${right}` : undefined;

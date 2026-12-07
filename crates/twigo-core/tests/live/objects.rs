@@ -9,7 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use k8s_openapi::api::authentication::v1::TokenRequest;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, ServiceAccount};
@@ -23,9 +23,10 @@ use twigo_core::testing::TestCore;
 use twigo_core::{Core, Started, Window};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
-    Ack, Block, EventList, Gvr, ObjectBatch, ObjectParts, ObjectQuery, OpenObject, Related,
-    SetParts, SubscriptionId, Value, ViewState,
+    Ack, Block, ErrorCode, EventList, Gvr, History, ObjectBatch, ObjectParts, ObjectQuery,
+    OpenObject, Related, ResourceRef, SetParts, SubscriptionId, Value, ViewState, WorkloadRef,
 };
+use twigo_kube::testing::unique;
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -56,11 +57,7 @@ impl Cluster {
     }
 
     async fn namespace(&self, prefix: &str) -> String {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .subsec_nanos();
-        let namespace = format!("core-objects-{prefix}-{nanos}");
+        let namespace = format!("core-objects-{prefix}-{}", unique());
         Api::<Namespace>::all(self.admin.clone())
             .create(
                 &PostParams::default(),
@@ -98,6 +95,17 @@ impl Cluster {
     /// get, list and watch the core `resources` there and nothing else; and
     /// its context.
     async fn reader(&self, namespace: &str, dir: &Path, resources: &[&str]) -> (PathBuf, String) {
+        self.reader_of(namespace, dir, "", resources).await
+    }
+
+    /// [`Cluster::reader`] of `resources` in `group`.
+    async fn reader_of(
+        &self,
+        namespace: &str,
+        dir: &Path,
+        group: &str,
+        resources: &[&str],
+    ) -> (PathBuf, String) {
         let accounts = Api::<ServiceAccount>::namespaced(self.admin.clone(), namespace);
         accounts
             .create(
@@ -108,7 +116,7 @@ impl Cluster {
             .unwrap();
         let role: Role = serde_json::from_value(json!({
             "metadata": { "name": "pods" },
-            "rules": [{ "apiGroups": [""], "resources": resources, "verbs": ["get", "list", "watch"] }],
+            "rules": [{ "apiGroups": [group], "resources": resources, "verbs": ["get", "list", "watch"] }],
         }))
         .unwrap();
         Api::<Role>::namespaced(self.admin.clone(), namespace)
@@ -194,11 +202,25 @@ impl Opened {
         name: &str,
         parts: ObjectParts,
     ) -> Self {
+        Self::open_in(core, window, space, "", resource, namespace, name, parts).await
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "a test's helper names each part")]
+    async fn open_in(
+        core: &Core,
+        window: &Arc<Window>,
+        space: String,
+        group: &str,
+        resource: &str,
+        namespace: &str,
+        name: &str,
+        parts: ObjectParts,
+    ) -> Self {
         let (sender, batches) = mpsc::unbounded_channel();
         let object = ObjectQuery {
             space,
             gvr: Gvr {
-                group: String::new(),
+                group: group.to_owned(),
                 version: "v1".to_owned(),
                 resource: resource.to_owned(),
             },
@@ -231,6 +253,16 @@ impl Opened {
         };
         self.window.object_ack(ack).unwrap();
         batch
+    }
+
+    fn ack_arrived(&mut self) {
+        while let Ok(batch) = self.batches.try_recv() {
+            let ack = Ack {
+                id: self.id,
+                seq: batch.seq,
+            };
+            self.window.object_ack(ack).unwrap();
+        }
     }
 
     /// Batches until one passes `wanted`, within 30 s.
@@ -306,6 +338,7 @@ const OVERVIEW: ObjectParts = ObjectParts {
     events: false,
     related: false,
     usage: false,
+    history: false,
 };
 
 #[tokio::test]
@@ -704,6 +737,275 @@ async fn a_need_that_may_not_be_read_says_why() {
         .await;
     let refused = cell(&batch, "core.ports", 0, "Endpoints").unwrap();
     assert!(refused.contains("endpointslices"), "{refused}");
+    window.object_close(opened.id).unwrap();
+    cluster.delete(&namespace).await;
+}
+
+const HISTORY: ObjectParts = ObjectParts {
+    overview: false,
+    manifest: false,
+    events: false,
+    related: false,
+    usage: false,
+    history: true,
+};
+
+/// A workload of `resource` named `name`, whose image is `fake` and, once
+/// that revision is made, `fake:2`, so it has two revisions.
+async fn workload(cluster: &Cluster, namespace: &str, kind: &str, resource: &str) -> String {
+    let name = resource.trim_end_matches('s').to_owned();
+    let workloads: Api<DynamicObject> = Api::namespaced_with(
+        cluster.admin.clone(),
+        namespace,
+        &ApiResource {
+            group: "apps".to_owned(),
+            version: "v1".to_owned(),
+            api_version: "apps/v1".to_owned(),
+            kind: kind.to_owned(),
+            plural: resource.to_owned(),
+        },
+    );
+    let mut spec = json!({
+        "selector": { "matchLabels": { "app": name } },
+        "template": {
+            "metadata": { "labels": { "app": name } },
+            "spec": {
+                "nodeSelector": { "twigo.io/no-such-node": "anywhere" },
+                "containers": [{ "name": "app", "image": "fake" }],
+            },
+        },
+    });
+    if kind == "StatefulSet" {
+        spec["serviceName"] = json!(name);
+    }
+    let object = json!({
+        "apiVersion": "apps/v1",
+        "kind": kind,
+        "metadata": { "name": name },
+        "spec": spec,
+    });
+    let uid = workloads
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(object).unwrap(),
+        )
+        .await
+        .unwrap()
+        .metadata
+        .uid
+        .unwrap();
+    let (revision_kind, revision_resource) = if kind == "Deployment" {
+        ("ReplicaSet", "replicasets")
+    } else {
+        ("ControllerRevision", "controllerrevisions")
+    };
+    let revisions: Api<DynamicObject> = Api::namespaced_with(
+        cluster.admin.clone(),
+        namespace,
+        &ApiResource {
+            group: "apps".to_owned(),
+            version: "v1".to_owned(),
+            api_version: "apps/v1".to_owned(),
+            kind: revision_kind.to_owned(),
+            plural: revision_resource.to_owned(),
+        },
+    );
+    let first = tokio::time::timeout(WAIT, async {
+        loop {
+            let listed = revisions.list(&Default::default()).await.unwrap().items;
+            let controlled = listed.iter().any(|revision| {
+                revision
+                    .metadata
+                    .owner_references
+                    .iter()
+                    .flatten()
+                    .any(|owner| owner.uid == uid && owner.controller == Some(true))
+            });
+            if controlled {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await;
+    assert!(first.is_ok(), "the {kind}'s first revision within 30 s");
+    let image = json!({ "spec": { "template": { "spec": {
+        "containers": [{ "name": "app", "image": "fake:2" }],
+    } } } });
+    workloads
+        .patch(&name, &PatchParams::default(), &Patch::Strategic(image))
+        .await
+        .unwrap();
+    name
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_workload_s_history_is_followed_while_it_is_shown_and_read_once_alike() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("history").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, window, space) = core(dir.path(), &cluster.path, &cluster.context);
+    for (kind, resource, revisions) in [
+        ("Deployment", "deployments", "replicasets"),
+        ("StatefulSet", "statefulsets", "controllerrevisions"),
+        ("DaemonSet", "daemonsets", "controllerrevisions"),
+    ] {
+        let name = workload(&cluster, &namespace, kind, resource).await;
+        let mut opened = Opened::open_in(
+            &core,
+            &window,
+            space.clone(),
+            "apps",
+            resource,
+            &namespace,
+            &name,
+            HISTORY,
+        )
+        .await;
+        let read = |history: &History| {
+            history
+                .revisions
+                .iter()
+                .map(|revision| (revision.number, revision.images.clone(), revision.current))
+                .collect::<Vec<_>>()
+        };
+        let both = vec![
+            (2, vec!["fake:2".to_owned()], true),
+            (1, vec!["fake".to_owned()], false),
+        ];
+        let batch = opened
+            .until(|batch| {
+                batch
+                    .history
+                    .as_ref()
+                    .is_some_and(|history| read(history) == both)
+            })
+            .await;
+        assert_eq!(batch.history.unwrap().problem, None);
+        assert_eq!(core.hub().subscribers(revisions), 1, "{kind}");
+        let once = core
+            .revisions_get(WorkloadRef {
+                space: space.clone(),
+                target: ResourceRef {
+                    gvr: Gvr {
+                        group: "apps".to_owned(),
+                        version: "v1".to_owned(),
+                        resource: resource.to_owned(),
+                    },
+                    namespaced: true,
+                    namespace: Some(namespace.clone()),
+                    name: name.clone(),
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(read(&once), both, "{kind}");
+
+        window
+            .object_set_parts(SetParts {
+                id: opened.id,
+                parts: ObjectParts::default(),
+            })
+            .unwrap();
+        let released = tokio::time::timeout(WAIT, async {
+            while core.hub().subscribers(revisions) > 0 {
+                opened.ack_arrived();
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        assert!(
+            released.is_ok(),
+            "the {kind}'s revisions are let go once hidden"
+        );
+        window.object_close(opened.id).unwrap();
+    }
+
+    let both = ObjectParts {
+        overview: true,
+        ..HISTORY
+    };
+    let mut opened = Opened::open_in(
+        &core,
+        &window,
+        space,
+        "apps",
+        "deployments",
+        &namespace,
+        "deployment",
+        both,
+    )
+    .await;
+    opened
+        .until(|batch| batch.history.is_some() && batch.overview.is_some())
+        .await;
+    assert_eq!(core.hub().subscribers("replicasets"), 2);
+    assert_eq!(
+        core.hub().upstreams("replicasets"),
+        1,
+        "the Overview and the History follow one list"
+    );
+    window.object_close(opened.id).unwrap();
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_history_that_may_not_be_listed_says_why() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("history-refused").await;
+    let name = workload(&cluster, &namespace, "StatefulSet", "statefulsets").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (kubeconfig, context) = cluster
+        .reader_of(&namespace, dir.path(), "apps", &["statefulsets"])
+        .await;
+    let (core, window, space) = core(dir.path(), &kubeconfig, &context);
+    let mut opened = Opened::open_in(
+        &core,
+        &window,
+        space.clone(),
+        "apps",
+        "statefulsets",
+        &namespace,
+        &name,
+        HISTORY,
+    )
+    .await;
+    let batch = opened
+        .until(|batch| {
+            batch
+                .history
+                .as_ref()
+                .is_some_and(|history| history.problem.is_some())
+        })
+        .await;
+    let history = batch.history.unwrap();
+    assert!(history.revisions.is_empty());
+    assert_eq!(
+        history.problem.map(|problem| problem.code),
+        Some(ErrorCode::ServerForbidden)
+    );
+    let once = core
+        .revisions_get(WorkloadRef {
+            space,
+            target: ResourceRef {
+                gvr: Gvr {
+                    group: "apps".to_owned(),
+                    version: "v1".to_owned(),
+                    resource: "statefulsets".to_owned(),
+                },
+                namespaced: true,
+                namespace: Some(namespace.clone()),
+                name,
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        once.problem.map(|problem| problem.code),
+        Some(ErrorCode::ServerForbidden)
+    );
     window.object_close(opened.id).unwrap();
     cluster.delete(&namespace).await;
 }

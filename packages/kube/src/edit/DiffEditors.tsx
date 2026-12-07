@@ -19,6 +19,8 @@ import { ProblemBanner, ProblemWords } from "../ProblemBanner";
 import { isStopped, objectProblem } from "../viewProblem";
 import { useReopen } from "../useReopen";
 import { ReleaseDiff } from "../helm/ReleaseDiff";
+import { RevisionsDiff } from "../rollout/RevisionsDiff";
+import { RollbackDiff } from "../rollout/RollbackDiff";
 import { EditActions } from "./actions";
 import { PreviewPage } from "./answers";
 import { kindOf, SECRET_NOTE, yamlOfJson } from "./object";
@@ -48,6 +50,19 @@ export function DiffEditor({
           editor={input.editor}
           onReopen={reopen}
         />
+      );
+    case "rollback":
+      return (
+        <RollbackDiff
+          uri={uri}
+          editor={input.editor}
+          revision={input.revision}
+          edits={edits}
+        />
+      );
+    case "revisions":
+      return (
+        <RevisionsDiff editor={input.editor} from={input.from} to={input.to} />
       );
     case "release":
       return (
@@ -126,6 +141,7 @@ function useManifest(discovery: Discovery, space: string, uri: string) {
       events: false,
       related: false,
       usage: false,
+      history: false,
     },
   );
   return {

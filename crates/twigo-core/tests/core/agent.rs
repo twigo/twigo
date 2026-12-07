@@ -267,6 +267,95 @@ impl Cluster {
     /// Serves a Crossplane provider-kubernetes `Object`, which lives in no
     /// namespace, whose manifest is a Secret, and an unknown controller's
     /// `Gadget` in `a` that holds one deeper, each Secret holding `value`.
+    /// A Deployment and a StatefulSet whose revisions hold `copy` in their
+    /// templates and in an annotation that copies an object, each revision
+    /// saying why it was made.
+    fn revisions(&self, copy: &Value) {
+        self.fake
+            .state()
+            .served
+            .get_mut("apps")
+            .expect("apps is served")
+            .resources
+            .extend(
+                [
+                    ("statefulsets", "StatefulSet"),
+                    ("controllerrevisions", "ControllerRevision"),
+                ]
+                .map(|(resource, kind)| (resource.to_owned(), kind.to_owned(), true)),
+            );
+        let template = |app: &str| {
+            json!({
+                "metadata": { "labels": { "app": app } },
+                "spec": { "containers": [{ "name": "app", "image": format!("{app}:1") }] },
+            })
+        };
+        let mut held = template("db");
+        held["spec"] = copy["spec"].clone();
+        let revision = |kind: &str, name: &str, owner: (&str, &str)| {
+            json!({
+                "apiVersion": "apps/v1",
+                "kind": kind,
+                "metadata": {
+                    "name": name,
+                    "namespace": "a",
+                    "uid": format!("{name}-uid"),
+                    "creationTimestamp": "2026-12-01T10:00:00Z",
+                    "labels": { "app": owner.1 },
+                    "annotations": {
+                        "deployment.kubernetes.io/revision": "1",
+                        "kubernetes.io/change-cause": "first",
+                        "kapp.k14s.io/original": copy.to_string(),
+                    },
+                    "ownerReferences": [{
+                        "apiVersion": "apps/v1",
+                        "kind": owner.0,
+                        "name": owner.1,
+                        "uid": format!("{}-uid", owner.1),
+                        "controller": true,
+                    }],
+                },
+            })
+        };
+        let workload = |kind: &str, app: &str| {
+            json!({
+                "apiVersion": "apps/v1",
+                "kind": kind,
+                "metadata": {
+                    "name": app,
+                    "namespace": "a",
+                    "uid": format!("{app}-uid"),
+                    "annotations": { "kapp.k14s.io/original": copy.to_string() },
+                },
+                "spec": {
+                    "selector": { "matchLabels": { "app": app } },
+                    "template": template(app),
+                },
+            })
+        };
+        self.fake.put(
+            "apps",
+            "deployments",
+            Some("a"),
+            workload("Deployment", "web"),
+        );
+        let mut replica_set = revision("ReplicaSet", "web-1", ("Deployment", "web"));
+        replica_set["spec"] = json!({ "template": held.clone() });
+        self.fake.put("apps", "replicasets", Some("a"), replica_set);
+        self.fake.put(
+            "apps",
+            "statefulsets",
+            Some("a"),
+            workload("StatefulSet", "db"),
+        );
+        let mut stored = revision("ControllerRevision", "db-1", ("StatefulSet", "db"));
+        stored["revision"] = json!(1);
+        held["$patch"] = json!("replace");
+        stored["data"] = json!({ "spec": { "template": held } });
+        self.fake
+            .put("apps", "controllerrevisions", Some("a"), stored);
+    }
+
     fn embedded(&self, value: &str) {
         for (group, version, resource, kind, namespaced) in [
             (
@@ -1648,7 +1737,25 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
     );
     cluster.gitops(CANARY);
     cluster.embedded(CANARY);
+    cluster.revisions(&copy);
     let agent = core.agent(mine, 1);
+    for (kind, name) in [("deployments", "web"), ("statefulsets", "db")] {
+        let described = agent
+            .describe(describe(kind, Some("a"), name))
+            .await
+            .unwrap();
+        let revisions = described["overview"]["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|section| section["title"] == "Revisions")
+            .unwrap_or_else(|| panic!("{kind}: {described}"));
+        assert_eq!(
+            revisions["blocks"][0]["rows"][0][3],
+            json!({ "type": "text", "text": "first" }),
+            "{kind}"
+        );
+    }
 
     let mut answers = vec![serde_json::to_string(&agent.contexts(ContextsArgs {}).await).unwrap()];
     for (kind, namespace, name) in [
@@ -1656,6 +1763,8 @@ async fn a_planted_secret_reaches_no_answer_audit_line_or_log_line() {
         ("secrets", Some("a"), "sh.helm.release.v1.web.v1"),
         ("configmaps", Some("a"), "web.v1"),
         ("pods", Some("a"), "p"),
+        ("deployments", Some("a"), "web"),
+        ("statefulsets", Some("a"), "db"),
         ("releases.helm.sh", Some("a"), "web"),
         ("helmreleases", Some("a"), "db"),
         ("applications", Some("a"), "db"),
@@ -2410,7 +2519,7 @@ async fn reads_of_secrets_and_helm_releases_answer_at_once_where_a_credential_ne
 }
 
 #[tokio::test]
-async fn a_describe_says_what_the_object_page_says() {
+async fn a_describe_says_what_the_object_page_says_and_the_revisions_its_history_shows() {
     let cluster = Cluster::new();
     let data = tempfile::tempdir().unwrap();
     let (core, windows) = cluster.core(data.path()).await;
@@ -2428,12 +2537,14 @@ async fn a_describe_says_what_the_object_page_says() {
         .describe(describe("deployment", Some("a"), "web"))
         .await
         .unwrap();
-    let said = Value::Object(described.overview);
+    let mut said = Value::Object(described.overview);
     let text = said.to_string();
     assert!(
         text.contains("web-1") && text.contains("ScalingReplicaSet") && !text.contains("Pulled"),
         "{text}"
     );
+    let revisions = said["sections"].as_array_mut().unwrap().pop().unwrap();
+    assert_eq!(revisions["title"], "Revisions", "{text}");
 
     let space = core.space_open("kind-a").await.unwrap();
     let window = windows.open("main");

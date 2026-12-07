@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { EDIT_KEYS } from "./edit/services";
 import { registerKube } from "./register";
+import { ROLLOUT_KEYS } from "./rollout/keys";
 
 async function withEveryEnablement() {
   const workbench = await testWorkbench();
@@ -51,6 +52,7 @@ async function withEveryEnablement() {
     "helm.canRevealAll",
     "helm.canHideAll",
     "helm.marked",
+    "rollout.marked",
   ])
     workbench.keys.set(key, true);
   for (const key of [
@@ -63,7 +65,8 @@ async function withEveryEnablement() {
   ])
     workbench.keys.set(key, true);
   workbench.keys.set("forwards.running", 1);
-  for (const key of EDIT_KEYS) workbench.keys.set(key, true);
+  for (const key of [...EDIT_KEYS, ...ROLLOUT_KEYS])
+    workbench.keys.set(key, true);
   for (const capability of [
     "resource.capability.delete",
     "marked.capability.delete",
@@ -78,7 +81,11 @@ async function withEveryEnablement() {
 
 const KINDS = [
   { group: "", kind: "Node", commands: /^k8s\.node\./ },
-  { group: "apps", kind: "Deployment", commands: /^k8s\.resource\.restart$/ },
+  {
+    group: "apps",
+    kind: "Deployment",
+    commands: /^k8s\.resource\.(restart|rollBack)$/,
+  },
   {
     group: "batch",
     kind: "CronJob",
@@ -123,6 +130,8 @@ test("every registered command appears in the palette", async () => {
         id !== "workbench.action.dismissAgentDraft" &&
         (!/^helm\.revisions?\./.test(id) ||
           id === "helm.revisions.clearMarks") &&
+        (!/^k8s\.rollout\.revisions?\./.test(id) ||
+          id === "k8s.rollout.revisions.clearMarks") &&
         (!id.startsWith("k8s.forward.") || id === "k8s.forward.stopAll"),
     );
   expect(ids.length).toBeGreaterThan(25);

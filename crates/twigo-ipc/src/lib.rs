@@ -24,6 +24,7 @@ pub mod mcp;
 mod object;
 mod page;
 mod report;
+mod rollout;
 mod schema;
 mod shell;
 mod space;
@@ -86,6 +87,10 @@ pub use object::{
 };
 pub use page::{PageId, SEND_HEADER};
 pub use report::{Fact, FactId, Hidden, OpenIssue, Report, SaveReport};
+pub use rollout::{
+    CompareWorkloadRevisions, ComparedTemplates, History, Revision, RevisionPods,
+    RollbackPreviewed, RollbackRequest, WorkloadRef,
+};
 pub use schema::SchemaQuery;
 pub use shell::{
     OpenShell, ShellAck, ShellContainers, ShellEnd, ShellEvent, ShellInput, ShellKind,

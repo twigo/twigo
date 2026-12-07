@@ -22,6 +22,7 @@ fn pods_need(node: &Value) -> Need {
         resource: PODS.resource(),
         namespace: None,
         field_selector: Some(on(node)),
+        label_selector: None,
     }
 }
 
@@ -33,6 +34,7 @@ fn lease_need(node: &Value) -> Need {
             "metadata.name={}",
             node["metadata"]["name"].as_str().unwrap_or_default()
         )),
+        label_selector: None,
     }
 }
 
@@ -43,6 +45,7 @@ fn slices_need(node: &Value) -> Need {
         resource: RESOURCE_SLICES.resource(),
         namespace: None,
         field_selector: Some(on(node)),
+        label_selector: None,
     }
 }
 

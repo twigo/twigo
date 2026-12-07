@@ -29,6 +29,7 @@ import { registerLogs } from "./logs/register";
 import { createTerminalTabs, registerTerminals } from "./terminal/register";
 import { LogsTabs } from "./logs/state";
 import { registerResourceActions } from "./resourceActions";
+import { registerRollout } from "./rollout/commands";
 import { registerSessions } from "./sessions";
 import { createServices, type ListServices } from "./services";
 import { tabPaths } from "./tabPaths";
@@ -171,6 +172,7 @@ export function registerKube(workbench: Workbench): void {
         pages={services.pages}
         tabs={objectTabs}
         edits={services.edits}
+        marks={services.marks}
         capabilities={services.capabilities}
         fullPages={fullPages}
       />
@@ -227,6 +229,10 @@ export function registerKube(workbench: Workbench): void {
           return `Apply · ${name(input.editor)}`;
         case "server":
           return `Server · ${name(input.editor)}`;
+        case "rollback":
+          return `Roll Back · ${input.revision}`;
+        case "revisions":
+          return `${input.from} ↔ ${input.to}`;
         case "objects":
           return `${name(input.left)} ↔ ${name(input.right)}`;
         case "release":
@@ -319,6 +325,7 @@ export function registerKube(workbench: Workbench): void {
   registerForwards(workbench, new Forwards(workbench.backend), paths);
   registerResourceActions(workbench, services);
   registerHelm(workbench, services);
+  registerRollout(workbench, services);
   registerEdits(workbench, {
     discovery: services.discovery,
     edits: services.edits,

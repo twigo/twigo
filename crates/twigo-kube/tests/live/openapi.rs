@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use http::Request;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use twigo_apply::openapi::Document;
 use twigo_kube::openapi::{self, Cache, Error};
+use twigo_kube::testing::unique;
 
 static SERVER_COUNTERS: Mutex<()> = Mutex::const_new(());
 
@@ -48,14 +49,6 @@ async fn listed(client: &Client, path: &str) -> Option<String> {
     index["paths"][path]["serverRelativeURL"]
         .as_str()
         .map(str::to_owned)
-}
-
-fn unique(prefix: &str) -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .subsec_nanos();
-    format!("{prefix}-{nanos}")
 }
 
 fn widgets(group: &str, properties: Value) -> CustomResourceDefinition {
@@ -141,7 +134,7 @@ async fn a_second_request_for_a_document_does_not_reach_the_server() {
 async fn a_crd_that_changes_gets_a_new_hash_and_its_new_schema_is_answered() {
     let _counters = SERVER_COUNTERS.lock().await;
     let client = client().await;
-    let group = format!("{}.example.com", unique("openapi"));
+    let group = format!("openapi-{}.example.com", unique());
     let crds: Api<CustomResourceDefinition> = Api::all(client.clone());
     let name = format!("widgets.{group}");
     crds.create(
@@ -281,7 +274,7 @@ async fn real_objects_validate_against_their_schemas_and_misspelled_twins_do_not
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::new(dir.path());
 
-    let group = format!("{}.example.com", unique("objects"));
+    let group = format!("objects-{}.example.com", unique());
     let crds: Api<CustomResourceDefinition> = Api::all(client.clone());
     let name = format!("widgets.{group}");
     crds.create(

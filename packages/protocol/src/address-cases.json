@@ -230,6 +230,29 @@
       }
     },
     {
+      "name": "a workload's rollback to a revision, which it names by its object",
+      "address": "twigo://prod-eu/diff/rollback?editor=twigo%3A%2F%2Fprod-eu%2Fobject%2Fapps%2Fv1%2Fdeployments%2Fpayments%2Fpayments-api&revision=payments-api-6f7b9c8d4",
+      "space": "prod-eu",
+      "kind": "diff",
+      "fields": {
+        "kind": "rollback",
+        "editor": "twigo://prod-eu/object/apps/v1/deployments/payments/payments-api",
+        "revision": "payments-api-6f7b9c8d4"
+      }
+    },
+    {
+      "name": "two revisions of a workload, each by its object",
+      "address": "twigo://prod-eu/diff/revisions?editor=twigo%3A%2F%2Fprod-eu%2Fobject%2Fapps%2Fv1%2Fstatefulsets%2Fpayments%2Fledger&from=ledger-5d4c7b8f96&to=ledger-6b9f7d5c84",
+      "space": "prod-eu",
+      "kind": "diff",
+      "fields": {
+        "kind": "revisions",
+        "editor": "twigo://prod-eu/object/apps/v1/statefulsets/payments/ledger",
+        "from": "ledger-5d4c7b8f96",
+        "to": "ledger-6b9f7d5c84"
+      }
+    },
+    {
       "name": "any two objects, each a full address",
       "address": "twigo://prod-eu/diff/objects?left=twigo%3A%2F%2Fprod-eu%2Fobject%2F%2Fv1%2Fpods%2Fpayments%2Fapi-0&right=twigo%3A%2F%2Fprod-eu%2Fobject%2F%2Fv1%2Fpods%2Fpayments%2Fapi-1",
       "space": "prod-eu",

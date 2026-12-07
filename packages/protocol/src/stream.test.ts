@@ -85,6 +85,7 @@ const OPEN: OpenObject = {
     events: false,
     related: false,
     usage: false,
+    history: false,
   },
 };
 

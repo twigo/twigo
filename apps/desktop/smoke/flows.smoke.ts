@@ -78,7 +78,7 @@ test("a list filters by text, refuses a look-around and shows a row's details", 
   await accessible(page);
 });
 
-test("an object page shows the deployment, its pods and its events", async ({
+test("an object page shows the deployment, its pods, its events and its revisions", async ({
   page,
 }) => {
   await openList(page, "deploy");
@@ -101,6 +101,12 @@ test("an object page shows the deployment, its pods and its events", async ({
   ).toBeVisible();
   await expect(object.getByRole("region", { name: "Events" })).toContainText(
     /Scaled (up|down) replica set ticker-\w+ from \d+ to \d+/,
+  );
+  await accessible(page);
+
+  await object.getByRole("tab", { name: "History" }).click();
+  await expect(object.getByRole("grid", { name: "Revisions" })).toContainText(
+    "Current",
   );
   await accessible(page);
 });

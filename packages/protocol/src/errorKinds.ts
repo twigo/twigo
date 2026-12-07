@@ -99,6 +99,7 @@ export const ERROR_KINDS: Record<ErrorCode, ErrorKind> = {
   "action.mixed-targets": "invalidInput",
   "action.unquotable": "invalidInput",
   "action.drain-refused": "invalidInput",
+  "action.revision-gone": "notFound",
   "apply.invalid-edit": "invalidInput",
   "apply.masked-value": "invalidInput",
   "apply.wrong-target": "invalidInput",

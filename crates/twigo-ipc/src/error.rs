@@ -297,6 +297,8 @@ error_codes! {
     ActionMixedTargets = "action.mixed-targets", InvalidInput;
     ActionUnquotable = "action.unquotable", InvalidInput;
     ActionDrainRefused = "action.drain-refused", InvalidInput;
+    /// The revision a rollback or its undo returns to is gone.
+    ActionRevisionGone = "action.revision-gone", NotFound;
     ApplyInvalidEdit = "apply.invalid-edit", InvalidInput;
     ApplyMaskedValue = "apply.masked-value", InvalidInput;
     ApplyWrongTarget = "apply.wrong-target", InvalidInput;

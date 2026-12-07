@@ -8,10 +8,10 @@ use twigo_ipc::{ErrorCode, IpcError, PreviewId};
 use twigo_kube::client::Clients;
 use twigo_policy::{Attributes, Connection, Steward};
 
-use super::{Bus, ContextClients, FromPreview, Progress};
+use super::{Bus, ContextClients, FromPreview, Kept, Progress};
 use crate::Window;
-use crate::actions::Prepared;
 use crate::actions::undo::Revert;
+use crate::actions::{Prepared, rollback};
 
 /// What an action plans with for a page: the policy refuses the writes it
 /// knows of before it reads anything, and the clients it reads with are bound
@@ -53,19 +53,49 @@ impl PlanCx<'_> {
         Ok(clients)
     }
 
-    /// Takes what a preview prepared, with the preview it came from, once
-    /// the policy lets its writes, so a refused one stays for its page; the
-    /// plan stands on the connection the preview read with.
+    /// Takes what an apply's preview prepared ([`PlanCx::take`]).
     pub(crate) fn take_preview(
         &mut self,
         id: PreviewId,
     ) -> Result<(Prepared, FromPreview), IpcError> {
-        let (prepared, from) = self.bus.take_preview(self.window, id, |prepared| {
-            let (command, target) = prepared.audited();
-            self.authorize(&prepared.context, command, &target, &prepared.writes)
+        match self.take(id, |kept| matches!(kept, Kept::Apply(_)))? {
+            (Kept::Apply(prepared), from) => Ok((prepared, from)),
+            _ => unreachable!("checked as it was taken"),
+        }
+    }
+
+    /// Takes what a rollback's preview prepared ([`PlanCx::take`]).
+    pub(crate) fn take_rollback(
+        &mut self,
+        id: PreviewId,
+    ) -> Result<(rollback::Prepared, FromPreview), IpcError> {
+        match self.take(id, |kept| matches!(kept, Kept::Rollback(_)))? {
+            (Kept::Rollback(prepared), from) => Ok((prepared, from)),
+            _ => unreachable!("checked as it was taken"),
+        }
+    }
+
+    /// Takes what a preview of the kind `of` prepared, with the preview it
+    /// came from, once the policy lets its writes, so a refused one, or one
+    /// of another kind, stays for its page; the plan stands on the
+    /// connection the preview read with.
+    fn take(
+        &mut self,
+        id: PreviewId,
+        of: impl FnOnce(&Kept) -> bool,
+    ) -> Result<(Kept, FromPreview), IpcError> {
+        let (kept, from) = self.bus.take_preview(self.window, id, |kept| {
+            if !of(kept) {
+                return Err(IpcError::new(
+                    ErrorCode::BusNotWaiting,
+                    format!("preview {} is of another command", id.0),
+                ));
+            }
+            let (command, target) = kept.audited();
+            self.authorize(kept.context(), command, &target, kept.writes())
         })?;
-        self.connection.get_or_insert(prepared.connection);
-        Ok((prepared, from))
+        self.connection.get_or_insert(kept.connection());
+        Ok((kept, from))
     }
 
     /// The space's undo while it lasts, with the connection of the action it

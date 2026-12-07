@@ -178,6 +178,35 @@ test("a diff tab says the path of what it compares, both sides for two objects",
   );
 });
 
+test("a workload's rollback and comparison tabs say the workload's path and then the revisions", async () => {
+  const workbench = await mountKube();
+  const editor = objectUri({
+    space: "prod-eu",
+    gvr: DEPLOYMENTS,
+    namespace: "payments",
+    name: "ticker",
+  });
+  expect(
+    tooltip(
+      workbench,
+      diffUri({ kind: "rollback", editor, revision: "ticker-5d4c7b8f96" }),
+    ),
+  ).toBe("prod-eu › payments › Deployment › ticker › ticker-5d4c7b8f96");
+  expect(
+    tooltip(
+      workbench,
+      diffUri({
+        kind: "revisions",
+        editor,
+        from: "ticker-5d4c7b8f96",
+        to: "ticker-6b9f7d5c84",
+      }),
+    ),
+  ).toBe(
+    "prod-eu › payments › Deployment › ticker › ticker-5d4c7b8f96 ↔ ticker-6b9f7d5c84",
+  );
+});
+
 test("a tab of a space that is gone says nothing rather than guess a context", async () => {
   const workbench = await mountKube();
   expect(

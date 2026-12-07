@@ -31,6 +31,7 @@ const PARTS: ObjectParts = ObjectParts {
     events: false,
     related: false,
     usage: true,
+    history: false,
 };
 
 fn pod(containers: serde_json::Value) -> serde_json::Value {

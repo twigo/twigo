@@ -33,6 +33,7 @@ pub(crate) fn above(object: &Value) -> Option<Need> {
         },
         namespace: text(&object["metadata"]["namespace"]),
         field_selector: Some(format!("metadata.name={}", owner["name"].as_str()?)),
+        label_selector: None,
     })
 }
 

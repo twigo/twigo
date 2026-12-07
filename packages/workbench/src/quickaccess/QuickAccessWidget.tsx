@@ -105,7 +105,7 @@ function Open({ session }: { session: Session }) {
   const provider = resolved?.provider;
   const many = provider?.acceptChecked !== undefined;
   const [loaded, setLoaded] = useState<{ value: string; result: Loaded }>();
-  const [cursor, setCursor] = useState({ value, id: "" });
+  const [cursor, setCursor] = useState({ value, id: pick?.cursor ?? "" });
   if (cursor.value !== value) setCursor({ value, id: "" });
   const [held, setChecks] = useState(noChecks(""));
   const checks = held.prefix === provider?.prefix ? held : noChecks("");
@@ -522,7 +522,12 @@ function Row({
       <span className="min-w-0 truncate">
         <HighlightedLabel text={item.label} ranges={item.matches ?? []} />
         {item.description && (
-          <span className="ml-2 text-xs text-support">{item.description}</span>
+          <>
+            {" "}
+            <span className="ml-1 text-xs text-support">
+              {item.description}
+            </span>
+          </>
         )}
       </span>
       {item.code && (

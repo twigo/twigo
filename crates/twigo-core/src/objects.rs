@@ -17,8 +17,8 @@ use twigo_cache::request::{Selectors, field_value};
 use twigo_cache::table::{Cell, Column, ColumnKind, Row};
 use twigo_describe::{Fact, Found, Input, Need, Printed, absent, usage, waiting};
 use twigo_ipc::{
-    Block, ErrorCode, EventList, IpcError, MetricsState, ObjectBatch, ObjectEvent, ObjectParts,
-    ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
+    Block, ErrorCode, EventList, History, IpcError, MetricsState, ObjectBatch, ObjectEvent,
+    ObjectParts, ObjectRef, Overview, Related, RelatedObject, Usage, ViewState,
 };
 use twigo_kinds::EVENTS;
 
@@ -135,6 +135,7 @@ struct Dirty {
     events: bool,
     related: bool,
     usage: bool,
+    history: bool,
 }
 
 impl Dirty {
@@ -145,6 +146,7 @@ impl Dirty {
             events: true,
             related: true,
             usage: true,
+            history: true,
         }
     }
 }
@@ -289,13 +291,15 @@ struct Around {
     /// What its describer needs, while the Overview part is asked, which the page
     /// does on every view.
     facts: Option<Vec<Held>>,
+    /// What its revisions are listed from, while the History part is asked.
+    revisions: Option<Vec<Held>>,
 }
 
 /// A need of the object's describer, followed, and what it found so far.
 struct Held {
     need: Need,
-    /// None when the hub refused it, which `found` then says.
-    objects: Option<Subscription<Object>>,
+    /// The hub's refusal, which `found` then says.
+    objects: Result<Subscription<Object>, IpcError>,
     found: Option<Found>,
 }
 
@@ -317,6 +321,8 @@ struct Open {
     events: EventList,
     related: Related,
     facts: Vec<Fact>,
+    /// Its revisions once listed, for the History part.
+    history: Option<History>,
     last_lines: LastLines,
     used: Used,
 }
@@ -348,6 +354,7 @@ impl Open {
             events: EventList::default(),
             related: Related::default(),
             facts: Vec::new(),
+            history: None,
             last_lines: LastLines::new(),
             used: Used::new(),
         }
@@ -365,6 +372,7 @@ impl Batches for Open {
             self.dirty.events |= asked.events && !self.parts.events;
             self.dirty.related |= asked.related && !self.parts.related;
             self.dirty.usage |= asked.usage && !self.parts.usage;
+            self.dirty.history |= asked.history && !self.parts.history;
             self.parts = asked;
         }
         false
@@ -413,6 +421,7 @@ impl Batches for Open {
             self.dirty = Dirty {
                 events: self.dirty.events,
                 related: self.dirty.related,
+                history: self.dirty.history,
                 ..Dirty::all()
             };
         }
@@ -427,9 +436,11 @@ impl Batches for Open {
             self.events = EventList::default();
             self.related = Related::default();
             self.facts = Vec::new();
+            self.history = None;
             self.dirty.overview = true;
             self.dirty.events = true;
             self.dirty.related = true;
+            self.dirty.history = true;
         }
         if let (Some(uid), Some(json)) = (&uid, &self.parsed) {
             let held = self.around.get_or_insert_with(|| Around {
@@ -437,6 +448,7 @@ impl Batches for Open {
                 events: None,
                 owned: None,
                 facts: None,
+                revisions: None,
             });
             if wants_events && held.events.is_none() {
                 held.events = events_of(&self.hub, &self.target, json, uid).ok();
@@ -476,6 +488,20 @@ impl Batches for Open {
                 self.facts = found;
                 self.dirty.overview = true;
             }
+            let source = self.parts.history.then(|| {
+                twigo_describe::revisions::source(json)
+                    .into_iter()
+                    .collect()
+            });
+            let listed = follow_needs(&mut held.revisions, source, &self.hub, &self.target);
+            if let Some(revisions) = held
+                .revisions
+                .as_deref()
+                .filter(|_| listed.is_some() || changed)
+            {
+                self.history = history(json, revisions);
+                self.dirty.history = true;
+            }
             let owned = held.owned.as_deref().unwrap_or_default();
             let mut owned_changed = false;
             for (_, subscription) in owned {
@@ -514,7 +540,8 @@ impl Batches for Open {
             || (self.parts.events && self.dirty.events)
             || (self.parts.related && self.dirty.related)
             || (usage_shown && self.dirty.usage)
-            || usage_withdrawn;
+            || usage_withdrawn
+            || (self.parts.history && self.dirty.history);
         if !due {
             return None;
         }
@@ -531,6 +558,7 @@ impl Batches for Open {
             events: &self.events,
             related: &self.related,
             facts: &self.facts,
+            history: self.history.as_ref(),
             usage: if usage_withdrawn {
                 Some(absent())
             } else {
@@ -553,6 +581,7 @@ impl Batches for Open {
         self.dirty.events &= !self.parts.events;
         self.dirty.related &= !self.parts.related;
         self.dirty.usage &= !usage_shown;
+        self.dirty.history &= !self.parts.history;
         self.status = Some(state);
         self.exists = batch.exists;
         Some(batch)
@@ -570,6 +599,7 @@ impl Batches for Open {
             events: None,
             related: None,
             usage: None,
+            history: None,
         }
     }
 }
@@ -718,6 +748,7 @@ struct Shown<'a> {
     events: &'a EventList,
     related: &'a Related,
     facts: &'a [Fact],
+    history: Option<&'a History>,
     usage: Option<Usage>,
 }
 
@@ -732,6 +763,7 @@ impl Shown<'_> {
             events,
             related,
             facts,
+            history,
             usage,
         } = self;
         ObjectBatch {
@@ -747,6 +779,7 @@ impl Shown<'_> {
             events: (parts.events && dirty.events).then(|| (*events).clone()),
             related: (parts.related && dirty.related).then(|| (*related).clone()),
             usage: usage.clone(),
+            history: history.filter(|_| parts.history && dirty.history).cloned(),
         }
     }
 }
@@ -852,22 +885,16 @@ fn needs_of(hub: &Hub, target: &Target, needs: Vec<Need>) -> Vec<Held> {
                 need.namespace.clone(),
                 Selectors {
                     field: need.field_selector.clone(),
-                    label: None,
+                    label: need.label_selector.clone(),
                 },
             );
-            match objects {
-                Ok(objects) => Held {
-                    need,
-                    objects: Some(objects),
-                    found: None,
-                },
-                Err(error) => Held {
-                    need,
-                    objects: None,
-                    found: Some(Found::Unavailable {
-                        message: error.message,
-                    }),
-                },
+            let found = objects.as_ref().err().map(|error| Found::Unavailable {
+                message: error.message.clone(),
+            });
+            Held {
+                need,
+                objects,
+                found,
             }
         })
         .collect()
@@ -916,7 +943,7 @@ fn facts_of(needs: &[Held]) -> Vec<Fact> {
 fn found(needs: &mut [Held]) -> bool {
     let mut changed = false;
     for held in needs {
-        let Some(objects) = &held.objects else {
+        let Ok(objects) = &held.objects else {
             continue;
         };
         let moved = drained(objects);
@@ -946,6 +973,27 @@ fn found(needs: &mut [Held]) -> bool {
         }
     }
     changed
+}
+
+/// A workload's revisions as its one source found them: none until it is
+/// listed, and why not where the cluster refuses it.
+fn history(workload: &Value, source: &[Held]) -> Option<History> {
+    let held = source.first()?;
+    let refused = match &held.objects {
+        Ok(objects) => objects.state().refusal(),
+        Err(error) => Some(error.clone()),
+    };
+    match (refused, &held.found) {
+        (Some(problem), _) => Some(History {
+            revisions: Vec::new(),
+            problem: Some(problem),
+        }),
+        (None, Some(Found::Listed { objects })) => Some(History {
+            revisions: twigo_describe::revisions::revisions(workload, objects),
+            problem: None,
+        }),
+        (None, _) => None,
+    }
 }
 
 /// Objects in the order the describers' fixtures record them, by namespace
@@ -1063,6 +1111,7 @@ mod tests {
                 events: false,
                 related: false,
                 usage: false,
+                history: false,
             },
             None,
             move |batch| sender.send(batch).is_ok(),
@@ -1121,6 +1170,7 @@ mod tests {
         events: true,
         related: true,
         usage: false,
+        history: false,
     };
 
     const HIDDEN: ObjectParts = ObjectParts {
@@ -1129,6 +1179,7 @@ mod tests {
         events: false,
         related: false,
         usage: false,
+        history: false,
     };
 
     #[tokio::test(start_paused = true)]
@@ -1251,6 +1302,7 @@ mod tests {
                 events: true,
                 related: true,
                 usage: false,
+                history: false,
             },
             dirty: &Dirty::all(),
             object: Some(&secret),
@@ -1262,6 +1314,7 @@ mod tests {
             related: &related,
             facts: &[],
             usage: None,
+            history: None,
         };
         let batch = shown.batch(1, ViewState::Ready);
         assert!(batch.overview.is_some() && batch.manifest.is_some());
@@ -1293,6 +1346,7 @@ mod tests {
                 events: false,
                 related: false,
                 usage: false,
+                history: false,
             },
             dirty: &Dirty::all(),
             object: Some(&pod),
@@ -1301,6 +1355,7 @@ mod tests {
             related: &related,
             facts: &[],
             usage: None,
+            history: None,
         }
         .batch(1, ViewState::Ready);
         assert_eq!(batch.overview.unwrap().header.generated, Some(4));
@@ -1356,6 +1411,7 @@ mod tests {
                 events: false,
                 related: false,
                 usage: false,
+                history: false,
             },
             dirty: &Dirty::all(),
             object: Some(&release),
@@ -1364,6 +1420,7 @@ mod tests {
             related: &related,
             facts: &[],
             usage: None,
+            history: None,
         }
         .batch(1, ViewState::Ready);
         let manifest = batch.manifest.unwrap();
@@ -1399,6 +1456,7 @@ mod tests {
             resource: twigo_kinds::REPLICA_SETS.resource(),
             namespace: Some("a/b".to_owned()),
             field_selector: None,
+            label_selector: None,
         };
         let mut held = None;
         let facts = follow_needs(&mut held, Some(vec![need.clone()]), &hub, &target)

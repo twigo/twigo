@@ -882,7 +882,7 @@ pub(crate) async fn preview(
             keep: Some(&keep),
         },
         &Here,
-        async |target| previewing(core, &clients, target).await,
+        async |target| previewing(core, &clients, target, "edit").await,
     )
     .await?;
     Ok(preview.heard())
@@ -1224,11 +1224,13 @@ fn tried(
 /// mode lets the UI write, the bus makes the clients for that dry run
 /// (`Bus::previewing`); where it does not, in `read-only` or a context
 /// nobody marked, the preview is refused unless the answer says
-/// kube-apiserver serves the group itself.
-async fn previewing(
+/// kube-apiserver serves the group itself, in words that name `what` it
+/// previews: `edit` or `rollback`.
+pub(crate) async fn previewing(
     core: &Core,
     clients: &Arc<Clients>,
     target: &Target,
+    what: &str,
 ) -> Result<Arc<Clients>, IpcError> {
     let probe = dry_run_probe(target);
     let attributes = clients.attributes(&probe).await;
@@ -1246,10 +1248,10 @@ async fn previewing(
     let context = &target.context;
     let message = match blocked.reason {
         BlockReason::Unmarked => format!(
-            "{why}, so Twigo cannot preview this edit in {context} until someone says what it is"
+            "{why}, so Twigo cannot preview this {what} in {context} until someone says what it is"
         ),
         _ => format!(
-            "{why}, so Twigo cannot preview this edit in {context}, which is {}",
+            "{why}, so Twigo cannot preview this {what} in {context}, which is {}",
             blocked.mode.name()
         ),
     };

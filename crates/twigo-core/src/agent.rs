@@ -30,7 +30,7 @@ use twigo_cache::once::{self, Jobs};
 use twigo_cache::request::{self, Collection, Format, Selectors};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_cache::view::{DfaFilter, Selector, TextFilter};
-use twigo_describe::{Fact, Found, Need};
+use twigo_describe::{Fact, Found, Need, revisions};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
@@ -717,7 +717,12 @@ impl Agent {
                 None => None,
             }
         };
-        let facts = self.facts(&reach.clients, twigo_describe::needs(&json));
+        let mut needs = twigo_describe::needs(&json);
+        let history = revisions::source(&json);
+        if let Some(need) = history.as_ref().filter(|need| !needs.contains(need)) {
+            needs.push(need.clone());
+        }
+        let facts = self.facts(&reach.clients, needs);
         let (events, facts) = futures::join!(events, facts);
         let header = reach.header;
         self.work(noted, move |masked| {
@@ -737,7 +742,16 @@ impl Agent {
                 })
                 .collect();
             let printed = objects::printed(&columns, &cells);
-            let overview = objects::overview(&json, &printed, &events, &facts);
+            let mut overview = objects::overview(&json, &printed, &events, &facts);
+            let listed = facts.iter().find_map(|fact| match &fact.found {
+                Found::Listed { objects } if Some(&fact.need) == history.as_ref() => Some(objects),
+                _ => None,
+            });
+            if let Some(listed) = listed {
+                overview
+                    .sections
+                    .extend(revisions::agents_section(&json, listed));
+            }
             let withheld = twigo_describe::withheld(&overview);
             let overview = cap::json(overview);
             **masked = withheld + twigo_redact::masks(&overview);
@@ -801,7 +815,14 @@ impl Agent {
             }
         };
         let read = self
-            .read_all(&reach.clients, &EVENTS.resource().path(&scope), selector)
+            .read_all(
+                &reach.clients,
+                &EVENTS.resource().path(&scope),
+                Selectors {
+                    field: selector,
+                    label: None,
+                },
+            )
             .await?;
         let header = reach.header;
         self.work(noted, move |masked| {
@@ -1264,14 +1285,13 @@ impl Agent {
         })
     }
 
-    /// Every object of the collection at `path`, read once.
+    /// Every object of the collection at `path` that `selectors` pick, read once.
     async fn read_all(
         &self,
         clients: &Clients,
         path: &str,
-        field: Option<String>,
+        selectors: Selectors,
     ) -> Result<Vec<Object>, IpcError> {
-        let selectors = Selectors { field, label: None };
         let collection = Collection {
             path,
             format: Format::Object,
@@ -1292,7 +1312,11 @@ impl Agent {
     ) -> Result<Vec<Object>, IpcError> {
         let path = EVENTS.resource().path(scope);
         let selector = objects::events_selector(object, uid);
-        self.read_all(clients, &path, Some(selector)).await
+        let selectors = Selectors {
+            field: Some(selector),
+            label: None,
+        };
+        self.read_all(clients, &path, selectors).await
     }
 
     /// What each need of a describer reads, as the object page reads it, all
@@ -1308,9 +1332,11 @@ impl Agent {
                 .clone()
                 .map_or(Scope::Cluster, Scope::Namespace);
             let path = need.resource.path(&scope);
-            let read = self
-                .read_all(clients, &path, need.field_selector.clone())
-                .await;
+            let selectors = Selectors {
+                field: need.field_selector.clone(),
+                label: need.label_selector.clone(),
+            };
+            let read = self.read_all(clients, &path, selectors).await;
             (need, read)
         });
         futures::future::join_all(reads).await

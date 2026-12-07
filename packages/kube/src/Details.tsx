@@ -18,7 +18,7 @@ import { noContainerRuns } from "./object/noContainerRuns";
 import { ObjectHeader } from "./object/ObjectHeader";
 import { LABEL_COLUMN, ObjectContent } from "./object/ObjectContent";
 import { ObjectViews } from "./object/ObjectViews";
-import { OBJECT_TABS } from "./object/tabs";
+import { objectTabs, viewOf } from "./object/tabs";
 import { Vitals } from "./object/Vitals";
 import { useHeader } from "./object/useHeader";
 import { foundTone } from "./object/verdict";
@@ -30,6 +30,8 @@ import { cellsOf, objectOf, type Selected, type Selection } from "./selection";
 import type { ListServices } from "./services";
 import { isTabular } from "./tabular";
 import { objectUri } from "./uri";
+import { markKeys } from "./rollout/keys";
+import { RevisionHistory } from "./rollout/RevisionHistory";
 import { useReopen } from "./useReopen";
 import { useVisible } from "./useVisible";
 import { ViewStatus } from "./ViewStatus";
@@ -50,7 +52,26 @@ export const DWELL_MS = 150;
  */
 export function Details(props: Omit<ComponentProps<typeof Panel>, "onReopen">) {
   const [key, reopen] = useReopen();
+  const { marks } = props.services;
+  const { uri } = props;
+  const object = objectOfSelected(props.space, props.selected);
+  useEffect(
+    () => () => {
+      marks.clear(uri);
+    },
+    [marks, uri, object],
+  );
   return <Panel key={key} {...props} onReopen={reopen} />;
+}
+
+function objectOfSelected(space: string, selected: Selected): string {
+  const { namespace, name } = objectOf(selected);
+  return objectUri({
+    space,
+    gvr: selected.gvr,
+    ...(namespace !== undefined && { namespace }),
+    name,
+  });
 }
 
 function Panel({
@@ -77,8 +98,9 @@ function Panel({
 }) {
   const workbench = useWorkbench();
   const { backend, frames, keys, menus } = workbench;
-  const { discovery, selection, states } = services;
+  const { discovery, marks, selection, states } = services;
   useChanges(states.changes);
+  useChanges(marks.changes);
   useChanges(menus.changes);
   useChanges(keys.changes);
   const resources = useResources(discovery, space);
@@ -86,12 +108,7 @@ function Panel({
   const { gvr, kind, namespaced, row } = selected;
   const { namespace, name } = objectOf(selected);
   const { group, version, resource } = gvr;
-  const object = objectUri({
-    space,
-    gvr,
-    ...(namespace !== undefined && { namespace }),
-    name,
-  });
+  const object = objectOfSelected(space, selected);
   const query: ObjectQuery = useMemo(
     () => ({
       space,
@@ -111,7 +128,7 @@ function Panel({
       clearTimeout(timer);
     };
   }, [query]);
-  const tab = states.detailsTab(uri);
+  const tab = viewOf(states.detailsTab(uri), gvr);
   const visible = useVisible();
   const asked = tab === "overview" && visible && hasUsage(gvr);
   const { snapshot, values, id } = useObject(
@@ -124,6 +141,7 @@ function Panel({
       events: tab === "events",
       related: tab === "related",
       usage: asked,
+      history: tab === "history",
     },
     visible,
   );
@@ -153,6 +171,10 @@ function Panel({
   const idle = noContainerRuns(snapshot.overview);
   const page = tab === "overview";
   const filtered = useFiltered(services.pages, uri) && page;
+  const held =
+    tab === "history"
+      ? marks.listed(uri, snapshot.history?.revisions ?? []).length
+      : 0;
   useEffect(() => {
     if (!element) return;
     const scope = keys.scope(element);
@@ -160,10 +182,12 @@ function Panel({
     scope.set("pageFocus", page);
     scope.set(OBJECT_URI, page ? uri : undefined);
     scope.set(OBJECT_FILTERED, filtered);
+    for (const [key, value] of Object.entries(markKeys(uri, held)))
+      scope.set(key, value);
     return () => {
       scope.dispose();
     };
-  }, [keys, element, idle, page, filtered, uri]);
+  }, [keys, element, idle, page, filtered, uri, held]);
   const lookup = keys.lookup(element);
 
   return (
@@ -222,7 +246,7 @@ function Panel({
       />
       <ObjectViews
         tab={tab}
-        tabs={OBJECT_TABS}
+        tabs={objectTabs(gvr)}
         snapshot={snapshot}
         onChange={(next) => {
           states.setDetailsTab(uri, next);
@@ -245,6 +269,15 @@ function Panel({
             snapshot={snapshot}
             values={values}
             reveal={reveal}
+            history={(history) => (
+              <RevisionHistory
+                editor={object}
+                owner={uri}
+                history={history}
+                marks={services.marks}
+                onReopen={onReopen}
+              />
+            )}
             onOpen={open}
             onReopen={onReopen}
             onEvents={() => {

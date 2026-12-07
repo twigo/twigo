@@ -8,6 +8,7 @@ mod actions;
 pub(crate) mod apply;
 mod deletes;
 mod helm;
+mod rollback;
 mod shell;
 
 use std::ffi::OsString;
