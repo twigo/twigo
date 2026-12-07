@@ -1068,6 +1068,12 @@ mod tests {
                 vec![IN_TURN, unlisted],
                 vec![],
             ),
+            (
+                walked(&["web-0"], &[unlisted]),
+                only(&[]),
+                vec![IN_TURN, unlisted],
+                vec![],
+            ),
         ];
         for (replacing, replaced, said, listed) in cases {
             assert_eq!(told(replacing, replaced), (owned(&said), owned(&listed)));
