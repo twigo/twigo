@@ -743,8 +743,8 @@ const HISTORY: ObjectParts = ObjectParts {
     history: true,
 };
 
-/// A workload of `resource` named `name`, whose image is `fake` and then
-/// `fake:2`, so it has two revisions.
+/// A workload of `resource` named `name`, whose image is `fake` and, once
+/// that revision is made, `fake:2`, so it has two revisions.
 async fn workload(cluster: &Cluster, namespace: &str, kind: &str, resource: &str) -> String {
     let name = resource.trim_end_matches('s').to_owned();
     let workloads: Api<DynamicObject> = Api::namespaced_with(
@@ -777,13 +777,51 @@ async fn workload(cluster: &Cluster, namespace: &str, kind: &str, resource: &str
         "metadata": { "name": name },
         "spec": spec,
     });
-    workloads
+    let uid = workloads
         .create(
             &PostParams::default(),
             &serde_json::from_value(object).unwrap(),
         )
         .await
+        .unwrap()
+        .metadata
+        .uid
         .unwrap();
+    let (revision_kind, revision_resource) = if kind == "Deployment" {
+        ("ReplicaSet", "replicasets")
+    } else {
+        ("ControllerRevision", "controllerrevisions")
+    };
+    let revisions: Api<DynamicObject> = Api::namespaced_with(
+        cluster.admin.clone(),
+        namespace,
+        &ApiResource {
+            group: "apps".to_owned(),
+            version: "v1".to_owned(),
+            api_version: "apps/v1".to_owned(),
+            kind: revision_kind.to_owned(),
+            plural: revision_resource.to_owned(),
+        },
+    );
+    let first = tokio::time::timeout(WAIT, async {
+        loop {
+            let listed = revisions.list(&Default::default()).await.unwrap().items;
+            let controlled = listed.iter().any(|revision| {
+                revision
+                    .metadata
+                    .owner_references
+                    .iter()
+                    .flatten()
+                    .any(|owner| owner.uid == uid && owner.controller == Some(true))
+            });
+            if controlled {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await;
+    assert!(first.is_ok(), "the {kind}'s first revision within 30 s");
     let image = json!({ "spec": { "template": { "spec": {
         "containers": [{ "name": "app", "image": "fake:2" }],
     } } } });
