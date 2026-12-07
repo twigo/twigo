@@ -14,7 +14,7 @@ use twigo_ipc::{
 };
 
 use super::apply::{read, settled};
-use super::{Cluster, core, eventually, line, plan, reference, run};
+use super::{Cluster, core, eventually, kubectl, line, plan, reference, run};
 
 /// The kinds a rollback acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -676,6 +676,306 @@ async fn an_undo_rolls_back_to_the_revision_run_before_unless_the_workload_chang
             .unwrap();
         let gone = plan(&core, &window, undo(&cluster)).await.unwrap_err();
         assert_eq!(gone.code, ErrorCode::ActionRevisionGone, "{kind:?}");
+    }
+    cluster.delete(&namespace).await;
+}
+
+/// The plan of a rollback of `name` to its revision `number`.
+async fn planned_back(
+    core: &Core,
+    window: &Window,
+    cluster: &Cluster,
+    kind: Kind,
+    namespace: &str,
+    name: &str,
+    number: u64,
+) -> Plan {
+    let revisions = history(core, &cluster.context, kind, namespace, name)
+        .await
+        .revisions;
+    let revision = revisions
+        .iter()
+        .find(|revision| revision.number == number)
+        .unwrap();
+    let previewed = preview(
+        core,
+        window,
+        &cluster.context,
+        kind.target(namespace, name),
+        &revision.name,
+    )
+    .await
+    .unwrap();
+    plan(core, window, rollback(cluster, ready(previewed)))
+        .await
+        .unwrap()
+}
+
+/// A workload whose first revision says why it was made, and whose second
+/// says another reason and carries an annotation the first lacks, scaled
+/// to two pods apart from its template where it has replicas.
+async fn annotated(cluster: &Cluster, namespace: &str, kind: Kind, name: &str) {
+    let api = kind.api(cluster, namespace);
+    let mut first = manifest(kind, name, "fake:1");
+    first["metadata"]["annotations"] = json!({ "kubernetes.io/change-cause": "first" });
+    api.create(
+        &PostParams::default(),
+        &serde_json::from_value(first).unwrap(),
+    )
+    .await
+    .unwrap();
+    revised(cluster, namespace, kind, name, 1).await;
+    let second = json!({
+        "metadata": { "annotations": {
+            "kubernetes.io/change-cause": "second",
+            "example.com/added": "later",
+        } },
+        "spec": { "template": { "spec": {
+            "containers": [{ "name": "app", "image": "fake:2" }],
+        } } },
+    });
+    api.patch(name, &PatchParams::default(), &Patch::Strategic(second))
+        .await
+        .unwrap();
+    revised(cluster, namespace, kind, name, 2).await;
+    if kind != Kind::DaemonSet {
+        let scaled = json!({ "spec": { "replicas": 2 } });
+        api.patch(name, &PatchParams::default(), &Patch::Merge(scaled))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_rollback_leaves_the_workload_as_the_kubectl_line_of_its_plan_leaves_its_twin() {
+    let cluster = Cluster::connect().await;
+    let by_twigo = cluster.namespace("rollback-twigo").await;
+    let by_kubectl = cluster.namespace("rollback-kubectl").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    for kind in KINDS {
+        let name = kind.resource().trim_end_matches('s');
+        for namespace in [&by_twigo, &by_kubectl] {
+            annotated(&cluster, namespace, kind, name).await;
+            settled(&cluster.admin, &kind.path(namespace, name)).await;
+        }
+
+        let planned = planned_back(&core, &window, &cluster, kind, &by_twigo, name, 1).await;
+        let told = run(&core, &window, &planned, None).await.unwrap();
+        assert!(
+            matches!(told.last(), Some(OperationEvent::Done { .. })),
+            "{told:?}"
+        );
+        let twin = planned_back(&core, &window, &cluster, kind, &by_kubectl, name, 1).await;
+        core.command_cancel(&window, twin.id);
+        kubectl(&twin, &kubeconfig);
+
+        let [rolled, twin] = [&by_twigo, &by_kubectl].map(|namespace| kind.path(namespace, name));
+        let (rolled, twin) = (
+            settled(&cluster.admin, &rolled).await,
+            settled(&cluster.admin, &twin).await,
+        );
+        assert_eq!(image(&rolled), &json!("fake:1"), "{kind:?}");
+        assert_eq!(
+            rolled["spec"]["template"], twin["spec"]["template"],
+            "{kind:?}"
+        );
+        assert_eq!(
+            rolled["metadata"]["annotations"], twin["metadata"]["annotations"],
+            "{kind:?}"
+        );
+        if kind == Kind::Deployment {
+            let annotations = &rolled["metadata"]["annotations"];
+            assert_eq!(annotations["kubernetes.io/change-cause"], "first");
+            assert_eq!(annotations["example.com/added"], Value::Null);
+        } else {
+            assert_eq!(
+                rolled["metadata"]["annotations"]["example.com/added"],
+                "later"
+            );
+        }
+        if kind != Kind::DaemonSet {
+            assert_eq!(rolled["spec"]["replicas"], 2, "{kind:?}: its scale stays");
+        }
+
+        for namespace in [&by_twigo, &by_kubectl] {
+            let revisions = history(&core, space, kind, namespace, name).await.revisions;
+            let numbers: Vec<(u64, &[u64], bool)> = revisions
+                .iter()
+                .map(|revision| {
+                    (
+                        revision.number,
+                        revision.earlier.as_slice(),
+                        revision.current,
+                    )
+                })
+                .collect();
+            let earlier: &[u64] = if kind == Kind::Deployment { &[1] } else { &[] };
+            assert_eq!(
+                numbers,
+                [(3, earlier, true), (2, &[][..], false)],
+                "{kind:?}"
+            );
+        }
+    }
+    cluster.delete(&by_twigo).await;
+    cluster.delete(&by_kubectl).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_revision_a_restart_alone_made_reads_restart() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-restart").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    for kind in KINDS {
+        let name = kind.resource().trim_end_matches('s');
+        workload(&cluster, &namespace, kind, name, &["fake:1"]).await;
+        let restart = PlanRequest::Restart {
+            space: space.clone(),
+            target: kind.target(&namespace, name),
+        };
+        let planned = plan(&core, &window, restart).await.unwrap();
+        run(&core, &window, &planned, None).await.unwrap();
+        revised(&cluster, &namespace, kind, name, 2).await;
+        let revisions = history(&core, space, kind, &namespace, name)
+            .await
+            .revisions;
+        let restarts: Vec<bool> = revisions.iter().map(|revision| revision.restart).collect();
+        assert_eq!(restarts, [true, false], "{kind:?}");
+    }
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_rollback_goes_through_while_the_newest_revision_cannot_start() {
+    let cluster = Cluster::connect().await;
+    let node = format!(
+        "{}-control-plane",
+        cluster
+            .context
+            .strip_prefix("kind-")
+            .expect("a kind cluster, whose node runs real pods")
+    );
+    let helper = Api::<k8s_openapi::api::core::v1::Node>::all(cluster.admin.clone())
+        .get(&node)
+        .await
+        .unwrap()
+        .status
+        .and_then(|status| status.images)
+        .into_iter()
+        .flatten()
+        .flat_map(|image| image.names.unwrap_or_default())
+        .find(|name| name.starts_with("docker.io/kindest/local-path-helper:"))
+        .expect("kind's node holds the local-path helper");
+    let namespace = cluster.namespace("rollback-broken").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let pods: Api<k8s_openapi::api::core::v1::Pod> =
+        Api::namespaced(cluster.admin.clone(), &namespace);
+    for kind in KINDS {
+        let name = kind.resource().trim_end_matches('s');
+        let mut runs = manifest(kind, name, &helper);
+        let template = &mut runs["spec"]["template"]["spec"];
+        template["nodeSelector"] = json!({ "kubernetes.io/hostname": node });
+        template["tolerations"] = json!([{ "operator": "Exists" }]);
+        template["terminationGracePeriodSeconds"] = json!(0);
+        template["containers"][0]["imagePullPolicy"] = json!("Never");
+        template["containers"][0]["command"] =
+            json!(["bash", "-c", "coproc S { read; }; read -u \"${S[0]}\""]);
+        let api = kind.api(&cluster, &namespace);
+        api.create(
+            &PostParams::default(),
+            &serde_json::from_value(runs).unwrap(),
+        )
+        .await
+        .unwrap();
+        revised(&cluster, &namespace, kind, name, 1).await;
+        let ready_pods = |count: usize| {
+            let pods = &pods;
+            async move {
+                let listed = pods
+                    .list(&ListParams::default().labels(&format!("app={name}")))
+                    .await
+                    .unwrap()
+                    .items;
+                let ready = listed.iter().filter(|pod| {
+                    pod.status
+                        .as_ref()
+                        .and_then(|status| status.conditions.as_ref())
+                        .into_iter()
+                        .flatten()
+                        .any(|condition| condition.type_ == "Ready" && condition.status == "True")
+                });
+                ready.count() == count
+            }
+        };
+        eventually(&format!("{kind:?}'s pod runs"), || ready_pods(1)).await;
+        set_image(&api, name, "twigo.invalid/never:1").await;
+        revised(&cluster, &namespace, kind, name, 2).await;
+        eventually(&format!("{kind:?}'s new pod cannot pull"), || async {
+            pods.list(&ListParams::default().labels(&format!("app={name}")))
+                .await
+                .unwrap()
+                .items
+                .iter()
+                .flat_map(|pod| {
+                    pod.status
+                        .iter()
+                        .flat_map(|status| status.container_statuses.iter().flatten())
+                })
+                .any(|container| {
+                    container
+                        .state
+                        .as_ref()
+                        .and_then(|state| state.waiting.as_ref())
+                        .and_then(|waiting| waiting.reason.as_deref())
+                        == Some("ErrImageNeverPull")
+                })
+        })
+        .await;
+        let path = kind.path(&namespace, name);
+        settled(&cluster.admin, &path).await;
+
+        let planned = planned_back(&core, &window, &cluster, kind, &namespace, name, 1).await;
+        let waits = planned
+            .consequences
+            .iter()
+            .any(|said| said.contains("not ready"));
+        assert_eq!(
+            waits,
+            kind == Kind::StatefulSet,
+            "{kind:?}: {:?}",
+            planned.consequences
+        );
+        let told = run(&core, &window, &planned, None).await.unwrap();
+        assert!(
+            matches!(told.last(), Some(OperationEvent::Done { .. })),
+            "{told:?}"
+        );
+        assert_eq!(image(&read(&cluster.admin, &path).await), &json!(helper));
+        if kind != Kind::StatefulSet {
+            eventually(&format!("{kind:?} runs its revision again"), || async {
+                let object = read(&cluster.admin, &path).await;
+                let status = &object["status"];
+                let (updated, ready) = match kind {
+                    Kind::DaemonSet => (&status["updatedNumberScheduled"], &status["numberReady"]),
+                    _ => (&status["updatedReplicas"], &status["readyReplicas"]),
+                };
+                status["observedGeneration"] == object["metadata"]["generation"]
+                    && updated == 1
+                    && ready == 1
+            })
+            .await;
+        }
     }
     cluster.delete(&namespace).await;
 }

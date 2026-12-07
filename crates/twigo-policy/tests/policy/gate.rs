@@ -304,7 +304,7 @@ fn table() -> Vec<Row> {
             Write,
             WRITE_OR_EXEC,
         ),
-        // delete, scale, rollout restart, cordon, drain, evict
+        // delete, scale, rollout restart, rollback, cordon, drain, evict
         row("delete", delete.clone(), POD, Write, WRITE_OR_EXEC),
         row(
             "delete a collection",
@@ -340,6 +340,20 @@ fn table() -> Vec<Row> {
             DEPLOYMENT,
             Write,
             WRITE_OR_EXEC,
+        ),
+        row(
+            "rollback, and its undo",
+            patch.clone(),
+            "/apis/apps/v1/namespaces/a/statefulsets/s",
+            Write,
+            WRITE_OR_EXEC,
+        ),
+        row(
+            "a rollback's dry run",
+            patch.clone(),
+            "/apis/apps/v1/namespaces/a/daemonsets/d?dryRun=All",
+            DryRun,
+            OPEN,
         ),
         row(
             "apply of an edit, and its merge patch",

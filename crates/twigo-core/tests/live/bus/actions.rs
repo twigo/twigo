@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use twigo_ipc::{
     Access, AccessQuery, BlockReason, ErrorCode, ErrorKind, Execute, Friction, Mode,
-    OperationEvent, Plan, PlanRequest, ShellKind, ShellTarget,
+    OperationEvent, Plan, PlanRequest, RollbackPreviewed, RollbackRequest, ShellKind, ShellTarget,
+    WorkloadRef,
 };
 
 use twigo_core::{Core, Started, Window, Windows};
@@ -1508,10 +1509,7 @@ async fn neither_a_read_only_context_nor_one_nobody_marked_sends_any_of_the_acti
     let cronjobs = Api::<CronJob>::namespaced(cluster.admin.clone(), &namespace);
     let jobs = Api::<Job>::namespaced(cluster.admin.clone(), &namespace);
     let nodes = Api::<Node>::all(cluster.admin.clone());
-    let deployment_version = create(&deployments, deployment("web", 1, "kwok-node-3"))
-        .await
-        .metadata
-        .generation;
+    create(&deployments, deployment("web", 1, "kwok-node-3")).await;
     let cronjob_version = create(&cronjobs, cronjob("backup", false))
         .await
         .metadata
@@ -1520,6 +1518,41 @@ async fn neither_a_read_only_context_nor_one_nobody_marked_sends_any_of_the_acti
     let web = || reference("apps", "v1", "deployments", Some(&namespace), "web");
     let backup = || reference("batch", "v1", "cronjobs", Some(&namespace), "backup");
     let space = || context.clone();
+    let history = || async {
+        core.revisions_get(WorkloadRef {
+            space: space(),
+            target: web(),
+        })
+        .await
+        .unwrap()
+        .revisions
+    };
+    eventually("the first revision", || async {
+        history().await.len() == 1
+    })
+    .await;
+    let second =
+        json!({ "spec": { "template": { "metadata": { "annotations": { "second": "yes" } } } } });
+    let deployment_version = merge(&deployments, "web", second).await.metadata.generation;
+    eventually("the second revision", || async {
+        history().await.len() == 2
+    })
+    .await;
+    let first = history().await.pop().unwrap();
+    let previewed = core
+        .rollback_preview(
+            &window,
+            RollbackRequest {
+                space: space(),
+                target: web(),
+                revision: first.name,
+            },
+        )
+        .await
+        .unwrap();
+    let RollbackPreviewed::Ready { id: preview, .. } = previewed else {
+        panic!("{previewed:?}");
+    };
     let requests = [
         PlanRequest::Scale {
             space: space(),
@@ -1529,6 +1562,10 @@ async fn neither_a_read_only_context_nor_one_nobody_marked_sends_any_of_the_acti
         PlanRequest::Restart {
             space: space(),
             target: web(),
+        },
+        PlanRequest::Rollback {
+            space: space(),
+            preview,
         },
         PlanRequest::Cordon {
             space: space(),
