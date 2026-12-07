@@ -911,7 +911,10 @@ async fn planned_back(
 async fn annotated(cluster: &Cluster, namespace: &str, kind: Kind, name: &str) {
     let api = kind.api(cluster, namespace);
     let mut first = manifest(kind, name, "fake:1");
-    first["metadata"]["annotations"] = json!({ "kubernetes.io/change-cause": "first" });
+    first["metadata"]["annotations"] = json!({
+        "kubernetes.io/change-cause": "first",
+        LAST_APPLIED: r#"{"image":"fake:1"}"#,
+    });
     api.create(
         &PostParams::default(),
         &serde_json::from_value(first).unwrap(),
@@ -923,6 +926,7 @@ async fn annotated(cluster: &Cluster, namespace: &str, kind: Kind, name: &str) {
         "metadata": { "annotations": {
             "kubernetes.io/change-cause": "second",
             "example.com/added": "later",
+            LAST_APPLIED: r#"{"image":"fake:2"}"#,
         } },
         "spec": { "template": { "spec": {
             "containers": [{ "name": "app", "image": "fake:2" }],
@@ -979,6 +983,10 @@ async fn a_rollback_leaves_the_workload_as_the_kubectl_line_of_its_plan_leaves_i
         );
         assert_eq!(
             rolled["metadata"]["annotations"], twin["metadata"]["annotations"],
+            "{kind:?}"
+        );
+        assert_eq!(
+            rolled["metadata"]["annotations"][LAST_APPLIED], r#"{"image":"fake:2"}"#,
             "{kind:?}"
         );
         if kind == Kind::Deployment {
