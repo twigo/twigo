@@ -529,6 +529,38 @@ test("Escape clears the marks from anywhere in the page while History shows them
   expect(marked()).toEqual([]);
 });
 
+test("the inspector keeps its marks over a Retry, which reopens the object", async () => {
+  const { fake, inspector } = await openInspector();
+  const push = async (history: History) => {
+    act(() => {
+      fake.stream("object_open").push(objectBatch({ history }));
+    });
+    await settle(3);
+  };
+  const marked = () =>
+    inspected(inspector()).filter(
+      (row) =>
+        within(row).queryByRole("checkbox", { name: "Unmark row" }) !== null,
+    ).length;
+  await push(HISTORY);
+  const [first] = inspected(inspector());
+  if (!first) throw new Error("no revision rows");
+  fireEvent.click(within(first).getByRole("checkbox", { name: "Mark row" }));
+  await settle(2);
+  expect(marked()).toBe(1);
+
+  await push({
+    revisions: [],
+    problem: new IpcError("server.timeout", "the cluster did not answer"),
+  });
+  const opened = fake.requests("object_open").length;
+  fireEvent.click(inspector().getByRole("button", { name: "Retry" }));
+  await settle(6);
+  expect(fake.requests("object_open")).toHaveLength(opened + 1);
+  await push(HISTORY);
+  expect(marked()).toBe(1);
+});
+
 const listed = () =>
   screen
     .getAllByRole("row")

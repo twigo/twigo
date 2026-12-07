@@ -52,7 +52,26 @@ export const DWELL_MS = 150;
  */
 export function Details(props: Omit<ComponentProps<typeof Panel>, "onReopen">) {
   const [key, reopen] = useReopen();
+  const { marks } = props.services;
+  const { uri } = props;
+  const object = objectOfSelected(props.space, props.selected);
+  useEffect(
+    () => () => {
+      marks.clear(uri);
+    },
+    [marks, uri, object],
+  );
   return <Panel key={key} {...props} onReopen={reopen} />;
+}
+
+function objectOfSelected(space: string, selected: Selected): string {
+  const { namespace, name } = objectOf(selected);
+  return objectUri({
+    space,
+    gvr: selected.gvr,
+    ...(namespace !== undefined && { namespace }),
+    name,
+  });
 }
 
 function Panel({
@@ -89,12 +108,7 @@ function Panel({
   const { gvr, kind, namespaced, row } = selected;
   const { namespace, name } = objectOf(selected);
   const { group, version, resource } = gvr;
-  const object = objectUri({
-    space,
-    gvr,
-    ...(namespace !== undefined && { namespace }),
-    name,
-  });
+  const object = objectOfSelected(space, selected);
   const query: ObjectQuery = useMemo(
     () => ({
       space,
@@ -104,12 +118,6 @@ function Panel({
       name,
     }),
     [space, group, version, resource, namespaced, namespace, name],
-  );
-  useEffect(
-    () => () => {
-      marks.clear(uri);
-    },
-    [marks, uri, object],
   );
   const [rested, setRested] = useState<ObjectQuery | undefined>(undefined);
   useEffect(() => {
