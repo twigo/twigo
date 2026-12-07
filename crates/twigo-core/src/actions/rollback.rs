@@ -21,17 +21,24 @@ use twigo_kinds::Scope;
 use twigo_kube::client::Clients;
 use twigo_policy::{Attributes, Connection};
 
+use twigo_policy::friction::Risk;
+
+use super::rollout::{Replacing, replacing};
 use super::{
-    ATTEMPTS, Found, STRATEGIC_MERGE_PATCH, Target, decoded, find, get, kind_words, lost,
-    previewing, send, sentence, sides, write,
+    ATTEMPTS, AsOf, Check, Found, STRATEGIC_MERGE_PATCH, Target, decoded, find, get, kind_words,
+    lost, previewing, same, send, sentence, sides, write, write_as_of,
 };
-use crate::bus::{FromPreview, PlanCx, Planned, Previewed};
+use crate::bus::{self, Acts, Finished, FromPreview, OnContext, PlanCx, Planned, Previewed, RunCx};
 use crate::{Core, Window};
+
+/// What `kubectl apply` keeps of what it applied, which kubectl's rollback
+/// leaves as it is.
+const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 
 /// The annotations a Deployment keeps through kubectl's rollback, which
 /// copies the rest from the ReplicaSet (`annotationsToSkip`).
 const KEPT: [&str; 6] = [
-    "kubectl.kubernetes.io/last-applied-configuration",
+    LAST_APPLIED,
     "deployment.kubernetes.io/revision",
     "deployment.kubernetes.io/revision-history",
     "deployment.kubernetes.io/desired-replicas",
@@ -411,14 +418,201 @@ fn patch(kind: Workload, live: &Value, read: &Read) -> Value {
     })
 }
 
-pub(crate) async fn plan(_: &mut PlanCx<'_>, _: String, _: PreviewId) -> Result<Planned, IpcError> {
-    Err(not_yet())
+/// The plan of a rollback's preview, by its id, which takes it: the pods
+/// its template replaces, and what will not go as the person may expect.
+pub(crate) async fn plan(
+    cx: &mut PlanCx<'_>,
+    space: String,
+    preview: PreviewId,
+) -> Result<Planned, IpcError> {
+    let (prepared, from) = cx.take_rollback(preview)?;
+    let target = prepared.target.clone();
+    let clients = cx.clients(&target.context).await?;
+    if clients.connection() != prepared.connection {
+        return Err(IpcError::new(
+            ErrorCode::ActionClusterChanged,
+            format!(
+                "{} names another cluster now than the one previewed, so preview the rollback again",
+                target.context
+            ),
+        ));
+    }
+    let object = get(&clients, &target.path).await?;
+    let unchanged = |object: &Value| -> Result<(), IpcError> {
+        same(object, &prepared.uid, &prepared.what, "rolled back nothing")?;
+        if object["metadata"]["generation"].as_i64() != Some(prepared.generation) {
+            return Err(IpcError::new(
+                ErrorCode::ActionObjectChanged,
+                format!(
+                    "{} changed since the preview, so Twigo rolled back nothing",
+                    sentence(&prepared.what)
+                ),
+            ));
+        }
+        Ok(())
+    };
+    unchanged(&object)?;
+    let Replacing {
+        mut consequences,
+        affected,
+    } = replacing(&clients, &target, &object).await;
+    consequences.extend(waiting(prepared.kind, &object));
+    consequences.extend(owners(&object));
+    if !object["metadata"]["annotations"][LAST_APPLIED].is_null() {
+        consequences.push(format!(
+            "It was applied with kubectl apply, and the rollback leaves its {LAST_APPLIED} as it is, which the next kubectl apply compares with: apply the earlier configuration file instead to keep the two together."
+        ));
+    }
+    let number = prepared.revision.number;
+    let workload = format!("{}/{}", target.resource.name(), target.name);
+    let kubectl = target.kubectl(&[
+        "rollout",
+        "undo",
+        &workload,
+        "--to-revision",
+        &number.to_string(),
+    ])?;
+    let what = &prepared.what;
+    let place = target.place();
+    let context = &target.context;
+    let (command, audited) = prepared.audited();
+    Ok(Planned {
+        question: format!("Roll back {what} to revision {number}{place} on {context}?"),
+        confirm: "Roll Back".to_owned(),
+        destructive: false,
+        doing: format!("Rolling back {what} to revision {number}"),
+        consequences,
+        affected,
+        command_line: Some(kubectl),
+        command,
+        target: audited,
+        acts: Acts::OnContext(Box::new(OnContext {
+            writes: prepared.writes.clone(),
+            context: context.clone(),
+            space: Some(space),
+            risk: Risk::Reviewed,
+            previewed: Some(from),
+            run: bus::Run::Sends(Box::new(move |cx| Box::pin(run(cx, prepared)))),
+        })),
+    })
 }
 
-// @todo: remove this answer once each function above reads revisions or rolls back.
-fn not_yet() -> IpcError {
-    IpcError::new(
-        ErrorCode::ActionUnsupportedKind,
-        "Twigo cannot roll back yet",
+/// Sends what the preview prepared as of a read of the workload, which is
+/// refused once the workload was replaced or its generation moved since.
+async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
+    let clients = cx.clients("rolled back nothing").await?;
+    let Prepared {
+        target,
+        what,
+        uid,
+        generation,
+        revision,
+        patch,
+        ..
+    } = prepared;
+    let written = write_as_of(
+        &clients,
+        &target.path,
+        &target.path,
+        STRATEGIC_MERGE_PATCH,
+        &patch,
+        async |object: Value| {
+            same(&object, &uid, &what, "rolled back nothing")?;
+            if object["metadata"]["generation"].as_i64() != Some(generation) {
+                return Err(IpcError::new(
+                    ErrorCode::ActionObjectChanged,
+                    format!(
+                        "{} changed since the preview, so Twigo rolled back nothing",
+                        sentence(&what)
+                    ),
+                ));
+            }
+            Ok(Check::Write(()))
+        },
+        IpcError::new(
+            ErrorCode::ActionKeptChanging,
+            format!(
+                "{} kept changing, so Twigo rolled back nothing",
+                sentence(&what)
+            ),
+        ),
     )
+    .await?;
+    Ok(match written {
+        AsOf::Written { .. } => Finished::Done(format!(
+            "Rolled back {what} to revision {}",
+            revision.number
+        )),
+        AsOf::Ended(finished) => finished,
+    })
+}
+
+/// That a StatefulSet that starts its pods in order waits on those that are
+/// not ready: the docs' forced rollback, which takes deleting the pods
+/// the broken template made
+/// (<https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#forced-rollback>).
+fn waiting(kind: Workload, object: &Value) -> Option<String> {
+    let spec = &object["spec"];
+    let ordered = spec["podManagementPolicy"]
+        .as_str()
+        .unwrap_or("OrderedReady")
+        == "OrderedReady";
+    let rolling = spec["updateStrategy"]["type"]
+        .as_str()
+        .unwrap_or("RollingUpdate")
+        == "RollingUpdate";
+    if kind != Workload::StatefulSet || !ordered || !rolling {
+        return None;
+    }
+    let desired = spec["replicas"].as_u64().unwrap_or(1);
+    let ready = object["status"]["readyReplicas"].as_u64().unwrap_or(0);
+    let unready = desired.saturating_sub(ready);
+    let are = if unready == 1 { "is" } else { "are" };
+    (unready > 0).then(|| {
+        format!(
+            "{unready} of its pods {are} not ready, and it replaces its pods in order, each once the one before is ready: delete those its broken template made, or the rollback waits on them."
+        )
+    })
+}
+
+/// Who puts the workload's template back, by the marks its owner leaves on
+/// it: Argo CD's tracking annotation (argo-cd v3.6.4,
+/// `common/common.go`, its default tracking), the labels of Flux's
+/// kustomize-controller and helm-controller (fluxcd/pkg `ssa/v0.83.0`,
+/// `manager.go`; helm-controller v1.7.2,
+/// `internal/postrender/common_renderer.go`) and Helm's annotations
+/// (helm v4.3.3, `pkg/action/validate.go`).
+fn owners(object: &Value) -> Vec<String> {
+    let labels = &object["metadata"]["labels"];
+    let annotations = &object["metadata"]["annotations"];
+    let mut said = Vec::new();
+    if let Some(tracking) = annotations["argocd.argoproj.io/tracking-id"].as_str() {
+        let application = tracking.split(':').next().unwrap_or(tracking);
+        said.push(format!(
+            "Argo CD's application {application} tracks it: its next sync, or its self-heal, puts back the template its source holds."
+        ));
+    }
+    let flux = |group: &str| {
+        let name = labels[format!("{group}/name")].as_str()?;
+        let namespace = labels[format!("{group}/namespace")].as_str()?;
+        Some((name.to_owned(), namespace.to_owned()))
+    };
+    if let Some((name, namespace)) = flux("kustomize.toolkit.fluxcd.io") {
+        said.push(format!(
+            "Flux's Kustomization {name} in {namespace} applies it: its next reconciliation puts back the template its source holds."
+        ));
+    }
+    if let Some((name, namespace)) = flux("helm.toolkit.fluxcd.io") {
+        said.push(format!(
+            "Flux's HelmRelease {name} in {namespace} installs it: its next upgrade puts back the template its chart renders."
+        ));
+    } else if let (Some(release), Some(namespace)) = (
+        annotations["meta.helm.sh/release-name"].as_str(),
+        annotations["meta.helm.sh/release-namespace"].as_str(),
+    ) {
+        said.push(format!(
+            "Helm's release {release} in {namespace} installs it: its next upgrade puts back the template its chart renders."
+        ));
+    }
+    said
 }

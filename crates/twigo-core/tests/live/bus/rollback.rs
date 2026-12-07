@@ -9,12 +9,12 @@ use kube::api::{ApiResource, DynamicObject, ListParams, Patch, PatchParams, Post
 use serde_json::{Value, json};
 use twigo_core::{Core, Window};
 use twigo_ipc::{
-    CompareWorkloadRevisions, ErrorCode, History, ResourceRef, RollbackPreviewed, RollbackRequest,
-    WorkloadRef,
+    CompareWorkloadRevisions, ErrorCode, Friction, History, OperationEvent, Plan, PlanRequest,
+    PreviewId, ResourceRef, RollbackPreviewed, RollbackRequest, WorkloadRef,
 };
 
 use super::apply::{read, settled};
-use super::{Cluster, core, eventually, reference};
+use super::{Cluster, core, eventually, line, plan, reference, run};
 
 /// The kinds a rollback acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -364,5 +364,132 @@ async fn a_preview_dry_runs_the_rollback_and_sends_nothing_where_the_revision_ru
         .await
         .unwrap_err();
     assert_eq!(unsupported.code, ErrorCode::ActionUnsupportedKind);
+    cluster.delete(&namespace).await;
+}
+
+/// The id of a preview that is ready.
+fn ready(previewed: RollbackPreviewed) -> PreviewId {
+    match previewed {
+        RollbackPreviewed::Ready { id, .. } => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn rollback(cluster: &Cluster, preview: PreviewId) -> PlanRequest {
+    PlanRequest::Rollback {
+        space: cluster.context.clone(),
+        preview,
+    }
+}
+
+fn done(told: &[OperationEvent]) -> &str {
+    match told.last() {
+        Some(OperationEvent::Done { text, .. }) => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn replaces(plan: &Plan) -> Vec<String> {
+    plan.affected
+        .iter()
+        .filter(|affected| affected.title == "Replaces")
+        .flat_map(|affected| affected.objects.iter().map(|pod| pod.name.clone()))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_rollback_plans_from_its_preview_and_says_who_puts_it_back() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-plan").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    let kind = Kind::Deployment;
+    workload(&cluster, &namespace, kind, "web", &["fake:1", "fake:2"]).await;
+    let marks = json!({ "metadata": {
+        "labels": {
+            "kustomize.toolkit.fluxcd.io/name": "apps",
+            "kustomize.toolkit.fluxcd.io/namespace": "flux-system",
+        },
+        "annotations": {
+            "argocd.argoproj.io/tracking-id": "shop:apps/Deployment:default/web",
+            "meta.helm.sh/release-name": "web",
+            "meta.helm.sh/release-namespace": "default",
+            "kubectl.kubernetes.io/last-applied-configuration": "{}",
+        },
+    } });
+    let api = kind.api(&cluster, &namespace);
+    api.patch("web", &PatchParams::default(), &Patch::Merge(marks))
+        .await
+        .unwrap();
+    let pods: Api<k8s_openapi::api::core::v1::Pod> =
+        Api::namespaced(cluster.admin.clone(), &namespace);
+    eventually("the rollout to fake:2", || async {
+        let listed = pods
+            .list(&ListParams::default().labels("app=web"))
+            .await
+            .unwrap()
+            .items;
+        listed.len() == 1
+            && listed.iter().all(|pod| {
+                pod.spec.as_ref().unwrap().containers[0].image.as_deref() == Some("fake:2")
+            })
+    })
+    .await;
+    settled(&cluster.admin, &kind.path(&namespace, "web")).await;
+    let revisions = history(&core, space, kind, &namespace, "web")
+        .await
+        .revisions;
+    let previewed = preview(
+        &core,
+        &window,
+        space,
+        kind.target(&namespace, "web"),
+        &revisions[1].name,
+    )
+    .await
+    .unwrap();
+
+    let planned = plan(&core, &window, rollback(&cluster, ready(previewed)))
+        .await
+        .unwrap();
+    assert_eq!(
+        planned.question,
+        format!("Roll back deployment web to revision 1 in {namespace} on {space}?")
+    );
+    assert_eq!(planned.confirm, "Roll Back");
+    assert_eq!(planned.friction, Friction::AtOnce);
+    assert!(!planned.destructive);
+    assert_eq!(
+        line(&planned),
+        format!(
+            "kubectl --context {space} rollout undo deployments.apps/web --to-revision 1 -n {namespace}"
+        )
+    );
+    let running: Vec<String> = pods
+        .list(&ListParams::default().labels("app=web"))
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .filter_map(|pod| pod.metadata.name)
+        .collect();
+    assert_eq!(replaces(&planned), running);
+    assert_eq!(
+        planned.consequences,
+        [
+            "Its pods are replaced in turn, as its update strategy says.",
+            "Argo CD's application shop tracks it: its next sync, or its self-heal, puts back the template its source holds.",
+            "Flux's Kustomization apps in flux-system applies it: its next reconciliation puts back the template its source holds.",
+            "Helm's release web in default installs it: its next upgrade puts back the template its chart renders.",
+            "It was applied with kubectl apply, and the rollback leaves its kubectl.kubernetes.io/last-applied-configuration as it is, which the next kubectl apply compares with: apply the earlier configuration file instead to keep the two together.",
+        ]
+    );
+    let told = run(&core, &window, &planned, None).await.unwrap();
+    assert_eq!(done(&told), "Rolled back deployment web to revision 1");
+    let rolled = read(&cluster.admin, &kind.path(&namespace, "web")).await;
+    assert_eq!(image(&rolled), &json!("fake:1"));
     cluster.delete(&namespace).await;
 }
