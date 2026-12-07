@@ -215,6 +215,28 @@ test("a plan the gate refuses leaves the tab as it was, with Roll Back to try ag
   ).toBe(false);
 });
 
+test("a dry run that answers after its tab closed is dropped, so the tab asks anew when it opens again", async () => {
+  const fake = createFake();
+  fake.contexts(context("prod-eu", { access: ACCESS.development }));
+  const held = fake.hold("rollback_preview");
+  const workbench = await opened(fake);
+  act(() => {
+    workbench.editors.close(TAB);
+  });
+  await settle();
+  held.release(ready({ number: 2 }));
+  await settle();
+
+  act(() => {
+    workbench.editors.open(TAB);
+  });
+  await settle();
+  expect(fake.requests("rollback_preview")).toHaveLength(2);
+  held.release(ready({ number: 3 }));
+  await settle();
+  expect(screen.getByText("rolling back to revision 3")).toBeDefined();
+});
+
 test("a workload that already runs the revision's template says so and offers no Roll Back", async () => {
   await opened(writable({ state: "unchanged", number: 3 }));
   expect(screen.getByText("Nothing to roll back")).toBeDefined();
