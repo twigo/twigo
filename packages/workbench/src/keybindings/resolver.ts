@@ -1,3 +1,4 @@
+import { covers } from "../contextkey/implication";
 import {
   evaluate,
   parseWhen,
@@ -36,7 +37,6 @@ export interface Binding {
   readonly command: string;
   readonly args: unknown;
   readonly when: When | undefined;
-  readonly whenSource: string | undefined;
   readonly weight: Weight;
 }
 
@@ -70,23 +70,20 @@ export class Resolver {
       (a, b) => WEIGHTS.indexOf(a.weight) - WEIGHTS.indexOf(b.weight),
     );
     const bindings: Binding[] = [];
-    const removals: {
-      removal: KeybindingRemoval;
-      presses?: readonly string[];
-    }[] = [];
+    const removals: Removal[] = [];
     for (const { weight, rules } of ordered) {
       for (const rule of rules) {
         if (isRemoval(rule)) {
-          if (rule.key === undefined) {
-            removals.push({ removal: rule });
-            continue;
-          }
-          const presses = pressesOf(
-            parseKeys(rule.key, mapper.platform),
-            mapper,
-          );
-          if (presses)
-            removals.push({ removal: rule, presses: presses.map(pressId) });
+          const chords =
+            rule.key === undefined
+              ? undefined
+              : pressesOf(parseKeys(rule.key, mapper.platform), mapper);
+          if (rule.key !== undefined && !chords) continue;
+          removals.push({
+            command: rule.command.slice(1),
+            ids: chords?.map(pressId),
+            when: rule.when === undefined ? undefined : parseWhen(rule.when),
+          });
           continue;
         }
         const chords = parseKeys(rule.key, mapper.platform);
@@ -99,8 +96,6 @@ export class Resolver {
           command: rule.command,
           args: rule.args,
           when: rule.when === undefined ? undefined : parseWhen(rule.when),
-          whenSource:
-            rule.when === undefined ? undefined : normalize(rule.when),
           weight,
         });
       }
@@ -108,9 +103,7 @@ export class Resolver {
     this.#bindings = bindings.filter(
       (binding) =>
         binding.weight === "user" ||
-        !removals.some(({ removal, presses }) =>
-          removes(removal, presses, binding),
-        ),
+        !removals.some((removal) => removes(removal, binding)),
     );
     for (const binding of this.#bindings) {
       const first = pressId(binding.presses[0]);
@@ -164,35 +157,13 @@ export class Resolver {
         (later) =>
           later.command !== binding.command &&
           overlaps(later.ids, binding.ids) &&
-          implies(binding.when, later.when),
+          covers(binding.when, [later.when]),
       );
   }
 }
 
 function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return a.slice(0, b.length).every((id, at) => id === b[at]);
-}
-
-/** Whether `other` holds wherever `when` does, judged by the terms of `when`'s `&&`: each of `other`'s `&&` terms is one of them, or one of its `||` terms is; false where unsure. */
-function implies(when: When | undefined, other: When | undefined): boolean {
-  const held = conjuncts(when).map(key);
-  const holds = (term: When): boolean =>
-    held.includes(key(term)) ||
-    (term.op === "&&" && term.terms.every(holds)) ||
-    (term.op === "||" && term.terms.some(holds));
-  return other === undefined || holds(other);
-}
-
-function conjuncts(when: When | undefined): When[] {
-  if (when === undefined) return [];
-  if (when.op === "&&") return when.terms.flatMap(conjuncts);
-  return [when];
-}
-
-function key(when: When): string {
-  return JSON.stringify(when, (_, value: unknown) =>
-    value instanceof RegExp ? String(value) : value,
-  );
 }
 
 /** Bare keys fire in a focused list or page, and ↑, ↓ and Enter in quick access too, with Space where it takes ticked rows (ARCHITECTURE 5.2). */
@@ -235,26 +206,25 @@ export function validate(
   parseKeys(rule.key, platform);
 }
 
-function normalize(when: string): string {
-  return when.replace(/\s+/g, "");
+/** A removal as the resolver weighs it: its keys are as many presses as it names. */
+interface Removal {
+  readonly command: string;
+  readonly ids: readonly string[] | undefined;
+  readonly when: When | undefined;
 }
 
 /**
- * A removal drops the lower-weight bindings of its command, narrowed to its
- * keys and to an identical `when` when it gives them.
+ * A removal drops the default bindings of its command, as VS Code's does
+ * (keybindingResolver.ts at 1.144.0): the removal's presses are a prefix of
+ * the binding's, and the binding's `when` implies the removal's, `true` being
+ * no `when`.
  */
-function removes(
-  removal: KeybindingRemoval,
-  presses: readonly string[] | undefined,
-  binding: Binding,
-): boolean {
-  if (removal.command.slice(1) !== binding.command) return false;
-  if (presses) {
-    const { ids } = binding;
-    if (ids.length !== presses.length) return false;
-    if (ids.some((id, at) => id !== presses[at])) return false;
-  }
+function removes(removal: Removal, binding: Binding): boolean {
+  if (removal.command !== binding.command) return false;
+  if (removal.ids?.some((id, at) => id !== binding.ids[at])) return false;
   return (
-    removal.when === undefined || normalize(removal.when) === binding.whenSource
+    removal.when === undefined ||
+    removal.when.op === "true" ||
+    covers(binding.when, [removal.when])
   );
 }

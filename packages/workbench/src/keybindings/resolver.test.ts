@@ -158,13 +158,57 @@ describe("removals", () => {
     expect(resolve(target, [K], LIST)).toBe("open");
   });
 
-  test("a when narrows the removal to an identical when", () => {
+  test("the presses of a removal are a prefix of the binding's", () => {
+    const target = resolver(
+      {
+        weight: "core",
+        rules: [
+          { key: "mod+k mod+s", command: "open" },
+          { key: "mod+k", command: "close" },
+        ],
+      },
+      { weight: "user", rules: [{ key: "mod+k", command: "-open" }] },
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
+    expect(target.bindingsOf("close")).toHaveLength(1);
+  });
+
+  test("a removal with more presses than the binding leaves it", () => {
     const target = resolver(core, {
       weight: "user",
-      rules: [{ command: "-open", when: "listFocus " }],
+      rules: [{ key: "mod+o mod+p", command: "-open" }],
     });
-    expect(resolve(target, [K], LIST)).toBe("none");
     expect(resolve(target, [press("KeyO", "meta")])).toBe("open");
+  });
+
+  test("a when removes the bindings whose when implies it", () => {
+    const target = resolver(
+      {
+        weight: "core",
+        rules: [
+          { key: "mod+k", command: "open", when: "listFocus && editorFocus" },
+          { key: "mod+l", command: "open", when: "listFocus" },
+          { key: "mod+o", command: "open" },
+          { key: "mod+p", command: "open", when: "editorFocus" },
+        ],
+      },
+      {
+        weight: "user",
+        rules: [{ command: "-open", when: "listFocus" }],
+      },
+    );
+    expect(target.bindingsOf("open").map(({ ids }) => ids[0])).toEqual([
+      "meta+KeyP",
+      "meta+KeyO",
+    ]);
+  });
+
+  test("a when of true is no when", () => {
+    const target = resolver(core, {
+      weight: "user",
+      rules: [{ command: "-open", when: "true" }],
+    });
+    expect(target.bindingsOf("open")).toEqual([]);
   });
 
   test("a removal spares the user's own bindings", () => {
@@ -320,9 +364,9 @@ describe("shadowing", () => {
         { key: "mod+k", command: "x" },
       ),
     );
-    expect(target.bindingsOf("x").map(({ whenSource }) => whenSource)).toEqual([
+    expect(target.bindingsOf("x").map(({ when }) => when?.op)).toEqual([
       undefined,
-      "listFocus",
+      "has",
     ]);
   });
 
