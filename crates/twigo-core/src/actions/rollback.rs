@@ -7,8 +7,11 @@
 //! replaces its template. A revision is named by its object, as a rollback
 //! gives the revision it returns to the next number.
 
+use std::collections::HashSet;
+
 use http::Method;
 use serde_json::{Map, Value, json};
+use twigo_cache::meta::MetaDecoder;
 use twigo_cache::object::ObjectDecoder;
 use twigo_cache::once::{self, Here};
 use twigo_cache::request::{Collection, Format, Selectors};
@@ -17,7 +20,7 @@ use twigo_ipc::{
     Affected, CompareWorkloadRevisions, ComparedTemplates, ErrorCode, History, IpcError, PreviewId,
     ResourceRef, RollbackPreviewed, RollbackRequest, WorkloadRef,
 };
-use twigo_kinds::Scope;
+use twigo_kinds::{PODS, Scope};
 use twigo_kube::client::Clients;
 use twigo_policy::friction::Risk;
 use twigo_policy::{Attributes, Connection};
@@ -448,7 +451,15 @@ pub(crate) async fn plan(
     }
     let object = get(&clients, &target.path).await?;
     as_previewed(&object, &prepared.uid, prepared.generation, &prepared.what)?;
-    let (consequences, affected) = said(&clients, &target, prepared.kind, &object).await;
+    let held = Held {
+        target: &target,
+        kind: prepared.kind,
+        uid: prepared.uid.clone(),
+        what: prepared.what.clone(),
+    };
+    let revision = held.revision(&clients, &prepared.revision.name).await?;
+    let (consequences, affected) =
+        said(&clients, &target, prepared.kind, &object, &revision.object).await;
     let number = prepared.revision.number;
     let workload = format!("{}/{}", target.resource.name(), target.name);
     let kubectl = target.kubectl(&[
@@ -611,7 +622,7 @@ pub(crate) async fn undoing(
         ));
     }
     let target = &revert.target;
-    let (consequences, affected) = said(clients, target, former.kind, object).await;
+    let (consequences, affected) = said(clients, target, former.kind, object, &read.object).await;
     let number = read.number;
     let workload = format!("{}/{}", target.resource.name(), target.name);
     let kubectl = target.kubectl(&[
@@ -630,20 +641,37 @@ pub(crate) async fn undoing(
     Ok((Risk::Reviewed, consequences, affected))
 }
 
-/// What a rollback of `object`, a rollback's or its undo's, does that one
-/// may not expect, and the pods it replaces: what its update strategy does
-/// to them, a StatefulSet that waits on a pod that is not ready, an owner
-/// that puts its template back, and a last-applied configuration it leaves.
+/// What a rollback of `object` to `revision`, a rollback's or its undo's,
+/// does that one may not expect, and the pods it replaces, but for those
+/// that run that revision already: what its update strategy does to them,
+/// a StatefulSet that waits on a pod that is not ready, an owner that puts
+/// its template back, and a last-applied configuration it leaves.
 async fn said(
     clients: &Clients,
     target: &Target,
     kind: Workload,
     object: &Value,
+    revision: &Value,
 ) -> (Vec<String>, Vec<Affected>) {
     let Replacing {
         mut consequences,
-        affected,
+        mut affected,
     } = replacing(clients, target, object).await;
+    match replaced(clients, target, kind, object, revision).await {
+        Ok(replaced) => {
+            for listed in &mut affected {
+                listed.objects.retain(|pod| replaced.contains(&pod.name));
+            }
+            affected.retain(|listed| !listed.objects.is_empty());
+        }
+        Err(_) => {
+            affected.clear();
+            consequences.push(format!(
+                "Twigo cannot list pods in {}, so it cannot say which run that revision already and which it replaces.",
+                target.namespace.as_deref().unwrap_or_default()
+            ));
+        }
+    }
     consequences.extend(waiting(kind, object));
     consequences.extend(owners(object));
     if !object["metadata"]["annotations"][LAST_APPLIED].is_null() {
@@ -652,6 +680,38 @@ async fn said(
         ));
     }
     (consequences, affected)
+}
+
+/// The pods of `object` a rollback to `revision` replaces, as one read finds
+/// them: all its selector picks but those that run that revision already,
+/// by the label their controller gives them. A pod the walk of what the
+/// workload owns found and this read does not went meanwhile.
+async fn replaced(
+    clients: &Clients,
+    target: &Target,
+    kind: Workload,
+    object: &Value,
+    revision: &Value,
+) -> Result<HashSet<String>, IpcError> {
+    let namespace = target.namespace.clone().unwrap_or_default();
+    let path = PODS.resource().path(&Scope::Namespace(namespace));
+    let selectors = Selectors {
+        field: None,
+        label: revisions::pods_selector(object),
+    };
+    let collection = Collection {
+        path: &path,
+        format: Format::Metadata,
+        selectors: &selectors,
+    };
+    let read = once::paged_in(clients, &collection, &mut MetaDecoder, usize::MAX, &Here).await?;
+    let runs = revisions::pods_label(kind, revision);
+    Ok(read
+        .items
+        .into_iter()
+        .filter(|row| !runs.is_some_and(|(key, value)| row.meta.label(key) == Some(value)))
+        .map(|row| row.meta.name.into())
+        .collect())
 }
 
 /// Refuses `object` once it is not the workload the preview read: another

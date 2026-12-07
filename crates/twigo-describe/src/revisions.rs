@@ -14,6 +14,9 @@ use crate::{Need, text};
 /// The label a Deployment's controller adds to the templates of its
 /// ReplicaSets, which their comparison with its own template ignores.
 pub const TEMPLATE_HASH: &str = "pod-template-hash";
+/// The label a StatefulSet's and a DaemonSet's controllers give the pods of
+/// a revision.
+const REVISION_HASH: &str = "controller-revision-hash";
 /// A ReplicaSet's revision number.
 pub const REVISION: &str = "deployment.kubernetes.io/revision";
 /// The numbers a rollback took a ReplicaSet's revision from, oldest first.
@@ -125,6 +128,29 @@ pub fn number(kind: Workload, revision: &Value) -> Option<u64> {
         },
         Workload::StatefulSet | Workload::DaemonSet => revision["revision"].as_u64(),
     }
+}
+
+/// The label selector of a workload's pods, as apimachinery formats one.
+pub fn pods_selector(workload: &Value) -> Option<String> {
+    crate::show::selector(&workload["spec"]["selector"])
+}
+
+/// The label the controller gives the pods that run `revision`, and its
+/// value, none where the revision has none (kubernetes v1.37.3): a
+/// ReplicaSet's `pod-template-hash` (`pkg/controller/deployment/sync.go`,
+/// `getNewReplicaSet`), a StatefulSet's ControllerRevision's name in
+/// `controller-revision-hash` (`pkg/controller/statefulset`,
+/// `newVersionedStatefulSetPod`), and a DaemonSet's ControllerRevision's own
+/// `controller-revision-hash` (`pkg/controller/daemon/daemon_controller.go`,
+/// `syncDaemonSet`, `util.CreatePodTemplate`).
+pub fn pods_label(kind: Workload, revision: &Value) -> Option<(&'static str, &str)> {
+    let metadata = &revision["metadata"];
+    let (key, value) = match kind {
+        Workload::Deployment => (TEMPLATE_HASH, &metadata["labels"][TEMPLATE_HASH]),
+        Workload::StatefulSet => (REVISION_HASH, &metadata["name"]),
+        Workload::DaemonSet => (REVISION_HASH, &metadata["labels"][REVISION_HASH]),
+    };
+    Some((key, value.as_str()?))
 }
 
 /// Whether two pod templates are the same as the controllers compare them:
@@ -505,6 +531,29 @@ mod tests {
             })
         );
         assert_eq!(revisions[1].pods, None);
+    }
+
+    #[test]
+    fn a_revision_s_pods_carry_the_label_its_controller_gives_them() {
+        let mut replica_set =
+            replica_set("web-5d8f", "1", "2026-12-01T10:00:00Z", template("web:1"));
+        replica_set["metadata"]["labels"] = json!({ "app": "web", TEMPLATE_HASH: "5d8f" });
+        let mut controller_revision = controller_revision("web-6b8c", 1, template("web:1"));
+        controller_revision["metadata"]["labels"] = json!({ "app": "web", REVISION_HASH: "6b8c" });
+        assert_eq!(
+            [
+                pods_label(Workload::Deployment, &replica_set),
+                pods_label(Workload::StatefulSet, &controller_revision),
+                pods_label(Workload::DaemonSet, &controller_revision),
+            ],
+            [
+                Some((TEMPLATE_HASH, "5d8f")),
+                Some((REVISION_HASH, "web-6b8c")),
+                Some((REVISION_HASH, "6b8c")),
+            ]
+        );
+        controller_revision["metadata"]["labels"] = json!({ "app": "web" });
+        assert_eq!(pods_label(Workload::DaemonSet, &controller_revision), None);
     }
 
     #[test]

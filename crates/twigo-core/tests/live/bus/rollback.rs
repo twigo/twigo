@@ -470,15 +470,22 @@ async fn a_rollback_plans_from_its_preview_and_says_who_puts_it_back() {
             "kubectl --context {space} rollout undo deployments.apps/web --to-revision 1 -n {namespace}"
         )
     );
-    let running: Vec<String> = pods
+    let replaced: Vec<String> = pods
         .list(&ListParams::default().labels("app=web"))
         .await
         .unwrap()
         .items
         .into_iter()
+        .filter(|pod| {
+            !pod.metadata
+                .owner_references
+                .iter()
+                .flatten()
+                .any(|owner| owner.uid == revisions[1].uid)
+        })
         .filter_map(|pod| pod.metadata.name)
         .collect();
-    assert_eq!(replaces(&planned), running);
+    assert_eq!(replaces(&planned), replaced);
     assert_eq!(
         planned.consequences,
         [
@@ -898,6 +905,17 @@ async fn a_rollback_goes_through_while_the_newest_revision_cannot_start() {
     for kind in KINDS {
         let name = kind.resource().trim_end_matches('s');
         let mut runs = manifest(kind, name, &helper);
+        match kind {
+            Kind::Deployment => {}
+            Kind::StatefulSet => runs["spec"]["replicas"] = json!(2),
+            Kind::DaemonSet => {
+                runs["spec"]["updateStrategy"] = json!({
+                    "type": "RollingUpdate",
+                    "rollingUpdate": { "maxSurge": 1, "maxUnavailable": 0 },
+                });
+            }
+        }
+        let replicas = if kind == Kind::StatefulSet { 2 } else { 1 };
         let template = &mut runs["spec"]["template"]["spec"];
         template["nodeSelector"] = json!({ "kubernetes.io/hostname": node });
         template["tolerations"] = json!([{ "operator": "Exists" }]);
@@ -913,33 +931,34 @@ async fn a_rollback_goes_through_while_the_newest_revision_cannot_start() {
         .await
         .unwrap();
         revised(&cluster, &namespace, kind, name, 1).await;
-        let ready_pods = |count: usize| {
-            let pods = &pods;
-            async move {
-                let listed = pods
-                    .list(&ListParams::default().labels(&format!("app={name}")))
-                    .await
-                    .unwrap()
-                    .items;
-                let ready = listed.iter().filter(|pod| {
-                    pod.status
-                        .as_ref()
-                        .and_then(|status| status.conditions.as_ref())
-                        .into_iter()
-                        .flatten()
-                        .any(|condition| condition.type_ == "Ready" && condition.status == "True")
-                });
-                ready.count() == count
-            }
-        };
-        eventually(&format!("{kind:?}'s pod runs"), || ready_pods(1)).await;
-        set_image(&api, name, "twigo.invalid/never:1").await;
-        revised(&cluster, &namespace, kind, name, 2).await;
-        eventually(&format!("{kind:?}'s new pod cannot pull"), || async {
+        let listed = || async {
             pods.list(&ListParams::default().labels(&format!("app={name}")))
                 .await
                 .unwrap()
                 .items
+        };
+        let ready_pods = |count: usize| async move {
+            let ready = listed().await.into_iter().filter(|pod| {
+                pod.status
+                    .as_ref()
+                    .and_then(|status| status.conditions.as_ref())
+                    .into_iter()
+                    .flatten()
+                    .any(|condition| condition.type_ == "Ready" && condition.status == "True")
+            });
+            ready.count() == count
+        };
+        eventually(&format!("{kind:?}'s pods run"), || ready_pods(replicas)).await;
+        let before: Vec<String> = listed()
+            .await
+            .into_iter()
+            .filter_map(|pod| pod.metadata.uid)
+            .collect();
+        set_image(&api, name, "twigo.invalid/never:1").await;
+        revised(&cluster, &namespace, kind, name, 2).await;
+        eventually(&format!("{kind:?}'s new pod cannot pull"), || async {
+            listed()
+                .await
                 .iter()
                 .flat_map(|pod| {
                     pod.status
@@ -958,6 +977,27 @@ async fn a_rollback_goes_through_while_the_newest_revision_cannot_start() {
         .await;
         let path = kind.path(&namespace, name);
         settled(&cluster.admin, &path).await;
+        let before = &before;
+        let ran_before = |ran: bool| async move {
+            let mut names: Vec<String> = listed()
+                .await
+                .into_iter()
+                .filter(|pod| {
+                    pod.metadata
+                        .uid
+                        .as_ref()
+                        .is_some_and(|uid| before.contains(uid))
+                        == ran
+                })
+                .filter_map(|pod| pod.metadata.name)
+                .collect();
+            names.sort();
+            names
+        };
+        let sorted = |mut names: Vec<String>| {
+            names.sort();
+            names
+        };
 
         let planned = planned_back(&core, &window, &cluster, kind, &namespace, name, 1).await;
         let waits = planned
@@ -970,12 +1010,23 @@ async fn a_rollback_goes_through_while_the_newest_revision_cannot_start() {
             "{kind:?}: {:?}",
             planned.consequences
         );
+        let (running, broken) = (ran_before(true).await, ran_before(false).await);
+        assert!(!running.is_empty(), "{kind:?}: a pod runs the revision");
+        assert_eq!(sorted(replaces(&planned)), broken, "{kind:?}");
         let told = run(&core, &window, &planned, None).await.unwrap();
         assert!(
             matches!(told.last(), Some(OperationEvent::Done { .. })),
             "{told:?}"
         );
         assert_eq!(image(&read(&cluster.admin, &path).await), &json!(helper));
+
+        let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+        assert_eq!(
+            sorted(replaces(&back)),
+            ran_before(true).await,
+            "{kind:?}: the undo leaves the pods of the revision it returns to"
+        );
+        core.command_cancel(&window, back.id);
         if kind != Kind::StatefulSet {
             eventually(&format!("{kind:?} runs its revision again"), || async {
                 let object = read(&cluster.admin, &path).await;
