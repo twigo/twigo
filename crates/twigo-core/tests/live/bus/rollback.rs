@@ -1078,6 +1078,15 @@ async fn an_undo_leaves_the_workload_as_the_kubectl_line_of_its_plan_leaves_its_
             let told = run(&core, &window, &planned, None).await.unwrap();
             assert!(done(&told).1.is_some(), "{kind:?}");
             let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+            assert_eq!(back.friction, Friction::AtOnce, "{kind:?}");
+            assert!(
+                !back
+                    .consequences
+                    .iter()
+                    .any(|said| said.starts_with("Its annotations become")),
+                "{kind:?}: {:?}",
+                back.consequences
+            );
             if namespace == &by_twigo {
                 let told = run(&core, &window, &back, None).await.unwrap();
                 assert_eq!(done(&told).1, None, "{kind:?}");
