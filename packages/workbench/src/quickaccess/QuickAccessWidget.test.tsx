@@ -76,6 +76,38 @@ test("a pick with a source is asked for the rows of each value typed, and shows 
   await expect(picked).resolves.toEqual({ id: "z", label: "zulu" });
 });
 
+test("a pick starts its cursor on the row it names, and a filter typed starts it on the first match", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  render(<QuickAccessWidget />, { wrapper: inWorkbench(workbench) });
+  let picked: Promise<QuickPickItem | undefined> | undefined;
+  await act(async () => {
+    picked = workbench.quickAccess.pick(
+      "Roll back to…",
+      [
+        { id: "a", label: "alpha" },
+        { id: "b", label: "bravo" },
+        { id: "c", label: "charlie" },
+      ],
+      "b",
+    );
+    await Promise.resolve();
+  });
+  expect(selected()).toBe("bravo");
+
+  await act(async () => {
+    fireEvent.change(input(), { target: { value: "a" } });
+    await Promise.resolve();
+  });
+  expect(selected()).toBe("alpha");
+
+  await act(async () => {
+    fireEvent.change(input(), { target: { value: "" } });
+    await Promise.resolve();
+  });
+  press("Enter");
+  await expect(picked).resolves.toEqual({ id: "a", label: "alpha" });
+});
+
 test("a pick that the accepted command opens holds the focus, and Escape gives it back to where it was", async () => {
   const workbench = await testWorkbench(threeSpaces());
   const { registered } = provider(

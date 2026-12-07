@@ -136,6 +136,8 @@ interface Pick {
   /** The rows the widget filters; none when `source` gives them. */
   readonly items: readonly QuickPickItem[];
   readonly source: PickSource | undefined;
+  /** The row the cursor starts on, until a filter is typed; the first row without it. */
+  readonly cursor: string | undefined;
   readonly resolve: (item: QuickPickItem | undefined) => void;
 }
 
@@ -218,11 +220,13 @@ export class QuickAccess {
 
   /**
    * Lets the user pick one item; undefined if they dismiss quick access.
-   * The items are a list, or a source asked for the rows of each value typed.
+   * The items are a list, or a source asked for the rows of each value typed;
+   * the cursor starts on the item `cursor` names.
    */
   pick(
     placeholder: string,
     items: readonly QuickPickItem[] | PickSource,
+    cursor?: string,
   ): Promise<QuickPickItem | undefined> {
     this.#settle(undefined);
     return new Promise((resolve) => {
@@ -233,6 +237,7 @@ export class QuickAccess {
           placeholder,
           items: listed ? [] : items,
           source: listed ? items : undefined,
+          cursor,
           resolve,
         },
         ask: undefined,
