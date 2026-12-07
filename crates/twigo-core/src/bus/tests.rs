@@ -1579,7 +1579,7 @@ fn revert() -> Revert {
         question: String::new(),
         doing: String::new(),
         done: String::new(),
-        kubectl: String::new(),
+        kubectl: None,
     }
 }
 

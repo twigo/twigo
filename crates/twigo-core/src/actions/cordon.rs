@@ -196,7 +196,7 @@ async fn send(
         ),
         doing: format!("{} node {name}", back.doing),
         done: format!("{} node {name}", back.done),
-        kubectl,
+        kubectl: Some(kubectl),
         target,
     };
     Ok(Finished::Undoable {

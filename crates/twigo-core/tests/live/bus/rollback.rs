@@ -31,6 +31,8 @@ const NODE: &str = "kwok-node-4";
 
 const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 
+const REVISION: &str = "deployment.kubernetes.io/revision";
+
 impl Kind {
     fn name(self) -> &'static str {
         match self {
@@ -775,6 +777,78 @@ async fn an_undo_that_brings_back_an_annotation_nobody_saw_asks_first() {
     let undone = read(&cluster.admin, &path).await;
     assert_eq!(image(&undone), &json!("fake:2"));
     assert_eq!(undone["metadata"]["annotations"]["example.com/b"], "on");
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn no_kubectl_line_names_a_number_kubectl_takes_for_another_revision() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-numbers").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    let kind = Kind::Deployment;
+    workload(
+        &cluster,
+        &namespace,
+        kind,
+        "web",
+        &["fake:1", "fake:2", "fake:3"],
+    )
+    .await;
+    let path = kind.path(&namespace, "web");
+    settled(&cluster.admin, &path).await;
+    let revisions = history(&core, space, kind, &namespace, "web")
+        .await
+        .revisions;
+    let named = |number: u64| {
+        revisions
+            .iter()
+            .find(|revision| revision.number == number)
+            .unwrap()
+            .name
+            .clone()
+    };
+    let (first, second, third) = (named(1), named(2), named(3));
+    let numbered = async |name: &str, number: Option<&str>| {
+        let annotations = json!({ "metadata": { "annotations": { REVISION: number } } });
+        kind.revisions(&cluster, &namespace)
+            .patch(name, &PatchParams::default(), &Patch::Merge(annotations))
+            .await
+            .unwrap();
+    };
+    let planned = async |name: &str| {
+        let previewed = preview(&core, &window, space, kind.target(&namespace, "web"), name)
+            .await
+            .unwrap();
+        plan(&core, &window, rollback(&cluster, ready(previewed)))
+            .await
+            .unwrap()
+    };
+
+    numbered(&first, Some("2")).await;
+    let twin = planned(&second).await;
+    assert_eq!(twin.command_line, None);
+    core.command_cancel(&window, twin.id);
+
+    numbered(&first, None).await;
+    let unnumbered = planned(&first).await;
+    assert_eq!(unnumbered.command_line, None);
+    let told = run(&core, &window, &unnumbered, None).await.unwrap();
+    assert!(done(&told).1.is_some());
+    assert_eq!(image(&read(&cluster.admin, &path).await), &json!("fake:1"));
+
+    numbered(&second, Some("3")).await;
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+    assert_eq!(back.command_line, None);
+    core.command_cancel(&window, back.id);
+
+    numbered(&third, None).await;
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+    assert_eq!(back.command_line, None);
+    core.command_cancel(&window, back.id);
     cluster.delete(&namespace).await;
 }
 

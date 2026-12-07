@@ -505,14 +505,7 @@ pub(crate) async fn plan(
     let (consequences, affected) =
         said(&clients, &target, prepared.kind, &object, &revision.object).await;
     let number = prepared.revision.number;
-    let workload = format!("{}/{}", target.resource.name(), target.name);
-    let kubectl = target.kubectl(&[
-        "rollout",
-        "undo",
-        &workload,
-        "--to-revision",
-        &number.to_string(),
-    ])?;
+    let kubectl = line(&clients, &target, &object, number).await?;
     let what = &prepared.what;
     let place = target.place();
     let context = &target.context;
@@ -524,7 +517,7 @@ pub(crate) async fn plan(
         doing: format!("Rolling back {what} to revision {number}"),
         consequences,
         affected,
-        command_line: Some(kubectl),
+        command_line: kubectl,
         command,
         target: audited,
         acts: Acts::OnContext(Box::new(OnContext {
@@ -622,7 +615,7 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         question: String::new(),
         doing: String::new(),
         done: String::new(),
-        kubectl: String::new(),
+        kubectl: None,
     };
     Ok(Finished::Undoable {
         text: done,
@@ -662,14 +655,7 @@ pub(crate) async fn undoing(
     let (mut consequences, affected) =
         said(clients, target, former.kind, object, &read.object).await;
     let number = read.number;
-    let workload = format!("{}/{}", target.resource.name(), target.name);
-    let kubectl = target.kubectl(&[
-        "rollout",
-        "undo",
-        &workload,
-        "--to-revision",
-        &number.to_string(),
-    ])?;
+    let kubectl = line(clients, target, object, number).await?;
     let (what, place, context) = (&revert.what, target.place(), &target.context);
     revert.question = format!("Roll back {what} to revision {number}{place} on {context}?");
     revert.doing = format!("Rolling back {what} to revision {number}");
@@ -688,6 +674,41 @@ pub(crate) async fn undoing(
         None => Risk::Reviewed,
     };
     Ok((risk, consequences, affected))
+}
+
+/// kubectl's line for a rollback of `object` to its revision `number`, none
+/// where kubectl would take another revision for it: `--to-revision 0` is
+/// the one before the newest, and of two revisions of one number kubectl
+/// takes the first it lists (kubectl v0.37.3,
+/// `pkg/polymorphichelpers/rollback.go`, `deploymentRevision` and
+/// `findHistory`).
+async fn line(
+    clients: &Clients,
+    target: &Target,
+    object: &Value,
+    number: u64,
+) -> Result<Option<String>, IpcError> {
+    if number == 0 {
+        return Ok(None);
+    }
+    let objects = listed(clients, object).await?;
+    let numbered = revisions::revisions(object, &objects)
+        .iter()
+        .filter(|revision| revision.number == number)
+        .count();
+    if numbered > 1 {
+        return Ok(None);
+    }
+    let workload = format!("{}/{}", target.resource.name(), target.name);
+    target
+        .kubectl(&[
+            "rollout",
+            "undo",
+            &workload,
+            "--to-revision",
+            &number.to_string(),
+        ])
+        .map(Some)
 }
 
 /// Refuses the run of an undo once the revision its plan rolls back to is

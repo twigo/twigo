@@ -94,7 +94,8 @@ pub(crate) struct Revert {
     pub doing: String,
     /// `Scaled deployment web back to 3`.
     pub done: String,
-    pub kubectl: String,
+    /// None where kubectl's line would do something else.
+    pub kubectl: Option<String>,
 }
 
 /// Each space's last action, while its undo lasts.
@@ -256,7 +257,7 @@ pub(crate) async fn undo(
         destructive,
         consequences,
         affected,
-        command_line: Some(revert.kubectl.clone()),
+        command_line: revert.kubectl.clone(),
         doing: revert.doing.clone(),
         acts: Acts::OnContext(Box::new(OnContext {
             context: revert.target.context.clone(),
@@ -380,7 +381,7 @@ mod tests {
             question: String::new(),
             doing: String::new(),
             done: String::new(),
-            kubectl: String::new(),
+            kubectl: None,
         }
     }
 

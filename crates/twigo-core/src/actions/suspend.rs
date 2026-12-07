@@ -364,7 +364,7 @@ impl Run {
             question: format!("{} {what}{place} on {}?", back.verb, target.context),
             doing: format!("{} {what}", back.doing),
             done: format!("{} {what}", back.done),
-            kubectl,
+            kubectl: Some(kubectl),
         };
         Ok(Finished::Undoable {
             text: done,

@@ -389,7 +389,7 @@ impl Run {
             question: format!("Scale {what}{place} back to {from} on {context}?"),
             doing: format!("Scaling {what} back to {from}"),
             done: format!("Scaled {what} back to {from}"),
-            kubectl,
+            kubectl: Some(kubectl),
         };
         Ok(Finished::Undoable {
             text: done,
