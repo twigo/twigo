@@ -126,6 +126,7 @@ function useManifest(discovery: Discovery, space: string, uri: string) {
       events: false,
       related: false,
       usage: false,
+      history: false,
     },
   );
   return {

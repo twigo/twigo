@@ -130,6 +130,7 @@ function ObjectPage({
       events: tab === "events",
       related: tab === "related",
       usage: asked,
+      history: false,
     },
     visible,
   );

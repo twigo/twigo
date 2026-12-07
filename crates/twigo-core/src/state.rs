@@ -133,14 +133,16 @@ fn object_of(uri: &str) -> Option<(Option<String>, String)> {
 }
 
 /// The editors that a comparison's address opens,
-/// `twigo://<space>/diff/objects?left=<address>&right=<address>` or
-/// `twigo://<space>/diff/apply?editor=<address>`.
+/// `twigo://<space>/diff/objects?left=<address>&right=<address>`, or the
+/// `editor` of `twigo://<space>/diff/<apply|server|rollback|revisions>?editor=<address>…`.
 fn compared(uri: &str) -> Vec<String> {
     let Some(address) = Address::of_kind(uri, &["diff"]) else {
         return Vec::new();
     };
     let wanted: &[&str] = match address.path.as_slice() {
-        [what] if what == "apply" || what == "server" => &["editor"],
+        [what] if matches!(what.as_str(), "apply" | "server" | "rollback" | "revisions") => {
+            &["editor"]
+        }
         [what] if what == "objects" => &["left", "right"],
         _ => return Vec::new(),
     };

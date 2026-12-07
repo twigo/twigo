@@ -286,6 +286,11 @@ column: string, values: Array<string>, };
  */
 export type CompareRevisions = { release: ReleaseRef, from: number, to: number, part: ComparedPart, };
 
+/**
+ * Two revisions of one workload, by their objects' names.
+ */
+export type CompareWorkloadRevisions = { space: string, target: ResourceRef, from: string, to: string, };
+
 export type ComparedPart = "values" | "defaults" | "manifest";
 
 /**
@@ -298,6 +303,13 @@ export type ComparedPart = "values" | "defaults" | "manifest";
  * `stringData`'s over `data`'s.
  */
 export type ComparedRevisions = { from: string, to: string, };
+
+/**
+ * The two revisions' pod templates, as a rollback would write them: a
+ * ReplicaSet's without its `pod-template-hash` label, a ControllerRevision's
+ * without the `$patch` directive.
+ */
+export type ComparedTemplates = { from: unknown, to: unknown, };
 
 export type Condition = { type: string, status: string, 
 /**
@@ -547,7 +559,7 @@ export type Environment = "production" | "staging" | "development" | "local";
  * report or an issue may still name it. The test `error_codes` pins
  * every name and kind.
  */
-export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
+export type ErrorCode = "connect.refused" | "connect.unresolved" | "connect.timeout" | "connect.certificate" | "connect.tls" | "connect.proxy" | "connect.lost" | "connect.other" | "server.unauthorized" | "server.forbidden" | "server.not-found" | "server.conflict" | "server.invalid" | "server.timeout" | "server.unavailable" | "server.other" | "credentials.untrusted" | "credentials.plugin-missing" | "credentials.plugin-failed" | "credentials.plugin-timeout" | "credentials.plugin-cancelled" | "credentials.oidc-config" | "credentials.oidc-refresh" | "credentials.unusable" | "credentials.sign-in-needed" | "kubeconfig.unreadable" | "kubeconfig.unparsable" | "kubeconfig.unmergeable" | "kubeconfig.unwatched" | "context.not-listed" | "context.empty" | "context.missing-cluster" | "context.missing-user" | "context.invalid" | "context.no-plugin" | "policy.blocked" | "policy.file-unreadable" | "policy.file-sets-mode" | "policy.not-locked" | "policy.changed" | "protection.unreadable" | "protection.unsaved" | "protection.readable" | "protection.restored" | "protection.unmoved" | "grants.unreadable" | "grants.unsaved" | "grants.no-client" | "mcp.binary-unknown" | "mcp.binary-moves" | "answer.undecodable" | "discovery.not-aggregated" | "openapi.no-kind" | "openapi.not-listed" | "openapi.unreadable" | "environment.unresolved" | "forward.not-found" | "forward.invalid-port" | "forward.no-port" | "forward.unsupported-target" | "forward.port-in-use" | "forward.port-not-permitted" | "forward.listen-failed" | "forward.no-ready-pod" | "forward.port-refused" | "forward.waiting-for-slot" | "forward.cluster-unanswered" | "target.gone" | "state.set-aside" | "state.unsaved" | "state.reserved" | "state.not-json" | "space.not-found" | "trust.set-aside" | "trust.unsaved" | "audit.off" | "audit.unwritten" | "tokens.unsaved" | "file.unwritten" | "file.unrevealed" | "file.dialog-failed" | "file.not-local" | "internal.panic" | "internal.ipc" | "internal.request" | "action.object-changed" | "action.cluster-changed" | "action.mode-changed" | "action.kept-changing" | "action.no-change" | "action.unsupported-kind" | "action.paused" | "action.no-target" | "action.mixed-targets" | "action.unquotable" | "action.drain-refused" | "action.revision-gone" | "apply.invalid-edit" | "apply.masked-value" | "apply.wrong-target" | "apply.kind-not-served" | "apply.no-object" | "apply.no-namespace" | "apply.invalid-name" | "apply.integer-too-large" | "apply.other-version" | "undo.nothing" | "undo.ended" | "trigger.job-exists" | "bus.not-waiting" | "bus.preview-replaced" | "window.gone" | "command.repeated" | "subscription.not-found" | "app.quitting" | "approval.gone" | "approval.unmarked" | "approval.marked" | "approval.once-only" | "confirm.name-mismatch" | "confirm.countdown" | "offer.gone" | "offer.answering" | "offer.changed" | "offer.locked" | "offer.unmoved" | "session.started" | "session.busy" | "shell.no-container" | "shell.pod-not-running" | "terminal.start-failed" | "terminal.wait-failed" | "terminal.kubeconfig-path" | "logs.unsupported-target" | "logs.invalid-time" | "logs.no-previous" | "logs.stream-failed" | "filter.invalid-regex" | "filter.invalid-selector" | "object.not-listed" | "object.values-withheld" | "secret.not-a-secret" | "secret.no-key" | "helm.not-a-release" | "helm.truncated" | "helm.too-large" | "helm.revision-gone" | "helm.no-value" | "proxy.unbound" | "link.refused" | "link.open-failed" | "keyboard.unavailable" | "keyboard.not-found" | "mcp.not-connected" | "mcp.invalid-argument" | "mcp.too-large" | "mcp.rate-limited" | "mcp.not-running" | "kind.unknown" | "kind.ambiguous" | "draft.gone" | "draft.secret" | "draft.masked" | "draft.test-failed" | "draft.invalid-patch" | "draft.forbidden" | "draft.wrong-target" | "draft.exists";
 
 export type ErrorKind = "invalidInput" | "notFound" | "conflict" | "forbidden" | "unauthorized" | "permissions" | "timeout" | "unavailable" | "internal";
 
@@ -915,6 +927,16 @@ from: string,
  * RFC 3339, or empty without spans.
  */
 to: string, buckets: Array<Bucket>, };
+
+/**
+ * The revisions of a workload, newest first.
+ */
+export type History = { revisions: Array<Revision>, 
+/**
+ * Why they cannot be read, such as a list the cluster refuses; the
+ * revisions are empty then.
+ */
+problem: IpcError | null, };
 
 /**
  * The error every command returns, and every state that holds a failure.
@@ -1564,7 +1586,11 @@ related: Related | null,
  * listed all the same. An object that had an answer keeps its figures
  * while the request that serves it is asked anew.
  */
-usage: Usage | null, };
+usage: Usage | null, 
+/**
+ * Present when it changed, while the history part is shown.
+ */
+history: History | null, };
 
 export type ObjectEvent = { 
 /**
@@ -1595,10 +1621,10 @@ fieldPath: string | null, };
 /**
  * What the views of an open object ask for; Rust follows only these. The page
  * asks for the Overview on every view, so that its header and its keys hold on
- * all of them. It asks for the events and the related objects only while their
- * view is shown, for the manifest while the YAML view is shown or, in an
- * editor, an edit is held, and for the usage only of a pod or a node, on the
- * Overview, in a visible window.
+ * all of them. It asks for the events, the related objects and a workload's
+ * revisions only while their view is shown, for the manifest while the YAML
+ * view is shown or, in an editor, an edit is held, and for the usage only of a
+ * pod or a node, on the Overview, in a visible window.
  */
 export type ObjectParts = { 
 /**
@@ -1624,7 +1650,12 @@ related: boolean,
  * What a pod or a node uses, read while the Overview is shown and the
  * document is visible.
  */
-usage: boolean, };
+usage: boolean, 
+/**
+ * The revisions of a Deployment, a StatefulSet or a DaemonSet, while the
+ * History view is shown; ignored for any other kind.
+ */
+history: boolean, };
 
 /**
  * Names one object of a space.
@@ -1835,7 +1866,7 @@ export type PlanId = number;
 /**
  * What a person asks a command to do.
  */
-export type PlanRequest = { "action": "delete", space: string, targets: Array<ResourceRef>, } | { "action": "scale", space: string, target: ResourceRef, replicas: number, } | { "action": "restart", space: string, target: ResourceRef, } | { "action": "cordon", space: string, node: string, unschedulable: boolean, } | { "action": "drain", space: string, node: string, } | { "action": "trigger", space: string, namespace: string, name: string, } | { "action": "suspend", space: string, target: ResourceRef, suspend: boolean, } | { "action": "undo", space: string, } | { "action": "reveal", object: SubscriptionId, key: string, } | { "action": "revealHelm", release: SubscriptionId, revision: number, part: HelmPart, } | { "action": "apply", space: string, preview: PreviewId, } | { "action": "shell", target: ShellTarget, kind: ShellKind, } | { "action": "setMode", context: string, mode: Mode | null, } | { "action": "setEnvironment", context: string, environment: Environment | null, } | { "action": "unlock", context: string, } | { "action": "mcpGrant", client: string, context: string, namespaces: Namespaces, logs: boolean, } | { "action": "startOver" };
+export type PlanRequest = { "action": "delete", space: string, targets: Array<ResourceRef>, } | { "action": "scale", space: string, target: ResourceRef, replicas: number, } | { "action": "restart", space: string, target: ResourceRef, } | { "action": "cordon", space: string, node: string, unschedulable: boolean, } | { "action": "drain", space: string, node: string, } | { "action": "trigger", space: string, namespace: string, name: string, } | { "action": "suspend", space: string, target: ResourceRef, suspend: boolean, } | { "action": "undo", space: string, } | { "action": "reveal", object: SubscriptionId, key: string, } | { "action": "revealHelm", release: SubscriptionId, revision: number, part: HelmPart, } | { "action": "apply", space: string, preview: PreviewId, } | { "action": "rollback", space: string, preview: PreviewId, } | { "action": "shell", target: ShellTarget, kind: ShellKind, } | { "action": "setMode", context: string, mode: Mode | null, } | { "action": "setEnvironment", context: string, environment: Environment | null, } | { "action": "unlock", context: string, } | { "action": "mcpGrant", client: string, context: string, namespaces: Namespaces, logs: boolean, } | { "action": "startOver" };
 
 export type PluginStatus = { "state": "idle" } | { "state": "waiting" } | { "state": "running", 
 /**
@@ -1853,9 +1884,10 @@ expires: string | null, } | { "state": "failed", error: IpcError, output: string
 installHint: string | null, };
 
 /**
- * What a preview prepared, kept in Rust for the page that asked until a
- * plan takes it (`PlanRequest::Apply`) or the page ends; a newer preview
- * of the same object replaces it.
+ * What a preview prepared, an edit's or a rollback's, kept in Rust for the
+ * page that asked until a plan takes it (`PlanRequest::Apply`,
+ * `PlanRequest::Rollback`) or the page ends; a newer preview of the same
+ * object replaces it.
  */
 export type PreviewId = number;
 
@@ -2097,6 +2129,56 @@ export type ReviewedPlugin = { plugin: ExecPlugin,
 contexts: Array<string>, };
 
 /**
+ * One revision of a workload: a ReplicaSet of a Deployment, or a
+ * ControllerRevision of a StatefulSet or a DaemonSet. A rollback gives the
+ * revision it returns to the next number, so a revision is named by its
+ * object, never by its number.
+ */
+export type Revision = { 
+/**
+ * Its object's name, which names it in requests and addresses.
+ */
+name: string, uid: string, 
+/**
+ * A ReplicaSet's `deployment.kubernetes.io/revision`, 0 where it has
+ * none, or a ControllerRevision's `revision`.
+ */
+number: number, 
+/**
+ * The numbers rollbacks took it from, oldest first: a ReplicaSet's
+ * `deployment.kubernetes.io/revision-history`; empty otherwise.
+ */
+earlier: Array<number>, 
+/**
+ * RFC 3339, its object's creation.
+ */
+created: string, 
+/**
+ * Its template's images, init containers first, in the template's order.
+ */
+images: Array<string>, 
+/**
+ * It differs from the next older revision only by the template's
+ * `kubectl.kubernetes.io/restartedAt`.
+ */
+restart: boolean, 
+/**
+ * Its object's `kubernetes.io/change-cause`.
+ */
+cause: string | null, 
+/**
+ * The workload's template is this revision's: a rollback to it changes
+ * nothing.
+ */
+current: boolean, 
+/**
+ * Its pods where a status says them: a ReplicaSet's ready and desired
+ * replicas, a StatefulSet's for its current and its update revision;
+ * none otherwise.
+ */
+pods: RevisionPods | null, };
+
+/**
  * A revision as `helm history` prints it.
  */
 export type RevisionLine = { revision: number, 
@@ -2124,6 +2206,33 @@ rollbackOf: number | null,
  * Why it cannot be read, as [`ReleaseBatch::problem`] says.
  */
 problem: IpcError | null, };
+
+export type RevisionPods = { ready: number, desired: number, };
+
+/**
+ * What the dry-run of a rollback found; a closed set, so the webview
+ * cannot miss a case.
+ */
+export type RollbackPreviewed = { "state": "unchanged", number: number, } | { "state": "ready", id: PreviewId, 
+/**
+ * The revision's number as the preview read it, which the plan's
+ * kubectl line names.
+ */
+number: number, live: unknown, result: unknown, 
+/**
+ * The server's warnings for the dry run.
+ */
+warnings: Array<string>, };
+
+/**
+ * A rollback to preview: the server dry-runs the exact request, and Twigo
+ * keeps what it prepared for the page, which a plan takes by its id.
+ */
+export type RollbackRequest = { space: string, target: ResourceRef, 
+/**
+ * The revision's object's name.
+ */
+revision: string, };
 
 export type Row = { id: RowId, 
 /**
@@ -2567,6 +2676,12 @@ export type Window = {
  */
 start: number, ids: Array<RowId>, };
 
+/**
+ * A workload of a space, whose revisions are read once, as the quick pick
+ * of Roll Back… does from a list's row, which opens no object.
+ */
+export type WorkloadRef = { space: string, target: ResourceRef, };
+
 export type Commands = {
   spaces_list: { request: null; response: Array<Space>; message: null };
   contexts_watch: { request: null; response: Catalog; message: Catalog };
@@ -2576,6 +2691,7 @@ export type Commands = {
   command_cancel: { request: PlanId; response: null; message: null };
   access_review: { request: AccessQuery; response: Array<boolean>; message: null };
   apply_preview: { request: ApplyRequest; response: ApplyPreviewed; message: null };
+  rollback_preview: { request: RollbackRequest; response: RollbackPreviewed; message: null };
   space_open: { request: string; response: Space; message: null };
   resources_watch: { request: string; response: null; message: Discovered };
   namespaces_list: { request: string; response: Array<string>; message: null };
@@ -2591,6 +2707,8 @@ export type Commands = {
   object_ack: { request: Ack; response: null; message: null };
   object_values: { request: GetValues; response: Array<string | null>; message: null };
   object_close: { request: SubscriptionId; response: null; message: null };
+  revisions_get: { request: WorkloadRef; response: History; message: null };
+  revisions_compare: { request: CompareWorkloadRevisions; response: ComparedTemplates; message: null };
   helm_list_subscribe: { request: ReleaseListQuery; response: SubscriptionId; message: ListBatch };
   helm_release_open: { request: OpenRelease; response: SubscriptionId; message: ReleaseBatch };
   helm_release_set_view: { request: SetReleaseView; response: null; message: null };

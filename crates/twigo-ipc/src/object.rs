@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Gvr, IpcError, MetricsState, SubscriptionId, ViewState};
+use crate::{Gvr, History, IpcError, MetricsState, SubscriptionId, ViewState};
 
 /// Names one object of a space.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -23,10 +23,10 @@ pub struct ObjectQuery {
 
 /// What the views of an open object ask for; Rust follows only these. The page
 /// asks for the Overview on every view, so that its header and its keys hold on
-/// all of them. It asks for the events and the related objects only while their
-/// view is shown, for the manifest while the YAML view is shown or, in an
-/// editor, an edit is held, and for the usage only of a pod or a node, on the
-/// Overview, in a visible window.
+/// all of them. It asks for the events, the related objects and a workload's
+/// revisions only while their view is shown, for the manifest while the YAML
+/// view is shown or, in an editor, an edit is held, and for the usage only of a
+/// pod or a node, on the Overview, in a visible window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ObjectParts {
     /// The Overview document, its events included: Rust watches the object's
@@ -43,6 +43,9 @@ pub struct ObjectParts {
     /// What a pod or a node uses, read while the Overview is shown and the
     /// document is visible.
     pub usage: bool,
+    /// The revisions of a Deployment, a StatefulSet or a DaemonSet, while the
+    /// History view is shown; ignored for any other kind.
+    pub history: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -95,6 +98,8 @@ pub struct ObjectBatch {
     /// listed all the same. An object that had an answer keeps its figures
     /// while the request that serves it is asked anew.
     pub usage: Option<Usage>,
+    /// Present when it changed, while the history part is shown.
+    pub history: Option<History>,
 }
 
 /// What a pod or a node uses, from the sample its list's rows show.

@@ -9,9 +9,10 @@ use ts_rs::TS;
 
 use crate::{DraftId, ResourceRef};
 
-/// What a preview prepared, kept in Rust for the page that asked until a
-/// plan takes it (`PlanRequest::Apply`) or the page ends; a newer preview
-/// of the same object replaces it.
+/// What a preview prepared, an edit's or a rollback's, kept in Rust for the
+/// page that asked until a plan takes it (`PlanRequest::Apply`,
+/// `PlanRequest::Rollback`) or the page ends; a newer preview of the same
+/// object replaces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub struct PreviewId(pub u32);
 

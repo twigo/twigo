@@ -306,6 +306,7 @@ const OVERVIEW: ObjectParts = ObjectParts {
     events: false,
     related: false,
     usage: false,
+    history: false,
 };
 
 #[tokio::test]

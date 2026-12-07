@@ -164,6 +164,7 @@ const PINNED: &[(ErrorCode, &str, ErrorKind)] = &[
     (ActionMixedTargets, "action.mixed-targets", InvalidInput),
     (ActionUnquotable, "action.unquotable", InvalidInput),
     (ActionDrainRefused, "action.drain-refused", InvalidInput),
+    (ActionRevisionGone, "action.revision-gone", NotFound),
     (ApplyInvalidEdit, "apply.invalid-edit", InvalidInput),
     (ApplyMaskedValue, "apply.masked-value", InvalidInput),
     (ApplyWrongTarget, "apply.wrong-target", InvalidInput),

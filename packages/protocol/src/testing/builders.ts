@@ -172,6 +172,7 @@ export function objectBatch(
     events: null,
     related: null,
     usage: null,
+    history: null,
     ...rest,
   };
 }

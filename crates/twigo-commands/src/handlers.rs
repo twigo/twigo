@@ -17,9 +17,10 @@ use twigo_ipc::command::{
     LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss, McpClientForget, McpClientMake,
     McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck, ObjectClose, ObjectOpen,
     ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue, ReportProblem, ReportSave,
-    ResourcesWatch, SchemaGet, ShellAcknowledge, ShellClose, ShellContainersGet,
-    ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput, ShellSetSize,
-    SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen,
+    ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview, SchemaGet, ShellAcknowledge,
+    ShellClose, ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen,
+    ShellSendInput, ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate,
+    UrlOpen,
 };
 use twigo_ipc::{
     DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
@@ -91,6 +92,8 @@ of_the_core! {
     AccessReview => access_review,
     ListQueryOnce => list_query,
     HelmCompare => helm_compare,
+    RevisionsGet => revisions_get,
+    RevisionsCompare => revisions_compare,
     SchemaGet => schema,
     ShellContainersGet => shell_containers,
     ForwardPortsGet => forward_ports,
@@ -237,6 +240,20 @@ impl Handler for ApplyPreview {
     ) -> Answer<Self::Response> {
         let core = Arc::clone(cx.core);
         Answer::later(async move { core.apply_preview(&window, request).await })
+    }
+}
+
+impl Handler for RollbackPreview {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        request: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move { core.rollback_preview(&window, request).await })
     }
 }
 

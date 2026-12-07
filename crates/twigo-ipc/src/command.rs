@@ -9,17 +9,18 @@ use ts_rs::TS;
 
 use crate::{
     AccessQuery, Ack, AgentEvent, AnswerApproval, AnswerKubeconfigOffer, ApplyPreviewed,
-    ApplyRequest, ApprovalEvent, Catalog, ClusterVersion, CompareRevisions, ComparedRevisions,
-    ContextAuth, DiagnosticsEntry, Discovered, DownloadLogs, DraftId, DraftOpened, ExecReview,
-    Execute, FirstRows, Forward, ForwardEvent, ForwardId, ForwardPorts, ForwardStarted,
-    ForwardTarget, GetValues, IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent,
-    ListBatch, ListQuery, ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext,
-    McpClientMade, Message, NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject,
-    OpenRelease, OpenShell, OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch,
-    ReleaseListQuery, Report, ResumeForward, SaveReport, SchemaQuery, SetLogLevel, SetLogSource,
-    SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
+    ApplyRequest, ApprovalEvent, Catalog, ClusterVersion, CompareRevisions,
+    CompareWorkloadRevisions, ComparedRevisions, ComparedTemplates, ContextAuth, DiagnosticsEntry,
+    Discovered, DownloadLogs, DraftId, DraftOpened, ExecReview, Execute, FirstRows, Forward,
+    ForwardEvent, ForwardId, ForwardPorts, ForwardStarted, ForwardTarget, GetValues, History,
+    IpcError, KeyboardLayout, KubeconfigOffer, KubeconfigOfferEvent, ListBatch, ListQuery,
+    ListedRows, LogBatch, MakeMcpClient, McpClient, McpClientContext, McpClientMade, Message,
+    NewTerminal, NoChannel, ObjectBatch, OpenIssue, OpenLogs, OpenObject, OpenRelease, OpenShell,
+    OperationEvent, PageId, Plan, PlanId, PlanRequest, ReleaseBatch, ReleaseListQuery, Report,
+    ResumeForward, RollbackPreviewed, RollbackRequest, SaveReport, SchemaQuery, SetLogLevel,
+    SetLogSource, SetLogView, SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck,
     ShellContainers, ShellEnvironment, ShellInput, ShellMessage, ShellPod, ShellResize, Space,
-    StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession,
+    StartForward, StateEntry, StateSnapshot, SubscriptionId, TerminalSession, WorkloadRef,
 };
 
 /// A command of [`commands!`](crate::commands), which alone implements
@@ -69,6 +70,7 @@ macro_rules! commands {
             $crate::command::CommandCancel,
             $crate::command::AccessReview,
             $crate::command::ApplyPreview,
+            $crate::command::RollbackPreview,
             $crate::command::SpaceOpen,
             $crate::command::ResourcesWatch,
             $crate::command::NamespacesList,
@@ -84,6 +86,8 @@ macro_rules! commands {
             $crate::command::ObjectAck,
             $crate::command::ObjectValues,
             $crate::command::ObjectClose,
+            $crate::command::RevisionsGet,
+            $crate::command::RevisionsCompare,
             $crate::command::HelmListSubscribe,
             $crate::command::HelmReleaseOpen,
             $crate::command::HelmReleaseSetView,
@@ -252,6 +256,18 @@ impl Command for ApplyPreview {
     type Message = NoChannel;
 }
 
+/// Dry-runs the rollback of a Deployment, a StatefulSet or a DaemonSet to
+/// one of its revisions: it writes nothing, and a plan asked for by the
+/// answer's id sends what it prepared.
+pub struct RollbackPreview;
+
+impl Command for RollbackPreview {
+    const NAME: &'static str = "rollback_preview";
+    type Request = RollbackRequest;
+    type Response = RollbackPreviewed;
+    type Message = NoChannel;
+}
+
 /// The one-context space of a context, created if it has none (ARCHITECTURE 4.2).
 pub struct SpaceOpen;
 
@@ -402,6 +418,28 @@ impl Command for ObjectClose {
     const NAME: &'static str = "object_close";
     type Request = SubscriptionId;
     type Response = ();
+    type Message = NoChannel;
+}
+
+/// The revisions of a Deployment, a StatefulSet or a DaemonSet, read once,
+/// for Roll Back… where no object is open.
+pub struct RevisionsGet;
+
+impl Command for RevisionsGet {
+    const NAME: &'static str = "revisions_get";
+    type Request = WorkloadRef;
+    type Response = History;
+    type Message = NoChannel;
+}
+
+/// Two revisions of a workload, their pod templates as a rollback would
+/// write them, for the diff editor.
+pub struct RevisionsCompare;
+
+impl Command for RevisionsCompare {
+    const NAME: &'static str = "revisions_compare";
+    type Request = CompareWorkloadRevisions;
+    type Response = ComparedTemplates;
     type Message = NoChannel;
 }
 

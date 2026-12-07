@@ -11,6 +11,7 @@ mod grant;
 mod protection;
 mod restart;
 mod reveal;
+pub(crate) mod rollback;
 mod scale;
 mod shell;
 mod start_over;

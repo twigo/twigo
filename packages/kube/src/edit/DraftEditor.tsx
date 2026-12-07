@@ -53,6 +53,7 @@ export function DraftEditor({
       events: false,
       related: false,
       usage: false,
+      history: false,
     },
     visible,
   );

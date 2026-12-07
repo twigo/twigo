@@ -84,6 +84,9 @@ pub enum PlanRequest {
     /// Applies what a preview prepared, or for a Pod or a Job whose edit
     /// the server refused as immutable deletes it and creates it anew.
     Apply { space: String, preview: PreviewId },
+    /// Rolls a Deployment, a StatefulSet or a DaemonSet back to the revision
+    /// a preview dry-ran, as `kubectl rollout undo --to-revision` does.
+    Rollback { space: String, preview: PreviewId },
     /// Opens a shell in a container or attaches to its main process, as
     /// `kubectl exec -it` and `kubectl attach -it` do.
     Shell {

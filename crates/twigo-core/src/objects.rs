@@ -570,6 +570,7 @@ impl Batches for Open {
             events: None,
             related: None,
             usage: None,
+            history: None,
         }
     }
 }
@@ -747,6 +748,7 @@ impl Shown<'_> {
             events: (parts.events && dirty.events).then(|| (*events).clone()),
             related: (parts.related && dirty.related).then(|| (*related).clone()),
             usage: usage.clone(),
+            history: None,
         }
     }
 }
@@ -1063,6 +1065,7 @@ mod tests {
                 events: false,
                 related: false,
                 usage: false,
+                history: false,
             },
             None,
             move |batch| sender.send(batch).is_ok(),
@@ -1121,6 +1124,7 @@ mod tests {
         events: true,
         related: true,
         usage: false,
+        history: false,
     };
 
     const HIDDEN: ObjectParts = ObjectParts {
@@ -1129,6 +1133,7 @@ mod tests {
         events: false,
         related: false,
         usage: false,
+        history: false,
     };
 
     #[tokio::test(start_paused = true)]
@@ -1251,6 +1256,7 @@ mod tests {
                 events: true,
                 related: true,
                 usage: false,
+                history: false,
             },
             dirty: &Dirty::all(),
             object: Some(&secret),
@@ -1293,6 +1299,7 @@ mod tests {
                 events: false,
                 related: false,
                 usage: false,
+                history: false,
             },
             dirty: &Dirty::all(),
             object: Some(&pod),
@@ -1356,6 +1363,7 @@ mod tests {
                 events: false,
                 related: false,
                 usage: false,
+                history: false,
             },
             dirty: &Dirty::all(),
             object: Some(&release),

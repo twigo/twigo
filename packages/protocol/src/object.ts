@@ -116,6 +116,7 @@ function sameParts(a: ObjectParts, b: ObjectParts): boolean {
     a.manifest === b.manifest &&
     a.events === b.events &&
     a.related === b.related &&
-    a.usage === b.usage
+    a.usage === b.usage &&
+    a.history === b.history
   );
 }
