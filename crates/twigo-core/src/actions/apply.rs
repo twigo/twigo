@@ -1225,7 +1225,7 @@ fn tried(
 /// (`Bus::previewing`); where it does not, in `read-only` or a context
 /// nobody marked, the preview is refused unless the answer says
 /// kube-apiserver serves the group itself.
-async fn previewing(
+pub(crate) async fn previewing(
     core: &Core,
     clients: &Arc<Clients>,
     target: &Target,

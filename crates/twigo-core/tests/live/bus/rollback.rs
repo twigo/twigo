@@ -7,9 +7,13 @@
 use kube::Api;
 use kube::api::{ApiResource, DynamicObject, ListParams, Patch, PatchParams, PostParams};
 use serde_json::{Value, json};
-use twigo_core::Core;
-use twigo_ipc::{CompareWorkloadRevisions, ErrorCode, History, ResourceRef, WorkloadRef};
+use twigo_core::{Core, Window};
+use twigo_ipc::{
+    CompareWorkloadRevisions, ErrorCode, History, ResourceRef, RollbackPreviewed, RollbackRequest,
+    WorkloadRef,
+};
 
+use super::apply::{read, settled};
 use super::{Cluster, core, eventually, reference};
 
 /// The kinds a rollback acts on.
@@ -61,6 +65,13 @@ impl Kind {
 
     fn target(self, namespace: &str, name: &str) -> ResourceRef {
         reference("apps", "v1", self.resource(), Some(namespace), name)
+    }
+
+    fn path(self, namespace: &str, name: &str) -> String {
+        format!(
+            "/apis/apps/v1/namespaces/{namespace}/{}/{name}",
+            self.resource()
+        )
     }
 }
 
@@ -224,5 +235,134 @@ async fn a_comparison_reads_both_revisions_templates_as_a_rollback_writes_them()
             .await
             .unwrap();
     }
+    cluster.delete(&namespace).await;
+}
+
+async fn preview(
+    core: &Core,
+    window: &Window,
+    space: &str,
+    target: ResourceRef,
+    revision: &str,
+) -> Result<RollbackPreviewed, twigo_ipc::IpcError> {
+    core.rollback_preview(
+        window,
+        RollbackRequest {
+            space: space.to_owned(),
+            target,
+            revision: revision.to_owned(),
+        },
+    )
+    .await
+}
+
+/// What a write would move: its generation and its resourceVersion.
+fn written(object: &Value) -> (Value, Value) {
+    let metadata = &object["metadata"];
+    (
+        metadata["generation"].clone(),
+        metadata["resourceVersion"].clone(),
+    )
+}
+
+fn image(object: &Value) -> &Value {
+    &object["spec"]["template"]["spec"]["containers"][0]["image"]
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_preview_dry_runs_the_rollback_and_sends_nothing_where_the_revision_runs_already() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-preview").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    for kind in KINDS {
+        let name = kind.resource().trim_end_matches('s');
+        workload(&cluster, &namespace, kind, name, &["fake:1", "fake:2"]).await;
+        let path = kind.path(&namespace, name);
+        let before = settled(&cluster.admin, &path).await;
+        let revisions = history(&core, space, kind, &namespace, name)
+            .await
+            .revisions;
+        let target = || kind.target(&namespace, name);
+
+        let previewed = preview(&core, &window, space, target(), &revisions[1].name)
+            .await
+            .unwrap();
+        let RollbackPreviewed::Ready {
+            number,
+            live,
+            result,
+            ..
+        } = previewed
+        else {
+            panic!("{kind:?}: {previewed:?}");
+        };
+        assert_eq!(number, 1);
+        assert_eq!(
+            (image(&live), image(&result)),
+            (&json!("fake:2"), &json!("fake:1"))
+        );
+        for side in [&live, &result] {
+            assert_eq!(written(side), (Value::Null, Value::Null), "{kind:?}");
+        }
+        let unchanged = preview(&core, &window, space, target(), &revisions[0].name)
+            .await
+            .unwrap();
+        assert_eq!(unchanged, RollbackPreviewed::Unchanged { number: 2 });
+        let after = read(&cluster.admin, &path).await;
+        assert_eq!(
+            written(&after),
+            written(&before),
+            "{kind:?}: nothing was written"
+        );
+
+        let other = format!("{name}-other");
+        workload(&cluster, &namespace, kind, &other, &["fake:9"]).await;
+        let elsewhere = history(&core, space, kind, &namespace, &other)
+            .await
+            .revisions;
+        let gone = preview(&core, &window, space, target(), &elsewhere[0].name)
+            .await
+            .unwrap_err();
+        assert_eq!(gone.code, ErrorCode::ActionRevisionGone, "{kind:?}");
+    }
+
+    let deployments = Kind::Deployment.api(&cluster, &namespace);
+    deployments
+        .patch(
+            "deployment",
+            &PatchParams::default(),
+            &Patch::Merge(json!({ "spec": { "paused": true } })),
+        )
+        .await
+        .unwrap();
+    let revisions = history(&core, space, Kind::Deployment, &namespace, "deployment")
+        .await
+        .revisions;
+    let paused = preview(
+        &core,
+        &window,
+        space,
+        Kind::Deployment.target(&namespace, "deployment"),
+        &revisions[1].name,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(paused.code, ErrorCode::ActionPaused);
+
+    let replica_set = reference(
+        "apps",
+        "v1",
+        "replicasets",
+        Some(&namespace),
+        &revisions[0].name,
+    );
+    let unsupported = preview(&core, &window, space, replica_set, &revisions[1].name)
+        .await
+        .unwrap_err();
+    assert_eq!(unsupported.code, ErrorCode::ActionUnsupportedKind);
     cluster.delete(&namespace).await;
 }
