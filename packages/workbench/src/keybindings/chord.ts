@@ -21,32 +21,30 @@ export class KeySyntaxError extends Error {
 }
 
 /** Named keys and the `KeyboardEvent.code` they sit on, whatever the layout. */
-export const NAMED_KEYS: Readonly<Record<string, string>> = {
-  enter: "Enter",
-  escape: "Escape",
-  tab: "Tab",
-  space: "Space",
-  backspace: "Backspace",
-  delete: "Delete",
-  insert: "Insert",
-  home: "Home",
-  end: "End",
-  pageup: "PageUp",
-  pagedown: "PageDown",
-  up: "ArrowUp",
-  down: "ArrowDown",
-  left: "ArrowLeft",
-  right: "ArrowRight",
-  numpad0: "Numpad0",
-  numpad_add: "NumpadAdd",
-  numpad_subtract: "NumpadSubtract",
-  ...Object.fromEntries(
-    Array.from({ length: 19 }, (_, index) => [
-      `f${index + 1}`,
-      `F${index + 1}`,
-    ]),
+export const NAMED_KEYS: ReadonlyMap<string, string> = new Map([
+  ["enter", "Enter"],
+  ["escape", "Escape"],
+  ["tab", "Tab"],
+  ["space", "Space"],
+  ["backspace", "Backspace"],
+  ["delete", "Delete"],
+  ["insert", "Insert"],
+  ["home", "Home"],
+  ["end", "End"],
+  ["pageup", "PageUp"],
+  ["pagedown", "PageDown"],
+  ["up", "ArrowUp"],
+  ["down", "ArrowDown"],
+  ["left", "ArrowLeft"],
+  ["right", "ArrowRight"],
+  ["numpad0", "Numpad0"],
+  ["numpad_add", "NumpadAdd"],
+  ["numpad_subtract", "NumpadSubtract"],
+  ...Array.from(
+    { length: 19 },
+    (_, index) => [`f${index + 1}`, `F${index + 1}`] as const,
   ),
-};
+]);
 
 /**
  * Parses chords separated by spaces (`mod+k mod+s`), as in VS Code's
@@ -90,7 +88,7 @@ function parseChord(part: string, source: string, platform: Platform): Chord {
         throw new KeySyntaxError(source, `unknown modifier "${modifier}"`);
     }
   }
-  if (!(key in NAMED_KEYS) && key.length !== 1) {
+  if (!NAMED_KEYS.has(key) && key.length !== 1) {
     throw new KeySyntaxError(source, `unknown key "${key}"`);
   }
   return { ...chord, key };

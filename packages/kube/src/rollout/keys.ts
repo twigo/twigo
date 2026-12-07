@@ -1,4 +1,4 @@
-import type { ContextValue, Lookup } from "@twigo/workbench";
+import { overlay, type ContextValue, type Lookup } from "@twigo/workbench";
 import type { EditServices } from "../edit/services";
 import { parseDiffUri } from "../uri";
 import { workloadOf } from "./workload";
@@ -45,7 +45,7 @@ export function rolloutLookup(
   base: Lookup,
 ): Lookup {
   const keys = rolloutKeys(edits, uri);
-  return (key) => (key in keys ? keys[key] : base(key));
+  return overlay(base, keys);
 }
 
 /** The context keys of a History view's marks, which its commands read. */

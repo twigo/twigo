@@ -1,5 +1,5 @@
 import type { Blocked, Forward } from "@twigo/protocol";
-import { canUnlock, type Lookup } from "@twigo/workbench";
+import { canUnlock, overlay, type Lookup } from "@twigo/workbench";
 import { listensOn, webOf } from "./words";
 
 /**
@@ -41,6 +41,5 @@ export function forwardKeys(
 
 /** `lookup`, answering the forward's keys as well. */
 export function withForward(lookup: Lookup, forward: Forward): Lookup {
-  const keys = forwardKeys(forward);
-  return (key) => keys[key] ?? lookup(key);
+  return overlay(lookup, forwardKeys(forward));
 }

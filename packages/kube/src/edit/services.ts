@@ -3,6 +3,7 @@ import {
   parseAddress,
   unchangeable,
   type ContextValue,
+  overlay,
   type Lookup,
   type Workbench,
 } from "@twigo/workbench";
@@ -151,5 +152,5 @@ export const EDIT_KEYS: readonly string[] = [
 
 export function editLookup(edits: EditKeys, uri: string, base: Lookup): Lookup {
   const keys = editKeys(edits, uri);
-  return (key) => (key in keys ? keys[key] : base(key));
+  return overlay(base, keys);
 }

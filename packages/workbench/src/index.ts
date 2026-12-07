@@ -5,6 +5,7 @@ export {
   type NativeMenu,
   type NativeMenuItem,
 } from "./commands/nativeMenu";
+export { overlay } from "./contextkey/overlay";
 export type { Scope } from "./contextkey/service";
 export type { ContextValue, Lookup } from "./contextkey/when";
 export {

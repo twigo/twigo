@@ -58,47 +58,47 @@ export function nativeMenus(workbench: Workbench): NativeMenu[] {
 }
 
 /** The US characters a key types with Shift, by the key's own character, for muda's code names. */
-const SHIFTED: Readonly<Record<string, string>> = {
-  "~": "`",
-  "!": "1",
-  "@": "2",
-  "#": "3",
-  $: "4",
-  "%": "5",
-  "^": "6",
-  "&": "7",
-  "*": "8",
-  "(": "9",
-  ")": "0",
-  _: "-",
-  "+": "=",
-  "{": "[",
-  "}": "]",
-  "|": "\\",
-  ":": ";",
-  '"': "'",
-  "<": ",",
-  ">": ".",
-  "?": "/",
-};
+const SHIFTED: ReadonlyMap<string, string> = new Map([
+  ["~", "`"],
+  ["!", "1"],
+  ["@", "2"],
+  ["#", "3"],
+  ["$", "4"],
+  ["%", "5"],
+  ["^", "6"],
+  ["&", "7"],
+  ["*", "8"],
+  ["(", "9"],
+  [")", "0"],
+  ["_", "-"],
+  ["+", "="],
+  ["{", "["],
+  ["}", "]"],
+  ["|", "\\"],
+  [":", ";"],
+  ['"', "'"],
+  ["<", ","],
+  [">", "."],
+  ["?", "/"],
+]);
 
-const NAMED: Readonly<Record<string, string>> = {
-  enter: "Enter",
-  escape: "Escape",
-  tab: "Tab",
-  space: "Space",
-  backspace: "Backspace",
-  delete: "Delete",
-  insert: "Insert",
-  home: "Home",
-  end: "End",
-  pageup: "PageUp",
-  pagedown: "PageDown",
-  up: "Up",
-  down: "Down",
-  left: "Left",
-  right: "Right",
-};
+const NAMED: ReadonlyMap<string, string> = new Map([
+  ["enter", "Enter"],
+  ["escape", "Escape"],
+  ["tab", "Tab"],
+  ["space", "Space"],
+  ["backspace", "Backspace"],
+  ["delete", "Delete"],
+  ["insert", "Insert"],
+  ["home", "Home"],
+  ["end", "End"],
+  ["pageup", "PageUp"],
+  ["pagedown", "PageDown"],
+  ["up", "Up"],
+  ["down", "Down"],
+  ["left", "Left"],
+  ["right", "Right"],
+]);
 
 /**
  * A chord as Tauri's menu accelerator. macOS matches a key equivalent by the
@@ -109,9 +109,9 @@ export function accelerator(
   chord: Chord,
   platform: Platform,
 ): string | undefined {
-  const shifted = SHIFTED[chord.key];
+  const shifted = SHIFTED.get(chord.key);
   const key =
-    NAMED[chord.key] ??
+    NAMED.get(chord.key) ??
     (/^f([1-9]|1[0-9])$/.test(chord.key)
       ? chord.key.toUpperCase()
       : undefined) ??

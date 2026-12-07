@@ -10,10 +10,10 @@ import {
   type GridItem,
 } from "@twigo/ui";
 import {
+  overlay,
   useChanges,
   useListRegistration,
   useWorkbench,
-  type Lookup,
 } from "@twigo/workbench";
 import { Age } from "../object/values";
 import { ViewStatus } from "../ViewStatus";
@@ -72,10 +72,6 @@ export function RevisionHistory({
   const marked = marks.listed(owner, revisions);
   const pair = marked.length === 2;
   const lookup = workbench.keys.lookup(element);
-  const keyed =
-    (keys: Readonly<Record<string, boolean>>): Lookup =>
-    (key) =>
-      key in keys ? keys[key] : lookup(key);
 
   if (problem) {
     return (
@@ -142,7 +138,7 @@ export function RevisionHistory({
             ? []
             : workbench.actions(
                 "rollout/revision",
-                keyed({
+                overlay(lookup, {
                   [ROLLOUT_CURRENT]: row.current,
                   [ROLLOUT_OLDER]: older !== undefined,
                 }),
@@ -191,7 +187,10 @@ export function RevisionHistory({
           <ActionBar
             actions={workbench.actions(
               "rollout/marked",
-              keyed({ [ROLLOUT_MARKED]: true, [ROLLOUT_PAIR]: pair }),
+              overlay(lookup, {
+                [ROLLOUT_MARKED]: true,
+                [ROLLOUT_PAIR]: pair,
+              }),
               { editor, ...(pair && ends(marked)) },
             )}
           >

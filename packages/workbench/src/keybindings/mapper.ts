@@ -145,7 +145,7 @@ export class KeyboardMapper {
   /** Undefined where no key of the layout types the chord's character. */
   press(chord: Chord): Press | undefined {
     const { ctrl, alt, meta } = chord;
-    const named = NAMED_KEYS[chord.key];
+    const named = NAMED_KEYS.get(chord.key);
     if (named) return { code: named, ctrl, shift: chord.shift, alt, meta };
     const position = this.#byChar.get(chord.key);
     if (!position) return undefined;
