@@ -11,8 +11,30 @@ use super::dependents::{Deleted, dependents};
 
 /// What a plan says of a new template's rollout.
 pub(crate) struct Replacing {
-    pub consequences: Vec<String>,
-    pub affected: Vec<Affected>,
+    /// What its update strategy does to its pods.
+    pub said: String,
+    /// The pods it replaces, none where its update strategy replaces none.
+    pub pods: Option<Vec<ObjectRef>>,
+    /// What Twigo could not read to say which.
+    pub unknown: Vec<String>,
+}
+
+impl Replacing {
+    /// Its words and the pods it replaces, as a plan says them.
+    pub fn told(self) -> (Vec<String>, Vec<Affected>) {
+        let mut consequences = vec![self.said];
+        consequences.extend(self.unknown);
+        let affected = self
+            .pods
+            .filter(|pods| !pods.is_empty())
+            .map(|objects| Affected {
+                title: "Replaces".to_owned(),
+                objects,
+            })
+            .into_iter()
+            .collect();
+        (consequences, affected)
+    }
 }
 
 /// The pods of `object` that a new template replaces, with what its update
@@ -36,19 +58,10 @@ pub(crate) async fn replacing(clients: &Clients, target: &Target, object: &Value
         .filter(|object| object.group.is_empty() && object.kind == "Pod")
         .collect();
     let (said, pods) = replaced(target, object, pods);
-    let mut consequences = vec![said];
-    consequences.extend(following.unknown);
-    let affected = if pods.is_empty() {
-        Vec::new()
-    } else {
-        vec![Affected {
-            title: "Replaces".to_owned(),
-            objects: pods,
-        }]
-    };
     Replacing {
-        consequences,
-        affected,
+        said,
+        pods,
+        unknown: following.unknown,
     }
 }
 
@@ -56,7 +69,11 @@ pub(crate) async fn replacing(clients: &Clients, target: &Target, object: &Value
 /// as its controller rolls it out (kubernetes v1.37.1,
 /// `pkg/controller/statefulset/stateful_set_control.go`, `updateStatefulSet`;
 /// `pkg/controller/daemon/daemon_controller.go`, `updateDaemonSet`).
-fn replaced(target: &Target, object: &Value, pods: Vec<ObjectRef>) -> (String, Vec<ObjectRef>) {
+fn replaced(
+    target: &Target,
+    object: &Value,
+    pods: Vec<ObjectRef>,
+) -> (String, Option<Vec<ObjectRef>>) {
     let strategy = if target.resource.resource == "deployments" {
         &object["spec"]["strategy"]
     } else {
@@ -65,11 +82,11 @@ fn replaced(target: &Target, object: &Value, pods: Vec<ObjectRef>) -> (String, V
     match strategy["type"].as_str() {
         Some("OnDelete") => (
             "Its pods keep running: its update strategy is OnDelete, so each takes the new template only once it is deleted.".to_owned(),
-            Vec::new(),
+            None,
         ),
         Some("Recreate") => (
             "All its pods stop before new ones start, as its update strategy is Recreate.".to_owned(),
-            pods,
+            Some(pods),
         ),
         _ if target.resource.resource == "statefulsets" => {
             // Its partition counts from its first ordinal.
@@ -78,7 +95,7 @@ fn replaced(target: &Target, object: &Value, pods: Vec<ObjectRef>) -> (String, V
             if partition == 0 {
                 return (
                     "Its pods are replaced in turn, as its update strategy says.".to_owned(),
-                    pods,
+                    Some(pods),
                 );
             }
             let prefix = format!("{}-", target.name);
@@ -96,12 +113,12 @@ fn replaced(target: &Target, object: &Value, pods: Vec<ObjectRef>) -> (String, V
                 format!(
                     "Its pods from ordinal {from} up are replaced in turn; those below its partition keep running."
                 ),
-                pods,
+                Some(pods),
             )
         }
         _ => (
             "Its pods are replaced in turn, as its update strategy says.".to_owned(),
-            pods,
+            Some(pods),
         ),
     }
 }

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use twigo_ipc::{ErrorCode, IpcError, ResourceRef};
 use twigo_policy::friction::Risk;
 
-use super::rollout::{Replacing, replacing};
+use super::rollout::replacing;
 use super::{
     AsOf, Check, STRATEGIC_MERGE_PATCH, Target, get, kind_words, same, sentence, write_as_of,
 };
@@ -53,10 +53,7 @@ pub(crate) async fn restart(
         ));
     }
     let uid = object["metadata"]["uid"].as_str().unwrap_or_default();
-    let Replacing {
-        consequences,
-        affected,
-    } = replacing(&clients, &target, &object).await;
+    let (consequences, affected) = replacing(&clients, &target, &object).await.told();
     let workload = format!("{}/{}", target.resource.name(), target.name);
     let kubectl = target.kubectl(&["rollout", "restart", &workload])?;
     let place = target.place();

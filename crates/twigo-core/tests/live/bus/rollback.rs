@@ -1512,6 +1512,18 @@ async fn held(cluster: &Cluster, namespace: &str, name: &str) {
         .unwrap();
 }
 
+/// What a rollback's plan to revision `number` says first of the pods it
+/// lists.
+fn replacing(listed: &[String], number: u64) -> String {
+    if listed.is_empty() {
+        format!(
+            "None of its pods is replaced: those it would replace run revision {number}'s template already."
+        )
+    } else {
+        "Its pods are replaced in turn, as its update strategy says.".to_owned()
+    }
+}
+
 /// The revision the StatefulSet's controller took for its template, once it
 /// synced.
 async fn taken(cluster: &Cluster, path: &str) -> String {
@@ -1576,6 +1588,7 @@ async fn a_stateful_set_s_rollback_replaces_the_pods_of_a_revision_its_controlle
         let mut listed = replaces(&planned);
         listed.sort();
         assert_eq!(listed, replaced, "{name}: its controller took {taken}");
+        assert_eq!(planned.consequences[0], replacing(&listed, 1), "{name}");
     }
     cluster.delete(&namespace).await;
 }
@@ -1630,6 +1643,7 @@ async fn an_undo_to_a_revision_an_older_release_wrote_replaces_its_pods() {
     let mut listed = replaces(&back);
     listed.sort();
     assert_eq!(listed, replaced, "its controller took {taken}");
+    assert_eq!(back.consequences[0], replacing(&listed, 2));
     cluster.delete(&namespace).await;
 }
 

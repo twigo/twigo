@@ -525,8 +525,9 @@ pub(crate) async fn plan(
         &revision.object,
         &prepared.template,
     );
-    let (consequences, affected) = said(&clients, &target, prepared.kind, &object, kept).await;
     let number = prepared.revision.number;
+    let (consequences, affected) =
+        said(&clients, &target, prepared.kind, &object, kept, number).await;
     let kubectl = line(&target, &object, &objects, number)?;
     let what = &prepared.what;
     let place = target.place();
@@ -675,8 +676,9 @@ pub(crate) async fn undoing(
         &read.object,
         &former.template,
     );
-    let (mut consequences, affected) = said(clients, target, former.kind, object, kept).await;
     let number = read.number;
+    let (mut consequences, affected) =
+        said(clients, target, former.kind, object, kept, number).await;
     let kubectl = line(target, object, &objects, number)?;
     let (what, place, context) = (&revert.what, target.place(), &target.context);
     revert.question = format!("Roll back {what} to revision {number}{place} on {context}?");
@@ -814,37 +816,23 @@ fn unseen(before: &Value, object: &Value, patch: &Value, number: u64) -> Option<
     ))
 }
 
-/// What a rollback of `object`, a rollback's or its undo's, does that one
-/// may not expect, and the pods it replaces, but for those of the revision
-/// its controller keeps, `kept`: what its update strategy does to them, a
-/// StatefulSet that waits on a pod that is not ready, an owner that puts
-/// its template back, and a last-applied configuration it leaves.
+/// What a rollback of `object` to its revision `number`, a rollback's or
+/// its undo's, does that one may not expect, and the pods it replaces, but
+/// for those of the revision its controller keeps, `kept`: what its update
+/// strategy does to them, a StatefulSet that waits on a pod that is not
+/// ready, an owner that puts its template back, and a last-applied
+/// configuration it leaves.
 async fn said(
     clients: &Clients,
     target: &Target,
     kind: Workload,
     object: &Value,
     kept: Option<&Value>,
+    number: u64,
 ) -> (Vec<String>, Vec<Affected>) {
-    let Replacing {
-        mut consequences,
-        mut affected,
-    } = replacing(clients, target, object).await;
-    match replaced(clients, target, kind, object, kept).await {
-        Ok(replaced) => {
-            for listed in &mut affected {
-                listed.objects.retain(|pod| replaced.contains(&pod.name));
-            }
-            affected.retain(|listed| !listed.objects.is_empty());
-        }
-        Err(_) => {
-            affected.clear();
-            consequences.push(format!(
-                "Twigo cannot list pods in {}, so it cannot say which run that revision already and which it replaces.",
-                target.namespace.as_deref().unwrap_or_default()
-            ));
-        }
-    }
+    let replacing = replacing(clients, target, object).await;
+    let replaced = replaced(clients, target, kind, object, kept).await;
+    let (mut consequences, affected) = narrowed(replacing, replaced, number);
     consequences.extend(waiting(kind, object));
     consequences.extend(owners(object));
     if !object["metadata"]["annotations"][LAST_APPLIED].is_null() {
@@ -853,6 +841,39 @@ async fn said(
         ));
     }
     (consequences, affected)
+}
+
+/// What `replacing` says a rollback to its revision `number` does, its pods
+/// narrowed to those one read of the workload's pods, `replaced`, names,
+/// and its words to that list: none is replaced where the walk found pods,
+/// read all it needed and left none. Where that read failed, the walk's
+/// pods stay listed, the safe side in a confirmation, with a sentence that
+/// some may stay, unless the walk found none, whose failure to list them it
+/// says already.
+fn narrowed(
+    mut replacing: Replacing,
+    replaced: Result<HashSet<String>, IpcError>,
+    number: u64,
+) -> (Vec<String>, Vec<Affected>) {
+    let Some(pods) = &mut replacing.pods else {
+        return replacing.told();
+    };
+    match replaced {
+        Ok(replaced) => {
+            let found = !pods.is_empty();
+            pods.retain(|pod| replaced.contains(&pod.name));
+            if found && pods.is_empty() && replacing.unknown.is_empty() {
+                replacing.said = format!(
+                    "None of its pods is replaced: those it would replace run revision {number}'s template already."
+                );
+            }
+        }
+        Err(_) if !pods.is_empty() => replacing.unknown.push(format!(
+            "Some of the pods it lists may run revision {number}'s template already and stay: Twigo could not read which revision each runs."
+        )),
+        Err(_) => {}
+    }
+    replacing.told()
 }
 
 /// The pods of `object` a rollback replaces, as one read finds them: all
@@ -971,4 +992,103 @@ fn owners(object: &Value) -> Vec<String> {
         ));
     }
     said
+}
+
+#[cfg(test)]
+mod tests {
+    use twigo_ipc::ObjectRef;
+
+    use super::*;
+
+    const IN_TURN: &str = "Its pods are replaced in turn, as its update strategy says.";
+
+    fn walked(pods: &[&str], unknown: &[&str]) -> Replacing {
+        Replacing {
+            said: IN_TURN.to_owned(),
+            pods: Some(
+                pods.iter()
+                    .map(|name| ObjectRef {
+                        group: String::new(),
+                        version: "v1".to_owned(),
+                        kind: "Pod".to_owned(),
+                        namespace: Some("a".to_owned()),
+                        name: (*name).to_owned(),
+                    })
+                    .collect(),
+            ),
+            unknown: unknown.iter().map(|said| (*said).to_owned()).collect(),
+        }
+    }
+
+    fn told(
+        replacing: Replacing,
+        replaced: Result<HashSet<String>, IpcError>,
+    ) -> (Vec<String>, Vec<String>) {
+        let (said, affected) = narrowed(replacing, replaced, 3);
+        let listed = affected
+            .into_iter()
+            .flat_map(|affected| affected.objects)
+            .map(|pod| pod.name)
+            .collect();
+        (said, listed)
+    }
+
+    fn only(names: &[&str]) -> Result<HashSet<String>, IpcError> {
+        Ok(names.iter().map(|name| (*name).to_owned()).collect())
+    }
+
+    fn refused() -> Result<HashSet<String>, IpcError> {
+        Err(IpcError::new(
+            ErrorCode::ServerForbidden,
+            "pods is forbidden",
+        ))
+    }
+
+    #[test]
+    fn a_rollback_says_none_of_its_pods_is_replaced_only_where_it_read_each() {
+        let none = "None of its pods is replaced: those it would replace run revision 3's template already.";
+        let unlisted = "Twigo cannot list replica sets in a, so it cannot say which go with it.";
+        let cases = [
+            (
+                walked(&["web-0", "web-1"], &[]),
+                only(&["web-1"]),
+                vec![IN_TURN],
+                vec!["web-1"],
+            ),
+            (
+                walked(&["web-0", "web-1"], &[]),
+                only(&[]),
+                vec![none],
+                vec![],
+            ),
+            (walked(&[], &[]), only(&[]), vec![IN_TURN], vec![]),
+            (
+                walked(&[], &[unlisted]),
+                only(&[]),
+                vec![IN_TURN, unlisted],
+                vec![],
+            ),
+        ];
+        for (replacing, replaced, said, listed) in cases {
+            assert_eq!(told(replacing, replaced), (owned(&said), owned(&listed)));
+        }
+    }
+
+    #[test]
+    fn a_rollback_whose_pods_it_cannot_read_again_lists_the_walk_s_and_says_so_once() {
+        let unread = "Some of the pods it lists may run revision 3's template already and stay: Twigo could not read which revision each runs.";
+        let unlisted = "Twigo cannot list pods in a, so it cannot say which go with it.";
+        assert_eq!(
+            told(walked(&["web-0", "web-1"], &[]), refused()),
+            (owned(&[IN_TURN, unread]), owned(&["web-0", "web-1"]))
+        );
+        assert_eq!(
+            told(walked(&[], &[unlisted]), refused()),
+            (owned(&[IN_TURN, unlisted]), Vec::new())
+        );
+    }
+
+    fn owned(said: &[&str]) -> Vec<String> {
+        said.iter().map(|said| (*said).to_owned()).collect()
+    }
 }
