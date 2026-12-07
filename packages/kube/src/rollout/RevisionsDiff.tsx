@@ -14,14 +14,10 @@ import { workloadOf } from "./workload";
 
 const DiffView = lazy(() => import("../edit/DiffView"));
 
-type Answer =
-  | {
-      readonly templates: ComparedTemplates;
-      readonly history: History;
-    }
-  | { readonly error: IpcError };
+type Compared =
+  { readonly templates: ComparedTemplates } | { readonly error: IpcError };
 
-/** Two revisions' pod templates, as a rollback would write them, read once; named by number while the workload still lists them. */
+/** Two revisions' pod templates, as a rollback would write them, read once; the numbers that name them come from the workload's history and are only a label. */
 export function RevisionsDiff({
   editor,
   from,
@@ -31,27 +27,35 @@ export function RevisionsDiff({
   from: string;
   to: string;
 }) {
-  const { backend } = useWorkbench();
+  const workbench = useWorkbench();
   const workload = useMemo(() => workloadOf(editor), [editor]);
-  const [answer, setAnswer] = useState<Answer>();
+  const [answer, setAnswer] = useState<Compared>();
+  const [history, setHistory] = useState<History>();
   useEffect(() => {
     if (!workload) return;
     let live = true;
-    Promise.all([
-      backend.invoke("revisions_compare", { ...workload, from, to }),
-      backend.invoke("revisions_get", workload),
-    ]).then(
-      ([templates, history]) => {
-        if (live) setAnswer({ templates, history });
+    workbench.backend
+      .invoke("revisions_compare", { ...workload, from, to })
+      .then(
+        (templates) => {
+          if (live) setAnswer({ templates });
+        },
+        (error: unknown) => {
+          if (live) setAnswer({ error: toIpcError(error) });
+        },
+      );
+    workbench.backend.invoke("revisions_get", workload).then(
+      (next) => {
+        if (live) setHistory(next);
       },
       (error: unknown) => {
-        if (live) setAnswer({ error: toIpcError(error) });
+        if (live) workbench.report(toIpcError(error));
       },
     );
     return () => {
       live = false;
     };
-  }, [backend, workload, from, to]);
+  }, [workbench, workload, from, to]);
   const texts = useMemo(
     () =>
       answer && "templates" in answer
@@ -64,10 +68,7 @@ export function RevisionsDiff({
   );
   const name = parseObjectUri(editor)?.name ?? editor;
   const numbered = (revision: string) => {
-    const found =
-      answer && "history" in answer
-        ? answer.history.revisions.find((each) => each.name === revision)
-        : undefined;
+    const found = history?.revisions.find((each) => each.name === revision);
     return found ? `revision ${String(found.number)}` : revision;
   };
   const [older, newer] = [numbered(from), numbered(to)];

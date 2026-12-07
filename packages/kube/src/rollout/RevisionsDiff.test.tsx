@@ -111,6 +111,32 @@ test("a revision the workload no longer lists is named by its object", async () 
   expect(screen.getByText(`ledger: ${OLD} and revision 5`)).toBeDefined();
 });
 
+test("the diff shows as soon as the comparison answers, and without the history the revisions are named by their objects", async () => {
+  const fake = createFake();
+  fake.reply("revisions_compare", {
+    from: { spec: { image: "ledger:1.0" } },
+    to: { spec: { image: "ledger:1.1" } },
+  });
+  fake.refuse("revisions_get", "connect.lost", "the connection dropped");
+  const workbench = await mountKube(fake);
+  const report = vi
+    .spyOn(workbench, "report")
+    .mockImplementation(() => undefined);
+  act(() => {
+    workbench.editors.open(TAB);
+  });
+  await settle();
+
+  expect(screen.getByText(`ledger: ${OLD} and ${NEW}`)).toBeDefined();
+  const diff = screen.getByTestId("diff");
+  expect(diff.textContent).toContain("image: ledger:1.1");
+  expect(diff.dataset.originalLabel).toBe(`ledger ${OLD}`);
+  expect(screen.queryByText("Nothing to compare")).toBeNull();
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({ code: "connect.lost" }),
+  );
+});
+
 test("a refused comparison says why in place of the diff", async () => {
   const fake = createFake();
   fake.refuse(
