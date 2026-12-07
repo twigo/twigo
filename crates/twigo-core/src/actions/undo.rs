@@ -246,7 +246,8 @@ pub(crate) async fn undo(
         }
     };
     let (this, space) = (core.this.clone(), space.to_owned());
-    let destructive = risk == Risk::Lasting && revert.asks != Asks::Resume;
+    let destructive =
+        risk == Risk::Lasting && !matches!(revert.asks, Asks::Resume | Asks::Rollback(_));
     Ok(Planned {
         target: attributes.target(),
         command: "undo",

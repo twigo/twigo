@@ -69,6 +69,9 @@ pub(crate) struct Prepared {
     /// The revision the workload ran at the preview, which its undo rolls
     /// back to; none where none was.
     current: Option<Chosen>,
+    /// The workload's annotations as the preview read them, which its undo
+    /// is held to.
+    annotations: Value,
 }
 
 impl Prepared {
@@ -89,6 +92,8 @@ pub(crate) struct Former {
     kind: Workload,
     name: String,
     uid: String,
+    /// The workload's annotations as the rollback's preview read them.
+    annotations: Value,
 }
 
 /// A revision, by its object.
@@ -356,6 +361,7 @@ pub(crate) async fn preview(
             revision: read.chosen(),
             patch,
             current,
+            annotations: live["metadata"]["annotations"].clone(),
         };
         let from = FromPreview {
             object,
@@ -509,6 +515,7 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         revision,
         patch,
         current,
+        annotations,
         ..
     } = prepared;
     let held = Held {
@@ -579,6 +586,7 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
             kind,
             name: current.name,
             uid: current.uid,
+            annotations,
         })),
         said: Vec::new(),
         what,
@@ -598,7 +606,9 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
 /// read again, so no undo runs where it is gone; the patch that rolls back
 /// to it from `object`, kubectl's line with its number now, and what a
 /// rollback's plan says of it. Its diff is the rollback's the other way,
-/// which the person has just seen.
+/// which the person has just seen, unless it leaves a Deployment other
+/// annotations than the preview read: then it asks as a lasting change
+/// does, and says which.
 pub(crate) async fn undoing(
     clients: &Clients,
     revert: &mut Revert,
@@ -622,7 +632,8 @@ pub(crate) async fn undoing(
         ));
     }
     let target = &revert.target;
-    let (consequences, affected) = said(clients, target, former.kind, object, &read.object).await;
+    let (mut consequences, affected) =
+        said(clients, target, former.kind, object, &read.object).await;
     let number = read.number;
     let workload = format!("{}/{}", target.resource.name(), target.name);
     let kubectl = target.kubectl(&[
@@ -638,7 +649,71 @@ pub(crate) async fn undoing(
     revert.done = format!("Rolled back {what} to revision {number}");
     revert.kubectl = kubectl;
     revert.patch = patch(former.kind, object, &read);
-    Ok((Risk::Reviewed, consequences, affected))
+    let risk = match unseen(&former.annotations, object, &revert.patch, number) {
+        Some(said) => {
+            consequences.insert(0, said);
+            Risk::Lasting
+        }
+        None => Risk::Reviewed,
+    };
+    Ok((risk, consequences, affected))
+}
+
+/// What the annotations `patch` leaves `object` differ in from `before`, but
+/// for those kubectl keeps, as a sentence; none where they are the same or
+/// `patch` leaves them be. A Deployment's controller copies its annotations
+/// onto its new ReplicaSet and never takes one off, so the revision an undo
+/// returns to may hold annotations the Deployment lost before the rollback,
+/// which no diff showed.
+fn unseen(before: &Value, object: &Value, patch: &Value, number: u64) -> Option<String> {
+    let set = patch["metadata"]["annotations"].as_object()?;
+    let mut after = object["metadata"]["annotations"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    for (key, value) in set {
+        if value.is_null() {
+            after.remove(key);
+        } else {
+            after.insert(key.clone(), value.clone());
+        }
+    }
+    let before = before.as_object().cloned().unwrap_or_default();
+    let shown = |key: &&String| !KEPT.contains(&key.as_str());
+    let brought: Vec<&str> = after
+        .keys()
+        .filter(shown)
+        .filter(|key| !before.contains_key(*key))
+        .map(String::as_str)
+        .collect();
+    let removed: Vec<&str> = before
+        .keys()
+        .filter(shown)
+        .filter(|key| !after.contains_key(*key))
+        .map(String::as_str)
+        .collect();
+    let changed: Vec<&str> = after
+        .iter()
+        .filter(|(key, value)| shown(key) && before.get(*key).is_some_and(|was| was != *value))
+        .map(|(key, _)| key.as_str())
+        .collect();
+    let parts: Vec<String> = [
+        ("brings back", brought),
+        ("removes", removed),
+        ("changes", changed),
+    ]
+    .into_iter()
+    .filter(|(_, keys)| !keys.is_empty())
+    .map(|(does, keys)| format!("{does} {}", keys.join(", ")))
+    .collect();
+    let said = match parts.as_slice() {
+        [] => return None,
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!(
+        "Its annotations become revision {number}'s, not those it had before the rollback: it {said}."
+    ))
 }
 
 /// What a rollback of `object` to `revision`, a rollback's or its undo's,

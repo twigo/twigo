@@ -9,8 +9,8 @@ use kube::api::{ApiResource, DynamicObject, ListParams, Patch, PatchParams, Post
 use serde_json::{Value, json};
 use twigo_core::{Core, Window};
 use twigo_ipc::{
-    CompareWorkloadRevisions, ErrorCode, Friction, History, OperationEvent, Plan, PlanRequest,
-    PreviewId, ResourceRef, RollbackPreviewed, RollbackRequest, WorkloadRef,
+    CompareWorkloadRevisions, ErrorCode, Friction, History, Mode, OperationEvent, Plan,
+    PlanRequest, PreviewId, ResourceRef, RollbackPreviewed, RollbackRequest, WorkloadRef,
 };
 
 use super::apply::{read, settled};
@@ -698,6 +698,70 @@ async fn an_undo_rolls_back_to_the_revision_run_before_unless_the_workload_chang
         let gone = plan(&core, &window, undo(&cluster)).await.unwrap_err();
         assert_eq!(gone.code, ErrorCode::ActionRevisionGone, "{kind:?}");
     }
+    cluster.delete(&namespace).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn an_undo_that_brings_back_an_annotation_nobody_saw_asks_first() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-unseen").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let context = &cluster.context;
+    let kind = Kind::Deployment;
+    let api = kind.api(&cluster, &namespace);
+    workload(&cluster, &namespace, kind, "web", &["fake:1"]).await;
+    let second = json!({
+        "metadata": { "annotations": { "example.com/b": "on" } },
+        "spec": { "template": { "spec": {
+            "containers": [{ "name": "app", "image": "fake:2" }],
+        } } },
+    });
+    api.patch("web", &PatchParams::default(), &Patch::Strategic(second))
+        .await
+        .unwrap();
+    revised(&cluster, &namespace, kind, "web", 2).await;
+    let removed = json!({ "metadata": { "annotations": { "example.com/b": null } } });
+    api.patch("web", &PatchParams::default(), &Patch::Merge(removed))
+        .await
+        .unwrap();
+    let path = kind.path(&namespace, "web");
+    settled(&cluster.admin, &path).await;
+
+    let planned = planned_back(&core, &window, &cluster, kind, &namespace, "web", 1).await;
+    run(&core, &window, &planned, None).await.unwrap();
+    let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+    assert_eq!(back.friction, Friction::Confirm);
+    assert!(!back.destructive);
+    assert!(
+        back.consequences
+            .iter()
+            .any(|said| said.contains("brings back example.com/b")),
+        "{:?}",
+        back.consequences
+    );
+    core.command_cancel(&window, back.id);
+
+    core.policy()
+        .set_mode(context, Some(Mode::Guarded))
+        .unwrap();
+    let guarded = plan(&core, &window, undo(&cluster)).await.unwrap();
+    assert_eq!(
+        guarded.friction,
+        Friction::Typed {
+            text: context.clone()
+        }
+    );
+    let told = run(&core, &window, &guarded, Some(context)).await.unwrap();
+    assert!(
+        matches!(told.last(), Some(OperationEvent::Done { .. })),
+        "{told:?}"
+    );
+    let undone = read(&cluster.admin, &path).await;
+    assert_eq!(image(&undone), &json!("fake:2"));
+    assert_eq!(undone["metadata"]["annotations"]["example.com/b"], "on");
     cluster.delete(&namespace).await;
 }
 
