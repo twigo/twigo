@@ -48,9 +48,8 @@ export function RevisionsDiff({
       (next) => {
         if (live) setHistory(next);
       },
-      (error: unknown) => {
-        if (live) workbench.report(toIpcError(error));
-      },
+      // The numbers only label the diff: without them the bar names the revisions by their objects.
+      () => undefined,
     );
     return () => {
       live = false;

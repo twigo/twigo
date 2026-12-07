@@ -132,9 +132,7 @@ test("the diff shows as soon as the comparison answers, and without the history 
   expect(diff.textContent).toContain("image: ledger:1.1");
   expect(diff.dataset.originalLabel).toBe(`ledger ${OLD}`);
   expect(screen.queryByText("Nothing to compare")).toBeNull();
-  expect(report).toHaveBeenCalledWith(
-    expect.objectContaining({ code: "connect.lost" }),
-  );
+  expect(report).not.toHaveBeenCalled();
 });
 
 test("a refused comparison says why in place of the diff", async () => {
