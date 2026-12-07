@@ -341,7 +341,7 @@ pub(crate) async fn preview(
         .clients(&target.context)
         .await
         .map_err(|error| IpcError::from(&error))?;
-    let dry = previewing(core, &clients, &target).await?;
+    let dry = previewing(core, &clients, &target, "rollback").await?;
     let mut what = String::new();
     for attempt in 0..ATTEMPTS {
         let live = get(&clients, &target.path).await?;
