@@ -438,20 +438,7 @@ pub(crate) async fn plan(
         ));
     }
     let object = get(&clients, &target.path).await?;
-    let unchanged = |object: &Value| -> Result<(), IpcError> {
-        same(object, &prepared.uid, &prepared.what, "rolled back nothing")?;
-        if object["metadata"]["generation"].as_i64() != Some(prepared.generation) {
-            return Err(IpcError::new(
-                ErrorCode::ActionObjectChanged,
-                format!(
-                    "{} changed since the preview, so Twigo rolled back nothing",
-                    sentence(&prepared.what)
-                ),
-            ));
-        }
-        Ok(())
-    };
-    unchanged(&object)?;
+    as_previewed(&object, &prepared.uid, prepared.generation, &prepared.what)?;
     let Replacing {
         mut consequences,
         affected,
@@ -497,12 +484,15 @@ pub(crate) async fn plan(
     })
 }
 
-/// Sends what the preview prepared as of a read of the workload, which is
-/// refused once the workload was replaced or its generation moved since.
+/// Sends what the preview prepared as of a read of the workload, once the
+/// revision is still the workload's under the number its plan named; the
+/// write is refused once the workload was replaced or its generation moved
+/// since.
 async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
     let clients = cx.clients("rolled back nothing").await?;
     let Prepared {
         target,
+        kind,
         what,
         uid,
         generation,
@@ -510,6 +500,31 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         patch,
         ..
     } = prepared;
+    let held = Held {
+        target: &target,
+        kind,
+        uid: uid.clone(),
+        what: what.clone(),
+    };
+    let read = held.revision(&clients, &revision.name).await?;
+    if read.chosen().uid != revision.uid {
+        return Err(IpcError::new(
+            ErrorCode::ActionRevisionGone,
+            format!(
+                "The revision {} of {what} was made anew since the preview, so Twigo rolled back nothing",
+                revision.name
+            ),
+        ));
+    }
+    if read.number != revision.number {
+        return Err(IpcError::new(
+            ErrorCode::ActionObjectChanged,
+            format!(
+                "Revision {} of {what} is revision {} now, so Twigo rolled back nothing",
+                revision.number, read.number
+            ),
+        ));
+    }
     let written = write_as_of(
         &clients,
         &target.path,
@@ -517,16 +532,7 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         STRATEGIC_MERGE_PATCH,
         &patch,
         async |object: Value| {
-            same(&object, &uid, &what, "rolled back nothing")?;
-            if object["metadata"]["generation"].as_i64() != Some(generation) {
-                return Err(IpcError::new(
-                    ErrorCode::ActionObjectChanged,
-                    format!(
-                        "{} changed since the preview, so Twigo rolled back nothing",
-                        sentence(&what)
-                    ),
-                ));
-            }
+            as_previewed(&object, &uid, generation, &what)?;
             Ok(Check::Write(()))
         },
         IpcError::new(
@@ -545,6 +551,22 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         )),
         AsOf::Ended(finished) => finished,
     })
+}
+
+/// Refuses `object` once it is not the workload the preview read: another
+/// object of its name, or one whose generation moved since.
+fn as_previewed(object: &Value, uid: &str, generation: i64, what: &str) -> Result<(), IpcError> {
+    same(object, uid, what, "rolled back nothing")?;
+    if object["metadata"]["generation"].as_i64() != Some(generation) {
+        return Err(IpcError::new(
+            ErrorCode::ActionObjectChanged,
+            format!(
+                "{} changed since the preview, so Twigo rolled back nothing",
+                sentence(what)
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// That a StatefulSet that starts its pods in order waits on those that are

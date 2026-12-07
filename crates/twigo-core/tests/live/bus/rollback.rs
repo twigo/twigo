@@ -493,3 +493,93 @@ async fn a_rollback_plans_from_its_preview_and_says_who_puts_it_back() {
     assert_eq!(image(&rolled), &json!("fake:1"));
     cluster.delete(&namespace).await;
 }
+
+fn failed(told: &[OperationEvent]) -> ErrorCode {
+    match told.last() {
+        Some(OperationEvent::Failed { error }) => error.code,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_run_writes_nothing_where_the_revision_or_the_workload_changed_since_the_preview() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-changed").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    for kind in KINDS {
+        let name = kind.resource().trim_end_matches('s');
+        workload(
+            &cluster,
+            &namespace,
+            kind,
+            name,
+            &["fake:1", "fake:2", "fake:3"],
+        )
+        .await;
+        let path = kind.path(&namespace, name);
+        let planned = async |revision: &str| {
+            settled(&cluster.admin, &path).await;
+            let previewed = preview(
+                &core,
+                &window,
+                space,
+                kind.target(&namespace, name),
+                revision,
+            )
+            .await
+            .unwrap();
+            plan(&core, &window, rollback(&cluster, ready(previewed)))
+                .await
+                .unwrap()
+        };
+        let revisions = history(&core, space, kind, &namespace, name)
+            .await
+            .revisions;
+        let (middle, oldest) = (&revisions[1], &revisions[2]);
+
+        let gone = planned(&oldest.name).await;
+        kind.revisions(&cluster, &namespace)
+            .delete(&oldest.name, &Default::default())
+            .await
+            .unwrap();
+        let before = read(&cluster.admin, &path).await;
+        let told = run(&core, &window, &gone, None).await.unwrap();
+        assert_eq!(failed(&told), ErrorCode::ActionRevisionGone, "{kind:?}");
+        assert_eq!(
+            written(&read(&cluster.admin, &path).await),
+            written(&before)
+        );
+
+        let changed = planned(&middle.name).await;
+        set_image(&kind.api(&cluster, &namespace), name, "fake:4").await;
+        let before = settled(&cluster.admin, &path).await;
+        let told = run(&core, &window, &changed, None).await.unwrap();
+        assert_eq!(failed(&told), ErrorCode::ActionObjectChanged, "{kind:?}");
+        let after = read(&cluster.admin, &path).await;
+        assert_eq!(written(&after), written(&before), "{kind:?}");
+        assert_eq!(image(&after), &json!("fake:4"));
+
+        let renumbered = planned(&middle.name).await;
+        set_image(&kind.api(&cluster, &namespace), name, "fake:2").await;
+        eventually("the revision renumbered", || async {
+            history(&core, space, kind, &namespace, name)
+                .await
+                .revisions[0]
+                .name
+                == middle.name
+        })
+        .await;
+        let before = settled(&cluster.admin, &path).await;
+        let told = run(&core, &window, &renumbered, None).await.unwrap();
+        assert_eq!(failed(&told), ErrorCode::ActionObjectChanged, "{kind:?}");
+        assert_eq!(
+            written(&read(&cluster.admin, &path).await),
+            written(&before)
+        );
+    }
+    cluster.delete(&namespace).await;
+}
