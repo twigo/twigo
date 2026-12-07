@@ -37,8 +37,10 @@ pub struct Revision {
     /// nothing.
     pub current: bool,
     /// Its pods where a status says them: a ReplicaSet's ready and desired
-    /// replicas, a StatefulSet's for its current and its update revision;
-    /// none otherwise.
+    /// replicas, and a StatefulSet's ready and desired replicas for the
+    /// revision that is both its current and its update revision, which only
+    /// then are all that revision's; none while a StatefulSet rolls out
+    /// between two revisions, and none for a DaemonSet's.
     pub pods: Option<RevisionPods>,
 }
 
