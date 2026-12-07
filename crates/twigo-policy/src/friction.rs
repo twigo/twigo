@@ -27,8 +27,11 @@ pub enum Risk {
     Wide { name: String },
     /// Secret-grade data shows (3.6).
     Reveal,
-    /// The person has just read what it changes: an apply, whose diff 6.5
-    /// shows before it runs.
+    /// The person has just read what it changes: the two plans that take a
+    /// preview, an apply, whose diff 6.5 shows before it runs, and a
+    /// rollback to a revision, whose dry run it shows the same way; and a
+    /// rollback's undo, whose diff is the rollback's read the other way,
+    /// while it leaves the annotations that preview read.
     Reviewed,
     /// A shell or an attach, which a person opens often, so `guarded` asks
     /// in a dialog rather than for a typed name (6.4).
