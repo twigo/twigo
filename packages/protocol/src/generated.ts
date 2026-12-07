@@ -2757,7 +2757,12 @@ export type UserRule = {
 /**
  * The whole rule.
  */
-span: TextSpan, key: Placed<string>, 
+span: TextSpan, 
+/**
+ * None only for a removal, which then removes every built-in binding
+ * of its command.
+ */
+key: Placed<string> | null, 
 /**
  * A leading `-` removes the command's built-in bindings.
  */

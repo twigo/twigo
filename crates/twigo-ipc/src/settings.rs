@@ -208,7 +208,9 @@ pub struct Placed<T> {
 pub struct UserRule {
     /// The whole rule.
     pub span: TextSpan,
-    pub key: Placed<String>,
+    /// None only for a removal, which then removes every built-in binding
+    /// of its command.
+    pub key: Option<Placed<String>>,
     /// A leading `-` removes the command's built-in bindings.
     pub command: Placed<String>,
     pub when: Option<Placed<String>>,

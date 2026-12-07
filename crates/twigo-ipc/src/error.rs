@@ -288,9 +288,9 @@ error_codes! {
     SettingsInvalid = "settings.invalid", InvalidInput;
     /// `keybindings.json` is not JSONC, or its top is not an array.
     KeybindingsUnreadable = "keybindings.unreadable", InvalidInput;
-    /// A rule Rust cannot read: not an object, a `key` or `command` missing
-    /// or not a string, a `when` that is not a string, or a field it does
-    /// not know.
+    /// A rule Rust cannot read: not an object, a `command` missing, a `key`
+    /// missing from a rule that removes nothing, either not a string, a
+    /// `when` that is not a string, or a field it does not know.
     KeybindingsInvalid = "keybindings.invalid", InvalidInput;
     /// A rule whose command no registry holds.
     KeybindingsUnknownCommand = "keybindings.unknown-command", InvalidInput;

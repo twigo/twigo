@@ -194,6 +194,19 @@ export type {
   ValueCount,
   ViewState,
   WorkloadRef,
+  ColorTheme,
+  FileProblem,
+  FileVersion,
+  ForwardsOnStart,
+  KeybindingsFile,
+  Placed,
+  SaveUserFile,
+  Settings,
+  TextSpan,
+  UserFile,
+  UserFileSaved,
+  UserFileText,
+  UserRule,
 } from "./generated";
 export { HELM_RELEASES, isHelmList } from "./helm";
 export {
