@@ -398,7 +398,7 @@ test("the workload's own verbs do not act from inside the revisions", async () =
   );
 });
 
-test("the inspector of a Deployment has History, and asks for the revisions while it shows", async () => {
+async function openInspector() {
   const fake = serving(createFake());
   fake.reply("object_open", (_request, stream) => {
     queueMicrotask(() => {
@@ -406,15 +406,26 @@ test("the inspector of a Deployment has History, and asks for the revisions whil
     });
     return fake.streams("object_open").length;
   });
-  await openList(fake, "twigo://prod-eu/list/apps/v1/deployments");
+  const workbench = await openList(
+    fake,
+    "twigo://prod-eu/list/apps/v1/deployments",
+  );
   fireEvent.click(rows()[0] ?? document.body);
   await act(() => vi.advanceTimersByTimeAsync(DWELL_MS));
   await settle(6);
-  const inspector = within(
-    screen.getByRole("complementary", { name: "Deployment details" }),
-  );
-  fireEvent.click(inspector.getByRole("tab", { name: "History" }));
+  const inspector = () =>
+    within(screen.getByRole("complementary", { name: "Deployment details" }));
+  fireEvent.click(inspector().getByRole("tab", { name: "History" }));
   await settle(3);
+  return { fake, workbench, inspector };
+}
+
+const inspected = (
+  inspector: ReturnType<Awaited<ReturnType<typeof openInspector>>["inspector"]>,
+) => inspector.getAllByRole("row").slice(1);
+
+test("the inspector of a Deployment has History, and asks for the revisions while it shows", async () => {
+  const { fake, inspector } = await openInspector();
   const sent = fake.requests("object_set_parts");
   expect(sent[sent.length - 1]?.parts.history).toBe(true);
   act(() => {
@@ -422,9 +433,41 @@ test("the inspector of a Deployment has History, and asks for the revisions whil
   });
   await settle(3);
   expect(
-    within(inspector.getByRole("tabpanel", { name: "History" })).getAllByRole(
+    within(inspector().getByRole("tabpanel", { name: "History" })).getAllByRole(
       "row",
     ),
   ).toHaveLength(HISTORY.revisions.length + 1);
-  expect(inspector.getByText("Current")).toBeDefined();
+  expect(inspector().getByText("Current")).toBeDefined();
+});
+
+test("Escape in the inspector's History clears its marks and leaves the inspector open, and a second Escape closes it", async () => {
+  const { fake, inspector } = await openInspector();
+  act(() => {
+    fake.stream("object_open").push(objectBatch({ history: HISTORY }));
+  });
+  await settle(3);
+  const [first] = inspected(inspector());
+  if (!first) throw new Error("no revision rows");
+  fireEvent.click(within(first).getByRole("checkbox", { name: "Mark row" }));
+  await settle(2);
+  expect(inspector().getByText("marked")).toBeDefined();
+
+  fireEvent.keyDown(inspector().getByRole("grid", { name: "Revisions" }), {
+    key: "Escape",
+    code: "Escape",
+  });
+  await settle(2);
+  expect(inspector().queryByText("marked")).toBeNull();
+  expect(
+    screen.queryByRole("complementary", { name: "Deployment details" }),
+  ).not.toBeNull();
+
+  fireEvent.keyDown(inspector().getByRole("grid", { name: "Revisions" }), {
+    key: "Escape",
+    code: "Escape",
+  });
+  await settle(2);
+  expect(
+    screen.queryByRole("complementary", { name: "Deployment details" }),
+  ).toBeNull();
 });

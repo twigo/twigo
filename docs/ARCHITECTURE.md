@@ -1275,7 +1275,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - The columns are Revision, where a renumbered revision adds its earlier numbers in support, `was 3`, and the one whose template the workload runs carries a Current mark; Images, or Restart where the revision differs from the one before only by its restart's time; Change Cause; Pods, ready of desired where a status says them; and Created, an age.
     A history the cluster refuses draws as a refused list does, with its code, and one with no revisions says so.
   - Marks are kept per editor by the revision's name: they hold while the workload moves to a new revision, go with the editor, and are unmarked for a revision the workload no longer lists.
-    Two marked revisions bring the marked bar with Compare and Clear Marks, which Escape does too.
+    Two marked revisions bring the marked bar with Compare and Clear Marks, which Escape does too, in an inspector as in an editor: while a mark is held Escape clears it, and the next one closes the inspector.
     The grid sets `resource.selected` and `listMarked` to false and keeps Space and `/`, as a list inside an Overview does, so ⇧R and ⇧S do not act on the workload from inside it.
   - A row's menu (`rollout/revision`) offers Roll Back to This Revision…, not on the current one, Compare with Previous, where an older revision is listed, and Open Revision, which opens the ReplicaSet's or the ControllerRevision's own editor.
   - Roll Back… (`k8s.resource.rollBack`) is a command of the three kinds in the row's context menu and the header's More menu, not pinned, and it needs the patch permission.

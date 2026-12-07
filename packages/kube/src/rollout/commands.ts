@@ -206,11 +206,12 @@ export function registerRollout(
     command: "k8s.rollout.revisions.clearMarks",
     group: "9_clear",
   });
+  // Registered after k8s.details.close, so it takes Escape from it while a mark is held, in an inspector too.
   keybindings.register("core", [
     {
       key: "escape",
       command: "k8s.rollout.revisions.clearMarks",
-      when: `${ROLLOUT_MARKED} && !detailsOpen`,
+      when: ROLLOUT_MARKED,
     },
   ]);
 }
