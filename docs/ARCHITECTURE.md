@@ -2020,7 +2020,7 @@ It stays until the person shows that editor, by the entry or by its tab, or for 
   A client made and a grant given hold only once the file holds them, as a choice of protection does, while a grant withdrawn and a client forgotten hold at once, whatever the save does, since holding them until the file does would let an agent read what the person took back; a grant's last use is written at most once a minute, and a write of it that fails is only logged.
   It reads closed, as `protection.json` does, with the strictest reading, no grant: a file that cannot be read, is not JSON, has an unknown key, holds a value that does not read back or has a version this build does not know holds no client and is never written, so every agent's call answers `grants.unreadable` in Twigo's words, which say that no agent reads through Twigo until the person restores the file or moves it aside and starts Twigo again, the agents page says that Twigo cannot read the file, and every new client and grant is refused as `grants.unreadable` until Twigo starts again with a file it can read, which keeps a newer build's file through a downgrade; `problems_watch` lists it as `grants.unreadable` (4.10, [decision](decisions/kept-files.md)).
   A missing file holds no client, and the first client made writes it.
-- Settings are files the user can edit in the app (with a schema) or through the generated settings UI.
+- Settings are files the user edits as text, in the app's editor with a schema or in any other; a generated settings UI is later (7.2).
   Changes are picked up live.
   `keybindings.json` works the same way.
 - **State** is what the UI leaves behind and nobody edits by hand: layouts, recent items, command history, column choices ([research](research/state.md)).
@@ -2462,7 +2462,7 @@ interface Command extends CommandDescriptor {
   Quick access's input is the one exception, for ↑, ↓ and Enter under `inQuickOpen`: they edit no line of text, and drive its list as in VS Code's quick input.
   On macOS ⌃N and ⌃P move the cursor down and up too, as VS Code binds them under the same `inQuickOpen` ([`quickOpenSelectNext` and `quickOpenSelectPrevious`](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/workbench/browser/actions/quickAccessActions.ts#L245-L279)); the footer names ↑ and ↓.
   Space is the same under `inQuickOpen && quickOpenCanPickMany`, where the open provider takes ticked rows: what is picked is never a name that holds a space, so Space ticks the row under the cursor and types nothing, while the space that ends the `ns ` prefix is still typed, since the input resolves to the provider with no prefix until it is.
-- **The keybindings editor** shows conflicts and the source of every binding.
+- **A keybindings editor**, which shows conflicts and the source of every binding, is later (7.2).
 - **Keymaps** are to ship as contributions (5.4): Default (VS Code-like) and k9s (`:` mode on bare `:` in `listFocus`); none is built yet, and the core's `list.*` bindings already take vim's `j`, `k` and `⇧G` (4.4).
 - **macOS native menu accelerators** come from the same table.
   The OS consumes them before the webview does, as legacy's menu already relied on.
@@ -3474,7 +3474,7 @@ Best effort:
 | Editors       | Overview (core kinds plus generic), YAML with OpenAPI schemas, dry-run diff and SSA apply with conflicts, Events, Related (owners and children), Compare with…, new manifest                                                                                                                            |
 | Actions       | Delete, scale, rollout restart, rollback to a revision, cordon, uncordon, drain, CronJob trigger, Job suspend                                                                                                                                                                                           |
 | Sessions      | Pod logs, exec and attach, the policy proxy for child processes, the port-forward manager (pod, Service and workload targets, whose pod is taken again when it leaves, port-forward tabs and one status-bar entry with a count, persisted per space), integrated terminal pinned to the space's context |
-| Workbench     | Parts, spaces, quick access with every prefix, command/menu/context-key/keybinding services, keybindings editor, settings UI with layers and policy, notifications, light and dark themes                                                                                                               |
+| Workbench     | Parts, spaces, quick access with every prefix, command/menu/context-key/keybinding services over a registry of context keys, `settings.json` with layers and policy and `keybindings.json`, edited as files with a schema, notifications, light and dark themes                                         |
 | Metrics, Helm | metrics-server CPU and memory in tables and the node/pod overview; Helm releases **read-only** (list, values, manifest, history, notes), decoded natively from release Secrets; values and Secret objects in manifests are secret-grade (3.6)                                                           |
 | AI            | The MCP server (6.6): read-only tools under the person's grants, masking and audit, and drafts of a change that an agent makes and the person applies (D15)                                                                                                                                             |
 | Release       | Auto-update, signing, notarization, the performance budgets checked in CI                                                                                                                                                                                                                               |
@@ -3492,8 +3492,9 @@ Best effort:
    - a resource graph;
    - Gateway API views;
    - node shell and debug containers.
-5. **Windows and access:** detached editor windows; hosts-file aliases for port-forwards (needs a privileged helper); Cluster Inventory `ClusterProfile`; MDM policy; accessibility audit.
-6. **Extensions** (D3, D4), last by D14:
+5. **Editors for the settings files:** a settings UI over the layers of 4.8, and a keybindings editor that shows conflicts and the source of every binding; until then a person edits `settings.json` and `keybindings.json` as text.
+6. **Windows and access:** detached editor windows; hosts-file aliases for port-forwards (needs a privileged helper); Cluster Inventory `ClusterProfile`; MDM policy; accessibility audit.
+7. **Extensions** (D3, D4), last by D14:
    - tiers 0 and 1, the WIT API at `0.x` (unstable; release builds load allowlisted IDs only), cluster providers and the fixture extension; private at first, with the Segla extension as the first consumer and no public registry yet;
    - the public extension API: the WIT freezes at `1.0`, plus the registry, tier 2 frames, tier 3 processes (including actions) and the k9s `plugins.yaml` importer;
    - built-in extensions: Flux, Argo CD, cert-manager, and NATS (D1);
@@ -3531,7 +3532,8 @@ Best effort:
   Passes after the steps: readability, security (protection that only a confirmed command lowers, contexts nobody marked that ask), transport (compressed and streaming lists, a connection no stalled stream can freeze), a picker of several namespaces, and panics and diagnostics.
   Its last step is the budgets at 5k pods (3.8).
 - **M3, MVP beta.**
-  MCP server, settings UI, keybindings editor, auto-update, signing, documentation.
+  The MCP server and an agent's drafts (6.6); rollback to a revision; a registry of context keys, then `settings.json` and `keybindings.json` as files with a schema, without a settings UI or a keybindings editor (7.2); auto-update, signing and notarization; documentation.
+  Passes before it: the person's protection in a file that reads closed; liveness and bounds, CI and the workspace, the test kit, versioned webview state and `twigo://` addresses, crate boundaries, the bus and the policy, origins, streams, the read path and the development transport.
 
 ## Appendix: references
 
