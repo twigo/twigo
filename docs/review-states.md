@@ -9,7 +9,7 @@ They are the base's live kubeconfig watch, 5,000 pods, a list still loading, a l
 After each of them a list of the cluster's objects and of the kubeconfig copy's contexts, users and clusters was the base's.
 Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day on this head.
 An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless in both themes, each step's words compared with the page's.
-Rollbacks was written on 2026-12-07 before the core answered `revisions_get` and `rollback_preview`, and has not been run.
+Rollbacks was first run on 2026-12-07 on kind 1.37.0, with the page in Chromium, all but the pruned history and the admin's policy file.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -355,8 +355,9 @@ None of these writes anything, so there is nothing else to undo.
 
 ## Rollbacks
 
-This section was written on 2026-12-07 before the core answered `revisions_get` and `rollback_preview`, and has not been run on kind: its words are what the webview's tests hold, and the first run on a real cluster should correct them.
-What the Deployment, StatefulSet and DaemonSet controllers do to the numbers is from the controllers' code and kubectl's, as the rollback's research read them at v1.37.3, not from a run.
+On 2026-12-07 a run on kind 1.37.0, with the page in Chromium, covered the history, the rollback's tab, a rollback and its undo, marks and Compare, the quick pick, the StatefulSet, the DaemonSet in the inspector, a paused Deployment and the read-only context, and the rows below read as they say.
+The writes ran in a context marked Staging, which asks to confirm, so the run on `$base` as Development, which runs at once, has not been run.
+The pruned history and the admin's policy file have not been run: their words are what the webview's tests hold and what the controllers' code does, as the rollback's research read it at v1.37.3.
 Each recipe starts from what the one before it leaves, and its first line says so.
 
 Give `ticker` three revisions, each a new ReplicaSet, and wait for each to roll out:
@@ -375,7 +376,7 @@ Open the Deployment (`:deploy twigo-smoke`, its row, "Open in an editor") and it
   The grid `Revisions` shows the one image on every row, since only the environment changed.
   The menu of the row `3` offers `Compare with Previous` and `Open Revision`, that of `2` also `Roll Back to This Revision…`, and that of `1` only `Roll Back to This Revision…` and `Open Revision`.
   `Open Revision` opens the row's ReplicaSet.
-  Mark `3` and `1` (Space): the bar says `2 marked` with `Compare` and `Clear Marks`, and `Compare` opens a tab named by the two ReplicaSets with the older on the left.
+  Mark `3` and `1` (`x`, Mark Row): the bar says `2 marked` with `Compare` and `Clear Marks`, and `Compare` opens a tab named by the two ReplicaSets with the older on the left.
   Escape clears the marks.
   Nothing is written, so the rows are as they were.
 - **The rollback's tab.**
@@ -407,7 +408,7 @@ Open the Deployment (`:deploy twigo-smoke`, its row, "Open in an editor") and it
   `k -n twigo-smoke rollout pause deployment/ticker`, then open the tab of the row `5 was 3`: the page says `Cannot roll back` with the server's reason and `action.paused`, `Preview Again` and no `Roll Back`.
   `k -n twigo-smoke rollout resume deployment/ticker` before the next recipe, then `Preview Again`: the diff and `Roll Back` show.
 - **A pruned history.**
-  From the same rows, with `ticker` resumed.
+  From the same rows, with `ticker` resumed and the row `6 was 2, 4` still marked: clear the marks (Escape).
   Mark the rows `5 was 3` and `1`, then `k -n twigo-smoke patch deployment ticker -p '{"spec":{"revisionHistoryLimit":1}}'`.
   The Deployment controller deletes the ReplicaSets beyond the limit, the oldest first: the row `1` goes, and the bar says `1 marked`.
 - **A StatefulSet and a DaemonSet.**
@@ -456,7 +457,9 @@ k -n review-rollout set env statefulset/ledger REVIEW=2
 k -n review-rollout set env daemonset/agent REVIEW=2
 ```
 
-Open each in an editor: both have History, with two ControllerRevisions, the second `Current`, and `Open Revision` opens the ControllerRevision's editor.
+Open each in an editor: both have History, with two ControllerRevisions, the second `Current` over `1`, and `Open Revision` opens the ControllerRevision's editor.
+Roll the StatefulSet back to `1` (it asks in a Staging context): the rows read `3` with `Current` over `2`.
+Open the DaemonSet in the inspector (select it in the DaemonSets list, then its History): mark a row and press Escape, which clears it, and the next Escape closes the inspector.
 A pod has no History view, and neither has a ReplicaSet or a Job.
 
 Undo, the last line of the section: `k -n twigo-smoke delete deployment ticker`, `k apply -f apps/desktop/smoke/fixtures.yaml` and `k delete namespace review-rollout`.
