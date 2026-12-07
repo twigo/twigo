@@ -28,7 +28,7 @@ export type { ListTarget } from "./lists/service";
 export { useListRegistration } from "./lists/react";
 export type { Platform } from "./keybindings/chord";
 export { platformOf } from "./keybindings/platform";
-export type { KeybindingRule } from "./keybindings/resolver";
+export type { KeybindingRule } from "./keybindings/rules";
 export { Changes } from "./changes";
 export { Watch } from "./watch";
 export { STRIP_KEPT } from "./parts/strip";

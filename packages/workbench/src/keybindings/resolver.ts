@@ -5,28 +5,13 @@ import {
   type Lookup,
   type When,
 } from "../contextkey/when";
-import { parseKeys, type Chord, type Platform } from "./chord";
+import type { Chord } from "./chord";
 import { isBare, pressId, type KeyboardMapper, type Press } from "./mapper";
+import type { Removal, Rule } from "./rules";
 
 /** Lowest first: a later source overrides an earlier one (ARCHITECTURE 5.2). */
 export const WEIGHTS = ["core", "builtin", "extension", "user"] as const;
 export type Weight = (typeof WEIGHTS)[number];
-
-/** A binding as contributions and `keybindings.json` write it. */
-export interface KeybindingRule {
-  /** Chords separated by spaces: `mod+k mod+s`. */
-  readonly key: string;
-  readonly command: string;
-  readonly args?: unknown;
-  readonly when?: string;
-}
-
-/** A user rule that removes defaults: `-command`, narrowed by `key` and `when`. */
-export interface KeybindingRemoval {
-  readonly key?: string;
-  readonly command: `-${string}`;
-  readonly when?: string;
-}
 
 export interface Binding {
   readonly presses: readonly [Press, ...Press[]];
@@ -47,7 +32,8 @@ export type Resolution =
 
 export interface Source {
   readonly weight: Weight;
-  readonly rules: readonly (KeybindingRule | KeybindingRemoval)[];
+  readonly rules: readonly Rule[];
+  readonly removals: readonly Removal[];
 }
 
 const BARE_OK = parseWhen("(listFocus || pageFocus) && !inputFocus");
@@ -65,41 +51,45 @@ export class Resolver {
   readonly #bindings: readonly Binding[];
   readonly #byFirst = new Map<string, Binding[]>();
 
+  /** The rules and removals whose keys the layout has no key for. */
+  readonly unmapped: readonly (Rule | Removal)[];
+
   constructor(sources: readonly Source[], mapper: KeyboardMapper) {
     const ordered = [...sources].sort(
       (a, b) => WEIGHTS.indexOf(a.weight) - WEIGHTS.indexOf(b.weight),
     );
     const bindings: Binding[] = [];
-    const removals: Removal[] = [];
-    for (const { weight, rules } of ordered) {
+    const removals: Resolved[] = [];
+    const unmapped: (Rule | Removal)[] = [];
+    for (const { weight, rules, removals: written } of ordered) {
       for (const rule of rules) {
-        if (isRemoval(rule)) {
-          const chords =
-            rule.key === undefined
-              ? undefined
-              : pressesOf(parseKeys(rule.key, mapper.platform), mapper);
-          if (rule.key !== undefined && !chords) continue;
-          removals.push({
-            command: rule.command.slice(1),
-            ids: chords?.map(pressId),
-            when: rule.when === undefined ? undefined : parseWhen(rule.when),
-          });
+        const presses = pressesOf(rule.chords, mapper);
+        if (!presses) {
+          unmapped.push(rule);
           continue;
         }
-        const chords = parseKeys(rule.key, mapper.platform);
-        const presses = pressesOf(chords, mapper);
-        if (!presses) continue;
+        const { command, args, chords, when } = rule;
         bindings.push({
           presses,
           chords,
           ids: presses.map(pressId),
-          command: rule.command,
-          args: rule.args,
-          when: rule.when === undefined ? undefined : parseWhen(rule.when),
+          command,
+          args,
+          when,
           weight,
         });
       }
+      for (const removal of written) {
+        const { command, chords, when } = removal;
+        const presses = chords && pressesOf(chords, mapper);
+        if (chords && !presses) {
+          unmapped.push(removal);
+          continue;
+        }
+        removals.push({ command, ids: presses?.map(pressId), when });
+      }
     }
+    this.unmapped = unmapped;
     this.#bindings = bindings.filter(
       (binding) =>
         binding.weight === "user" ||
@@ -148,17 +138,22 @@ export class Resolver {
       .reverse();
   }
 
-  /** Whether a later rule of another command, on the same presses or on chords that start or continue the binding's, wins wherever the binding's `when` holds; whether that command is enabled is not weighed. */
+  /** Whether later rules of other commands, on the same presses or on chords that start or continue the binding's, win between them wherever the binding's `when` holds; whether those commands are enabled is not weighed. */
   #shadowed(binding: Binding): boolean {
     const sharing = this.#byFirst.get(pressId(binding.presses[0])) ?? [];
-    return sharing
+    const taking = sharing
       .slice(sharing.indexOf(binding) + 1)
-      .some(
+      .filter(
         (later) =>
-          later.command !== binding.command &&
-          overlaps(later.ids, binding.ids) &&
-          covers(binding.when, [later.when]),
+          later.command !== binding.command && overlaps(later.ids, binding.ids),
       );
+    return (
+      taking.length > 0 &&
+      covers(
+        binding.when,
+        taking.map(({ when }) => when),
+      )
+    );
   }
 }
 
@@ -176,12 +171,6 @@ function bareFires(press: Press, lookup: Lookup): boolean {
   );
 }
 
-function isRemoval(
-  rule: KeybindingRule | KeybindingRemoval,
-): rule is KeybindingRemoval {
-  return rule.command.startsWith("-");
-}
-
 /** Undefined where the layout has no key for a character of the binding. */
 function pressesOf(
   chords: readonly [Chord, ...Chord[]],
@@ -193,21 +182,8 @@ function pressesOf(
   return [first, ...mapped];
 }
 
-/** Throws on a rule whose keys or `when` do not parse, on any layout. */
-export function validate(
-  rule: KeybindingRule | KeybindingRemoval,
-  platform: Platform,
-): void {
-  if (rule.when !== undefined) parseWhen(rule.when);
-  if (isRemoval(rule)) {
-    if (rule.key !== undefined) parseKeys(rule.key, platform);
-    return;
-  }
-  parseKeys(rule.key, platform);
-}
-
-/** A removal as the resolver weighs it: its keys are as many presses as it names. */
-interface Removal {
+/** A removal on the layout: the presses it names, if it names any. */
+interface Resolved {
   readonly command: string;
   readonly ids: readonly string[] | undefined;
   readonly when: When | undefined;
@@ -219,7 +195,7 @@ interface Removal {
  * the binding's, and the binding's `when` implies the removal's, `true` being
  * no `when`.
  */
-function removes(removal: Removal, binding: Binding): boolean {
+function removes(removal: Resolved, binding: Binding): boolean {
   if (removal.command !== binding.command) return false;
   if (removal.ids?.some((id, at) => id !== binding.ids[at])) return false;
   return (

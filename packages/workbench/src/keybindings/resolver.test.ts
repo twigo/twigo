@@ -1,10 +1,19 @@
 import { describe, expect, test } from "vitest";
 import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import type { ContextValue } from "../contextkey/when";
-import { KeySyntaxError } from "./chord";
 import { KeyboardMapper, type Press } from "./mapper";
 import { platformOf } from "./platform";
-import { Resolver, validate, type Source } from "./resolver";
+import { Resolver, type Weight } from "./resolver";
+import {
+  readRules,
+  type KeybindingRemoval,
+  type KeybindingRule,
+} from "./rules";
+
+interface Source {
+  readonly weight: Weight;
+  readonly rules: readonly (KeybindingRule | KeybindingRemoval)[];
+}
 
 const US_BY_DEFAULT = new KeyboardMapper({ id: "us", keys: {} }, "mac");
 
@@ -20,8 +29,18 @@ function press(code: string, modifiers = ""): Press {
   };
 }
 
+function resolverOn(mapper: KeyboardMapper, ...sources: Source[]) {
+  return new Resolver(
+    sources.map(({ weight, rules }) => ({
+      weight,
+      ...readRules(rules, mapper.platform),
+    })),
+    mapper,
+  );
+}
+
 function resolver(...sources: Source[]) {
-  return new Resolver(sources, US_BY_DEFAULT);
+  return resolverOn(US_BY_DEFAULT, ...sources);
 }
 
 function resolve(
@@ -318,9 +337,9 @@ describe("platforms", () => {
       weight: "core",
       rules: [{ key: "mod+b", command: "b" }],
     };
-    const linux = new Resolver(
-      [rules],
+    const linux = resolverOn(
       new KeyboardMapper({ id: "us", keys: {} }, "linux"),
+      rules,
     );
     expect(linux.bindingsOf("b")[0]?.presses).toEqual([press("KeyB", "ctrl")]);
     expect(resolver(rules).bindingsOf("b")[0]?.presses).toEqual([
@@ -419,6 +438,21 @@ describe("shadowing", () => {
     expect(target.bindingsOf("ninth")).toHaveLength(1);
   });
 
+  test("later rules of other commands take the key together where none does alone", () => {
+    const target = resolver(
+      core(
+        { key: "mod+k", command: "first", when: "listFocus" },
+        { key: "mod+k", command: "second", when: "listFocus && inputFocus" },
+        { key: "mod+k", command: "third", when: "listFocus && !inputFocus" },
+        { key: "mod+o", command: "fourth", when: "listFocus" },
+        { key: "mod+o", command: "fifth", when: "listFocus && inputFocus" },
+        { key: "mod+o", command: "sixth", when: "listFocus && editorFocus" },
+      ),
+    );
+    expect(target.bindingsOf("first")).toEqual([]);
+    expect(target.bindingsOf("fourth")).toHaveLength(1);
+  });
+
   test("a later single chord shadows the chords that start with it, and a later chord shadows the single one it starts", () => {
     const chord = resolver(
       core(
@@ -444,45 +478,46 @@ describe("shadowing", () => {
   });
 
   test("on the recorded German layout, where ` needs Shift, Ctrl+Shift+` and Ctrl+` are one press that the later rule takes", () => {
-    const target = new Resolver(
-      [
-        core(
-          { key: "ctrl+shift+`", command: "new" },
-          { key: "ctrl+`", command: "toggle" },
-        ),
-      ],
+    const target = resolverOn(
       new KeyboardMapper(german, "mac"),
+      core(
+        { key: "ctrl+shift+`", command: "new" },
+        { key: "ctrl+`", command: "toggle" },
+      ),
     );
     expect(target.bindingsOf("new")).toEqual([]);
     expect(target.bindingsOf("toggle")).toHaveLength(1);
-    const us = new Resolver(
-      [
-        core(
-          { key: "ctrl+shift+`", command: "new" },
-          { key: "ctrl+`", command: "toggle" },
-        ),
-      ],
-      US_BY_DEFAULT,
+    const us = resolver(
+      core(
+        { key: "ctrl+shift+`", command: "new" },
+        { key: "ctrl+`", command: "toggle" },
+      ),
     );
     expect(us.bindingsOf("new")).toHaveLength(1);
     expect(us.bindingsOf("toggle")).toHaveLength(1);
   });
 });
 
-test("validate rejects bad keys and bad whens", () => {
-  expect(() => validate({ key: "hyper+k", command: "x" }, "mac")).toThrow(
-    KeySyntaxError,
+test("a rule whose key or when does not parse is a problem, and the rest are read", () => {
+  const read = readRules(
+    [
+      { key: "hyper+k", command: "a", place: 1 },
+      { key: "mod+", command: "b", place: 2 },
+      { key: "mod+k", command: "c", when: "a &&", place: 3 },
+      { command: "-d", when: "(", place: 4 },
+      { key: "mod+k mod+s", command: "e", place: 5 },
+      { command: "-f", place: 6 },
+    ],
+    "mac",
   );
-  expect(() => validate({ key: "mod+", command: "x" }, "mac")).toThrow(
-    KeySyntaxError,
-  );
-  expect(() =>
-    validate({ key: "mod+k", command: "x", when: "a &&" }, "mac"),
-  ).toThrow();
-  expect(() => validate({ command: "-x", when: "(" }, "mac")).toThrow();
-  expect(() =>
-    validate({ key: "mod+k mod+s", command: "x" }, "mac"),
-  ).not.toThrow();
+  expect(read.problems.map(({ place, code }) => [place, code])).toEqual([
+    [1, "keybindings.key-invalid"],
+    [2, "keybindings.key-invalid"],
+    [3, "keybindings.when-invalid"],
+    [4, "keybindings.when-invalid"],
+  ]);
+  expect(read.rules.map(({ command }) => command)).toEqual(["e"]);
+  expect(read.removals.map(({ command }) => command)).toEqual(["f"]);
 });
 
 test.each([

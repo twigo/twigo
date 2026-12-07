@@ -1,4 +1,4 @@
-import type { KeybindingRule } from "../keybindings/resolver";
+import type { KeybindingRule } from "../keybindings/rules";
 import type { Workbench } from "../services";
 
 /**

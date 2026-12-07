@@ -4,16 +4,19 @@ import type { Commands } from "../commands/registry";
 import type { ContextKeys } from "../contextkey/service";
 import type { Chord, Platform } from "./chord";
 import { KeyboardMapper, type Press } from "./mapper";
+import type { KeybindingProblem } from "./problems";
 import {
   Resolver,
   type Binding,
+  type Resolution,
+  type Weight,
+} from "./resolver";
+import {
+  readRules,
   type KeybindingRemoval,
   type KeybindingRule,
-  type Resolution,
-  type Source,
-  type Weight,
-  validate,
-} from "./resolver";
+  type Read,
+} from "./rules";
 
 /** A binding's keys for a control: `⇧⌘P` as the keycap prints them, `Shift+Meta+P` for `aria-keyshortcuts`, which has none for a chord of several presses. */
 export interface Keys {
@@ -21,13 +24,22 @@ export interface Keys {
   readonly shortcut: string | undefined;
 }
 
+/** A list of rules that came from one place, which replaces or withdraws them as a whole. */
+export interface KeybindingSource {
+  readonly weight: Weight;
+  dispose(): void;
+}
+
 /**
  * Dispatches key presses to commands (ARCHITECTURE 5.2). Rules come in by
- * source; the resolver is rebuilt when a source or the layout changes.
+ * source; the resolver is rebuilt when a source or the layout changes. A rule
+ * that cannot be taken is left out and reported, and the rest apply.
  */
 export class Keybindings {
-  readonly #sources = new Set<Source>();
+  readonly #sources = new Map<KeybindingSource, Read>();
   readonly changes = new Changes();
+  /** Moves when what `problems` answers may have: a source, the layout or, for a user rule, the commands changed. */
+  readonly problemsChanged = new Changes();
   #mapper: KeyboardMapper;
   #resolver: Resolver | undefined;
   #pending: readonly Press[] = [];
@@ -39,20 +51,59 @@ export class Keybindings {
     platform: Platform,
   ) {
     this.#mapper = new KeyboardMapper(layout, platform);
+    commands.changes.subscribe(() => {
+      if (this.#namesCommands()) this.problemsChanged.emit();
+    });
   }
 
   register(
     weight: Weight,
     rules: readonly (KeybindingRule | KeybindingRemoval)[],
-  ): () => void {
-    for (const rule of rules) validate(rule, this.#mapper.platform);
-    const source = { weight, rules };
-    this.#sources.add(source);
-    this.#changed();
-    return () => {
-      this.#sources.delete(source);
-      this.#changed();
+  ): KeybindingSource {
+    const source: KeybindingSource = {
+      weight,
+      dispose: () => {
+        if (this.#sources.delete(source)) this.#changed();
+      },
     };
+    this.#sources.set(source, this.#read(rules));
+    this.#changed();
+    return source;
+  }
+
+  /** Swaps the rules of a source for these, in one change. */
+  replace(
+    source: KeybindingSource,
+    rules: readonly (KeybindingRule | KeybindingRemoval)[],
+  ): void {
+    if (!this.#sources.has(source)) throw new Error("the source is disposed");
+    this.#sources.set(source, this.#read(rules));
+    this.#changed();
+  }
+
+  /** What was wrong with the source's rules, each with the place its writer gave it: a written rule that does not parse, a key the layout cannot type and, for a user rule, a command that does not exist. */
+  problems(source: KeybindingSource): readonly KeybindingProblem[] {
+    const read = this.#sources.get(source);
+    if (!read) return [];
+    const taken = [...read.rules, ...read.removals];
+    const { unmapped } = this.#resolve();
+    return [
+      ...read.problems,
+      ...taken
+        .filter((rule) => unmapped.includes(rule))
+        .map(({ place }): KeybindingProblem => ({
+          place,
+          code: "keybindings.key-unmapped",
+          message: "The keyboard layout has no key that types this key.",
+        })),
+      ...(source.weight === "user" ? taken : [])
+        .filter(({ command }) => !this.commands.get(command))
+        .map(({ place }): KeybindingProblem => ({
+          place,
+          code: "keybindings.unknown-command",
+          message: "Twigo has no command by this name.",
+        })),
+    ];
   }
 
   setLayout(layout: KeyboardLayout): void {
@@ -147,8 +198,26 @@ export class Keybindings {
   }
 
   #resolve(): Resolver {
-    this.#resolver ??= new Resolver([...this.#sources], this.#mapper);
+    this.#resolver ??= new Resolver(
+      [...this.#sources].map(([{ weight }, { rules, removals }]) => ({
+        weight,
+        rules,
+        removals,
+      })),
+      this.#mapper,
+    );
     return this.#resolver;
+  }
+
+  #read(rules: readonly (KeybindingRule | KeybindingRemoval)[]): Read {
+    return readRules(rules, this.#mapper.platform);
+  }
+
+  #namesCommands(): boolean {
+    return [...this.#sources].some(
+      ([{ weight }, { rules, removals }]) =>
+        weight === "user" && rules.length + removals.length > 0,
+    );
   }
 
   #setPending(pending: readonly Press[]) {
@@ -158,6 +227,8 @@ export class Keybindings {
 
   #changed() {
     this.#resolver = undefined;
+    this.#pending = [];
     this.changes.emit();
+    this.problemsChanged.emit();
   }
 }

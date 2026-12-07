@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp, X, type LucideIcon } from "lucide-react";
 import type { Area } from "./editors/registry";
 import type { Workbench } from "./services";
 import type { MenuId } from "./commands/menus";
-import type { KeybindingRule } from "./keybindings/resolver";
+import type { KeybindingRule } from "./keybindings/rules";
 import {
   commandsProvider,
   helpProvider,

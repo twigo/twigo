@@ -29,7 +29,7 @@ export class WhenSyntaxError extends Error {
   constructor(
     readonly source: string,
     readonly offset: number,
-    reason: string,
+    readonly reason: string,
   ) {
     super(`${reason} at ${offset} in "${source}"`);
     this.name = "WhenSyntaxError";
