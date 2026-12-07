@@ -245,6 +245,24 @@ test("a row draws what its provider says: icon or tile, matches, description, st
   expect(screen.queryByText("No results")).toBeNull();
 });
 
+test("a row's accessible name has a space between its label and its description", async () => {
+  const workbench = await testWorkbench(threeSpaces());
+  const { registered } = provider("!", [
+    {
+      id: "revision",
+      label: "2  registry.example/ticker:1.2",
+      description: "bump to 1.2 · 12h",
+    },
+  ]);
+  workbench.quickAccess.register(registered);
+  await opened(workbench, "!");
+  expect(
+    screen.getByRole("option", {
+      name: "2 registry.example/ticker:1.2 bump to 1.2 · 12h",
+    }),
+  ).toBeTruthy();
+});
+
 test("a state that is off draws a ring, and one that waits a filled dot", async () => {
   const workbench = await testWorkbench(threeSpaces());
   const { registered } = provider("!", [

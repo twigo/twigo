@@ -522,7 +522,12 @@ function Row({
       <span className="min-w-0 truncate">
         <HighlightedLabel text={item.label} ranges={item.matches ?? []} />
         {item.description && (
-          <span className="ml-2 text-xs text-support">{item.description}</span>
+          <>
+            {" "}
+            <span className="ml-1 text-xs text-support">
+              {item.description}
+            </span>
+          </>
         )}
       </span>
       {item.code && (
