@@ -23,6 +23,7 @@ mod metadata;
 mod network;
 mod node;
 mod pod;
+pub mod revisions;
 mod show;
 mod storage;
 mod template;
@@ -68,6 +69,8 @@ pub struct Need {
     /// None for every namespace, or a cluster-scoped resource.
     pub namespace: Option<String>,
     pub field_selector: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_selector: Option<String>,
 }
 
 /// What a [`Need`] found.

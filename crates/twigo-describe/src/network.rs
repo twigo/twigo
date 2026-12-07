@@ -26,6 +26,7 @@ fn namespaced(object: &Value, kind: &Kind) -> Need {
         resource: kind.resource(),
         namespace: text(&object["metadata"]["namespace"]),
         field_selector: None,
+        label_selector: None,
     }
 }
 

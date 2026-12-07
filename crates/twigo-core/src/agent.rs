@@ -801,7 +801,14 @@ impl Agent {
             }
         };
         let read = self
-            .read_all(&reach.clients, &EVENTS.resource().path(&scope), selector)
+            .read_all(
+                &reach.clients,
+                &EVENTS.resource().path(&scope),
+                Selectors {
+                    field: selector,
+                    label: None,
+                },
+            )
             .await?;
         let header = reach.header;
         self.work(noted, move |masked| {
@@ -1264,14 +1271,13 @@ impl Agent {
         })
     }
 
-    /// Every object of the collection at `path`, read once.
+    /// Every object of the collection at `path` that `selectors` pick, read once.
     async fn read_all(
         &self,
         clients: &Clients,
         path: &str,
-        field: Option<String>,
+        selectors: Selectors,
     ) -> Result<Vec<Object>, IpcError> {
-        let selectors = Selectors { field, label: None };
         let collection = Collection {
             path,
             format: Format::Object,
@@ -1292,7 +1298,11 @@ impl Agent {
     ) -> Result<Vec<Object>, IpcError> {
         let path = EVENTS.resource().path(scope);
         let selector = objects::events_selector(object, uid);
-        self.read_all(clients, &path, Some(selector)).await
+        let selectors = Selectors {
+            field: Some(selector),
+            label: None,
+        };
+        self.read_all(clients, &path, selectors).await
     }
 
     /// What each need of a describer reads, as the object page reads it, all
@@ -1308,9 +1318,11 @@ impl Agent {
                 .clone()
                 .map_or(Scope::Cluster, Scope::Namespace);
             let path = need.resource.path(&scope);
-            let read = self
-                .read_all(clients, &path, need.field_selector.clone())
-                .await;
+            let selectors = Selectors {
+                field: need.field_selector.clone(),
+                label: need.label_selector.clone(),
+            };
+            let read = self.read_all(clients, &path, selectors).await;
             (need, read)
         });
         futures::future::join_all(reads).await

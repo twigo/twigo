@@ -4,29 +4,20 @@
 
 use serde_json::Value;
 use twigo_ipc::{Block, Finding, Section, Span, Tone, Value as Shown, Vital};
-use twigo_kinds::REPLICA_SETS;
 
+use crate::revisions::{self, REVISION, Workload, controlled, same_template};
 use crate::show::{
     Fields, REPLICA_SET, SERVICE, Summary, code, counted, link, list, plain, said, section, toned,
 };
 use crate::template::{self, PODS};
 use crate::{Described, Fact, Found, Input, Need, text};
 
-/// The label a Deployment's controller adds to the templates of its
-/// ReplicaSets, which their comparison with its own template ignores.
-const TEMPLATE_HASH: &str = "pod-template-hash";
-
 const ROLLOUT: &str = "core.rollout";
 const PODS_SECTION: &str = "core.pods";
-const REVISION: &str = "deployment.kubernetes.io/revision";
 
 /// The ReplicaSets of a Deployment's namespace, to find its own.
 fn replica_sets(object: &Value) -> Vec<Need> {
-    vec![Need {
-        resource: REPLICA_SETS.resource(),
-        namespace: text(&object["metadata"]["namespace"]),
-        field_selector: None,
-    }]
+    revisions::source(object).into_iter().collect()
 }
 
 pub(crate) fn deployment_needs(object: &Value) -> Vec<Need> {
@@ -294,32 +285,6 @@ pub(crate) fn fact<'a>(facts: &'a [Fact], need: &Need) -> Option<&'a Found> {
         .map(|fact| &fact.found)
 }
 
-/// The objects that `uid` controls, oldest first, by name between equals.
-pub(crate) fn controlled<'a>(objects: &'a [Value], uid: &str) -> Vec<&'a Value> {
-    let mut owned: Vec<&Value> = objects
-        .iter()
-        .filter(|object| {
-            object["metadata"]["ownerReferences"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|owner| owner["uid"] == uid && owner["controller"] == true)
-        })
-        .collect();
-    owned.sort_by(|a, b| {
-        let key = |object: &&Value| {
-            (
-                object["metadata"]["creationTimestamp"]
-                    .as_str()
-                    .and_then(|at| at.parse::<jiff::Timestamp>().ok()),
-                object["metadata"]["name"].as_str().map(str::to_owned),
-            )
-        };
-        key(a).cmp(&key(b))
-    });
-    owned
-}
-
 /// The ReplicaSet whose template is the Deployment's.
 fn new_replica_set<'a>(deployment: &Value, owned: &[&'a Value]) -> Option<&'a Value> {
     owned
@@ -373,7 +338,7 @@ fn rollout(
             list(old).unwrap_or_else(|| plain("none")),
         );
         let mut history: Vec<&Value> = owned.to_vec();
-        history.sort_by_key(|rs| std::cmp::Reverse(revision(rs)));
+        history.sort_by_key(|rs| std::cmp::Reverse(revisions::number(Workload::Deployment, rs)));
         let rows: Vec<Vec<Shown>> = history
             .into_iter()
             .map(|rs| {
@@ -384,9 +349,12 @@ fn rollout(
                     rs["spec"]["replicas"].as_u64().unwrap_or_default()
                 );
                 vec![
-                    plain(revision(rs).map_or_else(String::new, |revision| revision.to_string())),
+                    plain(
+                        revisions::number(Workload::Deployment, rs)
+                            .map_or_else(String::new, |revision| revision.to_string()),
+                    ),
                     link(REPLICA_SET, namespace, name, name),
-                    code(images(&rs["spec"]["template"]["spec"])),
+                    code(revisions::images(&rs["spec"]["template"]["spec"]).join(", ")),
                     plain(ready),
                     text(&rs["metadata"]["creationTimestamp"])
                         .map_or_else(|| plain(""), |at| Shown::Time { at }),
@@ -405,38 +373,6 @@ fn rollout(
     let mut blocks = vec![Block::Fields { fields: fields.0 }];
     blocks.extend(table);
     section(ROLLOUT, "Rollout", blocks)
-}
-
-/// Whether a ReplicaSet's template is the Deployment's, its hash label
-/// aside, as kubectl's `equalIgnoreHash` compares them.
-fn same_template(replica_set: &Value, deployment: &Value) -> bool {
-    let mut replica_set = replica_set.clone();
-    if let Some(labels) = replica_set["metadata"]["labels"].as_object_mut() {
-        labels.remove(TEMPLATE_HASH);
-        if labels.is_empty() {
-            replica_set["metadata"]
-                .as_object_mut()
-                .map(|metadata| metadata.remove("labels"));
-        }
-    }
-    &replica_set == deployment
-}
-
-fn revision(replica_set: &Value) -> Option<u64> {
-    replica_set["metadata"]["annotations"][REVISION]
-        .as_str()?
-        .parse()
-        .ok()
-}
-
-/// The images of a pod spec's containers, init containers first.
-fn images(spec: &Value) -> String {
-    ["initContainers", "containers"]
-        .iter()
-        .flat_map(|key| spec[*key].as_array().into_iter().flatten())
-        .filter_map(|container| container["image"].as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 fn span(text: &str) -> Span {

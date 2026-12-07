@@ -854,7 +854,7 @@ fn needs_of(hub: &Hub, target: &Target, needs: Vec<Need>) -> Vec<Held> {
                 need.namespace.clone(),
                 Selectors {
                     field: need.field_selector.clone(),
-                    label: None,
+                    label: need.label_selector.clone(),
                 },
             );
             match objects {
@@ -1407,6 +1407,7 @@ mod tests {
             resource: twigo_kinds::REPLICA_SETS.resource(),
             namespace: Some("a/b".to_owned()),
             field_selector: None,
+            label_selector: None,
         };
         let mut held = None;
         let facts = follow_needs(&mut held, Some(vec![need.clone()]), &hub, &target)
