@@ -1325,3 +1325,76 @@ async fn a_rollback_goes_through_while_the_newest_revision_cannot_start() {
     }
     cluster.delete(&namespace).await;
 }
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn a_stateful_set_whose_controller_made_no_revision_of_its_template_runs_none() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-unsynced").await;
+    let quotas: Api<k8s_openapi::api::core::v1::ResourceQuota> =
+        Api::namespaced(cluster.admin.clone(), &namespace);
+    let quota = json!({
+        "metadata": { "name": "revisions" },
+        "spec": { "hard": { "count/controllerrevisions.apps": "1" } },
+    });
+    quotas
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(quota).unwrap(),
+        )
+        .await
+        .unwrap();
+    eventually("the quota counts revisions", || async {
+        quotas
+            .get("revisions")
+            .await
+            .unwrap()
+            .status
+            .and_then(|status| status.used)
+            .is_some_and(|used| used.contains_key("count/controllerrevisions.apps"))
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    let kind = Kind::StatefulSet;
+    workload(&cluster, &namespace, kind, "db", &["fake:1"]).await;
+    let path = kind.path(&namespace, "db");
+    let first = owned(&cluster, &namespace, kind, "db").await[0]["metadata"]["name"].clone();
+    eventually("the status names the first revision", || async {
+        read(&cluster.admin, &path).await["status"]["updateRevision"] == first
+    })
+    .await;
+    set_image(&kind.api(&cluster, &namespace), "db", "fake:2").await;
+    let held = settled(&cluster.admin, &path).await;
+    assert_eq!(held["status"]["updateRevision"], first);
+    assert_eq!(image(&held), &json!("fake:2"));
+
+    let revisions = history(&core, space, kind, &namespace, "db")
+        .await
+        .revisions;
+    let runs: Vec<(&str, bool)> = revisions
+        .iter()
+        .map(|revision| (revision.name.as_str(), revision.current))
+        .collect();
+    assert_eq!(runs, [(first.as_str().unwrap(), false)]);
+    let previewed = preview(
+        &core,
+        &window,
+        space,
+        kind.target(&namespace, "db"),
+        &revisions[0].name,
+    )
+    .await
+    .unwrap();
+    let planned = plan(&core, &window, rollback(&cluster, ready(previewed)))
+        .await
+        .unwrap();
+    let told = run(&core, &window, &planned, None).await.unwrap();
+    assert_eq!(
+        done(&told),
+        ("Rolled back stateful set db to revision 1", None)
+    );
+    cluster.delete(&namespace).await;
+}

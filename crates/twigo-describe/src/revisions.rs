@@ -278,28 +278,31 @@ pub fn agents_section(workload: &Value, objects: &[Value]) -> Option<Section> {
     ))
 }
 
-/// Which of `listed`, newest first, the workload runs: a Deployment's oldest
-/// ReplicaSet whose template is its own, as its controller finds its new
-/// ReplicaSet; a StatefulSet's update revision; a DaemonSet's newest
-/// ControllerRevision whose template is its own.
+/// Which of `listed`, newest first, the workload runs, among those whose
+/// template is its own: a Deployment's oldest ReplicaSet, as its controller
+/// finds its new ReplicaSet; a StatefulSet's update revision, else its newest
+/// ControllerRevision, as its status lags its template until its controller
+/// syncs; a DaemonSet's newest ControllerRevision. None where no revision's
+/// template is its own, as before its controller made one.
 fn current(kind: Workload, workload: &Value, listed: &[(&Value, u64, Value)]) -> Option<usize> {
     let live = &workload["spec"]["template"];
-    let same =
-        |(_, (_, _, template)): &(usize, &(&Value, u64, Value))| same_template(template, live);
+    let mut same = listed
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, _, template))| same_template(template, live));
     match kind {
-        Workload::Deployment => listed
-            .iter()
-            .enumerate()
-            .filter(same)
+        Workload::Deployment => same
             .min_by_key(|(_, (object, _, _))| created(object))
             .map(|(at, _)| at),
         Workload::StatefulSet => {
-            let update = workload["status"]["updateRevision"].as_str()?;
-            listed
-                .iter()
-                .position(|(object, _, _)| object["metadata"]["name"] == update)
+            let update = &workload["status"]["updateRevision"];
+            let same: Vec<_> = same.collect();
+            same.iter()
+                .find(|(_, (object, _, _))| object["metadata"]["name"] == *update)
+                .or(same.first())
+                .map(|(at, _)| *at)
         }
-        Workload::DaemonSet => listed.iter().enumerate().find(same).map(|(at, _)| at),
+        Workload::DaemonSet => same.next().map(|(at, _)| at),
     }
 }
 
@@ -511,28 +514,46 @@ mod tests {
     }
 
     #[test]
-    fn a_stateful_set_s_current_revision_is_its_update_revision() {
-        let stateful_set = json!({
-            "apiVersion": "apps/v1",
-            "kind": "StatefulSet",
-            "metadata": { "name": "web", "namespace": "default", "uid": "web-uid" },
-            "spec": { "replicas": 3, "template": template("web:2") },
-            "status": { "currentRevision": "web-b", "updateRevision": "web-b", "readyReplicas": 2 }
-        });
+    fn a_stateful_set_runs_the_revision_of_its_template_its_update_revision_first() {
+        let stateful_set = |image: &str, update: &str| {
+            json!({
+                "apiVersion": "apps/v1",
+                "kind": "StatefulSet",
+                "metadata": { "name": "web", "namespace": "default", "uid": "web-uid" },
+                "spec": { "replicas": 3, "template": template(image) },
+                "status": { "currentRevision": update, "updateRevision": update, "readyReplicas": 2 }
+            })
+        };
         let objects = [
             controller_revision("web-a", 1, template("web:1")),
             controller_revision("web-b", 2, template("web:2")),
+            controller_revision("web-c", 3, template("web:1")),
         ];
-        let revisions = revisions(&stateful_set, &objects);
-        assert!(revisions[0].current && !revisions[1].current);
+        let current = |stateful_set: &Value| -> Vec<String> {
+            revisions(stateful_set, &objects)
+                .into_iter()
+                .filter(|revision| revision.current)
+                .map(|revision| revision.name)
+                .collect()
+        };
+        let synced = stateful_set("web:2", "web-b");
+        assert_eq!(current(&synced), ["web-b"]);
+        assert_eq!(current(&stateful_set("web:1", "web-a")), ["web-a"]);
+        assert_eq!(current(&stateful_set("web:1", "web-b")), ["web-c"]);
         assert_eq!(
-            revisions[0].pods,
+            current(&stateful_set("web:3", "web-b")),
+            Vec::<String>::new()
+        );
+
+        let revisions = revisions(&synced, &objects);
+        assert_eq!(
+            revisions[1].pods,
             Some(RevisionPods {
                 ready: 2,
                 desired: 3
             })
         );
-        assert_eq!(revisions[1].pods, None);
+        assert_eq!(revisions[0].pods, None);
     }
 
     #[test]
