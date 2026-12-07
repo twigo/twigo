@@ -16,6 +16,7 @@ import {
   parseObjectUri,
 } from "../uri";
 import { DraftEdits } from "./drafts";
+import { Rollbacks } from "../rollout/rollbacks";
 import { Previews } from "./previews";
 import { Schemas } from "./schemas";
 
@@ -24,6 +25,7 @@ export interface EditServices {
   readonly drafts: DraftEdits;
   readonly schemas: Schemas;
   readonly previews: Previews;
+  readonly rollbacks: Rollbacks;
   /** Whether the space's context is read-only by an admin's policy file, which nothing in Twigo lifts. */
   lockedByPolicy(space: string): boolean;
 }
@@ -34,8 +36,10 @@ export function createEdits(workbench: Workbench): EditServices {
     workbench.editors,
     workbench.spaces,
   );
+  const rollbacks = new Rollbacks(workbench.backend);
   workbench.editors.onClose((uri) => {
     copies.closed(uri);
+    rollbacks.closed(uri);
   });
   const drafts = new DraftEdits(workbench.backend, copies, workbench.editors);
   return {
@@ -43,6 +47,7 @@ export function createEdits(workbench: Workbench): EditServices {
     drafts,
     schemas: new Schemas(workbench.backend),
     previews: new Previews(workbench.backend),
+    rollbacks,
     lockedByPolicy: (id) => {
       const space = workbench.spaces.list.find(
         (candidate) => candidate.id === id,

@@ -145,6 +145,26 @@ test("the tab of a diff names a new manifest as its own tab does, and an object 
   ]);
 });
 
+test("the tab of a workload's rollback names the revision it returns to, and of a comparison both revisions", async () => {
+  const workbench = await mountKube();
+  const editor = "twigo://prod-eu/object/apps/v1/deployments/payments/ticker";
+  const title = (uri: string) =>
+    workbench.editors.resolve(uri)?.title(new URL(uri));
+  expect(
+    title(diffUri({ kind: "rollback", editor, revision: "ticker-5d4c7b8f96" })),
+  ).toBe("Roll Back · ticker-5d4c7b8f96");
+  expect(
+    title(
+      diffUri({
+        kind: "revisions",
+        editor,
+        from: "ticker-5d4c7b8f96",
+        to: "ticker-6b9f7d5c84",
+      }),
+    ),
+  ).toBe("ticker-5d4c7b8f96 ↔ ticker-6b9f7d5c84");
+});
+
 test("the tab of a draft and the tab of its diff name the object the agent proposed to change", async () => {
   const id = "0123456789abcdef0123456789abcdef";
   const fake = createFake();

@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import { testWorkbench } from "@twigo/workbench/fake";
 import { EDIT_KEYS } from "./edit/services";
 import { registerKube } from "./register";
+import { ROLLOUT_KEYS } from "./rollout/keys";
 
 async function withEveryEnablement() {
   const workbench = await testWorkbench();
@@ -63,7 +64,8 @@ async function withEveryEnablement() {
   ])
     workbench.keys.set(key, true);
   workbench.keys.set("forwards.running", 1);
-  for (const key of EDIT_KEYS) workbench.keys.set(key, true);
+  for (const key of [...EDIT_KEYS, ...ROLLOUT_KEYS])
+    workbench.keys.set(key, true);
   for (const capability of [
     "resource.capability.delete",
     "marked.capability.delete",

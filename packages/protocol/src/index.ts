@@ -148,6 +148,7 @@ export type {
   Printed,
   ComparedPart,
   ComparedRevisions,
+  ComparedTemplates,
   HelmPart,
   ReleaseBatch,
   ReleaseManifest,
@@ -156,6 +157,8 @@ export type {
   RelatedObject,
   Revision,
   RevisionLine,
+  RollbackPreviewed,
+  RollbackRequest,
   ValueStep,
   Section,
   Span,
@@ -190,6 +193,7 @@ export type {
   TerminalSession,
   ValueCount,
   ViewState,
+  WorkloadRef,
 } from "./generated";
 export { HELM_RELEASES, isHelmList } from "./helm";
 export {

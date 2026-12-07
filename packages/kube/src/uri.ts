@@ -448,15 +448,29 @@ const PARTS: readonly ComparedPart[] = ["values", "defaults", "manifest"];
 
 /**
  * What a `diff` editor compares (ARCHITECTURE 4.3): the dry-run of an
- * edit, an edit's opened object against the server's now, or any two
- * objects, as `twigo://<space>/diff/<kind>?…`. The editors it names are
- * addresses of their own.
+ * edit, an edit's opened object against the server's now, a workload's
+ * rollback or two of its revisions, or any two objects, as
+ * `twigo://<space>/diff/<kind>?…`. The editors it names are addresses of
+ * their own.
  */
 type DiffInput =
   | {
       readonly kind: "apply" | "server";
       /** The editor whose edit it is, an object's or a new manifest's. */
       readonly editor: string;
+    }
+  | {
+      /** The dry-run of a workload's rollback to one of its revisions, which a revision's object's name says, never its number. */
+      readonly kind: "rollback";
+      readonly editor: string;
+      readonly revision: string;
+    }
+  | {
+      /** Two revisions of a workload, older first, each by its object's name. */
+      readonly kind: "revisions";
+      readonly editor: string;
+      readonly from: string;
+      readonly to: string;
     }
   | {
       readonly kind: "objects";
@@ -475,6 +489,17 @@ type DiffInput =
 
 type DiffFields =
   | { readonly kind: "apply" | "server"; readonly editor: string }
+  | {
+      readonly kind: "rollback";
+      readonly editor: string;
+      readonly revision: string;
+    }
+  | {
+      readonly kind: "revisions";
+      readonly editor: string;
+      readonly from: string;
+      readonly to: string;
+    }
   | { readonly kind: "objects"; readonly left: string; readonly right: string }
   | {
       readonly kind: "release";
@@ -485,24 +510,34 @@ type DiffFields =
       readonly part: ComparedPart;
     };
 
+function diffQuery(fields: DiffFields): Record<string, string> {
+  switch (fields.kind) {
+    case "apply":
+    case "server":
+      return { editor: fields.editor };
+    case "rollback":
+      return { editor: fields.editor, revision: fields.revision };
+    case "revisions":
+      return { editor: fields.editor, from: fields.from, to: fields.to };
+    case "objects":
+      return { left: fields.left, right: fields.right };
+    case "release":
+      return {
+        namespace: fields.namespace,
+        name: fields.name,
+        from: String(fields.from),
+        to: String(fields.to),
+        part: fields.part,
+      };
+  }
+}
+
 const DIFF: Kind<DiffFields> = {
   name: DIFF_KIND,
   shareable: false,
   format: (fields) => ({
     path: [fields.kind],
-    query: new URLSearchParams(
-      fields.kind === "objects"
-        ? { left: fields.left, right: fields.right }
-        : fields.kind === "release"
-          ? {
-              namespace: fields.namespace,
-              name: fields.name,
-              from: String(fields.from),
-              to: String(fields.to),
-              part: fields.part,
-            }
-          : { editor: fields.editor },
-    ),
+    query: new URLSearchParams(diffQuery(fields)),
   }),
   parse: ({ path: parts, query }) => {
     const [kind = ""] = parts;
@@ -511,12 +546,19 @@ const DIFF: Kind<DiffFields> = {
     if ((kind === "apply" || kind === "server") && editor) {
       return { kind, editor };
     }
+    const revision = query.get("revision");
+    if (kind === "rollback" && editor && revision) {
+      return { kind, editor, revision };
+    }
     const left = query.get("left");
     const right = query.get("right");
     if (kind === "objects" && left && right) return { kind, left, right };
     const [namespace, name, from, to] = ["namespace", "name", "from", "to"].map(
       (key) => query.get(key),
     );
+    if (kind === "revisions" && editor && from && to) {
+      return { kind, editor, from, to };
+    }
     const part = PARTS.find((each) => each === query.get("part"));
     if (
       kind === "release" &&
@@ -549,6 +591,8 @@ export function diffUri(input: DiffInput): string {
   switch (input.kind) {
     case "apply":
     case "server":
+    case "rollback":
+    case "revisions":
       return formatIn(DIFF, diffSpace(input.editor), input);
     case "objects": {
       const { space, ...fields } = input;
@@ -572,6 +616,19 @@ export function parseDiffUri(uri: string): DiffInput | undefined {
     case "apply":
     case "server":
       return { kind: found.kind, editor: found.editor };
+    case "rollback":
+      return {
+        kind: "rollback",
+        editor: found.editor,
+        revision: found.revision,
+      };
+    case "revisions":
+      return {
+        kind: "revisions",
+        editor: found.editor,
+        from: found.from,
+        to: found.to,
+      };
     case "objects":
       return {
         kind: "objects",
