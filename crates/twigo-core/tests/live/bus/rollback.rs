@@ -1684,10 +1684,15 @@ async fn a_stateful_set_s_rollback_to_an_aged_revision_keeps_the_pods_of_its_fre
     };
     back().await;
     let fresh = taken(&cluster, &path).await;
+    let version = cluster.admin.apiserver_version().await.unwrap();
+    let minor: u32 = version.minor.trim_end_matches('+').parse().unwrap();
+    if minor >= 34 {
+        assert_ne!(fresh, aged, "{}", version.git_version);
+    }
     run_on(&cluster, &namespace, "db", &fresh).await;
     held(&cluster, &namespace, "db").await;
     set_image(&kind.api(&cluster, &namespace), "db", "fake:3").await;
-    revised(&cluster, &namespace, kind, "db", 4).await;
+    taken(&cluster, &path).await;
     settled(&cluster.admin, &path).await;
     let (pods, runs) = running(&cluster, &namespace, "db", REVISION_HASH).await;
     assert_eq!(runs, [fresh.as_str(), fresh.as_str()]);
