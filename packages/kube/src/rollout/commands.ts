@@ -71,7 +71,7 @@ export function registerRollout(
         rollbacks.planning(uri, answer, false);
       }
       if (outcome.state === "done") editors.close(uri);
-      // A plan takes the preview whatever comes of it, so the diff shown can no longer run: a refusal, which takes nothing, leaves it, and the tab asks anew after any other end.
+      // A plan that ends otherwise than done or refused may have taken the preview, and then the diff shown can no longer run, so the tab asks anew; where it took none, as when the question of what an unmarked context is was dismissed, asking again is harmless.
       else if (outcome.state !== "refused") rollbacks.again(uri);
     },
   });

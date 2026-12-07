@@ -1284,7 +1284,8 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - The rollback's tab (`diff/rollback`) asks the core for the dry run as it opens, as an apply's preview does, and says what it shows: the live workload against rolling back to revision N, the result of the dry run on the space.
     Its bar holds Roll Back (`rollout/diff`), which plans the preview it shows by its id, so the plan sends exactly that diff and, where the context asks, asks once (6.4), and the undo is the operations service's own.
     The tab goes once the plan is done and stays as it was where the gate refused the plan.
-    After any other end of a plan, the confirmation dismissed or a plan or a run that failed, the tab asks a fresh dry run, since the plan took the preview it showed: the person sees what a rollback would do now, or why it cannot.
+    After any other end of a plan, the confirmation dismissed or a plan or a run that failed, the tab asks a fresh dry run, since the plan may have taken the preview it showed: the person sees what a rollback would do now, or why it cannot.
+    A plan that ended before it took the preview, as when the person dismissed the question of what a context nobody marked is, took nothing, and asking again is then harmless.
     The core keeps one preview for an object, so the tabs of one workload replace each other's: the older says that a newer preview took its place and offers Preview Again, with no Roll Back.
     The server's warnings stand over the diff.
     A workload that already runs the revision's template says so and offers no Roll Back, and a refusal takes the diff's place with its code, with Preview Again where it says the workload or the revision moved (`action.object-changed`, `action.revision-gone`), the Deployment is paused (`action.paused`), which a resume lifts, or another preview took its place (`bus.preview-replaced`).
