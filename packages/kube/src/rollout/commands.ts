@@ -70,8 +70,9 @@ export function registerRollout(
       } finally {
         rollbacks.planning(uri, answer, false);
       }
-      // A plan takes the preview whatever comes of it, so only a refusal, which takes nothing, leaves the tab as it was.
-      if (outcome.state !== "refused") editors.close(uri);
+      if (outcome.state === "done") editors.close(uri);
+      // A plan takes the preview whatever comes of it, so the diff shown can no longer run: a refusal, which takes nothing, leaves it, and the tab asks anew after any other end.
+      else if (outcome.state !== "refused") rollbacks.again(uri);
     },
   });
   menus.append("rollout/diff", {

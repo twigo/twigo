@@ -1,6 +1,10 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ContextAccess, RollbackPreviewed } from "@twigo/protocol";
+import {
+  IpcError,
+  type ContextAccess,
+  type RollbackPreviewed,
+} from "@twigo/protocol";
 import {
   ACCESS,
   context,
@@ -165,7 +169,7 @@ test("Roll Back runs from the palette on the active rollback tab, and is not off
   expect(await palette()).not.toContain("k8s.rollout.confirm");
 });
 
-test("where the plan asks, the tab waits for the answer, plans once, and goes once the person has answered", async () => {
+test("where the plan asks, the tab waits for the answer and plans once, and a confirmation dismissed leaves the tab asking a fresh dry run", async () => {
   const fake = writable(ready(), ACCESS.staging);
   fake.action(plan({ friction: { kind: "confirm" } }));
   const workbench = await opened(fake);
@@ -186,12 +190,66 @@ test("where the plan asks, the tab waits for the answer, plans once, and goes on
   await settle();
   expect(fake.requests("command_plan")).toHaveLength(1);
   expect(workbench.editors.title(TAB)).toBeDefined();
+  expect(fake.requests("rollback_preview")).toHaveLength(1);
 
+  fake.reply("rollback_preview", ready({ id: 9, number: 3 }));
+  act(() => {
+    workbench.operations.asking?.cancel();
+  });
+  await settle();
+  expect(workbench.editors.title(TAB)).toBeDefined();
+  expect(fake.requests("rollback_preview")).toHaveLength(2);
+  expect(screen.getByTestId("diff")).toBeDefined();
+  press();
+  await settle();
+  expect(fake.requests("command_plan")[1]).toEqual({
+    action: "rollback",
+    space: "prod-eu",
+    preview: 9,
+  });
+});
+
+test("a plan that fails because the preview was taken keeps the tab and shows what a rollback would do now, or why it cannot", async () => {
+  const fake = writable(ready());
+  fake.refuse("command_plan", "bus.not-waiting", "no preview 4 waits to apply");
+  const workbench = await opened(fake);
+  fake.reply("rollback_preview", ready({ id: 8, number: 3 }));
+
+  press();
+  await settle();
+  expect(fake.requests("command_plan")).toHaveLength(1);
+  expect(fake.requests("rollback_preview")).toHaveLength(2);
+  expect(workbench.editors.title(TAB)).toBeDefined();
+  expect(screen.getByTestId("diff")).toBeDefined();
+  expect(roll()).not.toBeNull();
+
+  fake.reply("rollback_preview", () => {
+    throw new IpcError("action.revision-gone", "the revision is gone");
+  });
+  press();
+  await settle();
+  expect(fake.requests("rollback_preview")).toHaveLength(3);
+  expect(screen.getByText("action.revision-gone")).toBeDefined();
+  expect(roll()).toBeNull();
+  expect(workbench.editors.title(TAB)).toBeDefined();
+});
+
+test("a tab closed while its plan waits for the answer stays closed when the person dismisses it", async () => {
+  const fake = writable(ready(), ACCESS.staging);
+  fake.action(plan({ friction: { kind: "confirm" } }));
+  const workbench = await opened(fake);
+
+  press();
+  await settle();
+  act(() => {
+    workbench.editors.close(TAB);
+  });
   act(() => {
     workbench.operations.asking?.cancel();
   });
   await settle();
   expect(workbench.editors.title(TAB)).toBeUndefined();
+  expect(fake.requests("rollback_preview")).toHaveLength(1);
 });
 
 test("a plan the gate refuses leaves the tab as it was, with Roll Back to try again", async () => {
