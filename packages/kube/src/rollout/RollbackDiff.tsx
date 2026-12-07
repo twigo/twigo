@@ -18,8 +18,12 @@ import { workloadOf } from "./workload";
 
 const DiffView = lazy(() => import("../edit/DiffView"));
 
-/** The refusals that a new preview may lift, since they say the cluster moved on while the person looked. */
-const MOVED = ["action.object-changed", "action.revision-gone"];
+/** The refusals that a new preview may lift, since they say the cluster moved on or another preview took this one's place. */
+const MOVED = [
+  "action.object-changed",
+  "action.revision-gone",
+  "bus.preview-replaced",
+];
 
 /**
  * A workload's rollback to a revision (ARCHITECTURE 4.3): the live workload
@@ -56,6 +60,11 @@ export function RollbackDiff({
   const again = () => {
     void rollbacks.ask(uri, request);
   };
+  const retry = (
+    <Button size="sm" variant="outline" onClick={again}>
+      Preview Again
+    </Button>
+  );
   switch (preview.state) {
     case "failed":
       return (
@@ -64,14 +73,20 @@ export function RollbackDiff({
           icon={CircleAlert}
           title="Cannot roll back"
           error={preview.error}
-          {...(MOVED.includes(preview.error.code) && {
-            action: (
-              <Button size="sm" variant="outline" onClick={again}>
-                Preview Again
-              </Button>
-            ),
-          })}
+          {...(MOVED.includes(preview.error.code) && { action: retry })}
         />
+      );
+    case "replaced":
+      return (
+        <Banner
+          tone="info"
+          icon={Info}
+          title="A newer preview took this one's place"
+          action={retry}
+        >
+          The dry run of this rollback is gone with it, so it cannot be rolled
+          back as shown.
+        </Banner>
       );
     case "answered":
       return (

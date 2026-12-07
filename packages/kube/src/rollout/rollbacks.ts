@@ -10,6 +10,7 @@ import { Changes } from "@twigo/workbench";
 export type Rollback =
   | { readonly state: "running" }
   | { readonly state: "failed"; readonly error: IpcError }
+  | { readonly state: "replaced" }
   | {
       readonly state: "answered";
       readonly answer: RollbackPreviewed;
@@ -18,15 +19,25 @@ export type Rollback =
     };
 
 /**
- * The dry run of each rollback tab, by the tab's URI. The engine keeps what a
- * preview prepared under its id until a plan takes it, and a newer preview of
- * the workload replaces it, so the answer held here is the newest one asked.
+ * The dry run of each rollback tab, by the tab's URI. The core keeps one
+ * preview per object, so a preview of a workload replaces the one the engine
+ * holds for it, whichever revision it was for: the tabs of one workload
+ * replace each other, and the one a newer ask took the place of shows it.
  */
 export class Rollbacks {
   readonly changes = new Changes();
   readonly #previews = new Map<string, Rollback>();
   /** The newest ask of each tab: an answer of an older one, or of a tab closed since, is dropped. */
-  readonly #asked = new Map<string, number>();
+  readonly #asked = new Map<
+    string,
+    {
+      readonly ticket: number;
+      readonly request: RollbackRequest;
+      readonly workload: string;
+    }
+  >();
+  /** The newest ask of each workload, by whichever tab. */
+  readonly #newest = new Map<string, number>();
   #tickets = 0;
 
   constructor(private readonly backend: Backend) {}
@@ -36,8 +47,20 @@ export class Rollbacks {
   }
 
   async ask(uri: string, request: RollbackRequest): Promise<void> {
-    const asked = ++this.#tickets;
-    this.#asked.set(uri, asked);
+    const ticket = ++this.#tickets;
+    const workload = workloadKey(request);
+    this.#asked.set(uri, { ticket, request, workload });
+    this.#newest.set(workload, ticket);
+    for (const [other, theirs] of this.#asked) {
+      const held = this.#previews.get(other);
+      if (
+        other !== uri &&
+        theirs.workload === workload &&
+        held?.state === "answered" &&
+        held.answer.state === "ready"
+      )
+        this.#set(other, { state: "replaced" });
+    }
     this.#set(uri, { state: "running" });
     let next: Rollback;
     try {
@@ -49,7 +72,20 @@ export class Rollbacks {
     } catch (error) {
       next = { state: "failed", error: toIpcError(error) };
     }
-    if (this.#asked.get(uri) === asked) this.#set(uri, next);
+    if (this.#asked.get(uri)?.ticket !== ticket) return;
+    const superseded = (this.#newest.get(workload) ?? 0) > ticket;
+    this.#set(
+      uri,
+      superseded && next.state === "answered" && next.answer.state === "ready"
+        ? { state: "replaced" }
+        : next,
+    );
+  }
+
+  /** Asks the tab's dry run again, unless the tab has closed. */
+  again(uri: string): void {
+    const asked = this.#asked.get(uri);
+    if (asked) void this.ask(uri, asked.request);
   }
 
   /** A plan of the tab's preview `answer` starts or ends; one of an older preview is nothing. */
@@ -65,7 +101,15 @@ export class Rollbacks {
   }
 
   closed(uri: string): void {
+    const asked = this.#asked.get(uri);
     this.#asked.delete(uri);
+    if (
+      asked &&
+      ![...this.#asked.values()].some(
+        ({ workload }) => workload === asked.workload,
+      )
+    )
+      this.#newest.delete(asked.workload);
     if (this.#previews.delete(uri)) this.changes.emit();
   }
 
@@ -73,4 +117,9 @@ export class Rollbacks {
     this.#previews.set(uri, preview);
     this.changes.emit();
   }
+}
+
+function workloadKey({ space, target }: RollbackRequest): string {
+  const { gvr, namespace, name } = target;
+  return JSON.stringify([space, gvr.group, gvr.resource, namespace, name]);
 }

@@ -51,6 +51,11 @@ const DEPLOYMENTS = { group: "apps", version: "v1", resource: "deployments" };
 const EDITOR = "twigo://prod-eu/object/apps/v1/deployments/payments/ticker";
 const REVISION = "ticker-5d4c7b8f96";
 const TAB = diffUri({ kind: "rollback", editor: EDITOR, revision: REVISION });
+const OTHER = diffUri({
+  kind: "rollback",
+  editor: EDITOR,
+  revision: "ticker-7c8",
+});
 
 const LIVE = { kind: "Deployment", spec: { image: "ticker:1.2" } };
 const RESULT = { kind: "Deployment", spec: { image: "ticker:1.1" } };
@@ -235,6 +240,89 @@ test("a dry run that answers after its tab closed is dropped, so the tab asks an
   held.release(ready({ number: 3 }));
   await settle();
   expect(screen.getByText("rolling back to revision 3")).toBeDefined();
+});
+
+test("tabs of one workload replace each other's preview: the older shows it and offers Preview Again, which replaces the newer", async () => {
+  const fake = createFake();
+  fake.contexts(context("prod-eu", { access: ACCESS.development }));
+  fake.reply("rollback_preview", (request) =>
+    request.revision === REVISION
+      ? ready({ id: 4, number: 3 })
+      : ready({ id: 5, number: 2 }),
+  );
+  const workbench = await opened(fake);
+  expect(roll()).not.toBeNull();
+
+  act(() => {
+    workbench.editors.open(OTHER);
+  });
+  await settle();
+  expect(screen.getByText("rolling back to revision 2")).toBeDefined();
+  act(() => {
+    workbench.editors.open(TAB);
+  });
+  await settle();
+  expect(
+    screen.getByText("A newer preview took this one's place"),
+  ).toBeDefined();
+  expect(screen.queryByTestId("diff")).toBeNull();
+  expect(roll()).toBeNull();
+  expect(fake.requests("rollback_preview")).toHaveLength(2);
+
+  fireEvent.click(screen.getByRole("button", { name: "Preview Again" }));
+  await settle();
+  expect(fake.requests("rollback_preview")).toHaveLength(3);
+  expect(screen.getByText("rolling back to revision 3")).toBeDefined();
+  expect(roll()).not.toBeNull();
+  act(() => {
+    workbench.editors.open(OTHER);
+  });
+  await settle();
+  expect(
+    screen.getByText("A newer preview took this one's place"),
+  ).toBeDefined();
+  expect(roll()).toBeNull();
+});
+
+test("a dry run that answers ready after a newer one of the workload was asked is shown as replaced", async () => {
+  const fake = createFake();
+  fake.contexts(context("prod-eu", { access: ACCESS.development }));
+  const held = fake.hold("rollback_preview");
+  const workbench = await opened(fake);
+  act(() => {
+    workbench.editors.open(OTHER);
+  });
+  await settle();
+
+  held.release(ready({ id: 4, number: 3 }));
+  held.release(ready({ id: 5, number: 2 }));
+  await settle();
+  expect(screen.getByText("rolling back to revision 2")).toBeDefined();
+  expect(roll()).not.toBeNull();
+  act(() => {
+    workbench.editors.open(TAB);
+  });
+  await settle();
+  expect(
+    screen.getByText("A newer preview took this one's place"),
+  ).toBeDefined();
+  expect(roll()).toBeNull();
+});
+
+test("a dry run the core answers with bus.preview-replaced offers Preview Again", async () => {
+  const fake = createFake();
+  fake.contexts(context("prod-eu", { access: ACCESS.development }));
+  fake.refuse(
+    "rollback_preview",
+    "bus.preview-replaced",
+    "another preview took its place",
+  );
+  await opened(fake);
+  expect(screen.getByText("bus.preview-replaced")).toBeDefined();
+  fake.reply("rollback_preview", ready());
+  fireEvent.click(screen.getByRole("button", { name: "Preview Again" }));
+  await settle();
+  expect(screen.getByTestId("diff")).toBeDefined();
 });
 
 test("a workload that already runs the revision's template says so and offers no Roll Back", async () => {

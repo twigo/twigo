@@ -1283,8 +1283,9 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
   - The rollback's tab (`diff/rollback`) asks the core for the dry run as it opens, as an apply's preview does, and says what it shows: the live workload against rolling back to revision N, the result of the dry run on the space.
     Its bar holds Roll Back (`rollout/diff`), which plans the preview it shows by its id, so the plan sends exactly that diff and, where the context asks, asks once (6.4); the tab goes once the plan has run, and the undo is the operations service's own.
     A plan that the gate refuses leaves the tab as it was.
+    The core keeps one preview for an object, so the tabs of one workload replace each other's: the older says that a newer preview took its place and offers Preview Again, with no Roll Back.
     The server's warnings stand over the diff.
-    A workload that already runs the revision's template says so and offers no Roll Back, and a refusal takes the diff's place with its code, with Preview Again where it says the workload or the revision moved (`action.object-changed`, `action.revision-gone`).
+    A workload that already runs the revision's template says so and offers no Roll Back, and a refusal takes the diff's place with its code, with Preview Again where it says the workload or the revision moved (`action.object-changed`, `action.revision-gone`) or another preview took its place (`bus.preview-replaced`).
     In a read-only context the dry run and the diff work and Roll Back is refused by the gate; where a policy file holds the lock, Roll Back is not offered.
   - Compare (`diff/revisions`) reads the two revisions' pod templates once, as a rollback would write them, older on the left, with a bar that names both by number and the workload.
 - **The full page.**
