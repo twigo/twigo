@@ -574,6 +574,19 @@ async fn a_run_writes_nothing_where_the_revision_or_the_workload_changed_since_t
         assert_eq!(written(&after), written(&before), "{kind:?}");
         assert_eq!(image(&after), &json!("fake:4"));
 
+        let by_hand = planned(&middle.name).await;
+        numbered(&cluster, &namespace, kind, &middle.name, Some(7)).await;
+        let before = settled(&cluster.admin, &path).await;
+        let told = run(&core, &window, &by_hand, None).await.unwrap();
+        assert_eq!(failed(&told), ErrorCode::ActionObjectChanged, "{kind:?}");
+        let after = read(&cluster.admin, &path).await;
+        assert_eq!(written(&after), written(&before), "{kind:?}");
+        assert_eq!(
+            after["metadata"]["generation"],
+            before["metadata"]["generation"]
+        );
+        assert_eq!(image(&after), &json!("fake:4"));
+
         let renumbered = planned(&middle.name).await;
         set_image(&kind.api(&cluster, &namespace), name, "fake:2").await;
         eventually("the revision renumbered", || async {
@@ -593,6 +606,19 @@ async fn a_run_writes_nothing_where_the_revision_or_the_workload_changed_since_t
         );
     }
     cluster.delete(&namespace).await;
+}
+
+async fn numbered(cluster: &Cluster, namespace: &str, kind: Kind, name: &str, number: Option<u64>) {
+    let patch = match kind {
+        Kind::Deployment => json!({ "metadata": { "annotations": {
+            REVISION: number.map(|number| number.to_string()),
+        } } }),
+        Kind::StatefulSet | Kind::DaemonSet => json!({ "revision": number }),
+    };
+    kind.revisions(cluster, namespace)
+        .patch(name, &PatchParams::default(), &Patch::Merge(patch))
+        .await
+        .unwrap();
 }
 
 fn undo(cluster: &Cluster) -> PlanRequest {
@@ -812,12 +838,8 @@ async fn no_kubectl_line_names_a_number_kubectl_takes_for_another_revision() {
             .clone()
     };
     let (first, second, third) = (named(1), named(2), named(3));
-    let numbered = async |name: &str, number: Option<&str>| {
-        let annotations = json!({ "metadata": { "annotations": { REVISION: number } } });
-        kind.revisions(&cluster, &namespace)
-            .patch(name, &PatchParams::default(), &Patch::Merge(annotations))
-            .await
-            .unwrap();
+    let numbered = async |name: &str, number: Option<u64>| {
+        numbered(&cluster, &namespace, kind, name, number).await;
     };
     let planned = async |name: &str| {
         let previewed = preview(&core, &window, space, kind.target(&namespace, "web"), name)
@@ -828,7 +850,7 @@ async fn no_kubectl_line_names_a_number_kubectl_takes_for_another_revision() {
             .unwrap()
     };
 
-    numbered(&first, Some("2")).await;
+    numbered(&first, Some(2)).await;
     let twin = planned(&second).await;
     assert_eq!(twin.command_line, None);
     core.command_cancel(&window, twin.id);
@@ -840,7 +862,7 @@ async fn no_kubectl_line_names_a_number_kubectl_takes_for_another_revision() {
     assert!(done(&told).1.is_some());
     assert_eq!(image(&read(&cluster.admin, &path).await), &json!("fake:1"));
 
-    numbered(&second, Some("3")).await;
+    numbered(&second, Some(3)).await;
     let back = plan(&core, &window, undo(&cluster)).await.unwrap();
     assert_eq!(back.command_line, None);
     core.command_cancel(&window, back.id);
