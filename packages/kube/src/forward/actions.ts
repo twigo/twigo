@@ -190,13 +190,12 @@ export function registerForwardActions(
       category: "Port Forward",
       icon,
       enablement: when,
+      internal: true,
       run: async (args) => {
         const forward = forwardOf(args);
         if (forward) await run(forward);
       },
     });
-    // It acts on the forward its caller names, so the palette has nothing to give it.
-    menus.append("commandPalette", { command: id, when: "false" });
     for (const [menu, group] of placed) {
       // An item that needs only a forward shows disabled while none is
       // selected, so the first right click on a row has a menu to open, as

@@ -189,6 +189,7 @@ export function registerExec(
 
   commands.register({
     id: "k8s.shell.open",
+    internal: true,
     title: "Shell",
     category: "Shell",
     icon: SquareTerminal,
@@ -202,8 +203,6 @@ export function registerExec(
       });
     },
   });
-  // It acts on the object its caller names, so the palette has nothing to give it.
-  menus.append("commandPalette", { command: "k8s.shell.open", when: "false" });
 
   const uriOf = (args: unknown): string | undefined => {
     const parsed = v.safeParse(URI_ARGUMENT, args);

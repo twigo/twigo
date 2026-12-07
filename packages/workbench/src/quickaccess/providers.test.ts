@@ -79,6 +79,21 @@ test("> hides what a commandPalette item hides", async () => {
   );
 });
 
+test("> leaves out an internal command", async () => {
+  const workbench = await testWorkbench(createFake());
+  workbench.commands.register({
+    id: "test.internal",
+    title: "Internal",
+    category: "Test",
+    internal: true,
+    run: () => undefined,
+  });
+  const resolved = workbench.quickAccess.resolve(">");
+  const found = (await resolved?.provider.items("", NOWHERE)) ?? [];
+  expect(found.some((item) => item.id === "test.internal")).toBe(false);
+  expect(workbench.commands.get("test.internal")).toBeDefined();
+});
+
 test("> puts what ran last first and remembers it in the backend", async () => {
   const fake = createFake();
   const workbench = await testWorkbench(fake);

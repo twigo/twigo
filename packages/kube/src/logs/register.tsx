@@ -92,6 +92,7 @@ export function registerLogs(
   };
   commands.register({
     id: "k8s.logs.open",
+    internal: true,
     title: "Logs",
     category: "Logs",
     icon: ScrollText,
@@ -100,8 +101,6 @@ export function registerLogs(
       if (asked) open(asked.object, asked.choice);
     },
   });
-  // It acts on the object its caller names, so the palette has nothing to give it.
-  menus.append("commandPalette", { command: "k8s.logs.open", when: "false" });
 
   const active = () => editors.activeIn("panel");
   const toggles: readonly {

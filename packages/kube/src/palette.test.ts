@@ -115,24 +115,8 @@ test("every registered command appears in the palette", async () => {
   }
   const ids = workbench.commands
     .all()
-    .map((command) => command.id)
-    .filter(
-      (id) =>
-        id !== "k8s.logs.open" &&
-        id !== "k8s.shell.open" &&
-        id !== "workbench.action.startOverProtection" &&
-        id !== "workbench.action.grantAgent" &&
-        id !== "workbench.action.withdrawAgentGrant" &&
-        id !== "workbench.action.forgetAgent" &&
-        id !== "workbench.action.dismissAgentAsk" &&
-        id !== "workbench.action.openAgentDraft" &&
-        id !== "workbench.action.dismissAgentDraft" &&
-        (!/^k8s\.helm\.revisions?\./.test(id) ||
-          id === "k8s.helm.revisions.clearMarks") &&
-        (!/^k8s\.rollout\.revisions?\./.test(id) ||
-          id === "k8s.rollout.revisions.clearMarks") &&
-        (!id.startsWith("k8s.forward.") || id === "k8s.forward.stopAll"),
-    );
+    .filter((command) => !command.internal)
+    .map((command) => command.id);
   expect(ids.length).toBeGreaterThan(25);
   expect([...shown].sort()).toEqual([...ids].sort());
 });

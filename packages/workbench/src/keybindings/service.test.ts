@@ -402,3 +402,25 @@ test("a command's hint goes where later rules of other commands take its key tog
   ]);
   expect(keybindings.keysOf("a")).toBeUndefined();
 });
+
+test("a user rule binds an internal command", async () => {
+  const { keybindings, commands, ran } = setup();
+  commands.register({
+    id: "internal",
+    title: "Internal",
+    category: "Test",
+    internal: true,
+    run: () => {
+      ran.push("internal");
+    },
+  });
+  const source = keybindings.register("user", [
+    { key: "mod+j", command: "internal" },
+  ]);
+  keybindings.dispatch(
+    new KeyboardEvent("keydown", { code: "KeyJ", metaKey: true }),
+  );
+  await settle();
+  expect(ran).toEqual(["internal"]);
+  expect(keybindings.problems(source)).toEqual([]);
+});

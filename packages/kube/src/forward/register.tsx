@@ -40,8 +40,7 @@ export function registerForwards(
   forwards: Forwards,
   paths: TabPaths,
 ): void {
-  const { commands, editors, keybindings, keys, menus, spaces, views } =
-    workbench;
+  const { commands, editors, keybindings, keys, spaces, views } = workbench;
   forwards.watch().catch((error: unknown) => {
     workbench.report(error);
   });
@@ -77,6 +76,7 @@ export function registerForwards(
   const start = startForward(workbench, forwards);
   commands.register({
     id: "k8s.forward.open",
+    internal: true,
     title: "Forward",
     category: "Port Forward",
     icon: ArrowLeftRight,
@@ -85,11 +85,6 @@ export function registerForwards(
       if (!parsed.success || !canForward(parsed.output.gvr)) return;
       await start(parsed.output);
     },
-  });
-  // It acts on the object its caller names, so the palette has nothing to give it.
-  menus.append("commandPalette", {
-    command: "k8s.forward.open",
-    when: "false",
   });
 
   views.registerContainer({

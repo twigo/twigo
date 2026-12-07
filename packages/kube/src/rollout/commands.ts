@@ -110,6 +110,7 @@ export function registerRollout(
       title,
       category: "Rollout",
       icon,
+      internal: true,
       ...(requires && { requires: [requires] }),
       run: (args) => {
         const parsed = v.safeParse(schema, args);
@@ -121,8 +122,6 @@ export function registerRollout(
       group: "navigation",
       ...(when && { when }),
     });
-    // It acts on the revision its caller names, so the palette has nothing to give it.
-    menus.append("commandPalette", { command: id, when: "false" });
   };
   const rollBack = (editor: string, name: string) => {
     editors.open(diffUri({ kind: "rollback", editor, revision: name }));

@@ -351,14 +351,13 @@ export function registerHelm(
       title,
       category: "Helm",
       icon,
+      internal: true,
       run: (args) => {
         const parsed = v.safeParse(schema, args);
         if (parsed.success) run(parsed.output);
       },
     });
     menus.append(menu, { command: id, group: "navigation" });
-    // It acts on the revision its caller names, so the palette has nothing to give it.
-    menus.append("commandPalette", { command: id, when: "false" });
   };
   compare(
     "k8s.helm.revision.open",
