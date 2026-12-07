@@ -96,15 +96,16 @@ pub async fn cluster() -> Cluster {
         .unwrap_or_else(|refused| panic!("{refused}"))
 }
 
-/// A name for what a test makes on the cluster: the clock's nanoseconds repeat within a loop, so a
-/// counter follows them.
+/// A name for what a test makes on the cluster: the clock's nanoseconds repeat within a loop and
+/// between test processes started together, so the process's id and a counter follow them.
 pub fn unique() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .subsec_nanos();
-    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+    let process = std::process::id();
+    format!("{nanos}-{process}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// [`cluster`], refusing kwok's: for what needs a kubelet.

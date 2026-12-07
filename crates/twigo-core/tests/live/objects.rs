@@ -9,7 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use k8s_openapi::api::authentication::v1::TokenRequest;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, ServiceAccount};
@@ -26,6 +26,7 @@ use twigo_ipc::{
     Ack, Block, ErrorCode, EventList, Gvr, History, ObjectBatch, ObjectParts, ObjectQuery,
     OpenObject, Related, ResourceRef, SetParts, SubscriptionId, Value, ViewState, WorkloadRef,
 };
+use twigo_kube::testing::unique;
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -56,11 +57,7 @@ impl Cluster {
     }
 
     async fn namespace(&self, prefix: &str) -> String {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .subsec_nanos();
-        let namespace = format!("core-objects-{prefix}-{nanos}");
+        let namespace = format!("core-objects-{prefix}-{}", unique());
         Api::<Namespace>::all(self.admin.clone())
             .create(
                 &PostParams::default(),
