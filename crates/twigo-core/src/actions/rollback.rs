@@ -92,6 +92,9 @@ pub(crate) struct Former {
     kind: Workload,
     name: String,
     uid: String,
+    /// Its number as the undo's plan read it, which its kubectl line names;
+    /// the preview's until then.
+    number: u64,
     /// The workload's annotations as the rollback's preview read them.
     annotations: Value,
 }
@@ -247,6 +250,41 @@ impl<'a> Held<'a> {
             template,
             object,
         })
+    }
+
+    /// The revision `name` read again, refused unless it is still the object
+    /// of `uid` and, where `number` is given, still of that number, which a
+    /// kubectl line names; `sent` says what Twigo did then.
+    async fn again(
+        &self,
+        clients: &Clients,
+        name: &str,
+        uid: &str,
+        number: Option<u64>,
+        sent: &str,
+    ) -> Result<Read, IpcError> {
+        let read = self.revision(clients, name).await?;
+        if read.chosen().uid != uid {
+            return Err(IpcError::new(
+                ErrorCode::ActionRevisionGone,
+                format!(
+                    "The revision {name} of {} was made anew since, so {sent}",
+                    self.what
+                ),
+            ));
+        }
+        if let Some(number) = number
+            && read.number != number
+        {
+            return Err(IpcError::new(
+                ErrorCode::ActionObjectChanged,
+                format!(
+                    "Revision {number} of {} is revision {} now, so {sent}",
+                    self.what, read.number
+                ),
+            ));
+        }
+        Ok(read)
     }
 }
 
@@ -524,25 +562,14 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         uid: uid.clone(),
         what: what.clone(),
     };
-    let read = held.revision(&clients, &revision.name).await?;
-    if read.chosen().uid != revision.uid {
-        return Err(IpcError::new(
-            ErrorCode::ActionRevisionGone,
-            format!(
-                "The revision {} of {what} was made anew since the preview, so Twigo rolled back nothing",
-                revision.name
-            ),
-        ));
-    }
-    if read.number != revision.number {
-        return Err(IpcError::new(
-            ErrorCode::ActionObjectChanged,
-            format!(
-                "Revision {} of {what} is revision {} now, so Twigo rolled back nothing",
-                revision.number, read.number
-            ),
-        ));
-    }
+    held.again(
+        &clients,
+        &revision.name,
+        &revision.uid,
+        Some(revision.number),
+        "Twigo rolled back nothing",
+    )
+    .await?;
     let written = write_as_of(
         &clients,
         &target.path,
@@ -586,6 +613,7 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
             kind,
             name: current.name,
             uid: current.uid,
+            number: current.number,
             annotations,
         })),
         said: Vec::new(),
@@ -621,16 +649,15 @@ pub(crate) async fn undoing(
         uid: revert.uid.clone(),
         what: revert.what.clone(),
     };
-    let read = held.revision(clients, &former.name).await?;
-    if read.chosen().uid != former.uid {
-        return Err(IpcError::new(
-            ErrorCode::ActionRevisionGone,
-            format!(
-                "The revision {} of {} was made anew since the rollback, so it cannot be undone",
-                former.name, revert.what
-            ),
-        ));
-    }
+    let read = held
+        .again(
+            clients,
+            &former.name,
+            &former.uid,
+            None,
+            "it cannot be undone",
+        )
+        .await?;
     let target = &revert.target;
     let (mut consequences, affected) =
         said(clients, target, former.kind, object, &read.object).await;
@@ -649,6 +676,10 @@ pub(crate) async fn undoing(
     revert.done = format!("Rolled back {what} to revision {number}");
     revert.kubectl = kubectl;
     revert.patch = patch(former.kind, object, &read);
+    revert.asks = Asks::Rollback(Box::new(Former {
+        number,
+        ..former.clone()
+    }));
     let risk = match unseen(&former.annotations, object, &revert.patch, number) {
         Some(said) => {
             consequences.insert(0, said);
@@ -657,6 +688,31 @@ pub(crate) async fn undoing(
         None => Risk::Reviewed,
     };
     Ok((risk, consequences, affected))
+}
+
+/// Refuses the run of an undo once the revision its plan rolls back to is
+/// gone, no longer the workload's, or numbered otherwise than its kubectl
+/// line names, as a rollback's run does.
+pub(crate) async fn unmoved(
+    clients: &Clients,
+    revert: &Revert,
+    former: &Former,
+) -> Result<(), IpcError> {
+    let held = Held {
+        target: &revert.target,
+        kind: former.kind,
+        uid: revert.uid.clone(),
+        what: revert.what.clone(),
+    };
+    held.again(
+        clients,
+        &former.name,
+        &former.uid,
+        Some(former.number),
+        "Twigo put nothing back",
+    )
+    .await?;
+    Ok(())
 }
 
 /// What the annotations `patch` leaves `object` differ in from `before`, but

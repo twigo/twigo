@@ -309,6 +309,9 @@ async fn run(
         ));
     }
     let clients = cx.clients("put nothing back").await?;
+    if let Asks::Rollback(former) = &revert.asks {
+        super::rollback::unmoved(&clients, &revert, former).await?;
+    }
     let (what, past) = (sentence(&revert.what), revert.past);
     let left = |why: String| {
         IpcError::new(

@@ -691,6 +691,19 @@ async fn an_undo_rolls_back_to_the_revision_run_before_unless_the_workload_chang
         assert_eq!(image(&after), &json!("fake:5"));
 
         let former = rolled_back().await;
+        let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+        kind.revisions(&cluster, &namespace)
+            .delete(&former, &Default::default())
+            .await
+            .unwrap();
+        let before = settled(&cluster.admin, &path).await;
+        let told = run(&core, &window, &back, None).await.unwrap();
+        assert_eq!(failed(&told), ErrorCode::ActionRevisionGone, "{kind:?}");
+        let after = read(&cluster.admin, &path).await;
+        assert_eq!(written(&after), written(&before), "{kind:?}");
+        assert_eq!(image(&after), &json!("fake:1"));
+
+        let former = rolled_back().await;
         kind.revisions(&cluster, &namespace)
             .delete(&former, &Default::default())
             .await
