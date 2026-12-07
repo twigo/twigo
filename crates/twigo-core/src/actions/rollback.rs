@@ -14,16 +14,16 @@ use twigo_cache::once::{self, Here};
 use twigo_cache::request::{Collection, Format, Selectors};
 use twigo_describe::revisions::{self, Workload};
 use twigo_ipc::{
-    CompareWorkloadRevisions, ComparedTemplates, ErrorCode, History, IpcError, PreviewId,
+    Affected, CompareWorkloadRevisions, ComparedTemplates, ErrorCode, History, IpcError, PreviewId,
     ResourceRef, RollbackPreviewed, RollbackRequest, WorkloadRef,
 };
 use twigo_kinds::Scope;
 use twigo_kube::client::Clients;
+use twigo_policy::friction::Risk;
 use twigo_policy::{Attributes, Connection};
 
-use twigo_policy::friction::Risk;
-
 use super::rollout::{Replacing, replacing};
+use super::undo::{Asks, Revert, Unchanged};
 use super::{
     ATTEMPTS, AsOf, Check, Found, STRATEGIC_MERGE_PATCH, Target, decoded, find, get, kind_words,
     lost, previewing, same, send, sentence, sides, write, write_as_of,
@@ -77,6 +77,15 @@ impl Prepared {
             .map_or_else(|| self.what.clone(), Attributes::target);
         ("rollback", target)
     }
+}
+
+/// The revision a workload ran before a rollback, which its undo rolls
+/// back to: by its object's name, held to its uid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Former {
+    kind: Workload,
+    name: String,
+    uid: String,
 }
 
 /// A revision, by its object.
@@ -498,6 +507,7 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         generation,
         revision,
         patch,
+        current,
         ..
     } = prepared;
     let held = Held {
@@ -544,13 +554,94 @@ async fn run(cx: RunCx, prepared: Prepared) -> Result<Finished, IpcError> {
         ),
     )
     .await?;
-    Ok(match written {
-        AsOf::Written { .. } => Finished::Done(format!(
-            "Rolled back {what} to revision {}",
-            revision.number
-        )),
-        AsOf::Ended(finished) => finished,
+    let answer = match written {
+        AsOf::Written { answer, .. } => answer,
+        AsOf::Ended(finished) => return Ok(finished),
+    };
+    let done = format!("Rolled back {what} to revision {}", revision.number);
+    // The controller writes the revision's number through `/status`, which
+    // leaves the generation as this write answered it.
+    let (Some(current), Some(generation)) = (current, answer["metadata"]["generation"].as_i64())
+    else {
+        return Ok(Finished::Done(done));
+    };
+    let revert = Revert {
+        target,
+        subresource: None,
+        content_type: STRATEGIC_MERGE_PATCH,
+        // The undo's plan makes the patch, its words and its line from the
+        // revision as it reads it then.
+        patch: Value::Null,
+        uid,
+        unchanged: Unchanged::Generation(generation),
+        asks: Asks::Rollback(Box::new(Former {
+            kind,
+            name: current.name,
+            uid: current.uid,
+        })),
+        said: Vec::new(),
+        what,
+        past: "rolled it back",
+        question: String::new(),
+        doing: String::new(),
+        done: String::new(),
+        kubectl: String::new(),
+    };
+    Ok(Finished::Undoable {
+        text: done,
+        revert: Box::new(revert),
     })
+}
+
+/// The undo's plan of a rollback: the revision the workload ran before,
+/// read again, so no undo runs where it is gone; the patch that rolls back
+/// to it from `object`, kubectl's line with its number now, and the pods
+/// its template replaces. Its diff is the rollback's the other way, which
+/// the person has just seen.
+pub(crate) async fn undoing(
+    clients: &Clients,
+    revert: &mut Revert,
+    former: &Former,
+    object: &Value,
+) -> Result<(Risk, Vec<String>, Vec<Affected>), IpcError> {
+    let held = Held {
+        target: &revert.target,
+        kind: former.kind,
+        uid: revert.uid.clone(),
+        what: revert.what.clone(),
+    };
+    let read = held.revision(clients, &former.name).await?;
+    if read.chosen().uid != former.uid {
+        return Err(IpcError::new(
+            ErrorCode::ActionRevisionGone,
+            format!(
+                "The revision {} of {} was made anew since the rollback, so it cannot be undone",
+                former.name, revert.what
+            ),
+        ));
+    }
+    let target = &revert.target;
+    let Replacing {
+        mut consequences,
+        affected,
+    } = replacing(clients, target, object).await;
+    consequences.extend(waiting(former.kind, object));
+    let number = read.number;
+    let workload = format!("{}/{}", target.resource.name(), target.name);
+    let kubectl = target.kubectl(&[
+        "rollout",
+        "undo",
+        &workload,
+        "--to-revision",
+        &number.to_string(),
+    ])?;
+    let (what, place, context) = (&revert.what, target.place(), &target.context);
+    revert.question = format!("Roll back {what} to revision {number}{place} on {context}?");
+    revert.doing = format!("Rolling back {what} to revision {number}");
+    revert.done = format!("Rolled back {what} to revision {number}");
+    revert.kubectl = kubectl;
+    revert.patch = patch(former.kind, object, &read);
+    Ok((Risk::Reviewed, consequences, affected))
 }
 
 /// Refuses `object` once it is not the workload the preview read: another

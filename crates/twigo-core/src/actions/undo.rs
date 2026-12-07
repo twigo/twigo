@@ -26,7 +26,7 @@ use crate::bus::{self, Acts, Finished, OnContext, PlanCx, Planned, RunCx};
 pub(crate) const UNDO_FOR: SignedDuration = SignedDuration::from_secs(30);
 
 /// What an undo asks before it runs, as a plan of the same write would.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Asks {
     Nothing,
     /// It scales to these replicas, which asks as a scale to them does.
@@ -35,6 +35,9 @@ pub(crate) enum Asks {
     Suspend,
     /// It resumes a CronJob, which asks as a resume does.
     Resume,
+    /// It rolls a workload back to the revision it ran before, which asks
+    /// as a rollback does.
+    Rollback(Box<super::rollback::Former>),
 }
 
 /// How an undo knows that nobody else changed the object since.
@@ -83,7 +86,7 @@ pub(crate) struct Revert {
     pub said: Vec<String>,
     /// `deployment web`.
     pub what: String,
-    /// What the action did, as `changed since you … it` reads: `scaled`.
+    /// What the action did, as `changed since you …` reads: `scaled it`.
     pub past: &'static str,
     /// `Scale deployment web in default back to 3 on kind-a?`
     pub question: String,
@@ -197,14 +200,14 @@ pub(crate) async fn undo(
     cx: &mut PlanCx<'_>,
     space: &str,
 ) -> Result<Planned, IpcError> {
-    let (id, connection, revert) = cx.undo(space).ok_or_else(|| {
+    let (id, connection, mut revert) = cx.undo(space).ok_or_else(|| {
         IpcError::new(
             ErrorCode::UndoNothing,
             "nothing in this space can be undone now",
         )
     })?;
     let attributes = revert.target.attributes(Method::PATCH, revert.subresource);
-    let (risk, consequences, affected) = match revert.asks {
+    let (risk, consequences, affected) = match revert.asks.clone() {
         Asks::Nothing => (Risk::Reversible, revert.said.clone(), Vec::new()),
         Asks::Resume => (Risk::Lasting, revert.said.clone(), Vec::new()),
         asks => {
@@ -234,6 +237,9 @@ pub(crate) async fn undo(
                     let current = get(&clients, &target.subpath(Some("scale"))).await?;
                     let from = current["spec"]["replicas"].as_u64().unwrap_or(0);
                     super::scale::shrinking(&clients, target, &object, from, replicas).await
+                }
+                Asks::Rollback(former) => {
+                    super::rollback::undoing(&clients, &mut revert, &former, &object).await?
                 }
                 _ => super::suspend::stopping(&clients, target, &object).await,
             }
@@ -276,7 +282,7 @@ fn ended_since(revert: &Revert, object: &Value) -> Option<IpcError> {
     Some(IpcError::new(
         ErrorCode::ActionObjectChanged,
         format!(
-            "{} {how} since you {} it, so Twigo left it",
+            "{} {how} since you {}, so Twigo left it",
             sentence(&revert.what),
             revert.past
         ),
@@ -317,10 +323,10 @@ async fn run(
         &revert.patch,
         async |object: Value| {
             if object["metadata"]["uid"].as_str() != Some(revert.uid.as_str()) {
-                return Err(left(format!("{what} was replaced since you {past} it")));
+                return Err(left(format!("{what} was replaced since you {past}")));
             }
             if !revert.unchanged.holds(&object) {
-                return Err(left(format!("{what} changed since you {past} it")));
+                return Err(left(format!("{what} changed since you {past}")));
             }
             if let Some(how) = ended_since(&revert, &object) {
                 return Err(how);
@@ -366,7 +372,7 @@ mod tests {
                 set: true,
             },
             what: format!("node {name}"),
-            past: "cordoned",
+            past: "cordoned it",
             question: String::new(),
             doing: String::new(),
             done: String::new(),

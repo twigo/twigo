@@ -382,9 +382,9 @@ fn rollback(cluster: &Cluster, preview: PreviewId) -> PlanRequest {
     }
 }
 
-fn done(told: &[OperationEvent]) -> &str {
+fn done(told: &[OperationEvent]) -> (&str, Option<i64>) {
     match told.last() {
-        Some(OperationEvent::Done { text, .. }) => text,
+        Some(OperationEvent::Done { text, undo_until }) => (text, *undo_until),
         other => panic!("{other:?}"),
     }
 }
@@ -488,7 +488,7 @@ async fn a_rollback_plans_from_its_preview_and_says_who_puts_it_back() {
         ]
     );
     let told = run(&core, &window, &planned, None).await.unwrap();
-    assert_eq!(done(&told), "Rolled back deployment web to revision 1");
+    assert_eq!(done(&told).0, "Rolled back deployment web to revision 1");
     let rolled = read(&cluster.admin, &kind.path(&namespace, "web")).await;
     assert_eq!(image(&rolled), &json!("fake:1"));
     cluster.delete(&namespace).await;
@@ -580,6 +580,102 @@ async fn a_run_writes_nothing_where_the_revision_or_the_workload_changed_since_t
             written(&read(&cluster.admin, &path).await),
             written(&before)
         );
+    }
+    cluster.delete(&namespace).await;
+}
+
+fn undo(cluster: &Cluster) -> PlanRequest {
+    PlanRequest::Undo {
+        space: cluster.context.clone(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn an_undo_rolls_back_to_the_revision_run_before_unless_the_workload_changed_since() {
+    let cluster = Cluster::connect().await;
+    let namespace = cluster.namespace("rollback-undo").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, _) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    for kind in KINDS {
+        let name = kind.resource().trim_end_matches('s');
+        let what = format!(
+            "{} {name}",
+            kind.name().to_lowercase().replace("set", " set")
+        );
+        workload(&cluster, &namespace, kind, name, &["fake:1", "fake:2"]).await;
+        let path = kind.path(&namespace, name);
+        let rolled_back = async || {
+            settled(&cluster.admin, &path).await;
+            let revisions = history(&core, space, kind, &namespace, name)
+                .await
+                .revisions;
+            let target = revisions.iter().find(|revision| !revision.current).unwrap();
+            let former = revisions.iter().find(|revision| revision.current).unwrap();
+            let previewed = preview(
+                &core,
+                &window,
+                space,
+                kind.target(&namespace, name),
+                &target.name,
+            )
+            .await
+            .unwrap();
+            let planned = plan(&core, &window, rollback(&cluster, ready(previewed)))
+                .await
+                .unwrap();
+            let told = run(&core, &window, &planned, None).await.unwrap();
+            let (text, undo_until) = done(&told);
+            assert_eq!(
+                text,
+                format!("Rolled back {what} to revision {}", target.number)
+            );
+            assert!(undo_until.is_some(), "{kind:?}");
+            former.name.clone()
+        };
+
+        rolled_back().await;
+        assert_eq!(image(&read(&cluster.admin, &path).await), &json!("fake:1"));
+        let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+        assert_eq!(
+            back.question,
+            format!("Roll back {what} to revision 2 in {namespace} on {space}?")
+        );
+        assert_eq!(
+            line(&back),
+            format!(
+                "kubectl --context {space} rollout undo {}.apps/{name} --to-revision 2 -n {namespace}",
+                kind.resource()
+            )
+        );
+        assert_eq!(back.friction, Friction::AtOnce);
+        assert!(!back.destructive);
+        let told = run(&core, &window, &back, None).await.unwrap();
+        assert_eq!(
+            done(&told),
+            (format!("Rolled back {what} to revision 2").as_str(), None)
+        );
+        assert_eq!(image(&read(&cluster.admin, &path).await), &json!("fake:2"));
+
+        rolled_back().await;
+        set_image(&kind.api(&cluster, &namespace), name, "fake:5").await;
+        let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+        let before = settled(&cluster.admin, &path).await;
+        let told = run(&core, &window, &back, None).await.unwrap();
+        assert_eq!(failed(&told), ErrorCode::ActionObjectChanged, "{kind:?}");
+        let after = read(&cluster.admin, &path).await;
+        assert_eq!(written(&after), written(&before), "{kind:?}");
+        assert_eq!(image(&after), &json!("fake:5"));
+
+        let former = rolled_back().await;
+        kind.revisions(&cluster, &namespace)
+            .delete(&former, &Default::default())
+            .await
+            .unwrap();
+        let gone = plan(&core, &window, undo(&cluster)).await.unwrap_err();
+        assert_eq!(gone.code, ErrorCode::ActionRevisionGone, "{kind:?}");
     }
     cluster.delete(&namespace).await;
 }

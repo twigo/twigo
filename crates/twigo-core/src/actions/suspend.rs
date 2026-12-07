@@ -254,7 +254,7 @@ struct Words {
     verb: &'static str,
     doing: &'static str,
     done: &'static str,
-    /// As `changed since you … it` reads.
+    /// As `changed since you …` reads.
     past: &'static str,
 }
 
@@ -265,14 +265,14 @@ impl Words {
                 verb: "Suspend",
                 doing: "Suspending",
                 done: "Suspended",
-                past: "suspended",
+                past: "suspended it",
             }
         } else {
             Words {
                 verb: "Resume",
                 doing: "Resuming",
                 done: "Resumed",
-                past: "resumed",
+                past: "resumed it",
             }
         }
     }
