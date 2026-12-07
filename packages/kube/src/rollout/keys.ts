@@ -48,7 +48,7 @@ export function rolloutLookup(
   return (key) => (key in keys ? keys[key] : base(key));
 }
 
-/** The context keys the History view sets, which its commands read. */
+/** The context keys of a History view's marks, which its commands read. */
 export const ROLLOUT_PAGE = "rollout.page";
 export const ROLLOUT_MARKED = "rollout.marked";
 export const ROLLOUT_PAIR = "rollout.pair";
@@ -56,3 +56,19 @@ export const ROLLOUT_PAIR = "rollout.pair";
 export const ROLLOUT_CURRENT = "rollout.current";
 /** Of the row a menu is built for: the workload lists an older revision. */
 export const ROLLOUT_OLDER = "rollout.older";
+
+/**
+ * The keys of the `held` revisions marked in the History view that a page or
+ * an inspector shows, for the scope of the whole page or inspector: Escape
+ * clears them from anywhere in it while the History view is the one shown.
+ */
+export function markKeys(
+  owner: string,
+  held: number,
+): Readonly<Record<string, ContextValue>> {
+  return {
+    [ROLLOUT_PAGE]: owner,
+    [ROLLOUT_MARKED]: held > 0,
+    [ROLLOUT_PAIR]: held === 2,
+  };
+}

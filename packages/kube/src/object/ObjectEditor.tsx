@@ -15,6 +15,7 @@ import {
   type Discovery,
 } from "../discovery";
 import type { EditServices } from "../edit/services";
+import { markKeys } from "../rollout/keys";
 import { RevisionHistory } from "../rollout/RevisionHistory";
 import type { RevisionMarks } from "../rollout/marks";
 import { YamlTab } from "../edit/YamlTab";
@@ -104,6 +105,7 @@ function ObjectPage({
   const input = useMemo(() => parseObjectUri(uri), [uri]);
   const resources = useResources(discovery, input?.space ?? "");
   useChanges(tabs.changes);
+  useChanges(marks.changes);
   useChanges(edits.copies.changes);
   useChanges(menus.changes);
   useChanges(keys.changes);
@@ -179,6 +181,10 @@ function ObjectPage({
       ...(replicas !== undefined && { replicas }),
     };
   const named = subject && JSON.stringify(subject);
+  const held =
+    tab === "history"
+      ? marks.listed(uri, snapshot.history?.revisions ?? []).length
+      : 0;
   const scoped = JSON.stringify({
     ...capabilities.values(uri, referenced),
     ...(known && { ...rowState(known, header && printed) }),
@@ -191,6 +197,8 @@ function ObjectPage({
     scope.set(OBJECT_URI, page ? uri : undefined);
     scope.set(OBJECT_FILTERED, filtered);
     scope.set(OBJECT_SUBJECT, named);
+    for (const [key, value] of Object.entries(markKeys(uri, held)))
+      scope.set(key, value);
     scope.set("resource.selected", named !== undefined);
     scope.set("resource.logs", logsKind(input.gvr) !== undefined);
     scope.set("resource.shell", canShell(input.gvr));
@@ -209,7 +217,7 @@ function ObjectPage({
     return () => {
       scope.dispose();
     };
-  }, [keys, element, input, known, page, filtered, uri, scoped, named]);
+  }, [keys, element, input, known, page, filtered, uri, scoped, named, held]);
   const statusLocked = hasStatusSubresource(resources, input?.gvr);
   const manifest = snapshot.manifest;
   useEffect(() => {

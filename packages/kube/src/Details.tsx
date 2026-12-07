@@ -30,6 +30,7 @@ import { cellsOf, objectOf, type Selected, type Selection } from "./selection";
 import type { ListServices } from "./services";
 import { isTabular } from "./tabular";
 import { objectUri } from "./uri";
+import { markKeys } from "./rollout/keys";
 import { RevisionHistory } from "./rollout/RevisionHistory";
 import { useReopen } from "./useReopen";
 import { useVisible } from "./useVisible";
@@ -80,6 +81,7 @@ function Panel({
   const { backend, frames, keys, menus } = workbench;
   const { discovery, marks, selection, states } = services;
   useChanges(states.changes);
+  useChanges(marks.changes);
   useChanges(menus.changes);
   useChanges(keys.changes);
   const resources = useResources(discovery, space);
@@ -161,6 +163,10 @@ function Panel({
   const idle = noContainerRuns(snapshot.overview);
   const page = tab === "overview";
   const filtered = useFiltered(services.pages, uri) && page;
+  const held =
+    tab === "history"
+      ? marks.listed(uri, snapshot.history?.revisions ?? []).length
+      : 0;
   useEffect(() => {
     if (!element) return;
     const scope = keys.scope(element);
@@ -168,10 +174,12 @@ function Panel({
     scope.set("pageFocus", page);
     scope.set(OBJECT_URI, page ? uri : undefined);
     scope.set(OBJECT_FILTERED, filtered);
+    for (const [key, value] of Object.entries(markKeys(uri, held)))
+      scope.set(key, value);
     return () => {
       scope.dispose();
     };
-  }, [keys, element, idle, page, filtered, uri]);
+  }, [keys, element, idle, page, filtered, uri, held]);
   const lookup = keys.lookup(element);
 
   return (

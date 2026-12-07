@@ -1276,7 +1276,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
     A history the cluster refuses draws as a refused list does, with its code, and one with no revisions says so.
   - Marks are kept per editor by the revision's name: they hold while the workload moves to a new revision, go with the editor, and are unmarked for a revision the workload no longer lists.
     An inspector keeps its own under the list editor it is in, apart from an editor of the same workload, and drops them when it closes or shows another object.
-    Two marked revisions bring the marked bar with Compare and Clear Marks, which Escape does too, in an inspector as in an editor: while a mark is held Escape clears it, and the next one closes the inspector.
+    Two marked revisions bring the marked bar with Compare and Clear Marks, which Escape does too, in an inspector as in an editor and from anywhere in the page or the inspector while History is the view shown: while a mark is held Escape clears it, and the next one closes the inspector.
     The grid sets `resource.selected` and `listMarked` to false and keeps Space and `/`, as a list inside an Overview does, so ⇧R and ⇧S do not act on the workload from inside it.
   - A row's menu (`rollout/revision`) offers Roll Back to This Revision…, not on the current one, Compare with Previous, where an older revision is listed, and Open Revision, which opens the ReplicaSet's or the ControllerRevision's own editor.
   - Roll Back… (`k8s.resource.rollBack`) is a command of the three kinds in the row's context menu, in the full page's action row beside Restart and in the inspector's More menu, not pinned, and it needs the patch permission.
@@ -2416,7 +2416,7 @@ interface Command extends CommandDescriptor {
   - `detailsOpen`, `listMarked`, `panelVisible`, `panelMaximized`, `shellEnvironment`, `operationCountingDown`
   - `logsFocus`, `logLines`, `forwardsFocus`, `terminalFocus`: the focus is in a logs tab, its lines, the Port forwards view or a terminal
   - `edit.object`, `edit.new`, `edit.dirty`, `edit.answered`, `edit.conflicts`, `edit.keepable`, `edit.ready`, `edit.unshown`, `edit.policyLocked`, `edit.applicable`, `edit.recreate`: the YAML editor's text and the answer of its dry run, which its toolbar and bars read (4.3, 6.5)
-  - `rollout.ready`, `rollout.policyLocked`, `rollout.applicable`: a rollback's tab and the answer of its dry run, which Roll Back reads; `rollout.page`, `rollout.marked`, `rollout.pair`: the History view's editor and its marks; `rollout.current` and `rollout.older`, which its row menu reads for the row it is built for (4.3)
+  - `rollout.ready`, `rollout.policyLocked`, `rollout.applicable`: a rollback's tab and the answer of its dry run, which Roll Back reads; `rollout.page`, `rollout.marked`, `rollout.pair`: the marks' holder and the marks, which the page's or the inspector's scope holds while the History view is shown; `rollout.current` and `rollout.older`, which its row menu reads for the row it is built for (4.3)
   - `helm.page`, `helm.tab`, `helm.revision`, `helm.previous`, `helm.marked`, `helm.noCommand` and the `helm.can*` keys: a release page's view, its revisions and marked rows, and what it can reveal or hide (4.3)
   - `panelHasEditor`: the panel holds an editor, which Maximize Panel Size needs (4.1)
   - `logsReopenable`: the active space has a closed logs tab to bring back, for Reopen Logs (4.3)

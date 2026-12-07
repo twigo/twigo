@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { History as HistoryIcon } from "lucide-react";
 import type { History, Revision, ViewState } from "@twigo/protocol";
 import {
@@ -21,7 +21,6 @@ import {
   ROLLOUT_CURRENT,
   ROLLOUT_MARKED,
   ROLLOUT_OLDER,
-  ROLLOUT_PAGE,
   ROLLOUT_PAIR,
 } from "./keys";
 import type { RevisionMarks } from "./marks";
@@ -72,16 +71,6 @@ export function RevisionHistory({
   const { revisions, problem } = history;
   const marked = marks.listed(owner, revisions);
   const pair = marked.length === 2;
-  useEffect(() => {
-    if (!element) return;
-    const scope = workbench.keys.scope(element);
-    scope.set(ROLLOUT_PAGE, owner);
-    scope.set(ROLLOUT_MARKED, marked.length > 0);
-    scope.set(ROLLOUT_PAIR, pair);
-    return () => {
-      scope.dispose();
-    };
-  }, [workbench.keys, element, owner, marked.length, pair]);
   const lookup = workbench.keys.lookup(element);
   const keyed =
     (keys: Readonly<Record<string, boolean>>): Lookup =>

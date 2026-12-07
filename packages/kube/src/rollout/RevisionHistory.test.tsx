@@ -472,6 +472,63 @@ test("Escape in the inspector's History clears its marks and leaves the inspecto
   ).toBeNull();
 });
 
+test("Escape clears the marks from anywhere in the inspector while History shows them, and closes the inspector once there are none", async () => {
+  const { fake, inspector } = await openInspector();
+  act(() => {
+    fake.stream("object_open").push(objectBatch({ history: HISTORY }));
+  });
+  await settle(3);
+  const [first] = inspected(inspector());
+  if (!first) throw new Error("no revision rows");
+  fireEvent.click(within(first).getByRole("checkbox", { name: "Mark row" }));
+  await settle(2);
+  expect(inspector().getByText("marked")).toBeDefined();
+
+  const tab = () => inspector().getByRole("tab", { name: "History" });
+  fireEvent.keyDown(tab(), { key: "Escape", code: "Escape" });
+  await settle(2);
+  expect(inspector().queryByText("marked")).toBeNull();
+  expect(
+    screen.queryByRole("complementary", { name: "Deployment details" }),
+  ).not.toBeNull();
+
+  fireEvent.click(inspector().getByRole("tab", { name: "Overview" }));
+  await settle(2);
+  fireEvent.click(inspector().getByRole("tab", { name: "History" }));
+  await settle(2);
+  fireEvent.keyDown(tab(), { key: "Escape", code: "Escape" });
+  await settle(2);
+  expect(
+    screen.queryByRole("complementary", { name: "Deployment details" }),
+  ).toBeNull();
+});
+
+test("Escape clears the marks from anywhere in the page while History shows them, and not while another view is shown", async () => {
+  const { workbench } = await open(DEPLOYMENT);
+  await showHistory();
+  fireEvent.click(
+    within(rowOf("4")).getByRole("checkbox", { name: "Mark row" }),
+  );
+  await settle(2);
+  const press = (element: HTMLElement) => {
+    fireEvent.keyDown(element, { key: "Escape", code: "Escape" });
+  };
+
+  fireEvent.click(screen.getByRole("tab", { name: "Events" }));
+  await settle(3);
+  const lookup = workbench.keys.lookup(
+    screen.getByRole("tab", { name: "Events" }),
+  );
+  expect(lookup("rollout.marked")).toBe(false);
+
+  fireEvent.click(screen.getByRole("tab", { name: "History" }));
+  await settle(3);
+  expect(marked()).toEqual(["4"]);
+  press(screen.getByRole("tab", { name: "History" }));
+  await settle(2);
+  expect(marked()).toEqual([]);
+});
+
 const listed = () =>
   screen
     .getAllByRole("row")
