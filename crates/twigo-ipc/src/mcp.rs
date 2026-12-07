@@ -276,7 +276,8 @@ pub struct DescribeResult {
     pub header: Header,
     /// The object's overview, as `kubectl describe` would say it: its
     /// header, its findings (what is wrong and why), its sections of fields,
-    /// conditions and containers, and its events.
+    /// conditions and containers, its events, and a Deployment's,
+    /// StatefulSet's or DaemonSet's revisions.
     pub overview: Map<String, Value>,
 }
 

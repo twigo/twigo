@@ -30,7 +30,7 @@ use twigo_cache::once::{self, Jobs};
 use twigo_cache::request::{self, Collection, Format, Selectors};
 use twigo_cache::table::{Cell, Column, TableDecoder};
 use twigo_cache::view::{DfaFilter, Selector, TextFilter};
-use twigo_describe::{Fact, Found, Need};
+use twigo_describe::{Fact, Found, Need, revisions};
 use twigo_ipc::mcp::{
     AccessAnswer, AccessArgs, AccessResult, Answer, CHECKS, ContextEntry, ContextsArgs,
     ContextsResult, DescribeArgs, DescribeResult, DiffAction, DiffArgs, Event, EventsArgs,
@@ -717,7 +717,12 @@ impl Agent {
                 None => None,
             }
         };
-        let facts = self.facts(&reach.clients, twigo_describe::needs(&json));
+        let mut needs = twigo_describe::needs(&json);
+        let history = revisions::source(&json);
+        if let Some(need) = history.as_ref().filter(|need| !needs.contains(need)) {
+            needs.push(need.clone());
+        }
+        let facts = self.facts(&reach.clients, needs);
         let (events, facts) = futures::join!(events, facts);
         let header = reach.header;
         self.work(noted, move |masked| {
@@ -737,7 +742,16 @@ impl Agent {
                 })
                 .collect();
             let printed = objects::printed(&columns, &cells);
-            let overview = objects::overview(&json, &printed, &events, &facts);
+            let mut overview = objects::overview(&json, &printed, &events, &facts);
+            let listed = facts.iter().find_map(|fact| match &fact.found {
+                Found::Listed { objects } if Some(&fact.need) == history.as_ref() => Some(objects),
+                _ => None,
+            });
+            if let Some(listed) = listed {
+                overview
+                    .sections
+                    .extend(revisions::agents_section(&json, listed));
+            }
             let withheld = twigo_describe::withheld(&overview);
             let overview = cap::json(overview);
             **masked = withheld + twigo_redact::masks(&overview);

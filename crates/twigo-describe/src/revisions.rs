@@ -5,9 +5,10 @@
 //! stay raw JSON, so no field newer than Twigo's types is lost.
 
 use serde_json::Value;
-use twigo_ipc::{Revision, RevisionPods};
+use twigo_ipc::{Block, Revision, RevisionPods, Section, Value as Shown};
 use twigo_kinds::{CONTROLLER_REVISIONS, REPLICA_SETS};
 
+use crate::show::{code, plain, section};
 use crate::{Need, text};
 
 /// The label a Deployment's controller adds to the templates of its
@@ -214,6 +215,39 @@ pub fn revisions(workload: &Value, objects: &[Value]) -> Vec<Revision> {
             }
         })
         .collect()
+}
+
+/// The revisions of `workload` among `objects` as an agent's `describe`
+/// says them, which the object page's History view shows instead: each
+/// one's number, creation, images and change-cause, and the one it runs;
+/// nothing else of objects no mask has read. None where it has none.
+pub fn agents_section(workload: &Value, objects: &[Value]) -> Option<Section> {
+    let rows: Vec<Vec<Shown>> = revisions(workload, objects)
+        .into_iter()
+        .map(|revision| {
+            vec![
+                plain(revision.number.to_string()),
+                Shown::Time {
+                    at: revision.created,
+                },
+                code(revision.images.join(", ")),
+                plain(revision.cause.unwrap_or_default()),
+                plain(if revision.current { "current" } else { "" }),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let columns = ["Revision", "Created", "Images", "Change-cause", "Current"];
+    Some(section(
+        "core.revisions",
+        "Revisions",
+        vec![Block::Table {
+            columns: columns.map(str::to_owned).to_vec(),
+            rows,
+        }],
+    ))
 }
 
 /// Which of `listed`, newest first, the workload runs: a Deployment's oldest
@@ -497,5 +531,43 @@ mod tests {
         let mut other = replica_set("other-1", "1", "2026-12-01T10:00:00Z", template("web:1"));
         other["metadata"]["ownerReferences"][0]["uid"] = json!("other-uid");
         assert!(revisions(&deployment(template("web:1")), &[other]).is_empty());
+    }
+
+    #[test]
+    fn an_agent_reads_a_revision_s_number_creation_images_cause_and_whether_it_runs() {
+        let mut first = replica_set("web-1", "1", "2026-12-01T10:00:00Z", template("web:1"));
+        let annotations = &mut first["metadata"]["annotations"];
+        annotations[CHANGE_CAUSE] = json!("first");
+        annotations["kapp.k14s.io/original"] = json!("{\"password\":\"hunter2\"}");
+        let second = replica_set("web-2", "2", "2026-12-01T11:00:00Z", template("web:2"));
+        let section = agents_section(&deployment(template("web:2")), &[first, second]).unwrap();
+        let Block::Table { columns, rows } = &section.blocks[0] else {
+            panic!("{section:?}");
+        };
+        assert_eq!(
+            columns,
+            &["Revision", "Created", "Images", "Change-cause", "Current"]
+        );
+        let time = |at: &str| Shown::Time { at: at.to_owned() };
+        assert_eq!(
+            rows,
+            &[
+                vec![
+                    plain("2"),
+                    time("2026-12-01T11:00:00Z"),
+                    code("web:2"),
+                    plain(""),
+                    plain("current"),
+                ],
+                vec![
+                    plain("1"),
+                    time("2026-12-01T10:00:00Z"),
+                    code("web:1"),
+                    plain("first"),
+                    plain(""),
+                ],
+            ]
+        );
+        assert_eq!(agents_section(&deployment(template("web:2")), &[]), None);
     }
 }
