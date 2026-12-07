@@ -2,7 +2,7 @@ import type { KeyboardLayout } from "@twigo/protocol";
 import { Changes } from "../changes";
 import type { Commands } from "../commands/registry";
 import type { ContextKeys } from "../contextkey/service";
-import type { Platform } from "./chord";
+import type { Chord, Platform } from "./chord";
 import { KeyboardMapper, type Press } from "./mapper";
 import {
   Resolver,
@@ -125,6 +125,11 @@ export class Keybindings {
       label: this.label(binding.presses),
       shortcut: rest.length === 0 ? this.#mapper.shortcut(press) : undefined,
     };
+  }
+
+  /** The chord as the macOS menu names it (`Cmd+B`), where the OS can take it for a menu item. */
+  accelerator(chord: Chord): string | undefined {
+    return this.#mapper.accelerator(chord);
   }
 
   #resolution(event: KeyboardEvent) {

@@ -1,4 +1,3 @@
-import type { Chord, Platform } from "../keybindings/chord";
 import type { Workbench } from "../services";
 import type { MenuId } from "./menus";
 
@@ -30,7 +29,7 @@ const MENUBAR: readonly { readonly id: MenuId; readonly title: string }[] = [
  * their keys.
  */
 export function nativeMenus(workbench: Workbench): NativeMenu[] {
-  const { menus, commands, keybindings, platform } = workbench;
+  const { menus, commands, keybindings } = workbench;
   return MENUBAR.map(({ id, title }) => ({
     title,
     groups: menus
@@ -47,7 +46,7 @@ export function nativeMenus(workbench: Workbench): NativeMenu[] {
               title: command.title,
               accelerator:
                 only && more.length === 0 && binding?.when === undefined
-                  ? accelerator(only, platform)
+                  ? keybindings.accelerator(only)
                   : undefined,
             },
           ];
@@ -55,78 +54,4 @@ export function nativeMenus(workbench: Workbench): NativeMenu[] {
       )
       .filter((group) => group.length > 0),
   }));
-}
-
-/** The US characters a key types with Shift, by the key's own character, for muda's code names. */
-const SHIFTED: ReadonlyMap<string, string> = new Map([
-  ["~", "`"],
-  ["!", "1"],
-  ["@", "2"],
-  ["#", "3"],
-  ["$", "4"],
-  ["%", "5"],
-  ["^", "6"],
-  ["&", "7"],
-  ["*", "8"],
-  ["(", "9"],
-  [")", "0"],
-  ["_", "-"],
-  ["+", "="],
-  ["{", "["],
-  ["}", "]"],
-  ["|", "\\"],
-  [":", ";"],
-  ['"', "'"],
-  ["<", ","],
-  [">", "."],
-  ["?", "/"],
-]);
-
-const NAMED: ReadonlyMap<string, string> = new Map([
-  ["enter", "Enter"],
-  ["escape", "Escape"],
-  ["tab", "Tab"],
-  ["space", "Space"],
-  ["backspace", "Backspace"],
-  ["delete", "Delete"],
-  ["insert", "Insert"],
-  ["home", "Home"],
-  ["end", "End"],
-  ["pageup", "PageUp"],
-  ["pagedown", "PageDown"],
-  ["up", "Up"],
-  ["down", "Down"],
-  ["left", "Left"],
-  ["right", "Right"],
-]);
-
-/**
- * A chord as Tauri's menu accelerator. macOS matches a key equivalent by the
- * character typed, as the keybinding service does for letters, so the
- * accelerator names the binding's character, not its physical key.
- */
-export function accelerator(
-  chord: Chord,
-  platform: Platform,
-): string | undefined {
-  const shifted = SHIFTED.get(chord.key);
-  const key =
-    NAMED.get(chord.key) ??
-    (/^f([1-9]|1[0-9])$/.test(chord.key)
-      ? chord.key.toUpperCase()
-      : undefined) ??
-    shifted ??
-    (/^[a-z0-9`\\[\],=\-.'/;]$/.test(chord.key)
-      ? chord.key.toUpperCase()
-      : undefined);
-  if (key === undefined) return undefined;
-  return [
-    chord.ctrl && "Ctrl",
-    chord.alt && "Alt",
-    (chord.shift || shifted !== undefined) && "Shift",
-    chord.meta && (platform === "mac" ? "Cmd" : "Super"),
-    key,
-  ]
-    .filter(Boolean)
-    .join("+");
 }

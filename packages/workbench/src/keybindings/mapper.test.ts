@@ -6,7 +6,7 @@ import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import ukrainian from "../../../../crates/twigo-keyboard/layouts/ukrainian.json";
 import us from "../../../../crates/twigo-keyboard/layouts/us.json";
 import { parseKeys, type Platform } from "./chord";
-import { isBare, KeyboardMapper } from "./mapper";
+import { isBare, KeyboardMapper, pressId } from "./mapper";
 
 const LAYOUTS: Record<string, KeyboardLayout> = {
   us,
@@ -109,3 +109,65 @@ test("bare presses are the keys that type or move the caret, without Ctrl, Alt o
   expect(isBare(press("mod+j"))).toBe(false);
   expect(isBare(press("alt+j"))).toBe(false);
 });
+
+test("the terminal's keys, by physical key, collide with no other built-in key on any recorded layout", () => {
+  const keys = [
+    "ctrl+[Backquote]",
+    "ctrl+shift+[Backquote]",
+    "mod+\\",
+    "mod+shift+\\",
+    "mod+b",
+    "mod+j",
+    "mod+alt+b",
+  ];
+  for (const [name, layout] of Object.entries(LAYOUTS)) {
+    for (const platform of ["mac", "linux", "win"] as const) {
+      const mapper = new KeyboardMapper(layout, platform);
+      const presses = keys.map((key) => {
+        const [chord] = parseKeys(key, platform);
+        const press = mapper.press(chord);
+        if (!press) throw new Error(`${name}: no press for ${key}`);
+        return pressId(press);
+      });
+      expect(new Set(presses).size, `${name} on ${platform}`).toBe(keys.length);
+    }
+  }
+});
+
+test.each([
+  ["mod+b", "mac", "Cmd+B"],
+  ["mod+b", "linux", "Ctrl+B"],
+  ["mod+shift+p", "mac", "Shift+Cmd+P"],
+  ["mod+alt+b", "mac", "Alt+Cmd+B"],
+  ["mod+1", "mac", "Cmd+1"],
+  ["mod+\\", "mac", "Cmd+\\"],
+  ["mod+?", "mac", "Shift+Cmd+/"],
+  ["mod++", "mac", "Shift+Cmd+="],
+  ["mod+=", "mac", "Cmd+="],
+  ["mod+enter", "mac", "Cmd+Enter"],
+  ["ctrl+f5", "linux", "Ctrl+F5"],
+  ["f24", "mac", "F24"],
+  ["meta+up", "linux", "Super+ArrowUp"],
+  ["mod+numpad0", "mac", "Cmd+Numpad0"],
+  ["mod+numpad9", "mac", "Cmd+Numpad9"],
+  ["mod+numpad_add", "mac", "Cmd+NumpadAdd"],
+  ["mod+numpad_subtract", "mac", "Cmd+NumpadSubtract"],
+  ["mod+numpad_multiply", "mac", "Cmd+NumpadMultiply"],
+  ["mod+numpad_divide", "mac", "Cmd+NumpadDivide"],
+  ["mod+numpad_decimal", "mac", "Cmd+NumpadDecimal"],
+  ["ctrl+[Backquote]", "mac", "Ctrl+Backquote"],
+  ["ctrl+shift+[Backquote]", "mac", "Ctrl+Shift+Backquote"],
+  ["mod+[KeyK]", "mac", "Cmd+KeyK"],
+  ["[Enter]", "mac", "Enter"],
+  ["mod+[IntlBackslash]", "mac", undefined],
+  ["mod+[NumLock]", "mac", undefined],
+  ["mod+[NumpadEnter]", "mac", undefined],
+  ["mod+é", "mac", undefined],
+] as const)(
+  "%s on %s is the accelerator %s on the US layout",
+  (keys, platform, expected) => {
+    const mapper = new KeyboardMapper(us, platform);
+    const [chord] = parseKeys(keys, platform);
+    expect(mapper.accelerator(chord)).toBe(expected);
+  },
+);

@@ -177,8 +177,8 @@ export function registerTerminals(
     },
   });
   keybindings.register("core", [
-    { key: "ctrl+shift+`", command: NEW_TERMINAL },
-    { key: "ctrl+`", command: TOGGLE_TERMINAL },
+    { key: "ctrl+shift+[Backquote]", command: NEW_TERMINAL },
+    { key: "ctrl+[Backquote]", command: TOGGLE_TERMINAL },
   ]);
 
   commands.register({

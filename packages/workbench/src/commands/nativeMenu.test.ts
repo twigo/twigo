@@ -1,31 +1,6 @@
 import { expect, test } from "vitest";
-import { parseKeys, type Platform } from "../keybindings/chord";
 import { testWorkbench } from "../fake";
-import { accelerator, nativeMenus } from "./nativeMenu";
-
-const of = (keys: string, platform: Platform = "mac") => {
-  const [chord] = parseKeys(keys, platform);
-  return accelerator(chord, platform);
-};
-
-test.each([
-  ["mod+b", "mac", "Cmd+B"],
-  ["mod+b", "linux", "Ctrl+B"],
-  ["mod+shift+p", "mac", "Shift+Cmd+P"],
-  ["mod+alt+b", "mac", "Alt+Cmd+B"],
-  ["mod+1", "mac", "Cmd+1"],
-  ["mod+\\", "mac", "Cmd+\\"],
-  ["mod+?", "mac", "Shift+Cmd+/"],
-  ["mod+enter", "mac", "Cmd+Enter"],
-  ["ctrl+f5", "linux", "Ctrl+F5"],
-  ["meta+up", "linux", "Super+Up"],
-] as const)("%s on %s is %s", (keys, platform, expected) => {
-  expect(of(keys, platform)).toBe(expected);
-});
-
-test("a character outside US keys has no accelerator", () => {
-  expect(of("mod+é")).toBeUndefined();
-});
+import { nativeMenus } from "./nativeMenu";
 
 test("the menu bar lists the core's items, with accelerators only where the OS may take the key", async () => {
   const workbench = await testWorkbench();
@@ -56,7 +31,7 @@ test("the menu bar lists the core's items, with accelerators only where the OS m
       ["Move Editor into New Group Below", undefined],
     ],
     [
-      ["Zoom In", "Cmd+="],
+      ["Zoom In", "Shift+Cmd+="],
       ["Zoom Out", "Cmd+-"],
       ["Reset Zoom", "Cmd+0"],
     ],

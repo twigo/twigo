@@ -547,30 +547,21 @@ test.each<Platform>(["mac", "linux"])(
   },
 );
 
-test("where ` needs Shift, as on the recorded German layout, the two terminal keys are one chord that Toggle takes, and New Terminal stays in the palette with no key beside it", async () => {
+test("on the recorded German layout, where ` needs Shift, the terminal's two keys stay on the key at the backtick's US place, and both work", async () => {
   const { workbench, tabs } = await mounted();
   workbench.keybindings.setLayout(german);
-  const chord = { key: "`", code: "Equal", ctrlKey: true, shiftKey: true };
-  expect(workbench.keybindings.primary("k8s.terminal.new")).toBeUndefined();
-  expect(
-    workbench.keybindings.primary("k8s.terminal.toggle")?.ids,
-  ).toHaveLength(1);
+  expect(workbench.keybindings.primary("k8s.terminal.new")?.ids).toEqual([
+    "ctrl+shift+Backquote",
+  ]);
+  expect(workbench.keybindings.primary("k8s.terminal.toggle")?.ids).toEqual([
+    "ctrl+Backquote",
+  ]);
 
-  await press(document.body, chord);
+  await press(document.body, TOGGLE);
   expect(panelTabs()).toEqual([uriOf(1)]);
-  await press(document.activeElement ?? document.body, chord);
-  expect(panelTabs()).toEqual([uriOf(1)]);
-  expect(panelShown(workbench)).toBe(false);
-  expect(tabs.has(uriOf(2))).toBe(false);
-
-  const items = await workbench.quickAccess
-    .resolve(">")
-    ?.provider.items("", { lookup: workbench.keys.lookup(document.body) });
-  const keyOf = (id: string) =>
-    items?.find((item) => item.id === id)?.keybinding;
-  expect(items?.map(({ id }) => id)).toContain("k8s.terminal.new");
-  expect(keyOf("k8s.terminal.new")).toBeUndefined();
-  expect(keyOf("k8s.terminal.toggle")).toBeDefined();
+  await press(document.activeElement ?? document.body, NEW);
+  expect(panelTabs().sort()).toEqual([uriOf(1), uriOf(2)]);
+  expect(tabs.has(uriOf(2))).toBe(true);
 });
 
 test.each<[Platform, boolean]>([

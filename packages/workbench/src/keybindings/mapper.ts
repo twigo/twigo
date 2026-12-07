@@ -95,6 +95,8 @@ const MAC_SYMBOLS: Readonly<Record<string, string>> = {
   End: "↘",
 };
 
+const ACCELERATOR_CODES: ReadonlySet<string> = new Set(NAMED_KEYS.values());
+
 const WORDS: Readonly<Record<string, string>> = {
   Escape: "Esc",
   ArrowUp: "Up",
@@ -116,6 +118,7 @@ const WORDS: Readonly<Record<string, string>> = {
 export class KeyboardMapper {
   readonly #byChar = new Map<string, { code: string; shift: boolean }>();
   readonly #labels = new Map<string, string>();
+  readonly #plain = new Map<string, string>();
 
   constructor(
     layout: KeyboardLayout,
@@ -131,7 +134,10 @@ export class KeyboardMapper {
       if (mapping.withShift && !typed.has(mapping.withShift)) {
         typed.set(mapping.withShift, { code, shift: true });
       }
-      if (mapping.value) typed.set(mapping.value, { code, shift: false });
+      if (mapping.value) {
+        typed.set(mapping.value, { code, shift: false });
+        this.#plain.set(code, mapping.value);
+      }
       if (isAscii(mapping.value) && !code.startsWith("Digit")) {
         this.#labels.set(code, mapping.value.toUpperCase());
       }
@@ -144,10 +150,11 @@ export class KeyboardMapper {
 
   /** Undefined where no key of the layout types the chord's character. */
   press(chord: Chord): Press | undefined {
-    const { ctrl, alt, meta } = chord;
-    const named = NAMED_KEYS.get(chord.key);
-    if (named) return { code: named, ctrl, shift: chord.shift, alt, meta };
-    const position = this.#byChar.get(chord.key);
+    const { ctrl, alt, meta, key } = chord;
+    if ("code" in key) {
+      return { code: key.code, ctrl, shift: chord.shift, alt, meta };
+    }
+    const position = this.#byChar.get(key.character);
     if (!position) return undefined;
     return {
       code: position.code,
@@ -209,6 +216,51 @@ export class KeyboardMapper {
     ]
       .filter(Boolean)
       .join("+");
+  }
+
+  /**
+   * The chord as a menu accelerator for Tauri 2.13 (its grammar is muda
+   * 0.22.2's `Accelerator`: modifiers, then the name of a physical key, which
+   * macOS turns into the character that key types on a US keyboard). The OS
+   * matches a key equivalent by the character typed, so a character names the
+   * US key that types it, as the binding resolves it on any layout, and a
+   * physical key gets one only where the layout types that US character on it.
+   * None where muda has no name for the key, since a name macOS cannot turn
+   * into a key equivalent fails the whole menu.
+   */
+  accelerator(chord: Chord): string | undefined {
+    const { key } = chord;
+    let name: string | undefined;
+    let shift = chord.shift;
+    if ("code" in key) {
+      name = this.#acceleratorName(key.code);
+    } else {
+      const row = US.find(
+        ([, plain, shifted]) =>
+          key.character === plain || key.character === shifted,
+      );
+      if (row) {
+        name = row[1].toUpperCase();
+        shift ||= key.character === row[2];
+      }
+    }
+    if (name === undefined) return undefined;
+    return [
+      chord.ctrl && "Ctrl",
+      chord.alt && "Alt",
+      shift && "Shift",
+      chord.meta && (this.platform === "mac" ? "Cmd" : "Super"),
+      name,
+    ]
+      .filter(Boolean)
+      .join("+");
+  }
+
+  #acceleratorName(code: string): string | undefined {
+    if (ACCELERATOR_CODES.has(code)) return code;
+    const row = US.find(([us]) => us === code);
+    if (!row) return undefined;
+    return (this.#plain.get(code) ?? row[1]) === row[1] ? code : undefined;
   }
 
   #namedLabel(code: string): string {

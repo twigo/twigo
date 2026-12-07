@@ -67,7 +67,7 @@ const ZOOM: readonly {
   {
     id: "workbench.action.zoomIn",
     title: "Zoom In",
-    keys: ["mod+numpad_add", "mod+shift+=", "mod+="],
+    keys: ["mod+numpad_add", "mod+=", "mod++"],
     method: "zoomIn",
   },
   {
