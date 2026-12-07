@@ -81,7 +81,11 @@ async function withEveryEnablement() {
 
 const KINDS = [
   { group: "", kind: "Node", commands: /^k8s\.node\./ },
-  { group: "apps", kind: "Deployment", commands: /^k8s\.resource\.restart$/ },
+  {
+    group: "apps",
+    kind: "Deployment",
+    commands: /^k8s\.resource\.(restart|rollBack)$/,
+  },
   {
     group: "batch",
     kind: "CronJob",

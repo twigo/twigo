@@ -11,6 +11,7 @@ import {
   PanelRight,
   Play,
   RotateCcw,
+  Rewind,
   Scaling,
   ScrollText,
   SquareArrowOutUpRight,
@@ -42,6 +43,7 @@ import {
   type Selected,
 } from "./selection";
 import { OBJECT_SUBJECT } from "./object/pageStates";
+import { pickRollback } from "./rollout/pick";
 import { objectUri, parseListUri } from "./uri";
 
 /** Where the actions on a pod, a node, a workload or a job apply, as when-expressions. */
@@ -403,6 +405,27 @@ export function registerResourceActions(
           }),
           { icon: RotateCcw },
         ),
+    },
+    {
+      id: "k8s.resource.rollBack",
+      title: "Roll Back…",
+      icon: Rewind,
+      when: RESTARTS,
+      requires: [PATCH("You may not roll it back")],
+      menus: [
+        ["resource/context", "5_actions"],
+        ["resource/details", "5_actions"],
+      ],
+      run: async (lookup, args) => {
+        const subject = subjectOf(lookup, args);
+        if (!subject) return;
+        const { space, gvr, namespace, name, kind } = subject;
+        await pickRollback(
+          workbench,
+          { space, gvr, ...(namespace !== undefined && { namespace }), name },
+          kind,
+        );
+      },
     },
     {
       id: "k8s.resource.scale",

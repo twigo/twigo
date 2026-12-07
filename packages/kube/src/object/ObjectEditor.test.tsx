@@ -56,7 +56,14 @@ async function openEditor(
 
 const page = (kind: string) =>
   screen.getByRole("region", { name: new RegExp(`^${kind} `) });
-const FULL_VERBS = ["Logs", "Forward", "Restart", "Scale…", "Delete"];
+const FULL_VERBS = [
+  "Logs",
+  "Forward",
+  "Restart",
+  "Roll Back…",
+  "Scale…",
+  "Delete",
+];
 const INSPECTOR_VERBS = ["Logs", "Restart", "Scale…", "More"];
 const strip = () =>
   document.querySelector<HTMLElement>('dl[aria-label="Vitals"]');
