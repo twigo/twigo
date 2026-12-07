@@ -1029,6 +1029,65 @@ async fn a_rollback_leaves_the_workload_as_the_kubectl_line_of_its_plan_leaves_i
 
 #[tokio::test]
 #[ignore = "needs TWIGO_TEST_KUBECONFIG"]
+async fn an_undo_leaves_the_workload_as_the_kubectl_line_of_its_plan_leaves_its_twin() {
+    let cluster = Cluster::connect().await;
+    let by_twigo = cluster.namespace("undo-twigo").await;
+    let by_kubectl = cluster.namespace("undo-kubectl").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (core, windows, kubeconfig) = core(dir.path(), &cluster).await;
+    let window = windows.open("main");
+    let space = &cluster.context;
+    for kind in KINDS {
+        let name = kind.resource().trim_end_matches('s');
+        for namespace in [&by_twigo, &by_kubectl] {
+            annotated(&cluster, namespace, kind, name).await;
+            settled(&cluster.admin, &kind.path(namespace, name)).await;
+            let planned = planned_back(&core, &window, &cluster, kind, namespace, name, 1).await;
+            let told = run(&core, &window, &planned, None).await.unwrap();
+            assert!(done(&told).1.is_some(), "{kind:?}");
+            let back = plan(&core, &window, undo(&cluster)).await.unwrap();
+            if namespace == &by_twigo {
+                let told = run(&core, &window, &back, None).await.unwrap();
+                assert_eq!(done(&told).1, None, "{kind:?}");
+            } else {
+                core.command_cancel(&window, back.id);
+                kubectl(&back, &kubeconfig);
+            }
+        }
+
+        let [undone, twin] = [&by_twigo, &by_kubectl].map(|namespace| kind.path(namespace, name));
+        let (undone, twin) = (
+            settled(&cluster.admin, &undone).await,
+            settled(&cluster.admin, &twin).await,
+        );
+        assert_eq!(image(&undone), &json!("fake:2"), "{kind:?}");
+        assert_eq!(
+            undone["spec"]["template"], twin["spec"]["template"],
+            "{kind:?}"
+        );
+        assert_eq!(
+            undone["metadata"]["annotations"], twin["metadata"]["annotations"],
+            "{kind:?}"
+        );
+        let [undone, twin] = [&by_twigo, &by_kubectl].map(|namespace| {
+            let core = &core;
+            async move {
+                history(core, space, kind, namespace, name)
+                    .await
+                    .revisions
+                    .into_iter()
+                    .map(|revision| (revision.number, revision.earlier, revision.current))
+                    .collect::<Vec<_>>()
+            }
+        });
+        assert_eq!(undone.await, twin.await, "{kind:?}");
+    }
+    cluster.delete(&by_twigo).await;
+    cluster.delete(&by_kubectl).await;
+}
+
+#[tokio::test]
+#[ignore = "needs TWIGO_TEST_KUBECONFIG"]
 async fn a_revision_a_restart_alone_made_reads_restart() {
     let cluster = Cluster::connect().await;
     let namespace = cluster.namespace("rollback-restart").await;
