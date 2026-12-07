@@ -346,6 +346,8 @@ async fn a_preview_dry_runs_the_rollback_and_sends_nothing_where_the_revision_ru
     let revisions = history(&core, space, Kind::Deployment, &namespace, "deployment")
         .await
         .revisions;
+    let path = Kind::Deployment.path(&namespace, "deployment");
+    let before = settled(&cluster.admin, &path).await;
     let paused = preview(
         &core,
         &window,
@@ -356,6 +358,13 @@ async fn a_preview_dry_runs_the_rollback_and_sends_nothing_where_the_revision_ru
     .await
     .unwrap_err();
     assert_eq!(paused.code, ErrorCode::ActionPaused);
+    let after = read(&cluster.admin, &path).await;
+    for field in ["generation", "resourceVersion"] {
+        assert_eq!(
+            after["metadata"][field], before["metadata"][field],
+            "{field}"
+        );
+    }
 
     let replica_set = reference(
         "apps",
