@@ -47,3 +47,12 @@ export function rolloutLookup(
   const keys = rolloutKeys(edits, uri);
   return (key) => (key in keys ? keys[key] : base(key));
 }
+
+/** The context keys the History view sets, which its commands read. */
+export const ROLLOUT_PAGE = "rollout.page";
+export const ROLLOUT_MARKED = "rollout.marked";
+export const ROLLOUT_PAIR = "rollout.pair";
+/** Of the row a menu is built for: it is the revision the workload runs. */
+export const ROLLOUT_CURRENT = "rollout.current";
+/** Of the row a menu is built for: the workload lists an older revision. */
+export const ROLLOUT_OLDER = "rollout.older";

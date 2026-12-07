@@ -18,6 +18,8 @@ export type MenuId =
   | "helm/revisions"
   | "helm/text"
   | "rollout/diff"
+  | "rollout/revision"
+  | "rollout/marked"
   | "view/title"
   | "panel/title"
   | "panel/empty"

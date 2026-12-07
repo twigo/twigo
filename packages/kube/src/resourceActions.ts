@@ -73,7 +73,7 @@ const RUNS = {
 };
 
 /** That RBAC lets the person patch the object, in the words of what it does. */
-const PATCH = (reason: string) => ({
+export const PATCH = (reason: string) => ({
   when: "resource.capability.patch",
   reason,
 });

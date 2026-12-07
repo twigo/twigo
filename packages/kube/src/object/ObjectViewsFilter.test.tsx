@@ -13,7 +13,8 @@ import {
 } from "@twigo/protocol";
 import { withScreenSize } from "@twigo/ui/testing";
 import { ObjectViews } from "./ObjectViews";
-import { OBJECT_TABS } from "./tabs";
+import { PODS } from "../kinds";
+import { objectTabs } from "./tabs";
 import { PageStates } from "./pageStates";
 import { NO_HEADER } from "../../test/object";
 
@@ -65,7 +66,7 @@ function shown(
   pages.setText(URI, text);
   const views = (of: ObjectSnapshot) => (
     <ObjectViews
-      tabs={OBJECT_TABS}
+      tabs={objectTabs(PODS)}
       tab="overview"
       snapshot={of}
       onChange={() => undefined}

@@ -18,7 +18,7 @@ import { noContainerRuns } from "./object/noContainerRuns";
 import { ObjectHeader } from "./object/ObjectHeader";
 import { LABEL_COLUMN, ObjectContent } from "./object/ObjectContent";
 import { ObjectViews } from "./object/ObjectViews";
-import { OBJECT_TABS } from "./object/tabs";
+import { objectTabs, viewOf } from "./object/tabs";
 import { Vitals } from "./object/Vitals";
 import { useHeader } from "./object/useHeader";
 import { foundTone } from "./object/verdict";
@@ -30,6 +30,7 @@ import { cellsOf, objectOf, type Selected, type Selection } from "./selection";
 import type { ListServices } from "./services";
 import { isTabular } from "./tabular";
 import { objectUri } from "./uri";
+import { RevisionHistory } from "./rollout/RevisionHistory";
 import { useReopen } from "./useReopen";
 import { useVisible } from "./useVisible";
 import { ViewStatus } from "./ViewStatus";
@@ -111,7 +112,7 @@ function Panel({
       clearTimeout(timer);
     };
   }, [query]);
-  const tab = states.detailsTab(uri);
+  const tab = viewOf(states.detailsTab(uri), gvr);
   const visible = useVisible();
   const asked = tab === "overview" && visible && hasUsage(gvr);
   const { snapshot, values, id } = useObject(
@@ -124,7 +125,7 @@ function Panel({
       events: tab === "events",
       related: tab === "related",
       usage: asked,
-      history: false,
+      history: tab === "history",
     },
     visible,
   );
@@ -223,7 +224,7 @@ function Panel({
       />
       <ObjectViews
         tab={tab}
-        tabs={OBJECT_TABS}
+        tabs={objectTabs(gvr)}
         snapshot={snapshot}
         onChange={(next) => {
           states.setDetailsTab(uri, next);
@@ -246,6 +247,13 @@ function Panel({
             snapshot={snapshot}
             values={values}
             reveal={reveal}
+            history={(history) => (
+              <RevisionHistory
+                editor={object}
+                history={history}
+                marks={services.marks}
+              />
+            )}
             onOpen={open}
             onReopen={onReopen}
             onEvents={() => {

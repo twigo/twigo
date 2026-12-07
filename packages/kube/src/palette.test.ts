@@ -52,6 +52,7 @@ async function withEveryEnablement() {
     "helm.canRevealAll",
     "helm.canHideAll",
     "helm.marked",
+    "rollout.marked",
   ])
     workbench.keys.set(key, true);
   for (const key of [
@@ -125,6 +126,8 @@ test("every registered command appears in the palette", async () => {
         id !== "workbench.action.dismissAgentDraft" &&
         (!/^helm\.revisions?\./.test(id) ||
           id === "helm.revisions.clearMarks") &&
+        (!/^k8s\.rollout\.revisions?\./.test(id) ||
+          id === "k8s.rollout.revisions.clearMarks") &&
         (!id.startsWith("k8s.forward.") || id === "k8s.forward.stopAll"),
     );
   expect(ids.length).toBeGreaterThan(25);

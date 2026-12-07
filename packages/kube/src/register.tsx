@@ -172,6 +172,7 @@ export function registerKube(workbench: Workbench): void {
         pages={services.pages}
         tabs={objectTabs}
         edits={services.edits}
+        marks={services.marks}
         capabilities={services.capabilities}
         fullPages={fullPages}
       />

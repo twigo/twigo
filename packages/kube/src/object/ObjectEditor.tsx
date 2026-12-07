@@ -15,6 +15,8 @@ import {
   type Discovery,
 } from "../discovery";
 import type { EditServices } from "../edit/services";
+import { RevisionHistory } from "../rollout/RevisionHistory";
+import type { RevisionMarks } from "../rollout/marks";
 import { YamlTab } from "../edit/YamlTab";
 import { canShell } from "../exec/kinds";
 import { canForward } from "../forward/kinds";
@@ -40,7 +42,7 @@ import {
   useFiltered,
   type PageStates,
 } from "./pageStates";
-import { OBJECT_TABS, type ObjectTabs } from "./tabs";
+import { objectTabs, type ObjectTabs } from "./tabs";
 import { useSecretReveal } from "./reveal";
 import { hasUsage } from "./figures";
 import { objectQuery, refResource, refUri, useObject } from "./useObject";
@@ -69,6 +71,7 @@ type ObjectEditorProps = EditorProps & {
   pages: PageStates;
   tabs: ObjectTabs;
   edits: EditServices;
+  marks: RevisionMarks;
   capabilities: Capabilities;
   /** What the person chose in the full page's sections, apart from the inspector's. */
   fullPages: OverviewStates;
@@ -81,6 +84,7 @@ function ObjectPage({
   pages,
   tabs,
   edits,
+  marks,
   capabilities,
   fullPages,
   onReopen,
@@ -130,7 +134,7 @@ function ObjectPage({
       events: tab === "events",
       related: tab === "related",
       usage: asked,
-      history: false,
+      history: tab === "history",
     },
     visible,
   );
@@ -290,7 +294,7 @@ function ObjectPage({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ObjectViews
           tab={tab}
-          tabs={OBJECT_TABS}
+          tabs={objectTabs(input.gvr)}
           snapshot={snapshot}
           onChange={(next) => {
             tabs.set(uri, next);
@@ -319,6 +323,9 @@ function ObjectPage({
               }}
               onReopen={onReopen}
               fullPage={wide}
+              history={(history) => (
+                <RevisionHistory editor={uri} history={history} marks={marks} />
+              )}
               yaml={(json) => (
                 <YamlTab
                   edits={edits}

@@ -1,12 +1,29 @@
-import { Rewind } from "lucide-react";
+import { GitCompare, History, Rewind, X } from "lucide-react";
 import * as v from "valibot";
-import type { ContextValue, Workbench } from "@twigo/workbench";
+import type { ContextValue, Lookup, Workbench } from "@twigo/workbench";
+import type { LucideIcon } from "lucide-react";
 import type { ListServices } from "../services";
-import { parseDiffUri } from "../uri";
-import { ROLLOUT_KEYS, rolloutKeys } from "./keys";
+import { PATCH } from "../resourceActions";
+import { diffUri, objectUri, parseDiffUri, parseObjectUri } from "../uri";
+import {
+  ROLLOUT_CURRENT,
+  ROLLOUT_KEYS,
+  ROLLOUT_MARKED,
+  ROLLOUT_OLDER,
+  ROLLOUT_PAGE,
+  ROLLOUT_PAIR,
+  rolloutKeys,
+} from "./keys";
 import { workloadOf } from "./workload";
 
 const TAB = v.object({ uri: v.string() });
+const REVISION = v.object({
+  editor: v.string(),
+  revision: v.string(),
+  /** The revision older than it that the workload lists. */
+  previous: v.optional(v.string()),
+});
+const PAIR = v.object({ editor: v.string(), from: v.string(), to: v.string() });
 
 /**
  * The commands of rolling a workload back to a revision (ARCHITECTURE 4.3,
@@ -16,9 +33,9 @@ const TAB = v.object({ uri: v.string() });
  */
 export function registerRollout(
   workbench: Workbench,
-  { edits }: Pick<ListServices, "edits">,
+  { edits, marks }: Pick<ListServices, "edits" | "marks">,
 ): void {
-  const { commands, menus, editors, operations, keys } = workbench;
+  const { commands, menus, editors, operations, keys, keybindings } = workbench;
   const { rollbacks } = edits;
 
   commands.register({
@@ -76,4 +93,126 @@ export function registerRollout(
   editors.changes.subscribe(follow);
   rollbacks.changes.subscribe(follow);
   follow();
+
+  const revision = <S extends typeof REVISION | typeof PAIR>(
+    id: string,
+    title: string,
+    icon: LucideIcon,
+    menu: "rollout/revision" | "rollout/marked",
+    when: string | undefined,
+    schema: S,
+    run: (arg: v.InferOutput<S>) => void,
+    requires?: ReturnType<typeof PATCH>,
+  ) => {
+    commands.register({
+      id,
+      title,
+      category: "Rollout",
+      icon,
+      ...(requires && { requires: [requires] }),
+      run: (args) => {
+        const parsed = v.safeParse(schema, args);
+        if (parsed.success) run(parsed.output);
+      },
+    });
+    menus.append(menu, {
+      command: id,
+      group: "navigation",
+      ...(when && { when }),
+    });
+    // It acts on the revision its caller names, so the palette has nothing to give it.
+    menus.append("commandPalette", { command: id, when: "false" });
+  };
+  const rollBack = (editor: string, name: string) => {
+    editors.open(diffUri({ kind: "rollback", editor, revision: name }));
+  };
+  const compare = (editor: string, from: string, to: string) => {
+    editors.open(diffUri({ kind: "revisions", editor, from, to }));
+  };
+  revision(
+    "k8s.rollout.revision.rollBack",
+    "Roll Back to This Revision…",
+    Rewind,
+    "rollout/revision",
+    `!${ROLLOUT_CURRENT}`,
+    REVISION,
+    ({ editor, revision: name }) => {
+      rollBack(editor, name);
+    },
+    PATCH("You may not roll it back"),
+  );
+  revision(
+    "k8s.rollout.revision.compareWithPrevious",
+    "Compare with Previous",
+    GitCompare,
+    "rollout/revision",
+    ROLLOUT_OLDER,
+    REVISION,
+    ({ editor, revision: name, previous }) => {
+      if (previous !== undefined) compare(editor, previous, name);
+    },
+  );
+  revision(
+    "k8s.rollout.revision.open",
+    "Open Revision",
+    History,
+    "rollout/revision",
+    undefined,
+    REVISION,
+    ({ editor, revision: name }) => {
+      const workload = parseObjectUri(editor);
+      if (!workload) return;
+      editors.open(
+        objectUri({
+          space: workload.space,
+          gvr: {
+            group: "apps",
+            version: "v1",
+            resource:
+              workload.gvr.resource === "deployments"
+                ? "replicasets"
+                : "controllerrevisions",
+          },
+          ...(workload.namespace !== undefined && {
+            namespace: workload.namespace,
+          }),
+          name,
+        }),
+      );
+    },
+  );
+  revision(
+    "k8s.rollout.revisions.compare",
+    "Compare",
+    GitCompare,
+    "rollout/marked",
+    ROLLOUT_PAIR,
+    PAIR,
+    ({ editor, from, to }) => {
+      compare(editor, from, to);
+    },
+  );
+
+  commands.register({
+    id: "k8s.rollout.revisions.clearMarks",
+    title: "Clear Marks",
+    category: "Rollout",
+    icon: X,
+    enablement: ROLLOUT_MARKED,
+    run: (_args, lookup: Lookup) => {
+      const editor = lookup(ROLLOUT_PAGE);
+      if (typeof editor === "string") marks.clear(editor);
+    },
+  });
+  menus.append("rollout/marked", {
+    command: "k8s.rollout.revisions.clearMarks",
+    group: "9_clear",
+  });
+  keybindings.register("core", [
+    {
+      key: "escape",
+      command: "k8s.rollout.revisions.clearMarks",
+      when: `${ROLLOUT_MARKED} && !detailsOpen`,
+    },
+  ]);
 }
