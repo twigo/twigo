@@ -834,6 +834,36 @@ test("two marked revisions bring the marked bar, as the pods list's: the count, 
   expect(markedRevisions()).toEqual([]);
 });
 
+test("Escape in the inspector's History clears its marks and leaves the inspector open, and a second Escape closes it", async () => {
+  const fake = createFake();
+  releasing(fake);
+  await openList(fake, "twigo://prod-eu/helm-list");
+  act(() => {
+    fake.stream("helm_list_subscribe").push(releaseList());
+  });
+  await settle(4);
+  await inspect("alpha", "payments");
+  fireEvent.click(within(aside()).getByRole("tab", { name: "History" }));
+  await settle(6);
+  const grid = () => within(aside()).getByRole("grid", { name: "Revisions" });
+  const [first] = within(grid()).getAllByRole("row").slice(1);
+  if (!first) throw new Error("no revision rows");
+  fireEvent.click(within(first).getByRole("checkbox", { name: "Mark row" }));
+  await settle(2);
+  expect(within(aside()).getByText("marked")).toBeDefined();
+
+  fireEvent.keyDown(grid(), { key: "Escape", code: "Escape" });
+  await settle(2);
+  expect(within(aside()).queryByText("marked")).toBeNull();
+  expect(aside()).toBeDefined();
+
+  fireEvent.keyDown(grid(), { key: "Escape", code: "Escape" });
+  await settle(2);
+  expect(
+    screen.queryByRole("complementary", { name: "Helm release details" }),
+  ).toBeNull();
+});
+
 test("a marked revision that Helm prunes is no longer marked, so two marked rows on screen offer their comparisons and one does not", async () => {
   const { fake, send } = core();
   await openHistory(fake);

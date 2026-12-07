@@ -322,11 +322,12 @@ export function registerHelm(
     command: "helm.revisions.clearMarks",
     group: "9_clear",
   });
+  // Registered after k8s.details.close, so it takes Escape from it while a mark is held, in an inspector too.
   keybindings.register("core", [
     {
       key: "escape",
       command: "helm.revisions.clearMarks",
-      when: "helm.marked && !detailsOpen",
+      when: "helm.marked",
     },
   ]);
 
