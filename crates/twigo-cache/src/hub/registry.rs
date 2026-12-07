@@ -126,6 +126,18 @@ impl Hub {
             .sum()
     }
 
+    /// The upstreams of a resource, by its plural, which subscriptions of
+    /// one key share, for tests of the hub's users.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn upstreams(&self, resource: &str) -> usize {
+        self.inner
+            .registry()
+            .entries
+            .keys()
+            .filter(|key| key.resource.resource == resource)
+            .count()
+    }
+
     pub(super) fn per_namespace<T: Item>(&self, key: &Key, namespaces: &[String]) -> Vec<Part<T>>
     where
         Self: Spawn<T>,

@@ -11,7 +11,7 @@ use serde_json::Value;
 use twigo_describe::{Fact, Found, Input, Printed, describe, withheld};
 use twigo_ipc::{
     Block, Condition, Container, EmbeddedList, ErrorCode, EventList, Field, Finding, Fold,
-    IpcError, ObjectEvent, Overview, Section, Span, Tone, Value as Shown, Vital,
+    IpcError, ObjectEvent, Overview, RevisionPods, Section, Span, Tone, Value as Shown, Vital,
 };
 
 #[derive(Deserialize)]
@@ -525,21 +525,25 @@ fn a_deployment_shows_its_rollout_and_lists_the_pods_of_its_replica_sets() {
         format!("{new} (2/2 replicas created)")
     );
     assert_eq!(shown(field(rollout, "Old ReplicaSets")), "none");
-    let (columns, rows) = table(overview, "core.rollout");
-    assert_eq!(
-        columns,
-        ["Revision", "ReplicaSet", "Images", "Ready", "Created"]
+    assert!(
+        section(overview, "core.rollout")
+            .blocks
+            .iter()
+            .all(|block| matches!(block, Block::Fields { .. })),
+        "its revisions are the History view's"
     );
-    let revisions: Vec<(&str, &str)> = rows
-        .iter()
-        .map(|row| (row[0].as_str(), row[3].as_str()))
-        .collect();
-    assert_eq!(revisions, [("2", "2/2"), ("1", "0/0")]);
-    assert_eq!(rows[0][1], new);
     let recorded = recorded().remove("deployment").unwrap();
     let Found::Listed { objects } = &recorded.facts[0].found else {
         panic!("listed ReplicaSets");
     };
+    let revisions = twigo_describe::revisions::revisions(&recorded.object, objects);
+    let read: Vec<_> = revisions
+        .iter()
+        .map(|revision| (revision.number, revision.current, revision.pods))
+        .collect();
+    let pods = |ready, desired| Some(RevisionPods { ready, desired });
+    assert_eq!(read, [(2, true, pods(2, 2)), (1, false, pods(0, 0))]);
+    assert_eq!(revisions[0].name, new);
     let deployment = recorded.object["metadata"]["uid"].as_str().unwrap();
     let mut uids: Vec<&str> = objects
         .iter()

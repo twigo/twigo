@@ -5,7 +5,7 @@
 use serde_json::Value;
 use twigo_ipc::{Block, Finding, Section, Span, Tone, Value as Shown, Vital};
 
-use crate::revisions::{self, REVISION, Workload, controlled, same_template};
+use crate::revisions::{self, REVISION, controlled, same_template};
 use crate::show::{
     Fields, REPLICA_SET, SERVICE, Summary, code, counted, link, list, plain, said, section, toned,
 };
@@ -294,8 +294,8 @@ fn new_replica_set<'a>(deployment: &Value, owned: &[&'a Value]) -> Option<&'a Va
 }
 
 /// What the Deployment's rollout is at: `fields` first, then the new
-/// ReplicaSet, the old ones that still have replicas, as kubectl names
-/// them, and every revision with its images.
+/// ReplicaSet and the old ones that still have replicas, as kubectl names
+/// them; its revisions are the History view's.
 fn rollout(
     mut fields: Fields,
     found: Option<&Found>,
@@ -303,7 +303,6 @@ fn rollout(
     new: Option<&Value>,
     namespace: Option<&str>,
 ) -> Section {
-    let mut table = None;
     if let Some(Found::Unavailable { message }) = found {
         fields.add("ReplicaSets", plain(message.clone()));
     }
@@ -337,42 +336,8 @@ fn rollout(
             "Old ReplicaSets",
             list(old).unwrap_or_else(|| plain("none")),
         );
-        let mut history: Vec<&Value> = owned.to_vec();
-        history.sort_by_key(|rs| std::cmp::Reverse(revisions::number(Workload::Deployment, rs)));
-        let rows: Vec<Vec<Shown>> = history
-            .into_iter()
-            .map(|rs| {
-                let name = rs["metadata"]["name"].as_str().unwrap_or_default();
-                let ready = format!(
-                    "{}/{}",
-                    rs["status"]["readyReplicas"].as_u64().unwrap_or_default(),
-                    rs["spec"]["replicas"].as_u64().unwrap_or_default()
-                );
-                vec![
-                    plain(
-                        revisions::number(Workload::Deployment, rs)
-                            .map_or_else(String::new, |revision| revision.to_string()),
-                    ),
-                    link(REPLICA_SET, namespace, name, name),
-                    code(revisions::images(&rs["spec"]["template"]["spec"]).join(", ")),
-                    plain(ready),
-                    text(&rs["metadata"]["creationTimestamp"])
-                        .map_or_else(|| plain(""), |at| Shown::Time { at }),
-                ]
-            })
-            .collect();
-        if !rows.is_empty() {
-            table = Some(Block::Table {
-                columns: ["Revision", "ReplicaSet", "Images", "Ready", "Created"]
-                    .map(str::to_owned)
-                    .to_vec(),
-                rows,
-            });
-        }
     }
-    let mut blocks = vec![Block::Fields { fields: fields.0 }];
-    blocks.extend(table);
-    section(ROLLOUT, "Rollout", blocks)
+    section(ROLLOUT, "Rollout", vec![Block::Fields { fields: fields.0 }])
 }
 
 fn span(text: &str) -> Span {
