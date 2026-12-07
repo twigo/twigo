@@ -269,24 +269,6 @@ describe("bare keys", () => {
 });
 
 describe("platforms", () => {
-  test("a platform variant replaces the key on its platform only", () => {
-    const rules: Source = {
-      weight: "core",
-      rules: [{ key: "ctrl+shift+p", mac: "cmd+shift+p", command: "palette" }],
-    };
-    const mac = new Resolver([rules], US_BY_DEFAULT);
-    const linux = new Resolver(
-      [rules],
-      new KeyboardMapper({ id: "us", keys: {} }, "linux"),
-    );
-    expect(mac.bindingsOf("palette")[0]?.presses).toEqual([
-      press("KeyP", "meta shift"),
-    ]);
-    expect(linux.bindingsOf("palette")[0]?.presses).toEqual([
-      press("KeyP", "ctrl shift"),
-    ]);
-  });
-
   test("mod is Cmd on macOS and Ctrl elsewhere", () => {
     const rules: Source = {
       weight: "core",

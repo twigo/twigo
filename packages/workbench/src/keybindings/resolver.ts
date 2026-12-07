@@ -15,9 +15,6 @@ export type Weight = (typeof WEIGHTS)[number];
 export interface KeybindingRule {
   /** Chords separated by spaces: `mod+k mod+s`. */
   readonly key: string;
-  readonly mac?: string;
-  readonly linux?: string;
-  readonly win?: string;
   readonly command: string;
   readonly args?: unknown;
   readonly when?: string;
@@ -92,10 +89,7 @@ export class Resolver {
             removals.push({ removal: rule, presses: presses.map(pressId) });
           continue;
         }
-        const chords = parseKeys(
-          platformKey(rule, mapper.platform),
-          mapper.platform,
-        );
+        const chords = parseKeys(rule.key, mapper.platform);
         const presses = pressesOf(chords, mapper);
         if (!presses) continue;
         bindings.push({
@@ -217,10 +211,6 @@ function isRemoval(
   return rule.command.startsWith("-");
 }
 
-function platformKey(rule: KeybindingRule, platform: Platform): string {
-  return rule[platform] ?? rule.key;
-}
-
 /** Undefined where the layout has no key for a character of the binding. */
 function pressesOf(
   chords: readonly [Chord, ...Chord[]],
@@ -242,7 +232,7 @@ export function validate(
     if (rule.key !== undefined) parseKeys(rule.key, platform);
     return;
   }
-  parseKeys(platformKey(rule, platform), platform);
+  parseKeys(rule.key, platform);
 }
 
 function normalize(when: string): string {
