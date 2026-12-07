@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, History as HistoryIcon, ShieldOff } from "lucide-react";
-import type { History, Revision } from "@twigo/protocol";
+import { History as HistoryIcon } from "lucide-react";
+import type { History, Revision, ViewState } from "@twigo/protocol";
 import {
   ActionBar,
   DataGrid,
@@ -10,13 +10,13 @@ import {
   type GridItem,
 } from "@twigo/ui";
 import {
-  ErrorMessage,
   useChanges,
   useListRegistration,
   useWorkbench,
   type Lookup,
 } from "@twigo/workbench";
 import { Age } from "../object/values";
+import { ViewStatus } from "../ViewStatus";
 import {
   ROLLOUT_CURRENT,
   ROLLOUT_MARKED,
@@ -25,6 +25,7 @@ import {
   ROLLOUT_PAIR,
 } from "./keys";
 import type { RevisionMarks } from "./marks";
+import { revisionsOf } from "./workload";
 
 const COLUMNS: readonly GridColumn[] = [
   { id: "revision", title: "Revision", width: 200, numeric: true },
@@ -49,10 +50,12 @@ export function RevisionHistory({
   editor,
   history,
   marks,
+  onReopen,
 }: {
   editor: string;
   history: History;
   marks: RevisionMarks;
+  onReopen: () => void;
 }) {
   const workbench = useWorkbench();
   useChanges(marks.changes);
@@ -82,18 +85,12 @@ export function RevisionHistory({
       key in keys ? keys[key] : lookup(key);
 
   if (problem) {
-    const refused = problem.kind === "forbidden";
     return (
-      <EmptyState
-        icon={refused ? ShieldOff : CircleAlert}
-        variant={refused ? "muted" : "error"}
-        title={refused ? "Access denied" : "Could not load the revisions"}
-        className="py-16"
-      >
-        <p className="max-w-md">
-          <ErrorMessage error={problem} className="justify-center" />
-        </p>
-      </EmptyState>
+      <ViewStatus
+        status={refusedAs(problem, revisionsOf(editor))}
+        what="the revisions"
+        onRetry={onReopen}
+      />
     );
   }
   if (revisions.length === 0) {
@@ -229,4 +226,15 @@ function RevisionNumber({ revision }: { revision: Revision }) {
       )}
     </span>
   );
+}
+
+/** The state a refused list has for the refusal that kept the revisions from being read. */
+function refusedAs(
+  problem: NonNullable<History["problem"]>,
+  resource: string,
+): ViewState {
+  if (problem.kind === "forbidden")
+    return { state: "forbidden", verb: "list", resource };
+  if (problem.kind === "unauthorized") return { state: "unauthorized" };
+  return { state: "error", error: problem };
 }

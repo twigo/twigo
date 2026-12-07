@@ -324,7 +324,12 @@ function ObjectPage({
               onReopen={onReopen}
               fullPage={wide}
               history={(history) => (
-                <RevisionHistory editor={uri} history={history} marks={marks} />
+                <RevisionHistory
+                  editor={uri}
+                  history={history}
+                  marks={marks}
+                  onReopen={onReopen}
+                />
               )}
               yaml={(json) => (
                 <YamlTab

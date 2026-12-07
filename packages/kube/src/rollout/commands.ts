@@ -14,7 +14,7 @@ import {
   ROLLOUT_PAIR,
   rolloutKeys,
 } from "./keys";
-import { workloadOf } from "./workload";
+import { revisionsOf, workloadOf } from "./workload";
 
 const TAB = v.object({ uri: v.string() });
 const REVISION = v.object({
@@ -169,10 +169,7 @@ export function registerRollout(
           gvr: {
             group: "apps",
             version: "v1",
-            resource:
-              workload.gvr.resource === "deployments"
-                ? "replicasets"
-                : "controllerrevisions",
+            resource: revisionsOf(editor),
           },
           ...(workload.namespace !== undefined && {
             namespace: workload.namespace,

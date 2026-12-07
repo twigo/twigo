@@ -15,3 +15,10 @@ export function workloadOf(editor: string): WorkloadRef | undefined {
     }
   );
 }
+
+/** The resource that holds the revisions of the workload at `editor`: a Deployment's ReplicaSets, the ControllerRevisions of the others. */
+export function revisionsOf(editor: string): string {
+  return parseObjectUri(editor)?.gvr.resource === "deployments"
+    ? "replicasets"
+    : "controllerrevisions";
+}

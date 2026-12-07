@@ -252,6 +252,7 @@ function Panel({
                 editor={object}
                 history={history}
                 marks={services.marks}
+                onReopen={onReopen}
               />
             )}
             onOpen={open}

@@ -206,12 +206,26 @@ test("the revisions are listed newest first, the one the workload runs marked Cu
   expect(screen.getAllByText("Current")).toHaveLength(1);
 });
 
-test("a history that cannot be read says why as a refused list does, and one with no revisions says so", async () => {
-  const { push } = await open(DEPLOYMENT, { revisions: [], problem: REFUSED });
+test("a history the cluster refuses draws as a refused list does: access denied, sign-in needed, or the error with Retry, which reopens the object", async () => {
+  const { fake, push } = await open(DEPLOYMENT, {
+    revisions: [],
+    problem: REFUSED,
+  });
   await showHistory();
   expect(screen.getByText("Access denied")).toBeDefined();
-  expect(screen.getByText(/replicasets is forbidden/)).toBeDefined();
+  expect(screen.getByText("You may not list replicasets.")).toBeDefined();
   expect(screen.queryByRole("grid", { name: "Revisions" })).toBeNull();
+
+  push({
+    revisions: [],
+    problem: new IpcError(
+      "server.unauthorized",
+      "the cluster does not accept the credentials",
+    ),
+  });
+  await settle(3);
+  expect(screen.getByText("Sign-in needed")).toBeDefined();
+  expect(screen.queryByText("Access denied")).toBeNull();
 
   push({
     revisions: [],
@@ -219,9 +233,16 @@ test("a history that cannot be read says why as a refused list does, and one wit
   });
   await settle(3);
   expect(screen.getByText("Could not load the revisions")).toBeDefined();
+  expect(screen.getByText(/the cluster did not answer/)).toBeDefined();
+  const opened = fake.requests("object_open").length;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await settle(6);
+  expect(fake.requests("object_open")).toHaveLength(opened + 1);
+});
 
-  push({ revisions: [], problem: null });
-  await settle(3);
+test("a workload with no revisions says so", async () => {
+  await open(DEPLOYMENT, { revisions: [], problem: null });
+  await showHistory();
   expect(screen.getByText("No revisions")).toBeDefined();
 });
 
