@@ -307,7 +307,9 @@ export type ComparedRevisions = { from: string, to: string, };
 /**
  * The two revisions' pod templates, as a rollback would write them: a
  * ReplicaSet's without its `pod-template-hash` label, a ControllerRevision's
- * without the `$patch` directive.
+ * without the `$patch` directive; and without null fields, which the
+ * controllers count as missing ones, as a ControllerRevision written before
+ * Kubernetes 1.34 holds `creationTimestamp: null`.
  */
 export type ComparedTemplates = { from: unknown, to: unknown, };
 

@@ -158,10 +158,12 @@ pub fn pods_label(kind: Workload, revision: &Value) -> Option<(&'static str, &st
 /// a missing one, as a ControllerRevision written before kubernetes 1.34
 /// holds `creationTimestamp: null` where the object since holds none.
 pub fn same_template(a: &Value, b: &Value) -> bool {
-    comparable(a) == comparable(b)
+    normalised(a) == normalised(b)
 }
 
-fn comparable(template: &Value) -> Value {
+/// `template` as [`same_template`] compares it, so that a diff of two shows
+/// only what it counts.
+pub fn normalised(template: &Value) -> Value {
     let mut template = without_nulls(template.clone());
     without_label(&mut template, TEMPLATE_HASH);
     template

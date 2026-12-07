@@ -166,7 +166,8 @@ async fn listed(clients: &Clients, workload: &Value) -> Result<Vec<Value>, IpcEr
 }
 
 /// Two revisions of a workload, each read once and refused unless the
-/// workload controls it, their templates as a rollback to each writes them.
+/// workload controls it, their templates as a rollback to each writes them,
+/// normalised as their equality is.
 pub(crate) async fn compare(
     core: &Core,
     request: CompareWorkloadRevisions,
@@ -187,8 +188,8 @@ pub(crate) async fn compare(
     let (from, to) =
         futures::try_join!(held.revision(&clients, &from), held.revision(&clients, &to))?;
     Ok(ComparedTemplates {
-        from: from.template,
-        to: to.template,
+        from: revisions::normalised(&from.template),
+        to: revisions::normalised(&to.template),
     })
 }
 

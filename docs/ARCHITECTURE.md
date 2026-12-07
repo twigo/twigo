@@ -840,7 +840,7 @@ Shipping every row would cost about 15 MB of JSON, plus a sort on the UI thread 
   Its template is the one a rollback writes, a ReplicaSet's without `pod-template-hash` and a ControllerRevision's `data.spec.template` without `$patch`, kept as raw JSON so that no field newer than Twigo's types is lost.
   The one the workload runs is found as its controller finds it: a Deployment's ReplicaSet whose template is its own but for that label, a StatefulSet's `status.updateRevision`, a DaemonSet's ControllerRevision whose template is its own, a null field counting as a missing one, as a ControllerRevision written before Kubernetes 1.34 holds `creationTimestamp: null`.
   A list the cluster refuses is the part's `problem`, and `revisions_get` reads the same history once with the UI's clients, for Roll Back… from a list's row.
-  `revisions_compare` reads two revisions once, each refused as `action.revision-gone` unless the workload controls it, and answers their templates as a rollback would write them, for the diff editor.
+  `revisions_compare` reads two revisions once, each refused as `action.revision-gone` unless the workload controls it, and answers their templates as a rollback would write them, a null field dropped as the equality above drops it, so that the diff editor shows no line that is no change.
   The Deployment's Overview names its new and old ReplicaSets and lists no revision, which History lists; an agent's `describe` lists them (6.6).
 - **Metrics** (metrics-server).
   - `metrics.k8s.io` cannot be watched, and its lists carry no `resourceVersion`, uid or ETag, so a poller of its own, `twigo_cache::metrics`, reads it beside the hub, as plain JSON through the UI's client with gzip asked for: the Table has no namespace, containers or time.

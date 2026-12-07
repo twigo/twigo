@@ -4,3 +4,4 @@ mod agent;
 mod drafts;
 mod panics;
 mod proxy;
+mod rollback;
