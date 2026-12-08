@@ -82,6 +82,7 @@ export {
   type StateKey,
 } from "./state/keys";
 export { StateStore } from "./state/store";
+export { Backups } from "./state/backups";
 export { viewKey } from "./spaces/store";
 export { SET_CONTEXT_ENVIRONMENT } from "./spaces/modeCommands";
 export { DISMISS_AGENT_DRAFT } from "./agents/ids";

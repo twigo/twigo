@@ -1,5 +1,9 @@
+import * as v from "valibot";
 import type { Backend, FileVersion, UserFile } from "@twigo/protocol";
 import { Changes } from "../changes";
+import { Backups } from "../state/backups";
+import { appKeys } from "../state/keys";
+import type { StateStore } from "../state/store";
 import { Watch } from "../watch";
 import { KEYBINDINGS_SCHEMA } from "./schemas";
 
@@ -11,11 +15,17 @@ interface Disk {
   readonly version: FileVersion | null;
 }
 
+const COPY = v.object({ base: v.nullable(v.string()), text: v.string() });
+
 /** The person's unsaved text, with the version of the file it was edited from. */
-interface Copy {
-  readonly text: string;
-  readonly base: FileVersion | null;
-}
+type Copy = v.InferOutput<typeof COPY>;
+
+/** The backup of a file's copy in the app's state, by the address of its editor. */
+const EDITS = appKeys<Copy | undefined>("edits/", {
+  version: 1,
+  schema: COPY,
+  fallback: undefined,
+});
 
 interface Held {
   disk: Disk | undefined;
@@ -28,8 +38,9 @@ interface Held {
  * The text of `settings.json` and `keybindings.json` as the app's editors
  * hold it (ARCHITECTURE 4.8): the file as it is on disk, which the core sends
  * as it follows it, and the person's unsaved text over it, if there is any.
- * A copy lives in memory, so closing the editor keeps it and a quit drops it.
- * A text that is the file again ends the copy, and so does a save.
+ * A copy lives in memory and, as a YAML editor's does, in a backup in the
+ * app's state, so closing the editor keeps it and so does a quit. A text that
+ * is the file again ends the copy, and so does a save.
  *
  * A file that changes while the person has no copy is taken at once. One that
  * changes under a copy is `changed`: the editor says so and offers Reload and
@@ -49,14 +60,24 @@ export class UserFiles {
     ]),
   );
   readonly #saving = new Set<UserFile>();
+  readonly #backups: Backups<Copy, "app">;
 
   constructor(
     private readonly backend: Backend,
+    state: StateStore,
     private readonly editors: {
       setDirty(uri: string, dirty: boolean): void;
     },
     private readonly addressOf: (file: UserFile) => string,
-  ) {}
+  ) {
+    this.#backups = new Backups(state, EDITS);
+    for (const [address, copy] of this.#backups.stored(null)) {
+      const file = USER_FILES.find((each) => addressOf(each) === address);
+      if (file === undefined) continue;
+      this.#of(file).copy = copy;
+      editors.setDirty(address, true);
+    }
+  }
 
   #of(file: UserFile): Held {
     const held = this.#held.get(file);
@@ -207,7 +228,9 @@ export class UserFiles {
   }
 
   #changed(file: UserFile): void {
-    this.editors.setDirty(this.addressOf(file), this.dirty(file));
+    const address = this.addressOf(file);
+    this.editors.setDirty(address, this.dirty(file));
+    this.#backups.changed(null, address, () => this.#of(file).copy);
     this.changes.emit();
   }
 }

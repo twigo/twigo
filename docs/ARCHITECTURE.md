@@ -1381,7 +1381,7 @@ A resolver maps a kind to an editor pane by priority, as VS Code's editor resolv
     A status write does not end it, as it moves the `resourceVersion` without changing the object; the object equal to the `result` of the preview that was applied does, so that an apply that changes nothing in the object holds nothing for good; typing or closing the editor does, and it is never written to the state.
     A Secret's text is not held at all: its values are masked to their sizes, so a value rotated to one of the same size would leave the object looking as it was, and the typed plaintext on show.
     An agent's draft's editor closes instead, as the apply ended its draft, unless the person typed while the plan ran: that text stays to be read, and nothing of it can be applied.
-  - Unsaved working copies survive a restart (backups per space, one key `edits/<URI>` of the space's state for each copy), each written a pause of 300 ms after its last change, so a save writes the one copy that changed, and a copy that ends takes its key away.
+  - Unsaved working copies survive a restart (backups per space, one key `edits/<URI>` of the space's state for each copy), each written a pause of 300 ms after its last change, so a save writes the one copy that changed, and a copy that ends takes its key away (`Backups` in `packages/workbench/src/state`, which the settings files' copies use too, 4.8).
     An agent's draft's copy is no backup's, since the core's draft does not outlive the app.
     A copy that does not read is left out and costs the space's other copies nothing.
     A space's backups are taken up when the space appears and before the first copy is made in it, so one that was hidden when the app started (its context missing from the catalog for a while) keeps them.
@@ -2066,7 +2066,7 @@ It stays until the person shows that editor, by the entry or by its tab, or for 
   - **The editors** are `twigo:///settings` and `twigo:///keybindings`, tabs of the editor area that Open Settings (JSON) (`workbench.action.openSettingsJson`) and Open Keyboard Shortcuts (JSON) (`workbench.action.openGlobalKeybindingsFile`) open in the active space; with no space open they say so, and offer to reveal the file.
     Each is Monaco's JSON language (4.6).
     `settings.json` is checked against the schema `settings_schema` returns, which Monaco shows as markers, hovers and completion of keys and values, and `keybindings.json` against the shape of a rule, with the public commands, each also as its removal (`-id`), completed in a `command` and the public context keys (5.1) in a `when`.
-    The text a person types is a copy that the webview keeps, with the version it was made from: closing the tab keeps it, a quit drops it, and a text that is the file's again ends it.
+    The text a person types is a copy that the webview keeps, with the version it was made from, none for a file that did not exist: closing the tab keeps it, and so does a quit, since it is backed up as a YAML copy is (4.3), in the app's state as the files belong to no space, one key `edits/<URI>` for each, and a text that is the file's again ends it.
     An unsaved copy marks the tab as a YAML editor's does, and Save (⌘S, only where the editor has the focus and the text is unsaved) sends it with that version.
     A file that changes on disk under a copy shows `Changed on disk` with Reload, which takes the file's text, and Keep mine, which keeps the copy and takes the file's version as its base, so that the next save is not refused; a file that changes under no copy replaces the text at once.
     A save's answer is the file's text only while the version the watch last brought is the one the save was made of, so a version written from outside meanwhile stays the file's whichever comes first, and text typed while the save was on its way is a copy of the version written, which such a version changes under.
@@ -2075,7 +2075,7 @@ It stays until the person shows that editor, by the entry or by its tab, or for 
     Not run in the app yet: the window's first paint and `setTheme` in a real window.
 - **State** is what the UI leaves behind and nobody edits by hand: layouts, recent items, command history, column choices ([research](research/state.md)).
   - It has two scopes, as VS Code's storage has: the app's, and each space's.
-    The app keeps the rail's spaces in order, the active space, part sizes, quick-access history, the columns chosen per kind, the colours chosen for contexts and the interface zoom (4.1).
+    The app keeps the rail's spaces in order, the active space, part sizes, quick-access history, the columns chosen per kind, the colours chosen for contexts, the interface zoom (4.1) and the backups of the settings files' unsaved texts.
     A space keeps its editors, which parts show and their containers, moved views, its namespace scope, the editors it opened recently and each view's own state.
     Until the person scopes it a space keeps no scope: it follows the namespace its first context names in the kubeconfig, else every namespace.
   - Part sizes are the app's, so switching spaces never moves the splits; VS Code keeps them per profile for the same reason.

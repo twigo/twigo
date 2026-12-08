@@ -135,7 +135,7 @@ export class Workbench {
       platform,
     );
     this.settings = new UserSettings(backend);
-    this.userFiles = new UserFiles(backend, this.editors, pageAddress);
+    this.userFiles = new UserFiles(backend, state, this.editors, pageAddress);
     this.catalog = new Catalog(
       backend,
       (failure) => {

@@ -1,8 +1,9 @@
 import { act } from "@testing-library/react";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
 import { IpcError } from "@twigo/protocol";
-import { expect, test } from "vitest";
-import { testWorkbench } from "../fake";
+import { afterEach, expect, test, vi } from "vitest";
+import { stored, testWorkbench } from "../fake";
+import { StateStore } from "../state/store";
 import { KEYBINDINGS_SCHEMA } from "./schemas";
 import { UserFiles } from "./service";
 
@@ -10,10 +11,21 @@ const A = "version-a";
 const B = "version-b";
 const C = "version-c";
 
-function setup(fake: FakeBackend = createFake()) {
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** The files of a window whose state is what `before`, the last window's backend, stored. */
+async function setup(
+  fake: FakeBackend = createFake(),
+  before: FakeBackend = fake,
+) {
+  fake.reply("state_load", () => stored(before));
+  const state = await StateStore.load(fake, () => undefined);
   const dirty: boolean[] = [];
   const files = new UserFiles(
     fake,
+    state,
     { setDirty: (_uri, now) => dirty.push(now) },
     (file) => `twigo:///${file}`,
   );
@@ -21,11 +33,14 @@ function setup(fake: FakeBackend = createFake()) {
     act(() => {
       fake.stream("user_file_watch").push({ file: "settings", text, version });
     });
-  return { fake, files, dirty, read };
+  return { fake, state, files, dirty, read };
 }
 
-async function followed(text: string | null = '{"a": 1}', version = A) {
-  const fake = createFake();
+function watching(
+  text: string | null,
+  version: string,
+  fake: FakeBackend = createFake(),
+) {
   fake.reply("user_file_watch", (_request, stream) => {
     stream.push({
       file: "settings",
@@ -34,7 +49,15 @@ async function followed(text: string | null = '{"a": 1}', version = A) {
     });
     return null;
   });
-  const made = setup(fake);
+  return fake;
+}
+
+async function followed(
+  text: string | null = '{"a": 1}',
+  version = A,
+  fake: FakeBackend = createFake(),
+) {
+  const made = await setup(watching(text, version, fake));
   await act(() => made.files.follow("settings"));
   return made;
 }
@@ -52,7 +75,7 @@ test("the text is the file's, which comes over the channel before the watch answ
 
 test("a file is read before its first text arrives as nothing, and followed once however often it is asked", async () => {
   const fake = createFake();
-  const { files } = setup(fake);
+  const { files } = await setup(fake);
   expect(files.loaded("settings")).toBe(false);
   fake.reply("user_file_watch", null);
   await act(() => files.follow("settings"));
@@ -251,12 +274,71 @@ test("a save that the core refuses leaves the copy, and a change that arrives af
   expect(files.changed("settings")).toBe(true);
 });
 
+async function backedUp(state: StateStore) {
+  await vi.advanceTimersByTimeAsync(300);
+  await state.settled();
+}
+
+/** What the window last sent for the backup: undefined for nothing, null for taking it away. */
+function backupOf(fake: FakeBackend): string | null | undefined {
+  const sent = fake
+    .requests("state_set")
+    .flat()
+    .filter(({ key }) => key === "edits/twigo:///settings");
+  return sent[sent.length - 1]?.value;
+}
+
+test("a copy is backed up a pause after its last change, and a quit keeps it: the next window holds it unsaved on the version it was made of until the file is its text again", async () => {
+  vi.useFakeTimers();
+  const { fake, state, files } = await followed('{"a": 1}');
+  files.edit("settings", '{"a": 5}');
+  await vi.advanceTimersByTimeAsync(299);
+  files.edit("settings", '{"a": 6}');
+  await vi.advanceTimersByTimeAsync(299);
+  expect(backupOf(fake)).toBeUndefined();
+  await backedUp(state);
+  expect(JSON.parse(backupOf(fake) ?? "null")).toEqual({
+    version: 1,
+    value: { base: A, text: '{"a": 6}' },
+  });
+
+  const restarted = await setup(watching('{"a": 2}', B), fake);
+  expect(restarted.files.dirty("settings")).toBe(true);
+  expect(restarted.dirty).toEqual([true]);
+  await act(() => restarted.files.follow("settings"));
+  expect(restarted.files.text("settings")).toBe('{"a": 6}');
+  expect(restarted.files.changed("settings")).toBe(true);
+
+  restarted.files.reload("settings");
+  await backedUp(restarted.state);
+  expect(backupOf(restarted.fake)).toBeNull();
+});
+
+test("a backed-up copy of no file stays one, and a copy the file's own text ends leaves no backup", async () => {
+  vi.useFakeTimers();
+  const { fake, state, files, read } = await followed(null);
+  files.edit("settings", "{}");
+  await backedUp(state);
+  expect(JSON.parse(backupOf(fake) ?? "null")).toMatchObject({
+    value: { base: null, text: "{}" },
+  });
+  const restarted = await setup(watching("{}", B), fake);
+  await act(() => restarted.files.follow("settings"));
+  expect(restarted.files.dirty("settings")).toBe(false);
+  await backedUp(restarted.state);
+  expect(backupOf(restarted.fake)).toBeNull();
+
+  read("{}", C);
+  await backedUp(state);
+  expect(backupOf(fake)).toBeNull();
+});
+
 test("a watch that fails is reported to the caller, and the next follow asks again", async () => {
   const fake = createFake();
   fake.reply("user_file_watch", () => {
     throw new IpcError("internal.request", "no watch");
   });
-  const { files } = setup(fake);
+  const { files } = await setup(fake);
   await expect(files.follow("settings")).rejects.toMatchObject({
     code: "internal.request",
   });
@@ -267,7 +349,7 @@ test("a watch that fails is reported to the caller, and the next follow asks aga
 
 test("the settings' schema is the core's, asked once and asked again after a failure, and the keybindings' is the rules' shape", async () => {
   const fake = createFake();
-  const { files } = setup(fake);
+  const { files } = await setup(fake);
   fake.reply("settings_schema", () => {
     throw new IpcError("internal.request", "no schema");
   });

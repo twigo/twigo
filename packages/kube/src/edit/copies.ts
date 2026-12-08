@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import type { OpenedEdit } from "@twigo/protocol";
 import {
+  Backups,
   Changes,
   spaceKeys,
   type EditorBuffers,
@@ -61,8 +62,6 @@ const EDITS = spaceKeys<v.InferOutput<typeof COPY> | undefined>("edits/", {
   fallback: undefined,
 });
 
-const PERSIST_AFTER_MS = 300;
-
 function differs(
   live: string,
   since: string,
@@ -111,7 +110,7 @@ export function mayHoldSecret(uri: string, text: string): boolean {
 export class WorkingCopies {
   readonly changes = new Changes();
   readonly #copies = new Map<string, WorkingCopy>();
-  readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #backups: Backups<v.InferOutput<typeof COPY>, "space">;
   readonly #held = new Map<
     string,
     {
@@ -128,7 +127,7 @@ export class WorkingCopies {
   >();
 
   constructor(
-    private readonly state: StateStore,
+    state: StateStore,
     private readonly editors: {
       setDirty(uri: string, dirty: boolean): void;
     },
@@ -138,6 +137,7 @@ export class WorkingCopies {
       readonly changes: Changes;
     },
   ) {
+    this.#backups = new Backups(state, EDITS);
     const load = () => {
       for (const { id } of spaces.list) this.#load(id);
     };
@@ -368,17 +368,9 @@ export class WorkingCopies {
     this.changes.emit();
   }
 
-  /** A pause after the last change of a copy, as typing makes one per key. */
   #persist(space: string, uri: string): void {
     if (parseDraftUri(uri)) return;
-    clearTimeout(this.#timers.get(uri));
-    this.#timers.set(
-      uri,
-      setTimeout(() => {
-        this.#timers.delete(uri);
-        this.#store(space, uri);
-      }, PERSIST_AFTER_MS),
-    );
+    this.#backups.changed(space, uri, () => this.#backup(uri));
   }
 
   /**
@@ -390,10 +382,7 @@ export class WorkingCopies {
   #load(space: string): void {
     if (this.#loaded.has(space)) return;
     this.#loaded.add(space);
-    const stored = this.state.suffixes(space, EDITS).flatMap((uri) => {
-      const copy = this.state.get(space, EDITS.of(uri));
-      return copy ? [[uri, copy] as const] : [];
-    });
+    const stored = this.#backups.stored(space);
     for (const [uri, { base, lock, locked, target, text }] of stored) {
       if (this.#copies.has(uri)) continue;
       this.#copies.set(uri, { space, base, lock, locked, target, text });
@@ -409,20 +398,17 @@ export class WorkingCopies {
     if (stored.length > 0) this.changes.emit();
   }
 
-  #store(space: string, uri: string): void {
+  /** What a copy's backup holds; none for a copy that ended or may hold a Secret. */
+  #backup(uri: string): v.InferOutput<typeof COPY> | undefined {
     const copy = this.#copies.get(uri);
-    const key = EDITS.of(uri);
-    if (!copy || mayHoldSecret(uri, copy.text)) {
-      this.state.remove(space, key);
-      return;
-    }
+    if (!copy || mayHoldSecret(uri, copy.text)) return undefined;
     const { base, lock, locked, target, text } = copy;
-    this.state.set(space, key, {
+    return {
       ...(base !== undefined && { base }),
       ...(lock !== undefined && { lock }),
       ...(locked !== undefined && { locked }),
       ...(target !== undefined && { target }),
       text,
-    });
+    };
   }
 }
