@@ -10,6 +10,7 @@ After each of them a list of the cluster's objects and of the kubeconfig copy's 
 Apply, Shells, Forwards, A keyboard layout and More lists than the watch budget were not run again, nor was any case a recipe marks as not run; the section [Files the host reads at its start](#files-the-host-reads-at-its-start) was run on the same day on this head.
 An agent's proposed change was first run on 2026-12-06 on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless in both themes, each step's words compared with the page's.
 Rollbacks was first run on 2026-12-07 on kind 1.37.0, with the page in Chromium, all but the pruned history and the admin's policy file.
+The settings recipes, from [A settings file that does not parse](#a-settings-file-that-does-not-parse) to [The two settings editors](#the-two-settings-editors), were run again on 2026-12-08 at `beb8493c` on kind 1.37.0, with the page in Chromium 159.0.8154.6 headless, each step's words compared with the page's.
 [The last section](#states-no-recipe-reaches) lists the states no recipe reaches.
 
 ## The base
@@ -768,7 +769,7 @@ printf '{\n  "list.flash": false\n  "terminal.usePolicyProxy": false\n}\n' > $se
 
 The comma after `false` is missing.
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-unreadable pnpm --filter @twigo/desktop browser`.
-The page opens with a notification: `settings.json does not parse at line 2, column 22: until it can be read, Twigo keeps the settings it last read, or its defaults, and every new terminal goes through the policy proxy.`, `settings.unreadable`, `Reveal Log File` and `Report…`; it quotes no word of the file.
+The page opens with a notification: `settings.json does not parse at line 2, column 22: until it can be read, Twigo keeps the settings it last read, or its defaults, and every new terminal goes through the policy proxy.`, `settings.unreadable`, `Open Settings (JSON)`, `Reveal Log File` and `Report…`; it quotes no word of the file.
 Open the space of `$base` and set its type to Development in the chip's popover, which makes it read-write, then open a terminal (``⌃⇧` ``): the chip says `Proxy · read-write`, its tooltip says `Twigo could not read terminal.usePolicyProxy in your settings for kind-twigo-review (the file, the setting's value or a section that may set it), so this terminal goes through the proxy.`, and `echo $KUBECONFIG` prints `<the run's directory>/data/proxy/process-<n>.kubeconfig`, the policy proxy's.
 Press `Open Settings (JSON)` in the notification: a `settings.json` tab opens with one red squiggle under `"terminal.usePolicyProxy"` on line 3, and hovering it says `Expected comma`.
 Put the comma in `<the run's directory>/data/settings.json`: the notification goes, the squiggle goes, the open tab shows the file's new text, and a new terminal of `$base` says `Your credentials`, while the one open stays as it started.
@@ -783,9 +784,9 @@ printf '{\n  "forwards.onStart": "paused",\n  "terminal.usePolicyProxy": true\n}
 ```
 
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/settings-invalid pnpm --filter @twigo/desktop browser`.
-The page opens with a notification: `settings.json has a value that does not fit its key at line 2, column 23, which Twigo leaves out.`, `settings.invalid`, `Reveal Log File` and `Report…`.
+The page opens with a notification: `settings.json has a value that does not fit its key at line 2, column 23, which Twigo leaves out.`, `settings.invalid`, `Open Settings (JSON)`, `Reveal Log File` and `Report…`.
 `forwards.onStart` stays at its default, `restore`, and `terminal.usePolicyProxy` is read: set the type of `$base` to Development and open a terminal, whose chip says `Proxy · read-write` and whose tooltip says `terminal.usePolicyProxy in your settings sends kind-twigo-review through the proxy.`
-Press `Open Settings (JSON)` in the notification: the `settings.json` tab has one yellow squiggle under `"paused"`, and hovering it says `Value is not accepted. Valid values: "restore", "stopped", "none".` with the key's description below.
+Press `Open Settings (JSON)` in the notification: the `settings.json` tab has one yellow squiggle under `"paused"`, and hovering it says `Value is not accepted. Valid values: "restore", "stopped", "none".` with the words of `restore` below, `They come back as they were: running ones start again.`, not the key's.
 Undo: `rm -r $seed`.
 
 ### A keybindings file with rules Twigo leaves out
@@ -804,7 +805,7 @@ JSON
 ```
 
 Start the command as `TWIGO_DEVHOST_SEED=$TWIGO_BENCH_DIR/seeds/keybindings-invalid pnpm --filter @twigo/desktop browser`.
-The page opens with a notification: `keybindings.json has 3 problems, and Twigo leaves out the rules they name: the others apply.`, `keybindings.invalid`, `Open Keyboard Shortcuts (JSON)`, `Reveal Log File` and `Report…`.
+The page opens with a notification: `keybindings.json has 1 rule that Twigo leaves out, and 2 that name a command or a context key Twigo does not have, or a key the keyboard layout cannot type, which it keeps to apply once what they name is there: the others apply.`, `keybindings.invalid`, `Open Keyboard Shortcuts (JSON)`, `Reveal Log File` and `Report…`.
 `⌘⌥J` zooms the page in (its CSS `zoom` goes from 1 to 1.1), which the fourth rule binds.
 Press `Open Keyboard Shortcuts (JSON)`: a `keybindings.json` tab opens with three squiggles, and none under the fourth rule.
 Hovering them, from the top, says `Twigo has no command by this name.` under `"no.such.command"`, `The when expression reads a context key Twigo does not have.` under `"no.such.key"`, and `The key is not a character, a key name or a physical key such as [Backquote].` under `"mod+++"`, each with the field's description below.
@@ -826,10 +827,12 @@ The page opens dark, with no notification.
 Run `Open Settings (JSON)` and `Open Keyboard Shortcuts (JSON)` from the command palette (`⌘⇧P`): each opens a tab named for its file, with a line above the text that says when Twigo reads the file and `Reveal File` at its right; `Save` (`⌘S`) and `Discard Changes` join it once the text is not the file's.
 In `settings.json` put the caret on a new line inside the braces and type `"`: the completion lists `forwards.onStart` and `terminal.usePolicyProxy`, the keys the file does not set yet.
 After `"list.flash": ` press `⌃Space`: it lists `false` and `true`.
-In `keybindings.json` type `, "when": "edit` after the `command` and press `⌃Space`: the completion lists the public context keys that start so (`edit.answered`, `edit.applicable`, `edit.based`, …).
+In `keybindings.json` type `, "when": "edit` after the `command` and press `⌃Space`: the completion lists the public context keys that start so (`edit.answered`, `edit.applicable`, `edit.based`, …); in a `command` it lists the public commands, each also as its removal (`"-workbench.action.zoomIn"`, …).
+Type `[{"command": "x"}]` over the whole text: a squiggle says `Missing property "key".` while the text is unsaved, as the core's reader would leave the rule out; `[{"key": "mod+k", "comand": "x"}]` gets two, `Missing property "command".` and `Property comand is not allowed.`, `[{}]` gets `Missing property "command".` and `[1]` `Incorrect type. Expected "object".`
 Change `"dark"` to `"light"` in `settings.json` and press `⌘S`: the page turns light (`html` loses its `dark` class) and the file on disk holds the text as typed, comment and all; `"system"` follows the browser's colour scheme (`dark` under a dark one, not under a light one) and `"dark"` turns it dark again.
-Type into `keybindings.json`, close the tab (`Close Editor`) and open it again: the text is there.
+Type into `keybindings.json`, close the tab (`Close Editor`) and open it again: the text is there, and after a reload of the page too, with `Save` and `Discard Changes` in the line above it.
 Write the file from outside (`printf … > <the run's directory>/data/keybindings.json`) while the tab has unsaved text: the tab shows `Changed on disk` with `Reload`, which takes the file's text, and `Keep mine`, which keeps the typed text so that `⌘S` is accepted and the file holds it; with no unsaved text the tab takes the file's text at once.
+Add `{ "key": "mod+alt+s", "command": "workbench.userFile.save" }` to the file from outside and type into `settings.json`: its `Save` shows `⌥⌘S`, which saves nothing while the focus is outside the tab, as on the Explorer's tab, and saves the file once it is in the editor.
 Undo: `rm -r $seed`.
 
 ## More lists than the watch budget
