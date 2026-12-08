@@ -1,4 +1,4 @@
-import { MAX_TERMS, WhenTooLarge } from "../contextkey/form";
+import { WhenTooLarge } from "../contextkey/form";
 import {
   parseWhenKeys,
   WhenSyntaxError,
@@ -131,7 +131,8 @@ function readWhen(source: string, place: unknown): Parsed | KeybindingProblem {
       return {
         place,
         code: "keybindings.when-invalid",
-        message: `The when expression is too large: its form takes more than ${String(MAX_TERMS)} terms.`,
+        message:
+          "The when expression is too large: building its form takes more work than Twigo allows.",
       };
     }
     if (!(error instanceof WhenSyntaxError)) throw error;

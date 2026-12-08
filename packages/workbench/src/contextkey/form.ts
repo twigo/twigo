@@ -13,13 +13,15 @@ import type { When } from "./when";
 const TRUE: When = { op: "true" };
 const FALSE: When = { op: "false" };
 
-/** The terms one parse may make before its `when` is too large. */
+/** The work one parse may do, counted in the terms it makes, before its `when` is too large. */
 export const MAX_TERMS = 10000;
 
-/** A `when` whose form would take more than {@link MAX_TERMS} terms to build. */
+/** A `when` whose form takes more work to build than {@link MAX_TERMS} terms, though it may end as few. */
 export class WhenTooLarge extends Error {
   constructor() {
-    super(`the when's form takes more than ${String(MAX_TERMS)} terms`);
+    super(
+      `building the when's form takes more work than ${String(MAX_TERMS)} terms`,
+    );
     this.name = "WhenTooLarge";
   }
 }

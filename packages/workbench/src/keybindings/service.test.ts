@@ -562,6 +562,19 @@ test("a rule whose when is too large is a problem of its own, and a built-in one
   ).toThrow("when-invalid");
 });
 
+test("a when that ends as one term but takes more work than the bound to build is too large, and its problem names the work", () => {
+  const { keybindings } = setup();
+  const pairs = Array.from(
+    { length: 8 },
+    (_, at) => `k${String(at)}a && k${String(at)}b`,
+  ).join(" || ");
+  const source = keybindings.register("user", [
+    { key: "mod+j", command: "logs", when: `false && !(${pairs})`, place: "w" },
+  ]);
+  const [problem] = keybindings.problems(source);
+  expect(problem?.message).toContain("building its form takes more work");
+});
+
 test("a built-in rule that cannot be taken throws where the registry is strict, and a person's is only reported", () => {
   const commands = new Commands(vi.fn());
   const keys = new ContextKeys(new ContextKeyRegistry(true));
