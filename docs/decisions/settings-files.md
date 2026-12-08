@@ -21,7 +21,7 @@ One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which s
   What `jsonc-parser` takes past JSONC with no option against it, the reader refuses itself, as JSON and Monaco do: whitespace other than JSON's between tokens, and a raw control character in a string.
   A leading UTF-8 byte order mark is dropped before the text is read, as Monaco's model drops it ([`acceptChunk`](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBufferBuilder.ts#L103-L108)), so the places stay the model's.
 - **One watch.**
-  The settings watch is `twigo-kube`'s watch of the files a person or a tool writes, which the kubeconfig's watch and a terminal's share: it follows a symbolic link to a dotfiles directory to its end, the file's own or a directory's above it, again at each change, sees a save by rename, a delete and a re-create, and takes a read that parses to no value, as a text that is empty, cut after a leading comment or cut anywhere else, and a file that is not there, only once it reads the same twice.
+  The settings watch is `twigo-kube`'s watch of the files a person or a tool writes, which the kubeconfig's watch and a terminal's share: it follows a symbolic link to a dotfiles directory to its end, the file's own or a directory's above it, again at each change and within about 2 s of a link pointed elsewhere, sees a save by rename, a delete and a re-create, and takes a read that parses to no value, as a text that is empty, cut after a leading comment or cut anywhere else, and a file that is not there, only once it reads the same twice.
   So an editor that truncates the file and then writes it, and a writer that deletes it and writes it again, as a backup by rename, `stow -R` or a checkout does, are waited out, and the write is taken once it is done.
   It is a duty thread under the supervisor, `settings watch`.
 - **Key by key.**
@@ -60,6 +60,7 @@ One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which s
 - A key renamed in Rust fails the test that pins the keys, and a renamed key after the first release needs a deprecation that still reads the old name.
 - A section with a glob that does not parse sets nothing, and closes the proxy everywhere if it would have turned it on.
 - A change of the settings changes no running terminal; a space's forwards read `forwards.onStart` once, at a start.
+- A link on the way to a file is walked again every 2 s, not watched, so a link pointed elsewhere takes up to 2 s to follow: on macOS watching the link's directory would bring every file event below it into the watch, the whole home directory for a linked `~/.kube`, and the walk costs a few `lstat` calls per link (ARCHITECTURE 5.5).
 
 ## Where it is implemented
 

@@ -2,20 +2,23 @@
 //! the kubeconfigs and their terminals' copies, and Twigo's settings files.
 //!
 //! Writers replace such a file by a rename, write it in place, delete it and
-//! make it again, so a watch follows the files' directories rather than the
-//! files: the directory of each symbolic link on the way to a file, which
-//! pointing the link elsewhere changes, and the directory the way ends in,
-//! where writes through the links land, or the closest one that exists,
-//! where a write makes the file and a directory made later is seen.
+//! make it again, so a watch follows the directory each file's way ends in
+//! rather than the file: where writes through the symbolic links on the way
+//! land, or the closest directory that exists, where a write makes the file
+//! and a directory made later is seen. It walks the ways again every 2 s
+//! while one passes a link, so a link pointed elsewhere is followed, rather
+//! than watch a link's directory: on macOS that would bring every file event
+//! below it into the watch, as notify's FSEvents stream gets a directory's
+//! whole tree and drops what is not watched only in its callback.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use atomic_write_file::AtomicWriteFile;
 use notify_debouncer_full::notify::{ErrorKind, RecommendedWatcher, RecursiveMode};
@@ -31,6 +34,13 @@ pub use notify_debouncer_full::notify::Error;
 const DEBOUNCE: Duration = Duration::from_millis(250);
 /// How long a torn read waits for the next event before it reads again.
 const RETRY: Duration = Duration::from_millis(200);
+/// How often a watch walks the ways to its files again while one passes a
+/// symbolic link.
+const RECHECK: Duration = Duration::from_secs(2);
+
+/// Why a file whose way ends in the root directory goes unseen: on macOS a
+/// stream for it would get every file event on the disk.
+const ROOT: &str = "Twigo does not watch the root directory";
 
 /// The most links one path may pass, Linux's `MAXSYMLINKS`: more is a loop.
 const LINKS: usize = 40;
@@ -58,8 +68,9 @@ pub enum Read {
 pub struct Reading<'a> {
     /// The read as the watch starts; every later one follows a change.
     pub first: bool,
-    /// The files that need a directory the OS would not watch, each with
-    /// why, in words that name no path.
+    /// The files whose way ends in a directory the watch cannot watch, one
+    /// the OS would not watch or the root directory, each with why, in words
+    /// that name no path.
     pub unseen: &'a [(PathBuf, String)],
 }
 
@@ -91,6 +102,8 @@ struct Watched {
     dirs: HashSet<PathBuf>,
     /// The entries of the watched directories that lead to a file.
     targets: HashSet<PathBuf>,
+    /// The ways to the files as last followed.
+    ways: Vec<Way>,
 }
 
 impl Watch {
@@ -118,8 +131,10 @@ impl Watch {
             )?,
             dirs: HashSet::new(),
             targets: HashSet::new(),
+            ways: Vec::new(),
         };
         let unseen = watched.follow(&files);
+        let (mut linked, mut walked) = (watched.linked(), Instant::now());
         let shared = Arc::new(Mutex::new(watched));
         let weak = Arc::downgrade(&shared);
         let mut last = read(Reading {
@@ -140,27 +155,41 @@ impl Watch {
                 let followed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     while last != Read::Ended {
                         let torn = last == Read::Torn;
-                        let result = if torn {
-                            match received.recv_timeout(RETRY) {
+                        let wait = if torn {
+                            Some(RETRY)
+                        } else if linked {
+                            Some(RECHECK.saturating_sub(walked.elapsed()))
+                        } else {
+                            None
+                        };
+                        let result = match wait {
+                            Some(wait) => match received.recv_timeout(wait) {
                                 Ok(result) => Some(result),
                                 Err(RecvTimeoutError::Timeout) => None,
                                 Err(RecvTimeoutError::Disconnected) => return,
-                            }
-                        } else {
-                            match received.recv() {
+                            },
+                            None => match received.recv() {
                                 Ok(result) => Some(result),
                                 Err(_) => return,
-                            }
+                            },
                         };
                         let Some(shared) = weak.upgrade() else { return };
                         let unseen = {
                             let mut watched = lock(&shared);
-                            if !torn && result.is_some_and(|result| !watched.relevant(&result)) {
-                                continue;
+                            if !torn && !result.is_some_and(|result| watched.relevant(&result)) {
+                                if !linked || walked.elapsed() < RECHECK {
+                                    continue;
+                                }
+                                walked = Instant::now();
+                                if !watched.moved(&files) {
+                                    continue;
+                                }
                             }
                             // Before the read, so that a file written meanwhile
                             // in a directory that has just appeared is seen.
-                            watched.follow(&files)
+                            let unseen = watched.follow(&files);
+                            (linked, walked) = (watched.linked(), Instant::now());
+                            unseen
                         };
                         drop(shared);
                         scope.check(name);
@@ -195,20 +224,23 @@ impl Watched {
         }
     }
 
+    /// Whether a way to a file passes a symbolic link, which only a walk sees
+    /// pointed elsewhere.
+    fn linked(&self) -> bool {
+        self.ways.iter().any(|way| way.linked)
+    }
+
+    /// Whether the ways to `files` are no longer those last followed.
+    fn moved(&self, files: &[PathBuf]) -> bool {
+        files.iter().map(|file| way(file)).collect::<Vec<_>>() != self.ways
+    }
+
     /// Watches the directories `files` need now, afresh: a directory
     /// deleted and created again is another directory to the OS, and
     /// inotify drops the watch of a deleted one by itself. Says which files
-    /// go unseen for a directory the OS would not watch, and why.
+    /// go unseen for a directory it would not watch, and why.
     fn follow(&mut self, files: &[PathBuf]) -> Vec<(PathBuf, String)> {
-        let files: Vec<_> = files.iter().map(|file| (file, watched(file))).collect();
-        let dirs: HashSet<_> = files
-            .iter()
-            .flat_map(|(_, found)| found.iter().map(|(dir, _)| dir.clone()))
-            .collect();
-        let targets = files
-            .iter()
-            .flat_map(|(_, found)| found.iter().map(|(_, target)| target.clone()))
-            .collect();
+        let ways: Vec<_> = files.iter().map(|file| way(file)).collect();
         for dir in self.dirs.drain() {
             match self.debouncer.unwatch(&dir) {
                 Err(error) if !matches!(error.kind, ErrorKind::WatchNotFound) => {
@@ -218,35 +250,49 @@ impl Watched {
             }
         }
         let mut failed = HashMap::new();
-        for dir in dirs {
-            match self.debouncer.watch(&dir, RecursiveMode::NonRecursive) {
+        for (dir, _) in ways.iter().filter_map(|way| way.end.as_ref()) {
+            if self.dirs.contains(dir) || failed.contains_key(dir) {
+                continue;
+            }
+            match self.watch(dir) {
                 Ok(()) => {
-                    self.dirs.insert(dir);
+                    self.dirs.insert(dir.clone());
                 }
-                Err(error) => {
-                    tracing::warn!(path = %dir.display(), %error, "could not watch a directory");
-                    failed.insert(dir, error.set_paths(Vec::new()).to_string());
+                Err(why) => {
+                    failed.insert(dir.clone(), why);
                 }
             }
         }
-        self.targets = targets;
-        unseen(&files, &failed)
+        self.targets = ways
+            .iter()
+            .filter_map(|way| way.end.as_ref())
+            .map(|(_, entry)| entry.clone())
+            .collect();
+        let unseen = files
+            .iter()
+            .zip(&ways)
+            .filter_map(|(file, way)| {
+                let (dir, _) = way.end.as_ref()?;
+                Some((file.clone(), failed.get(dir)?.clone()))
+            })
+            .collect();
+        self.ways = ways;
+        unseen
     }
-}
 
-/// The files that need a directory that could not be watched, each with why:
-/// a notify error's words name its paths, which a message never does.
-fn unseen(
-    files: &[(&PathBuf, Vec<(PathBuf, PathBuf)>)],
-    failed: &HashMap<PathBuf, String>,
-) -> Vec<(PathBuf, String)> {
-    files
-        .iter()
-        .filter_map(|(file, found)| {
-            let why = found.iter().find_map(|(dir, _)| failed.get(dir))?;
-            Some(((*file).clone(), why.clone()))
-        })
-        .collect()
+    /// Watches `dir`, never the root directory, or says why not, in words
+    /// that name no path: a notify error's name its paths.
+    fn watch(&mut self, dir: &Path) -> Result<(), String> {
+        if dir.parent().is_none() {
+            return Err(ROOT.to_owned());
+        }
+        self.debouncer
+            .watch(dir, RecursiveMode::NonRecursive)
+            .map_err(|error| {
+                tracing::warn!(path = %dir.display(), %error, "could not watch a directory");
+                error.set_paths(Vec::new()).to_string()
+            })
+    }
 }
 
 /// Whether the events change a file or a watched directory, or say that
@@ -263,53 +309,56 @@ fn touches(events: &[DebouncedEvent], targets: &HashSet<PathBuf>, dirs: &HashSet
     })
 }
 
-/// The directories to watch for `file`, canonical as the OS reports event
-/// paths, each with its entry on the way to `file`: the directory of each
-/// symbolic link on the way, and the directory the way ends in, the file's
-/// or the closest one that exists. A link in the root directory is the
-/// system's, as macOS's `/var` is, and is left out: notify's FSEvents stream
-/// for `/` would get every file event below it and filter them only then.
-fn watched(file: &Path) -> Vec<(PathBuf, PathBuf)> {
-    let mut found = Vec::new();
-    let mut add = |dir: PathBuf, name: &OsStr| {
-        let dir = dir.canonicalize().unwrap_or(dir);
-        let entry = dir.join(name);
-        if !found.contains(&(dir.clone(), entry.clone())) {
-            found.push((dir, entry));
-        }
+/// The way to a file once its symbolic links are followed.
+#[derive(Debug, PartialEq)]
+struct Way {
+    /// The directory it ends in, canonical as the OS reports event paths,
+    /// with its entry on the way: the file's directory and the file, or the
+    /// closest directory that exists and the first entry that does not; none
+    /// for a loop of links.
+    end: Option<(PathBuf, PathBuf)>,
+    linked: bool,
+}
+
+fn way(file: &Path) -> Way {
+    let mut way = Way {
+        end: None,
+        linked: false,
     };
     let Ok(mut path) = std::path::absolute(file) else {
-        return found;
+        return way;
     };
     for _ in 0..=LINKS {
         match step(&path) {
-            Some(Step::Link { dir, name, next }) => {
-                if dir.parent().is_some() {
-                    add(dir, &name);
-                }
+            Some(Step::Link(next)) => {
+                way.linked = true;
                 path = next;
             }
-            Some(Step::End { dir, name }) => {
-                add(dir, &name);
+            Some(Step::End { dir, name, linked }) => {
+                let dir = dir.canonicalize().unwrap_or(dir);
+                let entry = dir.join(name);
+                way.end = Some((dir, entry));
+                way.linked |= linked;
                 break;
             }
             None => break,
         }
     }
-    found
+    way
 }
 
 /// Where the way to a path first meets a symbolic link, or where it ends.
 enum Step {
-    /// `name` in `dir` is a link, and the way goes on at `next`.
-    Link {
+    /// The way goes on at this path, past a link.
+    Link(PathBuf),
+    /// `name` in `dir` is the path's last part, or the first that does not
+    /// exist, or a link that could not be read, as one replaced since it was
+    /// seen is, which the next walk sees.
+    End {
         dir: PathBuf,
         name: OsString,
-        next: PathBuf,
+        linked: bool,
     },
-    /// `name` in `dir` is the path's last part, or the first that does not
-    /// exist.
-    End { dir: PathBuf, name: OsString },
 }
 
 /// The first step of the way to an absolute `path`: its first link, or its
@@ -334,11 +383,23 @@ fn step(path: &Path) -> Option<Step> {
         let last = rest.as_path().as_os_str().is_empty();
         match fs::symlink_metadata(&entry) {
             Ok(found) if found.is_symlink() => {
-                let next = dir.join(fs::read_link(&entry).ok()?).join(rest.as_path());
-                return Some(Step::Link { dir, name, next });
+                let Ok(to) = fs::read_link(&entry) else {
+                    return Some(Step::End {
+                        dir,
+                        name,
+                        linked: true,
+                    });
+                };
+                return Some(Step::Link(dir.join(to).join(rest.as_path())));
             }
             Ok(_) if !last => dir = entry,
-            _ => return Some(Step::End { dir, name }),
+            _ => {
+                return Some(Step::End {
+                    dir,
+                    name,
+                    linked: false,
+                });
+            }
         }
     }
     None

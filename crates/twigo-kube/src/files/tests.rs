@@ -45,42 +45,6 @@ fn read_until(reads: &Receiver<Option<String>>, text: Option<&str>) {
 }
 
 #[test]
-fn a_file_goes_unseen_when_any_directory_it_needs_cannot_be_watched() {
-    let (plain, linked, fine) = (
-        PathBuf::from("/home/.kube/config"),
-        PathBuf::from("/home/.kube/linked"),
-        PathBuf::from("/etc/kube/config"),
-    );
-    let needs = |dirs: &[&str]| -> Vec<(PathBuf, PathBuf)> {
-        dirs.iter()
-            .map(|dir| (PathBuf::from(dir), PathBuf::from(dir).join("entry")))
-            .collect()
-    };
-    let files = [
-        (&plain, needs(&["/home/.kube"])),
-        (&linked, needs(&["/home/.kube", "/data/real"])),
-        (&fine, needs(&["/etc/kube"])),
-    ];
-    let failed = HashMap::from([
-        (PathBuf::from("/home/.kube"), "no space".to_owned()),
-        (PathBuf::from("/other"), "unused".to_owned()),
-    ]);
-    assert_eq!(
-        unseen(&files, &failed),
-        [
-            (plain.clone(), "no space".to_owned()),
-            (linked.clone(), "no space".to_owned()),
-        ]
-    );
-    let target = HashMap::from([(PathBuf::from("/data/real"), "denied".to_owned())]);
-    assert_eq!(
-        unseen(&files, &target),
-        [(linked.clone(), "denied".to_owned())]
-    );
-    assert!(unseen(&files, &HashMap::new()).is_empty());
-}
-
-#[test]
 fn only_changes_of_a_file_or_a_watched_directory_count() {
     let targets = HashSet::from([PathBuf::from("/home/.kube/config")]);
     let dirs = HashSet::from([PathBuf::from("/home/.kube")]);
@@ -266,31 +230,67 @@ fn a_link_to_a_dotfiles_directory_is_followed_to_its_end() {
 
 #[cfg(unix)]
 #[test]
-fn the_watch_takes_the_directory_of_each_link_on_the_way_and_the_one_the_way_ends_in() {
+fn a_way_ends_past_its_links_relative_ones_with_dot_dot_among_them_and_says_it_passes_one() {
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::create_dir_all(root.join("real/twigo")).unwrap();
-    symlink("real", root.join("dotfiles")).unwrap();
-    symlink("dotfiles/twigo", root.join("io.twigo.ide")).unwrap();
-    let entries = |found: Vec<(PathBuf, PathBuf)>| -> Vec<PathBuf> {
-        assert!(found.iter().all(|(dir, entry)| entry.parent() == Some(dir)));
-        found.into_iter().map(|(_, entry)| entry).collect()
+    fs::create_dir_all(root.join("home/.config")).unwrap();
+    symlink("../real", root.join("home/dotfiles")).unwrap();
+    symlink("../dotfiles/twigo", root.join("home/.config/io.twigo.ide")).unwrap();
+    symlink("loop-b", root.join("loop-a")).unwrap();
+    symlink("loop-a", root.join("loop-b")).unwrap();
+    let walk = |file: &str| way(&root.join(file));
+    let ends = |entry: &str, linked| Way {
+        end: Some((root.join("real/twigo"), root.join(entry))),
+        linked,
     };
 
-    let file = dir.path().join("io.twigo.ide/settings.json");
     assert_eq!(
-        entries(watched(&file)),
-        [
-            root.join("io.twigo.ide"),
-            root.join("dotfiles"),
-            root.join("real/twigo/settings.json"),
-        ]
+        walk("home/.config/io.twigo.ide/settings.json"),
+        ends("real/twigo/settings.json", true)
     );
-    let made_later = dir.path().join("io.twigo.ide/later/settings.json");
     assert_eq!(
-        entries(watched(&made_later))[2],
-        root.join("real/twigo/later")
+        walk("home/.config/io.twigo.ide/later/settings.json"),
+        ends("real/twigo/later", true),
+        "a directory made later"
+    );
+    assert_eq!(
+        walk("real/twigo/settings.json"),
+        ends("real/twigo/settings.json", false)
+    );
+    assert_eq!(
+        walk("loop-a/settings.json"),
+        Way {
+            end: None,
+            linked: true,
+        }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_root_directory_is_never_watched() {
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("/", dir.path().join("to-root")).unwrap();
+    let files = vec![
+        dir.path().join("to-root/settings.json"),
+        PathBuf::from(format!(
+            "/twigo-no-such-{}/settings.json",
+            std::process::id()
+        )),
+    ];
+    for file in &files {
+        assert_eq!(way(file).end.unwrap().0, Path::new("/"), "{file:?}");
+    }
+    let (_watch, unseen) =
+        Watch::start("test watch", files.clone(), |_| Read::Taken, || {}).unwrap();
+    assert_eq!(
+        unseen,
+        files
+            .into_iter()
+            .map(|file| (file, ROOT.to_owned()))
+            .collect::<Vec<_>>()
     );
 }
 
