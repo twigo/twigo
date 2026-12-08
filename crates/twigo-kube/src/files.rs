@@ -32,8 +32,13 @@ pub use notify_debouncer_full::notify::Error;
 /// Long enough to take a writer's temporary file, rename and chmod as one
 /// change.
 const DEBOUNCE: Duration = Duration::from_millis(250);
-/// How long a torn read waits for the next event before it reads again.
+/// How long a torn text waits for the next change before it reads again.
 const RETRY: Duration = Duration::from_millis(200);
+/// How long a file must stay missing before a read takes it as missing, so
+/// that a writer that deletes it and writes it again within that time, as
+/// `stow -D` and then `stow` or a sync client's delete and download may,
+/// loosens nothing.
+const MISSING: Duration = Duration::from_secs(2);
 /// How often a watch walks the ways to its files again while one passes a
 /// symbolic link.
 const RECHECK: Duration = Duration::from_secs(2);
@@ -57,8 +62,8 @@ pub struct Watch {
 pub enum Read {
     Taken,
     /// Not whole yet, as a write in place caught halfway is: it reads again
-    /// at the next event, or 200 ms later.
-    Torn,
+    /// at the next change of its files, or once this has passed.
+    Torn(Duration),
     /// The follower wants no more reads: the watch's thread ends, and the
     /// watch keeps its directories until it is dropped.
     Ended,
@@ -76,15 +81,16 @@ pub struct Reading<'a> {
 
 /// Tells a write caught halfway from a file left as it is: a read that is
 /// not whole is torn the first time it is read, and taken once it reads the
-/// same again, as a writer that is done leaves it, and again at once while
-/// it reads the same.
+/// same again, as a writer that is done leaves it, or, where it found no
+/// file, once that has stayed missing for 2 s; then again at once while it
+/// reads the same.
 #[derive(Debug, Default)]
 pub struct Settling {
     /// The read last taken, which a read that finds the same takes at once;
     /// none once a whole read is taken.
     taken: Option<Found>,
-    /// The last read, where it was torn.
-    torn: Option<Found>,
+    /// The last read, where it was torn, and when it was first read.
+    torn: Option<(Found, Instant)>,
 }
 
 /// What a read found: a text, or no file.
@@ -107,13 +113,29 @@ impl Settling {
             *self = Self::default();
             return Read::Taken;
         }
-        let same = |found: &Option<Found>| found.as_ref().map(Option::as_deref) == Some(text);
-        if same(&self.taken) || same(&self.torn) {
+        if self
+            .taken
+            .as_ref()
+            .is_some_and(|taken| taken.as_deref() == text)
+        {
             *self = Self::taken(text);
             return Read::Taken;
         }
-        self.torn = Some(text.map(str::to_owned));
-        Read::Torn
+        let left = match &self.torn {
+            Some((torn, since)) if torn.as_deref() == text => match text {
+                Some(_) => Duration::ZERO,
+                None => MISSING.saturating_sub(since.elapsed()),
+            },
+            _ => {
+                self.torn = Some((text.map(str::to_owned), Instant::now()));
+                return Read::Torn(if text.is_some() { RETRY } else { MISSING });
+            }
+        };
+        if !left.is_zero() {
+            return Read::Torn(left);
+        }
+        *self = Self::taken(text);
+        Read::Taken
     }
 }
 
@@ -175,17 +197,16 @@ impl Watch {
                 // the debouncer goes with it, and so does the sending half of
                 // the channel.
                 let followed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let mut again = retry(last);
                     while last != Read::Ended {
-                        let torn = last == Read::Torn;
-                        let wait = if torn {
-                            Some(RETRY)
-                        } else if linked {
-                            Some(RECHECK.saturating_sub(walked.elapsed()))
-                        } else {
-                            None
-                        };
-                        let result = match wait {
-                            Some(wait) => match received.recv_timeout(wait) {
+                        let wake = again
+                            .into_iter()
+                            .chain(linked.then(|| walked + RECHECK))
+                            .min();
+                        let result = match wake {
+                            Some(wake) => match received
+                                .recv_timeout(wake.saturating_duration_since(Instant::now()))
+                            {
                                 Ok(result) => Some(result),
                                 Err(RecvTimeoutError::Timeout) => None,
                                 Err(RecvTimeoutError::Disconnected) => return,
@@ -198,7 +219,8 @@ impl Watch {
                         let Some(shared) = weak.upgrade() else { return };
                         let unseen = {
                             let mut watched = lock(&shared);
-                            if !torn && !result.is_some_and(|result| watched.relevant(&result)) {
+                            let changed = result.is_some_and(|result| watched.relevant(&result));
+                            if !changed && !again.is_some_and(|again| again <= Instant::now()) {
                                 if !linked || walked.elapsed() < RECHECK {
                                     continue;
                                 }
@@ -219,6 +241,7 @@ impl Watch {
                             first: false,
                             unseen: &unseen,
                         });
+                        again = retry(last);
                     }
                 }));
                 if followed.is_err() {
@@ -226,6 +249,15 @@ impl Watch {
                 }
             })?;
         Ok((Self { _watched: shared }, unseen))
+    }
+}
+
+/// When a follower that made `read` of its files reads them again with no
+/// change.
+fn retry(read: Read) -> Option<Instant> {
+    match read {
+        Read::Torn(wait) => Some(Instant::now() + wait),
+        Read::Taken | Read::Ended => None,
     }
 }
 

@@ -551,7 +551,7 @@ fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_noth
     let rules = || files.keybindings.borrow().rules.len();
 
     for cut in ["", "// mine\n", "// mine\n{\"terminal.usePolicyProxy\": tr"] {
-        assert_eq!(read(cut, cut), Read::Torn, "{cut:?}");
+        assert!(matches!(read(cut, cut), Read::Torn(_)), "{cut:?}");
         assert!(dev().settings.terminal_use_policy_proxy, "{cut:?}");
         assert_eq!(
             dev().settings.forwards_on_start,
@@ -562,7 +562,7 @@ fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_noth
         assert_eq!(read(settings, keybindings), Read::Taken);
     }
 
-    assert_eq!(read("// mine\n", "// mine\n"), Read::Torn);
+    assert!(matches!(read("// mine\n", "// mine\n"), Read::Torn(_)));
     assert_eq!(
         read("// mine\n", "// mine\n"),
         Read::Taken,
@@ -588,7 +588,7 @@ fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_noth
 
     let cut = r#"[{"key": "a", "#;
     assert_eq!(read(settings, keybindings), Read::Taken);
-    assert_eq!(read(settings, cut), Read::Torn);
+    assert!(matches!(read(settings, cut), Read::Torn(_)));
     assert_eq!(rules(), 1);
     assert_eq!(read(settings, cut), Read::Taken, "it stays as it is");
     let keybindings = files.keybindings.borrow();
@@ -600,7 +600,7 @@ fn a_text_with_no_value_is_torn_until_it_reads_the_same_again_and_then_sets_noth
 }
 
 #[test]
-fn a_file_that_goes_missing_is_torn_until_it_reads_missing_twice_and_then_holds_nothing() {
+fn a_file_that_goes_missing_is_torn_until_it_has_stayed_missing_for_2_s_and_then_holds_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let settings = r#"{"terminal.usePolicyProxy": true, "forwards.onStart": "stopped"}"#;
     let keybindings = r#"[{"key": "a", "command": "x"}]"#;
@@ -632,7 +632,11 @@ fn a_file_that_goes_missing_is_torn_until_it_reads_missing_twice_and_then_holds_
     );
 
     remove();
-    assert_eq!(files.read(), Read::Torn);
+    assert!(matches!(files.read(), Read::Torn(_)));
+    assert!(
+        matches!(files.read(), Read::Torn(_)),
+        "missing at a second read"
+    );
     assert_eq!(held(), set);
     write(dir.path(), "settings.json", settings);
     write(dir.path(), "keybindings.json", keybindings);
@@ -644,8 +648,12 @@ fn a_file_that_goes_missing_is_torn_until_it_reads_missing_twice_and_then_holds_
     assert_eq!(held(), set);
 
     remove();
-    assert_eq!(files.read(), Read::Torn);
+    assert!(matches!(files.read(), Read::Torn(_)));
+    let Read::Torn(left) = files.read() else {
+        panic!("taken as missing at a second read");
+    };
     assert_eq!(held(), set);
+    std::thread::sleep(left);
     assert_eq!(files.read(), Read::Taken);
     assert_eq!(
         held(),
@@ -675,7 +683,7 @@ fn a_file_missing_or_empty_as_last_taken_is_taken_at_once_at_each_change_of_the_
     assert_eq!(files.read(), Read::Taken, "no keybindings.json");
 
     write(dir.path(), "keybindings.json", "");
-    assert_eq!(files.read(), Read::Torn);
+    assert!(matches!(files.read(), Read::Torn(_)));
     assert_eq!(files.read(), Read::Taken);
     write(dir.path(), "settings.json", r#"{"list.flash": true}"#);
     assert_eq!(files.read(), Read::Taken, "an empty keybindings.json");

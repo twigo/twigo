@@ -79,8 +79,9 @@ impl Follower {
             return Read::Taken;
         };
         let parsed = Names::of(&text);
-        if self.settling.read(Some(&text), parsed.is_ok()) == Read::Torn {
-            return Read::Torn;
+        let settled = self.settling.read(Some(&text), parsed.is_ok());
+        if matches!(settled, Read::Torn(_)) {
+            return settled;
         }
         let Ok(names) = parsed else {
             return Read::Taken;
@@ -155,7 +156,7 @@ mod tests {
         let mut follower = follower();
 
         std::fs::write(&file, "users:\n- name: half\n  user: [").unwrap();
-        assert_eq!(follower.read(&offers, &source), Read::Torn);
+        assert!(matches!(follower.read(&offers, &source), Read::Torn(_)));
         std::fs::write(&file, "users:\n- name: whole\n  user: {}\n").unwrap();
         assert_eq!(follower.read(&offers, &source), Read::Taken);
         let KubeconfigOfferEvent::Offered { offer } =
@@ -170,7 +171,7 @@ mod tests {
         );
 
         std::fs::write(&file, "users:\n- name: broken\n  user: [").unwrap();
-        assert_eq!(follower.read(&offers, &source), Read::Torn);
+        assert!(matches!(follower.read(&offers, &source), Read::Torn(_)));
         assert_eq!(
             follower.read(&offers, &source),
             Read::Taken,

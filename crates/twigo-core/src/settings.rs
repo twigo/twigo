@@ -15,6 +15,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use tokio::sync::watch;
@@ -131,14 +132,14 @@ impl UserFiles {
 
     /// Reads both files after a change, and takes each read that parses to a
     /// value: one that does not, as a write in place caught halfway may be
-    /// empty, cut after a leading comment or cut anywhere else, and a file
+    /// empty, cut after a leading comment or cut anywhere else, waits for
+    /// the next read and is taken once it reads the same again, and a file
     /// that is not there, as a writer that deletes it and writes it again
-    /// leaves it between the two, waits for the next read, and is taken
-    /// once it reads the same again, or at once where it reads as last
-    /// taken.
+    /// leaves it between the two, once it has stayed missing for 2 s; either
+    /// is taken at once where it reads as last taken.
     fn read(&self) -> Read {
         let mut settling = self.settling.lock().expect("settings settling lock");
-        let mut torn = false;
+        let mut torn: Option<Duration> = None;
         for (file, settling) in FILES.into_iter().zip(settling.iter_mut()) {
             let read = load(&self.path(file));
             let settled = match &read {
@@ -153,13 +154,13 @@ impl UserFiles {
                     Read::Taken
                 }
             };
-            if settled == Read::Torn {
-                torn = true;
+            if let Read::Torn(wait) = settled {
+                torn = Some(torn.map_or(wait, |held| held.min(wait)));
                 continue;
             }
             self.take(file, read);
         }
-        if torn { Read::Torn } else { Read::Taken }
+        torn.map_or(Read::Taken, Read::Torn)
     }
 
     pub(crate) fn for_context(&self, context: &str) -> ForContext {

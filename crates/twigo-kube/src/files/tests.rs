@@ -72,48 +72,65 @@ fn only_changes_of_a_file_or_a_watched_directory_count() {
 #[test]
 fn a_read_that_is_not_whole_is_torn_until_it_reads_the_same_again_and_then_stays_taken() {
     let mut settling = Settling::default();
-    assert_eq!(settling.read(Some("{\"a\": "), false), Read::Torn);
-    assert_eq!(settling.read(Some("{\"a\": 1"), false), Read::Torn);
+    let torn = Read::Torn(RETRY);
+    assert_eq!(settling.read(Some("{\"a\": "), false), torn);
+    assert_eq!(settling.read(Some("{\"a\": 1"), false), torn);
     assert_eq!(settling.read(Some("{\"a\": 1"), false), Read::Taken);
     assert_eq!(settling.read(Some("{\"a\": 1}"), true), Read::Taken);
-    assert_eq!(settling.read(Some("{\"a\": 1"), false), Read::Torn);
-    assert_eq!(settling.read(None, false), Read::Torn);
-    assert_eq!(settling.read(Some(""), false), Read::Torn);
-    assert_eq!(settling.read(None, false), Read::Torn);
-    assert_eq!(settling.read(None, false), Read::Taken);
-    assert_eq!(settling.read(None, false), Read::Taken);
-    assert_eq!(settling.read(Some(""), false), Read::Torn);
-    assert_eq!(settling.read(None, false), Read::Taken, "as last taken");
-
-    let mut settling = Settling::taken(Some(""));
+    assert_eq!(settling.read(Some("{\"a\": 1"), false), torn);
+    assert_eq!(settling.read(Some(""), false), torn);
     assert_eq!(settling.read(Some(""), false), Read::Taken);
+    assert_eq!(settling.read(Some(""), false), Read::Taken);
+    assert_eq!(settling.read(Some("{"), false), torn);
+    assert_eq!(settling.read(Some(""), false), Read::Taken, "as last taken");
+
+    let mut settling = Settling::taken(None);
+    assert_eq!(settling.read(None, false), Read::Taken);
     assert_eq!(settling.read(Some("{}"), true), Read::Taken);
-    assert_eq!(settling.read(Some(""), false), Read::Torn);
+    assert_eq!(settling.read(Some(""), false), torn);
 }
 
 #[test]
-fn a_torn_read_is_read_again_200_ms_later_with_no_event() {
+fn a_file_that_goes_missing_is_torn_until_it_has_stayed_missing_for_2_s() {
+    let mut settling = Settling::default();
+    assert_eq!(settling.read(None, false), Read::Torn(MISSING));
+    assert_eq!(settling.read(Some(""), false), Read::Torn(RETRY));
+    assert_eq!(settling.read(None, false), Read::Torn(MISSING));
+    let Read::Torn(left) = settling.read(None, false) else {
+        panic!("taken as missing at its second read");
+    };
+    assert!(left <= MISSING);
+    std::thread::sleep(left);
+    assert_eq!(settling.read(None, false), Read::Taken);
+    assert_eq!(settling.read(None, false), Read::Taken);
+}
+
+#[test]
+fn a_torn_read_is_read_again_once_its_wait_has_passed_and_not_at_a_change_beside_it() {
     let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let wait = Duration::from_secs(1);
     let (sender, reads) = mpsc::channel();
+    let read = file.clone();
     let (_watch, _) = Watch::start(
         "test watch",
-        vec![dir.path().join("settings.json")],
-        move |reading| {
-            sender.send((Instant::now(), reading.first)).unwrap();
-            if reading.first {
-                Read::Torn
-            } else {
-                Read::Taken
-            }
+        vec![file.clone()],
+        move |_| {
+            let text = fs::read_to_string(&read).ok();
+            let torn = text.as_deref() == Some("torn");
+            sender.send((Instant::now(), text)).unwrap();
+            if torn { Read::Torn(wait) } else { Read::Taken }
         },
         || {},
     )
     .unwrap();
-    let (torn, first) = reads.recv().unwrap();
-    assert!(first);
-    let (again, first) = reads.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(!first);
-    assert!(again.duration_since(torn) >= RETRY, "{:?}", again - torn);
+    while reads.recv_timeout(Duration::from_millis(600)).is_ok() {}
+
+    fs::write(&file, "torn").unwrap();
+    let (torn, _) = reads.recv_timeout(Duration::from_secs(5)).unwrap();
+    fs::write(dir.path().join("state.json"), "{}").unwrap();
+    let (again, _) = reads.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(again.duration_since(torn) >= wait, "{:?}", again - torn);
 }
 
 #[test]
