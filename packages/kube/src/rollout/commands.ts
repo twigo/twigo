@@ -81,10 +81,6 @@ export function registerRollout(
     group: "navigation",
     when: "rollout.ready && !rollout.policyLocked",
   });
-  menus.append("commandPalette", {
-    command: "k8s.rollout.confirm",
-    when: "rollout.applicable",
-  });
 
   const follow = () => {
     const active = editors.active;

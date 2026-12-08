@@ -276,14 +276,6 @@ export function registerKube(workbench: Workbench): void {
       services.pages.openFilter(uri);
     },
   });
-  menus.append("commandPalette", {
-    command: "k8s.object.filter",
-    when: OBJECT_URI,
-  });
-  menus.append("commandPalette", {
-    command: "k8s.object.filter.clear",
-    when: OBJECT_FILTERED,
-  });
   keybindings.register("core", [
     { key: "escape", command: "k8s.details.close", when: "detailsOpen" },
     {
