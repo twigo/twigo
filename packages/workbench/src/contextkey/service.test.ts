@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import { strictKeys } from "../testing";
 import { ContextKeyRegistry } from "./registry";
 import { ContextKeys } from "./service";
 
@@ -7,9 +8,7 @@ afterEach(() => {
 });
 
 function keysWith(...names: string[]): ContextKeys {
-  const registry = new ContextKeyRegistry(true);
-  registry.register(names.map((key) => ({ key, description: "A key." })));
-  return new ContextKeys(registry);
+  return strictKeys(...names.map((key) => ({ key, description: "A key." })));
 }
 
 function tree() {
@@ -106,9 +105,7 @@ test("changes notify subscribers and bump the version", () => {
 });
 
 test("a strict registry refuses to set, scope or read a key nobody registered", () => {
-  const registry = new ContextKeyRegistry(true);
-  registry.register([{ key: "listFocus", description: "The list has focus." }]);
-  const keys = new ContextKeys(registry);
+  const keys = keysWith("listFocus");
   const { list } = tree();
   keys.set("listFocus", true);
   keys.scope(list).set("listFocus", true);
@@ -123,14 +120,7 @@ test("a strict registry refuses to set, scope or read a key nobody registered", 
 });
 
 test("an overlay answers its own keys, even with undefined, and passes the others on", () => {
-  const registry = new ContextKeyRegistry(true);
-  registry.register(
-    ["own", "nothing", "base", "other"].map((key) => ({
-      key,
-      description: "A key.",
-    })),
-  );
-  const keys = new ContextKeys(registry);
+  const keys = keysWith("own", "nothing", "base", "other");
   keys.set("base", true);
   const lookup = keys.overlay(keys.lookup(null), {
     own: true,
@@ -154,9 +144,7 @@ test.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
 );
 
 test("a strict registry refuses an overlay that answers a key nobody registered, where the overlay is built", () => {
-  const registry = new ContextKeyRegistry(true);
-  registry.register([{ key: "helm.revision", description: "A revision." }]);
-  const keys = new ContextKeys(registry);
+  const keys = keysWith("helm.revision");
   const base = keys.lookup(null);
   expect(() => keys.overlay(base, { "helm.revison": true })).toThrow(
     "context key helm.revison is not registered",

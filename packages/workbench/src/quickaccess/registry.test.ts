@@ -1,17 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ContextKeyRegistry } from "../contextkey/registry";
-import { ContextKeys } from "../contextkey/service";
+import { strictKeys } from "../testing";
 import { QuickAccess, type QuickAccessProvider } from "./registry";
 
 afterEach(() => {
   document.body.replaceChildren();
 });
-
-function strictKeys(): ContextKeys {
-  const registry = new ContextKeyRegistry(true);
-  registry.register([{ key: "listFocus", description: "A list has focus." }]);
-  return new ContextKeys(registry);
-}
 
 function provider(prefix: string, accept = vi.fn()): QuickAccessProvider {
   return {
@@ -51,7 +44,10 @@ test("a prefix registers once", () => {
 });
 
 test("the context is the focused element's at opening, and the focus comes back", async () => {
-  const keys = strictKeys();
+  const keys = strictKeys({
+    key: "listFocus",
+    description: "A list has focus.",
+  });
   document.body.innerHTML = `<div id="list" tabindex="0"></div><input id="input" />`;
   const list = document.getElementById("list");
   if (!list) throw new Error("no #list");

@@ -1,9 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
 import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import { Commands } from "../commands/registry";
-import { ContextKeyRegistry } from "../contextkey/registry";
 import { WORKBENCH_KEYS } from "../contextkey/keys";
-import { ContextKeys } from "../contextkey/service";
+import { strictKeys } from "../testing";
 import { Keybindings } from "./service";
 
 afterEach(() => {
@@ -13,8 +12,7 @@ afterEach(() => {
 function setup() {
   const onError = vi.fn();
   const commands = new Commands(onError);
-  const keys = new ContextKeys(new ContextKeyRegistry(true));
-  keys.registry.register(WORKBENCH_KEYS);
+  const keys = strictKeys(...WORKBENCH_KEYS);
   const keybindings = new Keybindings(
     commands,
     keys,
@@ -595,7 +593,7 @@ test("a when that ends as one term but takes more work than the bound to build i
 
 test("a built-in rule that cannot be taken throws where the registry is strict, and a person's is only reported", () => {
   const commands = new Commands(vi.fn());
-  const keys = new ContextKeys(new ContextKeyRegistry(true));
+  const keys = strictKeys();
   const keybindings = new Keybindings(
     commands,
     keys,

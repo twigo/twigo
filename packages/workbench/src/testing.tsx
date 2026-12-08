@@ -1,6 +1,11 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { act, fireEvent } from "@testing-library/react";
 import type { KeyboardLayout } from "@twigo/protocol";
+import {
+  ContextKeyRegistry,
+  type ContextKeyDescriptor,
+} from "./contextkey/registry";
+import { ContextKeys } from "./contextkey/service";
 import type { Area } from "./editors/registry";
 import type { ErrorMessage } from "./ErrorMessage";
 import { KeyboardMapper, pressId } from "./keybindings/mapper";
@@ -15,6 +20,15 @@ export function inWorkbench(workbench: Workbench) {
       {children}
     </WorkbenchContext.Provider>
   );
+}
+
+/** Context keys over a strict registry, which holds these keys and throws on any other. */
+export function strictKeys(
+  ...descriptors: readonly ContextKeyDescriptor[]
+): ContextKeys {
+  const keys = new ContextKeys(new ContextKeyRegistry(true));
+  keys.registry.register(descriptors);
+  return keys;
 }
 
 /** The title a test editor takes: the last segment of its address's path. */
