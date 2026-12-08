@@ -3,8 +3,19 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createFake } from "@twigo/protocol/testing";
 import { testWorkbench } from "@twigo/workbench/fake";
+import { firstPresses } from "@twigo/workbench/testing";
+import dvorak from "../../../crates/twigo-keyboard/layouts/dvorak.json";
+import french from "../../../crates/twigo-keyboard/layouts/french.json";
+import german from "../../../crates/twigo-keyboard/layouts/german.json";
+import ukrainian from "../../../crates/twigo-keyboard/layouts/ukrainian.json";
+import us from "../../../crates/twigo-keyboard/layouts/us.json";
 import { markKeys } from "./rollout/keys";
-import { parseWhen, keysOf, type Workbench } from "@twigo/workbench";
+import {
+  parseWhen,
+  keysOf,
+  type Platform,
+  type Workbench,
+} from "@twigo/workbench";
 import { forward } from "../test/forward";
 import { createEdits, editKeys } from "./edit/services";
 import { forwardKeys } from "./forward/keys";
@@ -15,8 +26,8 @@ import { ROW_STATE_KEYS } from "./rowState";
 const COMMAND = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/;
 const VIEW = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
-async function app(): Promise<Workbench> {
-  const workbench = await testWorkbench(createFake());
+async function app(platform?: Platform): Promise<Workbench> {
+  const workbench = await testWorkbench(createFake(), platform);
   registerKube(workbench);
   return workbench;
 }
@@ -140,3 +151,31 @@ test("ARCHITECTURE 5.1's list of public keys names no internal key", async () =>
       .filter((key) => section.includes(`\`${key}\``)),
   ).toEqual([]);
 });
+
+test.each<Platform>(["mac", "linux", "win"])(
+  "on %s the terminal's keys, which stay on the physical Backquote, share their first press with no other built-in binding on any recorded layout",
+  async (platform) => {
+    const workbench = await app(platform);
+    const terminal = ["k8s.terminal.new", "k8s.terminal.toggle"];
+    for (const [name, layout] of Object.entries({
+      us,
+      german,
+      french,
+      ukrainian,
+      dvorak,
+    })) {
+      const presses = firstPresses(workbench, layout);
+      const own = presses.filter(({ command }) => terminal.includes(command));
+      expect(own.length, name).toBe(2);
+      expect(new Set(own.map(({ press }) => press)).size, name).toBe(2);
+      const others = presses.filter(
+        ({ command }) => !terminal.includes(command),
+      );
+      expect(others.length, name).toBeGreaterThan(60);
+      expect(
+        others.filter(({ press }) => own.some((mine) => mine.press === press)),
+        name,
+      ).toEqual([]);
+    }
+  },
+);

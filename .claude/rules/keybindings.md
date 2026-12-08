@@ -2,9 +2,22 @@
 paths:
   - "packages/workbench/src/contextkey/**"
   - "packages/workbench/src/keybindings/**"
-  - "packages/workbench/src/commands/registry.ts"
+  - "packages/workbench/src/commands/**"
+  - "packages/workbench/src/views/registry.ts"
+  - "packages/workbench/src/editors/registry.ts"
+  - "packages/workbench/src/core.ts"
+  - "packages/workbench/src/*/commands.ts"
+  - "packages/workbench/src/*/register.tsx"
+  - "packages/workbench/src/spaces/modeCommands.ts"
+  - "packages/workbench/src/spaces/colorCommand.ts"
   - "packages/kube/src/contextKeys.ts"
+  - "packages/kube/src/register.tsx"
+  - "packages/kube/src/resourceActions.ts"
+  - "packages/kube/src/*/commands.ts"
+  - "packages/kube/src/*/actions.ts"
+  - "packages/kube/src/*/register.tsx"
   - "packages/kube/src/*/keys.ts"
+  - "packages/kube/src/xterm/picks.tsx"
   - "packages/kube/src/completeness.test.ts"
 ---
 

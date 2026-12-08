@@ -6,7 +6,7 @@ import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import ukrainian from "../../../../crates/twigo-keyboard/layouts/ukrainian.json";
 import us from "../../../../crates/twigo-keyboard/layouts/us.json";
 import { parseKeys, type Platform } from "./chord";
-import { isBare, KeyboardMapper, pressId } from "./mapper";
+import { isBare, KeyboardMapper } from "./mapper";
 
 const LAYOUTS: Record<string, KeyboardLayout> = {
   us,
@@ -124,30 +124,6 @@ test("bare presses are the keys that type or move the caret, without Ctrl, Alt o
   expect(isBare(press("f5"))).toBe(false);
   expect(isBare(press("mod+j"))).toBe(false);
   expect(isBare(press("alt+j"))).toBe(false);
-});
-
-test("the terminal's keys, by physical key, collide with no other built-in key on any recorded layout", () => {
-  const keys = [
-    "ctrl+[Backquote]",
-    "ctrl+shift+[Backquote]",
-    "mod+\\",
-    "mod+shift+\\",
-    "mod+b",
-    "mod+j",
-    "mod+alt+b",
-  ];
-  for (const [name, layout] of Object.entries(LAYOUTS)) {
-    for (const platform of ["mac", "linux", "win"] as const) {
-      const mapper = new KeyboardMapper(layout, platform);
-      const presses = keys.map((key) => {
-        const [chord] = parseKeys(key, platform);
-        const press = mapper.press(chord);
-        if (!press) throw new Error(`${name}: no press for ${key}`);
-        return pressId(press);
-      });
-      expect(new Set(presses).size, `${name} on ${platform}`).toBe(keys.length);
-    }
-  }
 });
 
 test.each([
