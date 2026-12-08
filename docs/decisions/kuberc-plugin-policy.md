@@ -12,7 +12,8 @@ Twigo ran a bare command, such as `aws`, through the child's `PATH`: the entry's
 client-go looks it up on kubectl's own `PATH` and ignores the entry's.
 Trust covered the command as written, so trusting `aws` trusted whatever `aws` a `PATH` found at each run.
 
-kubectl reads a kuberc leniently: a default file that cannot be read or holds no usable Preference only warns and runs every plugin, and only a file `KUBERC` names fails kubectl.
+kubectl is lenient only with a default file it cannot read or find a usable Preference in: it warns and runs every plugin, while the same in a file that `KUBERC` or `--kuberc` names fails kubectl ([`DefaultGetPreferences`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/kuberc/kuberc.go#L385-L418)).
+A Preference it reads is validated whichever file it came from, and an invalid policy, alias name or option name fails kubectl ([`Apply`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/kuberc/kuberc.go#L96-L132), [`validate`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/kuberc/kuberc.go#L502-L538), [`ValidatePluginPolicy`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/client-go/plugin/pkg/client/auth/exec/exec.go#L661-L674), [the exit](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/kubectl/pkg/cmd/cmd.go#L375-L379)).
 
 ## Decision
 
@@ -24,7 +25,7 @@ kubectl reads a kuberc leniently: a default file that cannot be read or holds no
 - **A kuberc that cannot be used denies every plugin** and raises `kuberc.unreadable` in the problems list: a file that exists but cannot be read, such as a link whose end is missing, a file with a document separator that apimachinery's [`YAMLReader`](https://github.com/kubernetes/kubernetes/blob/v1.37.2/staging/src/k8s.io/apimachinery/pkg/util/yaml/decoder.go#L403-L439) refuses anywhere in it, one with no usable Preference, a `v1` one among them, an invalid policy, or a file `KUBERC` names that is not there.
   No file at the default place allows, as in kubectl.
   kubectl reads the documents one by one and stops at the first usable Preference, so it never reads a separator it would refuse after that Preference, where Twigo denies.
-  This is stricter than kubectl for a default file, since the policy is a security knob, as client-go's own comment on a misspelt allowlist says: a mistake must not let a plugin run that the person meant to deny.
+  This is stricter than kubectl for a default file it cannot read or find a usable Preference in, since the policy is a security knob, as client-go's own comment on a misspelt allowlist says: a mistake must not let a plugin run that the person meant to deny.
 - **A policy that starts denying drops the credentials its plugins keep at once**, and a denied plugin is shown apart in the first start's review, with kuberc's reason and nothing to trust.
   A denial is `credentials.plugin-denied`, which no request retries.
 - **A bare command resolves on the login shell's `PATH` by Go's `LookPath` rules**, ignoring a `PATH` in the entry's `env`, as client-go resolves it on kubectl's: an empty element is the current directory, a program found through a relative one is refused, and the file must be executable.
