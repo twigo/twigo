@@ -59,7 +59,7 @@ impl Location {
         }
     }
 
-    pub fn file(&self) -> Option<&Path> {
+    fn file(&self) -> Option<&Path> {
         match self {
             Self::Off => None,
             Self::Default(file) | Self::Explicit(file) => Some(file),
