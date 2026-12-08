@@ -5,6 +5,7 @@ import type { ErrorLike } from "../errors";
 import { notifyError } from "../notifyError";
 import { REPORT_PROBLEM, REVEAL_LOG_FILE } from "../report/commands";
 import { START_OVER_PROTECTION } from "../spaces/modeCommands";
+import { OPEN_KEYBINDINGS_JSON, OPEN_SETTINGS_JSON } from "../userfiles/ids";
 
 const problemToast = (code: string) => `problem:${code}`;
 
@@ -17,6 +18,22 @@ const WAYS_OUT: Readonly<
   "protection.unreadable": {
     label: "Start Over…",
     command: START_OVER_PROTECTION,
+  },
+  "settings.unreadable": {
+    label: "Open Settings (JSON)",
+    command: OPEN_SETTINGS_JSON,
+  },
+  "settings.invalid": {
+    label: "Open Settings (JSON)",
+    command: OPEN_SETTINGS_JSON,
+  },
+  "keybindings.unreadable": {
+    label: "Open Keyboard Shortcuts (JSON)",
+    command: OPEN_KEYBINDINGS_JSON,
+  },
+  "keybindings.invalid": {
+    label: "Open Keyboard Shortcuts (JSON)",
+    command: OPEN_KEYBINDINGS_JSON,
   },
 };
 
