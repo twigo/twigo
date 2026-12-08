@@ -44,12 +44,12 @@ fn the_reader_and_the_schema_agree_on_every_case() {
             Ok(None) | Err(_) => None,
         };
         assert_eq!(judged, case.schema, "{name}");
-        if let Some(accepted) = judged {
-            let clean = case.problems.is_empty();
-            match case.reader_alone {
-                None => assert_eq!(accepted, clean, "{name}"),
-                Some(_) => assert!(accepted && !clean, "{name}"),
-            }
+        let clean = case.problems.is_empty();
+        match (judged, &case.reader_alone) {
+            (Some(accepted), None) => assert_eq!(accepted, clean, "{name}"),
+            (Some(accepted), Some(_)) => assert!(accepted && !clean, "{name}"),
+            (None, Some(_)) => assert!(!clean, "{name}"),
+            (None, None) => {}
         }
     }
 }
