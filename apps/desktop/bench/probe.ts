@@ -6,6 +6,7 @@ import type {
   ForwardEvent,
   ForwardStarted,
   ListBatch,
+  Parts,
   RequestOf,
   RowId,
   ShellEvent,
@@ -35,6 +36,10 @@ export class ListProbe {
   ids: readonly RowId[] = [];
   /** The view the latest batch reflects. */
   view = 0;
+  /** The parts as the latest batch that named them said. */
+  parts: Parts | undefined;
+  /** When the first batch came after which no part was unready, in `performance.now()` milliseconds. */
+  readyAt: number | undefined;
   readonly #cells = new Map<RowId, readonly Cell[]>();
   readonly #listeners = new Set<BatchListener>();
   readonly #views = new Set<(view: number) => void>();
@@ -73,6 +78,10 @@ export class ListProbe {
     this.view = batch.view;
     this.total = batch.total;
     if (batch.columns) this.columns = batch.columns;
+    if (batch.parts) {
+      this.parts = batch.parts;
+      if (batch.parts.unready.length === 0) this.readyAt ??= at;
+    }
     if (batch.window) {
       this.start = batch.window.start;
       this.ids = batch.window.ids;

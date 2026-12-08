@@ -1,0 +1,62 @@
+import { expect, test, vi } from "vitest";
+import type { ListBatch, PartState } from "@twigo/protocol";
+import { allReady, settled } from "./case";
+import { ListProbe } from "./probe";
+
+function queued(count: number): PartState[] {
+  return Array.from({ length: count }, (_, i) => ({
+    part: { kind: "namespace", name: `scale-${String(i)}` },
+    state: { state: "queued" },
+    shown: false,
+  }));
+}
+
+function batch(seq: number, unready?: PartState[]): ListBatch {
+  return {
+    seq,
+    view: 0,
+    total: 0,
+    columns: null,
+    window: null,
+    upserts: [],
+    status: { state: "ready" },
+    ...(unready && { parts: { count: 300, unready, omitted: 100 } }),
+    counts: null,
+    groups: null,
+    metrics: null,
+  };
+}
+
+test("the parts are ready at the first batch after which none is unready, which a later one does not move", async () => {
+  const list = new ListProbe();
+  const ready = allReady(list, 120_000);
+  list.record(1000, batch(1, queued(276)));
+  list.record(2000, batch(2));
+  expect(
+    list.readyAt,
+    "a batch without parts says nothing of them",
+  ).toBeUndefined();
+  list.record(4200, batch(3, []));
+  expect(await ready).toBe(4200);
+  list.record(5000, batch(4, queued(1)));
+  list.record(6000, batch(5, []));
+  expect(await allReady(list, 1)).toBe(4200);
+});
+
+test("parts that are not ready when the cap passes are told by their state", async () => {
+  vi.useFakeTimers();
+  try {
+    const list = new ListProbe();
+    const ready = allReady(list, 120_000);
+    list.record(1000, batch(1, queued(276)));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await ready).toBeNull();
+    expect(list.parts && settled(list.parts)).toEqual({
+      count: 300,
+      omitted: 100,
+      unready: { queued: 276 },
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});

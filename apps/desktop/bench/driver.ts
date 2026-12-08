@@ -31,7 +31,14 @@ const WAIT_MS = 5000;
 const FIRST_PAINT_WAIT_MS = 30_000;
 const PAINT_TIMEOUT_MS = 1000;
 /** Longer than the harness's settling and sampling, as `bench/harness.sh` checks. */
-const VISIBLE_MS = 30_000;
+export const VISIBLE_MS = 30_000;
+const PRESSES = 10;
+const FILTERS = 3;
+/** A first row, below the header's. */
+const FIRST_ROW = 2;
+/** The namespace of one big tier, which the 400-namespace fixture has at every size. */
+const FILTER_TEXT = "scale-000";
+const FILTER_LABEL = "Filter rows";
 
 /** A restart count the churn set, painted at `at`, in Unix milliseconds. */
 export interface Paint {
@@ -45,6 +52,8 @@ export interface Results {
   rows: number;
   refreshMs: number;
   firstPaintMs: number;
+  /** When the first rows were painted, in Unix milliseconds, for the report to read the time since the app was started. */
+  firstRowsAt: number;
   scroll: {
     seconds: number;
     pxPerSecond: number;
@@ -58,7 +67,22 @@ export interface Results {
     offscreen: number;
     superseded: number;
     timedOut: number;
+    frameMs: number[];
   };
+  keys: Keys;
+  filter: Filters;
+}
+
+/** The time from a key's command to the row it moves to painted, in milliseconds, per press. */
+export interface Keys {
+  last: number[];
+  first: number[];
+}
+
+/** The time from a filter's text typed, and from it cleared, to the rows painted, per repeat. */
+export interface Filters {
+  filterMs: number[];
+  clearMs: number[];
 }
 
 function frame(): Promise<number> {
@@ -219,17 +243,26 @@ async function openEditor(workbench: Workbench, uri: string): Promise<number> {
   }
 }
 
-export function podsUri(space: string): string {
+export function podsUri(space: string, namespaces?: readonly string[]): string {
   return listUri({
     space,
     gvr: { group: "", version: "v1", resource: "pods" },
+    ...(namespaces && { namespaces }),
   });
 }
 
-/** Opens the space's pod list: from the click to its first rows painted. */
-async function open(workbench: Workbench, probe: Probe, space: string) {
+/**
+ * Opens the space's pod list, of `namespaces` or of the space's scope: from
+ * the click to its first rows painted.
+ */
+export async function open(
+  workbench: Workbench,
+  probe: Probe,
+  space: string,
+  namespaces?: readonly string[],
+) {
   const opened = probe.next();
-  const clicked = await openEditor(workbench, podsUri(space));
+  const clicked = await openEditor(workbench, podsUri(space, namespaces));
   const list = await within(
     opened,
     FIRST_PAINT_WAIT_MS,
@@ -243,7 +276,12 @@ async function open(workbench: Workbench, probe: Probe, space: string) {
     "first rows",
     FIRST_PAINT_WAIT_MS,
   );
-  return { list, firstPaintMs: paintedAt - clicked };
+  return {
+    list,
+    clicked,
+    firstPaintMs: paintedAt - clicked,
+    firstRowsAt: performance.timeOrigin + paintedAt,
+  };
 }
 
 async function refresh(): Promise<number> {
@@ -346,6 +384,133 @@ async function sorts(list: ListProbe): Promise<Results["sort"]> {
   return samples;
 }
 
+/** The aria-rowindex of the row that has the cursor, once it is on screen with its data. */
+export function cursorRow(table: HTMLElement): number | undefined {
+  const row = table.querySelector<HTMLElement>('[role="row"][data-cursor]');
+  if (!row || !onScreen(table, row) || cellText(row, 0) === undefined) {
+    return undefined;
+  }
+  return Number(row.getAttribute("aria-rowindex"));
+}
+
+async function press(
+  workbench: Workbench,
+  table: HTMLElement,
+  command: string,
+  row: () => number,
+): Promise<number> {
+  await sleep(300);
+  const lookup = workbench.keys.lookup(document.activeElement);
+  if (!workbench.commands.enabled(command, lookup)) {
+    throw new Error(`${command} is not enabled with the pod list focused`);
+  }
+  const pressed = performance.now();
+  void workbench.commands.execute(command, lookup);
+  const painted = await paintedWhen(
+    () => cursorRow(table) === row(),
+    `row that ${command} moves to`,
+  );
+  return painted - pressed;
+}
+
+/** The commands of the End and Home keys, each pressed in turn, from the opposite edge. */
+async function keys(workbench: Workbench): Promise<Keys> {
+  const table = grid();
+  table.focus();
+  const result: Keys = { last: [], first: [] };
+  for (let i = 0; i < PRESSES; i++) {
+    result.last.push(
+      await press(workbench, table, "list.focusLast", () =>
+        Number(table.getAttribute("aria-rowcount")),
+      ),
+    );
+    result.first.push(
+      await press(workbench, table, "list.focusFirst", () => FIRST_ROW),
+    );
+  }
+  return result;
+}
+
+/** The field `list.find` focuses, which the filter of a narrow list opens in a popover. */
+async function filterField(): Promise<HTMLInputElement> {
+  const deadline = performance.now() + WAIT_MS;
+  for (;;) {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLInputElement &&
+      active.getAttribute("aria-label") === FILTER_LABEL
+    ) {
+      return active;
+    }
+    if (performance.now() > deadline)
+      throw new Error("no filter field focused");
+    await frame();
+  }
+}
+
+/**
+ * Sets the text of a controlled input as a person's typing does: its value,
+ * then an input event. React keeps the last value on the element itself, so
+ * only the prototype's setter makes its change event see a new one.
+ */
+function enter(input: HTMLInputElement, text: string): void {
+  const value = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  );
+  if (!value?.set) throw new Error("inputs have no value setter");
+  value.set.call(input, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+async function refilter(
+  list: ListProbe,
+  input: HTMLInputElement,
+  text: string,
+): Promise<number> {
+  await sleep(300);
+  const table = grid();
+  const before = list.total;
+  const asked = list.nextView();
+  const typed = performance.now();
+  enter(input, text);
+  const what = `filtered by ${JSON.stringify(text)}`;
+  const view = await within(asked, WAIT_MS, `view ${what}`);
+  const expected = await answer(list, view, `first rows ${what}`);
+  if (list.total === before) {
+    throw new Error(
+      `the filter ${JSON.stringify(text)} leaves every row as it was`,
+    );
+  }
+  const painted = await paintedWhen(
+    () =>
+      shows(table, expected) &&
+      Number(table.getAttribute("aria-rowcount")) === list.total + 1,
+    `rows ${what}`,
+  );
+  return painted - typed;
+}
+
+export async function filters(
+  workbench: Workbench,
+  list: ListProbe,
+  text: string,
+): Promise<Filters> {
+  grid().focus();
+  const lookup = workbench.keys.lookup(document.activeElement);
+  if (!workbench.commands.enabled("list.find", lookup)) {
+    throw new Error("list.find is not enabled with the pod list focused");
+  }
+  void workbench.commands.execute("list.find", lookup);
+  const input = await filterField();
+  const result: Filters = { filterMs: [], clearMs: [] };
+  for (let i = 0; i < FILTERS; i++) {
+    result.filterMs.push(await refilter(list, input, text));
+    result.clearMs.push(await refilter(list, input, ""));
+  }
+  return result;
+}
+
 /** The pod a row id names, its last part. */
 function podOf(id: string): string {
   return id.slice(id.lastIndexOf("/") + 1);
@@ -370,6 +535,7 @@ async function changes(
     offscreen: 0,
     superseded: 0,
     timedOut: 0,
+    frameMs: [],
   };
   const arrived = new Map<string, number>();
   const stop = list.listen((at, _, changed) => {
@@ -382,8 +548,11 @@ async function changes(
   });
   await steady();
   const end = performance.now() + CHANGE_SECONDS * 1000;
+  let last: number | undefined;
   while (performance.now() < end) {
     const now = await frame();
+    if (last !== undefined) result.frameMs.push(now - last);
+    last = now;
     const shown: { id: string; text: string }[] = [];
     for (const [id, text] of pending) {
       const index = list.indexOf(id);
@@ -419,7 +588,9 @@ async function changes(
  * Opens the space's pod list, then scrolls it, sorts it and watches it
  * change, timing each in the webview (ARCHITECTURE 3.8). `steady` runs once
  * the list is open under churn, for the harness to sample memory, and `visible`
- * once the driver only sleeps, for it to sample the page's own CPU.
+ * once the driver only sleeps, for it to sample the page's own CPU. The keys
+ * and the filter come last: a row with the cursor is selected, which the
+ * measures before it never had.
  */
 export async function drive(
   workbench: Workbench,
@@ -444,12 +615,17 @@ export async function drive(
   const changed = await changes(list, steady);
   await visible();
   await sleep(VISIBLE_MS);
+  const pressed = await keys(workbench);
+  const filtered = await filters(workbench, list, FILTER_TEXT);
   return {
     rows: list.total,
     refreshMs,
     firstPaintMs: first.firstPaintMs,
+    firstRowsAt: first.firstRowsAt,
     scroll: scrolled,
     sort: sorted,
     changes: changed,
+    keys: pressed,
+    filter: filtered,
   };
 }

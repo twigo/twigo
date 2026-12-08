@@ -8,7 +8,8 @@
 //!   alone with `--bare`, until S seconds pass or SIGINT, logs each change as a JSON line, and
 //!   prints a summary. The kubeconfig defaults to `TWIGO_TEST_KUBECONFIG`.
 //! - `twigo-bench launch <program> [args…]` becomes the program, responsible for itself, so
-//!   that its WebKit processes are told apart from those of the terminal it was started from.
+//!   that its WebKit processes are told apart from those of the terminal it was started from,
+//!   after it writes the time into `$TWIGO_BENCH/launch.json`.
 //! - `twigo-bench sample <pid>` prints the memory and CPU time of the app and of the WebKit
 //!   processes it is responsible for (macOS).
 //! - `twigo-bench report <dir>` prints the table of the six metrics and the rows of M2's

@@ -1,8 +1,8 @@
 //! The bench mode of `bench/harness.sh` (ARCHITECTURE 3.8), in builds with the `bench` feature
 //! only. `TWIGO_BENCH` names the directory the webview's driver writes into: `write` stores one
-//! JSON file, `setup` hands the driver what `TWIGO_BENCH_SESSIONS` holds, and `idle` hides the
-//! window, says so in `<name>.json`, and after `IDLE`, the time the harness samples idle CPU in,
-//! quits or shows the window again.
+//! JSON file, `setup` hands the driver the case `TWIGO_BENCH_CASE` names and what
+//! `TWIGO_BENCH_SESSIONS` holds, and `idle` hides the window, says so in `<name>.json`, and after
+//! `IDLE`, the time the harness samples idle CPU in, quits or shows the window again.
 //!
 //! A run leaves the desktop alone: the window has 40 pt on screen, at the left edge
 //! (`tauri.bench.conf.json`), behind other windows, and the app asks for no focus. WebKit paints
@@ -138,11 +138,26 @@ fn show_behind(platform: tauri::webview::PlatformWebview) {
     paint_when_covered(platform);
 }
 
+/// The case to run, none for the full run, and the sessions' target, which the full run opens the
+/// sessions for only where the harness sets it.
 #[tauri::command]
 fn setup() -> Result<serde_json::Value, String> {
-    let text = std::env::var("TWIGO_BENCH_SESSIONS")
-        .map_err(|_| "a bench run needs TWIGO_BENCH_SESSIONS, which bench/harness.sh sets")?;
-    serde_json::from_str(&text).map_err(|e| format!("TWIGO_BENCH_SESSIONS is not JSON: {e}"))
+    let case = optional("TWIGO_BENCH_CASE")?;
+    let sessions = optional("TWIGO_BENCH_SESSIONS")?
+        .map(|text| {
+            serde_json::from_str::<serde_json::Value>(&text)
+                .map_err(|e| format!("TWIGO_BENCH_SESSIONS is not JSON: {e}"))
+        })
+        .transpose()?;
+    Ok(serde_json::json!({ "case": case, "sessions": sessions }))
+}
+
+fn optional(name: &str) -> Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(format!("{name}: {error}")),
+    }
 }
 
 #[tauri::command]

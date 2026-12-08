@@ -15,10 +15,17 @@ import {
 } from "@twigo/workbench";
 import { installNativeMenu } from "../src/nativeMenu";
 import { installZoom } from "../src/zoom";
+import { driveCase } from "./case";
 import { drive, podsUri } from "./driver";
 import { Probe } from "./probe";
 import { driveSessions, type Target } from "./sessions";
 import "../src/index.css";
+
+/** What `setup` says of the run: its case, else the full run, and whether the full run opens the sessions. */
+interface Setup {
+  case: string | null;
+  sessions: Target | null;
+}
 
 const CATALOG_WAIT_MS = 30_000;
 /** Twice what `idle` keeps the window hidden for, which the harness samples through. */
@@ -64,7 +71,7 @@ function whileVisible<T>(work: () => Promise<T>): Promise<T> {
   });
 }
 
-/** The one context TWIGO_KUBECONFIG names, the harness's cluster, and its space. */
+/** The one context TWIGO_KUBECONFIG names, the harness's cluster or a reader's, and its space. */
 async function benchSpace(
   workbench: Workbench,
 ): Promise<{ space: string; context: string }> {
@@ -130,7 +137,9 @@ function failed(name: "failure" | "sessions-failure") {
 }
 
 async function run(container: HTMLElement) {
-  const target = await invoke<Target>("plugin:twigo-bench|setup");
+  const { case: name, sessions } = await invoke<Setup>(
+    "plugin:twigo-bench|setup",
+  );
   const probe = new Probe(createTauriBackend());
   const workbench = await createWorkbench(
     probe.backend,
@@ -147,6 +156,19 @@ async function run(container: HTMLElement) {
     </StrictMode>,
   );
   const { space, context } = await benchSpace(workbench);
+  if (name !== null) {
+    const results = await whileVisible(() =>
+      driveCase(workbench, probe, {
+        name,
+        space,
+        steady: () => write("steady", {}),
+        visible: () => write("visible", {}),
+      }),
+    );
+    await write("case", results);
+    await hide("idle", "hidden", true);
+    return;
+  }
   const results = await whileVisible(() =>
     drive(workbench, probe, {
       space,
@@ -155,6 +177,10 @@ async function run(container: HTMLElement) {
     }),
   );
   await write("webview", results);
+  if (sessions === null) {
+    await hide("idle", "hidden", true);
+    return;
+  }
   await hide("idle", "hidden", false);
   await becomes("visible")
     .then(() =>
@@ -164,13 +190,16 @@ async function run(container: HTMLElement) {
           context,
           list: podsUri(space),
           rows: results.rows,
-          target,
+          target: sessions,
           write,
         }),
       ),
     )
     .catch(failed("sessions-failure"));
+  await hide("idle-sessions", "hidden-sessions", true);
 }
 
-await run(root).catch(failed("failure"));
-await hide("idle-sessions", "hidden-sessions", true);
+await run(root).catch(async (error: unknown) => {
+  await failed("failure")(error);
+  await hide("idle-sessions", "hidden-sessions", true);
+});

@@ -1,6 +1,13 @@
 import { expect, test, vi } from "vitest";
 import type { ListBatch } from "@twigo/protocol";
-import { answer, podsUri, shownSort, shows, topRows } from "./driver";
+import {
+  answer,
+  cursorRow,
+  podsUri,
+  shownSort,
+  shows,
+  topRows,
+} from "./driver";
 import { ListProbe } from "./probe";
 
 function table(rows: (readonly [string, string] | null)[]): HTMLElement {
@@ -30,6 +37,9 @@ function table(rows: (readonly [string, string] | null)[]): HTMLElement {
 
 test("the pods' address encodes the space's id, which a context's name may fill with characters an address reserves", () => {
   expect(podsUri("kind-bench")).toBe("twigo://kind-bench/list/v1/pods");
+  expect(podsUri("kind-bench", ["scale-008", "scale-009"])).toBe(
+    "twigo://kind-bench/list/v1/pods?ns=scale-008%2Cscale-009",
+  );
   expect(podsUri("arn:aws:eks:eu-west-1:1:cluster/prod")).toBe(
     "twigo://arn%3Aaws%3Aeks%3Aeu-west-1%3A1%3Acluster%2Fprod/list/v1/pods",
   );
@@ -118,6 +128,29 @@ test("the list's first rows are named as the screen's are, once its window start
     metrics: null,
   });
   expect(topRows(list)).toBeUndefined();
+});
+
+test("a key is painted once the cursor's row is on screen with its data, whichever row that is", () => {
+  const grid = table([["api-1", "payments"], ["api-2", "payments"], null]);
+  const rows = [...grid.querySelectorAll<HTMLElement>('[role="row"]')];
+  const place = (row: HTMLElement | undefined, top: number, bottom: number) => {
+    if (row) row.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
+  };
+  grid.getBoundingClientRect = () => ({ top: 0, bottom: 100 }) as DOMRect;
+  place(rows[0], 0, 20);
+  place(rows[1], 20, 40);
+  place(rows[2], 40, 60);
+  place(rows[3], 400, 420);
+  expect(cursorRow(grid), "no row has the cursor").toBeUndefined();
+  rows[1]?.setAttribute("data-cursor", "");
+  expect(cursorRow(grid)).toBe(2);
+  rows[1]?.removeAttribute("data-cursor");
+  rows[3]?.setAttribute("data-cursor", "");
+  expect(cursorRow(grid), "a row still waiting for its data").toBeUndefined();
+  rows[3]?.removeAttribute("data-cursor");
+  rows[2]?.setAttribute("data-cursor", "");
+  place(rows[2], 400, 420);
+  expect(cursorRow(grid), "a row below the screen").toBeUndefined();
 });
 
 function listed(view: number, ids: string[]): ListBatch {
