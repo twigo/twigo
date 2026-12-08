@@ -13,7 +13,8 @@ use std::sync::Arc;
 use kube::config::{Kubeconfig, KubeconfigError};
 use yaml_edit::{Mapping, Sequence, YamlFile, yaml_eq};
 
-use super::write::{Lock, WriteError, linked_end, replace};
+use super::write::{Lock, WriteError};
+use crate::files::{linked_end, replace};
 
 /// What a file that does not exist, or holds nothing, starts as.
 const EMPTY: &str = "apiVersion: v1\nkind: Config\nclusters: []\nusers: []\ncontexts: []\n";
@@ -473,7 +474,7 @@ pub fn append(
     for (section, entry) in plan.moving {
         sequence(&into, section).push(entry);
     }
-    replace(&resolved, &file.to_string())?;
+    replace(&resolved, file.to_string().as_bytes())?;
     Ok(Appended::Moved)
 }
 

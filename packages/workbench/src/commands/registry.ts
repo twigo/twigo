@@ -28,6 +28,12 @@ export interface CommandDescriptor {
   readonly enablement?: string;
   /** What else it needs, as permissions RBAC grants, each saying why the command cannot run while it fails. */
   readonly requires?: readonly Requirement[];
+  /**
+   * It acts on what its caller names, so nothing offers it to a person: the
+   * palette, the keybindings' completion and their schema leave it out, and a
+   * user rule that names it still binds it.
+   */
+  readonly internal?: boolean;
   /** It destroys what it acts on, so menus draw it in the error tone. */
   readonly danger?: boolean;
   /**

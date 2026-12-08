@@ -29,6 +29,7 @@ use twigo_policy::Policy;
 use twigo_sessions::terminal::{Spec, Terminal};
 
 use crate::proxy::ProxyProcess;
+use crate::settings::ForContext;
 use crate::windows::{Follows, WindowId};
 use crate::{Core, Window};
 use directory::Directory;
@@ -155,22 +156,25 @@ impl Terminals {
 }
 
 /// How a terminal of `context` reaches clusters: through the policy proxy
-/// where the admin's policy file says so, or the context is not
-/// `read-write`, an unlocked one included; else with the user's own
-/// kubeconfig. A later change of mode changes nothing in a terminal, whose
+/// where the admin's policy file says so, the context is not `read-write`,
+/// an unlocked one included, or the person's `settings` for it say so or
+/// could not be read; else with the user's own kubeconfig. Nothing the
+/// person writes turns off what the policy or the mode turns on. A later
+/// change of mode or of the setting changes nothing in a terminal, whose
 /// proxy follows the mode by itself.
-pub(crate) fn kind(policy: &Policy, context: &str) -> TerminalKind {
-    if policy.uses_policy_proxy(context) {
-        TerminalKind::Proxy {
-            why: ProxyWhy::PolicyFile,
-        }
+pub(crate) fn kind(policy: &Policy, settings: &ForContext, context: &str) -> TerminalKind {
+    let why = if policy.uses_policy_proxy(context) {
+        ProxyWhy::PolicyFile
     } else if policy.access(context).mode != Mode::ReadWrite {
-        TerminalKind::Proxy {
-            why: ProxyWhy::Mode,
-        }
+        ProxyWhy::Mode
+    } else if settings.unreadable {
+        ProxyWhy::SettingsUnreadable
+    } else if settings.settings.terminal_use_policy_proxy {
+        ProxyWhy::Setting
     } else {
-        TerminalKind::Kubeconfig
-    }
+        return TerminalKind::Kubeconfig;
+    };
+    TerminalKind::Proxy { why }
 }
 
 impl Core {
@@ -199,7 +203,11 @@ impl Core {
         let Some(found) = contexts.find(&context) else {
             return Err(crate::errors::unlisted(&context));
         };
-        let kind = kind(&self.policy, &context);
+        let kind = kind(
+            &self.policy,
+            &self.user_files.for_context(&context),
+            &context,
+        );
         let sources = self
             .catalog
             .sources()

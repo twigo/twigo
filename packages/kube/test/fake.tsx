@@ -103,11 +103,9 @@ export async function setupEdit(
   });
   edits.copies.see(uri, JSON.stringify(base), false);
   const run = (id: string) =>
-    workbench.commands.execute(
-      id,
-      editLookup(edits, uri, workbench.keys.lookup(null)),
-      { uri },
-    );
+    workbench.commands.execute(id, editLookup(workbench.keys, edits, uri), {
+      uri,
+    });
   return {
     fake,
     workbench,
@@ -139,7 +137,7 @@ export async function setupManifest(
   const execute = (id: string) =>
     workbench.commands.execute(
       id,
-      editLookup(edits, manifest, workbench.keys.lookup(null)),
+      editLookup(workbench.keys, edits, manifest),
       { uri: manifest },
     );
   return { ...setup, manifest, pick, execute };

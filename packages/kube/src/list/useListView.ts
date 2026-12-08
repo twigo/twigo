@@ -53,13 +53,15 @@ const never = () => () => undefined;
  * and the new one starts with the metrics state the old one said. The
  * window, and whether the list reads its metric columns, always go to the
  * newest subscription, and the second never opens another. A list that
- * does not show holds the acknowledgement of the batch it has.
+ * does not show holds the acknowledgement of the batch it has. A list
+ * flashes the cells a batch changed while `flashes` is on, as of the batch.
  */
 export function useListView(
   backend: Backend,
   frames: Frames,
   query: ListQuery | undefined,
   shown = true,
+  flashes = false,
 ) {
   const key = query && JSON.stringify({ ...query, ...NO_VIEW });
   const shape = query && JSON.stringify(viewOf(query));
@@ -72,6 +74,7 @@ export function useListView(
   const window = useRef<readonly [number, number]>([0, 40]);
   const reads = useRef(false);
   const showing = useRef(shown);
+  const flashing = useRef(flashes);
   const newest = useRef<ListView>(undefined);
   const current = useRef<Live>(undefined);
   /** Ends the subscription on screen, which its successor's first batch replaces. */
@@ -106,7 +109,7 @@ export function useListView(
     view.setShown(showing.current);
     let shown = false;
     const record = view.subscribe(() => {
-      flash.record(view.getSnapshot(), performance.now());
+      flash.record(view.getSnapshot(), performance.now(), flashing.current);
       if (!shown) show();
     });
     const end = () => {
@@ -143,6 +146,10 @@ export function useListView(
     newest.current?.setShown(shown);
     current.current?.view.setShown(shown);
   }, [shown]);
+
+  useEffect(() => {
+    flashing.current = flashes;
+  }, [flashes]);
 
   const setWindow = useCallback((start: number, end: number) => {
     window.current = [start, end];

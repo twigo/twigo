@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { textOptions } from "./monaco";
+import type { Uri } from "monaco-editor/editor";
+import { setJsonSchema, textOptions } from ".";
 
-const fake = vi.hoisted(() => ({ remeasured: 0 }));
+const fake = vi.hoisted(() => ({
+  remeasured: 0,
+  diagnostics: vi.fn<(options: unknown) => void>(),
+}));
 
 vi.mock("monaco-editor/editor", () => ({
   editor: {
@@ -14,7 +18,6 @@ vi.mock("monaco-editor/editor", () => ({
   MarkerSeverity: {},
   Uri: {},
 }));
-vi.mock("monaco-editor/languages/definitions/yaml/register", () => ({}));
 vi.mock("monaco-editor/features/clipboard/register", () => ({}));
 vi.mock("monaco-editor/features/codeAction/register", () => ({}));
 vi.mock("monaco-editor/features/comment/register", () => ({}));
@@ -34,12 +37,19 @@ vi.mock(
 );
 vi.mock("monaco-editor/features/wordOperations/register", () => ({}));
 vi.mock("monaco-editor/editor/editor.worker?worker", () => ({
-  default: vi.fn(),
+  default: function EditorWorker() {
+    return { made: "the editor's" };
+  },
 }));
-vi.mock("monaco-yaml/yaml.worker?worker", () => ({ default: vi.fn() }));
-vi.mock("monaco-yaml", () => ({ configureMonacoYaml: () => ({}) }));
+vi.mock("monaco-editor/languages/features/json/json.worker?worker", () => ({
+  default: function JsonWorker() {
+    return { made: "json's" };
+  },
+}));
+vi.mock("monaco-editor/languages/features/json/register", () => ({
+  jsonDefaults: { setDiagnosticsOptions: fake.diagnostics },
+}));
 vi.mock("./theme", () => ({ followTheme: () => undefined }));
-vi.mock("./monaco.css", () => ({}));
 
 const FAMILY = '"JetBrains Mono", monospace';
 const REGULAR = `13px ${FAMILY}`;
@@ -115,4 +125,46 @@ test("Monaco measures again when a face fails to load, once the other has settle
   await vi.waitFor(() => {
     expect(fake.remeasured).toBe(1);
   });
+});
+
+test("Monaco's worker for the json label is the JSON language's, and any other label gets the editor's", async () => {
+  const made = async (label: string) =>
+    (await self.MonacoEnvironment?.getWorker?.("workerMain.js", label)) as
+      { made: string } | undefined;
+  expect(await made("json")).toEqual({ made: "json's" });
+  expect(await made("monaco-editor-worker")).toEqual({ made: "the editor's" });
+});
+
+test("the JSON language reads comments and trailing commas as the files hold them, and validates a model by the schema it was given", () => {
+  const model = (path: string) =>
+    ({ toString: () => `twigo-edit:/${path}` }) as unknown as Uri;
+  const settings = { type: "object" };
+  const keybindings = { type: "array" };
+  setJsonSchema(model("settings"), "twigo-schema:/settings", settings);
+  setJsonSchema(model("keybindings"), "twigo-schema:/keybindings", keybindings);
+  expect(fake.diagnostics).toHaveBeenLastCalledWith({
+    validate: true,
+    allowComments: true,
+    comments: "ignore",
+    trailingCommas: "ignore",
+    schemas: [
+      {
+        uri: "twigo-schema:/settings",
+        fileMatch: ["twigo-edit:/settings"],
+        schema: settings,
+      },
+      {
+        uri: "twigo-schema:/keybindings",
+        fileMatch: ["twigo-edit:/keybindings"],
+        schema: keybindings,
+      },
+    ],
+  });
+
+  setJsonSchema(model("settings"), "twigo-schema:/settings", undefined);
+  expect(fake.diagnostics).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      schemas: [expect.objectContaining({ uri: "twigo-schema:/keybindings" })],
+    }),
+  );
 });

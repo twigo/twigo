@@ -1,6 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
+import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import { Commands } from "../commands/registry";
-import { ContextKeys } from "../contextkey/service";
+import { WORKBENCH_KEYS } from "../contextkey/keys";
+import { strictKeys } from "../testing";
 import { Keybindings } from "./service";
 
 afterEach(() => {
@@ -10,7 +12,7 @@ afterEach(() => {
 function setup() {
   const onError = vi.fn();
   const commands = new Commands(onError);
-  const keys = new ContextKeys();
+  const keys = strictKeys(...WORKBENCH_KEYS);
   const keybindings = new Keybindings(
     commands,
     keys,
@@ -208,7 +210,7 @@ test("a failing command reaches onError", async () => {
 
 test("a user binding added later overrides and can be removed again", async () => {
   const { keybindings, ran } = setup();
-  const remove = keybindings.register("user", [
+  const source = keybindings.register("user", [
     { key: "mod+shift+p", command: "logs" },
   ]);
   keybindings.dispatch(
@@ -218,7 +220,7 @@ test("a user binding added later overrides and can be removed again", async () =
       shiftKey: true,
     }),
   );
-  remove();
+  source.dispose();
   keybindings.dispatch(
     new KeyboardEvent("keydown", {
       code: "KeyP",
@@ -288,4 +290,326 @@ test("softDispatch says a chord waits, and what its next key is, bound or not", 
   expect(next?.waiting).toBe(true);
   const broken = keybindings.softDispatch(press("KeyX"));
   expect(broken).toEqual({ resolution: { kind: "none" }, waiting: true });
+});
+
+test("a rule that cannot be taken is left out and named by its place, and the rest apply", async () => {
+  const { keybindings, ran } = setup();
+  const source = keybindings.register("user", [
+    { key: "mod+", command: "logs", place: "one" },
+    { key: "mod+j", command: "logs", when: "a &&", place: "two" },
+    { key: "mod+j", command: "logs", place: "three" },
+  ]);
+  expect(
+    keybindings.problems(source).map(({ place, code }) => [place, code]),
+  ).toEqual([
+    ["one", "keybindings.key-invalid"],
+    ["two", "keybindings.when-invalid"],
+  ]);
+  keybindings.dispatch(
+    new KeyboardEvent("keydown", { code: "KeyJ", metaKey: true }),
+  );
+  await settle();
+  expect(ran).toEqual(["logs"]);
+});
+
+test("replace swaps the rules of a source in one change, and a disposed source cannot be replaced", async () => {
+  const { keybindings, ran } = setup();
+  const source = keybindings.register("user", [
+    { key: "mod+j", command: "logs" },
+    { key: "mod+u", command: "logs" },
+  ]);
+  const changes = vi.fn();
+  keybindings.changes.subscribe(changes);
+  keybindings.replace(source, [{ key: "mod+i", command: "palette" }]);
+  expect(changes).toHaveBeenCalledTimes(1);
+  for (const code of ["KeyJ", "KeyU", "KeyI"]) {
+    keybindings.dispatch(new KeyboardEvent("keydown", { code, metaKey: true }));
+  }
+  await settle();
+  expect(ran).toEqual(["palette"]);
+  source.dispose();
+  expect(() => {
+    keybindings.replace(source, []);
+  }).toThrow("disposed");
+});
+
+test("a chord that waits is dropped when the rules change", () => {
+  const { keybindings } = setup();
+  keybindings.dispatch(
+    new KeyboardEvent("keydown", { code: "KeyK", metaKey: true }),
+  );
+  expect(keybindings.pending).toHaveLength(1);
+  keybindings.register("user", [{ key: "mod+j", command: "logs" }]);
+  expect(keybindings.pending).toEqual([]);
+});
+
+test("a user rule that names no command is reported until the command exists, and a core rule is not", () => {
+  const { keybindings, commands } = setup();
+  const user = keybindings.register("user", [
+    { key: "mod+j", command: "later", place: "a" },
+    { command: "-later", place: "b" },
+  ]);
+  const core = keybindings.register("core", [
+    { key: "mod+u", command: "never" },
+  ]);
+  const unknown = () =>
+    keybindings.problems(user).map(({ place, code }) => [place, code]);
+  expect(unknown()).toEqual([
+    ["a", "keybindings.unknown-command"],
+    ["b", "keybindings.unknown-command"],
+  ]);
+  expect(keybindings.problems(core)).toEqual([]);
+  const changed = vi.fn();
+  keybindings.problemsChanged.subscribe(changed);
+  commands.register({
+    id: "later",
+    title: "Later",
+    category: "Test",
+    run: () => undefined,
+  });
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(unknown()).toEqual([]);
+});
+
+test("an extension's rule that names no command is reported and takes nothing from the rules under it, until the command exists", () => {
+  const { keybindings, commands } = setup();
+  const extension = keybindings.register("extension", [
+    { key: "mod+shift+p", command: "later", place: "a" },
+  ]);
+  const unknown = () =>
+    keybindings.problems(extension).map(({ place, code }) => [place, code]);
+  expect(unknown()).toEqual([["a", "keybindings.unknown-command"]]);
+  expect(keybindings.keysOf("palette")?.label).toBe("⇧⌘P");
+  const changed = vi.fn();
+  keybindings.problemsChanged.subscribe(changed);
+  commands.register({
+    id: "later",
+    title: "Later",
+    category: "Test",
+    run: () => undefined,
+  });
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(unknown()).toEqual([]);
+  expect(keybindings.keysOf("palette")).toBeUndefined();
+});
+
+test("a user rule that names no command takes nothing from the rules under it, until the command exists", async () => {
+  const { keybindings, commands, ran } = setup();
+  const press = () =>
+    keybindings.dispatch(
+      new KeyboardEvent("keydown", {
+        code: "KeyP",
+        metaKey: true,
+        shiftKey: true,
+      }),
+    );
+  keybindings.register("user", [{ key: "mod+shift+p", command: "later" }]);
+  expect(keybindings.keysOf("palette")?.label).toBe("⇧⌘P");
+  press();
+  await settle();
+  expect(ran).toEqual(["palette"]);
+  commands.register({
+    id: "later",
+    title: "Later",
+    category: "Test",
+    run: () => {
+      ran.push("later");
+    },
+  });
+  expect(keybindings.keysOf("palette")).toBeUndefined();
+  press();
+  await settle();
+  expect(ran).toEqual(["palette", "later"]);
+});
+
+test("a command that registers late tells what listens to the changes of the keys, which hold the hints", () => {
+  const { keybindings, commands } = setup();
+  keybindings.register("user", [{ key: "mod+shift+p", command: "later" }]);
+  const changed = vi.fn();
+  keybindings.changes.subscribe(changed);
+  commands.register({
+    id: "later",
+    title: "Later",
+    category: "Test",
+    run: () => undefined,
+  });
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+test("a context key that registers late tells what listens to the changes of the keys", () => {
+  const { keybindings, keys } = setup();
+  keybindings.register("user", [
+    { key: "mod+shift+p", command: "logs", when: "later" },
+  ]);
+  const changed = vi.fn();
+  keybindings.changes.subscribe(changed);
+  keys.registry.register([{ key: "later", description: "Registers late." }]);
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+test("a rule whose key the layout cannot type is reported until a layout can", () => {
+  const { keybindings } = setup();
+  const source = keybindings.register("core", [
+    { key: "mod+ß", command: "logs", place: "a" },
+  ]);
+  expect(keybindings.problems(source).map(({ code }) => code)).toEqual([
+    "keybindings.key-unmapped",
+  ]);
+  keybindings.setLayout(german);
+  expect(keybindings.problems(source)).toEqual([]);
+});
+
+test("a command's hint goes where later rules of other commands take its key together", () => {
+  const { keybindings, commands } = setup();
+  for (const id of ["a", "b", "c"]) {
+    commands.register({
+      id,
+      title: id,
+      category: "Test",
+      run: () => undefined,
+    });
+  }
+  keybindings.register("core", [
+    { key: "mod+u", command: "a", when: "listFocus" },
+    { key: "mod+u", command: "b", when: "listFocus && inputFocus" },
+  ]);
+  expect(keybindings.keysOf("a")?.label).toBe("⌘U");
+  keybindings.register("core", [
+    { key: "mod+u", command: "c", when: "listFocus && !inputFocus" },
+  ]);
+  expect(keybindings.keysOf("a")).toBeUndefined();
+});
+
+test("a user rule binds an internal command", async () => {
+  const { keybindings, commands, ran } = setup();
+  commands.register({
+    id: "internal",
+    title: "Internal",
+    category: "Test",
+    internal: true,
+    run: () => {
+      ran.push("internal");
+    },
+  });
+  const source = keybindings.register("user", [
+    { key: "mod+j", command: "internal" },
+  ]);
+  keybindings.dispatch(
+    new KeyboardEvent("keydown", { code: "KeyJ", metaKey: true }),
+  );
+  await settle();
+  expect(ran).toEqual(["internal"]);
+  expect(keybindings.problems(source)).toEqual([]);
+});
+
+test("a user rule that reads a context key nobody registered is reported and left out until somebody does", async () => {
+  const { keybindings, keys, ran } = setup();
+  const source = keybindings.register("user", [
+    {
+      key: "mod+j",
+      command: "logs",
+      when: "elsewhere && !listFocus",
+      place: 1,
+    },
+    { command: "-palette", when: "elsewhere", place: 2 },
+  ]);
+  expect(
+    keybindings.problems(source).map(({ place, code }) => [place, code]),
+  ).toEqual([
+    [1, "keybindings.unknown-context-key"],
+    [2, "keybindings.unknown-context-key"],
+  ]);
+  const press = (code: string, init: KeyboardEventInit = {}) =>
+    keybindings.dispatch(new KeyboardEvent("keydown", { code, ...init }));
+  expect(press("KeyJ", { metaKey: true })).toBe(false);
+  expect(press("KeyP", { metaKey: true, shiftKey: true })).toBe(true);
+  keys.registry.register([{ key: "elsewhere", description: "Elsewhere." }]);
+  keys.set("elsewhere", true);
+  expect(keybindings.problems(source)).toEqual([]);
+  expect(press("KeyJ", { metaKey: true })).toBe(true);
+  await settle();
+  expect(ran).toEqual(["palette", "logs"]);
+});
+
+test.each([
+  ["true by its own negation", "typo || !typo"],
+  ["false by a constant", "listFocus && false && typo"],
+  ["false by a contradiction", "listFocus && !(typo && !typo)"],
+])(
+  "a user rule that reads a key nobody registered is reported and left out where the form collapses to %s",
+  (_, when) => {
+    const { keybindings } = setup();
+    const source = keybindings.register("user", [
+      { key: "mod+j", command: "logs", when, place: "typo" },
+      { command: "-palette", when, place: "removal" },
+    ]);
+    expect(
+      keybindings.problems(source).map(({ place, code }) => [place, code]),
+    ).toEqual([
+      ["typo", "keybindings.unknown-context-key"],
+      ["removal", "keybindings.unknown-context-key"],
+    ]);
+    const press = (code: string, init: KeyboardEventInit = {}) =>
+      keybindings.dispatch(new KeyboardEvent("keydown", { code, ...init }));
+    expect(press("KeyJ", { metaKey: true })).toBe(false);
+    expect(press("KeyP", { metaKey: true, shiftKey: true })).toBe(true);
+  },
+);
+
+test("a rule whose when is too large is a problem of its own, and a built-in one throws", () => {
+  const { keybindings } = setup();
+  const large = Array.from(
+    { length: 12 },
+    (_, at) => `(k${String(at)}a || k${String(at)}b)`,
+  ).join(" && ");
+  const source = keybindings.register("user", [
+    { key: "mod+j", command: "logs", when: large, place: "wide" },
+  ]);
+  const [problem] = keybindings.problems(source);
+  expect(problem).toMatchObject({
+    place: "wide",
+    code: "keybindings.when-invalid",
+  });
+  expect(problem?.message).toContain("too large");
+  expect(() =>
+    keybindings.register("builtin", [
+      { key: "mod+j", command: "logs", when: large },
+    ]),
+  ).toThrow("when-invalid");
+});
+
+test("a when that ends as one term but takes more work than the bound to build is too large, and its problem names the work", () => {
+  const { keybindings } = setup();
+  const pairs = Array.from(
+    { length: 8 },
+    (_, at) => `k${String(at)}a && k${String(at)}b`,
+  ).join(" || ");
+  const source = keybindings.register("user", [
+    { key: "mod+j", command: "logs", when: `false && !(${pairs})`, place: "w" },
+  ]);
+  const [problem] = keybindings.problems(source);
+  expect(problem?.message).toContain("building its form takes more work");
+});
+
+test("a built-in rule that cannot be taken throws where the registry is strict, and a person's is only reported", () => {
+  const commands = new Commands(vi.fn());
+  const keys = strictKeys();
+  const keybindings = new Keybindings(
+    commands,
+    keys,
+    { id: "us", keys: {} },
+    "mac",
+  );
+  const bad = [{ key: "mod+", command: "palette" }];
+  expect(() => keybindings.register("core", bad)).toThrow("key-invalid");
+  expect(() =>
+    keybindings.register("builtin", [
+      { key: "mod+k", command: "palette", when: "a &&" },
+    ]),
+  ).toThrow("when-invalid");
+  const source = keybindings.register("user", bad);
+  expect(keybindings.problems(source).map(({ code }) => code)).toEqual([
+    "keybindings.key-invalid",
+  ]);
+  keybindings.register("extension", bad);
 });

@@ -691,13 +691,7 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
     .await;
     answered(started.local).await;
     core.state_flush().unwrap();
-    core.shutdown();
-    let first = Arc::downgrade(&core);
-    drop(core);
-    eventually("the first core is gone", || async {
-        first.upgrade().is_none()
-    })
-    .await;
+    stop(core).await;
     eventually("the port is free again", || async {
         std::net::TcpListener::bind(("127.0.0.1", started.local)).is_ok()
     })
@@ -798,6 +792,77 @@ async fn a_restart_restores_a_forward_listening_and_asks_the_cluster_only_when_u
         .ok();
     assert!(connections.load(Ordering::SeqCst) > 0, "it asked then");
     cluster.delete().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a kind cluster: TWIGO_TEST_KUBECONFIG"]
+async fn a_restart_puts_a_forward_back_as_forwards_on_start_says() {
+    let _lock = LOCK.lock().await;
+    let cluster = Cluster::connect("on-start").await;
+    cluster.serve_solo().await;
+    let first = tempfile::tempdir().unwrap();
+    let (core, poll) = core(first.path(), &cluster).await;
+    let started = start(&core, cluster.pod(), 8080, Some(free())).await;
+    state(&core, &poll, started.id, "the forward is ready", |state| {
+        *state == ForwardState::Ready
+    })
+    .await;
+    core.state_flush().unwrap();
+    stop(core).await;
+
+    for on_start in ["restore", "stopped", "none"] {
+        eventually("the port is free again", || async {
+            std::net::TcpListener::bind(("127.0.0.1", started.local)).is_ok()
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["config", "state.json"] {
+            std::fs::copy(first.path().join(file), dir.path().join(file)).unwrap();
+        }
+        let settings = dir.path().join("settings");
+        std::fs::create_dir(&settings).unwrap();
+        let set = format!(
+            r#"{{"[context:{}]": {{"forwards.onStart": "{on_start}"}}}}"#,
+            cluster.context
+        );
+        std::fs::write(settings.join("settings.json"), set).unwrap();
+        let (core, poll) = running(dir.path());
+        if on_start == "none" {
+            let next = start(&core, cluster.pod(), 8080, Some(free())).await;
+            assert!(next.id.0 > started.id.0, "no id is given twice");
+            assert_eq!(forwards(&core, &poll).len(), 1, "the saved one is gone");
+        } else {
+            eventually("the forward is back", || async {
+                forwards(&core, &poll)
+                    .iter()
+                    .any(|forward| forward.id == started.id)
+            })
+            .await;
+            let back = forward(&core, &poll, started.id);
+            let listens = TcpStream::connect(("127.0.0.1", started.local))
+                .await
+                .is_ok();
+            match on_start {
+                "restore" => {
+                    assert_eq!(back.state, ForwardState::Restored);
+                    assert!(listens, "it listens");
+                }
+                _ => {
+                    assert_eq!(back.state, ForwardState::Stopped);
+                    assert!(!listens, "it does not listen");
+                }
+            }
+        }
+        stop(core).await;
+    }
+    cluster.delete().await;
+}
+
+async fn stop(core: Started) {
+    core.shutdown();
+    let gone = Arc::downgrade(&core);
+    drop(core);
+    eventually("the core is gone", || async { gone.upgrade().is_none() }).await;
 }
 
 async fn core_over(dir: &Path, real: &str, relay: u16) -> (Started, Arc<Window>) {

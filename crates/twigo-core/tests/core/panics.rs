@@ -10,21 +10,10 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
 use twigo_core::Core;
-use twigo_core::testing::TestCore;
+use twigo_core::testing::{TestCore, next, until};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{Environment, StateEntry};
 use twigo_panic::inject;
-
-async fn until(what: &str, reached: impl Fn() -> bool) {
-    let waited = tokio::time::timeout(Duration::from_secs(10), async {
-        while !reached() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    });
-    waited
-        .await
-        .unwrap_or_else(|_| panic!("not within ten seconds: {what}"));
-}
 
 const ONE: &str = "
 clusters: [{ name: c, cluster: { server: 'http://127.0.0.1:1' } }]
@@ -80,6 +69,31 @@ async fn a_kubeconfig_watch_that_panics_is_followed_again() {
 
     write(dir.path(), THREE);
     until("the new watch", || listed(&core) == 3).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settings_watch_that_panics_is_followed_again() {
+    inject::arm("settings watch", 1);
+    let dir = tempfile::tempdir().unwrap();
+    let test = TestCore::new(dir.path()).settings(r#"{"list.flash": false}"#);
+    let file = test.config_dir().join("settings.json");
+    let (core, windows) = test.start();
+    let window = windows.open("main");
+    let (sent, mut settings) = mpsc::unbounded_channel();
+    let first = core
+        .follow_settings(&window, move |read| sent.send(read).is_ok())
+        .await;
+    assert!(!first.list_flash);
+
+    std::fs::write(&file, r#"{"list.flash": true}"#).unwrap();
+    assert!(
+        next(&mut settings).await.list_flash,
+        "the watch started again reads the file"
+    );
+    assert_eq!(inject::armed("settings watch"), 0, "it panicked");
+
+    std::fs::write(&file, r#"{"list.flash": false}"#).unwrap();
+    assert!(!next(&mut settings).await.list_flash, "the new watch");
 }
 
 #[tokio::test(flavor = "multi_thread")]

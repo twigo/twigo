@@ -1,7 +1,7 @@
 import { ScrollText } from "lucide-react";
 import * as v from "valibot";
 import type { LogTarget } from "@twigo/protocol";
-import type { Workbench } from "@twigo/workbench";
+import { type ContextKeyDescriptor, type Workbench } from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
 import { LOGS_KIND, logsUri, parseLogsUri } from "../uri";
 import { logsKind } from "./entries";
@@ -13,18 +13,27 @@ import type { LogsTab, LogsTabs } from "./state";
  * opened by `l` on a row, in the details and in an object's editor through
  * `k8s.logs.open`, and the keys of a logs tab.
  */
+const LOGS_KEYS: readonly ContextKeyDescriptor[] = [
+  { key: "logsFocus", description: "The focus is in a logs tab." },
+  {
+    key: "logs.lines",
+    description: "The focus is in the lines of a logs tab.",
+  },
+  { key: "logsReopenable", description: "A closed logs tab can be reopened." },
+];
+
 export function registerLogs(
   workbench: Workbench,
   tabs: LogsTabs,
   paths: TabPaths,
 ): void {
   const { editors, commands, keybindings, keys, menus, spaces } = workbench;
+  keys.registry.register(LOGS_KEYS);
   editors.onClose((uri) => {
     tabs.closed(uri);
   });
 
   editors.register({
-    id: "kube.logs",
     kind: LOGS_KIND,
     area: "panel",
     title: (uri) => {
@@ -92,6 +101,7 @@ export function registerLogs(
   };
   commands.register({
     id: "k8s.logs.open",
+    internal: true,
     title: "Logs",
     category: "Logs",
     icon: ScrollText,
@@ -100,8 +110,6 @@ export function registerLogs(
       if (asked) open(asked.object, asked.choice);
     },
   });
-  // It acts on the object its caller names, so the palette has nothing to give it.
-  menus.append("commandPalette", { command: "k8s.logs.open", when: "false" });
 
   const active = () => editors.activeIn("panel");
   const toggles: readonly {
@@ -124,7 +132,7 @@ export function registerLogs(
       id,
       title,
       category: "Logs",
-      enablement: "logLines",
+      enablement: "logs.lines",
       run: () => {
         const uri = active();
         if (!uri) return;
@@ -150,7 +158,7 @@ export function registerLogs(
   });
   // Bare keys fire only while the lines have the focus, never in a field.
   keybindings.register("core", [
-    ...toggles.map(({ id, key }) => ({ key, command: id, when: "logLines" })),
+    ...toggles.map(({ id, key }) => ({ key, command: id, when: "logs.lines" })),
     { key: "mod+f", command: "k8s.logs.find", when: "logsFocus" },
   ]);
 }

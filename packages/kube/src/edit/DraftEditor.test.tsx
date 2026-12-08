@@ -124,12 +124,10 @@ async function drafted({
     await screen.findByTestId("yaml");
   }
   const run = (id: string) =>
-    workbench.commands.execute(
-      id,
-      editLookup(edits, URI, workbench.keys.lookup(null)),
-      { uri: URI },
-    );
-  const keys = () => editLookup(edits, URI, workbench.keys.lookup(null));
+    workbench.commands.execute(id, editLookup(workbench.keys, edits, URI), {
+      uri: URI,
+    });
+  const keys = () => editLookup(workbench.keys, edits, URI);
   const closed = (uri: string) => {
     for (const [listener] of onClose.mock.calls) listener(uri);
   };

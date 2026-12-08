@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp, X, type LucideIcon } from "lucide-react";
 import type { Area } from "./editors/registry";
 import type { Workbench } from "./services";
 import type { MenuId } from "./commands/menus";
-import type { KeybindingRule } from "./keybindings/resolver";
+import type { KeybindingRule } from "./keybindings/rules";
 import {
   commandsProvider,
   helpProvider,
@@ -23,6 +23,7 @@ import { registerSpaceColor } from "./spaces/colorCommand";
 import { registerContextModes } from "./spaces/modeCommands";
 import { registerQuickInputCommands } from "./quickaccess/commands";
 import { registerReportCommands } from "./report/commands";
+import { registerUserFiles } from "./userfiles/register";
 import {
   CANCEL_COUNTDOWN,
   COUNTING_DOWN,
@@ -67,7 +68,7 @@ const ZOOM: readonly {
   {
     id: "workbench.action.zoomIn",
     title: "Zoom In",
-    keys: ["mod+numpad_add", "mod+shift+=", "mod+="],
+    keys: ["mod+numpad_add", "mod+=", "mod++"],
     method: "zoomIn",
   },
   {
@@ -348,6 +349,7 @@ export function registerCore(workbench: Workbench): void {
   registerQuickInputCommands(workbench, rules);
   registerReportCommands(workbench);
   registerAgents(workbench);
+  registerUserFiles(workbench);
   keybindings.register("core", rules);
 
   const menubar: readonly [MenuId, string, readonly string[]][] = [

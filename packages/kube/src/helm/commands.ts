@@ -18,6 +18,7 @@ import { LIST_URI, objectOf } from "../selection";
 import type { ListServices } from "../services";
 import { diffUri, helmUri, listUri, parseListUri } from "../uri";
 import {
+  HELM_KEYS,
   HELM_NO_COMMAND,
   HELM_PREVIOUS,
   HELM_REVISION,
@@ -98,7 +99,8 @@ export function registerHelm(
   workbench: Workbench,
   { selection, releases }: Pick<ListServices, "selection" | "releases">,
 ): void {
-  const { commands, menus, editors, keybindings, spaces } = workbench;
+  const { commands, menus, editors, keybindings, keys, spaces } = workbench;
+  keys.registry.register(HELM_KEYS);
   const copy = async (text: string) => {
     await navigator.clipboard.writeText(text);
   };
@@ -163,7 +165,7 @@ export function registerHelm(
   };
 
   commands.register({
-    id: "helm.list.open",
+    id: "k8s.helm.list.open",
     title: "Show Helm Releases",
     category: "Helm",
     icon: ShipWheel,
@@ -173,13 +175,13 @@ export function registerHelm(
     },
   });
   menus.append("menubar/go", {
-    command: "helm.list.open",
+    command: "k8s.helm.list.open",
     group: "3_kubernetes",
     order: 2,
   });
 
   place(
-    "helm.release.open",
+    "k8s.helm.release.open",
     "Open Release",
     SquareArrowOutUpRight,
     [["resource/context", "navigation"]],
@@ -197,7 +199,7 @@ export function registerHelm(
     },
   );
   place(
-    "helm.release.copyCommand",
+    "k8s.helm.release.copyCommand",
     "Copy helm Command",
     Copy,
     [
@@ -223,7 +225,7 @@ export function registerHelm(
     },
   );
   place(
-    "helm.release.compareWithPrevious",
+    "k8s.helm.release.compareWithPrevious",
     "Compare with Previous",
     GitCompare,
     [["resource/details", "navigation"]],
@@ -282,16 +284,23 @@ export function registerHelm(
     }
   };
   eye(
-    "helm.value.reveal",
+    "k8s.helm.value.reveal",
     "Reveal Value",
     Eye,
     "reveal",
     "helm.canReveal",
     false,
   );
-  eye("helm.value.hide", "Hide Value", EyeOff, "hide", "helm.canHide", false);
   eye(
-    "helm.text.revealAll",
+    "k8s.helm.value.hide",
+    "Hide Value",
+    EyeOff,
+    "hide",
+    "helm.canHide",
+    false,
+  );
+  eye(
+    "k8s.helm.text.revealAll",
     "Reveal All",
     Eye,
     "revealAll",
@@ -299,7 +308,7 @@ export function registerHelm(
     true,
   );
   eye(
-    "helm.text.hideAll",
+    "k8s.helm.text.hideAll",
     "Hide All",
     EyeOff,
     "hideAll",
@@ -308,7 +317,7 @@ export function registerHelm(
   );
 
   commands.register({
-    id: "helm.revisions.clearMarks",
+    id: "k8s.helm.revisions.clearMarks",
     title: "Clear Marks",
     category: "Helm",
     icon: X,
@@ -319,14 +328,14 @@ export function registerHelm(
     },
   });
   menus.append("helm/marked", {
-    command: "helm.revisions.clearMarks",
+    command: "k8s.helm.revisions.clearMarks",
     group: "9_clear",
   });
   // Registered after k8s.details.close, so it takes Escape from it while a mark is held, in an inspector too.
   keybindings.register("core", [
     {
       key: "escape",
-      command: "helm.revisions.clearMarks",
+      command: "k8s.helm.revisions.clearMarks",
       when: "helm.marked",
     },
   ]);
@@ -344,17 +353,16 @@ export function registerHelm(
       title,
       category: "Helm",
       icon,
+      internal: true,
       run: (args) => {
         const parsed = v.safeParse(schema, args);
         if (parsed.success) run(parsed.output);
       },
     });
     menus.append(menu, { command: id, group: "navigation" });
-    // It acts on the revision its caller names, so the palette has nothing to give it.
-    menus.append("commandPalette", { command: id, when: "false" });
   };
   compare(
-    "helm.revision.open",
+    "k8s.helm.revision.open",
     "Open Revision",
     History,
     "helm/revision",
@@ -372,7 +380,7 @@ export function registerHelm(
     editors.open(diffUri({ kind: "release", release, from, to, part }));
   };
   compare(
-    "helm.revision.compareWithPrevious",
+    "k8s.helm.revision.compareWithPrevious",
     "Compare with Previous",
     GitCompare,
     "helm/revision",
@@ -388,7 +396,7 @@ export function registerHelm(
     },
   );
   compare(
-    "helm.revision.compareWithCurrent",
+    "k8s.helm.revision.compareWithCurrent",
     "Compare with Current",
     GitCompare,
     "helm/revision",
@@ -409,7 +417,7 @@ export function registerHelm(
     ["manifest", "Compare Manifests"],
   ] as const) {
     compare(
-      `helm.revisions.${part}`,
+      `k8s.helm.revisions.${part}`,
       title,
       GitCompare,
       "helm/revisions",

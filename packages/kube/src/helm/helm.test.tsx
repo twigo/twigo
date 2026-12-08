@@ -410,13 +410,13 @@ test("a comparison of two revisions asks the core once, however often the editor
 test("the commands that compare revisions take the compare icon, and the one that opens a revision History's", async () => {
   const { commands } = await mountKube();
   for (const id of [
-    "helm.revision.compareWithPrevious",
-    "helm.revision.compareWithCurrent",
-    "helm.revisions.values",
-    "helm.revisions.defaults",
-    "helm.revisions.manifest",
+    "k8s.helm.revision.compareWithPrevious",
+    "k8s.helm.revision.compareWithCurrent",
+    "k8s.helm.revisions.values",
+    "k8s.helm.revisions.defaults",
+    "k8s.helm.revisions.manifest",
   ]) {
     expect(commands.get(id)?.icon).toBe(GitCompare);
   }
-  expect(commands.get("helm.revision.open")?.icon).toBe(History);
+  expect(commands.get("k8s.helm.revision.open")?.icon).toBe(History);
 });

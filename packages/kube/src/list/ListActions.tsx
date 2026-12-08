@@ -133,8 +133,8 @@ function Actions({
   input: ListInput;
   services: ListServices;
 }) {
-  const { keybindings, spaces, quickAccess } = useWorkbench();
-  const { states, statuses, presets, pinned, discovery, grids } = services;
+  const { editors, keybindings, spaces, quickAccess } = useWorkbench();
+  const { states, statuses, presets, pinned, discovery } = services;
   useChanges(states.changes);
   useChanges(states.strip);
   useChanges(statuses.changes);
@@ -388,7 +388,7 @@ function Actions({
                 quickAccess.show("ns ");
               }}
               onClear={() => {
-                grids.focus(uri);
+                editors.focus.request(uri);
                 spaces.update(input.space, (state) => ({
                   ...state,
                   namespaces: [],

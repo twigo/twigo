@@ -104,8 +104,56 @@ test("bare presses are the keys that type or move the caret, without Ctrl, Alt o
   ]) {
     expect(isBare(press(key)), key).toBe(true);
   }
+  for (const key of [
+    "numpad0",
+    "numpad5",
+    "numpad_add",
+    "numpad_subtract",
+    "numpad_multiply",
+    "numpad_divide",
+    "numpad_decimal",
+    "[NumpadEnter]",
+    "[NumpadEqual]",
+    "[NumpadComma]",
+  ]) {
+    expect(isBare(press(key)), key).toBe(true);
+  }
+  expect(isBare(press("mod+numpad5"))).toBe(false);
+  expect(isBare(press("[NumLock]"))).toBe(false);
   expect(isBare(press("escape"))).toBe(false);
   expect(isBare(press("f5"))).toBe(false);
   expect(isBare(press("mod+j"))).toBe(false);
   expect(isBare(press("alt+j"))).toBe(false);
+});
+
+test.each([
+  ["mod+b", "Cmd+B"],
+  ["mod+shift+p", "Shift+Cmd+P"],
+  ["mod+alt+b", "Alt+Cmd+B"],
+  ["mod+1", "Cmd+1"],
+  ["mod+\\", "Cmd+\\"],
+  ["mod+?", "Shift+Cmd+/"],
+  ["mod++", "Shift+Cmd+="],
+  ["mod+=", "Cmd+="],
+  ["mod+enter", "Cmd+Enter"],
+  ["f24", "F24"],
+  ["mod+numpad0", "Cmd+Numpad0"],
+  ["mod+numpad9", "Cmd+Numpad9"],
+  ["mod+numpad_add", "Cmd+NumpadAdd"],
+  ["mod+numpad_subtract", "Cmd+NumpadSubtract"],
+  ["mod+numpad_multiply", "Cmd+NumpadMultiply"],
+  ["mod+numpad_divide", "Cmd+NumpadDivide"],
+  ["mod+numpad_decimal", "Cmd+NumpadDecimal"],
+  ["ctrl+[Backquote]", "Ctrl+Backquote"],
+  ["ctrl+shift+[Backquote]", "Ctrl+Shift+Backquote"],
+  ["mod+[KeyK]", "Cmd+KeyK"],
+  ["[Enter]", "Enter"],
+  ["mod+[IntlBackslash]", undefined],
+  ["mod+[NumLock]", undefined],
+  ["mod+[NumpadEnter]", undefined],
+  ["mod+é", undefined],
+] as const)("%s is the accelerator %s on the US layout", (keys, expected) => {
+  const mapper = new KeyboardMapper(us, "mac");
+  const [chord] = parseKeys(keys, "mac");
+  expect(mapper.accelerator(chord)).toBe(expected);
 });

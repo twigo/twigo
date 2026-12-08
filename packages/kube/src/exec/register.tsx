@@ -1,8 +1,13 @@
 import { RotateCcw, SquareTerminal } from "lucide-react";
 import * as v from "valibot";
 import type { ShellKind, ShellTarget } from "@twigo/protocol";
-import type { QuickPickItem, StatusEntry, Workbench } from "@twigo/workbench";
-import { useChanges } from "@twigo/workbench";
+import {
+  useChanges,
+  type ContextKeyDescriptor,
+  type QuickPickItem,
+  type StatusEntry,
+  type Workbench,
+} from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
 import { EXEC_KIND, execUri, parseExecUri, type ExecInput } from "../uri";
 import { ExecActions } from "./ExecActions";
@@ -40,6 +45,11 @@ const URI_ARGUMENT = v.object({ uri: v.string() });
  * and in an object editor's title through `k8s.shell.open`; a status-bar
  * entry lists the open shells.
  */
+const EXEC_KEYS: readonly ContextKeyDescriptor[] = [
+  { key: "exec.open", description: "A shell is open." },
+  { key: "exec.ended", description: "The shell in the active tab has ended." },
+];
+
 export function registerExec(
   workbench: Workbench,
   tabs: ExecTabs,
@@ -47,11 +57,11 @@ export function registerExec(
 ): void {
   const { backend, commands, editors, keys, menus, operations, quickAccess } =
     workbench;
+  keys.registry.register(EXEC_KEYS);
   editors.onClose((uri) => {
     tabs.closed(uri);
   });
   editors.register({
-    id: "kube.exec",
     kind: EXEC_KIND,
     area: "panel",
     title: (uri) => {
@@ -64,9 +74,6 @@ export function registerExec(
     icon: ({ className }) => <SquareTerminal className={className} />,
     component: ({ uri }) => <ExecEditor uri={uri} tabs={tabs} />,
     actions: ({ uri }) => <ExecActions uri={uri} tabs={tabs} />,
-    focus: (uri) => {
-      tabs.get(uri)?.focus();
-    },
     keep: (uri) => {
       const input = parseExecUri(uri);
       return () => {
@@ -189,6 +196,7 @@ export function registerExec(
 
   commands.register({
     id: "k8s.shell.open",
+    internal: true,
     title: "Shell",
     category: "Shell",
     icon: SquareTerminal,
@@ -202,8 +210,6 @@ export function registerExec(
       });
     },
   });
-  // It acts on the object its caller names, so the palette has nothing to give it.
-  menus.append("commandPalette", { command: "k8s.shell.open", when: "false" });
 
   const uriOf = (args: unknown): string | undefined => {
     const parsed = v.safeParse(URI_ARGUMENT, args);
@@ -214,7 +220,7 @@ export function registerExec(
     title: "Restart Shell",
     category: "Shell",
     icon: RotateCcw,
-    enablement: "execEnded",
+    enablement: "exec.ended",
     sends: "exec",
     run: async (args) => {
       const uri = uriOf(args);
@@ -226,13 +232,13 @@ export function registerExec(
     command: "k8s.shell.restart",
     group: "navigation",
     order: 2,
-    when: "execEnded",
+    when: "exec.ended",
   });
 
   registerPicks(workbench, tabs, {
     noun: "Shell",
     prefix: "k8s.shell",
-    key: "execOpen",
+    key: "exec.open",
     icon: SquareTerminal,
     row: (tab) => ({
       label: execTitle(tab.input),

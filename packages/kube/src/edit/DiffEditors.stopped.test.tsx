@@ -14,7 +14,7 @@ import { Discovery } from "../discovery";
 import { settle } from "../../test/workbench";
 import { diffUri } from "../uri";
 import { DiffEditor } from "./DiffEditors";
-import { createEdits } from "./services";
+import { createEdits, EDIT_KEYS } from "./services";
 
 vi.mock("./DiffView", () => ({
   default: () => <div data-testid="diff" />,
@@ -56,6 +56,7 @@ async function stopped(uri: string, before = false) {
     return ++id;
   });
   const workbench = await testWorkbench(fake);
+  workbench.keys.registry.register(EDIT_KEYS);
   const edits = createEdits(workbench);
   edits.copies.edit(POD, "kind: Pod\n", {
     space: "prod-eu",

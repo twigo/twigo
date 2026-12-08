@@ -11,16 +11,17 @@ use twigo_ipc::command::{
     ContextSignInCancel, ContextsWatch, DiagnosticsLog, DraftDismiss, DraftOpen, ExecReviewGet,
     ExecTrust, ForwardPortsGet, ForwardRemove, ForwardResume, ForwardStart, ForwardStop,
     ForwardsWatch, HelmCompare, HelmListSubscribe, HelmReleaseAck, HelmReleaseClose,
-    HelmReleaseOpen, HelmReleaseSetView, KeyboardLayoutWatch, KubeconfigOfferAnswerSend,
-    KubeconfigOffersWatch, ListAck, ListQueryOnce, ListSetView, ListSetWindow, ListSubscribe,
-    ListUnsubscribe, LogLevelSet, LogReveal, LogsAck, LogsClose, LogsDownload, LogsOpen,
-    LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss, McpClientForget, McpClientMake,
-    McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck, ObjectClose, ObjectOpen,
-    ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue, ReportProblem, ReportSave,
-    ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview, SchemaGet, ShellAcknowledge,
-    ShellClose, ShellContainersGet, ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen,
-    ShellSendInput, ShellSetSize, SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate,
-    UrlOpen,
+    HelmReleaseOpen, HelmReleaseSetView, KeybindingsWatch, KeyboardLayoutWatch,
+    KubeconfigOfferAnswerSend, KubeconfigOffersWatch, ListAck, ListQueryOnce, ListSetView,
+    ListSetWindow, ListSubscribe, ListUnsubscribe, LogLevelSet, LogReveal, LogsAck, LogsClose,
+    LogsDownload, LogsOpen, LogsSetSource, LogsSetView, LogsSetWindow, McpAskDismiss,
+    McpClientForget, McpClientMake, McpClientsGet, McpGrantWithdraw, NamespacesList, ObjectAck,
+    ObjectClose, ObjectOpen, ObjectSetParts, ObjectValues, ProblemsWatch, ReportOpenIssue,
+    ReportProblem, ReportSave, ResourcesWatch, RevisionsCompare, RevisionsGet, RollbackPreview,
+    SchemaGet, SettingsWatch, ShellAcknowledge, ShellClose, ShellContainersGet,
+    ShellEnvironmentRetry, ShellEnvironmentWatch, ShellOpen, ShellSendInput, ShellSetSize,
+    SpaceOpen, SpacesList, StateLoad, StateSet, TerminalCreate, UrlOpen, UserFileReveal,
+    UserFileSave, UserFileWatch,
 };
 use twigo_ipc::{
     DiagnosticsEntry, DiagnosticsLevel, ErrorCode, IpcError, LogVerbosity, McpClientMade,
@@ -95,6 +96,7 @@ of_the_core! {
     RevisionsGet => revisions_get,
     RevisionsCompare => revisions_compare,
     SchemaGet => schema,
+    UserFileSave => user_file_save,
     ShellContainersGet => shell_containers,
     ForwardPortsGet => forward_ports,
     ForwardStart => forward_start,
@@ -170,6 +172,80 @@ impl Handler for ProblemsWatch {
         Answer::later(async move {
             Ok(core
                 .follow_problems(&window, move |problems| sink.send(problems))
+                .await)
+        })
+    }
+}
+
+impl Handler for UserFileWatch {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        file: Self::Request,
+        mut sink: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move {
+            Ok(core
+                .follow_user_file(&window, file, move |text| sink.send(text))
+                .await)
+        })
+    }
+}
+
+/// Shows a user file, or its directory, in the file manager.
+impl Handler for UserFileReveal {
+    type Page = ();
+
+    fn run(
+        cx: &Cx<'_>,
+        (): (),
+        file: Self::Request,
+        _: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let path = cx.core.user_file_to_reveal(file);
+        Answer::Now(cx.host.reveal(&path).map_err(|error| {
+            IpcError::new(
+                ErrorCode::FileUnrevealed,
+                format!("could not show the file: {error}"),
+            )
+        }))
+    }
+}
+
+impl Handler for SettingsWatch {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        (): (),
+        mut sink: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move {
+            Ok(core
+                .follow_settings(&window, move |settings| sink.send(settings))
+                .await)
+        })
+    }
+}
+
+impl Handler for KeybindingsWatch {
+    type Page = Arc<Window>;
+
+    fn run(
+        cx: &Cx<'_>,
+        window: Arc<Window>,
+        (): (),
+        mut sink: Sink<Self::Message>,
+    ) -> Answer<Self::Response> {
+        let core = Arc::clone(cx.core);
+        Answer::later(async move {
+            Ok(core
+                .follow_keybindings(&window, move |file| sink.send(file))
                 .await)
         })
     }

@@ -1,30 +1,57 @@
+import { and, Budget, negate, or } from "./form";
+
 /**
  * When-expressions over context keys (ARCHITECTURE 5.1): the subset `==`,
- * `!=`, `&&`, `||`, `!`, `=~`, `in`, `<`, `>` of VS Code's grammar, with its
- * precedence and coercions (src/vs/platform/contextkey/common/contextkey.ts at
- * 1.144.0): `==` is JavaScript's, `<` and `>` parseFloat the key's value, and
- * `=~` tests it as a string.
+ * `!=`, `&&`, `||`, `!`, `=~`, `in`, `not in`, `<`, `<=`, `>`, `>=` of VS
+ * Code's grammar, with its precedence and coercions
+ * (src/vs/platform/contextkey/common/contextkey.ts at 1.144.0): `==` is
+ * JavaScript's, the comparisons parseFloat the key's value and the number it
+ * is compared with, and `=~` tests it as a string. A parse gives the form
+ * VS Code's parser gives ({@link and}, {@link or}, {@link negate}), and
+ * everything that reads a `when` reads that form.
  */
 
 export type ContextValue = string | number | boolean | readonly string[];
 
 export type Lookup = (key: string) => ContextValue | undefined;
 
+interface Has {
+  readonly op: "has";
+  readonly key: string;
+}
+
+interface In {
+  readonly op: "in";
+  readonly key: string;
+  readonly list: string;
+}
+
+interface Matches {
+  readonly op: "=~";
+  readonly key: string;
+  readonly regex: RegExp;
+}
+
+/** A `!` stands only over what has no opposite of its own: the parser pushes the rest through, as VS Code's does. */
 export type When =
   | { readonly op: "true" | "false" }
-  | { readonly op: "has"; readonly key: string }
-  | { readonly op: "not"; readonly term: When }
+  | Has
+  | { readonly op: "not"; readonly term: Has | In | Matches }
   | { readonly op: "==" | "!="; readonly key: string; readonly value: string }
-  | { readonly op: "<" | ">"; readonly key: string; readonly value: number }
-  | { readonly op: "=~"; readonly key: string; readonly regex: RegExp }
-  | { readonly op: "in"; readonly key: string; readonly list: string }
+  | {
+      readonly op: "<" | "<=" | ">" | ">=";
+      readonly key: string;
+      readonly value: number;
+    }
+  | Matches
+  | In
   | { readonly op: "&&" | "||"; readonly terms: readonly When[] };
 
 export class WhenSyntaxError extends Error {
   constructor(
     readonly source: string,
     readonly offset: number,
-    reason: string,
+    readonly reason: string,
   ) {
     super(`${reason} at ${offset} in "${source}"`);
     this.name = "WhenSyntaxError";
@@ -36,7 +63,8 @@ type Token =
   | { kind: "op"; text: Operator; at: number }
   | { kind: "end"; at: number };
 
-type Operator = "(" | ")" | "!" | "&&" | "||" | "==" | "!=" | "=~" | "<" | ">";
+type Operator =
+  "(" | ")" | "!" | "&&" | "||" | "==" | "!=" | "=~" | "<" | "<=" | ">" | ">=";
 
 const OPERATORS: readonly Operator[] = [
   "&&",
@@ -47,6 +75,8 @@ const OPERATORS: readonly Operator[] = [
   "(",
   ")",
   "!",
+  "<=",
+  ">=",
   "<",
   ">",
 ];
@@ -86,7 +116,12 @@ function tokenize(source: string): Token[] {
   return tokens;
 }
 
-/** A regex literal `/…/` or `/…/i` follows `=~`; `\/` escapes a slash. */
+/**
+ * A regex literal `/…/` follows `=~`, scanned as VS Code's scanner does: a `/`
+ * ends it unless a backslash escapes it or it stands in a character class
+ * `[…]`, and the flags are the run of `i`, `g`, `s`, `m`, `y` and `u` that
+ * follows, so any other letter after it is a token of its own.
+ */
 function regexAfter(source: string, from: number, tokens: Token[]): number {
   let at = from;
   while (/\s/.test(source.charAt(at))) at++;
@@ -94,13 +129,20 @@ function regexAfter(source: string, from: number, tokens: Token[]): number {
     throw new WhenSyntaxError(source, at, "expected a regex after =~");
   }
   let end = at + 1;
-  while (end < source.length && source.charAt(end) !== "/") {
-    end += source.charAt(end) === "\\" ? 2 : 1;
+  let escaped = false;
+  let inClass = false;
+  for (; ; end++) {
+    if (end >= source.length) {
+      throw new WhenSyntaxError(source, at, "unclosed regex");
+    }
+    const char = source.charAt(end);
+    if (escaped) escaped = false;
+    else if (char === "/" && !inClass) break;
+    else if (char === "[") inClass = true;
+    else if (char === "\\") escaped = true;
+    else if (char === "]") inClass = false;
   }
-  if (end >= source.length) {
-    throw new WhenSyntaxError(source, at, "unclosed regex");
-  }
-  const flags = /^[a-z]*/.exec(source.slice(end + 1))?.[0] ?? "";
+  const flags = /^[igsmyu]*/.exec(source.slice(end + 1))?.[0] ?? "";
   tokens.push({
     kind: "regex",
     text: source.slice(at, end + 1 + flags.length),
@@ -109,8 +151,20 @@ function regexAfter(source: string, from: number, tokens: Token[]): number {
   return end + 1 + flags.length;
 }
 
+/** A parsed `when` with the keys its text names, which its form loses where it collapses to `true` or `false`. */
+export interface Parsed {
+  readonly when: When;
+  readonly keys: readonly string[];
+}
+
 export function parseWhen(source: string): When {
+  return parseWhenKeys(source).when;
+}
+
+export function parseWhenKeys(source: string): Parsed {
   const tokens = tokenize(source);
+  const budget = new Budget();
+  const keys = new Set<string>();
   let next = 0;
   const peek = () => tokens[next] ?? tokens[tokens.length - 1];
   const fail = (reason: string, at = peek()?.at ?? source.length): never => {
@@ -122,18 +176,18 @@ export function parseWhen(source: string): When {
   };
   const take = () => tokens[next++];
 
-  const or = (): When => {
-    const first = and();
+  const disjunction = (): When => {
+    const first = conjunction();
     if (!isOp("||")) return first;
     const terms = [first];
     while (isOp("||")) {
       take();
-      terms.push(and());
+      terms.push(conjunction());
     }
-    return { op: "||", terms };
+    return or(terms, true, budget);
   };
 
-  const and = (): When => {
+  const conjunction = (): When => {
     const first = term();
     if (!isOp("&&")) return first;
     const terms = [first];
@@ -141,19 +195,15 @@ export function parseWhen(source: string): When {
       take();
       terms.push(term());
     }
-    return { op: "&&", terms };
+    return and(terms, true, budget);
   };
 
   const term = (): When => {
     if (!isOp("!")) return primary();
     take();
     const token = peek();
-    if (token?.kind === "word" || isOp("(")) {
-      return {
-        op: "not",
-        term: token?.kind === "word" ? constantOrKey() : primary(),
-      };
-    }
+    if (token?.kind === "word") return negate(constantOrKey(), budget);
+    if (isOp("(")) return negate(primary(), budget);
     return fail("expected a key, true, false or ( after !");
   };
 
@@ -161,13 +211,14 @@ export function parseWhen(source: string): When {
     const word = take();
     if (word?.kind !== "word") return fail("expected a key");
     if (word.text === "true" || word.text === "false") return { op: word.text };
+    keys.add(word.text);
     return { op: "has", key: word.text };
   };
 
   const primary = (): When => {
     if (isOp("(")) {
       take();
-      const inner = or();
+      const inner = disjunction();
       if (!isOp(")")) fail("expected )");
       take();
       return inner;
@@ -180,7 +231,19 @@ export function parseWhen(source: string): When {
       take();
       const list = take();
       if (list?.kind !== "word") return fail("expected a key after in");
+      keys.add(list.text);
       return { op: "in", key, list: list.text };
+    }
+    if (token?.kind === "word" && token.text === "not") {
+      take();
+      const keyword = take();
+      if (keyword?.kind !== "word" || keyword.text !== "in") {
+        return fail("expected in after not", keyword?.at);
+      }
+      const list = take();
+      if (list?.kind !== "word") return fail("expected a key after in");
+      keys.add(list.text);
+      return negate({ op: "in", key, list: list.text }, budget);
     }
     if (token?.kind !== "op") return left;
     switch (token.text) {
@@ -195,13 +258,18 @@ export function parseWhen(source: string): When {
           value.kind === "word" && /^(true|false)$/.test(value.text);
         if (!boolean) return { op: token.text, key, value: value.text };
         const holds = (value.text === "true") === (token.text === "==");
-        return holds ? left : { op: "not", term: left };
+        return holds ? left : negate(left, budget);
       }
       case "<":
-      case ">": {
+      case "<=":
+      case ">":
+      case ">=": {
         take();
         const value = take();
-        const number = value?.kind === "word" ? Number(value.text) : NaN;
+        const number =
+          value?.kind === "word" || value?.kind === "quoted"
+            ? Number.parseFloat(value.text)
+            : NaN;
         if (Number.isNaN(number)) {
           return fail(`expected a number after ${token.text}`, value?.at);
         }
@@ -212,15 +280,16 @@ export function parseWhen(source: string): When {
         const literal = take();
         if (literal?.kind !== "regex") return fail("expected a regex");
         const end = literal.text.lastIndexOf("/");
-        const flags = literal.text.slice(end + 1);
-        if (!/^i?$/.test(flags)) {
-          return fail(`unsupported regex flags "${flags}"`, literal.at);
+        const flags = literal.text.slice(end + 1).replace(/[gy]/g, "");
+        try {
+          return {
+            op: "=~",
+            key,
+            regex: new RegExp(literal.text.slice(1, end), flags),
+          };
+        } catch {
+          return fail("invalid regex", literal.at);
         }
-        return {
-          op: "=~",
-          key,
-          regex: new RegExp(literal.text.slice(1, end), flags),
-        };
       }
       case "(":
       case ")":
@@ -231,9 +300,9 @@ export function parseWhen(source: string): When {
     }
   };
 
-  const expression = or();
+  const expression = disjunction();
   if (peek()?.kind !== "end") fail("unexpected token");
-  return expression;
+  return { when: expression, keys: [...keys] };
 }
 
 /** The keys an expression reads. */
@@ -253,7 +322,9 @@ export function keysOf(when: When): string[] {
     case "==":
     case "!=":
     case "<":
+    case "<=":
     case ">":
+    case ">=":
     case "=~":
       return [when.key];
   }
@@ -274,10 +345,13 @@ export function evaluate(when: When, lookup: Lookup): boolean {
     case "!=":
       return !equals(lookup(when.key), when.value);
     case "<":
-    case ">": {
-      const value = Number.parseFloat(String(lookup(when.key)));
-      return when.op === "<" ? value < when.value : value > when.value;
-    }
+      return Number.parseFloat(String(lookup(when.key))) < when.value;
+    case "<=":
+      return Number.parseFloat(String(lookup(when.key))) <= when.value;
+    case ">":
+      return Number.parseFloat(String(lookup(when.key))) > when.value;
+    case ">=":
+      return Number.parseFloat(String(lookup(when.key))) >= when.value;
     case "=~":
       return when.regex.test(String(lookup(when.key)));
     case "in": {

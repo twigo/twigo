@@ -1,0 +1,200 @@
+{
+  "about": "What Rust's reader of settings.json (crates/twigo-core/src/settings/layers.rs) and the JSON Schema the app's editor checks it against (Settings::schema in crates/twigo-ipc/src/settings.rs) each make of a text. A case holds the problem codes the reader reports, and whether the schema accepts the text's value, null where the text has none to judge: one that is not JSONC, which allows comments and trailing commas and nothing looser, one of comments alone, or one the reader alone cannot parse. The two agree that a text the schema can judge is clean exactly when it accepts it, but where readerAlone says why the reader alone refuses it, as it says why the reader alone cannot parse a text Monaco's parser takes.",
+  "cases": [
+    {
+      "name": "an empty file sets nothing",
+      "text": "",
+      "problems": [],
+      "schema": null
+    },
+    {
+      "name": "a file of comments alone sets nothing",
+      "text": "// nothing yet\n/* later */\n",
+      "problems": [],
+      "schema": null
+    },
+    {
+      "name": "comments and trailing commas are JSONC",
+      "text": "// mine\n{\n  /* the theme */ \"workbench.colorTheme\": \"dark\",\n  \"list.flash\": false,\n}\n",
+      "problems": [],
+      "schema": true
+    },
+    {
+      "name": "every key at a value of its own",
+      "text": "{\"terminal.usePolicyProxy\": true, \"forwards.onStart\": \"stopped\", \"workbench.colorTheme\": \"light\", \"list.flash\": false}",
+      "problems": [],
+      "schema": true
+    },
+    {
+      "name": "sections set the keys a context may, a glob with colons and slashes among them",
+      "text": "{\"forwards.onStart\": \"none\", \"[context:prod-*]\": {\"terminal.usePolicyProxy\": true, \"forwards.onStart\": \"restore\"}, \"[context:arn:aws:eks:*:cluster/prod]\": {}}",
+      "problems": [],
+      "schema": true
+    },
+    {
+      "name": "a key written twice counts once, as its last",
+      "text": "{\"list.flash\": 1, \"list.flash\": true}",
+      "problems": [],
+      "schema": true
+    },
+    {
+      "name": "a single-quoted string is not JSONC",
+      "text": "{'list.flash': false}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "an unquoted key is not JSONC",
+      "text": "{list: false}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a missing comma is not JSONC",
+      "text": "{\"list.flash\": false \"workbench.colorTheme\": \"dark\"}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a raw line break in a string is not JSONC",
+      "text": "{\"list.flash\": false, \"[context:a\nb]\": {}}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a raw tab in a string is not JSONC",
+      "text": "{\"[context:prod-\t*]\": {\"terminal.usePolicyProxy\": true}}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "an escaped tab in a string is",
+      "text": "{\"[context:prod-\\t*]\": {\"terminal.usePolicyProxy\": true}}",
+      "problems": [],
+      "schema": true
+    },
+    {
+      "name": "a vertical tab between tokens is not JSONC",
+      "text": "{\u000b\"list.flash\": false}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a no-break space between tokens is not JSONC",
+      "text": "{\"list.flash\":\u00a0false}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a vertical tab after the value is not JSONC",
+      "text": "{\"list.flash\": false}\u000b",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a text of a no-break space alone is not JSONC",
+      "text": "\u00a0",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a no-break space and a tab in a comment are",
+      "text": "// a\u00a0b\tc\n{\"list.flash\": false}\n/* d\u00a0e */",
+      "problems": [],
+      "schema": true
+    },
+    {
+      "name": "a hexadecimal number is not JSONC",
+      "text": "{\"list.flash\": 0x1}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "Infinity is not JSONC",
+      "text": "{\"list.flash\": Infinity}",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a text cut short does not parse",
+      "text": "{\"list.flash\": ",
+      "problems": ["settings.unreadable"],
+      "schema": null
+    },
+    {
+      "name": "a top that is not an object",
+      "text": "[]",
+      "problems": ["settings.unreadable"],
+      "schema": false
+    },
+    {
+      "name": "a key Twigo does not know",
+      "text": "{\"list.flashes\": false}",
+      "problems": ["settings.invalid"],
+      "schema": false
+    },
+    {
+      "name": "a value of the wrong type",
+      "text": "{\"list.flash\": \"no\"}",
+      "problems": ["settings.invalid"],
+      "schema": false
+    },
+    {
+      "name": "a value the key does not take",
+      "text": "{\"forwards.onStart\": \"paused\"}",
+      "problems": ["settings.invalid"],
+      "schema": false
+    },
+    {
+      "name": "null fits no key",
+      "text": "{\"terminal.usePolicyProxy\": null}",
+      "problems": ["settings.invalid"],
+      "schema": false
+    },
+    {
+      "name": "a section that is not an object",
+      "text": "{\"[context:prod-*]\": true}",
+      "problems": ["settings.invalid"],
+      "schema": false
+    },
+    {
+      "name": "a key a section cannot set",
+      "text": "{\"[context:prod-*]\": {\"list.flash\": false}}",
+      "problems": ["settings.invalid"],
+      "schema": false
+    },
+    {
+      "name": "a section's value of the wrong type",
+      "text": "{\"[context:prod-*]\": {\"terminal.usePolicyProxy\": \"yes\"}}",
+      "problems": ["settings.invalid"],
+      "schema": false
+    },
+    {
+      "name": "an empty glob makes no section",
+      "text": "{\"[context:]\": {}}",
+      "problems": ["settings.invalid"],
+      "schema": false
+    },
+    {
+      "name": "a glob that does not parse",
+      "text": "{\"[context:prod-[a]\": {\"terminal.usePolicyProxy\": true}}",
+      "problems": ["settings.invalid"],
+      "schema": true,
+      "readerAlone": "a glob's syntax is the reader's, which the schema's pattern only frames"
+    },
+    {
+      "name": "an escape of an unpaired surrogate",
+      "text": "{\"[context:\\ud800]\": {}}",
+      "problems": ["settings.unreadable"],
+      "schema": null,
+      "readerAlone": "jsonc-parser refuses an unpaired surrogate, which Monaco's scanner takes as any four hex digits, and no context's name, a Rust string, holds one"
+    },
+    {
+      "name": "nesting deeper than 512",
+      "text": "{\"list.flash\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "problems": ["settings.unreadable"],
+      "schema": null,
+      "readerAlone": "jsonc-parser takes no more than 512 nested objects and arrays, while Monaco's parser has no limit, and no setting nests"
+    }
+  ]
+}

@@ -186,6 +186,7 @@ fn main() {
                 let main = MainThread::new().ok_or("Tauri ran setup off the main thread")?;
                 let (core, windows) = Core::new(
                     &app.path().app_data_dir()?,
+                    &app.path().app_config_dir()?,
                     &app.path().app_cache_dir()?,
                     &PolicyFile::default_path(),
                     LayoutWatch::start(main),
@@ -200,7 +201,7 @@ fn main() {
                 app.add_capability(ipc::capability())?;
                 // Before the duties, so that the fatal path of one that panics
                 // at once finds the window to ask in.
-                main_window::build(app)?;
+                main_window::build(app, core.color_theme())?;
                 #[expect(clippy::disallowed_methods, reason = "the supervisor's own task: `Core::start` contains its first step and `Supervisor::run` takes the fatal path on its own panic; the exit aborts it")]
                 let duties = tauri::async_runtime::spawn(core.start(
                     explicit_kubeconfig(),

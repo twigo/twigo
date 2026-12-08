@@ -40,9 +40,9 @@ hyper = { workspace = true, features = ["http1", "server"] }
 hyper-util.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 json-patch.workspace = true
+jsonc-parser.workspace = true
 k8s-openapi.workspace = true
 kube.workspace = true
-notify-debouncer-full.workspace = true
 percent-encoding.workspace = true
 rcgen.workspace = true
 regex.workspace = true
@@ -76,6 +76,7 @@ twigo-sessions.workspace = true
 [dev-dependencies]
 flate2.workspace = true
 hyper = { workspace = true, features = ["client", "http1", "server"] }
+jsonschema.workspace = true
 twigo-core = { workspace = true, features = ["test-util"] }
 twigo-cache = { workspace = true, features = ["test-util"] }
 twigo-keyboard = { workspace = true, features = ["test-util"] }
@@ -103,3 +104,8 @@ required-features = ["live"]
 # meanwhile still holds.
 [[test]]
 name = "forward_release"
+
+# It reads the settings problems on the process's list, which every core of the process puts
+# there at each take of its settings.
+[[test]]
+name = "settings_problems"

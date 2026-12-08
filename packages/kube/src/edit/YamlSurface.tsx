@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo } from "react";
 import { Eye, TriangleAlert } from "lucide-react";
 import { Banner, Skeleton } from "@twigo/ui";
-import { errorOneLine, useChanges } from "@twigo/workbench";
+import { errorOneLine, useChanges, useWorkbench } from "@twigo/workbench";
 import { ProblemBanner } from "../ProblemBanner";
 import { parseDraftUri } from "../uri";
 import type { ObjectProblem } from "../viewProblem";
@@ -42,6 +42,7 @@ export function YamlSurface({
   gone?: ObjectProblem;
   onReopen?: (() => void) | undefined;
 }) {
+  const workbench = useWorkbench();
   useChanges(edits.copies.changes);
   useChanges(edits.previews.changes);
   useChanges(edits.schemas.changes);
@@ -146,7 +147,8 @@ export function YamlSurface({
             text={text}
             onChange={onChange}
             statusLocked={statusLocked}
-            buffers={edits.copies}
+            buffers={workbench.buffers}
+            focus={workbench.editors.focus}
             {...(schema && { schema })}
             {...(error && { error })}
           />

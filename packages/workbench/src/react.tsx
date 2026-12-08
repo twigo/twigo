@@ -3,10 +3,14 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useEffect,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import type { Changes } from "./changes";
+import type { ContextValue } from "./contextkey/when";
+import type { Scope } from "./contextkey/service";
 import type { Workbench } from "./services";
 
 export const WorkbenchContext = createContext<Workbench | undefined>(undefined);
@@ -26,6 +30,58 @@ export const EditorShownContext = createContext(true);
 
 export function useEditorShown(): boolean {
   return useContext(EditorShownContext);
+}
+
+/**
+ * What takes the keyboard focus of the editor at `uri` while `enabled`
+ * (ARCHITECTURE 4.3): the element the callback ref is given, which is also
+ * returned once it is drawn. It is the root the editor's scope sits on.
+ */
+export function useFocusTarget(
+  uri: string,
+  enabled = true,
+): readonly [HTMLElement | null, (element: HTMLElement | null) => void] {
+  const { editors } = useWorkbench();
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  useEffect(
+    () =>
+      enabled && element ? editors.focus.register(uri, element) : undefined,
+    [editors, uri, enabled, element],
+  );
+  return [element, setElement];
+}
+
+/**
+ * `values` on the context key scope of `element`, which is made once for the
+ * element and written on each render: a value the scope holds already, as
+ * `===` tells, emits nothing, so a list made in the render would emit at each,
+ * and a key that `values` no longer has is unset (ARCHITECTURE 5.1).
+ */
+export function useScopeKeys(
+  element: Element | null,
+  values: Readonly<Record<string, ContextValue | undefined>>,
+): void {
+  const { keys } = useWorkbench();
+  const scope = useRef<Scope>(undefined);
+  const written = useRef<readonly string[]>([]);
+  useLayoutEffect(() => {
+    if (!element) return;
+    const made = keys.scope(element);
+    scope.current = made;
+    return () => {
+      scope.current = undefined;
+      made.dispose();
+    };
+  }, [keys, element]);
+  useLayoutEffect(() => {
+    for (const key of written.current) {
+      if (!(key in values)) scope.current?.set(key, undefined);
+    }
+    for (const [key, value] of Object.entries(values)) {
+      scope.current?.set(key, value);
+    }
+    written.current = Object.keys(values);
+  });
 }
 
 /**

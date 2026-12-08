@@ -1,7 +1,14 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { act, fireEvent } from "@testing-library/react";
+import type { KeyboardLayout } from "@twigo/protocol";
+import {
+  ContextKeyRegistry,
+  type ContextKeyDescriptor,
+} from "./contextkey/registry";
+import { ContextKeys } from "./contextkey/service";
 import type { Area } from "./editors/registry";
 import type { ErrorMessage } from "./ErrorMessage";
+import { KeyboardMapper, pressId } from "./keybindings/mapper";
 import { WorkbenchContext } from "./react";
 import type { Workbench } from "./services";
 
@@ -13,6 +20,15 @@ export function inWorkbench(workbench: Workbench) {
       {children}
     </WorkbenchContext.Provider>
   );
+}
+
+/** Context keys over a strict registry, which holds these keys and throws on any other. */
+export function strictKeys(
+  ...descriptors: readonly ContextKeyDescriptor[]
+): ContextKeys {
+  const keys = new ContextKeys(new ContextKeyRegistry(true));
+  keys.registry.register(descriptors);
+  return keys;
 }
 
 /** The title a test editor takes: the last segment of its address's path. */
@@ -102,4 +118,18 @@ export function toastWords(message: unknown): string {
 /** Whether `scope` names the code, which an error does under its message. */
 export function carriesCode(scope: HTMLElement, code: string): boolean {
   return scope.textContent.includes(code);
+}
+
+/** The command of each built-in rule with the id of its first press on a layout, which a test compares to find two commands on one key. */
+export function firstPresses(
+  workbench: Workbench,
+  layout: KeyboardLayout,
+): { command: string; press: string }[] {
+  const mapper = new KeyboardMapper(layout, workbench.platform);
+  return (["core", "builtin", "extension"] as const).flatMap((weight) =>
+    workbench.keybindings.rules(weight).flatMap(({ command, chords }) => {
+      const press = chords && mapper.press(chords[0]);
+      return press ? [{ command, press: pressId(press) }] : [];
+    }),
+  );
 }

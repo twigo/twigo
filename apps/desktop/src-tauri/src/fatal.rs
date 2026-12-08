@@ -218,6 +218,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (core, _) = Core::new(
             dir.path(),
+            dir.path(),
             &dir.path().join("cache"),
             &dir.path().join("policy.json"),
             Err(twigo_keyboard::Error::Unavailable("no keyboard".to_owned())),
@@ -257,6 +258,7 @@ contexts: [{ name: kind-a, context: { cluster: c } }]
     fn the_answer_to_the_sheet_is_logged_and_the_state_written_unless_twigo_is_ending() {
         let dir = tempfile::tempdir().unwrap();
         let (core, _) = Core::new(
+            dir.path(),
             dir.path(),
             &dir.path().join("cache"),
             &dir.path().join("policy.json"),

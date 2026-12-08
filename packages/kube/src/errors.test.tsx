@@ -1,3 +1,4 @@
+import { createRef } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { INITIAL_OBJECT, type ViewState } from "@twigo/protocol";
@@ -77,6 +78,7 @@ test("an object that cannot be read says its code under the message too", () => 
   render(
     <ObjectContent
       pages={new PageStates()}
+      scroller={createRef()}
       uri="twigo://test/object"
       object="a"
       tab="yaml"

@@ -1,7 +1,6 @@
 import type { Workbench } from "@twigo/workbench";
 import { Capabilities } from "./capabilities";
 import { Discovery } from "./discovery";
-import { ListGrids } from "./list/grids";
 import { ListStatuses } from "./list/listStatus";
 import { KnownMeasures } from "./list/measures";
 import { ListStates } from "./listState";
@@ -25,8 +24,6 @@ export interface ListServices {
   readonly selection: Selection;
   /** Each list editor's rows and state, for the status bar and the explorer. */
   readonly statuses: ListStatuses;
-  /** Each list editor's grid, for the keyboard focus. */
-  readonly grids: ListGrids;
   /** Which columns of each kind are measures, as the session's lists learnt it. */
   readonly measures: KnownMeasures;
   /** The lists each space pinned to its explorer. */
@@ -50,14 +47,12 @@ export function createServices(workbench: Workbench): ListServices {
   const capabilities = new Capabilities(workbench.backend, (error) => {
     workbench.report(error);
   });
-  const grids = new ListGrids();
   const pages = new PageStates();
   const releases = new ReleaseStates();
   const marks = new RevisionMarks();
   workbench.editors.onClose((uri) => {
     states.closed(uri);
     capabilities.closed(uri);
-    grids.closed(uri);
     pages.closed(uri);
     releases.closed(uri);
     marks.closed(uri);
@@ -68,7 +63,6 @@ export function createServices(workbench: Workbench): ListServices {
     states,
     selection: new Selection(),
     statuses: new ListStatuses(),
-    grids,
     measures: new KnownMeasures(),
     pinned: new PinnedLists(workbench.spaces),
     overviews: new OverviewStates(),

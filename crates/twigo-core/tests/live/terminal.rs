@@ -39,6 +39,10 @@ struct Live {
 
 impl Live {
     async fn new(policy: &str) -> Self {
+        Self::with(policy, "{}").await
+    }
+
+    async fn with(policy: &str, settings: &str) -> Self {
         let found = Command::new("kubectl")
             .args(["version", "--client"])
             .output();
@@ -106,7 +110,10 @@ impl Live {
         .collect();
         let data = dir.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
-        let (core, windows) = TestCore::new(&data).policy(policy).core();
+        let (core, windows) = TestCore::new(&data)
+            .policy(policy)
+            .settings(settings)
+            .core();
         core.set_terminal_zdotdir(None);
         let (status, followed) = watch::channel(Status::Resolved(Arc::new(env)));
         let core = core.start_for_tests(followed, None);
@@ -311,6 +318,29 @@ async fn each_kind_prints_its_context_and_a_kubeconfig_terminal_leaves_the_user_
     );
     assert_eq!(end, ShellEnd::Exited { code: 0 }, "{output}");
     assert_eq!(lines(&output), [live.context.as_str()]);
+
+    let settings = json!({"[context:kind-*]": {"terminal.usePolicyProxy": true}});
+    let live = Live::with("{}", &settings.to_string()).await;
+    let (kind, output, end) = live
+        .terminal(
+            &live.context,
+            r#"kubectl config current-context && echo "$KUBECONFIG""#,
+        )
+        .await;
+    assert_eq!(
+        kind,
+        TerminalKind::Proxy {
+            why: ProxyWhy::Setting
+        }
+    );
+    assert_eq!(end, ShellEnd::Exited { code: 0 }, "{output}");
+    let printed = lines(&output);
+    assert_eq!(printed[0], live.context, "{output}");
+    let proxy = live.dir.path().join("data").join("proxy");
+    assert!(
+        printed[1].starts_with(&*proxy.to_string_lossy()),
+        "{output}"
+    );
 }
 
 #[tokio::test]

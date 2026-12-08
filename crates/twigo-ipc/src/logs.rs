@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{Gvr, IpcError, ObjectRef, SubscriptionId, Tone, ViewState};
+use crate::{Gvr, IpcError, ObjectRef, SubscriptionId, TextRange, Tone, ViewState};
 
 /// What a logs tab follows: a pod, or a Deployment, ReplicaSet,
 /// StatefulSet, DaemonSet, Job or CronJob, whose pods it merges and whose
@@ -268,13 +268,6 @@ pub enum Level {
     Warn,
     /// Fatal, critical and panic lines too.
     Error,
-}
-
-/// Indexes a line's text in UTF-16 units; `end` is exclusive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct TextRange {
-    pub start: u32,
-    pub end: u32,
 }
 
 /// A run of text an ANSI escape styled; 256 and true colours come as the

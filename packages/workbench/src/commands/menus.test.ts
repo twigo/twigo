@@ -44,18 +44,6 @@ test("an item shows only where its when holds", () => {
   ).toEqual([]);
 });
 
-test("a command without a palette item shows in the palette", () => {
-  const menus = new Menus();
-  menus.append("commandPalette", { command: "hidden", when: "false" });
-  menus.append("commandPalette", { command: "listOnly", when: "listFocus" });
-  expect(menus.shows("commandPalette", "free", lookup({}))).toBe(true);
-  expect(menus.shows("commandPalette", "hidden", lookup({}))).toBe(false);
-  expect(menus.shows("commandPalette", "listOnly", lookup({}))).toBe(false);
-  expect(
-    menus.shows("commandPalette", "listOnly", lookup({ listFocus: true })),
-  ).toBe(true);
-});
-
 test("removing an item notifies and drops it", () => {
   const menus = new Menus();
   const listener = vi.fn();

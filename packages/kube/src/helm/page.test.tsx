@@ -304,6 +304,36 @@ test("the Manifest's bar counts every hidden place, an unread document too, and 
   expect(page("alpha").textContent).toContain("4 values hidden");
 });
 
+test("a rule on the release's keys runs from where the focus lands when its tab opens and when it is clicked", async () => {
+  const workbench = await open(release("alpha"));
+  const ran = vi.fn();
+  workbench.commands.register({
+    id: "test.helm",
+    title: "Test",
+    category: "Test",
+    run: ran,
+  });
+  workbench.keybindings.register("user", [
+    { key: "mod+alt+t", command: "test.helm", when: "helm.tab == overview" },
+  ]);
+  const press = () => {
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      code: "KeyT",
+      key: "t",
+      metaKey: true,
+      altKey: true,
+    });
+  };
+  press();
+  expect(ran).toHaveBeenCalledTimes(1);
+  act(() => {
+    workbench.editors.activate(release("alpha"));
+  });
+  await settle(4);
+  press();
+  expect(ran).toHaveBeenCalledTimes(2);
+});
+
 const NO_PARTS = {
   overview: null,
   notes: null,
@@ -540,19 +570,23 @@ test("Reveal All and Hide All are commands of the page, enabled while there is s
   const lookup = () => workbench.keys.lookup(tab);
   const enabled = (id: string) => workbench.commands.enabled(id, lookup());
   const text = () => screen.getByTestId("masked-text").dataset.text ?? "";
-  expect(enabled("helm.text.revealAll")).toBe(true);
-  expect(enabled("helm.text.hideAll")).toBe(false);
-  await act(() => workbench.commands.execute("helm.text.revealAll", lookup()));
+  expect(enabled("k8s.helm.text.revealAll")).toBe(true);
+  expect(enabled("k8s.helm.text.hideAll")).toBe(false);
+  await act(() =>
+    workbench.commands.execute("k8s.helm.text.revealAll", lookup()),
+  );
   await settle(3);
   fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
   await settle(4);
   expect(text()).toContain("user-password-r2");
-  expect(enabled("helm.text.revealAll")).toBe(false);
-  expect(enabled("helm.text.hideAll")).toBe(true);
-  await act(() => workbench.commands.execute("helm.text.hideAll", lookup()));
+  expect(enabled("k8s.helm.text.revealAll")).toBe(false);
+  expect(enabled("k8s.helm.text.hideAll")).toBe(true);
+  await act(() =>
+    workbench.commands.execute("k8s.helm.text.hideAll", lookup()),
+  );
   await settle(2);
   expect(text()).not.toContain("user-password-r2");
-  expect(enabled("helm.text.hideAll")).toBe(false);
+  expect(enabled("k8s.helm.text.hideAll")).toBe(false);
 });
 
 test("Copy helm Command is enabled where a command prints the view, and not on the chart's defaults", async () => {
@@ -560,7 +594,7 @@ test("Copy helm Command is enabled where a command prints the view, and not on t
   const tab = screen.getByRole("tab", { name: "Overview" });
   const enabled = () =>
     workbench.commands.enabled(
-      "helm.release.copyCommand",
+      "k8s.helm.release.copyCommand",
       workbench.keys.lookup(tab),
     );
   const selected = (name: string) =>
@@ -593,7 +627,7 @@ test("the header's Compare with Previous compares with the revision before that 
   await settle(8);
   const lookup = () =>
     workbench.keys.lookup(screen.getByRole("tab", { name: "Overview" }));
-  const command = "helm.release.compareWithPrevious";
+  const command = "k8s.helm.release.compareWithPrevious";
   expect(workbench.commands.enabled(command, lookup())).toBe(true);
   act(() => {
     send({ previous: null });
@@ -893,7 +927,7 @@ test("Escape clears the Overview's filter and leaves the marks History holds, wh
   const grid = () => screen.getByRole("grid", { name: "Revisions" });
   const clearable = () =>
     workbench.commands.enabled(
-      "helm.revisions.clearMarks",
+      "k8s.helm.revisions.clearMarks",
       workbench.keys.lookup(grid()),
     );
   expect(clearable()).toBe(true);

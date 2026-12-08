@@ -25,4 +25,8 @@ pub struct KeyMapping {
     /// With Option on macOS.
     pub with_alt_gr: String,
     pub with_shift_alt_gr: String,
+    /// With Command held, recorded on macOS only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub with_command: Option<String>,
 }

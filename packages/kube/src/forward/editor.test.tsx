@@ -211,7 +211,6 @@ test("a forward's tab tooltip is its target's path from the context down, then t
 test("the target and the pod are links to their objects, which open in tabs of their own beside the forward's, which they pin", async () => {
   const { workbench } = await mounted([forward()]);
   workbench.editors.register({
-    id: "test.object",
     kind: OBJECT_KIND,
     title: (uri) => parseObjectUri(uri.href)?.name ?? uri.href,
     component: () => null,
@@ -352,7 +351,7 @@ test("restored, stopped and failed forwards of an earlier run say so, each in it
   expect(pod()).toBe("None while stopped");
 
   await tab(3);
-  screen.getByText('deployments.apps "payments-legacy" not found');
+  screen.getByText("Deployment payments-legacy is gone");
   expect(pod()).toBe("None");
 });
 
@@ -508,6 +507,58 @@ test("Stop stops the forward and Start brings it back, from the same tab, which 
   expect(fake.requests("forward_resume")).toEqual([{ id: 1, local: null }]);
   expect(screen.getAllByText("Ready").length).toBeGreaterThan(0);
   expect(tabSays()).toBe("running");
+});
+
+test("a rule on the forward keys holds in a forward's tab and runs on that tab's forward, whichever row the list has selected", async () => {
+  const stopped = forward({ id: 2, local: 8081, state: { state: "stopped" } });
+  const { workbench, open, fake, forwards } = await mounted(
+    [forward(), stopped, forward({ id: 3, local: 8082 })],
+    "qa",
+    resuming,
+  );
+  workbench.keybindings.register("user", [
+    { key: "mod+alt+s", command: "k8s.forward.stop", when: "forward.running" },
+    {
+      key: "mod+alt+r",
+      command: "k8s.forward.start",
+      when: "forward.startable",
+    },
+  ]);
+  forwards.select("qa", 3);
+  const uri = await open(forward());
+  const second = forwardUri({ space: "qa", id: 2 });
+  const activate = async (tab: string) => {
+    act(() => {
+      workbench.editors.activate(tab);
+    });
+    await settle(4);
+  };
+  const press = (code: string) => {
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      code,
+      key: code.slice(3).toLowerCase(),
+      metaKey: true,
+      altKey: true,
+    });
+  };
+  await activate(uri);
+  press("KeyS");
+  await settle(4);
+  expect(fake.requests("forward_stop")).toEqual([1]);
+  press("KeyR");
+  await settle(4);
+  expect(fake.requests("forward_resume")).toEqual([]);
+  expect(workbench.editors.active).toBe(uri);
+  act(() => {
+    workbench.editors.open(second);
+  });
+  await settle(6);
+  await activate(second);
+  press("KeyS");
+  press("KeyR");
+  await settle(4);
+  expect(fake.requests("forward_stop")).toEqual([1]);
+  expect(fake.requests("forward_resume")).toEqual([{ id: 2, local: null }]);
 });
 
 test("Remove removes the forward and closes its tab", async () => {

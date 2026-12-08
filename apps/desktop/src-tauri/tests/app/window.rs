@@ -29,7 +29,7 @@ fn setup_builds_the_window_after_the_log_and_the_app_state_and_before_the_core_s
     let steps = [
         "Log::start(",
         "app.manage(App {",
-        "main_window::build(app)?",
+        "main_window::build(app, ",
         "core.start(",
     ];
     for pair in steps.windows(2) {

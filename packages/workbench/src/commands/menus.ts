@@ -9,7 +9,6 @@ import { Changes } from "../changes";
 
 /** The menus of ARCHITECTURE 5.1, plus the native menu bar's submenus. */
 export type MenuId =
-  | "commandPalette"
   | "resource/context"
   | "resource/details"
   | "resource/marked"
@@ -33,6 +32,8 @@ export type MenuId =
   | "edit/diff"
   | "edit/preview"
   | "edit/answer"
+  | "userFile/toolbar"
+  | "userFile/changed"
   | "space/context"
   | "agents/page"
   | "agents/client"
@@ -93,6 +94,11 @@ export class Menus {
     };
   }
 
+  /** The menus that have items. */
+  ids(): MenuId[] {
+    return [...this.#menus.keys()];
+  }
+
   /**
    * The items whose `when` holds, in groups, each group sorted by order.
    * Without a lookup every item counts, for the native menu, which cannot
@@ -112,20 +118,6 @@ export class Menus {
       .map(([, items]) =>
         items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
       );
-  }
-
-  /**
-   * Whether the item of `command` in `menu`, if there is one, lets it show;
-   * the palette lists every command unless its `commandPalette` item hides it.
-   */
-  shows(menu: MenuId, command: string, lookup: Lookup): boolean {
-    const entries = [...(this.#menus.get(menu) ?? [])].filter(
-      (entry) => entry.item.command === command,
-    );
-    return (
-      entries.length === 0 ||
-      entries.some((entry) => !entry.when || evaluate(entry.when, lookup))
-    );
   }
 }
 

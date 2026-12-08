@@ -17,7 +17,6 @@ import {
 } from "@twigo/protocol/testing";
 import { mountKube } from "../test/fake";
 import { settle } from "../test/workbench";
-import { WorkingCopies } from "./edit/copies";
 import { diffUri } from "./uri";
 
 beforeEach(() => {
@@ -207,35 +206,6 @@ function showPod(fake: FakeBackend) {
     );
   });
 }
-
-test("a new manifest, and an object on its YAML tab, ask for the focus of the view they are about to get; an object on another tab asks for none", async () => {
-  const focus = vi.spyOn(WorkingCopies.prototype, "focus");
-  const fake = createFake();
-  const workbench = await mountKube(fake);
-  const manifest = "twigo://prod-eu/manifest/1";
-  const object = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
-  const asked = () => focus.mock.calls.map(([uri]) => uri);
-  act(() => {
-    workbench.editors.open(manifest);
-  });
-  await settle();
-  expect(asked()).toEqual([manifest]);
-
-  act(() => {
-    workbench.editors.open(object);
-  });
-  await settle();
-  showPod(fake);
-  await settle();
-  expect(asked()).toEqual([manifest]);
-
-  fireEvent.click(screen.getByRole("tab", { name: "YAML" }));
-  act(() => {
-    workbench.editors.open(object);
-  });
-  await settle();
-  expect(asked()).toEqual([manifest, object]);
-});
 
 const OBJECT = "twigo://prod-eu/object//v1/pods/auth/auth-api-1a4uyl1-r2bkk";
 const filterField = () =>

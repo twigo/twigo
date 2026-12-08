@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { TerminalKind } from "@twigo/protocol";
+import type { ProxyWhy, TerminalKind } from "@twigo/protocol";
 import { describeKind } from "./kind";
 
 const zsh = (kind: TerminalKind) =>
@@ -31,7 +31,7 @@ test("a terminal with the person's credentials says so, and warns once its conte
 });
 
 test("a terminal through the proxy says the context's mode now, and what made it so", () => {
-  const words = (why: "mode" | "policyFile") =>
+  const words = (why: ProxyWhy) =>
     describeKind(zsh({ kind: "proxy", why }), "prod-eu", "read-only", []);
   expect(words("mode")).toMatchObject({
     credentials: "proxy",
@@ -43,6 +43,12 @@ test("a terminal through the proxy says the context's mode now, and what made it
   );
   expect(words("policyFile").why).toContain(
     "Your administrator's policy file sends prod-eu through the proxy.",
+  );
+  expect(words("setting").why).toContain(
+    "terminal.usePolicyProxy in your settings sends prod-eu through the proxy.",
+  );
+  expect(words("settingsUnreadable").why).toContain(
+    "Twigo could not read terminal.usePolicyProxy in your settings for prod-eu (the file, the setting's value or a section that may set it), so this terminal goes through the proxy.",
   );
   expect(
     describeKind(zsh({ kind: "proxy", why: "mode" }), "prod-eu", undefined, [])

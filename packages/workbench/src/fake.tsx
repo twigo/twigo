@@ -75,10 +75,16 @@ export async function testWorkbench(
     { id: "us", keys: {} },
     state,
     createFrames(),
+    true,
   );
   registerCore(workbench);
   await act(() =>
-    Promise.all([workbench.catalog.watch(), workbench.spaces.load()]),
+    Promise.all([
+      workbench.catalog.watch(),
+      workbench.spaces.load(),
+      workbench.settings.watch(),
+      workbench.userKeybindings.watch(),
+    ]),
   );
   return workbench;
 }

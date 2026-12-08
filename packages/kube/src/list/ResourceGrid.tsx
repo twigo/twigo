@@ -114,17 +114,12 @@ function Grid({
     catalog,
     editors,
     quickAccess,
+    settings,
   } = workbench;
-  const {
-    presets,
-    states,
-    selection,
-    statuses,
-    grids,
-    measures,
-    capabilities,
-  } = services;
+  const { presets, states, selection, statuses, measures, capabilities } =
+    services;
   useChanges(spaces.changes);
+  useChanges(settings.changes);
   useChanges(states.changes);
   useChanges(selection.changes);
   useChanges(menus.changes);
@@ -172,7 +167,7 @@ function Grid({
     query: shown,
     setWindow,
     setMetrics,
-  } = useListView(backend, frames, query);
+  } = useListView(backend, frames, query, true, settings.values["list.flash"]);
   useEffect(() => {
     measures.learn(input.space, gvr, snapshot.columns);
   }, [measures, input.space, gvr, snapshot.columns]);
@@ -417,14 +412,14 @@ function Grid({
     (element: HTMLElement, controller: Parameters<typeof register>[1]) => {
       setGrid(element);
       const unregister = register(element, controller);
-      const forget = grids.add(uri, element);
+      const forget = editors.focus.register(uri, element);
       return () => {
         forget();
         unregister();
         setGrid(null);
       };
     },
-    [register, grids, uri, setGrid],
+    [register, editors, uri, setGrid],
   );
   const problem = isRefused(snapshot.status);
   // The problem takes the grid's place, and with it the focus it held, which
@@ -441,8 +436,8 @@ function Grid({
   // answers for it once the pointer rests on it.
   const rowLookup = (row: Row): Lookup => {
     if (row.id === current?.row.id)
-      return (key) => (key === "resource.selected" ? true : lookup(key));
-    const own: Record<string, boolean> = {
+      return keys.overlay(lookup, { "resource.selected": true });
+    return keys.overlay(lookup, {
       ...rowState(
         resource,
         cellsOf({
@@ -458,12 +453,8 @@ function Grid({
         objectOfRow(row.id, resource.namespaced),
         referenced,
       ),
-    };
-    return (key) => {
-      if (key === "resource.selected") return true;
-      if (key in own) return own[key];
-      return lookup(key);
-    };
+      "resource.selected": true,
+    });
   };
 
   if (problem)
@@ -538,7 +529,7 @@ function Grid({
       onOpen={(_, row) => {
         select(row);
         void commands.execute(
-          isHelmList(gvr) ? "helm.release.open" : "k8s.resource.openEditor",
+          isHelmList(gvr) ? "k8s.helm.release.open" : "k8s.resource.openEditor",
           lookup,
         );
       }}

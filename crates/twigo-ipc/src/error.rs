@@ -277,6 +277,38 @@ error_codes! {
     FileDialogFailed = "file.dialog-failed", Internal;
     FileNotLocal = "file.not-local", InvalidInput;
 
+    // The files a person writes beside Twigo's own, and their saves: Rust
+    // finds what is wrong in `settings.json` and the shape of `keybindings.json`,
+    // the webview what is wrong in a rule it got.
+    /// `settings.json` is not JSONC, its top is not an object, or it cannot
+    /// be read: an I/O error, or a symbolic link on the way to it whose end
+    /// is missing.
+    SettingsUnreadable = "settings.unreadable", InvalidInput;
+    /// A value that does not fit its key, an unknown key, a key a
+    /// `[context:…]` section may not set, or a section whose glob does not
+    /// parse.
+    SettingsInvalid = "settings.invalid", InvalidInput;
+    /// `keybindings.json` is not JSONC, its top is not an array, or it
+    /// cannot be read: an I/O error, or a symbolic link on the way to it
+    /// whose end is missing.
+    KeybindingsUnreadable = "keybindings.unreadable", InvalidInput;
+    /// A rule Rust cannot read: not an object, a `command` missing, a `key`
+    /// missing from a rule that removes nothing, either not a string, a
+    /// `when` that is not a string, or a field it does not know.
+    KeybindingsInvalid = "keybindings.invalid", InvalidInput;
+    /// A rule whose command no registry holds.
+    KeybindingsUnknownCommand = "keybindings.unknown-command", InvalidInput;
+    KeybindingsKeyInvalid = "keybindings.key-invalid", InvalidInput;
+    /// A rule's key that the active layout cannot type.
+    KeybindingsKeyUnmapped = "keybindings.key-unmapped", InvalidInput;
+    KeybindingsWhenInvalid = "keybindings.when-invalid", InvalidInput;
+    /// A rule's `when` that names a context key no registry holds.
+    KeybindingsUnknownContextKey = "keybindings.unknown-context-key", InvalidInput;
+    /// A save whose base is no longer the file on disk.
+    UserFileChanged = "user-file.changed", Conflict;
+    /// A save that could not be written.
+    UserFileUnsaved = "user-file.unsaved", Internal;
+
     InternalPanic = "internal.panic", Internal;
     InternalIpc = "internal.ipc", Internal;
     /// A request that Rust refuses or cannot build: what the webview sent

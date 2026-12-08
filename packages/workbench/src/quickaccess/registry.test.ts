@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ContextKeys } from "../contextkey/service";
+import { strictKeys } from "../testing";
 import { QuickAccess, type QuickAccessProvider } from "./registry";
 
 afterEach(() => {
@@ -17,7 +17,7 @@ function provider(prefix: string, accept = vi.fn()): QuickAccessProvider {
 }
 
 test("the longest prefix wins and the empty prefix takes the rest", () => {
-  const quick = new QuickAccess(new ContextKeys(), vi.fn());
+  const quick = new QuickAccess(strictKeys(), vi.fn());
   for (const prefix of ["", ">", "ns ", "n"]) quick.register(provider(prefix));
   expect(quick.resolve("ns payments")).toMatchObject({
     provider: { prefix: "ns " },
@@ -38,13 +38,16 @@ test("the longest prefix wins and the empty prefix takes the rest", () => {
 });
 
 test("a prefix registers once", () => {
-  const quick = new QuickAccess(new ContextKeys(), vi.fn());
+  const quick = new QuickAccess(strictKeys(), vi.fn());
   quick.register(provider(">"));
   expect(() => quick.register(provider(">"))).toThrow();
 });
 
 test("the context is the focused element's at opening, and the focus comes back", async () => {
-  const keys = new ContextKeys();
+  const keys = strictKeys({
+    key: "listFocus",
+    description: "A list has focus.",
+  });
   document.body.innerHTML = `<div id="list" tabindex="0"></div><input id="input" />`;
   const list = document.getElementById("list");
   if (!list) throw new Error("no #list");
@@ -71,7 +74,7 @@ test("the context is the focused element's at opening, and the focus comes back"
 });
 
 test("a pick resolves with the item, or undefined when dismissed", async () => {
-  const quick = new QuickAccess(new ContextKeys(), vi.fn());
+  const quick = new QuickAccess(strictKeys(), vi.fn());
   const items = [{ id: "a", label: "A" }];
   const picked = quick.pick("Pick", items);
   expect(quick.session?.pick?.items).toBe(items);
@@ -83,7 +86,7 @@ test("a pick resolves with the item, or undefined when dismissed", async () => {
 });
 
 test("showing quick access over a pick dismisses the pick", async () => {
-  const quick = new QuickAccess(new ContextKeys(), vi.fn());
+  const quick = new QuickAccess(strictKeys(), vi.fn());
   quick.register(provider(">"));
   const picked = quick.pick("Pick", []);
   quick.show(">");
@@ -92,7 +95,7 @@ test("showing quick access over a pick dismisses the pick", async () => {
 });
 
 test("an input takes only a value it can, and gives none when dismissed", async () => {
-  const quick = new QuickAccess(new ContextKeys(), vi.fn());
+  const quick = new QuickAccess(strictKeys(), vi.fn());
   const ask = () =>
     quick.input({
       placeholder: "Replicas",

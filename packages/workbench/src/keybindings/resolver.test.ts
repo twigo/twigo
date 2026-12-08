@@ -1,10 +1,19 @@
 import { describe, expect, test } from "vitest";
 import german from "../../../../crates/twigo-keyboard/layouts/german.json";
 import type { ContextValue } from "../contextkey/when";
-import { KeySyntaxError } from "./chord";
 import { KeyboardMapper, type Press } from "./mapper";
 import { platformOf } from "./platform";
-import { Resolver, validate, type Source } from "./resolver";
+import { Resolver, type Weight } from "./resolver";
+import {
+  readRules,
+  type KeybindingRemoval,
+  type KeybindingRule,
+} from "./rules";
+
+interface Source {
+  readonly weight: Weight;
+  readonly rules: readonly (KeybindingRule | KeybindingRemoval)[];
+}
 
 const US_BY_DEFAULT = new KeyboardMapper({ id: "us", keys: {} }, "mac");
 
@@ -20,8 +29,18 @@ function press(code: string, modifiers = ""): Press {
   };
 }
 
+function resolverOn(mapper: KeyboardMapper, ...sources: Source[]) {
+  return new Resolver(
+    sources.map(({ weight, rules }) => ({
+      weight,
+      ...readRules(rules, mapper.platform),
+    })),
+    mapper,
+  );
+}
+
 function resolver(...sources: Source[]) {
-  return new Resolver(sources, US_BY_DEFAULT);
+  return resolverOn(US_BY_DEFAULT, ...sources);
 }
 
 function resolve(
@@ -158,13 +177,91 @@ describe("removals", () => {
     expect(resolve(target, [K], LIST)).toBe("open");
   });
 
-  test("a when narrows the removal to an identical when", () => {
+  test("the presses of a removal are a prefix of the binding's", () => {
+    const target = resolver(
+      {
+        weight: "core",
+        rules: [
+          { key: "mod+k mod+s", command: "open" },
+          { key: "mod+k", command: "close" },
+        ],
+      },
+      { weight: "user", rules: [{ key: "mod+k", command: "-open" }] },
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
+    expect(target.bindingsOf("close")).toHaveLength(1);
+  });
+
+  test("a removal with more presses than the binding leaves it", () => {
     const target = resolver(core, {
       weight: "user",
-      rules: [{ command: "-open", when: "listFocus " }],
+      rules: [{ key: "mod+o mod+p", command: "-open" }],
     });
-    expect(resolve(target, [K], LIST)).toBe("none");
     expect(resolve(target, [press("KeyO", "meta")])).toBe("open");
+  });
+
+  test("a when removes the bindings whose when implies it", () => {
+    const target = resolver(
+      {
+        weight: "core",
+        rules: [
+          { key: "mod+k", command: "open", when: "listFocus && editorFocus" },
+          { key: "mod+l", command: "open", when: "listFocus" },
+          { key: "mod+o", command: "open" },
+          { key: "mod+p", command: "open", when: "editorFocus" },
+        ],
+      },
+      {
+        weight: "user",
+        rules: [{ command: "-open", when: "listFocus" }],
+      },
+    );
+    expect(target.bindingsOf("open").map(({ ids }) => ids[0])).toEqual([
+      "meta+KeyP",
+      "meta+KeyO",
+    ]);
+  });
+
+  test("a when of true is no when", () => {
+    const target = resolver(core, {
+      weight: "user",
+      rules: [{ command: "-open", when: "true" }],
+    });
+    expect(target.bindingsOf("open")).toEqual([]);
+  });
+
+  test("a removal that copies a default's when removes it, however many comparisons it holds", () => {
+    const long = Array.from({ length: 14 }, (_, at) => `k${String(at)} == v`);
+    const target = resolver(
+      {
+        weight: "core",
+        rules: [{ key: "mod+j", command: "open", when: long.join(" && ") }],
+      },
+      {
+        weight: "user",
+        rules: [{ command: "-open", when: long.join(" && ") }],
+      },
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
+  });
+
+  test.each([
+    ["a >= 5", "!(a < 5)"],
+    ["!(a < 5)", "a >= 5"],
+    ["a > 5", "!(a <= 5)"],
+    ["a != x", "!(a == x)"],
+    ["a not in b", "!(a in b)"],
+    ["!(a && b)", "!a || !b"],
+    ["a && (b || c)", "a && b || a && c"],
+  ])("a removal by %s removes a binding by %s", (removal, binding) => {
+    const target = resolver(
+      {
+        weight: "core",
+        rules: [{ key: "mod+j", command: "open", when: binding }],
+      },
+      { weight: "user", rules: [{ command: "-open", when: removal }] },
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
   });
 
   test("a removal spares the user's own bindings", () => {
@@ -208,6 +305,16 @@ describe("bare keys", () => {
     expect(resolve(target, [press("Backspace")], input)).toBe("none");
     expect(resolve(target, [press("ArrowDown")], LIST)).toBe("next");
     expect(resolve(target, [press("ArrowDown")], input)).toBe("none");
+  });
+
+  test("a numpad key types, so its rule never fires in an input", () => {
+    const keypad = resolver({
+      weight: "user",
+      rules: [{ key: "numpad5", command: "five" }],
+    });
+    const input = { listFocus: true, inputFocus: true };
+    expect(resolve(keypad, [press("Numpad5")], LIST)).toBe("five");
+    expect(resolve(keypad, [press("Numpad5")], input)).toBe("none");
   });
 
   test("↑, ↓ and Enter drive quick access from its input, other bare keys do not", () => {
@@ -269,32 +376,14 @@ describe("bare keys", () => {
 });
 
 describe("platforms", () => {
-  test("a platform variant replaces the key on its platform only", () => {
-    const rules: Source = {
-      weight: "core",
-      rules: [{ key: "ctrl+shift+p", mac: "cmd+shift+p", command: "palette" }],
-    };
-    const mac = new Resolver([rules], US_BY_DEFAULT);
-    const linux = new Resolver(
-      [rules],
-      new KeyboardMapper({ id: "us", keys: {} }, "linux"),
-    );
-    expect(mac.bindingsOf("palette")[0]?.presses).toEqual([
-      press("KeyP", "meta shift"),
-    ]);
-    expect(linux.bindingsOf("palette")[0]?.presses).toEqual([
-      press("KeyP", "ctrl shift"),
-    ]);
-  });
-
   test("mod is Cmd on macOS and Ctrl elsewhere", () => {
     const rules: Source = {
       weight: "core",
       rules: [{ key: "mod+b", command: "b" }],
     };
-    const linux = new Resolver(
-      [rules],
+    const linux = resolverOn(
       new KeyboardMapper({ id: "us", keys: {} }, "linux"),
+      rules,
     );
     expect(linux.bindingsOf("b")[0]?.presses).toEqual([press("KeyB", "ctrl")]);
     expect(resolver(rules).bindingsOf("b")[0]?.presses).toEqual([
@@ -338,9 +427,9 @@ describe("shadowing", () => {
         { key: "mod+k", command: "x" },
       ),
     );
-    expect(target.bindingsOf("x").map(({ whenSource }) => whenSource)).toEqual([
+    expect(target.bindingsOf("x").map(({ when }) => when?.op)).toEqual([
       undefined,
-      "listFocus",
+      "has",
     ]);
   });
 
@@ -393,6 +482,64 @@ describe("shadowing", () => {
     expect(target.bindingsOf("ninth")).toHaveLength(1);
   });
 
+  test("later rules of other commands take the key together where none does alone", () => {
+    const target = resolver(
+      core(
+        { key: "mod+k", command: "first", when: "listFocus" },
+        { key: "mod+k", command: "second", when: "listFocus && inputFocus" },
+        { key: "mod+k", command: "third", when: "listFocus && !inputFocus" },
+        { key: "mod+o", command: "fourth", when: "listFocus" },
+        { key: "mod+o", command: "fifth", when: "listFocus && inputFocus" },
+        { key: "mod+o", command: "sixth", when: "listFocus && editorFocus" },
+      ),
+    );
+    expect(target.bindingsOf("first")).toEqual([]);
+    expect(target.bindingsOf("fourth")).toHaveLength(1);
+  });
+
+  test("a later rule that takes the key alone does so whatever the rules after it hold", () => {
+    const many = Array.from({ length: 12 }, (_, at) => `k${String(at)}`);
+    const target = resolver(
+      core(
+        { key: "mod+o", command: "open", when: "listFocus" },
+        { key: "mod+o", command: "second", when: "listFocus" },
+        { key: "mod+o", command: "third", when: many.join(" && ") },
+      ),
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
+  });
+
+  test("a later rule of more than twelve different comparisons takes the key alone where its when includes the binding's", () => {
+    const many = Array.from({ length: 13 }, (_, at) => `k${String(at)}`);
+    const target = resolver(
+      core(
+        { key: "mod+o", command: "open", when: "listFocus" },
+        {
+          key: "mod+o",
+          command: "second",
+          when: `listFocus || ${many.join(" && ")}`,
+        },
+      ),
+    );
+    expect(target.bindingsOf("open")).toEqual([]);
+  });
+
+  test("later rules that take the key only together, with more than twelve different comparisons between them, are not weighed, and the command keeps its key", () => {
+    const many = Array.from({ length: 13 }, (_, at) => `k${String(at)}`);
+    const target = resolver(
+      core(
+        { key: "mod+o", command: "open", when: "listFocus" },
+        { key: "mod+o", command: "second", when: "listFocus && inputFocus" },
+        {
+          key: "mod+o",
+          command: "third",
+          when: `listFocus && !inputFocus || ${many.join(" && ")}`,
+        },
+      ),
+    );
+    expect(target.bindingsOf("open")).toHaveLength(1);
+  });
+
   test("a later single chord shadows the chords that start with it, and a later chord shadows the single one it starts", () => {
     const chord = resolver(
       core(
@@ -418,45 +565,46 @@ describe("shadowing", () => {
   });
 
   test("on the recorded German layout, where ` needs Shift, Ctrl+Shift+` and Ctrl+` are one press that the later rule takes", () => {
-    const target = new Resolver(
-      [
-        core(
-          { key: "ctrl+shift+`", command: "new" },
-          { key: "ctrl+`", command: "toggle" },
-        ),
-      ],
+    const target = resolverOn(
       new KeyboardMapper(german, "mac"),
+      core(
+        { key: "ctrl+shift+`", command: "new" },
+        { key: "ctrl+`", command: "toggle" },
+      ),
     );
     expect(target.bindingsOf("new")).toEqual([]);
     expect(target.bindingsOf("toggle")).toHaveLength(1);
-    const us = new Resolver(
-      [
-        core(
-          { key: "ctrl+shift+`", command: "new" },
-          { key: "ctrl+`", command: "toggle" },
-        ),
-      ],
-      US_BY_DEFAULT,
+    const us = resolver(
+      core(
+        { key: "ctrl+shift+`", command: "new" },
+        { key: "ctrl+`", command: "toggle" },
+      ),
     );
     expect(us.bindingsOf("new")).toHaveLength(1);
     expect(us.bindingsOf("toggle")).toHaveLength(1);
   });
 });
 
-test("validate rejects bad keys and bad whens", () => {
-  expect(() => validate({ key: "hyper+k", command: "x" }, "mac")).toThrow(
-    KeySyntaxError,
+test("a rule whose key or when does not parse is a problem, and the rest are read", () => {
+  const read = readRules(
+    [
+      { key: "hyper+k", command: "a", place: 1 },
+      { key: "mod+", command: "b", place: 2 },
+      { key: "mod+k", command: "c", when: "a &&", place: 3 },
+      { command: "-d", when: "(", place: 4 },
+      { key: "mod+k mod+s", command: "e", place: 5 },
+      { command: "-f", place: 6 },
+    ],
+    "mac",
   );
-  expect(() => validate({ key: "mod+", command: "x" }, "mac")).toThrow(
-    KeySyntaxError,
-  );
-  expect(() =>
-    validate({ key: "mod+k", command: "x", when: "a &&" }, "mac"),
-  ).toThrow();
-  expect(() => validate({ command: "-x", when: "(" }, "mac")).toThrow();
-  expect(() =>
-    validate({ key: "mod+k mod+s", command: "x" }, "mac"),
-  ).not.toThrow();
+  expect(read.problems.map(({ place, code }) => [place, code])).toEqual([
+    [1, "keybindings.key-invalid"],
+    [2, "keybindings.key-invalid"],
+    [3, "keybindings.when-invalid"],
+    [4, "keybindings.when-invalid"],
+  ]);
+  expect(read.rules.map(({ command }) => command)).toEqual(["e"]);
+  expect(read.removals.map(({ command }) => command)).toEqual(["f"]);
 });
 
 test.each([

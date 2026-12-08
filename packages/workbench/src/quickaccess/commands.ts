@@ -1,4 +1,4 @@
-import type { KeybindingRule } from "../keybindings/resolver";
+import type { KeybindingRule } from "../keybindings/rules";
 import type { Workbench } from "../services";
 
 /** The commands quick access answers while open, as VS Code's `quickInput.*`; its footer shows their keys. */

@@ -10,7 +10,7 @@ import { DiffEditor } from "./DiffEditors";
 import { resourceVersionOf, yamlOfJson } from "./object";
 import { base, serving } from "../../test/edits";
 import { setupEdit } from "../../test/fake";
-import { createEdits, editLookup } from "./services";
+import { createEdits, editLookup, EDIT_KEYS } from "./services";
 
 vi.mock("./DiffView", () => ({
   default: ({
@@ -113,7 +113,7 @@ test("a diff tab under a maximized panel is the active editor but not on screen,
   vi.spyOn(workbench.editors, "active", "get").mockReturnValue(diff);
   const { rerender } = render(view(true), { wrapper: inWorkbench(workbench) });
   expect(await screen.findByTestId("diff")).toBeTruthy();
-  const keys = () => editLookup(edits, uri, workbench.keys.lookup(null));
+  const keys = () => editLookup(workbench.keys, edits, uri);
   expect(edits.previews.get(uri)).toMatchObject({ shown: false });
   expect(keys()("edit.applicable")).toBe(false);
 
@@ -128,6 +128,7 @@ test("the diff against the server follows the object itself, which nothing else 
     "auth-api-1a4uyl1-r2bkk": pod("auth-api-1a4uyl1-r2bkk", "2"),
   });
   const workbench = await testWorkbench(fake);
+  workbench.keys.registry.register(EDIT_KEYS);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   edits.copies.edit(POD, "kind: Pod\n", {
@@ -163,6 +164,7 @@ test("the diff against the server tells the working copy what it read, so that K
     }),
   });
   const workbench = await testWorkbench(fake);
+  workbench.keys.registry.register(EDIT_KEYS);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   const older = pod("auth-api-1a4uyl1-r2bkk");

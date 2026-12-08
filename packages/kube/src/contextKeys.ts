@@ -1,0 +1,78 @@
+import type { ContextKeyDescriptor } from "@twigo/workbench";
+import { MARK_KEYS } from "./rollout/keys";
+
+const internal = (key: string, description: string): ContextKeyDescriptor => ({
+  key,
+  description,
+  internal: true,
+});
+
+/** The context keys of kube's lists, pages and capabilities (ARCHITECTURE 5.1). */
+export const KUBE_KEYS: readonly ContextKeyDescriptor[] = [
+  { key: "treeFocus", description: "The focus is in the explorer's tree." },
+  {
+    key: "detailsOpen",
+    description: "The details of the list's selected row are open.",
+  },
+  { key: "listMarked", description: "The list has marked rows." },
+  { key: "resource.selected", description: "The list has a selected row." },
+  { key: "resource.logs", description: "The list's resource has logs." },
+  {
+    key: "resource.shell",
+    description: "The list's resource can open a shell.",
+  },
+  {
+    key: "resource.forward",
+    description: "The list's resource can be forwarded.",
+  },
+  {
+    key: "resource.group",
+    description:
+      "The API group of the list's resource; empty for the core group.",
+  },
+  {
+    key: "resource.kind",
+    description: "The kind of the list's resource: `Pod`, `Deployment`.",
+  },
+  {
+    key: "resource.namespaced",
+    description: "The list's resource lives in namespaces.",
+  },
+  {
+    key: "resource.scalable",
+    description: "The list's resource has a scale subresource.",
+  },
+  {
+    key: "resource.noContainerRuns",
+    description: "None of the object's containers runs.",
+  },
+  { key: "resource.cordoned", description: "The node is cordoned." },
+  { key: "resource.suspended", description: "The CronJob is suspended." },
+  { key: "resource.ended", description: "The Job has ended." },
+  internal("list.uri", "The address of the list a command was run from."),
+  internal(
+    "object.uri",
+    "The address of the object page a command was run from.",
+  ),
+  internal(
+    "object.subject",
+    "The object an editor shows, as JSON of `resource/details`.",
+  ),
+  {
+    key: "object.filtered",
+    description: "The object page's filter holds text.",
+  },
+  internal(
+    "resource.capability.*",
+    "What the person may do with the list's resource, by verb and subresource: `resource.capability.patch/scale`.",
+  ),
+  internal(
+    "capability.*",
+    "What the person may do with any resource, by kubectl's name: `capability.create.jobs.batch`.",
+  ),
+  internal(
+    "marked.capability.delete",
+    "The person may delete the list's marked rows.",
+  ),
+  ...MARK_KEYS,
+];

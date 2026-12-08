@@ -4,12 +4,14 @@
 //! [`typed`], which reads what an agent's call answered as its type, and the
 //! arguments of an agent's `diff` and the apply of its draft, [`update`],
 //! [`create`] and [`applying`], with [`proposed`], which reads the drafts the
-//! audit log says a person applied.
+//! audit log says a person applied, and [`until`] and [`next`], which wait
+//! for what a test follows.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
@@ -17,7 +19,7 @@ use http_body_util::{BodyExt, Full};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use twigo_cache::fake::{Fake, Group};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::mcp::{DiffAction, DiffArgs};
@@ -33,6 +35,7 @@ pub struct TestCore {
     dir: PathBuf,
     kubeconfig: Option<String>,
     policy: Option<String>,
+    settings: Option<String>,
     marks: Vec<(String, Environment)>,
     serving: Option<crate::connections::Serving>,
     keyboard: Result<LayoutWatch, twigo_keyboard::Error>,
@@ -44,6 +47,7 @@ impl TestCore {
             dir: dir.to_owned(),
             kubeconfig: None,
             policy: None,
+            settings: None,
             marks: Vec::new(),
             serving: None,
             keyboard: no_keyboard(),
@@ -60,6 +64,16 @@ impl TestCore {
     pub fn policy(mut self, text: &str) -> Self {
         self.policy = Some(text.to_owned());
         self
+    }
+
+    pub fn settings(mut self, text: &str) -> Self {
+        self.settings = Some(text.to_owned());
+        self
+    }
+
+    /// Where the core reads the person's settings files.
+    pub fn config_dir(&self) -> PathBuf {
+        self.dir.join("settings")
     }
 
     /// Marks `context` once the catalog lists it, as a person would.
@@ -102,8 +116,14 @@ impl TestCore {
         if let Some(text) = &self.policy {
             std::fs::write(self.dir.join("policy.json"), text).expect("the policy is written");
         }
+        if let Some(text) = &self.settings {
+            std::fs::create_dir_all(self.config_dir()).expect("the settings' directory is made");
+            std::fs::write(self.config_dir().join("settings.json"), text)
+                .expect("the settings are written");
+        }
         let (core, windows) = Core::new(
             &self.dir,
+            &self.config_dir(),
             &self.dir.join("cache"),
             &self.dir.join("policy.json"),
             self.keyboard.clone(),
@@ -649,6 +669,27 @@ pub async fn digest(core: &Core, context: &str) -> ClusterDigest {
         .remove(&context.name)
         .flatten()
         .expect("the context's entries are read")
+}
+
+/// Waits until `reached` holds, for up to ten seconds, and fails the test
+/// naming `what` when it does not.
+pub async fn until(what: &str, mut reached: impl FnMut() -> bool) {
+    let waited = tokio::time::timeout(Duration::from_secs(10), async {
+        while !reached() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    waited
+        .await
+        .unwrap_or_else(|_| panic!("not within ten seconds: {what}"));
+}
+
+/// The next message of `sent`, within ten seconds.
+pub async fn next<T>(sent: &mut mpsc::UnboundedReceiver<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(10), sent.recv())
+        .await
+        .expect("sent within ten seconds")
+        .unwrap()
 }
 
 /// The lines of the audit log in `dir` whose `event` is `event`.

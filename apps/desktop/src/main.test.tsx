@@ -6,6 +6,7 @@ const developmentBackend = vi.hoisted(() => vi.fn());
 const createWorkbench = vi.hoisted(() => vi.fn());
 vi.mock("./developmentHost", () => ({ developmentBackend }));
 vi.mock("@twigo/kube", () => ({ registerKube: vi.fn() }));
+vi.mock("./theme", () => ({ startTheme: () => vi.fn() }));
 vi.mock("./zoom", () => ({ installZoom: vi.fn() }));
 vi.mock("@twigo/workbench", async (original) => ({
   ...(await original<typeof import("@twigo/workbench")>()),
@@ -24,10 +25,6 @@ beforeEach(() => {
   vi.resetModules();
   document.body.innerHTML = '<div id="root"></div>';
   vi.stubEnv("MODE", "browser");
-  vi.stubGlobal("matchMedia", () => ({
-    matches: false,
-    addEventListener: () => undefined,
-  }));
   createWorkbench.mockReset();
   developmentBackend.mockReset();
   developmentBackend.mockImplementation(

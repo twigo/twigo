@@ -131,7 +131,7 @@ function ViewSection({
 function ViewActions({ view, lookup }: { view: View; lookup: Lookup }) {
   const workbench = useWorkbench();
   useChanges(workbench.menus.changes);
-  const scoped: Lookup = (key) => (key === "view" ? view.id : lookup(key));
+  const scoped = workbench.keys.overlay(lookup, { view: view.id });
   return (
     <InlineActions actions={workbench.actions("view/title", scoped).flat()} />
   );

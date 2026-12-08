@@ -74,6 +74,45 @@ test("the problem of a protection file that cannot be read offers Start Over…,
   expect(fake.requests("command_plan")).toEqual([{ action: "startOver" }]);
 });
 
+test("the problems of a settings or keybindings file that cannot be read offer to open it, in the editor, with Reveal Log File and Report… under more", async () => {
+  const warning = vi.spyOn(notify, "warning");
+  const fake = listing(
+    wire("settings.unreadable", "settings.json does not parse here."),
+    wire("settings.invalid", "settings.json has 1 problem."),
+    wire("keybindings.unreadable", "keybindings.json does not parse here."),
+    wire("keybindings.invalid", "keybindings.json has 1 problem."),
+  );
+  const workbench = await testWorkbench(fake);
+  const open = vi
+    .spyOn(workbench.editors, "open")
+    .mockImplementation(() => undefined);
+  await act(() => workbench.problems.watch());
+  const labels = warning.mock.calls.map(
+    ([, options]) => options?.action?.label,
+  );
+  expect(labels).toEqual([
+    "Open Settings (JSON)",
+    "Open Settings (JSON)",
+    "Open Keyboard Shortcuts (JSON)",
+    "Open Keyboard Shortcuts (JSON)",
+  ]);
+  for (const [, options] of warning.mock.calls) {
+    expect(options?.more?.map(({ label }) => label)).toEqual([
+      "Reveal Log File",
+      "Report…",
+    ]);
+  }
+  await act(async () => {
+    warning.mock.calls[0]?.[1]?.action?.run();
+    warning.mock.calls[3]?.[1]?.action?.run();
+    await Promise.resolve();
+  });
+  expect(open.mock.calls).toEqual([
+    ["twigo:///settings"],
+    ["twigo:///keybindings"],
+  ]);
+});
+
 test("Report… opens the report and Reveal Log File shows the file", async () => {
   const warning = vi.spyOn(notify, "warning");
   const fake = listing(SET_ASIDE, AUDIT_OFF);

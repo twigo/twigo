@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { PAGES, parseAddress } from "@twigo/workbench";
 import { checkKeptState, checkKeptValues } from "@twigo/workbench/testing";
 import core from "../../../crates/twigo-core/tests/kept/state.json";
 import webview from "../../workbench/test/kept/state.json";
@@ -49,14 +50,26 @@ function addressesIn(value: unknown): string[] {
   ]);
 }
 
+/** An app page's address, which the workbench reads and no kind of the table names. */
+function isPage(address: string): boolean {
+  const read = parseAddress(address);
+  return (
+    read !== undefined &&
+    read.space === undefined &&
+    PAGES.some((page) => page === read.kind)
+  );
+}
+
 test.each([
   ["packages/workbench/test/kept/state.json", webview],
   ["crates/twigo-core/tests/kept/state.json", core],
 ])(
-  "every address %s holds, in a value or in the name of a key, is one the workbench and the table of kinds read",
+  "every address %s holds, in a value or in the name of a key, is an app page's or one the workbench and the table of kinds read",
   (_, fixture) => {
     const addresses = addressesIn(fixture);
     expect(addresses).not.toEqual([]);
-    expect(addresses.filter((address) => !readAddress(address))).toEqual([]);
+    expect(
+      addresses.filter((address) => !isPage(address) && !readAddress(address)),
+    ).toEqual([]);
   },
 );

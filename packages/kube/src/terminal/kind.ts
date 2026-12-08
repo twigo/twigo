@@ -51,6 +51,10 @@ function reason(why: ProxyWhy, context: string): string {
       return `${context} was not read-write when this terminal started.`;
     case "policyFile":
       return `Your administrator's policy file sends ${context} through the proxy.`;
+    case "setting":
+      return `terminal.usePolicyProxy in your settings sends ${context} through the proxy.`;
+    case "settingsUnreadable":
+      return `Twigo could not read terminal.usePolicyProxy in your settings for ${context} (the file, the setting's value or a section that may set it), so this terminal goes through the proxy.`;
   }
 }
 

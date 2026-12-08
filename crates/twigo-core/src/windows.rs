@@ -21,7 +21,7 @@ use twigo_cache::view::Shape;
 use twigo_ipc::{
     Ack, DownloadLogs, ErrorCode, GetValues, IpcError, OpenShell, PageId, SetLogSource, SetLogView,
     SetLogWindow, SetParts, SetReleaseView, SetView, SetWindow, ShellAck, ShellInput, ShellMessage,
-    ShellResize, SubscriptionId,
+    ShellResize, SubscriptionId, UserFile,
 };
 use twigo_sessions::logs::Session;
 
@@ -101,6 +101,9 @@ pub(crate) enum Follows {
     Environment,
     Keyboard,
     Agents,
+    UserFile(UserFile),
+    Settings,
+    Keybindings,
 }
 
 /// Ends a follower as it drops: what a page holds of each, of the turn of

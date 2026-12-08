@@ -8,7 +8,12 @@ import {
 import { CircleAlert } from "lucide-react";
 import { isHelmList, type Resource } from "@twigo/protocol";
 import { ActionBar, EmptyState, GridSkeleton, useWidth } from "@twigo/ui";
-import { useChanges, useWorkbench, type EditorProps } from "@twigo/workbench";
+import {
+  useChanges,
+  useScopeKeys,
+  useWorkbench,
+  type EditorProps,
+} from "@twigo/workbench";
 import { Details } from "../Details";
 import { ReleaseDetails } from "../helm/ReleaseEditor";
 import { canShell } from "../exec/kinds";
@@ -144,12 +149,6 @@ function Loaded({
     const objects = JSON.parse(marked) as Asked[];
     capabilities.askMarked(uri, input.space, resource.gvr, objects, contexts);
   }, [capabilities, uri, input.space, resource.gvr, marked, contexts]);
-  const allowed = capabilities.values(uri, referenced);
-  const scoped = JSON.stringify({
-    ...allowed,
-    ...rowState(resource, selected && cellsOf(selected)),
-    [MARKED_DELETE]: capabilities.marked(uri),
-  });
   const [open, setOpen] = useState(selected?.reveal === true);
   const [revealed, setRevealed] = useState(selected);
   if (selected !== revealed) {
@@ -184,25 +183,25 @@ function Loaded({
     [states, uri],
   );
 
+  useScopeKeys(wrapper, {
+    [LIST_URI]: uri,
+    detailsOpen: open,
+    listMarked: marks.size > 0,
+    "resource.selected": selected !== undefined,
+    "resource.logs": logsKind(input.gvr) !== undefined,
+    "resource.shell": canShell(input.gvr),
+    "resource.forward": canForward(input.gvr),
+    "resource.group": resource.gvr.group,
+    "resource.kind": resource.kind,
+    "resource.namespaced": resource.namespaced,
+    "resource.scalable": resource.subresources.includes("scale"),
+    ...capabilities.values(uri, referenced),
+    ...rowState(resource, selected && cellsOf(selected)),
+    [MARKED_DELETE]: capabilities.marked(uri),
+  });
   useEffect(() => {
     if (!wrapper) return;
-    const scope = keys.scope(wrapper);
-    scope.set(LIST_URI, uri);
-    scope.set("detailsOpen", open);
-    scope.set("listMarked", marks.size > 0);
-    scope.set("resource.selected", selected !== undefined);
-    scope.set("resource.logs", logsKind(input.gvr) !== undefined);
-    scope.set("resource.shell", canShell(input.gvr));
-    scope.set("resource.forward", canForward(input.gvr));
-    scope.set("resource.group", resource.gvr.group);
-    scope.set("resource.kind", resource.kind);
-    scope.set("resource.namespaced", resource.namespaced);
-    scope.set("resource.scalable", resource.subresources.includes("scale"));
-    for (const [key, value] of Object.entries(
-      JSON.parse(scoped) as Record<string, boolean>,
-    ))
-      scope.set(key, value);
-    const unregister = lists.register(wrapper, {
+    return lists.register(wrapper, {
       filter: () => {
         states.focus(uri);
       },
@@ -213,26 +212,14 @@ function Loaded({
         setOpen(!open);
       },
     });
-    return () => {
-      unregister();
-      scope.dispose();
-    };
-  }, [
-    wrapper,
-    keys,
-    lists,
-    states,
-    uri,
-    open,
-    marks.size,
-    selected,
-    input.gvr,
-    resource,
-    scoped,
-  ]);
+  }, [wrapper, lists, states, uri, open]);
 
   return (
-    <div ref={setWrapper} className="relative flex h-full overflow-hidden">
+    <div
+      ref={setWrapper}
+      tabIndex={-1}
+      className="relative flex h-full overflow-hidden outline-none"
+    >
       <div
         ref={setColumn}
         style={beside ? { minWidth: stripMin } : undefined}

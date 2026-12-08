@@ -18,11 +18,14 @@ import {
   isInternalError,
   ReportLink,
   useChanges,
+  useFocusTarget,
+  useScopeKeys,
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
 import { objectUri, parseForwardUri } from "../uri";
 import { isPod } from "./kinds";
+import { forwardKeys } from "./keys";
 import type { Forwards } from "./service";
 import {
   addressOf,
@@ -88,6 +91,8 @@ export function ForwardEditor({
 
 function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
   const { editors } = useWorkbench();
+  const [root, setRoot] = useFocusTarget(uri);
+  useScopeKeys(root, forwardKeys(forward));
   const shown = stateOf(forward);
   const listens = listensOn(forward);
   const { target, pod, podPort, queued } = forward;
@@ -213,7 +218,11 @@ function Loaded({ uri, forward }: { uri: string; forward: Forward }) {
     },
   ];
   return (
-    <div className="flex h-full min-h-0 flex-col bg-editor">
+    <div
+      ref={setRoot}
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
+    >
       <Notices forward={forward} />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="flex max-w-3xl flex-col gap-4 px-3.5 pt-3 pb-4 text-body">

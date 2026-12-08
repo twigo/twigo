@@ -3,10 +3,13 @@ import type { ErrorLike } from "../errors";
 import { newest, Watch } from "../watch";
 
 /**
- * What Twigo's own files could not do, as Rust lists it (ARCHITECTURE 4.10):
- * the list is the run's and changes as a report of a code replaces its last.
+ * What Twigo's own files could not do (ARCHITECTURE 4.10): as Rust lists it,
+ * which changes as a report of a code replaces its last, and as the webview
+ * finds it in what only it can read, as a whole.
  */
 export class Problems {
+  #remote: readonly ErrorLike[] = [];
+  #local: readonly ErrorLike[] = [];
   #list: readonly ErrorLike[] = [];
 
   /** `announce` is told of each problem whose code the list did not hold before, `cleared` of each code it holds no more, so a problem that returns is told again. */
@@ -24,14 +27,23 @@ export class Problems {
     const watch = new Watch<readonly ErrorLike[]>(
       (on) => this.backend.subscribe("problems_watch", null, on),
       (next) => {
-        this.#set(next);
+        this.#remote = next;
+        this.#update();
       },
     );
-    this.#set(newest(await watch.start()));
+    this.#remote = newest(await watch.start());
+    this.#update();
   }
 
-  #set(list: readonly ErrorLike[]): void {
+  /** Replaces what the webview found with `list`. */
+  setLocal(list: readonly ErrorLike[]): void {
+    this.#local = list;
+    this.#update();
+  }
+
+  #update(): void {
     const before = new Set(this.#list.map(({ code }) => code));
+    const list = [...this.#remote, ...this.#local];
     const now = new Set(list.map(({ code }) => code));
     this.#list = list;
     for (const problem of list) {

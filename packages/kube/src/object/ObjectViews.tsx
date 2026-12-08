@@ -59,6 +59,7 @@ export function ObjectViews<V extends string>({
   snapshot,
   onChange,
   pages,
+  onLeave,
   uri,
   kind,
 }: {
@@ -68,6 +69,8 @@ export function ObjectViews<V extends string>({
   snapshot: Pick<ObjectSnapshot, "overview" | "events" | "usage">;
   onChange: (tab: V) => void;
   pages: PageStates;
+  /** Escape in the empty filter gives the page the focus back, where its keys hold. */
+  onLeave: () => void;
   uri: string;
   kind: string;
 }) {
@@ -161,7 +164,7 @@ export function ObjectViews<V extends string>({
             if (event.key !== "Escape" || text !== "") return;
             event.preventDefault();
             event.stopPropagation();
-            pages.focusPage(uri);
+            onLeave();
             pages.closeFilter(uri);
           }}
           onBlur={(event) => {

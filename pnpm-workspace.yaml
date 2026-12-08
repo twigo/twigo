@@ -6,3 +6,6 @@ allowBuilds:
 overrides:
   # @todo: drop this override once a monaco-editor release depends on dompurify 3.5.0 or later (TODO.md).
   "monaco-editor>dompurify": "^3.5.0"
+patchedDependencies:
+  # @todo: drop this patch once a monaco-editor release carries microsoft/monaco-editor#5508 (TODO.md).
+  monaco-editor@0.58.0: patches/monaco-editor@0.58.0.patch

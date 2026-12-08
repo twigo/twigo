@@ -1,34 +1,18 @@
+import { covers } from "../contextkey/implication";
+import { whenIsEntirelyIncluded } from "../contextkey/included";
 import {
   evaluate,
   parseWhen,
   type Lookup,
   type When,
 } from "../contextkey/when";
-import { parseKeys, type Chord, type Platform } from "./chord";
+import type { Chord } from "./chord";
 import { isBare, pressId, type KeyboardMapper, type Press } from "./mapper";
+import type { Removal, Rule } from "./rules";
 
 /** Lowest first: a later source overrides an earlier one (ARCHITECTURE 5.2). */
 export const WEIGHTS = ["core", "builtin", "extension", "user"] as const;
 export type Weight = (typeof WEIGHTS)[number];
-
-/** A binding as contributions and `keybindings.json` write it. */
-export interface KeybindingRule {
-  /** Chords separated by spaces: `mod+k mod+s`. */
-  readonly key: string;
-  readonly mac?: string;
-  readonly linux?: string;
-  readonly win?: string;
-  readonly command: string;
-  readonly args?: unknown;
-  readonly when?: string;
-}
-
-/** A user rule that removes defaults: `-command`, narrowed by `key` and `when`. */
-export interface KeybindingRemoval {
-  readonly key?: string;
-  readonly command: `-${string}`;
-  readonly when?: string;
-}
 
 export interface Binding {
   readonly presses: readonly [Press, ...Press[]];
@@ -39,7 +23,6 @@ export interface Binding {
   readonly command: string;
   readonly args: unknown;
   readonly when: When | undefined;
-  readonly whenSource: string | undefined;
   readonly weight: Weight;
 }
 
@@ -50,7 +33,8 @@ export type Resolution =
 
 export interface Source {
   readonly weight: Weight;
-  readonly rules: readonly (KeybindingRule | KeybindingRemoval)[];
+  readonly rules: readonly Rule[];
+  readonly removals: readonly Removal[];
 }
 
 const BARE_OK = parseWhen("(listFocus || pageFocus) && !inputFocus");
@@ -67,56 +51,51 @@ const QUICK_OPEN_KEYS = new Set(["ArrowUp", "ArrowDown", "Enter"]);
 export class Resolver {
   readonly #bindings: readonly Binding[];
   readonly #byFirst = new Map<string, Binding[]>();
+  readonly #byCommand = new Map<string, readonly Binding[]>();
+
+  /** The rules and removals whose keys the layout has no key for. */
+  readonly unmapped: readonly (Rule | Removal)[];
 
   constructor(sources: readonly Source[], mapper: KeyboardMapper) {
     const ordered = [...sources].sort(
       (a, b) => WEIGHTS.indexOf(a.weight) - WEIGHTS.indexOf(b.weight),
     );
     const bindings: Binding[] = [];
-    const removals: {
-      removal: KeybindingRemoval;
-      presses?: readonly string[];
-    }[] = [];
-    for (const { weight, rules } of ordered) {
+    const removals: Resolved[] = [];
+    const unmapped: (Rule | Removal)[] = [];
+    for (const { weight, rules, removals: written } of ordered) {
       for (const rule of rules) {
-        if (isRemoval(rule)) {
-          if (rule.key === undefined) {
-            removals.push({ removal: rule });
-            continue;
-          }
-          const presses = pressesOf(
-            parseKeys(rule.key, mapper.platform),
-            mapper,
-          );
-          if (presses)
-            removals.push({ removal: rule, presses: presses.map(pressId) });
+        const presses = pressesOf(rule.chords, mapper);
+        if (!presses) {
+          unmapped.push(rule);
           continue;
         }
-        const chords = parseKeys(
-          platformKey(rule, mapper.platform),
-          mapper.platform,
-        );
-        const presses = pressesOf(chords, mapper);
-        if (!presses) continue;
+        const { command, args, chords, when } = rule;
         bindings.push({
           presses,
           chords,
           ids: presses.map(pressId),
-          command: rule.command,
-          args: rule.args,
-          when: rule.when === undefined ? undefined : parseWhen(rule.when),
-          whenSource:
-            rule.when === undefined ? undefined : normalize(rule.when),
+          command,
+          args,
+          when,
           weight,
         });
       }
+      for (const removal of written) {
+        const { command, chords, when } = removal;
+        const presses = chords && pressesOf(chords, mapper);
+        if (chords && !presses) {
+          unmapped.push(removal);
+          continue;
+        }
+        removals.push({ command, ids: presses?.map(pressId), when });
+      }
     }
+    this.unmapped = unmapped;
     this.#bindings = bindings.filter(
       (binding) =>
         binding.weight === "user" ||
-        !removals.some(({ removal, presses }) =>
-          removes(removal, presses, binding),
-        ),
+        !removals.some((removal) => removes(removal, binding)),
     );
     for (const binding of this.#bindings) {
       const first = pressId(binding.presses[0]);
@@ -153,52 +132,46 @@ export class Resolver {
   }
 
   /** The bindings of a command that resolve to it where their `when` holds, the one that wins first. */
-  bindingsOf(command: string): Binding[] {
-    return this.#bindings
+  bindingsOf(command: string): readonly Binding[] {
+    const known = this.#byCommand.get(command);
+    if (known) return known;
+    const bindings = this.#bindings
       .filter(
         (binding) => binding.command === command && !this.#shadowed(binding),
       )
       .reverse();
+    this.#byCommand.set(command, bindings);
+    return bindings;
   }
 
-  /** Whether a later rule of another command, on the same presses or on chords that start or continue the binding's, wins wherever the binding's `when` holds; whether that command is enabled is not weighed. */
+  /**
+   * Whether later rules of other commands, on the same presses or on chords
+   * that start or continue the binding's, win wherever the binding's `when`
+   * holds. A rule alone takes the key where the binding's `when` implies its
+   * own, as VS Code's `_addKeyPress` weighs each, structural and of any size;
+   * rules take it together where their `when`s cover the binding's, which the
+   * truth table shows only up to its limit, and past it the binding stays.
+   * Whether those commands are enabled is not weighed.
+   */
   #shadowed(binding: Binding): boolean {
     const sharing = this.#byFirst.get(pressId(binding.presses[0])) ?? [];
-    return sharing
+    const taking = sharing
       .slice(sharing.indexOf(binding) + 1)
-      .some(
+      .filter(
         (later) =>
-          later.command !== binding.command &&
-          overlaps(later.ids, binding.ids) &&
-          implies(binding.when, later.when),
+          later.command !== binding.command && overlaps(later.ids, binding.ids),
       );
+    const whens = taking.map(({ when }) => when);
+    return (
+      whens.length > 0 &&
+      (whens.some((when) => whenIsEntirelyIncluded(binding.when, when)) ||
+        covers(binding.when, whens))
+    );
   }
 }
 
 function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return a.slice(0, b.length).every((id, at) => id === b[at]);
-}
-
-/** Whether `other` holds wherever `when` does, judged by the terms of `when`'s `&&`: each of `other`'s `&&` terms is one of them, or one of its `||` terms is; false where unsure. */
-function implies(when: When | undefined, other: When | undefined): boolean {
-  const held = conjuncts(when).map(key);
-  const holds = (term: When): boolean =>
-    held.includes(key(term)) ||
-    (term.op === "&&" && term.terms.every(holds)) ||
-    (term.op === "||" && term.terms.some(holds));
-  return other === undefined || holds(other);
-}
-
-function conjuncts(when: When | undefined): When[] {
-  if (when === undefined) return [];
-  if (when.op === "&&") return when.terms.flatMap(conjuncts);
-  return [when];
-}
-
-function key(when: When): string {
-  return JSON.stringify(when, (_, value: unknown) =>
-    value instanceof RegExp ? String(value) : value,
-  );
 }
 
 /** Bare keys fire in a focused list or page, and ↑, ↓ and Enter in quick access too, with Space where it takes ticked rows (ARCHITECTURE 5.2). */
@@ -209,16 +182,6 @@ function bareFires(press: Press, lookup: Lookup): boolean {
     (QUICK_OPEN_KEYS.has(id) && evaluate(QUICK_OPEN, lookup)) ||
     (id === "Space" && evaluate(QUICK_OPEN_MANY, lookup))
   );
-}
-
-function isRemoval(
-  rule: KeybindingRule | KeybindingRemoval,
-): rule is KeybindingRemoval {
-  return rule.command.startsWith("-");
-}
-
-function platformKey(rule: KeybindingRule, platform: Platform): string {
-  return rule[platform] ?? rule.key;
 }
 
 /** Undefined where the layout has no key for a character of the binding. */
@@ -232,39 +195,21 @@ function pressesOf(
   return [first, ...mapped];
 }
 
-/** Throws on a rule whose keys or `when` do not parse, on any layout. */
-export function validate(
-  rule: KeybindingRule | KeybindingRemoval,
-  platform: Platform,
-): void {
-  if (rule.when !== undefined) parseWhen(rule.when);
-  if (isRemoval(rule)) {
-    if (rule.key !== undefined) parseKeys(rule.key, platform);
-    return;
-  }
-  parseKeys(platformKey(rule, platform), platform);
-}
-
-function normalize(when: string): string {
-  return when.replace(/\s+/g, "");
+/** A removal on the layout: the presses it names, if it names any. */
+interface Resolved {
+  readonly command: string;
+  readonly ids: readonly string[] | undefined;
+  readonly when: When | undefined;
 }
 
 /**
- * A removal drops the lower-weight bindings of its command, narrowed to its
- * keys and to an identical `when` when it gives them.
+ * A removal drops the default bindings of its command, as VS Code's
+ * `handleRemovals` does (keybindingResolver.ts at 1.144.0): the removal's
+ * presses are a prefix of the binding's, and the binding's `when` implies the
+ * removal's, `true` being no `when`.
  */
-function removes(
-  removal: KeybindingRemoval,
-  presses: readonly string[] | undefined,
-  binding: Binding,
-): boolean {
-  if (removal.command.slice(1) !== binding.command) return false;
-  if (presses) {
-    const { ids } = binding;
-    if (ids.length !== presses.length) return false;
-    if (ids.some((id, at) => id !== presses[at])) return false;
-  }
-  return (
-    removal.when === undefined || normalize(removal.when) === binding.whenSource
-  );
+function removes(removal: Resolved, binding: Binding): boolean {
+  if (removal.command !== binding.command) return false;
+  if (removal.ids?.some((id, at) => id !== binding.ids[at])) return false;
+  return whenIsEntirelyIncluded(binding.when, removal.when);
 }

@@ -38,7 +38,6 @@ test("an agent's open asks for the person's attention once each time and never t
     (space) => `twigo://${space}/list/v1/pods`,
   );
   workbench.editors.register({
-    id: "test.list",
     kind: "list",
     title: () => "list",
     component: () => null,

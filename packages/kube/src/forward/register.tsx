@@ -1,6 +1,7 @@
 import { ArrowLeftRight } from "lucide-react";
 import * as v from "valibot";
 import type { Workbench } from "@twigo/workbench";
+import { FORWARD_KEYS } from "./keys";
 import type { TabPaths } from "../tabPaths";
 import { FORWARD_KIND, parseForwardUri } from "../uri";
 import {
@@ -40,14 +41,13 @@ export function registerForwards(
   forwards: Forwards,
   paths: TabPaths,
 ): void {
-  const { commands, editors, keybindings, keys, menus, spaces, views } =
-    workbench;
+  const { commands, editors, keybindings, keys, spaces, views } = workbench;
+  keys.registry.register(FORWARD_KEYS);
   forwards.watch().catch((error: unknown) => {
     workbench.report(error);
   });
 
   editors.register({
-    id: "kube.forward",
     kind: FORWARD_KIND,
     title: (uri) => {
       const input = parseForwardUri(uri.href);
@@ -77,6 +77,7 @@ export function registerForwards(
   const start = startForward(workbench, forwards);
   commands.register({
     id: "k8s.forward.open",
+    internal: true,
     title: "Forward",
     category: "Port Forward",
     icon: ArrowLeftRight,
@@ -85,11 +86,6 @@ export function registerForwards(
       if (!parsed.success || !canForward(parsed.output.gvr)) return;
       await start(parsed.output);
     },
-  });
-  // It acts on the object its caller names, so the palette has nothing to give it.
-  menus.append("commandPalette", {
-    command: "k8s.forward.open",
-    when: "false",
   });
 
   views.registerContainer({
@@ -122,7 +118,7 @@ export function registerForwards(
   const countRunning = () => {
     const space = spaces.active?.id;
     keys.set(
-      "forwards.running",
+      "forwards.runningCount",
       space === undefined ? 0 : forwards.running(space).length,
     );
   };

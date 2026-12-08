@@ -1,33 +1,22 @@
-//! Follows a terminal's file for entries to offer. It watches the file's
-//! directory, not the file: kubectl, aws and gcloud write in place, az
-//! replaces the file by a rename, gcloud may rename it to a backup and write
-//! a new one, and kubectl creates and removes `<file>.lock` beside it. A
-//! read that does not parse, as one in the middle of a write in place,
-//! waits for the next event or 200 ms. A proxy terminal's file is also
-//! read for contexts that reach their clusters past the proxy's entries.
+//! Follows a terminal's file for entries to offer: kubectl, aws and gcloud
+//! write in place, az replaces the file by a rename, gcloud may rename it to
+//! a backup and write a new one, and kubectl creates and removes
+//! `<file>.lock` beside it, which `twigo_kube::files` follows. A read that
+//! does not parse, as one in the middle of a write in place, is read again.
+//! A proxy terminal's file is also read for contexts that reach their
+//! clusters past the proxy's entries.
 
-use std::ffi::OsString;
 use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
 
-use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{Config, DebounceEventResult, Debouncer, NoCache, new_debouncer_opt};
+use twigo_kube::files::{Error, Read, Settling, Watch};
 use twigo_kube::kubeconfig::{Names, Reach};
 
 use super::offers::{Offers, Source};
 
-/// As twigo-kube's watch of the user's files: a writer's temporary file,
-/// rename and chmod as one change.
-const DEBOUNCE: Duration = Duration::from_millis(250);
-const RETRY: Duration = Duration::from_millis(200);
-
 pub(super) struct Watcher {
     offers: Arc<Offers>,
     source: Arc<Source>,
-    /// Boxed: unboxed, notify 9's watcher makes `terminal::Local` outgrow `Shell::Pod` by more
-    /// than clippy's `large_enum_variant` allows on macOS.
-    _debouncer: Box<Debouncer<RecommendedWatcher, NoCache>>,
+    _watch: Watch,
 }
 
 impl Drop for Watcher {
@@ -39,163 +28,194 @@ impl Drop for Watcher {
 /// Offers the names the file gets that were not in it as Twigo wrote it,
 /// `written`, and were never offered for this terminal; for a proxy
 /// terminal, whose file Twigo wrote with the proxy's entries `proxied`,
-/// tells which contexts reach their clusters past them.
+/// tells which contexts reach their clusters past them. Refused where the
+/// OS will not watch a directory the file needs, with the OS's words.
 pub(super) fn watch(
     offers: Arc<Offers>,
     source: Arc<Source>,
     written: Names,
     proxied: Option<Reach>,
-) -> notify::Result<Watcher> {
-    let (events, received) = mpsc::channel();
-    let mut debouncer = new_debouncer_opt(
-        Config::default()
-            .with_timeout(DEBOUNCE)
-            .with_tick_rate(DEBOUNCE),
-        events,
-        NoCache,
+) -> Result<Watcher, Error> {
+    let (told, followed) = (Arc::clone(&offers), Arc::clone(&source));
+    let mut follower = Follower {
+        written,
+        proxied,
+        offered: Names::default(),
+        settling: Settling::default(),
+    };
+    let (watch, unseen) = Watch::start(
+        "terminal kubeconfig watch",
+        vec![source.file.clone()],
+        move |reading| {
+            if reading.first {
+                return Read::Taken;
+            }
+            follower.read(&told, &followed)
+        },
+        || {},
     )?;
-    let dir = source.file.parent().expect("a file in a directory");
-    debouncer.watch(dir, RecursiveMode::NonRecursive)?;
-    let (followed, told) = (Arc::clone(&source), Arc::clone(&offers));
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "left to tokio (ARCHITECTURE 2.1): a panic ends this terminal's kubeconfig watcher, so it offers no more of that file's changes; only the log shows it"
-    )]
-    std::thread::Builder::new()
-        .name("terminal-kubeconfig".into())
-        .spawn(move || follow(&received, &told, &followed, &written, proxied.as_ref()))?;
+    if let Some((_, why)) = unseen.first() {
+        return Err(Error::generic(why));
+    }
     Ok(Watcher {
         offers,
         source,
-        _debouncer: Box::new(debouncer),
+        _watch: watch,
     })
 }
 
-/// Ends with the debouncer, which holds the channel's sender.
-fn follow(
-    received: &mpsc::Receiver<DebounceEventResult>,
-    offers: &Offers,
-    source: &Arc<Source>,
-    written: &Names,
-    proxied: Option<&Reach>,
-) {
-    let name = source.file.file_name().expect("a file name").to_owned();
-    let mut offered = Names::default();
-    while let Ok(result) = received.recv() {
-        if !touches(&result, &name) {
-            continue;
-        }
-        let text = loop {
-            match std::fs::read_to_string(&source.file) {
-                Ok(text) if Names::of(&text).is_ok() => break Some(text),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break None,
-                _ => match received.recv_timeout(RETRY) {
-                    Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => return,
-                },
-            }
-        };
-        let Some(text) = text else { continue };
-        if let Some(proxied) = proxied {
-            offers.direct(source, proxied.past(&text).expect("parsed above"));
-        }
-        let names = Names::of(&text).expect("parsed above");
-        let fresh = names.without(written).without(&offered);
-        if fresh.is_empty() {
-            offers.read(source, &text, &names);
-            continue;
-        }
-        offered.extend(fresh.clone());
-        if offers.offer(source, &text, &names, &fresh).is_none() {
-            return;
-        }
-    }
+struct Follower {
+    written: Names,
+    proxied: Option<Reach>,
+    offered: Names,
+    settling: Settling,
 }
 
-/// Whether the events change the file, as a write, a rename to or from its
-/// name or its removal does, or say that events were lost. Reads do not
-/// count: the debouncer's default asks for no access events, which inotify
-/// would report for every open, the follower's own among them.
-fn touches(result: &DebounceEventResult, name: &OsString) -> bool {
-    match result {
-        Ok(events) => events.iter().any(|event| {
-            event.need_rescan()
-                || event
-                    .paths
-                    .iter()
-                    .any(|path| path.file_name() == Some(name.as_os_str()))
-        }),
-        Err(errors) => {
-            for error in errors {
-                tracing::warn!(%error, "the watch of a terminal's kubeconfig failed");
-            }
-            true
+impl Follower {
+    /// Reads the file after a change. Ends once the terminal or its page has
+    /// gone.
+    fn read(&mut self, offers: &Offers, source: &Arc<Source>) -> Read {
+        let Ok(text) = std::fs::read_to_string(&source.file) else {
+            return Read::Taken;
+        };
+        let parsed = Names::of(&text);
+        let settled = self.settling.read(Some(&text), parsed.is_ok());
+        if matches!(settled, Read::Torn(_)) {
+            return settled;
+        }
+        let Ok(names) = parsed else {
+            return Read::Taken;
+        };
+        if let Some(proxied) = &self.proxied
+            && let Ok(past) = proxied.past(&text)
+        {
+            offers.direct(source, past);
+        }
+        let fresh = names.without(&self.written).without(&self.offered);
+        if fresh.is_empty() {
+            offers.read(source, &text, &names);
+            return Read::Taken;
+        }
+        self.offered.extend(fresh.clone());
+        match offers.offer(source, &text, &names, &fresh) {
+            Some(_) => Read::Taken,
+            None => Read::Ended,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::OnceLock;
     use std::sync::atomic::AtomicBool;
-    use std::time::Instant;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
-    use notify_debouncer_full::DebouncedEvent;
-    use notify_debouncer_full::notify::event::ModifyKind;
-    use notify_debouncer_full::notify::{Event, EventKind};
     use twigo_ipc::{KubeconfigOfferEvent, SubscriptionId};
     use twigo_kube::kubeconfig::Sources;
 
     use super::*;
-    use crate::windows::{Follows, Pages};
+    use crate::windows::{Follows, Pages, Window};
 
-    #[test]
-    fn a_read_that_does_not_parse_is_read_again_200_ms_later_with_no_event() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("kubeconfig");
-        std::fs::write(&file, "users:\n- name: half\n  user: [").unwrap();
-        let mine = dir.path().join("config");
-        let window = Pages::default().page();
-        let source = Arc::new(Source {
+    fn source(dir: &Path, window: &Window) -> Arc<Source> {
+        let mine = dir.join("config");
+        Arc::new(Source {
             window: window.id().clone(),
             label: "Terminal 1".into(),
             context: "kind-a".to_owned(),
             session: OnceLock::from(SubscriptionId(4)),
-            file: file.clone(),
+            file: dir.join("kubeconfig"),
             sources: Sources::explicit(mine.clone()),
             target: mine,
             chained: true,
             stopped: AtomicBool::new(false),
-        });
+        })
+    }
+
+    fn follower() -> Follower {
+        Follower {
+            written: Names::default(),
+            proxied: None,
+            offered: Names::default(),
+            settling: Settling::default(),
+        }
+    }
+
+    #[test]
+    fn a_read_that_does_not_parse_waits_for_the_write_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let window = Pages::default().page();
+        let source = source(dir.path(), &window);
+        let file = source.file.clone();
+        std::fs::write(&file, "users: []\n").unwrap();
         let offers = Arc::new(Offers::new());
         let (told, offered) = mpsc::channel();
-        let (_, unfollow) = offers.follow(window.id(), move |event| {
-            told.send((Instant::now(), event)).is_ok()
-        });
+        let (_, unfollow) = offers.follow(window.id(), move |event| told.send(event).is_ok());
         window.follow(Follows::Offers, unfollow.unwrap());
-        let (events, received) = mpsc::channel();
-        let followed = Arc::clone(&source);
-        let follower = std::thread::spawn(move || {
-            follow(&received, &offers, &followed, &Names::default(), None);
-        });
-        let modified = Event::new(EventKind::Modify(ModifyKind::Any)).add_path(file.clone());
-        events
-            .send(Ok(vec![DebouncedEvent::new(modified, Instant::now())]))
-            .unwrap();
-        std::thread::sleep(Duration::from_millis(50));
+        let mut follower = follower();
+
+        std::fs::write(&file, "users:\n- name: half\n  user: [").unwrap();
+        assert!(matches!(follower.read(&offers, &source), Read::Torn(_)));
         std::fs::write(&file, "users:\n- name: whole\n  user: {}\n").unwrap();
-        let fixed = Instant::now();
-        let (at, event) = offered.recv_timeout(Duration::from_secs(2)).unwrap();
-        let KubeconfigOfferEvent::Offered { offer } = event else {
-            panic!("{event:?}");
+        assert_eq!(follower.read(&offers, &source), Read::Taken);
+        let KubeconfigOfferEvent::Offered { offer } =
+            offered.recv_timeout(Duration::from_secs(2)).unwrap()
+        else {
+            panic!("an offer");
         };
         assert_eq!(offer.users, ["whole"]);
         assert_eq!(
             (offer.session, offer.context.as_str()),
             (SubscriptionId(4), "kind-a")
         );
-        assert!(at.duration_since(fixed) < Duration::from_millis(400));
-        drop(events);
-        follower.join().unwrap();
+
+        std::fs::write(&file, "users:\n- name: broken\n  user: [").unwrap();
+        assert!(matches!(follower.read(&offers, &source), Read::Torn(_)));
+        assert_eq!(
+            follower.read(&offers, &source),
+            Read::Taken,
+            "a file that stays broken"
+        );
+        assert!(offered.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_watch_ends_once_its_terminal_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let window = Pages::default().page();
+        let source = source(dir.path(), &window);
+        let offers = Offers::new();
+
+        let mut follower = follower();
+        std::fs::write(&source.file, "users:\n- name: one\n  user: {}\n").unwrap();
+        assert_eq!(follower.read(&offers, &source), Read::Taken);
+        offers.stop(&source);
+        std::fs::write(&source.file, "users:\n- name: two\n  user: {}\n").unwrap();
+        assert_eq!(
+            follower.read(&offers, &source),
+            Read::Ended,
+            "its terminal is gone"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_inotify_refuses_refuses_the_watch() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let closed = dir.path().join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let window = Pages::default().page();
+        let watched = watch(
+            Arc::new(Offers::new()),
+            source(&closed, &window),
+            Names::default(),
+            None,
+        );
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(watched.is_err());
     }
 }

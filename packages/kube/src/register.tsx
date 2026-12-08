@@ -1,6 +1,7 @@
 import { Bot, FileCode, FolderTree, GitCompare, ShipWheel } from "lucide-react";
 import { Changes, errorOneLine, type Workbench } from "@twigo/workbench";
 import { RequestDetail } from "./approvals/RequestDetail";
+import { KUBE_KEYS } from "./contextKeys";
 import { Explorer, EXPLORER_VIEW } from "./explorer/Explorer";
 import { registerEdits } from "./edit/commands";
 import { DiffEditor } from "./edit/DiffEditors";
@@ -52,6 +53,7 @@ import {
 
 /** Kubernetes in the workbench, through its registries only (ARCHITECTURE 2.3). */
 export function registerKube(workbench: Workbench): void {
+  workbench.keys.registry.register(KUBE_KEYS);
   const services = createServices(workbench);
   const { views, editors, commands, keybindings, quickAccess, menus } =
     workbench;
@@ -114,7 +116,6 @@ export function registerKube(workbench: Workbench): void {
   });
 
   editors.register({
-    id: "kube.list",
     kind: LIST_KIND,
     title: (uri) => {
       const resource = parseListUri(uri.href)?.gvr.resource ?? uri.href;
@@ -124,24 +125,16 @@ export function registerKube(workbench: Workbench): void {
     icon: ListIcon,
     component: ({ uri }) => <ListEditor uri={uri} services={services} />,
     actions: ({ uri }) => <ListActions uri={uri} services={services} />,
-    focus: (uri) => {
-      services.grids.focus(uri);
-    },
   });
   editors.register({
-    id: "kube.helm.list",
     kind: HELM_LIST_KIND,
     title: () => "Helm Releases",
     tooltip: (uri) => paths.list(uri.href),
     icon: ListIcon,
     component: ({ uri }) => <ListEditor uri={uri} services={services} />,
     actions: ({ uri }) => <ListActions uri={uri} services={services} />,
-    focus: (uri) => {
-      services.grids.focus(uri);
-    },
   });
   editors.register({
-    id: "kube.helm",
     kind: HELM_KIND,
     title: (uri) => {
       const input = parseHelmUri(uri.href);
@@ -158,7 +151,6 @@ export function registerKube(workbench: Workbench): void {
   const objectTabs = new ObjectTabs();
   const fullPages = new OverviewStates();
   editors.register({
-    id: "kube.object",
     kind: OBJECT_KIND,
     title: (uri) => parseObjectUri(uri.href)?.name ?? uri.href,
     titleEndTells: true,
@@ -177,11 +169,6 @@ export function registerKube(workbench: Workbench): void {
         fullPages={fullPages}
       />
     ),
-    focus: (uri) => {
-      const tab = objectTabs.get(uri);
-      if (tab === "yaml") services.edits.copies.focus(uri);
-      else if (tab === "overview") services.pages.focusPageOnceDrawn(uri);
-    },
   });
 
   const draftName = (uri: string) =>
@@ -189,7 +176,6 @@ export function registerKube(workbench: Workbench): void {
     workbench.agents.draft(parseDraftUri(uri)?.id ?? "")?.name ??
     "Proposal";
   editors.register({
-    id: "kube.draft",
     kind: DRAFT_KIND,
     title: (uri) => draftName(uri.href),
     titleEndTells: true,
@@ -202,13 +188,9 @@ export function registerKube(workbench: Workbench): void {
         discovery={services.discovery}
       />
     ),
-    focus: (uri) => {
-      services.edits.copies.focus(uri);
-    },
   });
 
   editors.register({
-    id: "kube.diff",
     kind: DIFF_KIND,
     title: (uri) => {
       const input = parseDiffUri(uri.href);
@@ -252,7 +234,6 @@ export function registerKube(workbench: Workbench): void {
   });
 
   editors.register({
-    id: "kube.manifest",
     kind: MANIFEST_KIND,
     title: (uri) => `Manifest ${String(parseManifestUri(uri.href)?.n ?? "")}`,
     tooltip: (uri) => paths.manifest(uri.href),
@@ -264,9 +245,6 @@ export function registerKube(workbench: Workbench): void {
         discovery={services.discovery}
       />
     ),
-    focus: (uri) => {
-      services.edits.copies.focus(uri);
-    },
   });
 
   commands.register({
@@ -297,14 +275,6 @@ export function registerKube(workbench: Workbench): void {
       services.pages.setText(uri, "");
       services.pages.openFilter(uri);
     },
-  });
-  menus.append("commandPalette", {
-    command: "k8s.object.filter",
-    when: OBJECT_URI,
-  });
-  menus.append("commandPalette", {
-    command: "k8s.object.filter.clear",
-    when: OBJECT_FILTERED,
   });
   keybindings.register("core", [
     { key: "escape", command: "k8s.details.close", when: "detailsOpen" },

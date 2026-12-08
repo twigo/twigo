@@ -24,6 +24,8 @@ import {
   type ErrorLike,
   useChanges,
   useEditorShown,
+  useFocusTarget,
+  useScopeKeys,
   useWorkbench,
 } from "@twigo/workbench";
 import { useResources } from "../discovery";
@@ -161,6 +163,8 @@ function pageOverview(
 interface ReleasePageProps {
   /** What the page's state is kept by: the editor's URI, or the list's for its inspector. */
   readonly uri: string;
+  /** The page is the editor itself, so its root takes the editor's focus; the list's inspector is not. */
+  readonly editor?: boolean;
   readonly release: ReleaseInput;
   readonly services: ListServices;
   /** Beside the header's name: Copy Name, and for the inspector Open and Close; `run` executes a command on this release. */
@@ -180,6 +184,7 @@ interface ReleasePageProps {
  */
 export function ReleasePage({
   uri,
+  editor = false,
   release,
   services,
   controls,
@@ -269,7 +274,7 @@ export function ReleasePage({
     found: foundTone(snapshot.overview, "helm.diagnostics"),
     usage: undefined,
   });
-  const [element, setElement] = useState<HTMLElement | null>(null);
+  const [element, setElement] = useFocusTarget(uri, editor);
   const wide = useHeld(useClientWidth(element), FULL_PAGE);
   const [text, setText] = useState<TextState>();
   const notes = shown.get(partKey({ kind: "notes" }));
@@ -285,44 +290,26 @@ export function ReleasePage({
   const under = text?.glyphs.find((each) => each.line === text.line);
   const latest = useRef({ text, under, show, hide, epoch });
   const subject = JSON.stringify(releaseSubject(release));
-  useEffect(() => {
-    if (!element) return;
-    const scope = keys.scope(element);
-    scope.set(OBJECT_SUBJECT, subject);
-    scope.set("resource.selected", true);
-    scope.set("resource.group", HELM_RELEASES.group);
-    scope.set("resource.kind", "HelmRelease");
-    scope.set("resource.namespaced", true);
-    scope.set(HELM_TAB, view);
-    scope.set(HELM_NO_COMMAND, !printsCommand(view));
-    scope.set(HELM_REVISION, revision === undefined ? "" : String(revision));
-    scope.set(HELM_PREVIOUS, previous === undefined ? "" : String(previous));
-    scope.set("helm.page", uri);
-    scope.set("helm.canReveal", under !== undefined && !under.revealed);
-    scope.set("helm.canHide", under?.revealed === true);
-    scope.set("helm.canRevealAll", text?.whole !== undefined);
-    scope.set("helm.canHideAll", (text?.revealed.length ?? 0) > 0);
-    scope.set("helm.marked", marked);
-    scope.set("pageFocus", filterable);
-    scope.set(OBJECT_URI, filterable ? uri : undefined);
-    scope.set(OBJECT_FILTERED, filtered);
-    return () => {
-      scope.dispose();
-    };
-  }, [
-    keys,
-    element,
-    subject,
-    view,
-    revision,
-    previous,
-    uri,
-    under,
-    text,
-    marked,
-    filterable,
-    filtered,
-  ]);
+  useScopeKeys(element, {
+    [OBJECT_SUBJECT]: subject,
+    "resource.selected": true,
+    "resource.group": HELM_RELEASES.group,
+    "resource.kind": "HelmRelease",
+    "resource.namespaced": true,
+    [HELM_TAB]: view,
+    [HELM_NO_COMMAND]: !printsCommand(view),
+    [HELM_REVISION]: revision === undefined ? "" : String(revision),
+    [HELM_PREVIOUS]: previous === undefined ? "" : String(previous),
+    "helm.page": uri,
+    "helm.canReveal": under !== undefined && !under.revealed,
+    "helm.canHide": under?.revealed === true,
+    "helm.canRevealAll": text?.whole !== undefined,
+    "helm.canHideAll": (text?.revealed.length ?? 0) > 0,
+    "helm.marked": marked,
+    pageFocus: filterable,
+    [OBJECT_URI]: filterable ? uri : undefined,
+    [OBJECT_FILTERED]: filtered,
+  });
   useEffect(() => {
     latest.current = { text, under, show, hide, epoch };
   });
@@ -384,8 +371,9 @@ export function ReleasePage({
       onOpenRevision={onOpenRevision}
       markedBar={(marked) => [
         ...(marked.length === 2 ? compared(marked) : []),
-        ...workbench.actions("helm/marked", (key) =>
-          key === "helm.marked" ? true : lookup(key),
+        ...workbench.actions(
+          "helm/marked",
+          workbench.keys.overlay(lookup, { "helm.marked": true }),
         ),
       ]}
       revisionMenu={(at, marked) => {
@@ -405,11 +393,11 @@ export function ReleasePage({
             group.filter(
               ({ id }) =>
                 !(
-                  id === "helm.revision.compareWithPrevious" &&
+                  id === "k8s.helm.revision.compareWithPrevious" &&
                   previous === undefined
                 ) &&
                 !(
-                  id === "helm.revision.compareWithCurrent" &&
+                  id === "k8s.helm.revision.compareWithCurrent" &&
                   at === snapshot.latest
                 ),
             ),
@@ -426,7 +414,8 @@ export function ReleasePage({
       ref={setElement}
       role="region"
       aria-label={`${KIND} ${release.name}`}
-      className="flex h-full min-h-0 flex-col bg-editor"
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
     >
       <ObjectHeader
         object={uri}
@@ -471,6 +460,7 @@ export function ReleasePage({
             states.setTab(uri, next);
           }}
           pages={services.pages}
+          onLeave={() => element?.focus()}
           uri={uri}
           kind={KIND}
         />

@@ -1,4 +1,9 @@
-import type { ContextValue, Lookup } from "@twigo/workbench";
+import {
+  type ContextKeyDescriptor,
+  type ContextKeys,
+  type ContextValue,
+  type Lookup,
+} from "@twigo/workbench";
 import type { EditServices } from "../edit/services";
 import { parseDiffUri } from "../uri";
 import { workloadOf } from "./workload";
@@ -8,10 +13,16 @@ export type RolloutServices = Pick<
   "rollbacks" | "lockedByPolicy"
 >;
 
-export const ROLLOUT_KEYS: readonly string[] = [
-  "rollout.ready",
-  "rollout.policyLocked",
-  "rollout.applicable",
+export const ROLLOUT_KEYS: readonly ContextKeyDescriptor[] = [
+  { key: "rollout.ready", description: "The rollback preview is ready." },
+  {
+    key: "rollout.policyLocked",
+    description: "The policy locks the rollback, and no unlock lifts it.",
+  },
+  {
+    key: "rollout.applicable",
+    description: "The rollback preview can be applied.",
+  },
 ];
 
 /**
@@ -40,12 +51,11 @@ export function rolloutKeys(
 }
 
 export function rolloutLookup(
+  keys: ContextKeys,
   edits: RolloutServices,
   uri: string,
-  base: Lookup,
 ): Lookup {
-  const keys = rolloutKeys(edits, uri);
-  return (key) => (key in keys ? keys[key] : base(key));
+  return keys.overlay(keys.lookup(null), rolloutKeys(edits, uri));
 }
 
 /** The context keys of a History view's marks, which its commands read. */
@@ -56,6 +66,29 @@ export const ROLLOUT_PAIR = "rollout.pair";
 export const ROLLOUT_CURRENT = "rollout.current";
 /** Of the row a menu is built for: the workload lists an older revision. */
 export const ROLLOUT_OLDER = "rollout.older";
+
+export const MARK_KEYS: readonly ContextKeyDescriptor[] = [
+  {
+    key: ROLLOUT_PAGE,
+    internal: true,
+    description: "The page whose revisions are marked.",
+  },
+  {
+    key: ROLLOUT_MARKED,
+    description: "The workload's revisions have marked rows.",
+  },
+  { key: ROLLOUT_PAIR, description: "Two revisions are marked." },
+  {
+    key: ROLLOUT_CURRENT,
+    internal: true,
+    description: "The row's revision is the one the workload runs.",
+  },
+  {
+    key: ROLLOUT_OLDER,
+    internal: true,
+    description: "The workload lists an older revision than the row's.",
+  },
+];
 
 /**
  * The keys of the `held` revisions marked in the History view that a page or

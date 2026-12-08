@@ -95,7 +95,6 @@ export class ShellTerminal {
   #unsubscribe: (() => void) | undefined;
   #opened = false;
   #shown = false;
-  #focusWanted = false;
   /** WebGL failed to load or lost its context: this terminal stays on the DOM renderer. */
   #software = false;
   #webgl: WebglRenderer | undefined;
@@ -194,10 +193,13 @@ export class ShellTerminal {
     }, FIT_MS);
   }
 
-  /** A view puts the terminal on the page after the focus is asked for, so the focus waits for it. */
+  /** Whether the terminal is on the page, which is when it can take the focus. */
+  get opened(): boolean {
+    return this.#opened;
+  }
+
   focus(): void {
-    if (this.#opened && this.host.isConnected) this.term.focus();
-    else this.#focusWanted = true;
+    this.term.focus();
   }
 
   /** The renderer in use, for a test. */
@@ -304,10 +306,7 @@ export class ShellTerminal {
       this.#fit.fit();
       this.#loadWebgl();
       if (this.#starting === 0) this.#begin();
-    }
-    if (this.#focusWanted) {
-      this.#focusWanted = false;
-      this.term.focus();
+      this.#changed();
     }
   }
 

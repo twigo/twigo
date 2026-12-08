@@ -30,6 +30,17 @@ test("a changed cell flashes through the batches of its second, and is forgotten
   expect(flash.of("r0")).toBeUndefined();
 });
 
+test("with flashes off a batch starts none, the ones on their way end as they would, and the next batch flashes again once they are on", () => {
+  const flash = new FlashTracker(PODS);
+  flash.record(changed(1, 1), 0);
+  flash.record(changed(2, 1, [1]), 500, false);
+  expect([...(flash.of("r0") ?? [])]).toEqual([["Restarts", 0]]);
+  flash.record(changed(3, 1, [1]), 1000, false);
+  expect(flash.of("r0")).toBeUndefined();
+  flash.record(changed(4, 1, [1]), 1100);
+  expect([...(flash.of("r0") ?? [])]).toEqual([["Ready", 1100]]);
+});
+
 test("a row's flashes stay the same map until one of them starts or ends, and a row with none has none", () => {
   const flash = new FlashTracker(PODS);
   flash.record(changed(1, 1), 0);

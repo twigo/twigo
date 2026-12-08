@@ -37,6 +37,7 @@ export function registerRollout(
 ): void {
   const { commands, menus, editors, operations, keys, keybindings } = workbench;
   const { rollbacks } = edits;
+  keys.registry.register(ROLLOUT_KEYS);
 
   commands.register({
     id: "k8s.rollout.confirm",
@@ -80,16 +81,12 @@ export function registerRollout(
     group: "navigation",
     when: "rollout.ready && !rollout.policyLocked",
   });
-  menus.append("commandPalette", {
-    command: "k8s.rollout.confirm",
-    when: "rollout.applicable",
-  });
 
   const follow = () => {
     const active = editors.active;
     const now: Readonly<Record<string, ContextValue>> =
       active === undefined ? {} : rolloutKeys(edits, active);
-    for (const key of ROLLOUT_KEYS) keys.set(key, now[key]);
+    for (const { key } of ROLLOUT_KEYS) keys.set(key, now[key]);
   };
   editors.changes.subscribe(follow);
   rollbacks.changes.subscribe(follow);
@@ -110,6 +107,7 @@ export function registerRollout(
       title,
       category: "Rollout",
       icon,
+      internal: true,
       ...(requires && { requires: [requires] }),
       run: (args) => {
         const parsed = v.safeParse(schema, args);
@@ -121,8 +119,6 @@ export function registerRollout(
       group: "navigation",
       ...(when && { when }),
     });
-    // It acts on the revision its caller names, so the palette has nothing to give it.
-    menus.append("commandPalette", { command: id, when: "false" });
   };
   const rollBack = (editor: string, name: string) => {
     editors.open(diffUri({ kind: "rollback", editor, revision: name }));

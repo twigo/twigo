@@ -75,11 +75,9 @@ export function DraftEditor({
   const ready = proposal !== undefined && !proposal.ended;
   useEffect(() => {
     if (shown && ready && drafts.takePreview(uri)) {
-      void commands.execute(
-        "k8s.edit.apply",
-        editLookup(edits, uri, keys.lookup(null)),
-        { uri },
-      );
+      void commands.execute("k8s.edit.apply", editLookup(keys, edits, uri), {
+        uri,
+      });
     }
   }, [shown, ready, drafts, commands, edits, keys, uri]);
 

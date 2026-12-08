@@ -2,6 +2,8 @@ import {
   accessOfSpace,
   parseAddress,
   unchangeable,
+  type ContextKeyDescriptor,
+  type ContextKeys,
   type ContextValue,
   type Lookup,
   type Workbench,
@@ -34,6 +36,7 @@ export function createEdits(workbench: Workbench): EditServices {
   const copies = new WorkingCopies(
     workbench.state,
     workbench.editors,
+    workbench.buffers,
     workbench.spaces,
   );
   const rollbacks = new Rollbacks(workbench.backend);
@@ -132,24 +135,45 @@ export function sourceOf(uri: string): string {
   return diff?.kind === "apply" || diff?.kind === "server" ? diff.editor : uri;
 }
 
-export const EDIT_KEYS: readonly string[] = [
-  "edit.object",
-  "edit.draft",
-  "edit.new",
-  "edit.dirty",
-  "edit.edited",
-  "edit.based",
-  "edit.answered",
-  "edit.conflicts",
-  "edit.keepable",
-  "edit.ready",
-  "edit.unshown",
-  "edit.policyLocked",
-  "edit.applicable",
-  "edit.recreate",
+export const EDIT_KEYS: readonly ContextKeyDescriptor[] = [
+  { key: "edit.object", description: "The editor is an object's." },
+  { key: "edit.draft", description: "The editor is an agent's draft." },
+  { key: "edit.new", description: "The editor is a new manifest." },
+  { key: "edit.dirty", description: "The editor holds an edit." },
+  {
+    key: "edit.edited",
+    description: "The text differs from what the editor opened with.",
+  },
+  { key: "edit.based", description: "The edit has a base to compare against." },
+  {
+    key: "edit.answered",
+    description: "The core has answered the edit's preview.",
+  },
+  {
+    key: "edit.conflicts",
+    description: "The edit conflicts with the live object.",
+  },
+  {
+    key: "edit.keepable",
+    description: "The edit can stay while its base is stale.",
+  },
+  { key: "edit.ready", description: "The edit's preview is ready." },
+  { key: "edit.unshown", description: "A ready preview has no tab yet." },
+  {
+    key: "edit.policyLocked",
+    description: "The policy locks the edit, and no unlock lifts it.",
+  },
+  { key: "edit.applicable", description: "The shown preview can be applied." },
+  {
+    key: "edit.recreate",
+    description: "The edit can apply by recreating the object.",
+  },
 ];
 
-export function editLookup(edits: EditKeys, uri: string, base: Lookup): Lookup {
-  const keys = editKeys(edits, uri);
-  return (key) => (key in keys ? keys[key] : base(key));
+export function editLookup(
+  keys: ContextKeys,
+  edits: EditKeys,
+  uri: string,
+): Lookup {
+  return keys.overlay(keys.lookup(null), editKeys(edits, uri));
 }

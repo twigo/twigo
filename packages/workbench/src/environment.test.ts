@@ -1,7 +1,8 @@
 import { expect, test, vi } from "vitest";
 import type { Backend } from "@twigo/protocol";
-import { ContextKeys } from "./contextkey/service";
+import { WORKBENCH_KEYS } from "./contextkey/keys";
 import { ShellEnvironmentStatus } from "./environment";
+import { strictKeys } from "./testing";
 
 test("a change that arrives before the answer is the newer state", async () => {
   const backend = {
@@ -13,7 +14,8 @@ test("a change that arrives before the answer is the newer state", async () => {
       },
     ),
   } as unknown as Backend;
-  const status = new ShellEnvironmentStatus(backend, new ContextKeys());
+  const keys = strictKeys(...WORKBENCH_KEYS);
+  const status = new ShellEnvironmentStatus(backend, keys);
   await status.watch();
   expect(status.current).toEqual({ state: "resolved" });
 });

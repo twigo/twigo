@@ -1,6 +1,6 @@
 import type { CommandName, SubscriptionCommand, ResponseOf } from "../backend";
 import type { Context } from "../generated";
-import { ACCESS, context, space } from "./builders";
+import { ACCESS, context, keybindingsFile, settings, space } from "./builders";
 import type { Reply } from "./fake";
 import { RESOURCES } from "./recorded";
 
@@ -84,6 +84,8 @@ export function startup(contexts: () => readonly Context[]): Replies {
     keyboard_layout_watch: { id: "us", keys: {} },
     shell_environment_watch: { state: "resolved" },
     problems_watch: [],
+    settings_watch: settings(),
+    keybindings_watch: keybindingsFile(),
     approvals_watch: null,
     agents_watch: null,
     mcp_clients: [],

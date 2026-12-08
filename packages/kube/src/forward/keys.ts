@@ -1,5 +1,10 @@
 import type { Blocked, Forward } from "@twigo/protocol";
-import { canUnlock, type Lookup } from "@twigo/workbench";
+import {
+  canUnlock,
+  type ContextKeyDescriptor,
+  type ContextKeys,
+  type Lookup,
+} from "@twigo/workbench";
 import { listensOn, webOf } from "./words";
 
 /**
@@ -11,14 +16,41 @@ function startMayPass(blocked: Blocked): boolean {
   return blocked.source.kind === "moved" || canUnlock(blocked);
 }
 
+export const FORWARD_KEYS: readonly ContextKeyDescriptor[] = [
+  {
+    key: "forwardsFocus",
+    description: "The focus is in the Port forwards view.",
+  },
+  {
+    key: "forwards.runningCount",
+    description: "How many forwards of the active space are running.",
+  },
+  {
+    key: "forward.id",
+    description: "The id of the forward a row or tab is.",
+    internal: true,
+  },
+  { key: "forward.selected", description: "The row or tab is a forward." },
+  { key: "forward.running", description: "That forward is not stopped." },
+  { key: "forward.startable", description: "That forward can start again." },
+  {
+    key: "forward.movable",
+    description: "That forward can move to another local port.",
+  },
+  {
+    key: "forward.web",
+    description: "That forward serves a page that opens in a browser.",
+  },
+];
+
 /**
- * What a forward's commands read: that there is one, and what its state lets
- * be done to it. A forward that failed on a lock no start may get past may
+ * What a forward's commands read: which one it is, and what its state lets be
+ * done to it. A forward that failed on a lock no start may get past may
  * neither start nor move until the lock goes.
  */
 export function forwardKeys(
   forward: Forward,
-): Readonly<Record<string, boolean>> {
+): Readonly<Record<string, boolean | number>> {
   const { state } = forward;
   const locked =
     state.state === "failed" &&
@@ -26,7 +58,8 @@ export function forwardKeys(
     !startMayPass(state.error.blocked);
   const listens = listensOn(forward).length > 0;
   return {
-    forward: true,
+    "forward.id": forward.id,
+    "forward.selected": true,
     "forward.running": state.state !== "stopped",
     "forward.startable":
       !locked &&
@@ -40,7 +73,6 @@ export function forwardKeys(
 }
 
 /** `lookup`, answering the forward's keys as well. */
-export function withForward(lookup: Lookup, forward: Forward): Lookup {
-  const keys = forwardKeys(forward);
-  return (key) => keys[key] ?? lookup(key);
+export function withForward(keys: ContextKeys, forward: Forward): Lookup {
+  return keys.overlay(keys.lookup(null), forwardKeys(forward));
 }

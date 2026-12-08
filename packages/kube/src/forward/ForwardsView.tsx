@@ -73,7 +73,9 @@ export function ForwardsView({
     };
   };
   const onRange = useCallback(() => undefined, []);
-  const lookup = selected && withForward(keys.lookup(null), selected);
+  const lookup =
+    selected &&
+    keys.overlay(withForward(keys, selected), { forwardsFocus: true });
 
   return (
     <DataGrid<Forward, never>
@@ -96,11 +98,7 @@ export function ForwardsView({
           preserveFocus: true,
         });
       }}
-      menu={workbench.actions(
-        "view/item",
-        lookup ?? keys.lookup(null),
-        selected && { id: selected.id },
-      )}
+      menu={workbench.actions("view/item", lookup ?? keys.lookup(null))}
       overlayMenu
       loading={!forwards.loaded}
       empty={

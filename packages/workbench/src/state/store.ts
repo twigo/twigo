@@ -10,7 +10,7 @@ import {
 /** Where a value lives: a space's id, or `null` for the whole app (ARCHITECTURE 4.8). */
 export type StateScope = string | null;
 
-type ScopeOf<S extends KeyScope> = S extends "app" ? null : string;
+export type ScopeOf<S extends KeyScope> = S extends "app" ? null : string;
 
 /**
  * The UI's state, read once at startup and kept in memory, so reads are

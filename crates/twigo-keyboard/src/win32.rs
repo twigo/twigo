@@ -105,6 +105,7 @@ fn read(hkl: HKL) -> KeyboardLayout {
             with_shift: typed(&shift),
             with_alt_gr: typed(&alt_gr),
             with_shift_alt_gr: typed(&shift_alt_gr),
+            with_command: None,
         };
         keys.insert(code.to_owned(), mapping);
     }

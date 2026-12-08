@@ -302,15 +302,16 @@ async fn connect(
     .await;
     let fault = match opened {
         Ok(Ok(connected)) => return Ok(connected),
-        Ok(Err(error)) => match Cause::upgrade(&error) {
-            Some(gone) if target.kind == Kind::Pod => Fault::Transient(gone),
-            Some(gone) => {
-                let error = gone.into_error();
+        Ok(Err(error)) if classify(&error) == Class::NotFound => {
+            if target.kind == Kind::Pod {
+                Fault::Transient(Cause::gone(target.label, &target.name))
+            } else {
+                let error = twigo_kube::errors::request(&error);
                 let alone = !shared.left(&candidate.key, error.clone());
                 return Err(Over::Fault(Fault::Left { error, alone }));
             }
-            None => fault(twigo_kube::errors::request(&error), classify(&error)),
-        },
+        }
+        Ok(Err(error)) => fault(twigo_kube::errors::request(&error), classify(&error)),
         Err(_) => Fault::Transient(
             IpcError::new(
                 ErrorCode::ConnectTimeout,

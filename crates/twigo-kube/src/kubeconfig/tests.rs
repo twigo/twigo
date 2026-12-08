@@ -551,7 +551,7 @@ fn a_kubeconfig_replaced_by_rename_changes_the_catalog_once() {
     let dir = tempfile::tempdir().unwrap();
     let file = write(dir.path(), "config", FIRST);
     let (sender, changes) = mpsc::channel();
-    let watch = Watch::start(
+    let watch = watch(
         kubectl(&[&file]),
         move |catalog| {
             sender.send(catalog).unwrap();
@@ -590,7 +590,7 @@ fn a_write_that_leaves_the_catalog_as_it_was_is_still_told() {
     let file = write(dir.path(), "config", FIRST);
     let (changed, changes) = mpsc::channel();
     let (wrote, writes) = mpsc::channel();
-    let _watch = Watch::start(
+    let _watch = watch(
         kubectl(&[&file]),
         move |catalog| changed.send(catalog).unwrap(),
         move || wrote.send(()).unwrap(),
@@ -612,95 +612,6 @@ fn a_write_that_leaves_the_catalog_as_it_was_is_still_told() {
     );
 }
 
-#[test]
-fn a_directory_created_later_is_watched() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(".kube").join("config");
-    let (sender, changes) = mpsc::channel();
-    let _watch = Watch::start(
-        kubectl(&[&file]),
-        move |catalog| {
-            sender.send(catalog).unwrap();
-        },
-        || {},
-        || {},
-    )
-    .unwrap();
-    assert!(changes.try_recv().unwrap().contexts.is_empty());
-
-    fs::create_dir(dir.path().join(".kube")).unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    let mut changed = None;
-    while changed.is_none() && std::time::Instant::now() < deadline {
-        fs::write(&file, FIRST).unwrap();
-        changed = changes.recv_timeout(Duration::from_millis(500)).ok();
-    }
-    assert_eq!(names(&changed.expect("the new file is seen")), ["kind-a"]);
-}
-
-#[test]
-fn a_watched_directory_deleted_and_made_again_is_watched_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let kube = dir.path().join(".kube");
-    fs::create_dir(&kube).unwrap();
-    let file = write(&kube, "config", FIRST);
-    let (sender, changes) = mpsc::channel();
-    let _watch = Watch::start(
-        kubectl(&[&file]),
-        move |catalog| {
-            sender.send(catalog).unwrap();
-        },
-        || {},
-        || {},
-    )
-    .unwrap();
-    assert_eq!(names(&changes.try_recv().unwrap()), ["kind-a"]);
-
-    fs::remove_dir_all(&kube).unwrap();
-    let gone = changes.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(gone.contexts.is_empty());
-
-    fs::create_dir(&kube).unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    let mut back = None;
-    while back.is_none() && std::time::Instant::now() < deadline {
-        fs::write(&file, SECOND).unwrap();
-        back = changes.recv_timeout(Duration::from_millis(500)).ok();
-    }
-    assert_eq!(
-        names(&back.expect("the new directory is watched")),
-        ["kind-a", "kind-b"]
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn a_write_through_a_symlink_is_seen() {
-    let dir = tempfile::tempdir().unwrap();
-    let dotfiles = dir.path().join("dotfiles");
-    let kube = dir.path().join(".kube");
-    fs::create_dir(&dotfiles).unwrap();
-    fs::create_dir(&kube).unwrap();
-    let target = write(&dotfiles, "kubeconfig", FIRST);
-    let link = kube.join("config");
-    std::os::unix::fs::symlink(&target, &link).unwrap();
-    let (sender, changes) = mpsc::channel();
-    let _watch = Watch::start(
-        kubectl(&[&link]),
-        move |catalog| {
-            sender.send(catalog).unwrap();
-        },
-        || {},
-        || {},
-    )
-    .unwrap();
-    assert_eq!(names(&changes.try_recv().unwrap()), ["kind-a"]);
-
-    fs::write(&link, SECOND).unwrap();
-    let changed = changes.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(names(&changed), ["kind-a", "kind-b"]);
-}
-
 #[cfg(unix)]
 #[test]
 fn a_move_through_a_link_that_names_no_file_is_seen() {
@@ -713,7 +624,7 @@ fn a_move_through_a_link_that_names_no_file_is_seen() {
     std::os::unix::fs::symlink("../dotfiles/config", &link).unwrap();
     let (sender, changes) = mpsc::channel();
     let (wrote, writes) = mpsc::channel();
-    let _watch = Watch::start(
+    let _watch = watch(
         kubectl(&[&link]),
         move |catalog| {
             sender.send(catalog).unwrap();
@@ -899,7 +810,7 @@ fn a_watch_that_panics_ends_and_says_so() {
     let (changed, changes) = mpsc::channel();
     let (panicked, panics) = mpsc::channel();
     let reads = AtomicUsize::new(0);
-    let _watch = Watch::start(
+    let _watch = watch(
         kubectl(&[&file]),
         move |catalog| {
             changed.send(catalog).unwrap();

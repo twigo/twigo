@@ -228,9 +228,7 @@ test("a row's tooltip carries its kind, its ports, its state with the reason, an
   const failed = await tooltip(row(2));
   expect(failed).toContain("Deployment payments-legacy");
   expect(failed).toContain("http 8080 → localhost:8082");
-  expect(failed).toContain(
-    'Failed · deployments.apps "payments-legacy" not found',
-  );
+  expect(failed).toContain("Failed · Deployment payments-legacy is gone");
   expect(failed).not.toContain("Pod ");
 
   resumed(core);
@@ -451,6 +449,21 @@ test("the first right click on a row opens its menu, which carries the tab's act
     "Change Local Port…",
     "Remove",
   ]);
+});
+
+test("Open in a row's menu opens the forward's tab, and is enabled there although no list has the focus", async () => {
+  const { workbench } = await mounted();
+  fireEvent.contextMenu(row(0));
+  await settle(4);
+  const open = within(screen.getByRole("menu")).getByRole("menuitem", {
+    name: "Open",
+  });
+  expect(open.getAttribute("aria-disabled")).not.toBe("true");
+  fireEvent.click(open);
+  await settle(4);
+  expect(workbench.editors.active).toBe(
+    forwardUri({ space: "prod-eu", id: 1 }),
+  );
 });
 
 const qa = () => forward({ id: 4, local: 8099, port: 80, portName: "http" });

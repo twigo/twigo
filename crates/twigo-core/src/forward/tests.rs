@@ -478,6 +478,64 @@ async fn forwards_that_ran_listen_again_at_a_start_and_wait_for_their_first_conn
 }
 
 #[tokio::test]
+async fn forwards_come_back_at_a_start_as_forwards_on_start_says_for_their_space_s_context() {
+    let (was_running, was_stopped) = (free(), free());
+    let saved = Saved {
+        forwards: vec![
+            forward_of(1, 8080, was_running, true),
+            forward_of(2, 9090, was_stopped, false),
+        ],
+        ports: vec![Remembered {
+            target: target("kind-plain", "api"),
+            port: 8080,
+            local: was_running,
+        }],
+    };
+    let started = |dir: &Path, settings: &str| {
+        keep(dir, &saved);
+        let state = State::open(dir.join("state.json"), crate::SECTIONS);
+        state.update_app::<LastForward, _>(|last| *last = 2);
+        state.flush().unwrap();
+        TestCore::new(dir)
+            .kubeconfig(KUBECONFIG)
+            .settings(settings)
+            .start()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _) = started(
+        dir.path(),
+        r#"{"forwards.onStart": "none", "[context:kind-*]": {"forwards.onStart": "stopped"}}"#,
+    );
+    core.forwards.after_restore().await;
+    let states: Vec<_> = listed(&core)
+        .into_iter()
+        .map(|forward| forward.state)
+        .collect();
+    assert_eq!(states, [ForwardState::Stopped, ForwardState::Stopped]);
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", was_running)).is_ok(),
+        "a forward that ran does not listen"
+    );
+    let kept = core.state.section::<SavedForwards>("kind-plain");
+    assert!(kept.forwards.iter().all(|forward| !forward.runs));
+    drop(core);
+
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _) = started(dir.path(), r#"{"forwards.onStart": "none"}"#);
+    core.forwards.after_restore().await;
+    assert!(listed(&core).is_empty());
+    let kept = core.state.section::<SavedForwards>("kind-plain");
+    assert!(kept.forwards.is_empty());
+    assert_eq!(kept.ports, saved.ports, "the ports it remembers stay");
+    assert_eq!(
+        next_id(&core.state, 0),
+        ForwardId(3),
+        "no id is given twice"
+    );
+}
+
+#[tokio::test]
 async fn a_forward_keeps_its_ports_app_protocol_across_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let mut saved = forward_of(1, 8080, free(), false);

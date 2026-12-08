@@ -1,12 +1,12 @@
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Terminal } from "lucide-react";
 import { EmptyState } from "@twigo/ui";
 import {
   useChanges,
+  useScopeKeys,
   useWorkbench,
   type EditorProps,
-  type Lookup,
 } from "@twigo/workbench";
 import { parseTerminalUri } from "../uri";
 import { InternalStop } from "../InternalStop";
@@ -38,7 +38,7 @@ export function TerminalEditor({
     [input, tabs, uri],
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const setContainer = useTerminalHost(tab, uri, input?.space);
+  const setContainer = useTerminalHost(tab, uri, input?.space, root);
   const status = tab?.getStatus();
   const words = useKind(tab, offers);
   const restartable =
@@ -46,24 +46,12 @@ export function TerminalEditor({
     status?.state === "restored" ||
     words?.restartable === true;
 
-  useEffect(() => {
-    if (!root) return;
-    const scope = keys.scope(root);
-    scope.set("terminalFocus", true);
-    scope.set("terminalRestartable", restartable);
-    return () => {
-      scope.dispose();
-    };
-  }, [root, keys, restartable]);
+  useScopeKeys(root, {
+    terminalFocus: true,
+    "terminal.restartable": restartable,
+  });
 
   const restored = status?.state === "restored";
-  useEffect(() => {
-    if (!tab || !root || !restored) return;
-    tab.setRestoredView(root);
-    return () => {
-      tab.setRestoredView(null);
-    };
-  }, [tab, root, restored]);
 
   if (!input || !tab || !status) {
     return (
@@ -74,8 +62,9 @@ export function TerminalEditor({
   }
 
   const restart = () => {
-    const lookup: Lookup = (key) =>
-      key === "terminalRestartable" ? true : keys.lookup(root)(key);
+    const lookup = keys.overlay(keys.lookup(root), {
+      "terminal.restartable": true,
+    });
     void commands.execute(RESTART_TERMINAL, lookup, { uri });
   };
 
@@ -101,7 +90,11 @@ export function TerminalEditor({
 
   const stopped = internalEnd(status);
   return (
-    <div ref={setRoot} className="flex h-full min-h-0 flex-col bg-editor">
+    <div
+      ref={setRoot}
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
+    >
       {stopped && <InternalStop error={stopped} reopen={restart} />}
       <div ref={setContainer} className="min-h-0 flex-1 pt-1 pl-2" />
     </div>

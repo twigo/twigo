@@ -6,13 +6,15 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use twigo_env::{ShellEnv, Status};
 use twigo_ipc::{
-    AnswerKubeconfigOffer, Environment, ErrorCode, ErrorKind, KubeconfigNames, KubeconfigOffer,
-    KubeconfigOfferAnswer, KubeconfigOfferEvent, Mode, NewTerminal, OpenShell, ProxyWhy, ShellAck,
-    ShellEnd, ShellEvent, ShellInput, ShellMessage, ShellResize, SubscriptionId, TerminalKind,
+    AnswerKubeconfigOffer, ContextSettings, Environment, ErrorCode, ErrorKind, KubeconfigNames,
+    KubeconfigOffer, KubeconfigOfferAnswer, KubeconfigOfferEvent, Mode, NewTerminal, OpenShell,
+    ProxyWhy, ShellAck, ShellEnd, ShellEvent, ShellInput, ShellMessage, ShellResize,
+    SubscriptionId, TerminalKind,
 };
 use twigo_policy::{Audit, Choices, Connection, Grants, Metadata, Policy, PolicyFile, Protection};
 
 use super::kind;
+use crate::settings::ForContext;
 use crate::testing::TestCore;
 use crate::{Started, Window, Windows};
 
@@ -267,7 +269,7 @@ fn quoted(path: &Path) -> String {
 }
 
 #[test]
-fn a_terminal_goes_through_the_proxy_where_the_policy_file_or_the_mode_says() {
+fn a_terminal_goes_through_the_proxy_where_the_policy_file_the_mode_or_the_setting_says() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("policy.json");
     std::fs::write(&file, r#"{"terminal": {"usePolicyProxy": ["prod-*"]}}"#).unwrap();
@@ -289,21 +291,50 @@ fn a_terminal_goes_through_the_proxy_where_the_policy_file_or_the_mode_says() {
         Grants::default(),
         Audit::off(),
     );
+    let read = ForContext {
+        settings: ContextSettings::default(),
+        unreadable: false,
+    };
+    let on = ForContext {
+        settings: ContextSettings {
+            terminal_use_policy_proxy: true,
+            ..ContextSettings::default()
+        },
+        unreadable: false,
+    };
+    let unreadable = ForContext {
+        unreadable: true,
+        ..read.clone()
+    };
     let proxied = |why| TerminalKind::Proxy { why };
-    assert_eq!(kind(&policy, "prod-eu"), proxied(ProxyWhy::PolicyFile));
-    assert_eq!(kind(&policy, "dev"), TerminalKind::Kubeconfig);
+    assert_eq!(kind(&policy, &on, "prod-eu"), proxied(ProxyWhy::PolicyFile));
+    assert_eq!(kind(&policy, &read, "dev"), TerminalKind::Kubeconfig);
+    assert_eq!(kind(&policy, &on, "dev"), proxied(ProxyWhy::Setting));
     assert_eq!(
-        kind(&policy, "new"),
+        kind(&policy, &unreadable, "dev"),
+        proxied(ProxyWhy::SettingsUnreadable)
+    );
+    let on_then_unreadable = ForContext {
+        unreadable: true,
+        ..on.clone()
+    };
+    assert_eq!(
+        kind(&policy, &on_then_unreadable, "dev"),
+        proxied(ProxyWhy::SettingsUnreadable),
+        "a file that turned it on, then broke"
+    );
+    assert_eq!(
+        kind(&policy, &read, "new"),
         proxied(ProxyWhy::Mode),
         "a context nobody marked is guarded"
     );
     policy.set_mode("dev", Some(Mode::Guarded)).unwrap();
-    assert_eq!(kind(&policy, "dev"), proxied(ProxyWhy::Mode));
+    assert_eq!(kind(&policy, &unreadable, "dev"), proxied(ProxyWhy::Mode));
     policy.set_mode("dev", Some(Mode::ReadOnly)).unwrap();
-    assert_eq!(kind(&policy, "dev"), proxied(ProxyWhy::Mode));
+    assert_eq!(kind(&policy, &on, "dev"), proxied(ProxyWhy::Mode));
     policy.unlock("dev").unwrap();
     assert_eq!(policy.access("dev").mode, Mode::Guarded);
-    assert_eq!(kind(&policy, "dev"), proxied(ProxyWhy::Mode));
+    assert_eq!(kind(&policy, &read, "dev"), proxied(ProxyWhy::Mode));
 }
 
 #[tokio::test]

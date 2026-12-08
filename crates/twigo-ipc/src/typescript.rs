@@ -5,12 +5,13 @@ use std::fmt::Write;
 use ts_rs::{Config, TS, TypeVisitor};
 
 use crate::command::Command;
-use crate::{ErrorCode, PageId, SEND_HEADER, ShellEvent};
+use crate::{ErrorCode, PageId, SEND_HEADER, Settings, ShellEvent};
 
 /// The TypeScript module of `packages/protocol`: every type the commands
-/// reach, the `Commands` table that types its clients, and what Tauri's
-/// client names outside it: the command that asks for the page's id, and the
-/// headers that name a command's page and its number in the page.
+/// reach, the `Commands` table that types its clients, what Tauri's client
+/// names outside it: the command that asks for the page's id, and the
+/// headers that name a command's page and its number in the page, and the
+/// JSON Schema that the editor of `settings.json` checks it against.
 pub fn typescript() -> String {
     let mut module = Module {
         cfg: Config::new().with_large_int("number"),
@@ -49,6 +50,12 @@ pub fn typescript() -> String {
         out,
         "\nexport const SEND_HEADER = {};",
         serde_json::to_string(SEND_HEADER).expect("a header serializes")
+    )
+    .expect("writing to a String cannot fail");
+    writeln!(
+        out,
+        "\nexport const SETTINGS_SCHEMA: object = {};",
+        serde_json::to_string_pretty(&Settings::schema()).expect("a schema serializes")
     )
     .expect("writing to a String cannot fail");
     out

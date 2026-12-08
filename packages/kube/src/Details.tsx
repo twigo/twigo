@@ -1,6 +1,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ComponentProps,
@@ -9,7 +10,7 @@ import {
 import { Copy, SquareArrowOutUpRight, X } from "lucide-react";
 import type { ObjectQuery, ObjectRef } from "@twigo/protocol";
 import { ActionRow, cn, IconButton, PropertyList } from "@twigo/ui";
-import { useChanges, useWorkbench } from "@twigo/workbench";
+import { useChanges, useScopeKeys, useWorkbench } from "@twigo/workbench";
 import { columnRule, rowFinished, rowTone, statusColumn } from "./columns";
 import { useResources } from "./discovery";
 import { decideRows } from "./list/alarm";
@@ -105,6 +106,7 @@ function Panel({
   useChanges(keys.changes);
   const resources = useResources(discovery, space);
   const [element, setElement] = useState<HTMLElement | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const { gvr, kind, namespaced, row } = selected;
   const { namespace, name } = objectOf(selected);
   const { group, version, resource } = gvr;
@@ -175,19 +177,13 @@ function Panel({
     tab === "history"
       ? marks.listed(uri, snapshot.history?.revisions ?? []).length
       : 0;
-  useEffect(() => {
-    if (!element) return;
-    const scope = keys.scope(element);
-    scope.set("resource.noContainerRuns", idle);
-    scope.set("pageFocus", page);
-    scope.set(OBJECT_URI, page ? uri : undefined);
-    scope.set(OBJECT_FILTERED, filtered);
-    for (const [key, value] of Object.entries(markKeys(uri, held)))
-      scope.set(key, value);
-    return () => {
-      scope.dispose();
-    };
-  }, [keys, element, idle, page, filtered, uri, held]);
+  useScopeKeys(element, {
+    "resource.noContainerRuns": idle,
+    pageFocus: page,
+    [OBJECT_URI]: page ? uri : undefined,
+    [OBJECT_FILTERED]: filtered,
+    ...markKeys(uri, held),
+  });
   const lookup = keys.lookup(element);
 
   return (
@@ -252,6 +248,7 @@ function Panel({
           states.setDetailsTab(uri, next);
         }}
         pages={services.pages}
+        onLeave={() => scroller.current?.focus()}
         uri={uri}
         kind={kind}
       />
@@ -264,6 +261,7 @@ function Panel({
             states={services.overviews}
             kind={`${group}/${resource}`}
             pages={services.pages}
+            scroller={scroller}
             uri={uri}
             object={`${namespace ?? ""}/${name}`}
             snapshot={snapshot}
@@ -341,9 +339,10 @@ export function DetailsFrame({
     <aside
       ref={setElement}
       aria-label={label}
+      tabIndex={-1}
       style={{ width, ...(docked && { minWidth: MIN_WIDTH }) }}
       className={cn(
-        "flex h-full max-w-[85%] flex-col border-l border-border bg-editor",
+        "flex h-full max-w-[85%] flex-col border-l border-border bg-editor outline-none",
         docked
           ? "relative"
           : "absolute inset-y-0 right-0 z-10 animate-in shadow-lg animation-duration-150 slide-in-from-right-8",

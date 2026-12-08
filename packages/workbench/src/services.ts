@@ -7,7 +7,10 @@ import { Approvals } from "./approvals/service";
 import { menuActions } from "./commands/actions";
 import { Menus, type MenuId } from "./commands/menus";
 import { Commands } from "./commands/registry";
+import { WORKBENCH_KEYS } from "./contextkey/keys";
+import { ContextKeyRegistry } from "./contextkey/registry";
 import { ContextKeys } from "./contextkey/service";
+import { EditorBuffers } from "./editors/buffers";
 import { RecentEditors } from "./editors/recent";
 import { Editors } from "./editors/registry";
 import { ShellEnvironmentStatus } from "./environment";
@@ -15,6 +18,7 @@ import type { Platform } from "./keybindings/chord";
 import { Credentials } from "./credentials";
 import type { Lookup } from "./contextkey/when";
 import { Keybindings } from "./keybindings/service";
+import { UserKeybindings } from "./keybindings/user";
 import { Lists } from "./lists/service";
 import { notifyError } from "./notifyError";
 import { CANCEL_COUNTDOWN, Operations, UNDO } from "./operations/service";
@@ -24,6 +28,8 @@ import { Problems } from "./problems/service";
 import { ProblemReport } from "./report/service";
 import { spaceMark } from "./parts/spaceMark";
 import { QuickAccess } from "./quickaccess/registry";
+import { UserSettings } from "./settings/service";
+import { UserFiles } from "./userfiles/service";
 import { Catalog } from "./spaces/catalog";
 import { ContextColors } from "./spaces/colors";
 import { SpaceStatus } from "./spaces/status";
@@ -41,50 +47,21 @@ const kubeconfigToast = (source: string) => `kubeconfig:${source}`;
  * contribute through the same registries (ARCHITECTURE 1, 2.3).
  */
 export class Workbench {
-  readonly keys = new ContextKeys();
+  readonly keys: ContextKeys;
   readonly commands = new Commands((command, error) => {
     this.report(error, command);
   });
   readonly menus = new Menus();
   readonly views = new Views();
-  readonly editors = new Editors(
-    this.keys,
-    (area) => {
-      const space = this.spaces.active;
-      if (!space) return;
-      // A maximized panel covers the editor area, as VS Code's does until an
-      // editor opens there.
-      this.spaces.setPart(
-        space.id,
-        "panel",
-        area === "panel" ? { visible: true } : { maximized: false },
-      );
-    },
-    () => {
-      const space = this.spaces.active;
-      if (!space) return;
-      this.spaces.setPart(space.id, "panel", {
-        visible: false,
-        maximized: false,
-      });
-    },
-    (space, area) => {
-      const state = this.spaces.state(space);
-      return area === "panel" ? state.panelEditors : state.editors;
-    },
-    (area) => {
-      const space = this.spaces.active;
-      const panel = space && this.spaces.state(space.id).parts.panel;
-      const visible = panel?.visible ?? false;
-      return area === "panel" ? visible : !(visible && panel?.maximized);
-    },
-  );
-  readonly quickAccess = new QuickAccess(this.keys, (to) => {
-    this.editors.returnFocus(to);
-  });
+  readonly editors: Editors;
+  readonly buffers = new EditorBuffers();
+  readonly quickAccess: QuickAccess;
   readonly lists = new Lists();
   readonly spaceStatus = new SpaceStatus();
   readonly keybindings: Keybindings;
+  readonly userKeybindings: UserKeybindings;
+  readonly settings: UserSettings;
+  readonly userFiles: UserFiles;
   readonly catalog: Catalog;
   readonly colors: ContextColors;
   readonly spaces: Spaces;
@@ -106,7 +83,49 @@ export class Workbench {
     layout: KeyboardLayout,
     readonly state: StateStore,
     readonly frames: Frames,
+    strict: boolean,
   ) {
+    const registry = new ContextKeyRegistry(strict);
+    registry.register(WORKBENCH_KEYS);
+    this.keys = new ContextKeys(registry);
+    this.editors = new Editors(
+      this.keys,
+      (area) => {
+        const space = this.spaces.active;
+        if (!space) return;
+        // A maximized panel covers the editor area, as VS Code's does until an
+        // editor opens there.
+        this.spaces.setPart(
+          space.id,
+          "panel",
+          area === "panel" ? { visible: true } : { maximized: false },
+        );
+      },
+      () => {
+        const space = this.spaces.active;
+        if (!space) return;
+        this.spaces.setPart(space.id, "panel", {
+          visible: false,
+          maximized: false,
+        });
+      },
+      (space, area) => {
+        const state = this.spaces.state(space);
+        return area === "panel" ? state.panelEditors : state.editors;
+      },
+      (area) => {
+        const space = this.spaces.active;
+        const panel = space && this.spaces.state(space.id).parts.panel;
+        const visible = panel?.visible ?? false;
+        return area === "panel" ? visible : !(visible && panel?.maximized);
+      },
+    );
+    this.editors.onClose((uri) => {
+      this.buffers.closed(uri);
+    });
+    this.quickAccess = new QuickAccess(this.keys, (to) => {
+      this.editors.returnFocus(to);
+    });
     this.keys.set("platform", platform);
     this.keybindings = new Keybindings(
       this.commands,
@@ -114,6 +133,8 @@ export class Workbench {
       layout,
       platform,
     );
+    this.settings = new UserSettings(backend);
+    this.userFiles = new UserFiles(backend, state, this.editors);
     this.catalog = new Catalog(
       backend,
       (failure) => {
@@ -167,6 +188,11 @@ export class Workbench {
       },
       dismissProblem,
     );
+    this.userKeybindings = new UserKeybindings(
+      backend,
+      this.keybindings,
+      this.problems,
+    );
     this.agentOpens = new AgentOpens(this.spaces, this.editors, (error) => {
       this.report(error);
     });
@@ -207,12 +233,15 @@ export class Workbench {
 /**
  * A workbench on the backend's keyboard layout and stored state, following
  * their changes, with the spaces loaded. The catalog comes when its sources
- * have been read, which waits for the login shell's environment.
+ * have been read, which waits for the login shell's environment. `strict`
+ * makes a context key that nobody registered throw, as tests and the
+ * development build want.
  */
 export async function createWorkbench(
   backend: Backend,
   platform: Platform,
   frames: Frames,
+  strict: boolean,
 ): Promise<Workbench> {
   const target: { workbench?: Workbench } = {};
   const state = await StateStore.load(backend, (error) => {
@@ -230,6 +259,7 @@ export async function createWorkbench(
     newest(await layout.start()),
     state,
     frames,
+    strict,
   );
   target.workbench = workbench;
   registerCore(workbench);
@@ -240,11 +270,14 @@ export async function createWorkbench(
   workbench.catalog.watch().catch((error: unknown) => {
     workbench.report(error);
   });
-  await workbench.spaces.load();
+  await Promise.all([workbench.spaces.load(), workbench.settings.watch()]);
   workbench.credentials.start().catch((error: unknown) => {
     workbench.report(error);
   });
   workbench.problems.watch().catch((error: unknown) => {
+    workbench.report(error);
+  });
+  workbench.userKeybindings.watch().catch((error: unknown) => {
     workbench.report(error);
   });
   // Rust denies every ask while no window follows them.

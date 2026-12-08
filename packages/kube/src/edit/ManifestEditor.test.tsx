@@ -12,7 +12,7 @@ import { testWorkbench } from "@twigo/workbench/fake";
 import { inWorkbench } from "@twigo/workbench/testing";
 import { Discovery } from "../discovery";
 import { ManifestEditor } from "./ManifestEditor";
-import { createEdits } from "./services";
+import { createEdits, EDIT_KEYS } from "./services";
 
 vi.mock("./YamlEditor", () => ({
   default: ({
@@ -44,6 +44,7 @@ async function typing(kinds: readonly string[]) {
   const fake = createFake();
   fake.reply("schema_get", "{}");
   const workbench = await testWorkbench(fake);
+  workbench.keys.registry.register(EDIT_KEYS);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   await discovery.resources("prod-eu");
@@ -70,6 +71,7 @@ test("a target whose kinds are not known says there is no schema, and a shown on
   const fake = createFake();
   fake.contexts(context("dev"));
   const workbench = await testWorkbench(fake);
+  workbench.keys.registry.register(EDIT_KEYS);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   await discovery.resources("prod-eu");
@@ -114,6 +116,7 @@ test("a schema's id names its space, since two clusters serve different ones for
 
 test("what is typed belongs to the space the URI names, whichever space is shown", async () => {
   const workbench = await testWorkbench();
+  workbench.keys.registry.register(EDIT_KEYS);
   const edits = createEdits(workbench);
   const discovery = new Discovery(workbench);
   workbench.spaces.select("prod-eu");
@@ -131,6 +134,7 @@ test("what is typed belongs to the space the URI names, whichever space is shown
 
 test("a URI that names no space is no manifest", async () => {
   const workbench = await testWorkbench();
+  workbench.keys.registry.register(EDIT_KEYS);
   render(
     <ManifestEditor
       uri="twigo:///manifest/1"

@@ -71,6 +71,7 @@ function shown(
       snapshot={of}
       onChange={() => undefined}
       pages={pages}
+      onLeave={() => undefined}
       uri={URI}
       kind={kind}
     />

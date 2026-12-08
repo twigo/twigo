@@ -22,7 +22,7 @@ import type { ListServices } from "../services";
 import { listUri, parseListUri } from "../uri";
 import { ViewStatus } from "../ViewStatus";
 
-export const EXPLORER_VIEW = "kube.resources";
+export const EXPLORER_VIEW = "resources";
 
 const DEFAULT_OPEN = ["Workloads"];
 

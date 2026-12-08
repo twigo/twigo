@@ -5,10 +5,13 @@ export {
   type NativeMenu,
   type NativeMenuItem,
 } from "./commands/nativeMenu";
-export type { Scope } from "./contextkey/service";
+export type { ContextKeyDescriptor } from "./contextkey/registry";
+export type { ContextKeys, Scope } from "./contextkey/service";
+export { keysOf, parseWhen } from "./contextkey/when";
 export type { ContextValue, Lookup } from "./contextkey/when";
 export {
   formatAddress,
+  KIND,
   PAGES,
   parseAddress,
   SHARE,
@@ -23,11 +26,13 @@ export type {
   SessionState,
 } from "./editors/registry";
 export type { RecentEditor, RecentEditors } from "./editors/recent";
+export { EditorFocus } from "./editors/focus";
+export { EditorBuffers } from "./editors/buffers";
 export type { ListTarget } from "./lists/service";
 export { useListRegistration } from "./lists/react";
 export type { Platform } from "./keybindings/chord";
 export { platformOf } from "./keybindings/platform";
-export type { KeybindingRule } from "./keybindings/resolver";
+export type { KeybindingRule } from "./keybindings/rules";
 export { Changes } from "./changes";
 export { Watch } from "./watch";
 export { STRIP_KEPT } from "./parts/strip";
@@ -36,6 +41,8 @@ export {
   useActionRoom,
   useChanges,
   useEditorShown,
+  useFocusTarget,
+  useScopeKeys,
   useWorkbench,
 } from "./react";
 export type {
@@ -74,6 +81,7 @@ export {
   type StateKey,
 } from "./state/keys";
 export { StateStore } from "./state/store";
+export { Backups } from "./state/backups";
 export { viewKey } from "./spaces/store";
 export { SET_CONTEXT_ENVIRONMENT } from "./spaces/modeCommands";
 export { DISMISS_AGENT_DRAFT } from "./agents/ids";

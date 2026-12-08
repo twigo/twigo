@@ -82,14 +82,16 @@
     cursor: pointer;
   }
 
-  /* Respect reduced-motion: collapse (not zero, so transitionend still fires). */
+  /* Respect reduced-motion. Animations collapse but still end, for animationend;
+     transitions go, since one of any length makes a size read back in the task
+     that set it the old one, which put Monaco's hovers off the page. */
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
     ::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
+      transition-duration: 0s !important;
     }
   }
 

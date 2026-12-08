@@ -1,31 +1,8 @@
 import { expect, test } from "vitest";
-import { parseKeys, type Platform } from "../keybindings/chord";
+import german from "../../../../crates/twigo-keyboard/layouts/german.json";
+import ukrainian from "../../../../crates/twigo-keyboard/layouts/ukrainian.json";
 import { testWorkbench } from "../fake";
-import { accelerator, nativeMenus } from "./nativeMenu";
-
-const of = (keys: string, platform: Platform = "mac") => {
-  const [chord] = parseKeys(keys, platform);
-  return accelerator(chord, platform);
-};
-
-test.each([
-  ["mod+b", "mac", "Cmd+B"],
-  ["mod+b", "linux", "Ctrl+B"],
-  ["mod+shift+p", "mac", "Shift+Cmd+P"],
-  ["mod+alt+b", "mac", "Alt+Cmd+B"],
-  ["mod+1", "mac", "Cmd+1"],
-  ["mod+\\", "mac", "Cmd+\\"],
-  ["mod+?", "mac", "Shift+Cmd+/"],
-  ["mod+enter", "mac", "Cmd+Enter"],
-  ["ctrl+f5", "linux", "Ctrl+F5"],
-  ["meta+up", "linux", "Super+Up"],
-] as const)("%s on %s is %s", (keys, platform, expected) => {
-  expect(of(keys, platform)).toBe(expected);
-});
-
-test("a character outside US keys has no accelerator", () => {
-  expect(of("mod+é")).toBeUndefined();
-});
+import { nativeMenus } from "./nativeMenu";
 
 test("the menu bar lists the core's items, with accelerators only where the OS may take the key", async () => {
   const workbench = await testWorkbench();
@@ -56,7 +33,7 @@ test("the menu bar lists the core's items, with accelerators only where the OS m
       ["Move Editor into New Group Below", undefined],
     ],
     [
-      ["Zoom In", "Cmd+="],
+      ["Zoom In", "Shift+Cmd+="],
       ["Zoom Out", "Cmd+-"],
       ["Reset Zoom", "Cmd+0"],
     ],
@@ -81,4 +58,51 @@ test("a binding with a when keeps its key away from the menu", async () => {
       accelerator: undefined,
     },
   ]);
+});
+
+test("a rule on a core key for a command that does not exist leaves the menu's accelerator", async () => {
+  const workbench = await testWorkbench();
+  workbench.keybindings.register("user", [
+    { key: "mod+b", command: "typo.command" },
+  ]);
+  const view = nativeMenus(workbench).find((menu) => menu.title === "View");
+  expect(view?.groups[0]?.[0]).toEqual({
+    command: "workbench.action.toggleSidebarVisibility",
+    title: "Toggle Primary Side Bar",
+    accelerator: "Cmd+B",
+  });
+});
+
+test("an item keeps no accelerator where the layout types another character on the key its binding fires on", async () => {
+  const workbench = await testWorkbench();
+  workbench.keybindings.setLayout(german);
+  const view = nativeMenus(workbench).find((menu) => menu.title === "View");
+  expect(
+    view?.groups.flat().map((item) => [item.title, item.accelerator]),
+  ).toEqual(
+    expect.arrayContaining([
+      ["Move Editor into New Group to the Right", undefined],
+      ["Zoom In", undefined],
+      ["Zoom Out", "Cmd+-"],
+      ["Reset Zoom", "Cmd+0"],
+    ]),
+  );
+  expect(workbench.keybindings.keysOf("workbench.action.zoomIn")?.label).toBe(
+    "⌘+",
+  );
+});
+
+test("an item keeps its accelerator where the layout types its character with ⌘ held", async () => {
+  const workbench = await testWorkbench();
+  workbench.keybindings.setLayout(ukrainian);
+  const view = nativeMenus(workbench).find((menu) => menu.title === "View");
+  expect(
+    view?.groups.flat().map((item) => [item.title, item.accelerator]),
+  ).toEqual(
+    expect.arrayContaining([
+      ["Toggle Primary Side Bar", "Cmd+B"],
+      ["Toggle Panel", "Cmd+J"],
+      ["Move Editor into New Group to the Right", "Cmd+\\"],
+    ]),
+  );
 });

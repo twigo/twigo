@@ -1,6 +1,10 @@
 import { RotateCcw, Terminal } from "lucide-react";
 import * as v from "valibot";
-import { spaceMark, type Workbench } from "@twigo/workbench";
+import {
+  spaceMark,
+  type ContextKeyDescriptor,
+  type Workbench,
+} from "@twigo/workbench";
 import type { TabPaths } from "../tabPaths";
 import {
   parseTerminalUri,
@@ -32,12 +36,23 @@ const URI_ARGUMENT = v.object({ uri: v.string() });
  * `terminal` editor of `tabs`, each started by `terminal_create` with the
  * space's context.
  */
+const TERMINAL_KEYS: readonly ContextKeyDescriptor[] = [
+  { key: "terminalFocus", description: "The focus is in a terminal." },
+  { key: "terminal.open", description: "A terminal is open." },
+  {
+    key: "terminal.restartable",
+    description: "The terminal in the active tab can start again.",
+  },
+];
+
 export function registerTerminals(
   workbench: Workbench,
   tabs: TerminalTabs,
   paths: TabPaths,
 ): void {
-  const { backend, commands, editors, keybindings, menus, spaces } = workbench;
+  const { backend, commands, editors, keybindings, keys, menus, spaces } =
+    workbench;
+  keys.registry.register(TERMINAL_KEYS);
   editors.onClose((uri) => {
     tabs.closed(uri);
   });
@@ -49,7 +64,6 @@ export function registerTerminals(
     workbench.report(error);
   });
   editors.register({
-    id: "kube.terminal",
     kind: TERMINAL_KIND,
     area: "panel",
     title: (uri) => {
@@ -65,9 +79,6 @@ export function registerTerminals(
     actions: ({ uri }) => (
       <TerminalActions uri={uri} tabs={tabs} offers={offers} />
     ),
-    focus: (uri) => {
-      tabs.get(uri)?.focus();
-    },
     keep: (uri) => {
       const input = parseTerminalUri(uri);
       return () => {
@@ -177,8 +188,8 @@ export function registerTerminals(
     },
   });
   keybindings.register("core", [
-    { key: "ctrl+shift+`", command: NEW_TERMINAL },
-    { key: "ctrl+`", command: TOGGLE_TERMINAL },
+    { key: "ctrl+shift+[Backquote]", command: NEW_TERMINAL },
+    { key: "ctrl+[Backquote]", command: TOGGLE_TERMINAL },
   ]);
 
   commands.register({
@@ -186,7 +197,7 @@ export function registerTerminals(
     title: "Restart Terminal",
     category: "Terminal",
     icon: RotateCcw,
-    enablement: "terminalRestartable",
+    enablement: "terminal.restartable",
     run: async (args) => {
       const parsed = v.safeParse(URI_ARGUMENT, args);
       const uri = parsed.success
@@ -200,13 +211,13 @@ export function registerTerminals(
     command: RESTART_TERMINAL,
     group: "navigation",
     order: 2,
-    when: "terminalRestartable",
+    when: "terminal.restartable",
   });
 
   registerPicks(workbench, tabs, {
     noun: "Terminal",
     prefix: "k8s.terminal",
-    key: "terminalOpen",
+    key: "terminal.open",
     icon: Terminal,
     row: (tab) => ({ label: terminalTitle(tab.input) }),
   });

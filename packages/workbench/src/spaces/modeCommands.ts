@@ -177,16 +177,13 @@ export function registerContextModes(workbench: Workbench): void {
 
   commands.register({
     id: START_OVER_PROTECTION,
+    internal: true,
     title: "Start Over…",
     category: "Space",
     icon: RotateCcw,
     run: async () => {
       await operations.run({ action: "startOver" }, { icon: RotateCcw });
     },
-  });
-  menus.append("commandPalette", {
-    command: START_OVER_PROTECTION,
-    when: "false",
   });
 
   menus.append("space/context", {

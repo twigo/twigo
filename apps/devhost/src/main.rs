@@ -136,6 +136,7 @@ async fn run(config: Config, data: &Path, stop: CancellationToken) -> ExitCode {
     let log = Arc::new(Log::start(&data.join("logs"), &facts));
     let (core, windows) = Core::new(
         &data.join("data"),
+        &data.join("data"),
         &data.join("cache"),
         &data.join("policy.json"),
         Ok(LayoutWatch::fixed(config.layout.clone())),

@@ -26,10 +26,12 @@ mod page;
 mod report;
 mod rollout;
 mod schema;
+mod settings;
 mod shell;
 mod space;
 mod state;
 mod terminal;
+mod text;
 mod typescript;
 
 pub use access::{
@@ -76,7 +78,7 @@ pub use logs::{
     AnsiColor, Bucket, Containers, DownloadLogs, Histogram, Level, LevelFilter, LogAround,
     LogBatch, LogContainer, LogEntries, LogEntry, LogMatches, LogPod, LogSource, LogTarget,
     LogView, LogWindow, OpenLogs, SetLogSource, SetLogView, SetLogWindow, Since, StreamState,
-    TextRange, TextStyle, TimeRange,
+    TextStyle, TimeRange,
 };
 pub use object::{
     Block, Condition, Container, ContainerRole, ContainerState, ContainerUsage, DataEntry,
@@ -92,6 +94,10 @@ pub use rollout::{
     RollbackPreviewed, RollbackRequest, WorkloadRef,
 };
 pub use schema::SchemaQuery;
+pub use settings::{
+    ColorTheme, ContextSettings, FileProblem, FileVersion, ForwardsOnStart, KeybindingsFile,
+    Placed, SaveUserFile, Settings, UserFile, UserFileSaved, UserFileText, UserRule,
+};
 pub use shell::{
     OpenShell, ShellAck, ShellContainers, ShellEnd, ShellEvent, ShellInput, ShellKind,
     ShellMessage, ShellPod, ShellResize, ShellTarget,
@@ -102,4 +108,5 @@ pub use terminal::{
     AnswerKubeconfigOffer, KubeconfigNames, KubeconfigOffer, KubeconfigOfferAnswer,
     KubeconfigOfferEvent, KubeconfigOfferId, NewTerminal, ProxyWhy, TerminalKind, TerminalSession,
 };
+pub use text::TextRange;
 pub use typescript::{error_kinds, typescript};

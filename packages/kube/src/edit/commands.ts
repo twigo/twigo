@@ -64,6 +64,7 @@ export function registerEdits(
   const { commands, menus, keybindings, editors, keys, quickAccess, spaces } =
     workbench;
   const { copies, drafts, previews } = edits;
+  keys.registry.register(EDIT_KEYS);
 
   /** The editor a command acts on: a diff's is the editor whose edit it shows. */
   const editorOf = (args: unknown): string | undefined => {
@@ -198,7 +199,7 @@ export function registerEdits(
     if (!inView(uri)) return;
     if (parseDraftUri(uri) && copies.get(uri) === undefined) return;
     editors.open(uri, { preserveFocus: late });
-    if (!late) copies.focus(uri);
+    if (!late) editors.focus.request(uri);
   };
 
   /**
@@ -604,9 +605,6 @@ export function registerEdits(
           if (uri !== undefined) await run(uri);
         },
       });
-      if (enablement) {
-        menus.append("commandPalette", { command: id, when: enablement });
-      }
       for (const [menu, group, when] of placed) {
         menus.append(menu, {
           command: id,
@@ -638,7 +636,7 @@ export function registerEdits(
     {
       key: "mod+s",
       command: "k8s.edit.apply",
-      when: "editorFocus && edit.dirty && editor.type != kube.diff",
+      when: "editorFocus && edit.dirty && editor.type != diff",
     },
   ]);
 
@@ -646,7 +644,7 @@ export function registerEdits(
     const active = editors.active;
     const now: Readonly<Record<string, ContextValue>> =
       active === undefined ? {} : editKeys(edits, sourceOf(active));
-    for (const key of EDIT_KEYS) keys.set(key, now[key]);
+    for (const { key } of EDIT_KEYS) keys.set(key, now[key]);
   };
   editors.changes.subscribe(follow);
   copies.changes.subscribe(follow);

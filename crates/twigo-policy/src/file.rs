@@ -15,11 +15,12 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use glob::{MatchOptions, Pattern};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::error::Category;
 use twigo_ipc::{Mode, ModeSource};
+
+use crate::ContextGlob;
 
 /// A key nothing reads would be a lock that does not hold, so an unknown one
 /// makes the file unreadable.
@@ -70,9 +71,9 @@ pub struct PolicyFile {
 #[derive(Debug, Clone)]
 enum State {
     Read {
-        entries: Vec<(Pattern, Mode)>,
+        entries: Vec<(ContextGlob, Mode)>,
         allow_port_forward: bool,
-        proxied: Vec<Pattern>,
+        proxied: Vec<ContextGlob>,
     },
     /// The admin meant something the file does not say, so every context is
     /// `read-only` until it reads again. The reason names no word of the
@@ -133,10 +134,10 @@ impl PolicyFile {
         let shape: Shape =
             serde_json::from_str(text).map_err(|error| unparsed(&error, "the policy file"))?;
         let glob = |pattern: &str| {
-            Pattern::new(pattern).map_err(|error| {
+            ContextGlob::new(pattern).map_err(|error| {
                 format!(
                     "a context pattern is not a glob, near its character {}",
-                    error.pos
+                    error.at
                 )
             })
         };
@@ -175,7 +176,7 @@ impl PolicyFile {
         };
         entries
             .iter()
-            .filter(|(pattern, _)| matches(pattern, context))
+            .filter(|(pattern, _)| pattern.matches(context))
             .max_by_key(|(_, mode)| *mode)
             .map(|(pattern, mode)| {
                 (
@@ -202,7 +203,7 @@ impl PolicyFile {
     /// proxy; one that cannot be read has every terminal do so.
     pub(crate) fn uses_policy_proxy(&self, context: &str) -> bool {
         match &self.state {
-            State::Read { proxied, .. } => proxied.iter().any(|pattern| matches(pattern, context)),
+            State::Read { proxied, .. } => proxied.iter().any(|pattern| pattern.matches(context)),
             State::Unreadable(_) => true,
         }
     }
@@ -263,14 +264,4 @@ pub(crate) fn unparsed(error: &serde_json::Error, file: &str) -> String {
         error.line(),
         error.column()
     )
-}
-
-fn matches(pattern: &Pattern, context: &str) -> bool {
-    // A context's name may hold slashes: an EKS ARN's does.
-    let options = MatchOptions {
-        case_sensitive: true,
-        require_literal_separator: false,
-        require_literal_leading_dot: false,
-    };
-    pattern.matches_with(context, options)
 }

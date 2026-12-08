@@ -90,11 +90,12 @@ function Embedded({
   onOpen: (target: ObjectRef) => void;
   onReopen: () => void;
 }) {
-  const { backend, frames, spaces } = useWorkbench();
+  const { backend, frames, spaces, settings } = useWorkbench();
   const register = useListRegistration(EMBEDDED_KEYS, ["peek", "filter"]);
   const { gvr } = list;
   const countBy = statusColumn(gvr);
   useChanges(states.changes);
+  useChanges(settings.changes);
   const sort = states.sort(kind, id);
   const widths = states.widths(kind, id);
   const [selected, setSelected] = useState<string>();
@@ -114,6 +115,7 @@ function Embedded({
     frames,
     query,
     visible,
+    settings.values["list.flash"],
   );
   const [element, setElement] = useState<HTMLElement | null>(null);
   // 0 until the first measure, which comes after the first window.

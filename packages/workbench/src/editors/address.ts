@@ -28,7 +28,8 @@ const SHARE_KEYS = ["cluster", "context"];
 
 const PREFIX = "twigo://";
 
-const KIND = /^[a-z][a-z0-9-]*$/;
+/** A kind is lower case, with single hyphens between its words. */
+export const KIND = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 const AUTHORITY = /^[\w\-.!~*'()%]*$/;
 

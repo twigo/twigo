@@ -37,6 +37,7 @@ fn layout(id: &str, keys: usize) -> KeyboardLayout {
         with_shift: "A".into(),
         with_alt_gr: "å".into(),
         with_shift_alt_gr: "Å".into(),
+        with_command: None,
     };
     KeyboardLayout {
         id: id.into(),

@@ -1,0 +1,467 @@
+{
+  "about": "What a key string of a binding says, as `parseKeys` reads it, and what each key does on the recorded keyboard layouts (crates/twigo-keyboard/layouts), as `KeyboardMapper` maps it. `parse` holds the string, the platform `mod` means, and either its chords or the kind of error it fails with; a chord is its modifiers, joined with `+` in the order ctrl, shift, alt, meta, and either the `character` it types or the `code` of the physical key. `layouts` holds, for a layout and a platform, rows of [key string, the press as `pressId` writes it, its label, its aria-keyshortcuts and, for platform mac alone, its menu accelerator]; a null press is a character the layout cannot type, and a null shortcut or accelerator is none. A chord takes an accelerator only where the key its press lands on types, unshifted, the character a US keyboard types on the accelerator's key, as the layout types it with ⌘ held for a press that holds ⌘ and plain for any other press. Only macOS has a native menu, so the other platforms' rows hold no accelerator.",
+  "parse": [
+    {
+      "key": "mod+k",
+      "platform": "mac",
+      "chords": [{ "mods": "meta", "character": "k" }]
+    },
+    {
+      "key": "mod+k",
+      "platform": "linux",
+      "chords": [{ "mods": "ctrl", "character": "k" }]
+    },
+    {
+      "key": "mod+shift+p",
+      "platform": "win",
+      "chords": [{ "mods": "ctrl+shift", "character": "p" }]
+    },
+    {
+      "key": "ctrl+alt+shift+meta+j",
+      "platform": "linux",
+      "chords": [{ "mods": "ctrl+shift+alt+meta", "character": "j" }]
+    },
+    {
+      "key": "cmd+k",
+      "platform": "linux",
+      "chords": [{ "mods": "meta", "character": "k" }]
+    },
+    {
+      "key": "win+k",
+      "platform": "linux",
+      "chords": [{ "mods": "meta", "character": "k" }]
+    },
+    {
+      "key": "MOD+SHIFT+K",
+      "platform": "mac",
+      "chords": [{ "mods": "shift+meta", "character": "k" }]
+    },
+    {
+      "key": "mod++",
+      "platform": "mac",
+      "chords": [{ "mods": "meta", "character": "+" }]
+    },
+    {
+      "key": "mod++",
+      "platform": "linux",
+      "chords": [{ "mods": "ctrl", "character": "+" }]
+    },
+    {
+      "key": "+",
+      "platform": "mac",
+      "chords": [{ "mods": "", "character": "+" }]
+    },
+    {
+      "key": "ctrl+shift++",
+      "platform": "linux",
+      "chords": [{ "mods": "ctrl+shift", "character": "+" }]
+    },
+    {
+      "key": "shift+=",
+      "platform": "mac",
+      "chords": [{ "mods": "shift", "character": "=" }]
+    },
+    {
+      "key": "mod+=",
+      "platform": "mac",
+      "chords": [{ "mods": "meta", "character": "=" }]
+    },
+    {
+      "key": "mod+k mod+s",
+      "platform": "mac",
+      "chords": [
+        { "mods": "meta", "character": "k" },
+        { "mods": "meta", "character": "s" }
+      ]
+    },
+    {
+      "key": "  mod+k   enter ",
+      "platform": "mac",
+      "chords": [
+        { "mods": "meta", "character": "k" },
+        { "mods": "", "code": "Enter" }
+      ]
+    },
+    {
+      "key": "enter",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "Enter" }]
+    },
+    {
+      "key": "f24",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "F24" }]
+    },
+    { "key": "f25", "platform": "mac", "error": "unknown-key" },
+    {
+      "key": "numpad0",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "Numpad0" }]
+    },
+    {
+      "key": "numpad9",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "Numpad9" }]
+    },
+    {
+      "key": "numpad_add",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "NumpadAdd" }]
+    },
+    {
+      "key": "numpad_subtract",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "NumpadSubtract" }]
+    },
+    {
+      "key": "numpad_multiply",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "NumpadMultiply" }]
+    },
+    {
+      "key": "numpad_divide",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "NumpadDivide" }]
+    },
+    {
+      "key": "numpad_decimal",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "NumpadDecimal" }]
+    },
+    {
+      "key": "mod+[Backquote]",
+      "platform": "mac",
+      "chords": [{ "mods": "meta", "code": "Backquote" }]
+    },
+    {
+      "key": "ctrl+shift+[backquote]",
+      "platform": "linux",
+      "chords": [{ "mods": "ctrl+shift", "code": "Backquote" }]
+    },
+    {
+      "key": "[KeyK]",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "KeyK" }]
+    },
+    {
+      "key": "[Numpad1]",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "Numpad1" }]
+    },
+    {
+      "key": "[NumpadAdd]",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "NumpadAdd" }]
+    },
+    {
+      "key": "[F13]",
+      "platform": "win",
+      "chords": [{ "mods": "", "code": "F13" }]
+    },
+    {
+      "key": "[IntlBackslash]",
+      "platform": "mac",
+      "chords": [{ "mods": "", "code": "IntlBackslash" }]
+    },
+    {
+      "key": "mod+\\",
+      "platform": "mac",
+      "chords": [{ "mods": "meta", "character": "\\" }]
+    },
+    {
+      "key": "mod+[",
+      "platform": "mac",
+      "chords": [{ "mods": "meta", "character": "[" }]
+    },
+    {
+      "key": "mod+]",
+      "platform": "mac",
+      "chords": [{ "mods": "meta", "character": "]" }]
+    },
+    {
+      "key": "mod+é",
+      "platform": "mac",
+      "chords": [{ "mods": "meta", "character": "é" }]
+    },
+    {
+      "key": "mod+ß",
+      "platform": "mac",
+      "chords": [{ "mods": "meta", "character": "ß" }]
+    },
+    { "key": "", "platform": "mac", "error": "no-key" },
+    { "key": "mod+", "platform": "mac", "error": "no-key" },
+    { "key": "mod+shift+", "platform": "mac", "error": "no-key" },
+    { "key": "ctrl", "platform": "mac", "error": "unknown-key" },
+    { "key": "foo+k", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+foo", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+constructor", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+__proto__", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+tostring", "platform": "mac", "error": "unknown-key" },
+    { "key": "ctrl-k", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+oem_3", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+[Foo]", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+[]", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+[Backquote", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+[ShiftLeft]", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+[MediaPlay]", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+++", "platform": "mac", "error": "unknown-key" },
+    { "key": "mod+ab", "platform": "mac", "error": "unknown-key" },
+    { "key": "f0", "platform": "mac", "error": "unknown-key" },
+    { "key": "numpad10", "platform": "mac", "error": "unknown-key" }
+  ],
+  "layouts": [
+    {
+      "layout": "us",
+      "platform": "mac",
+      "keys": [
+        ["mod+k", "meta+KeyK", "⌘K", "Meta+K", "Cmd+K"],
+        ["mod+z", "meta+KeyZ", "⌘Z", "Meta+Z", "Cmd+Z"],
+        ["mod++", "shift+meta+Equal", "⇧⌘=", "Shift+Meta+=", "Shift+Cmd+="],
+        ["mod+=", "meta+Equal", "⌘=", "Meta+=", "Cmd+="],
+        ["mod+/", "meta+Slash", "⌘/", "Meta+/", "Cmd+/"],
+        ["mod+1", "meta+Digit1", "⌘1", "Meta+1", "Cmd+1"],
+        ["ctrl+`", "ctrl+Backquote", "⌃`", "Control+`", "Ctrl+`"],
+        [
+          "ctrl+[Backquote]",
+          "ctrl+Backquote",
+          "⌃`",
+          "Control+`",
+          "Ctrl+Backquote"
+        ],
+        [
+          "ctrl+shift+[Backquote]",
+          "ctrl+shift+Backquote",
+          "⌃⇧`",
+          "Control+Shift+`",
+          "Ctrl+Shift+Backquote"
+        ],
+        ["mod+\\", "meta+Backslash", "⌘\\", "Meta+\\", "Cmd+\\"],
+        ["mod+[KeyZ]", "meta+KeyZ", "⌘Z", "Meta+Z", "Cmd+KeyZ"],
+        ["mod+[KeyA]", "meta+KeyA", "⌘A", "Meta+A", "Cmd+KeyA"],
+        [
+          "mod+numpad_add",
+          "meta+NumpadAdd",
+          "⌘NumpadAdd",
+          null,
+          "Cmd+NumpadAdd"
+        ],
+        ["mod+numpad0", "meta+Numpad0", "⌘Numpad0", null, "Cmd+Numpad0"],
+        ["f13", "F13", "F13", "F13", "F13"],
+        ["mod+enter", "meta+Enter", "⌘↩", "Meta+Enter", "Cmd+Enter"],
+        ["mod+é", null, null, null, null]
+      ]
+    },
+    {
+      "layout": "us",
+      "platform": "linux",
+      "keys": [
+        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+shift+Equal", "Ctrl+Shift+=", "Control+Shift+="],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+`", "Control+`"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\"]
+      ]
+    },
+    {
+      "layout": "german",
+      "platform": "mac",
+      "keys": [
+        ["mod+k", "meta+KeyK", "⌘K", "Meta+K", "Cmd+K"],
+        ["mod+z", "meta+KeyY", "⌘Z", "Meta+Z", "Cmd+Z"],
+        ["mod++", "meta+BracketRight", "⌘+", "Meta+Plus", null],
+        ["mod+=", "shift+meta+Digit0", "⇧⌘0", "Shift+Meta+0", null],
+        ["mod+/", "shift+meta+Digit7", "⇧⌘7", "Shift+Meta+7", null],
+        ["mod+1", "meta+Digit1", "⌘1", "Meta+1", "Cmd+1"],
+        ["ctrl+`", "ctrl+shift+Equal", "⌃⇧=", "Control+Shift+=", null],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "⌃<", "Control+<", null],
+        [
+          "ctrl+shift+[Backquote]",
+          "ctrl+shift+Backquote",
+          "⌃⇧<",
+          "Control+Shift+<",
+          null
+        ],
+        ["mod+\\", "meta+Backslash", "⌘#", "Meta+#", null],
+        ["mod+[KeyZ]", "meta+KeyZ", "⌘Y", "Meta+Y", null],
+        ["mod+[KeyA]", "meta+KeyA", "⌘A", "Meta+A", "Cmd+KeyA"],
+        [
+          "mod+numpad_add",
+          "meta+NumpadAdd",
+          "⌘NumpadAdd",
+          null,
+          "Cmd+NumpadAdd"
+        ],
+        ["mod+numpad0", "meta+Numpad0", "⌘Numpad0", null, "Cmd+Numpad0"],
+        ["f13", "F13", "F13", "F13", "F13"],
+        ["mod+enter", "meta+Enter", "⌘↩", "Meta+Enter", "Cmd+Enter"],
+        ["mod+é", null, null, null, null]
+      ]
+    },
+    {
+      "layout": "german",
+      "platform": "linux",
+      "keys": [
+        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+BracketRight", "Ctrl++", "Control+Plus"],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+<", "Control+<"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+#", "Control+#"]
+      ]
+    },
+    {
+      "layout": "french",
+      "platform": "mac",
+      "keys": [
+        ["mod+k", "meta+KeyK", "⌘K", "Meta+K", "Cmd+K"],
+        ["mod+z", "meta+KeyW", "⌘Z", "Meta+Z", "Cmd+Z"],
+        ["mod++", "shift+meta+Slash", "⇧⌘=", "Shift+Meta+=", "Shift+Cmd+="],
+        ["mod+=", "meta+Slash", "⌘=", "Meta+=", "Cmd+="],
+        ["mod+/", "shift+meta+Period", "⇧⌘:", "Shift+Meta+:", null],
+        ["mod+1", "meta+Digit1", "⌘1", "Meta+1", null],
+        ["ctrl+`", "ctrl+Backslash", "⌃`", "Control+`", "Ctrl+`"],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "⌃<", "Control+<", null],
+        [
+          "ctrl+shift+[Backquote]",
+          "ctrl+shift+Backquote",
+          "⌃⇧<",
+          "Control+Shift+<",
+          null
+        ],
+        ["mod+\\", "meta+Backslash", "⌘`", "Meta+`", null],
+        ["mod+[KeyZ]", "meta+KeyZ", "⌘W", "Meta+W", null],
+        ["mod+[KeyA]", "meta+KeyA", "⌘Q", "Meta+Q", null],
+        [
+          "mod+numpad_add",
+          "meta+NumpadAdd",
+          "⌘NumpadAdd",
+          null,
+          "Cmd+NumpadAdd"
+        ],
+        ["mod+numpad0", "meta+Numpad0", "⌘Numpad0", null, "Cmd+Numpad0"],
+        ["f13", "F13", "F13", "F13", "F13"],
+        ["mod+enter", "meta+Enter", "⌘↩", "Meta+Enter", "Cmd+Enter"],
+        ["mod+é", "meta+Digit2", "⌘2", "Meta+2", null]
+      ]
+    },
+    {
+      "layout": "french",
+      "platform": "linux",
+      "keys": [
+        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+shift+Slash", "Ctrl+Shift+=", "Control+Shift+="],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+<", "Control+<"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+`", "Control+`"]
+      ]
+    },
+    {
+      "layout": "ukrainian",
+      "platform": "mac",
+      "keys": [
+        ["mod+k", "meta+KeyK", "⌘K", "Meta+K", "Cmd+K"],
+        ["mod+z", "meta+KeyZ", "⌘Z", "Meta+Z", "Cmd+Z"],
+        ["mod++", "shift+meta+Equal", "⇧⌘=", "Shift+Meta+=", "Shift+Cmd+="],
+        ["mod+=", "meta+Equal", "⌘=", "Meta+=", "Cmd+="],
+        ["mod+/", "meta+Slash", "⌘/", "Meta+/", "Cmd+/"],
+        ["mod+1", "meta+Digit1", "⌘1", "Meta+1", "Cmd+1"],
+        [
+          "mod+shift+p",
+          "shift+meta+KeyP",
+          "⇧⌘P",
+          "Shift+Meta+P",
+          "Shift+Cmd+P"
+        ],
+        ["mod+,", "shift+meta+Digit6", "⇧⌘6", "Shift+Meta+6", null],
+        ["mod+[Comma]", "meta+Comma", "⌘,", "Meta+,", "Cmd+Comma"],
+        ["ctrl+k", "ctrl+KeyK", "⌃K", "Control+K", null],
+        ["ctrl+`", "ctrl+Backquote", "⌃'", "Control+'", null],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "⌃'", "Control+'", null],
+        [
+          "ctrl+shift+[Backquote]",
+          "ctrl+shift+Backquote",
+          "⌃⇧'",
+          "Control+Shift+'",
+          null
+        ],
+        ["mod+\\", "meta+Backslash", "⌘\\", "Meta+\\", "Cmd+\\"],
+        ["mod+[KeyZ]", "meta+KeyZ", "⌘Z", "Meta+Z", "Cmd+KeyZ"],
+        ["mod+[KeyA]", "meta+KeyA", "⌘A", "Meta+A", "Cmd+KeyA"],
+        [
+          "mod+numpad_add",
+          "meta+NumpadAdd",
+          "⌘NumpadAdd",
+          null,
+          "Cmd+NumpadAdd"
+        ],
+        ["mod+numpad0", "meta+Numpad0", "⌘Numpad0", null, "Cmd+Numpad0"],
+        ["f13", "F13", "F13", "F13", "F13"],
+        ["mod+enter", "meta+Enter", "⌘↩", "Meta+Enter", "Cmd+Enter"],
+        ["mod+é", null, null, null, null]
+      ]
+    },
+    {
+      "layout": "ukrainian",
+      "platform": "linux",
+      "keys": [
+        ["mod+k", "ctrl+KeyK", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+shift+Equal", "Ctrl+Shift+=", "Control+Shift+="],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+'", "Control+'"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\"]
+      ]
+    },
+    {
+      "layout": "dvorak",
+      "platform": "mac",
+      "keys": [
+        ["mod+k", "meta+KeyV", "⌘K", "Meta+K", "Cmd+K"],
+        ["mod+z", "meta+Slash", "⌘Z", "Meta+Z", "Cmd+Z"],
+        [
+          "mod++",
+          "shift+meta+BracketRight",
+          "⇧⌘=",
+          "Shift+Meta+=",
+          "Shift+Cmd+="
+        ],
+        ["mod+=", "meta+BracketRight", "⌘=", "Meta+=", "Cmd+="],
+        ["mod+/", "meta+BracketLeft", "⌘/", "Meta+/", "Cmd+/"],
+        ["mod+1", "meta+Digit1", "⌘1", "Meta+1", "Cmd+1"],
+        ["ctrl+`", "ctrl+Backquote", "⌃`", "Control+`", "Ctrl+`"],
+        [
+          "ctrl+[Backquote]",
+          "ctrl+Backquote",
+          "⌃`",
+          "Control+`",
+          "Ctrl+Backquote"
+        ],
+        [
+          "ctrl+shift+[Backquote]",
+          "ctrl+shift+Backquote",
+          "⌃⇧`",
+          "Control+Shift+`",
+          "Ctrl+Shift+Backquote"
+        ],
+        ["mod+\\", "meta+Backslash", "⌘\\", "Meta+\\", "Cmd+\\"],
+        ["mod+[KeyZ]", "meta+KeyZ", "⌘;", "Meta+;", null],
+        ["mod+[KeyA]", "meta+KeyA", "⌘A", "Meta+A", "Cmd+KeyA"],
+        [
+          "mod+numpad_add",
+          "meta+NumpadAdd",
+          "⌘NumpadAdd",
+          null,
+          "Cmd+NumpadAdd"
+        ],
+        ["mod+numpad0", "meta+Numpad0", "⌘Numpad0", null, "Cmd+Numpad0"],
+        ["f13", "F13", "F13", "F13", "F13"],
+        ["mod+enter", "meta+Enter", "⌘↩", "Meta+Enter", "Cmd+Enter"],
+        ["mod+é", null, null, null, null]
+      ]
+    },
+    {
+      "layout": "dvorak",
+      "platform": "linux",
+      "keys": [
+        ["mod+k", "ctrl+KeyV", "Ctrl+K", "Control+K"],
+        ["mod++", "ctrl+shift+BracketRight", "Ctrl+Shift+=", "Control+Shift+="],
+        ["ctrl+[Backquote]", "ctrl+Backquote", "Ctrl+`", "Control+`"],
+        ["mod+\\", "ctrl+Backslash", "Ctrl+\\", "Control+\\"]
+      ]
+    }
+  ]
+}

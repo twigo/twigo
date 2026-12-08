@@ -1,3 +1,4 @@
+import { createRef } from "react";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { INITIAL_OBJECT, type ObjectSnapshot } from "@twigo/protocol";
@@ -6,6 +7,7 @@ import { PageStates } from "./pageStates";
 
 const PAGE = {
   pages: new PageStates(),
+  scroller: createRef<HTMLDivElement>(),
   uri: "twigo://test/object",
   object: "a",
 };

@@ -1,13 +1,13 @@
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Hourglass, SquareTerminal } from "lucide-react";
 import { CLUSTER_SESSIONS } from "@twigo/protocol";
 import { Banner, EmptyState } from "@twigo/ui";
 import {
   useChanges,
+  useScopeKeys,
   useWorkbench,
   type EditorProps,
-  type Lookup,
 } from "@twigo/workbench";
 import { parseExecUri } from "../uri";
 import { InternalStop } from "../InternalStop";
@@ -34,18 +34,11 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
     [input, tabs, uri],
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const setContainer = useTerminalHost(tab, uri, input?.space);
+  const setContainer = useTerminalHost(tab, uri, input?.space, root);
   const status = tab?.getStatus();
   const ended = status?.state === "ended" || status?.state === "restored";
 
-  useEffect(() => {
-    if (!root) return;
-    const scope = keys.scope(root);
-    scope.set("execEnded", ended);
-    return () => {
-      scope.dispose();
-    };
-  }, [root, keys, ended]);
+  useScopeKeys(root, { "exec.ended": ended });
 
   if (!input || !tab || !status) {
     return (
@@ -56,14 +49,17 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
   }
 
   const restart = () => {
-    const lookup: Lookup = (key) =>
-      key === "execEnded" ? true : keys.lookup(root)(key);
+    const lookup = keys.overlay(keys.lookup(root), { "exec.ended": true });
     void commands.execute(RESTART_SHELL, lookup, { uri });
   };
 
   if (status.state === "restored") {
     return (
-      <div ref={setRoot} className="h-full bg-editor">
+      <div
+        ref={setRoot}
+        tabIndex={-1}
+        className="h-full bg-editor outline-none"
+      >
         <EmptyState
           icon={SquareTerminal}
           title="This shell ended when Twigo closed"
@@ -79,7 +75,11 @@ export function ExecEditor({ uri, tabs }: EditorProps & { tabs: ExecTabs }) {
 
   const stopped = internalEnd(status);
   return (
-    <div ref={setRoot} className="flex h-full min-h-0 flex-col bg-editor">
+    <div
+      ref={setRoot}
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
+    >
       {status.state === "queued" && (
         <Banner
           tone="warn"

@@ -2,7 +2,8 @@ import type { ComponentType } from "react";
 import type { DockviewApi, IDockviewPanel } from "dockview-react";
 import { Changes } from "../changes";
 import { isTypingTarget, type ContextKeys } from "../contextkey/service";
-import { parseAddress, SHARE } from "./address";
+import { KIND, parseAddress, SHARE } from "./address";
+import { EditorFocus } from "./focus";
 
 export interface EditorProps {
   readonly uri: string;
@@ -26,9 +27,7 @@ export interface SessionStates {
  * the provider with the highest priority, as VS Code's editor resolver does.
  */
 export interface EditorProvider {
-  /** Also the `editor.type` context key. */
-  readonly id: string;
-  /** The `<kind>` of the addresses it opens; `share` is the workbench's own. */
+  /** The `<kind>` of the addresses it opens, which is also the `editor.type` context key; it is lower case with hyphens between words, and `share` is the workbench's own. */
   readonly kind: string;
   readonly priority?: number;
   /** Where its editors open; the editor area by default. */
@@ -43,8 +42,6 @@ export interface EditorProvider {
   /** The tab's icon, which may depend on the URI (the kind of a list). */
   readonly icon?: ComponentType<{ uri: string; className?: string }>;
   readonly component: ComponentType<EditorProps>;
-  /** Gives the editor the keyboard focus, if it has something of its own to hold it, such as a text editor. */
-  readonly focus?: (uri: string) => void;
   /** What the editor shows at the right of its group's tab strip while it is the group's active one. */
   readonly actions?: ComponentType<EditorProps>;
   /**
@@ -112,6 +109,8 @@ interface Closed {
  */
 export class Editors {
   readonly changes = new Changes();
+  /** What takes each drawn editor's keyboard focus. */
+  readonly focus = new EditorFocus();
   readonly #providers = new Set<EditorProvider>();
   readonly #symbols = new Map<string, readonly EditorSymbol[]>();
   readonly #closed = new Set<(uri: string) => void>();
@@ -163,7 +162,9 @@ export class Editors {
   ) {}
 
   register(provider: EditorProvider): () => void {
-    if (provider.kind === SHARE) throw new Error(`${SHARE} is not a kind`);
+    if (provider.kind === SHARE || !KIND.test(provider.kind)) {
+      throw new Error(`${provider.kind} is not a kind`);
+    }
     this.#providers.add(provider);
     this.changes.emit();
     return () => {
@@ -682,7 +683,7 @@ export class Editors {
   #focus(area: Area, uri: string | undefined): void {
     if (this.#keysHeld) return;
     this.#apis.get(area)?.focus();
-    if (uri !== undefined) this.resolve(uri)?.focus?.(uri);
+    if (uri !== undefined) this.focus.request(uri);
   }
 
   /** A tab that is not active in the area's active group, or the area's active editor where it has none. */
@@ -762,6 +763,7 @@ export class Editors {
 
   #notifyClosed(uri: string): void {
     this.#titles.delete(uri);
+    this.focus.closed(uri);
     for (const closed of this.#closed) closed(uri);
   }
 
@@ -772,7 +774,7 @@ export class Editors {
     this.keys.set("editor.open", uri !== undefined);
     this.keys.set(
       "editor.type",
-      uri === undefined ? undefined : this.resolve(uri)?.id,
+      uri === undefined ? undefined : this.resolve(uri)?.kind,
     );
     this.changes.emit();
   }

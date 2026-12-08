@@ -1,108 +1,86 @@
 import { describe, expect, test } from "vitest";
+import cases from "./when-cases.json";
+import { MAX_TERMS, WhenTooLarge } from "./form";
 import {
   evaluate,
   parseWhen,
+  parseWhenKeys,
   WhenSyntaxError,
-  type ContextValue,
+  type When,
 } from "./when";
 
-const CONTEXT: Record<string, ContextValue> = {
-  listFocus: true,
-  inputFocus: false,
-  "resource.kind": "Pod",
-  "resource.namespace": "kube-system",
-  "selection.count": 2,
-  zoom: "1.5",
-  "context.name": "prod-eu",
-  "space.contexts": ["prod-eu", "staging"],
-  empty: "",
+const lookup = (key: string) => {
+  const context = new Map(Object.entries(cases.context));
+  return context.get(key);
 };
 
-const holds = (source: string) =>
-  evaluate(parseWhen(source), (key) => CONTEXT[key]);
+function described(when: When) {
+  return JSON.parse(
+    JSON.stringify(when, (_, value: unknown) =>
+      value instanceof RegExp
+        ? { source: value.source, flags: value.flags }
+        : value,
+    ),
+  ) as unknown;
+}
 
-describe("evaluation", () => {
-  test.each([
-    ["true", true],
-    ["false", false],
-    ["listFocus", true],
-    ["inputFocus", false],
-    ["missing", false],
-    ["empty", false],
-    ["!listFocus", false],
-    ["!missing", true],
-    ["!true", false],
-    ["resource.kind == Pod", true],
-    ["resource.kind == 'Pod'", true],
-    ["resource.kind != Pod", false],
-    ["resource.kind == Deployment", false],
-    ["missing != Pod", true],
-    ["selection.count == 2", true],
-    ["selection.count > 1", true],
-    ["selection.count < 2", false],
-    ["missing > 0", false],
-    ["zoom > 1", true],
-    ["zoom < 1", false],
-    ["listFocus > 0", false],
-    ["listFocus == true", true],
-    ["listFocus == false", false],
-    ["inputFocus != true", true],
-    ["listFocus == 'true'", false],
-    ["selection.count == 2.0", true],
-    ["zoom == 1.5", true],
-    ["space.contexts == 'prod-eu,staging'", true],
-    ["selection.count =~ /^2$/", true],
-    ["resource.namespace =~ /^kube-/", true],
-    ["resource.namespace =~ /^KUBE-/", false],
-    ["resource.namespace =~ /^KUBE-/i", true],
-    ["context.name =~ /^prod\\/eu$/", false],
-    ["context.name in space.contexts", true],
-    ["resource.kind in space.contexts", false],
-    ["context.name in missing", false],
-    ["space.contexts", true],
-  ])("%s → %s", (source, expected) => {
-    expect(holds(source)).toBe(expected);
-  });
-
-  test("&& binds tighter than ||", () => {
-    expect(holds("true || false && false")).toBe(true);
-    expect(holds("(true || false) && false")).toBe(false);
-  });
-
-  test("! applies to one key or a parenthesized group", () => {
-    expect(holds("!inputFocus && listFocus")).toBe(true);
-    expect(holds("!(inputFocus || listFocus)")).toBe(false);
-  });
-
-  test("whitespace is optional around operators", () => {
-    expect(holds("listFocus&&resource.kind==Pod&&selection.count>1")).toBe(
-      true,
+describe("parse", () => {
+  test.each(cases.parse)("$source", (found) => {
+    if ("tree" in found) {
+      expect(described(parseWhen(found.source))).toEqual(found.tree);
+      return;
+    }
+    expect(() => parseWhen(found.source)).toThrow(
+      expect.objectContaining({ offset: found.offset }) as Error,
     );
+    expect(() => parseWhen(found.source)).toThrow(WhenSyntaxError);
   });
 });
 
-describe("syntax errors", () => {
+describe("evaluate", () => {
+  test.each(cases.evaluate)("$source is $holds", ({ source, holds }) => {
+    const when = parseWhen(source);
+    expect(evaluate(when, lookup)).toBe(holds);
+    expect(evaluate(when, lookup)).toBe(holds);
+  });
+});
+
+describe("keys", () => {
   test.each([
-    ["", 0],
-    ["listFocus &&", 12],
-    ["(listFocus", 10],
-    ["listFocus)", 9],
-    ["!", 1],
-    ["!resource.kind == Pod", 15],
-    ["selection.count > many", 18],
-    ["resource.kind ==", 16],
-    ["resource.namespace =~ kube", 22],
-    ["resource.namespace =~ /kube", 22],
-    ["resource.namespace =~ /kube/g", 22],
-    ["resource.kind == 'Pod", 17],
-    ["context.name in", 15],
-    ["selection.count >= 1", 17],
-  ])("%s fails at %i", (source, offset) => {
-    expect(() => parseWhen(source)).toThrow(WhenSyntaxError);
-    try {
-      parseWhen(source);
-    } catch (error) {
-      expect((error as WhenSyntaxError).offset).toBe(offset);
-    }
+    ["a || !a", ["a"], { op: "true" }],
+    ["b && false && c", ["b", "c"], { op: "false" }],
+    ["x == y && !(z =~ /w/) && n >= 2", ["x", "z", "n"], undefined],
+    ["k in l && m not in l && true", ["k", "l", "m"], undefined],
+  ])("%s names %j as written", (source, keys, form) => {
+    const parsed = parseWhenKeys(source);
+    expect(parsed.keys).toEqual(keys);
+    if (form) expect(parsed.when).toEqual(form);
+  });
+});
+
+describe("size", () => {
+  const keys = (count: number) =>
+    Array.from({ length: count }, (_, at) => `k${String(at)}`);
+  const pairs = (count: number) =>
+    keys(count).map((key) => `(${key}a || ${key}b)`);
+
+  test.each([
+    ["alternatives that all hold together", pairs(12).join(" && ")],
+    [
+      "a negated disjunction of conjunctions",
+      `!(${keys(12)
+        .map((key) => `${key}a && ${key}b`)
+        .join(" || ")})`,
+    ],
+  ])("%s, whose form doubles with each pair, is too large", (_, source) => {
+    expect(() => parseWhen(source)).toThrow(WhenTooLarge);
+  });
+
+  test("a few alternatives are no problem, nor are a thousand keys", () => {
+    expect(() => parseWhen(pairs(4).join(" && "))).not.toThrow();
+    expect(() => parseWhen(keys(1000).join(" || "))).not.toThrow();
+    expect(() => parseWhen(keys(MAX_TERMS + 1).join(" && "))).toThrow(
+      WhenTooLarge,
+    );
   });
 });

@@ -47,3 +47,35 @@ test("a change that arrives before the answer is the newer list", async () => {
   await problems.watch();
   expect(problems.list.map(({ code }) => code)).toEqual(["audit.off"]);
 });
+
+test("the webview's own list sits beside Rust's, its code announced as it comes and cleared as it goes", async () => {
+  let send: (next: IpcError[]) => void = () => undefined;
+  const backend = {
+    invoke: vi.fn(),
+    subscribe: vi.fn((_command: string, _request: unknown, on: typeof send) => {
+      send = on;
+      return Promise.resolve([problem("audit.off")]);
+    }),
+  } as unknown as Backend;
+  const announce = vi.fn();
+  const cleared = vi.fn();
+  const problems = new Problems(backend, announce, cleared);
+  await problems.watch();
+
+  problems.setLocal([problem("keybindings.invalid")]);
+  expect(announce.mock.calls).toEqual([
+    [problem("audit.off")],
+    [problem("keybindings.invalid")],
+  ]);
+  expect(problems.list.map(({ code }) => code)).toEqual([
+    "audit.off",
+    "keybindings.invalid",
+  ]);
+
+  send([]);
+  expect(cleared.mock.calls).toEqual([["audit.off"]]);
+
+  problems.setLocal([]);
+  expect(cleared.mock.calls).toEqual([["audit.off"], ["keybindings.invalid"]]);
+  expect(problems.list).toEqual([]);
+});

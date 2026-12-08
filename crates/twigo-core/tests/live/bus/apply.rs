@@ -11,8 +11,8 @@ use kube::{Api, Config};
 use serde_json::{Value, json};
 use twigo_core::{Core, Started, Window, Windows};
 use twigo_ipc::{
-    ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, ErrorKind, Mode,
-    OpenedEdit, Plan, PlanRequest, PreviewId, ResourceRef,
+    ApplyConflict, ApplyPreviewed, ApplyRequest, ApplyStrategy, BlockReason, ErrorCode, ErrorKind,
+    Mode, OpenedEdit, Plan, PlanRequest, PreviewId, RequestClass, ResourceRef,
 };
 use twigo_kube::testing::unique;
 
@@ -923,7 +923,7 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
         )
         .await
         .unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::InvalidInput);
+    assert_eq!(refused.code, ErrorCode::ApplyMaskedValue);
     secret_text_free(
         "the mask refusal",
         &serde_json::to_string(&refused).unwrap(),
@@ -950,7 +950,7 @@ async fn no_secret_value_reaches_the_webview_by_any_answer() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::InvalidInput);
+    assert_eq!(error.code, ErrorCode::ApplyInvalidEdit, "{error:?}");
     secret_text_free(
         "the server's error",
         &serde_json::to_string(&error).unwrap(),
@@ -1259,7 +1259,6 @@ async fn read_only_and_a_context_nobody_marked_preview_no_edit_of_a_group_anothe
         Some("kube-system"),
         "p",
     );
-    let why = "metrics.k8s.io/v1beta1 is served by another server than the cluster's API server, which may not honour a dry run";
     let context = &cluster.context;
     core.policy().set_environment(context, None).unwrap();
     let request = || {
@@ -1273,21 +1272,21 @@ async fn read_only_and_a_context_nobody_marked_preview_no_edit_of_a_group_anothe
         )
     };
     let refused = core.apply_preview(&window, request()).await.unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Permissions, "{refused:?}");
+    assert_eq!(refused.code, ErrorCode::PolicyBlocked, "{refused:?}");
+    let blocked = refused.blocked.unwrap();
     assert_eq!(
-        refused.message,
-        format!(
-            "{why}, so Twigo cannot preview this edit in {context} until someone says what it is"
-        )
+        (blocked.class, blocked.reason),
+        (RequestClass::Write, BlockReason::Unmarked)
     );
     core.policy()
         .set_mode(context, Some(Mode::ReadOnly))
         .unwrap();
     let refused = core.apply_preview(&window, request()).await.unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Permissions, "{refused:?}");
+    assert_eq!(refused.code, ErrorCode::PolicyBlocked, "{refused:?}");
+    let blocked = refused.blocked.unwrap();
     assert_eq!(
-        refused.message,
-        format!("{why}, so Twigo cannot preview this edit in {context}, which is read-only")
+        (blocked.class, blocked.reason, blocked.mode),
+        (RequestClass::Write, BlockReason::Mode, Mode::ReadOnly)
     );
 }
 
@@ -1365,13 +1364,11 @@ async fn read_only_previews_no_edit_of_a_group_whose_api_service_it_cannot_read(
         sent,
         "no dry run reached the server"
     );
-    assert_eq!(refused.kind, ErrorKind::Permissions, "{refused:?}");
+    assert_eq!(refused.code, ErrorCode::PolicyBlocked, "{refused:?}");
+    let blocked = refused.blocked.unwrap();
     assert_eq!(
-        refused.message,
-        format!(
-            "Twigo could not read whether the cluster's API server serves kwok.x-k8s.io/v1alpha1 itself, so Twigo cannot preview this edit in {}, which is read-only",
-            cluster.context
-        )
+        (blocked.class, blocked.reason, blocked.mode),
+        (RequestClass::Write, BlockReason::Mode, Mode::ReadOnly)
     );
     for made in [FLOW_SCHEMAS, &bindings, &roles] {
         let deleted = http::Request::delete(format!("{made}/{user}"))
@@ -1411,7 +1408,7 @@ async fn a_preview_applies_once_and_belongs_to_its_window() {
         )
         .await,
     );
-    let not_found = |error: twigo_ipc::IpcError| assert_eq!(error.kind, ErrorKind::NotFound);
+    let not_found = |error: twigo_ipc::IpcError| assert_eq!(error.code, ErrorCode::BusNotWaiting);
     not_found(
         core.command_plan(
             &other,
@@ -1863,7 +1860,7 @@ async fn what_the_server_refuses_shows_at_the_dry_run_and_sends_nothing() {
         )
         .await
         .unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::InvalidInput);
+    assert_eq!(refused.code, ErrorCode::ServerInvalid, "{refused:?}");
     assert!(refused.message.contains("replicas"), "{}", refused.message);
 
     let mut unknown = view(&live);
@@ -1875,7 +1872,7 @@ async fn what_the_server_refuses_shows_at_the_dry_run_and_sends_nothing() {
         )
         .await
         .unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::InvalidInput);
+    assert_eq!(refused.code, ErrorCode::ApplyInvalidEdit, "{refused:?}");
     assert!(refused.message.contains("bogus"), "{}", refused.message);
     assert_eq!(rv(&read(&cluster.admin, &path).await), rv(&live));
     cluster.delete(&namespace).await;
@@ -2022,7 +2019,11 @@ async fn a_spec_or_a_metadata_change_between_the_preview_and_the_run_does_not_ap
         let plan = plan(&core, &window, &cluster, id).await;
         let events = run(&core, &window, &plan, None).await.unwrap();
         let error = failed(&events);
-        assert_eq!(error.kind, ErrorKind::Conflict, "{name}: {error:?}");
+        assert_eq!(
+            error.code,
+            ErrorCode::ActionObjectChanged,
+            "{name}: {error:?}"
+        );
         assert!(error.message.contains("changed since"), "{error:?}");
         let after = read(&cluster.admin, &path).await;
         assert_eq!(after["metadata"]["annotations"].get("mine"), None, "{name}");
@@ -2217,7 +2218,7 @@ async fn the_one_merge_patch_changes_value_to_value_from_and_a_bad_edit_keeps_it
         .apply_preview(&window, edit(&cluster, target, &live, edited, true, vec![]))
         .await
         .unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::InvalidInput, "{refused:?}");
+    assert_eq!(refused.code, ErrorCode::ServerInvalid, "{refused:?}");
     assert!(refused.message.contains("strategy"), "{}", refused.message);
     assert!(refused.message.contains("Bogus"), "{}", refused.message);
     cluster.delete(&namespace).await;
@@ -2650,7 +2651,7 @@ async fn a_recreate_holds_to_the_uid_it_previewed() {
 
     let events = run(&core, &window, &plan_of, None).await.unwrap();
     let error = failed(&events);
-    assert_eq!(error.kind, ErrorKind::Conflict, "{error:?}");
+    assert_eq!(error.code, ErrorCode::ActionObjectChanged, "{error:?}");
     assert!(error.message.contains("replaced since"), "{error:?}");
     let after = read(&cluster.admin, &path).await;
     assert_eq!(after["metadata"]["uid"], replacement["metadata"]["uid"]);

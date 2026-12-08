@@ -10,8 +10,9 @@ import {
   type FakeBackend,
 } from "@twigo/protocol/testing";
 import { stored } from "../fake";
-import { ContextKeys } from "../contextkey/service";
+import { WORKBENCH_KEYS } from "../contextkey/keys";
 import { StateStore } from "../state/store";
+import { strictKeys } from "../testing";
 import { Catalog } from "./catalog";
 import { DEFAULT_STATE, Spaces, viewKey } from "./store";
 
@@ -60,7 +61,7 @@ const change = (fake: FakeBackend, next: readonly Context[]) => {
 };
 
 async function window(fake: FakeBackend = listing()) {
-  const keys = new ContextKeys();
+  const keys = strictKeys(...WORKBENCH_KEYS);
   const onError = vi.fn();
   const state = await settled(StateStore.load(fake, onError));
   const catalog = new Catalog(fake);

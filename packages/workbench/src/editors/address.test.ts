@@ -118,3 +118,16 @@ test("share is no kind, and the app's pages are bound to no space", () => {
     expect(parseAddress(text), text).toBeUndefined();
   }
 });
+
+test.each(["helm-", "-helm", "helm--list", "helmList", "helm_list", "2list"])(
+  "%s is no kind of an address, bound to a space or shared",
+  (kind) => {
+    expect(parseAddress(`twigo://prod/${kind}/x`)).toBeUndefined();
+    expect(
+      parseAddress(
+        `twigo:///share/${kind}/x?cluster=https%3A%2F%2Fapi.example.com`,
+      ),
+    ).toBeUndefined();
+    expect(parseAddress("twigo://prod/helm-list/x")?.kind).toBe("helm-list");
+  },
+);

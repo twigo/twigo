@@ -4,9 +4,12 @@ import type {
   Column,
   Context,
   ContextAccess,
+  KeybindingsFile,
   Plan,
   Row,
+  Settings,
   Space,
+  UserFileText,
 } from "../generated";
 import type { Pushed } from "./channel";
 
@@ -39,6 +42,32 @@ export const ACCESS = {
 
 export function unlocked(until: number): ContextAccess {
   return { ...ACCESS.production, mode: "guarded", unlockedUntil: until };
+}
+
+/** The settings the core sends while no file sets any, as the test that pins every key holds them. */
+export function settings(rest: Partial<Settings> = {}): Settings {
+  return {
+    "workbench.colorTheme": "system",
+    "list.flash": true,
+    "terminal.usePolicyProxy": false,
+    "forwards.onStart": "restore",
+    ...rest,
+  };
+}
+
+/** What `keybindings_watch` answers and sends while the file sets no rule. */
+export function keybindingsFile(
+  rest: Partial<KeybindingsFile> = {},
+): KeybindingsFile {
+  return { version: null, rules: [], problems: [], leftOut: 0, ...rest };
+}
+
+/** What `user_file_watch` answers and sends: a user file's text and its version, none of either while the file does not exist. */
+export function userFileText(
+  text: string | null,
+  version = "v1",
+): UserFileText {
+  return { text, version: text === null ? null : version };
 }
 
 export function space(

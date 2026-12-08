@@ -7,6 +7,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
+import { Field } from "../../test/field";
 import { click, nameOf, stripOf, tabOf, tabsIn } from "../testing";
 import { testWorkbench, threeSpaces } from "../fake";
 import type { Workbench } from "../services";
@@ -17,7 +18,6 @@ afterEach(cleanup);
 async function mounted() {
   const workbench = await testWorkbench(threeSpaces());
   const unregister = workbench.editors.register({
-    id: "test.note",
     kind: "note",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
@@ -45,7 +45,7 @@ test("opening a URI shows its editor and makes it the active one", async () => {
   expect(tabs()).toEqual([{ title: "first", preview: "false" }]);
   expect(screen.getByText("body of twigo://prod-eu/note/first")).toBeTruthy();
   expect(editors.active).toBe("twigo://prod-eu/note/first");
-  expect(workbench.keys.lookup(null)("editor.type")).toBe("test.note");
+  expect(workbench.keys.lookup(null)("editor.type")).toBe("note");
 });
 
 test("a preview replaces the previous preview, and pinning keeps it", async () => {
@@ -272,7 +272,6 @@ test("opening an editor again withdraws a close that waits for its space, and cl
 test("closing the editor that holds the keyboard focus gives it to the editor that becomes active, and closing another does not move it", async () => {
   const { workbench, editors } = await mounted();
   workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
@@ -308,7 +307,6 @@ test("closing the editor that holds the keyboard focus gives it to the editor th
 test("closing a tab by its X or a middle click gives the focus to the editor that becomes active", async () => {
   const { workbench, editors } = await mounted();
   workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
@@ -349,13 +347,9 @@ async function elapse() {
 
 function withFields(workbench: Workbench) {
   workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      document.querySelector<HTMLElement>(`[aria-label="${uri}"]`)?.focus();
-    },
+    component: ({ uri }) => <Field uri={uri} />,
   });
 }
 
@@ -571,14 +565,11 @@ test("a click on the empty part of a group's tab strip gives the focus to that g
 test("opening, moving or a space shown gives the active group the focus that fell to the page, and an editor that can hold it its own", async () => {
   const { workbench, editors } = await mounted();
   const focused: string[] = [];
+  const record = (uri: string) => focused.push(uri);
   workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      focused.push(uri);
-    },
+    component: ({ uri }) => <Field uri={uri} focus={record} />,
   });
   act(() => {
     editors.open("twigo://prod-eu/field/a");
@@ -634,14 +625,11 @@ test("opening, moving or a space shown gives the active group the focus that fel
 test("a focus that fell to a group, as after a diff tab took it, goes to the editor that becomes active", async () => {
   const { workbench, editors } = await mounted();
   const focused: string[] = [];
+  const record = (uri: string) => focused.push(uri);
   workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      focused.push(uri);
-    },
+    component: ({ uri }) => <Field uri={uri} focus={record} />,
   });
   act(() => {
     editors.open("twigo://prod-eu/field/a");
@@ -661,7 +649,6 @@ test("a focus that fell to a group, as after a diff tab took it, goes to the edi
 test("a field outside the editors keeps its focus when an editor opens, whether the person asked or not", async () => {
   const { workbench, editors } = await mounted();
   workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
     component: ({ uri }) => <input aria-label={uri} />,
@@ -683,14 +670,11 @@ test("a field outside the editors keeps its focus when an editor opens, whether 
 async function apart() {
   const mount = await mounted();
   const focused: string[] = [];
+  const record = (uri: string) => focused.push(uri);
   mount.workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
-    component: ({ uri }) => <input aria-label={uri} />,
-    focus: (uri) => {
-      focused.push(uri);
-    },
+    component: ({ uri }) => <Field uri={uri} focus={record} />,
   });
   act(() => {
     mount.editors.open("twigo://prod-eu/field/a");
@@ -854,7 +838,6 @@ test("a URI nothing opens, or one that does not parse, fails loudly", async () =
 test("an editor of no space opens in whichever space is shown, and a shared link opens nothing", async () => {
   const { workbench, editors } = await mounted();
   workbench.editors.register({
-    id: "test.extension",
     kind: "extension",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
@@ -873,22 +856,30 @@ test("an editor of no space opens in whichever space is shown, and a shared link
   }).toThrow(`no editor opens ${shared}`);
 });
 
-test("share is no kind an editor can register", async () => {
+test.each([
+  "share",
+  "helmList",
+  "helm_list",
+  "helm-",
+  "-helm",
+  "helm--list",
+  "2list",
+  "Object",
+  "",
+])("%j is no kind an editor can register", async (kind) => {
   const { workbench } = await mounted();
   expect(() =>
     workbench.editors.register({
-      id: "test.share",
-      kind: "share",
+      kind,
       title: nameOf,
       component: () => null,
     }),
-  ).toThrow("share is not a kind");
+  ).toThrow(`${kind} is not a kind`);
 });
 
 test("the editor closed last is looked up and reopened by its kind", async () => {
   const { workbench, editors } = await mounted();
   workbench.editors.register({
-    id: "test.field",
     kind: "field",
     title: nameOf,
     component: ({ uri }) => <p>body of {uri}</p>,
@@ -939,7 +930,6 @@ test("a title an editor sets as it mounts in a restored layout reaches its tab",
   const workbench = await testWorkbench(threeSpaces());
   let renamed = false;
   workbench.editors.register({
-    id: "test.late",
     kind: "late",
     title: nameOf,
     component: function Late({ uri }) {

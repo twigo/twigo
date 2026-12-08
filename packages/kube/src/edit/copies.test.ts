@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { StateEntry } from "@twigo/protocol";
 import { createFake, type FakeBackend } from "@twigo/protocol/testing";
-import { Changes, StateStore } from "@twigo/workbench";
+import { Changes, EditorBuffers, StateStore } from "@twigo/workbench";
 import { stored } from "@twigo/workbench/fake";
-import { mayHoldSecret, WorkingCopies, type EditorBuffer } from "./copies";
+import { mayHoldSecret, WorkingCopies } from "./copies";
 import { yamlOfJson } from "./object";
 
 const DEPLOYMENT = "twigo://prod-eu/object/apps/v1/deployments/default/web";
@@ -58,6 +58,7 @@ async function services(
         dirty.set(uri, is);
       },
     },
+    new EditorBuffers(),
     spaces,
   );
   return {
@@ -480,56 +481,6 @@ test("a manifest that cannot be read is left out of the backup and does not stop
   await backedUp(state);
   const stored = await stateOf(fake);
   expect(storedEdits(stored.spaces["prod-eu"])).toEqual([DEPLOYMENT]);
-});
-
-function fakeBuffer() {
-  const dispose = vi.fn();
-  const buffer: EditorBuffer = {
-    model: { dispose } as unknown as EditorBuffer["model"],
-    view: null,
-  };
-  return { buffer, dispose };
-}
-
-test("an editor's buffer is made once and kept for as long as the editor lives, its copy outliving it", async () => {
-  const { copies } = await services();
-  copies.edit(DEPLOYMENT, "replicas: 2\n", opened);
-  const first = fakeBuffer();
-  const make = vi.fn(() => first.buffer);
-  expect(copies.buffer(DEPLOYMENT, make)).toBe(first.buffer);
-  first.buffer.view = {} as EditorBuffer["view"];
-  expect(copies.buffer(DEPLOYMENT, make)).toBe(first.buffer);
-  expect(make).toHaveBeenCalledTimes(1);
-  expect(first.dispose).not.toHaveBeenCalled();
-
-  copies.closed(DEPLOYMENT);
-  expect(first.dispose).toHaveBeenCalledTimes(1);
-  expect(copies.get(DEPLOYMENT)?.text).toBe("replicas: 2\n");
-  const second = fakeBuffer();
-  expect(copies.buffer(DEPLOYMENT, () => second.buffer)).toBe(second.buffer);
-  copies.closed("twigo://prod-eu/object/apps/v1/deployments/default/other");
-  expect(second.dispose).not.toHaveBeenCalled();
-});
-
-test("a focus asked of an editor without a view waits for its view, and closing the editor forgets it", async () => {
-  const { copies } = await services();
-  const { buffer } = fakeBuffer();
-  copies.buffer(DEPLOYMENT, () => buffer);
-  const focus = vi.fn();
-  buffer.focus = focus;
-  copies.focus(DEPLOYMENT);
-  expect(focus).toHaveBeenCalledTimes(1);
-  expect(copies.takeFocus(DEPLOYMENT)).toBe(false);
-
-  buffer.focus = undefined;
-  copies.focus(DEPLOYMENT);
-  expect(focus).toHaveBeenCalledTimes(1);
-  expect(copies.takeFocus(DEPLOYMENT)).toBe(true);
-  expect(copies.takeFocus(DEPLOYMENT)).toBe(false);
-
-  copies.focus(DEPLOYMENT);
-  copies.closed(DEPLOYMENT);
-  expect(copies.takeFocus(DEPLOYMENT)).toBe(false);
 });
 
 const applied = (replicas: number, version: string) =>

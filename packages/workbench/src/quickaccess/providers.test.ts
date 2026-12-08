@@ -66,17 +66,19 @@ test("> lists enabled commands with their keys and filters them", async () => {
   expect(labels(some)).not.toContain("Go: Show All Commands");
 });
 
-test("> hides what a commandPalette item hides", async () => {
+test("> leaves out an internal command", async () => {
   const workbench = await testWorkbench(createFake());
-  workbench.menus.append("commandPalette", {
-    command: "workbench.action.togglePanel",
-    when: "false",
+  workbench.commands.register({
+    id: "test.internal",
+    title: "Internal",
+    category: "Test",
+    internal: true,
+    run: () => undefined,
   });
   const resolved = workbench.quickAccess.resolve(">");
   const found = (await resolved?.provider.items("", NOWHERE)) ?? [];
-  expect(found.some((item) => item.id === "workbench.action.togglePanel")).toBe(
-    false,
-  );
+  expect(found.some((item) => item.id === "test.internal")).toBe(false);
+  expect(workbench.commands.get("test.internal")).toBeDefined();
 });
 
 test("> puts what ran last first and remembers it in the backend", async () => {
@@ -258,7 +260,6 @@ test("@ lists the symbols the active editor publishes", async () => {
   expect(await provider.items("", NOWHERE)).toEqual([]);
   let revealed = "";
   workbench.editors.register({
-    id: "test",
     kind: "note",
     title: () => "note",
     component: () => null,

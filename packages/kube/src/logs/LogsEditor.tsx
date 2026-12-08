@@ -43,7 +43,7 @@ import type { LogsTabs } from "./state";
  * filters and searches; the tab shows a window of them.
  */
 export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
-  const { keys, lists, platform } = useWorkbench();
+  const { editors, keys, lists, platform } = useWorkbench();
   useChanges(tabs.changes);
   const input = useMemo(() => parseLogsUri(uri), [uri]);
   const session = input ? tabs.session(uri, input) : undefined;
@@ -56,7 +56,18 @@ export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const width = useWidth(element);
 
-  const register = useListRegistration({ logLines: true });
+  const registerList = useListRegistration({ "logs.lines": true });
+  const register = useCallback(
+    (lines: HTMLElement, controller: Parameters<typeof registerList>[1]) => {
+      const forget = editors.focus.register(uri, lines);
+      const unregister = registerList(lines, controller);
+      return () => {
+        unregister();
+        forget();
+      };
+    },
+    [registerList, editors, uri],
+  );
 
   // `/` focuses the filter, as in a list.
   useEffect(() => {
@@ -153,7 +164,11 @@ export function LogsEditor({ uri, tabs }: EditorProps & { tabs: LogsTabs }) {
       : undefined;
 
   return (
-    <div ref={setElement} className="flex h-full min-h-0 flex-col bg-editor">
+    <div
+      ref={setElement}
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col bg-editor outline-none"
+    >
       <LogsToolbar
         uri={uri}
         input={input}

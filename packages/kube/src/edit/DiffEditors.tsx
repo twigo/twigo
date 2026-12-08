@@ -5,6 +5,7 @@ import {
   ReportButton,
   useChanges,
   useEditorShown,
+  useFocusTarget,
   useWorkbench,
   type EditorProps,
 } from "@twigo/workbench";
@@ -28,11 +29,21 @@ import type { EditServices } from "./services";
 
 const DiffView = lazy(() => import("./DiffView"));
 
-export function DiffEditor({
-  uri,
-  edits,
-  discovery,
-}: EditorProps & { edits: EditServices; discovery: Discovery }) {
+export function DiffEditor(props: EditorProps & DiffServices) {
+  const [, root] = useFocusTarget(props.uri);
+  return (
+    <div ref={root} tabIndex={-1} className="h-full min-h-0 outline-none">
+      <Comparison {...props} />
+    </div>
+  );
+}
+
+interface DiffServices {
+  readonly edits: EditServices;
+  readonly discovery: Discovery;
+}
+
+function Comparison({ uri, edits, discovery }: EditorProps & DiffServices) {
   const [attempt, reopen] = useReopen();
   const input = useMemo(() => parseDiffUri(uri), [uri]);
   if (!input) {

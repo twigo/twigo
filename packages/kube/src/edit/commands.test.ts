@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import type { Plan } from "@twigo/protocol";
 import { context, createFake, plan } from "@twigo/protocol/testing";
 import { notify } from "@twigo/ui";
+import type { Lookup, Workbench } from "@twigo/workbench";
 import { diffUri } from "../uri";
 import { editLookup } from "./services";
 import {
@@ -13,6 +14,13 @@ import {
   ready,
 } from "../../test/edits";
 import { setupEdit, setupManifest } from "../../test/fake";
+
+async function palette(workbench: Workbench, lookup: Lookup) {
+  const items = await workbench.quickAccess
+    .resolve(">")
+    ?.provider.items("", { lookup });
+  return (items ?? []).map(({ id }) => id);
+}
 
 function editing(friction: Plan["friction"] = { kind: "atOnce" }) {
   const fake = createFake();
@@ -77,9 +85,7 @@ test("in read-only the dry run and the diff work and Apply is refused by the gat
   expect(edits.previews.get(uri)).toMatchObject({
     answer: { state: "ready" },
   });
-  expect(
-    editLookup(edits, uri, workbench.keys.lookup(null))("edit.applicable"),
-  ).toBe(true);
+  expect(editLookup(workbench.keys, edits, uri)("edit.applicable")).toBe(true);
 });
 
 test("a second Apply while the plan of a preview runs plans nothing, and the preview can be planned again once the gate refuses it", async () => {
@@ -87,7 +93,7 @@ test("a second Apply while the plan of a preview runs plans nothing, and the pre
     editing({ kind: "confirm" }),
     "staging",
   );
-  const keys = () => editLookup(edits, uri, workbench.keys.lookup(null));
+  const keys = () => editLookup(workbench.keys, edits, uri);
   await run("k8s.edit.apply");
   const operation = vi.spyOn(workbench.operations, "run");
   const first = run("k8s.edit.confirm");
@@ -117,28 +123,24 @@ test("under a policy file's lock Apply is not offered, and the diff says why in 
   locked.contexts(context("prod-eu", { access: POLICY_LOCK }));
   const { workbench, edits, uri, run } = await setupEdit(locked, "prod-eu");
   await run("k8s.edit.apply");
-  const keys = editLookup(edits, uri, workbench.keys.lookup(null));
+  const keys = editLookup(workbench.keys, edits, uri);
   expect(keys("edit.ready")).toBe(true);
   expect(keys("edit.policyLocked")).toBe(true);
   expect(keys("edit.applicable")).toBe(false);
-  const offered = (menu: "edit/diff" | "commandPalette") =>
+  expect(
     workbench
-      .actions(menu, keys, { uri })
+      .actions("edit/diff", keys, { uri })
       .flat()
-      .map(({ id }) => id);
-  expect(offered("edit/diff")).not.toContain("k8s.edit.confirm");
-  expect(offered("commandPalette")).not.toContain("k8s.edit.confirm");
+      .map(({ id }) => id),
+  ).not.toContain("k8s.edit.confirm");
+  expect(await palette(workbench, keys)).not.toContain("k8s.edit.confirm");
   const operation = vi.spyOn(workbench.operations, "run");
   await run("k8s.edit.confirm");
   expect(operation).not.toHaveBeenCalled();
 
   const session = await setupEdit(editing(), "prod-eu");
   await session.run("k8s.edit.apply");
-  const open = editLookup(
-    session.edits,
-    session.uri,
-    session.workbench.keys.lookup(null),
-  );
+  const open = editLookup(session.workbench.keys, session.edits, session.uri);
   expect(open("edit.policyLocked")).toBe(false);
   expect(
     session.workbench
@@ -346,7 +348,7 @@ test("another target context ends the preview and its diff, which named the old 
     "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: fresh\n  namespace: default\n",
   );
   const pick = vi.spyOn(workbench.quickAccess, "pick");
-  const lookup = () => editLookup(edits, manifest, workbench.keys.lookup(null));
+  const lookup = () => editLookup(workbench.keys, edits, manifest);
   const execute = (id: string) =>
     workbench.commands.execute(id, lookup(), { uri: manifest });
   pick.mockResolvedValueOnce({ id: "dev", label: "dev" });
@@ -472,11 +474,9 @@ test("an empty manifest has no target context to change, a manifest with text ha
   const manifest = "twigo://dev/manifest/8";
   const offered = () =>
     workbench
-      .actions(
-        "edit/toolbar",
-        editLookup(edits, manifest, workbench.keys.lookup(null)),
-        { uri: manifest },
-      )
+      .actions("edit/toolbar", editLookup(workbench.keys, edits, manifest), {
+        uri: manifest,
+      })
       .flat()
       .map(({ id }) => id);
   expect(offered()).not.toContain("k8s.manifest.target");
@@ -503,20 +503,14 @@ test("a new manifest has no object on the server to compare with, reload or keep
   const { workbench, edits, uri } = await setupEdit(editing(), "dev");
   const manifest = "twigo://dev/manifest/9";
   edits.copies.write(manifest, "dev", "kind: ConfigMap\n");
-  const lookup = (editor: string) =>
-    editLookup(edits, editor, workbench.keys.lookup(null));
-  const offered = (editor: string) =>
-    workbench
-      .actions("commandPalette", lookup(editor))
-      .flat()
-      .map(({ id }) => id);
+  const lookup = (editor: string) => editLookup(workbench.keys, edits, editor);
   for (const id of [
     "k8s.edit.compareServer",
     "k8s.edit.reload",
     "k8s.edit.keepMine",
   ]) {
-    expect(offered(manifest), id).not.toContain(id);
-    expect(offered(uri), id).toContain(id);
+    expect(await palette(workbench, lookup(manifest)), id).not.toContain(id);
+    expect(await palette(workbench, lookup(uri)), id).toContain(id);
     expect(
       await workbench.commands.execute(id, lookup(manifest), {
         uri: manifest,
@@ -567,27 +561,18 @@ test("an answer that comes after the person left the space stays with its editor
   });
 
   workbench.spaces.select("dev");
-  const keys = editLookup(edits, uri, workbench.keys.lookup(null));
+  const keys = editLookup(workbench.keys, edits, uri);
   expect(keys("edit.unshown")).toBe(true);
   expect(keys("edit.applicable")).toBe(false);
   const operation = vi.spyOn(workbench.operations, "run");
   await run("k8s.edit.confirm");
   expect(operation).not.toHaveBeenCalled();
-  expect(
-    workbench
-      .actions("commandPalette", keys)
-      .flat()
-      .map(({ id }) => id),
-  ).not.toContain("k8s.edit.confirm");
+  expect(await palette(workbench, keys)).not.toContain("k8s.edit.confirm");
   await run("k8s.edit.show");
   expect(open).toHaveBeenCalledWith(diff);
   expect(edits.previews.get(uri)).toMatchObject({ shown: true });
-  expect(
-    editLookup(edits, uri, workbench.keys.lookup(null))("edit.unshown"),
-  ).toBe(false);
-  expect(
-    editLookup(edits, uri, workbench.keys.lookup(null))("edit.applicable"),
-  ).toBe(true);
+  expect(editLookup(workbench.keys, edits, uri)("edit.unshown")).toBe(false);
+  expect(editLookup(workbench.keys, edits, uri)("edit.applicable")).toBe(true);
 });
 
 test("a plan done in another space than its editor's ends the copy and opens nothing", async () => {
@@ -625,7 +610,7 @@ test("a manifest applied to another context stays, and a toast says what was mad
   const execute = (id: string) =>
     workbench.commands.execute(
       id,
-      editLookup(edits, manifest, workbench.keys.lookup(null)),
+      editLookup(workbench.keys, edits, manifest),
       { uri: manifest },
     );
   await execute("k8s.edit.apply");
@@ -684,7 +669,7 @@ test("the toast of a manifest says it updated an object that existed, and names 
   const execute = (id: string) =>
     workbench.commands.execute(
       id,
-      editLookup(edits, manifest, workbench.keys.lookup(null)),
+      editLookup(workbench.keys, edits, manifest),
       { uri: manifest },
     );
   const said = () => toast.mock.calls[toast.mock.calls.length - 1]?.[0];
@@ -738,7 +723,7 @@ test("a manifest whose plan ended after the person left its space opens the obje
   const execute = (id: string) =>
     workbench.commands.execute(
       id,
-      editLookup(edits, manifest, workbench.keys.lookup(null)),
+      editLookup(workbench.keys, edits, manifest),
       { uri: manifest },
     );
   await execute("k8s.edit.apply");
@@ -778,7 +763,7 @@ test("a manifest applied to its own context opens the object it made and ends", 
   const execute = (id: string) =>
     workbench.commands.execute(
       id,
-      editLookup(edits, manifest, workbench.keys.lookup(null)),
+      editLookup(workbench.keys, edits, manifest),
       { uri: manifest },
     );
   await execute("k8s.edit.apply");
@@ -802,26 +787,22 @@ test("a diff tab acts on the edit it shows, ⌘S stays off it, and the palette's
   const lookup = workbench.keys.lookup(null);
   expect(lookup("edit.applicable")).toBe(true);
   expect(lookup("edit.dirty")).toBe(true);
-  const palette = workbench
-    .actions("commandPalette", lookup)
-    .flat()
-    .map(({ id }) => id);
-  expect(palette).toContain("k8s.edit.confirm");
+  expect(await palette(workbench, lookup)).toContain("k8s.edit.confirm");
 
   const operation = vi.spyOn(workbench.operations, "run");
   await workbench.commands.execute("k8s.edit.confirm", lookup);
   expect(operation).toHaveBeenCalledTimes(1);
   expect(edits.copies.get(uri)).toBeUndefined();
 
-  expect(workbench.keybindings.primary("k8s.edit.apply")?.whenSource).toContain(
-    "editor.type!=kube.diff",
-  );
+  expect(
+    JSON.stringify(workbench.keybindings.primary("k8s.edit.apply")?.when),
+  ).toContain('{"op":"!=","key":"editor.type","value":"diff"}');
 });
 
 test("a bar's action gives the focus back to the editor, while an answer and a plan that end come on their own and take it from the page only", async () => {
-  const { fake, edits, open, uri, run } = await setupEdit(editing());
+  const { fake, workbench, open, uri, run } = await setupEdit(editing());
   fake.reply("apply_preview", ANSWERS.stale);
-  const focus = vi.spyOn(edits.copies, "focus");
+  const focus = vi.spyOn(workbench.editors.focus, "request");
   await run("k8s.edit.apply");
   expect(open).toHaveBeenLastCalledWith(uri, { preserveFocus: true });
   expect(focus).not.toHaveBeenCalled();
@@ -834,7 +815,7 @@ test("a bar's action gives the focus back to the editor, while an answer and a p
   expect(focus).toHaveBeenCalledWith(uri);
 
   const answered = await setupEdit(editing());
-  const afterDiff = vi.spyOn(answered.edits.copies, "focus");
+  const afterDiff = vi.spyOn(answered.workbench.editors.focus, "request");
   await answered.run("k8s.edit.apply");
   await answered.run("k8s.edit.confirm");
   expect(answered.open).toHaveBeenLastCalledWith(answered.uri, {

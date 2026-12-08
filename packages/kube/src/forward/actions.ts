@@ -9,19 +9,16 @@ import {
   Trash2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import * as v from "valibot";
 import type { Forward } from "@twigo/protocol";
-import type { MenuId, Workbench } from "@twigo/workbench";
+import type { Lookup, MenuId, Workbench } from "@twigo/workbench";
 import { forwardUri } from "../uri";
 import { tellBind, tellFailure, unlessRefused, validPort } from "./busy";
 import type { Forwards } from "./service";
 import { addressOf, listensOn, targetWords, webUrl } from "./words";
 
-const ARGUMENT = v.object({ id: v.number() });
-
 /** The Port forwards view: the container in the side bar, and its one view. */
 export const FORWARDS_CONTAINER = "kube.forwards";
-export const FORWARDS_VIEW = "kube.forwards.list";
+export const FORWARDS_VIEW = "forwards";
 
 /** Shows the side bar's Port forwards container in the space. */
 export function showForwards(workbench: Workbench): void {
@@ -37,8 +34,10 @@ export function showForwards(workbench: Workbench): void {
 
 /**
  * What a person does to a forward, as commands the tab's title and the
- * list's rows place (ARCHITECTURE 4.3, 4.6). Each acts on the forward its
- * caller names by id.
+ * list's rows place (ARCHITECTURE 4.3, 4.6). Each acts on the forward of the
+ * row or tab it is run from, which the keys `forward.*` name, and is enabled
+ * only where those keys say one is in hand, so the palette offers it only
+ * there.
  */
 export function registerForwardActions(
   workbench: Workbench,
@@ -47,13 +46,10 @@ export function registerForwardActions(
   const { backend, commands, editors, menus, quickAccess } = workbench;
   const told = tellFailure(workbench, forwards);
 
-  /** The forward its caller names, else the one selected in the Port forwards list, whose keys name no one. */
-  const forwardOf = (args: unknown): Forward | undefined => {
-    const parsed = v.safeParse(ARGUMENT, args);
-    if (parsed.success) return forwards.get(parsed.output.id);
-    const space = workbench.spaces.active?.id;
-    const id = space === undefined ? undefined : forwards.selected(space);
-    return id === undefined ? undefined : forwards.get(id);
+  /** The forward of the row or tab a command is run from. */
+  const forwardOf = (lookup: Lookup): Forward | undefined => {
+    const id = lookup("forward.id");
+    return typeof id === "number" ? forwards.get(id) : undefined;
   };
 
   const resume = async (forward: Forward, local: number | null) => {
@@ -82,6 +78,8 @@ export function registerForwardActions(
     icon: LucideIcon;
     /** What the forward must be, as when-expressions of `forwardKeys` say. */
     when: string;
+    /** Whether only the Port forwards view offers it, since a forward's tab is the forward it would open. */
+    inView?: true;
     /** The menus that place it, each with the group it stands in. */
     menus: readonly (readonly [MenuId, string])[];
     run: (forward: Forward) => void | Promise<void>;
@@ -90,7 +88,8 @@ export function registerForwardActions(
       id: "k8s.forward.openTab",
       title: "Open",
       icon: PanelRight,
-      when: "forward",
+      when: "forward.selected",
+      inView: true,
       menus: [["view/item", "1_open"]],
       run: ({ id, target }) => {
         editors.open(forwardUri({ space: target.space, id }));
@@ -114,7 +113,7 @@ export function registerForwardActions(
       id: "k8s.forward.copyAddress",
       title: "Copy Address",
       icon: Copy,
-      when: "forward",
+      when: "forward.selected",
       menus: [
         ["editor/title", "navigation"],
         ["view/item", "2_use"],
@@ -171,7 +170,7 @@ export function registerForwardActions(
       id: "k8s.forward.remove",
       title: "Remove",
       icon: Trash2,
-      when: "forward",
+      when: "forward.selected",
       menus: [
         ["editor/title", "navigation"],
         ["view/item", "9_remove"],
@@ -183,35 +182,36 @@ export function registerForwardActions(
     },
   ];
 
-  actions.forEach(({ id, title, icon, when, menus: placed, run }, order) => {
-    commands.register({
-      id,
-      title,
-      category: "Port Forward",
-      icon,
-      enablement: when,
-      run: async (args) => {
-        const forward = forwardOf(args);
-        if (forward) await run(forward);
-      },
-    });
-    // It acts on the forward its caller names, so the palette has nothing to give it.
-    menus.append("commandPalette", { command: id, when: "false" });
-    for (const [menu, group] of placed) {
-      // An item that needs only a forward shows disabled while none is
-      // selected, so the first right click on a row has a menu to open, as
-      // the resource lists' has.
-      const shown = menu === "view/item" && when === "forward" ? {} : { when };
-      menus.append(menu, { command: id, group, order, ...shown });
-    }
-  });
+  actions.forEach(
+    ({ id, title, icon, when, inView, menus: placed, run }, order) => {
+      commands.register({
+        id,
+        title,
+        category: "Port Forward",
+        icon,
+        enablement: inView ? `${when} && forwardsFocus` : when,
+        run: async (_args, lookup) => {
+          const forward = forwardOf(lookup);
+          if (forward) await run(forward);
+        },
+      });
+      for (const [menu, group] of placed) {
+        // An item that needs only a forward shows disabled while none is
+        // selected, so the first right click on a row has a menu to open, as
+        // the resource lists' has.
+        const shown =
+          menu === "view/item" && when === "forward.selected" ? {} : { when };
+        menus.append(menu, { command: id, group, order, ...shown });
+      }
+    },
+  );
 
   commands.register({
     id: "k8s.forward.stopAll",
     title: "Stop All Port Forwards",
     category: "Port Forward",
     icon: Square,
-    enablement: "forwards.running > 0",
+    enablement: "forwards.runningCount > 0",
     run: async (_args, lookup) => {
       const space = workbench.spaces.active?.id;
       const running = space === undefined ? [] : forwards.running(space);

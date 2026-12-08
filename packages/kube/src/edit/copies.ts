@@ -1,7 +1,12 @@
 import * as v from "valibot";
-import type { editor } from "monaco-editor/editor";
 import type { OpenedEdit } from "@twigo/protocol";
-import { Changes, spaceKeys, type StateStore } from "@twigo/workbench";
+import {
+  Backups,
+  Changes,
+  spaceKeys,
+  type EditorBuffers,
+  type StateStore,
+} from "@twigo/workbench";
 import {
   comparable,
   parseManifest,
@@ -37,16 +42,6 @@ export interface WorkingCopy {
   readonly text: string;
 }
 
-/**
- * What Monaco keeps of an editor while the editor is not shown: its model,
- * whose undo stack lives there, and the cursor and scroll of its view.
- */
-export interface EditorBuffer {
-  readonly model: editor.ITextModel;
-  view: editor.ICodeEditorViewState | null;
-  focus?: () => void;
-}
-
 export interface Opened {
   readonly space: string;
   readonly base: string;
@@ -66,8 +61,6 @@ const EDITS = spaceKeys<v.InferOutput<typeof COPY> | undefined>("edits/", {
   schema: COPY,
   fallback: undefined,
 });
-
-const PERSIST_AFTER_MS = 300;
 
 function differs(
   live: string,
@@ -110,19 +103,14 @@ export function mayHoldSecret(uri: string, text: string): boolean {
  * editor keeps them. An agent's draft is the exception ({@link propose}): its
  * copy is made as the draft opens, stays whatever its text says, lives in
  * memory alone, since the core's draft does not outlive the app, and goes once
- * the draft has ended and no editor shows it.
- *
- * It also keeps each shown editor's Monaco buffer, so that cursor, scroll and
- * undo outlive the view that shows them, as on a switch between an object's
- * Overview and YAML. A buffer goes when its editor closes, and a copy that
- * ends while the editor is open sets its text to the object's, which clears
- * the undo stack.
+ * the draft has ended and no editor shows it. A copy that ends while its
+ * editor is open sets the text to the object's, which clears the undo stack
+ * of the editor's buffer.
  */
 export class WorkingCopies {
   readonly changes = new Changes();
   readonly #copies = new Map<string, WorkingCopy>();
-  readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
-  readonly #buffers = new Map<string, EditorBuffer>();
+  readonly #backups: Backups<v.InferOutput<typeof COPY>, "space">;
   readonly #held = new Map<
     string,
     {
@@ -131,7 +119,6 @@ export class WorkingCopies {
       readonly result: string | undefined;
     }
   >();
-  readonly #focusing = new Set<string>();
   readonly #loaded = new Set<string>();
   readonly #manifests = new Map<string, number>();
   readonly #seen = new Map<
@@ -140,15 +127,17 @@ export class WorkingCopies {
   >();
 
   constructor(
-    private readonly state: StateStore,
+    state: StateStore,
     private readonly editors: {
       setDirty(uri: string, dirty: boolean): void;
     },
+    private readonly buffers: Pick<EditorBuffers, "model">,
     spaces: {
       readonly list: readonly { readonly id: string }[];
       readonly changes: Changes;
     },
   ) {
+    this.#backups = new Backups(state, EDITS);
     const load = () => {
       for (const { id } of spaces.list) this.#load(id);
     };
@@ -160,37 +149,9 @@ export class WorkingCopies {
     return this.#copies.get(uri);
   }
 
-  /** The editor's buffer, `make`d the first time it is shown. */
-  buffer(uri: string, make: () => EditorBuffer): EditorBuffer {
-    let buffer = this.#buffers.get(uri);
-    if (!buffer) {
-      buffer = make();
-      this.#buffers.set(uri, buffer);
-    }
-    return buffer;
-  }
-
-  /**
-   * Gives the editor the keyboard focus, as a bar or a diff that had it goes:
-   * now if the editor has a view, else when it has.
-   */
-  focus(uri: string): void {
-    const focus = this.#buffers.get(uri)?.focus;
-    if (focus) focus();
-    else this.#focusing.add(uri);
-  }
-
-  /** Whether the editor was asked for focus while it had no view, which its new view takes. */
-  takeFocus(uri: string): boolean {
-    return this.#focusing.delete(uri);
-  }
-
-  /** The editor closed: its buffer goes, and its copy, if it has one, stays as text. */
+  /** The editor closed: the text an apply held goes, and its copy, if it has one, stays as text. */
   closed(uri: string): void {
-    this.#buffers.get(uri)?.model.dispose();
-    this.#buffers.delete(uri);
     this.#held.delete(uri);
-    this.#focusing.delete(uri);
   }
 
   edit(uri: string, text: string, opened: Opened): void {
@@ -263,7 +224,7 @@ export class WorkingCopies {
   splice(uri: string, edit: TextEdit): void {
     const copy = this.#copies.get(uri);
     if (!copy) return;
-    const { model } = this.#buffers.get(uri) ?? {};
+    const model = this.buffers.model(uri);
     // A model that normalized the text's line breaks counts its offsets differently.
     if (model?.getValue() === copy.text) {
       const from = model.getPositionAt(edit.from);
@@ -407,17 +368,9 @@ export class WorkingCopies {
     this.changes.emit();
   }
 
-  /** A pause after the last change of a copy, as typing makes one per key. */
   #persist(space: string, uri: string): void {
     if (parseDraftUri(uri)) return;
-    clearTimeout(this.#timers.get(uri));
-    this.#timers.set(
-      uri,
-      setTimeout(() => {
-        this.#timers.delete(uri);
-        this.#store(space, uri);
-      }, PERSIST_AFTER_MS),
-    );
+    this.#backups.changed(space, uri, () => this.#backup(uri));
   }
 
   /**
@@ -429,10 +382,7 @@ export class WorkingCopies {
   #load(space: string): void {
     if (this.#loaded.has(space)) return;
     this.#loaded.add(space);
-    const stored = this.state.suffixes(space, EDITS).flatMap((uri) => {
-      const copy = this.state.get(space, EDITS.of(uri));
-      return copy ? [[uri, copy] as const] : [];
-    });
+    const stored = this.#backups.stored(space);
     for (const [uri, { base, lock, locked, target, text }] of stored) {
       if (this.#copies.has(uri)) continue;
       this.#copies.set(uri, { space, base, lock, locked, target, text });
@@ -448,20 +398,17 @@ export class WorkingCopies {
     if (stored.length > 0) this.changes.emit();
   }
 
-  #store(space: string, uri: string): void {
+  /** What a copy's backup holds; none for a copy that ended or may hold a Secret. */
+  #backup(uri: string): v.InferOutput<typeof COPY> | undefined {
     const copy = this.#copies.get(uri);
-    const key = EDITS.of(uri);
-    if (!copy || mayHoldSecret(uri, copy.text)) {
-      this.state.remove(space, key);
-      return;
-    }
+    if (!copy || mayHoldSecret(uri, copy.text)) return undefined;
     const { base, lock, locked, target, text } = copy;
-    this.state.set(space, key, {
+    return {
       ...(base !== undefined && { base }),
       ...(lock !== undefined && { lock }),
       ...(locked !== undefined && { locked }),
       ...(target !== undefined && { target }),
       text,
-    });
+    };
   }
 }

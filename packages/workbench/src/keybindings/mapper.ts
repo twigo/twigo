@@ -1,5 +1,5 @@
 import type { KeyboardLayout } from "@twigo/protocol";
-import { NAMED_KEYS, type Chord, type Platform } from "./chord";
+import { NAMED_KEYS, PHYSICAL_KEYS, type Chord, type Platform } from "./chord";
 
 /** A physical key press: what `KeyboardEvent` reports and dispatch matches on. */
 export interface Press {
@@ -47,6 +47,7 @@ const US: readonly (readonly [string, string, string])[] = [
 
 const TEXT_CODES = new Set([
   ...US.map(([code]) => code),
+  ...[...PHYSICAL_KEYS.values()].filter((code) => code.startsWith("Numpad")),
   "Space",
   "IntlBackslash",
   "IntlRo",
@@ -95,6 +96,8 @@ const MAC_SYMBOLS: Readonly<Record<string, string>> = {
   End: "↘",
 };
 
+const ACCELERATOR_CODES: ReadonlySet<string> = new Set(NAMED_KEYS.values());
+
 const WORDS: Readonly<Record<string, string>> = {
   Escape: "Esc",
   ArrowUp: "Up",
@@ -116,6 +119,8 @@ const WORDS: Readonly<Record<string, string>> = {
 export class KeyboardMapper {
   readonly #byChar = new Map<string, { code: string; shift: boolean }>();
   readonly #labels = new Map<string, string>();
+  readonly #plain = new Map<string, string>();
+  readonly #command = new Map<string, string>();
 
   constructor(
     layout: KeyboardLayout,
@@ -131,7 +136,11 @@ export class KeyboardMapper {
       if (mapping.withShift && !typed.has(mapping.withShift)) {
         typed.set(mapping.withShift, { code, shift: true });
       }
-      if (mapping.value) typed.set(mapping.value, { code, shift: false });
+      if (mapping.value) {
+        typed.set(mapping.value, { code, shift: false });
+        this.#plain.set(code, mapping.value);
+      }
+      if (mapping.withCommand) this.#command.set(code, mapping.withCommand);
       if (isAscii(mapping.value) && !code.startsWith("Digit")) {
         this.#labels.set(code, mapping.value.toUpperCase());
       }
@@ -144,10 +153,11 @@ export class KeyboardMapper {
 
   /** Undefined where no key of the layout types the chord's character. */
   press(chord: Chord): Press | undefined {
-    const { ctrl, alt, meta } = chord;
-    const named = NAMED_KEYS[chord.key];
-    if (named) return { code: named, ctrl, shift: chord.shift, alt, meta };
-    const position = this.#byChar.get(chord.key);
+    const { ctrl, alt, meta, key } = chord;
+    if ("code" in key) {
+      return { code: key.code, ctrl, shift: chord.shift, alt, meta };
+    }
+    const position = this.#byChar.get(key.character);
     if (!position) return undefined;
     return {
       code: position.code,
@@ -209,6 +219,57 @@ export class KeyboardMapper {
     ]
       .filter(Boolean)
       .join("+");
+  }
+
+  /**
+   * The chord as an accelerator of macOS's native menu, the only platform that
+   * builds one, for Tauri 2.13 (its grammar is muda 0.22.2's `Accelerator`:
+   * modifiers, then the name of a physical key, which muda turns into the
+   * character that key types on a US keyboard, as the item's key equivalent).
+   * So the chord gets one only where the key its press lands on types that US
+   * character, in the layer the press is read in: with ⌘ held, the ⌘ layer.
+   * The menu never names a key the binding does not fire on. None where muda
+   * has no name for the key, since a name that muda's `code_key_equivalent`
+   * has no key equivalent for fails the whole menu.
+   */
+  accelerator(chord: Chord): string | undefined {
+    const press = this.press(chord);
+    if (!press) return undefined;
+    const { key } = chord;
+    let name: string | undefined;
+    if ("code" in key) {
+      name = this.#acceleratorName(press);
+    } else {
+      const row = US.find(
+        ([, plain, shifted]) =>
+          key.character === plain || key.character === shifted,
+      );
+      if (row && this.#types(press, row[1])) name = row[1].toUpperCase();
+    }
+    if (name === undefined) return undefined;
+    return [
+      press.ctrl && "Ctrl",
+      press.alt && "Alt",
+      press.shift && "Shift",
+      press.meta && "Cmd",
+      name,
+    ]
+      .filter(Boolean)
+      .join("+");
+  }
+
+  #acceleratorName(press: Press): string | undefined {
+    const { code } = press;
+    if (ACCELERATOR_CODES.has(code)) return code;
+    const row = US.find(([us]) => us === code);
+    return row && this.#types(press, row[1]) ? code : undefined;
+  }
+
+  /** Whether the key types `character`, unshifted, in the layer the press is read in. */
+  #types(press: Press, character: string): boolean {
+    const layer = press.meta ? this.#command : this.#plain;
+    const us = US.find(([code]) => code === press.code);
+    return (layer.get(press.code) ?? us?.[1]) === character;
   }
 
   #namedLabel(code: string): string {

@@ -56,6 +56,12 @@ pub enum ProxyWhy {
     Mode,
     /// The admin's policy file says so for its context.
     PolicyFile,
+    /// The person's `terminal.usePolicyProxy` turns it on for its context.
+    Setting,
+    /// The person's `terminal.usePolicyProxy` for its context could not be
+    /// read when it started: `settings.json`, the key's value, or a
+    /// `[context:…]` section that may set it.
+    SettingsUnreadable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]

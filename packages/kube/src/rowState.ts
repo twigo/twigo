@@ -57,6 +57,10 @@ const STATES: readonly {
   },
 ];
 
+export const ROW_STATE_KEYS: readonly string[] = [
+  ...new Set(STATES.map(({ key }) => key)),
+];
+
 /** The keys of an object's state, for its resource's kind, from its cells; false for all while it has none. */
 export function rowState(
   resource: Resource,

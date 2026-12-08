@@ -48,11 +48,10 @@ export function registerAgents(workbench: Workbench): void {
   const { commands, menus, editors, agents, agentOpens, quickAccess, views } =
     workbench;
   editors.register({
-    id: "workbench.agents",
     kind: "agents",
     title: () => "Agents",
     icon: ({ className }) => <Bot className={className} />,
-    component: () => <AgentsPage />,
+    component: ({ uri }) => <AgentsPage uri={uri} />,
   });
   commands.register({
     id: OPEN_AGENTS,
@@ -75,6 +74,7 @@ export function registerAgents(workbench: Workbench): void {
   });
   commands.register({
     id: GRANT_AGENT,
+    internal: true,
     title: "Grant…",
     category: "Agents",
     icon: ShieldCheck,
@@ -89,6 +89,7 @@ export function registerAgents(workbench: Workbench): void {
   });
   commands.register({
     id: WITHDRAW_AGENT_GRANT,
+    internal: true,
     title: "Withdraw",
     category: "Agents",
     icon: ShieldOff,
@@ -100,6 +101,7 @@ export function registerAgents(workbench: Workbench): void {
   });
   commands.register({
     id: FORGET_AGENT,
+    internal: true,
     title: "Forget",
     category: "Agents",
     icon: Trash2,
@@ -110,6 +112,7 @@ export function registerAgents(workbench: Workbench): void {
   });
   commands.register({
     id: DISMISS_AGENT_ASK,
+    internal: true,
     title: "Not now",
     category: "Agents",
     run: async (args) => {
@@ -120,6 +123,7 @@ export function registerAgents(workbench: Workbench): void {
   });
   commands.register({
     id: OPEN_AGENT_DRAFT,
+    internal: true,
     title: "Open",
     category: "Agents",
     run: async (args) => {
@@ -133,22 +137,13 @@ export function registerAgents(workbench: Workbench): void {
   });
   commands.register({
     id: DISMISS_AGENT_DRAFT,
+    internal: true,
     title: "Dismiss",
     category: "Agents",
     run: async (args) => {
       await agents.dismissDraft(draftOf(args));
     },
   });
-  for (const command of [
-    GRANT_AGENT,
-    WITHDRAW_AGENT_GRANT,
-    FORGET_AGENT,
-    DISMISS_AGENT_ASK,
-    OPEN_AGENT_DRAFT,
-    DISMISS_AGENT_DRAFT,
-  ]) {
-    menus.append("commandPalette", { command, when: "false" });
-  }
   menus.append("agents/page", { command: CONNECT_AGENT, group: "navigation" });
   menus.append("agents/client", { command: GRANT_AGENT, group: "1_grant" });
   menus.append("agents/client", { command: FORGET_AGENT, group: "2_forget" });
