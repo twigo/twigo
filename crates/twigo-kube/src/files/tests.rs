@@ -292,6 +292,32 @@ fn a_way_ends_past_its_links_relative_ones_with_dot_dot_among_them_and_names_the
 
 #[cfg(unix)]
 #[test]
+fn a_link_in_the_root_directory_is_followed_and_taken_to_stay_as_it_is() {
+    let mut entries: Vec<_> = fs::read_dir("/")
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    let link = entries
+        .into_iter()
+        .find(|entry| entry.is_symlink() && entry.is_dir())
+        .expect(
+            "a link to a directory in the root directory, as macOS's /etc or a merged /usr's /bin",
+        );
+    let missing = format!("twigo-no-such-{}", std::process::id());
+    let end = link.canonicalize().unwrap();
+    assert_eq!(
+        way(&link.join(&missing).join("settings.json")),
+        Way {
+            end: Some((end.clone(), end.join(&missing))),
+            links: Vec::new(),
+        },
+        "{link:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn the_root_directory_is_never_watched() {
     let dir = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink("/", dir.path().join("to-root")).unwrap();

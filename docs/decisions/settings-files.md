@@ -61,7 +61,7 @@ One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which s
 - A key renamed in Rust fails the test that pins the keys, and a renamed key after the first release needs a deprecation that still reads the old name.
 - A section with a glob that does not parse sets nothing, and closes the proxy everywhere if it would have turned it on.
 - A change of the settings changes no running terminal; a space's forwards read `forwards.onStart` once, at a start.
-- A link on the way to a file is walked again every 2 s, not watched, so a link pointed elsewhere takes up to 2 s to follow: on macOS watching the link's directory would bring every file event below it into the watch, the whole home directory for a linked `~/.kube`, and the walk costs a few `lstat` calls per link (ARCHITECTURE 5.5).
+- A link on the way to a file, other than the system's own in the root directory, is walked again every 2 s, not watched, so a link pointed elsewhere takes up to 2 s to follow, unless its own entry lies in a directory the watch watches, which follows it at that change: on macOS watching the link's directory would bring every file event below it into the watch, the whole home directory for a linked `~/.kube`, and a walk costs an `lstat` per component of every way, again from the root after each link, and a `canonicalize` per way and per link (ARCHITECTURE 5.5).
 
 ## Where it is implemented
 

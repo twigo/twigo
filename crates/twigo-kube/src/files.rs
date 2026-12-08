@@ -380,7 +380,10 @@ struct Way {
     /// closest directory that exists and the first entry that does not; none
     /// for a loop of links.
     end: Option<(PathBuf, PathBuf)>,
-    /// The entries of the symbolic links on it, canonical as its end.
+    /// The entries of the symbolic links on it, canonical as its end, but
+    /// for those in the root directory, the system's own, as macOS's `/var`
+    /// or Fedora Atomic's `/home`, which it follows and takes to stay as
+    /// they are.
     links: Vec<PathBuf>,
 }
 
@@ -401,7 +404,9 @@ fn way(file: &Path) -> Way {
             Some(Step::Link { dir, name, to }) => {
                 let dir = canonical(dir);
                 let entry = dir.join(name);
-                way.links.push(entry.clone());
+                if dir.parent().is_some() {
+                    way.links.push(entry.clone());
+                }
                 let Some(to) = to else {
                     way.end = Some((dir, entry));
                     break;
