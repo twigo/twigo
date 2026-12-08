@@ -78,6 +78,16 @@ test("a rule of the file binds at the user's weight, with its args, and a remova
   expect(keybindings.primary("test.run")?.weight).toBe("core");
 });
 
+test("a read publishes once, whether the file can be read or not", async () => {
+  const { workbench, send } = await setup();
+  const published = vi.fn();
+  workbench.userKeybindings.changes.subscribe(published);
+  send(file("v1", [rule("test.run", "mod+k")]));
+  expect(published).toHaveBeenCalledTimes(1);
+  send(file("v2", [], UNREADABLE));
+  expect(published).toHaveBeenCalledTimes(2);
+});
+
 test("a removal that names a key drops that binding of the command and no other", async () => {
   const { workbench, send } = await setup();
   const { keybindings } = workbench;

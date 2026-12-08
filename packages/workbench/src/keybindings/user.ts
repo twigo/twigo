@@ -36,7 +36,6 @@ const PROBLEMS = "keybindings.json";
 export class UserKeybindings {
   readonly changes = new Changes();
   readonly #source: KeybindingSource;
-  #rules: readonly UserRule[] = [];
   #file: KeybindingsFile | undefined;
 
   constructor(
@@ -69,11 +68,9 @@ export class UserKeybindings {
 
   #take(file: KeybindingsFile): void {
     this.#file = file;
-    if (!unreadable(file)) {
-      this.#rules = file.rules;
-      this.keybindings.replace(this.#source, file.rules.map(written));
-    }
-    this.#publish();
+    // `replace` publishes through `problemsChanged`.
+    if (unreadable(file)) this.#publish();
+    else this.keybindings.replace(this.#source, file.rules.map(written));
   }
 
   #located(file: KeybindingsFile): readonly LocatedProblem[] {
@@ -85,7 +82,7 @@ export class UserKeybindings {
         .problems(this.#source)
         .flatMap(({ place, code, message }) => {
           const rule =
-            typeof place === "number" ? this.#rules[place] : undefined;
+            typeof place === "number" ? file.rules[place] : undefined;
           return rule ? [{ span: spanOf(rule, code), code, message }] : [];
         }),
     ];
