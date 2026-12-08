@@ -35,7 +35,7 @@ function actionsOf(workbench: Workbench, menu: MenuId, file: UserFile) {
 async function setup() {
   const fake = createFake();
   fake.reply("user_file_watch", (file) =>
-    userFileText(file, `{"${file}": 1}`, `v-${file}`),
+    userFileText(`{"${file}": 1}`, `v-${file}`),
   );
   const workbench = await testWorkbench(fake);
   const open = vi
@@ -137,9 +137,7 @@ test("the toolbar offers Save and Discard Changes for unsaved text and the bar o
   ).toEqual([true, true]);
   userFiles.edit("keybindings", "again");
   act(() => {
-    fake
-      .streams("user_file_watch")[1]
-      ?.push(userFileText("keybindings", "[]", "v-new"));
+    fake.streams("user_file_watch")[1]?.push(userFileText("[]", "v-new"));
   });
   expect(labels("userFile/changed", "keybindings")).toEqual([
     "Reload",

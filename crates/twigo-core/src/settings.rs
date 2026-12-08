@@ -406,16 +406,12 @@ fn version(bytes: &[u8]) -> FileVersion {
     FileVersion(twigo_ipc::hex::encode(digest(&SHA256, bytes).as_ref()))
 }
 
-fn text_of(file: UserFile, content: &Option<Content>) -> UserFileText {
+fn text_of(content: &Option<Content>) -> UserFileText {
     let (text, version) = match content {
         Some(Content { text, version }) => (Some(text.clone()), Some(version.clone())),
         None => (None, None),
     };
-    UserFileText {
-        file,
-        text,
-        version,
-    }
+    UserFileText { text, version }
 }
 
 /// Puts `next` in `held`, and says whether it changed it.
@@ -439,10 +435,10 @@ impl Core {
     ) -> UserFileText {
         let turn = window.id().turn();
         let mut texts = self.user_files.text(file).subscribe();
-        let current = text_of(file, &texts.borrow_and_update());
+        let current = text_of(&texts.borrow_and_update());
         let follower = async move {
             while texts.changed().await.is_ok() {
-                if !send(text_of(file, &texts.borrow_and_update())) {
+                if !send(text_of(&texts.borrow_and_update())) {
                     return;
                 }
             }

@@ -6,7 +6,6 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { UserFile } from "@twigo/protocol";
 import {
   context,
   createFake,
@@ -111,8 +110,8 @@ async function opening(
   return uri;
 }
 
-function fileOnDisk(fake: FakeBackend, file: UserFile): void {
-  fake.reply("user_file_watch", userFileText(file, "[]"));
+function fileOnDisk(fake: FakeBackend): void {
+  fake.reply("user_file_watch", userFileText("[]"));
 }
 
 const FIXTURES: Readonly<Record<string, Fixture>> = {
@@ -361,9 +360,7 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
     },
   },
   settings: {
-    script: (fake) => {
-      fileOnDisk(fake, "settings");
-    },
+    script: fileOnDisk,
     open: (workbench) => opening(workbench, "twigo:///settings"),
     focused: () => ({ "userFile.name": "settings" }),
     press: {
@@ -372,9 +369,7 @@ const FIXTURES: Readonly<Record<string, Fixture>> = {
     },
   },
   keybindings: {
-    script: (fake) => {
-      fileOnDisk(fake, "keybindings");
-    },
+    script: fileOnDisk,
     open: (workbench) => opening(workbench, "twigo:///keybindings"),
     focused: () => ({ "userFile.name": "keybindings" }),
     press: {

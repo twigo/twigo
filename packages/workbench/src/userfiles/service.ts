@@ -15,12 +15,6 @@ import { newest, Watch } from "../watch";
 
 export const USER_FILES: readonly UserFile[] = ["settings", "keybindings"];
 
-/** What a file holds on disk: no text and no version while it does not exist. */
-interface Disk {
-  readonly text: string | null;
-  readonly version: FileVersion | null;
-}
-
 const COPY = v.object({ base: v.nullable(v.string()), text: v.string() });
 
 /** The person's unsaved text, with the version of the file it was edited from. */
@@ -34,7 +28,7 @@ const EDITS = appKeys<Copy | undefined>("edits/", {
 });
 
 interface Held {
-  disk: Disk | undefined;
+  disk: UserFileText | undefined;
   copy: Copy | undefined;
   following: boolean;
 }
@@ -255,7 +249,7 @@ export class UserFiles {
     this.#changed(file);
   }
 
-  #take(file: UserFile, disk: Disk): void {
+  #take(file: UserFile, disk: UserFileText): void {
     const held = this.#of(file);
     const { copy } = held;
     const saving = this.#saving.get(file);

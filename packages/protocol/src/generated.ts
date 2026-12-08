@@ -2748,7 +2748,7 @@ export type UserFileSaved = { version: FileVersion, };
  * A user file's text as it is on disk, without a leading byte order mark,
  * as the editor's model holds it, sent again whenever its bytes change.
  */
-export type UserFileText = { file: UserFile, 
+export type UserFileText = { 
 /**
  * None while the file does not exist.
  */

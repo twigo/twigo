@@ -51,7 +51,6 @@ pub struct FileProblem {
 /// as the editor's model holds it, sent again whenever its bytes change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct UserFileText {
-    pub file: UserFile,
     /// None while the file does not exist.
     pub text: Option<String>,
     /// None while the file does not exist.

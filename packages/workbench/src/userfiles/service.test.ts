@@ -34,7 +34,7 @@ async function setup(
   );
   const read = (text: string | null, version: string | null) =>
     act(() => {
-      fake.stream("user_file_watch").push({ file: "settings", text, version });
+      fake.stream("user_file_watch").push({ text, version });
     });
   return { fake, state, files, dirty, read };
 }
@@ -44,7 +44,7 @@ function watching(
   version: string,
   fake: FakeBackend = createFake(),
 ) {
-  fake.reply("user_file_watch", userFileText("settings", text, version));
+  fake.reply("user_file_watch", userFileText(text, version));
   return fake;
 }
 
@@ -73,7 +73,7 @@ test("a file is not loaded before its watch answers, and followed once however o
   const fake = createFake();
   const { files } = await setup(fake);
   expect(files.loaded("settings")).toBe(false);
-  fake.reply("user_file_watch", userFileText("settings", null));
+  fake.reply("user_file_watch", userFileText(null));
   await act(() => files.follow("settings"));
   await act(() => files.follow("settings"));
   expect(fake.requests("user_file_watch")).toEqual(["settings"]);
@@ -619,7 +619,7 @@ test("a watch that fails is reported to the caller, and the next follow asks aga
   await expect(files.follow("settings")).rejects.toMatchObject({
     code: "internal.request",
   });
-  fake.reply("user_file_watch", userFileText("settings", null));
+  fake.reply("user_file_watch", userFileText(null));
   await act(() => files.follow("settings"));
   expect(fake.requests("user_file_watch")).toEqual(["settings", "settings"]);
 });

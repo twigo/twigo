@@ -89,13 +89,9 @@ afterEach(() => {
 const last = <T,>(items: readonly T[]): T | undefined =>
   items[items.length - 1];
 
-function scripted(
-  file: UserFile,
-  text: string | null,
-  version = "v1",
-): FakeBackend {
+function scripted(text: string | null, version = "v1"): FakeBackend {
   const backend = createFake();
-  backend.reply("user_file_watch", userFileText(file, text, version));
+  backend.reply("user_file_watch", userFileText(text, version));
   return backend;
 }
 
@@ -123,7 +119,7 @@ const type = (model: StandInModel, text: string) => {
 };
 
 test("the editor shows the file's text in a model of its own, checked against Rust's schema for the settings and for the keybindings one built from the commands, again as they change", async () => {
-  const { model } = await shown("settings", scripted("settings", '{"a": 1}'));
+  const { model } = await shown("settings", scripted('{"a": 1}'));
   expect(model.value).toBe('{"a": 1}');
   expect(model.uri).toBe("/settings.json");
   expect(fake.schemas).toEqual([
@@ -137,7 +133,7 @@ test("the editor shows the file's text in a model of its own, checked against Ru
   expect(fake.schemas).toHaveLength(1);
   fake.schemas.length = 0;
 
-  const rules = scripted("keybindings", "[]");
+  const rules = scripted("[]");
   const { workbench } = await shown("keybindings", rules);
   expect(fake.schemas).toHaveLength(1);
   expect(last(fake.schemas)?.schema).toEqual(
@@ -199,7 +195,7 @@ test("a view that its tab hides and shows again, or that mounts anew, sends no s
 });
 
 test("typing makes the toolbar offer Save, which sends the text with the version it was edited from", async () => {
-  const backend = scripted("settings", '{"a": 1}');
+  const backend = scripted('{"a": 1}');
   backend.reply("user_file_save", { version: "v2" });
   const { workbench, model } = await shown("settings", backend);
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
@@ -219,13 +215,11 @@ test("typing makes the toolbar offer Save, which sends the text with the version
 });
 
 test("a change on disk while the text is clean replaces the text, and one under unsaved text says so with Reload and Keep mine", async () => {
-  const backend = scripted("settings", '{"a": 1}');
+  const backend = scripted('{"a": 1}');
   const { model } = await shown("settings", backend);
   const push = (text: string, version: string) => {
     act(() => {
-      backend
-        .stream("user_file_watch")
-        .push(userFileText("settings", text, version));
+      backend.stream("user_file_watch").push(userFileText(text, version));
     });
   };
   push('{"a": 2}', "v2");
@@ -244,29 +238,25 @@ test("a change on disk while the text is clean replaces the text, and one under 
 });
 
 test("a text that changes on disk goes into the model with the cursor and scroll where they were", async () => {
-  const backend = scripted("settings", '{"a": 1}');
+  const backend = scripted('{"a": 1}');
   const { model } = await shown("settings", backend);
   const view = stand.views[0];
   if (!view) throw new Error("no view");
   view.cursor = 7;
   act(() => {
-    backend
-      .stream("user_file_watch")
-      .push(userFileText("settings", '{"a": 2}', "v2"));
+    backend.stream("user_file_watch").push(userFileText('{"a": 2}', "v2"));
   });
   expect(model.value).toBe('{"a": 2}');
   expect(view.cursor).toBe(7);
 });
 
 test("Keep mine keeps the text and takes the file's version as the base of the next save", async () => {
-  const backend = scripted("settings", '{"a": 1}');
+  const backend = scripted('{"a": 1}');
   backend.reply("user_file_save", { version: "v4" });
   const { model } = await shown("settings", backend);
   type(model, '{"a": 5}');
   act(() => {
-    backend
-      .stream("user_file_watch")
-      .push(userFileText("settings", '{"a": 3}', "v3"));
+    backend.stream("user_file_watch").push(userFileText('{"a": 3}', "v3"));
   });
   act(() => {
     screen.getByRole("button", { name: "Keep mine" }).click();
@@ -288,7 +278,7 @@ test.each([
 ])(
   "%s is not offered while a save is on its way, by its button or from the tab, so the saved text and the version the watch brought meanwhile stand when the answer comes",
   async (command, label) => {
-    const backend = scripted("settings", '{"a": 1}');
+    const backend = scripted('{"a": 1}');
     const held = backend.hold("user_file_save");
     const { workbench, model } = await shown("settings", backend);
     type(model, '{"a": 5}');
@@ -298,7 +288,7 @@ test.each([
     act(() => {
       backend
         .stream("user_file_watch")
-        .push(userFileText("settings", '{"outside": 1}', "v2"));
+        .push(userFileText('{"outside": 1}', "v2"));
     });
     expect(screen.getByText("Changed on disk")).toBeDefined();
 
@@ -329,7 +319,7 @@ test.each([
 );
 
 test("the file's keys hold in its tab alone: a person's rule on its commands acts there and nowhere else, and so does Save on mod+s", async () => {
-  const backend = scripted("settings", '{"a": 1}');
+  const backend = scripted('{"a": 1}');
   backend.reply("user_file_save", { version: "v2" });
   backend.reply("user_file_reveal", null);
   const { workbench, model } = await shown("settings", backend);
@@ -393,9 +383,7 @@ test("the file's keys hold in its tab alone: a person's rule on its commands act
 
   type(model, '{"a": 5}');
   act(() => {
-    backend
-      .stream("user_file_watch")
-      .push(userFileText("settings", '{"a": 3}', "v3"));
+    backend.stream("user_file_watch").push(userFileText('{"a": 3}', "v3"));
   });
   expect(await palette(editor)).toEqual(
     [
@@ -447,7 +435,7 @@ function problemsOf(version: string): KeybindingsFile {
 }
 
 test("the markers of the keybindings are those of the version on screen, placed by the spans, and none for text the person changed", async () => {
-  const backend = scripted("keybindings", RULE_FILE, "v1");
+  const backend = scripted(RULE_FILE, "v1");
   backend.reply("keybindings_watch", problemsOf("v1"));
   const { model } = await shown("keybindings", backend);
   await waitFor(() => {
@@ -470,7 +458,7 @@ test("the markers of the keybindings are those of the version on screen, placed 
 });
 
 test("the keybindings editor completes the public context keys in a when, nothing in a command, which its schema offers, and nothing in another model", async () => {
-  const backend = scripted("keybindings", "[]");
+  const backend = scripted("[]");
   const { model } = await shown("keybindings", backend);
   const provider = fake.providers[0];
   if (!provider) throw new Error("no provider");
@@ -523,7 +511,7 @@ test("a file that cannot be followed is reported, and the editor stays a skeleto
 });
 
 test("a focus asked for before the editor is on screen goes to it once it is, and one asked for later goes to it at once", async () => {
-  const backend = scripted("settings", "{}");
+  const backend = scripted("{}");
   const workbench = await testWorkbench(backend);
   workbench.editors.focus.request("twigo:///settings");
   const Wrapper = inWorkbench(workbench);
@@ -544,7 +532,7 @@ test("a focus asked for before the editor is on screen goes to it once it is, an
 });
 
 test("a view that is made again while it holds the focus hands the focus to the next, as a strict effect does", async () => {
-  const backend = scripted("settings", "{}");
+  const backend = scripted("{}");
   const workbench = await testWorkbench(backend);
   workbench.editors.focus.request("twigo:///settings");
   const Wrapper = inWorkbench(workbench);
@@ -562,7 +550,7 @@ test("a view that is made again while it holds the focus hands the focus to the 
 });
 
 test("the settings editor completes nothing of its own", async () => {
-  await shown("settings", scripted("settings", "{}"));
+  await shown("settings", scripted("{}"));
   expect(fake.providers).toEqual([]);
   expect(
     within(document.body).queryByRole("button", { name: /Save/ }),

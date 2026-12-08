@@ -9,7 +9,6 @@ import type {
   Row,
   Settings,
   Space,
-  UserFile,
   UserFileText,
 } from "../generated";
 import type { Pushed } from "./channel";
@@ -65,11 +64,10 @@ export function keybindingsFile(
 
 /** What `user_file_watch` answers and sends: a user file's text and its version, none of either while the file does not exist. */
 export function userFileText(
-  file: UserFile,
   text: string | null,
   version = "v1",
 ): UserFileText {
-  return { file, text, version: text === null ? null : version };
+  return { text, version: text === null ? null : version };
 }
 
 export function space(
