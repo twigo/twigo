@@ -14,6 +14,7 @@ Decided 2026-12-08.
   The first refused ends the stream as `stream.get-refused` or `stream.create-refused`, kind Forbidden, whose words replace the API server's and name the pod, the subresource and the verb, and whose `server` keeps its reason and causes.
   The words can be replaced because the review confirms that the person lacks the verb whatever admission, which runs before the check that refuses, said.
   Both allowed, a release before 1.35 or one that cannot be read, or a review that fails, leave `server.forbidden`.
+  The reviews and the read of the release have 5 s together, since the API server's answer has come already and a person's start waits on the diagnosis; past it the refusal stays `server.forbidden`.
 - A forward stays transient on a `403`: a system's proof goes `Reconnecting` with the diagnosed words, and a person's start fails the forward with them.
 - A role that grants `create` on a subresource and no `get` stays unsupported, since kube-rs has no SPDY, which kubectl falls back to.
   TODO.md keeps the line for an SPDY fallback, should people meet it.

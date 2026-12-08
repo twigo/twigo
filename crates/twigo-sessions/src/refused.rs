@@ -4,10 +4,16 @@
 //! SPDY on a refusal, which asks `create` only. The refusal of the second
 //! check names no verb, so the person's rights are asked.
 
+use std::time::Duration;
+
 use twigo_cache::hub::allows;
 use twigo_ipc::{Access, ErrorCode, IpcError};
 use twigo_kube::client::Clients;
 use twigo_kube::errors::{Class, classify, request};
+
+/// How long the reviews and the read of the release take together, past
+/// which the refusal stays the server's.
+pub(crate) const LIMIT: Duration = Duration::from_secs(5);
 
 pub(crate) async fn diagnose(
     clients: &Clients,
@@ -20,9 +26,10 @@ pub(crate) async fn diagnose(
     if classify(error) != Class::Forbidden {
         return refused;
     }
-    match missing(clients, namespace, pod, subresource).await {
-        Some(verb) => lacking(verb, pod, subresource, refused),
-        None => refused,
+    let asked = tokio::time::timeout(LIMIT, missing(clients, namespace, pod, subresource));
+    match asked.await {
+        Ok(Some(verb)) => lacking(verb, pod, subresource, refused),
+        Ok(None) | Err(_) => refused,
     }
 }
 

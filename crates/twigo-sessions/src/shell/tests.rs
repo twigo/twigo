@@ -20,6 +20,7 @@ use twigo_kube::client::{Budgets, Clients, Pipe};
 use super::connect::{Connect, Connected};
 use super::{Join, Session, Spec};
 use crate::flow::{FRAME_MAX, GATHER};
+use crate::refused;
 
 const KIB: usize = 1024;
 
@@ -1034,6 +1035,29 @@ async fn a_403_stays_the_servers_where_the_release_cannot_be_read() {
     let harness = refused_on(&cluster, Join::Attach, refusal(403));
     settle().await;
     assert_eq!(failed(&harness).code, ErrorCode::ServerForbidden);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_diagnosis_that_outlasts_its_limit_leaves_the_servers_refusal() {
+    let hangs: [fn(&Cluster); 2] = [
+        |cluster| cluster.state().reviews_take = Duration::from_secs(86_400),
+        |cluster| {
+            cluster.allow_on(Some("ns"), "get", "pods", "attach", Some("web-1"));
+            cluster.state().version_body_hangs = true;
+        },
+    ];
+    for (hang, which) in hangs.into_iter().zip(["a review", "the release"]) {
+        let cluster = Cluster::default();
+        hang(&cluster);
+        let harness = refused_on(&cluster, Join::Attach, refusal(403));
+        settle().await;
+        advance(refused::LIMIT - Duration::from_millis(1)).await;
+        settle().await;
+        assert_eq!(harness.ended(), None, "{which}");
+        advance(Duration::from_millis(1)).await;
+        settle().await;
+        assert_eq!(failed(&harness).code, ErrorCode::ServerForbidden, "{which}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
