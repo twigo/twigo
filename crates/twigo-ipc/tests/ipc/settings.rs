@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use pulldown_cmark::{Event, Parser};
 use serde_json::{Map, Value, json};
 use twigo_ipc::{ContextSettings, Settings};
 
@@ -154,46 +153,4 @@ fn every_description_in_the_schema_is_markdown() {
             "{plain}"
         );
     }
-}
-
-fn markdown_of(value: &Value, at: &str) -> Vec<(String, String)> {
-    match value {
-        Value::Object(object) => object
-            .iter()
-            .flat_map(|(key, inner)| match (key.as_str(), inner) {
-                ("markdownDescription", Value::String(markdown)) => {
-                    vec![(format!("{at}/{key}"), markdown.clone())]
-                }
-                ("markdownEnumDescriptions", Value::Array(array)) => array
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, markdown)| {
-                        Some((format!("{at}/{key}/{index}"), markdown.as_str()?.to_owned()))
-                    })
-                    .collect(),
-                _ => markdown_of(inner, &format!("{at}/{key}")),
-            })
-            .collect(),
-        Value::Array(array) => array
-            .iter()
-            .enumerate()
-            .flat_map(|(index, inner)| markdown_of(inner, &format!("{at}/{index}")))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-#[test]
-fn no_description_in_the_schema_has_raw_html_outside_a_code_span() {
-    let described = markdown_of(&Settings::schema(), "");
-    assert!(!described.is_empty());
-    let raw: Vec<&str> = described
-        .iter()
-        .filter(|(_, markdown)| {
-            Parser::new(markdown)
-                .any(|event| matches!(event, Event::Html(_) | Event::InlineHtml(_)))
-        })
-        .map(|(place, _)| place.as_str())
-        .collect();
-    assert_eq!(raw, Vec::<&str>::new());
 }

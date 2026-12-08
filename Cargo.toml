@@ -99,7 +99,6 @@ open = "5.4.5"
 os_info = { version = "3.15.0", default-features = false }
 percent-encoding = "2.3.2"
 pty-process = { version = "0.5.4", features = ["async"] }
-pulldown-cmark = { version = "0.13.6", default-features = false }
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 regex = "1.13.1"
 regex-automata = { version = "0.4.19", default-features = false, features = ["dfa-build", "dfa-search", "std", "syntax", "unicode"] }

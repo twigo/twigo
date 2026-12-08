@@ -1,3 +1,4 @@
+import { Marked } from "monaco-editor/base/common/marked/marked";
 import { Uri } from "monaco-editor/editor";
 import { JSONWorker } from "monaco-editor/languages/features/json/jsonWorker";
 import { jsonDefaults } from "monaco-editor/languages/features/json/register";
@@ -109,6 +110,37 @@ test("a hover on any setting's key shows its description first as Markdown, at t
   expect(await hoverOf('{"[context:prod-*]": {}}', '"[context')).toBe(
     section.markdownDescription,
   );
+});
+
+function markdownOf(value: unknown, at = ""): [string, string][] {
+  if (Array.isArray(value))
+    return value.flatMap((inner, index) => markdownOf(inner, `${at}/${index}`));
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, inner]): [string, string][] => {
+    if (key === "markdownDescription" && typeof inner === "string")
+      return [[`${at}/${key}`, inner]];
+    if (key === "markdownEnumDescriptions" && Array.isArray(inner))
+      return inner.flatMap((markdown, index): [string, string][] =>
+        typeof markdown === "string"
+          ? [[`${at}/${key}/${index}`, markdown]]
+          : [],
+      );
+    return markdownOf(inner, `${at}/${key}`);
+  });
+}
+
+test("no description in the settings schema holds what Monaco's marked reads as raw HTML, which a hover drops", () => {
+  const described = markdownOf(SETTINGS_SCHEMA);
+  expect(described.length).toBeGreaterThan(0);
+  const marked = new Marked();
+  const html = described.flatMap(([place, markdown]) => {
+    const raw: string[] = [];
+    marked.walkTokens(marked.lexer(markdown), (token) => {
+      if (token.type === "html") raw.push(token.raw);
+    });
+    return raw.map((tag) => `${place}: ${tag}`);
+  });
+  expect(html).toEqual([]);
 });
 
 test.each([
