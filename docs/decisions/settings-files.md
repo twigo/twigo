@@ -19,6 +19,7 @@ One setting tightens what Twigo lets through, `terminal.usePolicyProxy`, which s
 - **One reader.**
   Both are JSONC, read by one reader (`jsonc-parser`) that allows comments and trailing commas and nothing looser, and keeps the file's order and the place of each value, which reach the webview in UTF-16 code units, as the editor counts them.
   What `jsonc-parser` takes past JSONC with no option against it, the reader refuses itself, as JSON and Monaco do: whitespace other than JSON's between tokens, and a raw control character in a string.
+  A leading UTF-8 byte order mark is dropped before the text is read, as Monaco's model drops it ([`acceptChunk`](https://github.com/microsoft/vscode/blob/1.144.0/src/vs/editor/common/model/pieceTreeTextBuffer/pieceTreeTextBufferBuilder.ts#L103-L108)), so the places stay the model's.
 - **One watch.**
   The settings watch is `twigo-kube`'s watch of the files a person or a tool writes, which the kubeconfig's watch and a terminal's share: it follows a symbolic link to a dotfiles directory to its end, the file's own or a directory's above it, again at each change, sees a save by rename, a delete and a re-create, and takes a read that parses to no value, as a text that is empty, cut after a leading comment or cut anywhere else, only once it reads the same twice.
   So an editor that truncates the file and then writes it is waited out, and its write is taken once it is done.

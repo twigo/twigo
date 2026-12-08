@@ -59,7 +59,7 @@ impl Content {
     fn of(bytes: Vec<u8>) -> Self {
         Self {
             version: version(&bytes),
-            text: String::from_utf8_lossy(&bytes).into_owned(),
+            text: jsonc::text(&bytes),
         }
     }
 }
@@ -130,7 +130,7 @@ impl UserFiles {
             let read = load(&self.path(file));
             match &read {
                 Ok(Some(bytes)) => {
-                    let text = String::from_utf8_lossy(bytes);
+                    let text = jsonc::text(bytes);
                     let whole = matches!(jsonc::parse(&text), Ok(Some(_)));
                     if settling.read(&text, whole) == Read::Torn {
                         torn = true;
@@ -371,8 +371,9 @@ fn replace<T: PartialEq>(held: &mut T, next: T) -> bool {
 }
 
 impl Core {
-    /// A user file's text as it is on disk, which `send` gets first, then
-    /// again whenever its bytes change, until it says the page is gone.
+    /// A user file's text as the editor's model holds it, which `send` gets
+    /// first, then again whenever its bytes change, until it says the page
+    /// is gone.
     /// Async, as it spawns.
     pub async fn follow_user_file(
         &self,

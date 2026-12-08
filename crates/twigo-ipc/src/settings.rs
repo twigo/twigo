@@ -47,8 +47,8 @@ pub struct FileProblem {
     pub message: String,
 }
 
-/// A user file's text as it is on disk, sent again whenever its bytes
-/// change.
+/// A user file's text as it is on disk, without a leading byte order mark,
+/// as the editor's model holds it, sent again whenever its bytes change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct UserFileText {
     pub file: UserFile,

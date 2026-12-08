@@ -391,6 +391,34 @@ fn a_settings_file_that_cannot_be_read_keeps_the_last_values_with_the_proxy_clos
     );
 }
 
+#[test]
+fn a_leading_byte_order_mark_is_dropped_and_places_count_from_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = r#"{"list.flash": false}"#;
+    let keybindings = r#"[{"key": "a", "command": "x"}]"#;
+    let marked = |text: &str| format!("\u{feff}{text}");
+    write(dir.path(), "settings.json", &marked(settings));
+    write(dir.path(), "keybindings.json", &marked(keybindings));
+    let files = UserFiles::open(dir.path().to_owned());
+
+    assert!(!files.layers.borrow().top.list_flash);
+    assert_eq!(*files.reported.lock().unwrap(), Problems::default());
+    assert_eq!(
+        *files.settings_text.borrow(),
+        Some(Content {
+            text: settings.to_owned(),
+            version: version(marked(settings).as_bytes()),
+        }),
+        "the text as the editor's model holds it, the version of the bytes"
+    );
+    let rules = files.keybindings.borrow();
+    assert_eq!(rules.problems, []);
+    assert_eq!(
+        rules.rules[0].span,
+        span(keybindings, r#"{"key": "a", "command": "x"}"#)
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_behind_a_link_whose_end_is_missing_cannot_be_read_while_a_missing_one_holds_nothing() {
