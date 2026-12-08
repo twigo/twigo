@@ -69,9 +69,7 @@ export function commandsProvider(workbench: Workbench): QuickAccessProvider {
       return filtered(items, filter);
     },
     async accept(item, _filter, { lookup }) {
-      const recent = history().filter(
-        (id) => id !== item.id && commands.get(id),
-      );
+      const recent = history().filter((id) => id !== item.id);
       state.set(null, HISTORY, [item.id, ...recent].slice(0, HISTORY_SIZE));
       await commands.execute(item.id, lookup);
     },

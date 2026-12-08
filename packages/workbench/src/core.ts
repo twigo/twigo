@@ -171,12 +171,7 @@ export function registerCore(workbench: Workbench): void {
       if (!target) return;
       spaces.update(space.id, (state) => ({
         ...state,
-        placement: {
-          ...Object.fromEntries(
-            Object.entries(state.placement).filter(([id]) => views.view(id)),
-          ),
-          [view.id]: target.id,
-        },
+        placement: { ...state.placement, [view.id]: target.id },
       }));
     },
   });

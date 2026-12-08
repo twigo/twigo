@@ -110,42 +110,6 @@ test("> puts what ran last first and remembers it in the backend", async () => {
   });
 });
 
-test("> forgets a command that no longer exists when it remembers the next", async () => {
-  const fake = createFake();
-  const workbench = await testWorkbench(fake);
-  const gone = workbench.commands.register({
-    id: "test.gone",
-    title: "Gone",
-    category: "Test",
-    run: () => undefined,
-  });
-  const resolved = workbench.quickAccess.resolve(">");
-  if (!resolved) throw new Error("no provider for >");
-  const { provider } = resolved;
-  await act(() =>
-    provider.accept({ id: "test.gone", label: "Test: Gone" }, "", NOWHERE),
-  );
-  gone();
-  await act(() =>
-    provider.accept(
-      { id: "workbench.action.togglePanel", label: "View: Toggle Panel" },
-      "",
-      NOWHERE,
-    ),
-  );
-  await workbench.state.settled();
-  const stored = fake
-    .requests("state_set")
-    .flat()
-    .filter(({ key }) => key === "quickaccess/history");
-  expect(stored[stored.length - 1]?.value).toBe(
-    JSON.stringify({
-      version: 1,
-      value: ["workbench.action.togglePanel"],
-    }),
-  );
-});
-
 test("ctx lists the open spaces, then the other contexts by the file that defines them, in their colours", async () => {
   const { found, workbench, provider } = await items("ctx ");
   expect(found.map((item) => [item.group, item.label])).toEqual([

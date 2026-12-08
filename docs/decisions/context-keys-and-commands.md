@@ -30,7 +30,7 @@ Commands that act on what their caller names, a row's menu on the row it was bui
 - **A command is internal** where it acts on what its caller names and no person can run it from a list: the palette, completion and the schema leave it out, and a user rule that names it still binds it, as VS Code's `_` commands do.
   It is a flag on the command, never a menu item hidden by a `when` that is `false`.
 - **A `when` in a person's rule that reads a key nobody registered** leaves the rule out and is reported as `keybindings.unknown-context-key`, as a command that does not exist is as `keybindings.unknown-command`.
-- **State that holds an id drops one that no longer resolves**: the command history forgets a command that is gone, and a moved view whose id is gone loses its placement, when the list is next written.
+- **State that holds an id is read as it is**: the command history and a space's view placement keep an id that no longer resolves, and the readers ignore it, as the palette ranks only the commands it lists and a view takes its place from its descriptor when it has none stored.
   A rename keeps no alias for the old name.
 - **Before the first release** a rename changes every use of the name at once and writes no migration (`docs/decisions/kept-files.md`).
   From the first release on, a command id and a public key are what people's files name, so one is renamed or removed only on purpose and with the person's file in mind.
