@@ -55,7 +55,7 @@ export class Keybindings {
   ) {
     this.#mapper = new KeyboardMapper(layout, platform);
     commands.changes.subscribe(() => {
-      if (this.#hasUserRules()) this.problemsChanged.emit();
+      if (this.#hasUserRules()) this.#changed();
     });
     keys.registry.changes.subscribe(() => {
       if (this.#hasUserRules()) this.#changed();
@@ -222,9 +222,8 @@ export class Keybindings {
     this.#resolver ??= new Resolver(
       [...this.#sources].map(([{ weight }, { rules, removals }]) => ({
         weight,
-        rules: weight === "user" ? rules.filter(this.#readsKnownKeys) : rules,
-        removals:
-          weight === "user" ? removals.filter(this.#readsKnownKeys) : removals,
+        rules: weight === "user" ? rules.filter(this.#isKnown) : rules,
+        removals: weight === "user" ? removals.filter(this.#isKnown) : removals,
       })),
       this.#mapper,
     );
@@ -256,7 +255,8 @@ export class Keybindings {
     );
   }
 
-  readonly #readsKnownKeys = (rule: Rule | Removal): boolean =>
+  readonly #isKnown = (rule: Rule | Removal): boolean =>
+    this.commands.get(rule.command) !== undefined &&
     !this.#readsUnknownKey(rule);
 
   #hasUserRules(): boolean {

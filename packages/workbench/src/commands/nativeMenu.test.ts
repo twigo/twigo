@@ -57,3 +57,16 @@ test("a binding with a when keeps its key away from the menu", async () => {
     },
   ]);
 });
+
+test("a rule on a core key for a command that does not exist leaves the menu's accelerator", async () => {
+  const workbench = await testWorkbench();
+  workbench.keybindings.register("user", [
+    { key: "mod+b", command: "typo.command" },
+  ]);
+  const view = nativeMenus(workbench).find((menu) => menu.title === "View");
+  expect(view?.groups[0]?.[0]).toEqual({
+    command: "workbench.action.toggleSidebarVisibility",
+    title: "Toggle Primary Side Bar",
+    accelerator: "Cmd+B",
+  });
+});

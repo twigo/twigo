@@ -371,6 +371,35 @@ test("a user rule that names no command is reported until the command exists, an
   expect(unknown()).toEqual([]);
 });
 
+test("a user rule that names no command takes nothing from the rules under it, until the command exists", async () => {
+  const { keybindings, commands, ran } = setup();
+  const press = () =>
+    keybindings.dispatch(
+      new KeyboardEvent("keydown", {
+        code: "KeyP",
+        metaKey: true,
+        shiftKey: true,
+      }),
+    );
+  keybindings.register("user", [{ key: "mod+shift+p", command: "later" }]);
+  expect(keybindings.keysOf("palette")?.label).toBe("⇧⌘P");
+  press();
+  await settle();
+  expect(ran).toEqual(["palette"]);
+  commands.register({
+    id: "later",
+    title: "Later",
+    category: "Test",
+    run: () => {
+      ran.push("later");
+    },
+  });
+  expect(keybindings.keysOf("palette")).toBeUndefined();
+  press();
+  await settle();
+  expect(ran).toEqual(["palette", "later"]);
+});
+
 test("a rule whose key the layout cannot type is reported until a layout can", () => {
   const { keybindings } = setup();
   const source = keybindings.register("core", [
